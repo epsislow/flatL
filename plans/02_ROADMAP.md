@@ -1347,3 +1347,15 @@ only the runtime lifecycle sources.
 - [x] Make `registry_destroy()` the sole final owner of per-peer mutex destruction.
 - [x] Preserve `flvm[85]` coverage for explicitly closed peers followed by runtime destruction, including one peer left open for teardown.
 - [ ] Continue with incremental nonblocking HTTP Upgrade and per-peer WebSocket frame state machines.
+
+
+### Archive 399 — incremental nonblocking HTTP Upgrade transport
+- [x] Add an opaque per-handshake state object with begin/step/destroy lifecycle.
+- [x] Parse bounded HTTP Upgrade requests incrementally without waiting in `step()`.
+- [x] Handle partial 101 response writes and preserve pipelined WebSocket frame bytes.
+- [x] Restore the peer socket's original blocking mode when the state is destroyed.
+- [x] Add `flvm[86]` coverage for no-data readiness, split headers, accept-key output and pipelined bytes.
+- [ ] Store upgrade state in registry/runtime peer records and drive it from `FlatIoService` READ/WRITE readiness.
+- [ ] Add handshake deadlines, nonblocking frame parsing/writing, outgoing queues/backpressure, event publication and FlatL server APIs.
+
+**Archive 399 boundary:** the incremental HTTP Upgrade engine is implemented and tested at the transport layer, but is not yet integrated with the runtime I/O service. The existing runtime upgrade wrapper remains synchronous. See `plans/75_RUNTIME_WS_INCREMENTAL_UPGRADE.md`.

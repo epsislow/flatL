@@ -1214,3 +1214,9 @@ test-runtime-ws-nonblocking-accept:
 .PHONY: test-io-service
 test-io-service:
 	$(CC) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/083_io_service/io_service_test.c src/common/flat_io_service.c src/common/flat_io_reactor.c $(LDFLAGS)
+
+# Incremental, nonblocking RFC 6455 HTTP Upgrade parser/writer.
+.PHONY: test-websocket-server-incremental-upgrade
+test-websocket-server-incremental-upgrade:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -Iexternal/hash -pthread -o $(TEST_BIN) test/cases/flvm/086_websocket_server_incremental_upgrade/websocket_server_incremental_upgrade_test.c src/http/flat_ws_server_transport.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)

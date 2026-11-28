@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 typedef struct FlatWsServerListener FlatWsServerListener;
+typedef struct FlatWsServerUpgrade FlatWsServerUpgrade;
 
 typedef enum FlatWsServerOpcode {
     FLAT_WS_SERVER_TEXT = 1, FLAT_WS_SERVER_BINARY = 2,
@@ -39,6 +40,17 @@ int flat_ws_server_listener_accept(FlatWsServerListener *listener,
  * timeout_ms: 0 = non-blocking, -1 = wait indefinitely. Returns 0 on success. */
 int flat_ws_server_peer_accept_upgrade(intptr_t peer, long timeout_ms,
                                        char *error, unsigned long error_capacity);
+/* Incremental, nonblocking HTTP Upgrade. begin() temporarily makes the peer
+ * socket nonblocking. step() consumes whatever input is currently available
+ * and writes as much of the 101 response as possible: 0=pending, 1=complete,
+ * -1=protocol/I/O error. destroy() restores the socket's previous blocking
+ * mode and releases state. The caller owns the peer descriptor throughout. */
+FlatWsServerUpgrade *flat_ws_server_upgrade_begin(intptr_t peer,
+                                                   char *error,
+                                                   unsigned long error_capacity);
+int flat_ws_server_upgrade_step(FlatWsServerUpgrade *upgrade,
+                               char *error, unsigned long error_capacity);
+void flat_ws_server_upgrade_destroy(FlatWsServerUpgrade *upgrade);
 /* Send one unfragmented, unmasked server frame. Control payloads <= 125 bytes. */
 int flat_ws_server_peer_send(intptr_t peer, FlatWsServerOpcode opcode,
                              const void *data, unsigned long length,

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 86
+desc = "native WebSocket HTTP Upgrade advances incrementally without blocking or consuming pipelined frame bytes"
+kind = "exec"
+cmd = "make -s test-websocket-server-incremental-upgrade TEST_BIN={tmp}/websocket_server_incremental_upgrade_test && {tmp}/websocket_server_incremental_upgrade_test"
+expect_exit = 0
+stdout_contains = "websocket-server-incremental-upgrade-ok"

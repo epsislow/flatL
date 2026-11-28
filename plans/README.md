@@ -2,7 +2,7 @@
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
 
-**Ultima arhivă:** `flatL-main-378-websocket-event-sanitizer.zip`. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
+**Ultima arhivă:** `flatL-main-399-incremental-websocket-upgrade.zip`. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
 
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
 
@@ -73,9 +73,9 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 **Baseline inițial:** `flatL-main-251-task-runtime-foundation.zip`, derivată din `flatL-main(57).zip`.
 
-**Ultima arhivă:** `flatL-main-378-websocket-event-sanitizer.zip`.
+**Ultima arhivă:** `flatL-main-399-incremental-websocket-upgrade.zip`.
 
-**Ultimul checkpoint validat de utilizator:** arhiva 351 Task/Channel WASM este validată prin `make fleditor-wasm-test` în Termux și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează block-scoped panic `.any`, cu fallback pe caller chain și test în child-task VM. Validarea focalizată este 9/9 pentru `panic[1-9]` și 1/1 pentru `flvm[57]`; `make all -j2` și `make docs` trec. Suita completă nu este declarată PASS. Lucrul se oprește după etapa B, conform deciziei utilizatorului.
+**Ultimul checkpoint validat integral de utilizator:** arhiva 398 trece `make test` în Termux (1204/1204). Arhiva 399 adaugă motorul incremental HTTP Upgrade; așteaptă validarea utilizatorului pe Termux înainte de integrarea următoarei etape.
 
 **Checkpoint archive 302:** queue publication/pop este integrat în runtime, cu `try_pop` nonblocking, eliminare FIFO a ID-urilor pentru WAITING/cancel și claim atomic sub `scheduler_mutex`. Channel folosește acum `FlatMutex`. `flvm[39]` validează accesul concurent la un Channel comun (8 thread-uri × 2.000 set/read), iar testele 037/039 trec sub ThreadSanitizer. Worker pool-ul este introdus în arhiva 305.
 
@@ -168,3 +168,5 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [72 — Runtime-owned WebSocket Server](72_RUNTIME_OWNED_WEBSOCKET_SERVER.md): runtime ownership of the native server registry and host API boundary.
 - [73 — Runtime I/O Service Thread](73_RUNTIME_IO_SERVICE_THREAD.md): single owner thread above the portable readiness reactor.
 - [74 — Runtime WebSocket Nonblocking Accept](74_RUNTIME_WS_NONBLOCKING_ACCEPT.md): listener readiness registration, runtime-owned asynchronous accept, and bounded accepted-peer queue.
+
+- [75 — Runtime WebSocket Incremental HTTP Upgrade](75_RUNTIME_WS_INCREMENTAL_UPGRADE.md): transport-level nonblocking HTTP Upgrade state machine, bounded incremental parsing and partial 101 response writes; next step is FlatIoService peer-readiness integration.

@@ -1808,3 +1808,22 @@ The user's Termux run exposed `FORTIFY: pthread_mutex_destroy called on a destro
 Fixed ownership by keeping the peer mutexes alive after explicit peer close. `close_peer()` still waits for active operations, closes the native descriptor, and sets its value to -1. `registry_destroy()` is now the sole finalizer for each retained peer record's mutexes. The existing `flvm[85]` exercises two explicit peer closes followed by runtime destruction with a third peer still open.
 
 Validation in this environment: `make -j2 all` PASS; `flvm[85]` PASS; `flvm[76-85]` PASS (10/10). User should rerun `make test` on Termux to confirm the Android FORTIFY failure is resolved across the full suite.
+
+
+### Archive 399 — incremental nonblocking HTTP Upgrade transport
+
+Added `FlatWsServerUpgrade`, an opaque transport-level state object. Begin
+switches a peer to nonblocking mode; each step drains available request bytes,
+validates the bounded RFC 6455 HTTP/1.1 Upgrade headers, and advances partial
+writes of the 101 response without waiting. The parser reads exactly through
+`CRLFCRLF`, preserving any pipelined first-frame bytes. Destroy restores the
+peer's original blocking mode and leaves descriptor ownership with the caller.
+The existing synchronous upgrade API remains unchanged. Added `flvm[86]` for
+empty-step nonblocking behavior, split request delivery, accept-key validation,
+blocking-mode restoration, and preservation of pipelined bytes.
+
+Validation: `make -j2 all` PASS; `bin/run_tests 'flvm[77-86]' -v -e` PASS
+(10/10). Runtime/registry integration is intentionally not part of this
+increment: the next step is to register peer descriptors with `FlatIoService`
+and drive the upgrade state from READ/WRITE events. See
+`plans/75_RUNTIME_WS_INCREMENTAL_UPGRADE.md`.

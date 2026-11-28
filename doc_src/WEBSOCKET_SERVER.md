@@ -239,3 +239,34 @@ peer and subsequently destroys the runtime. Android bionic's fortified
 `FORTIFY: pthread_mutex_destroy called on a destroyed mutex`. The regression
 path is covered by `flvm[85]`: it explicitly closes two accepted peers, leaves
 a third peer open, closes the listener, and then destroys the runtime.
+
+
+## Incremental HTTP Upgrade state machine (archive 399)
+
+The transport now also exposes an opaque `FlatWsServerUpgrade` state through
+`flat_ws_server_upgrade_begin()`, `flat_ws_server_upgrade_step()` and
+`flat_ws_server_upgrade_destroy()`. `begin()` temporarily makes the peer socket
+nonblocking. Each `step()` call consumes only currently available request bytes
+and advances as much of the `101 Switching Protocols` response write as the
+socket accepts. It returns `0` while more READ/WRITE readiness is needed, `1`
+when the handshake is complete, and `-1` for invalid requests or I/O errors.
+
+The parser retains the 16 KiB header limit and the existing RFC 6455 validation.
+It reads through `CRLFCRLF` without consuming bytes that may already belong to
+the first WebSocket frame. `destroy()` restores the socket's previous blocking
+mode; it does not close or own the peer descriptor. The caller must serialize
+step/destroy and release the state before closing the peer.
+
+The synchronous `flat_ws_server_peer_accept_upgrade()` API remains available.
+The new state machine is not yet registered with `FlatIoService`; this increment
+establishes the nonblocking transport primitive that the next runtime integration
+step will drive from peer READ/WRITE events.
+
+`flvm[86]` checks that an empty step returns immediately, a split request
+remains pending until complete, the sample accept key is correct, the socket's
+blocking mode is restored, and pipelined bytes remain available to the frame
+layer. Run the focused suite with:
+
+```sh
+bin/run_tests 'flvm[77-86]' -v -e
+```
