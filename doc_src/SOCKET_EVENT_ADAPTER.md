@@ -12,6 +12,7 @@ The host adapter publishes lifecycle/data events through `flat_runtime_socket_ev
 | `receive` | One message or datagram has arrived |
 | `close` | Connection has closed |
 | `error` | A transport error has occurred |
+| `connection` | A server listener has completed an incoming connection handshake |
 
 The payload is a single FlatL value. The event handler receives it as its first parameter; arguments bound in `task.spawnFor()` follow it. Payloads are deep-copied by the runtime event broker, so the producer may release its temporary pools after publication returns.
 
@@ -29,4 +30,11 @@ A transport adapter must treat a `-2` publication result as backpressure and ret
 
 ## Current implementation boundary
 
-The shared C event adapter and its lifecycle-event validation are implemented and covered by `flvm[71]`. A synchronous native libcurl WebSocket transport foundation is now available through `include/flat_ws_transport.h` and is covered by `flvm[72]`; see [Native WebSocket transport foundation](WEBSOCKET_TRANSPORT.md). The runtime-owned asynchronous event-loop bridge, FlatL numeric socket ID registry, native `sockets` module, and browser `WebSocket` bridge remain future work. In particular, `sockets.wsConnect()` is not available in this increment.
+The common event adapter is implemented for `open`, `receive`, `close`, `error`,
+and server-listener `connection` events. Native server listeners expose a
+separate listener source through `sockets.wsSource(listenerId)`. Its
+`connection` payload is `{listenerId, peerId, sourceId}`; the peer `sourceId`
+then identifies the peer's own `open`, `receive`, `close`, and `error` stream.
+The native client and browser WebSocket adapters also use the shared `socket`
+source kind. See [native sockets](natives/sockets.md) and
+[WebSocket server](WEBSOCKET_SERVER.md).

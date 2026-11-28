@@ -468,3 +468,32 @@ listener operations and preserve the nonblocking I/O service. A listener ID
 is not a peer event source ID; accepted peers still require the native host
 API `flat_runtime_ws_server_next_peer_ex` until the next language-level step.
 The existing `flvm#75` probe now exercises listener start/stop on loopback.
+
+
+## Archive 409 — FlatL listener connection event source
+
+FlatL now exposes `sockets.wsSource(listenerId)`, which returns a stable numeric
+socket event source for a native server listener. Subscribe with
+`task.spawnFor(sourceId, 'socket', 'connection', #onConnection)`. Each completed
+HTTP Upgrade publishes an OBJECT payload containing `listenerId`, `peerId`, and
+the accepted peer's own `sourceId`. The handler can immediately register
+`task.spawnFor(peerSourceId, 'socket', 'receive', ...)` and related peer
+subscriptions. Peer IDs remain transport handles; source IDs remain event
+broker handles and are never interchangeable.
+
+The runtime assigns listener and peer source IDs from the same allocator used
+by WebSocket client connections. Listener connection events are queued by the
+I/O thread as native-only broker records and converted to FlatValues by the
+scheduler. If no listener connection subscription exists yet, the event is
+retained in the bounded pre-subscription socket event queue (maximum 256 events
+per source, 4096 total), so a client that connects immediately after `wsListen()`
+will not be lost while the FlatL task installs its subscription.
+
+`wsStop()` stops accepting new TCP peers but does not invalidate the listener
+source mapping; already queued connection notifications can still be consumed.
+The listener source can therefore be used to drain in-flight events after stop.
+
+`flvm#94` exercises the FlatL listener/source APIs, performs a real loopback TCP
+HTTP Upgrade, and verifies that the `connection` handler receives the listener,
+peer, and peer-source numeric IDs. The test target links `FLVM_TEST_COMMON_OBJ`
+to preserve the shared C harness compilation cache.

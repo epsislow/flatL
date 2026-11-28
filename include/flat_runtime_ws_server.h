@@ -47,6 +47,10 @@ int flat_runtime_ws_server_next_peer_ex(FlatRuntime *runtime,
  * until the peer's queued CLOSE event has been published by the scheduler. */
 int flat_runtime_ws_server_peer_source_id(FlatRuntime *runtime, uint64_t peer_id,
                                           uint64_t *out_source_id);
+/* Resolve the stable socket event source associated with a listener. Subscribe
+ * to its "connection" event to receive {listenerId, peerId, sourceId}. */
+int flat_runtime_ws_server_listener_source_id(FlatRuntime *runtime, uint64_t listener_id,
+                                              uint64_t *out_source_id);
 int flat_runtime_ws_server_next_event(FlatRuntime *runtime,
                                       uint64_t *out_peer_id,
                                       FlatWsServerFrameEvent *out_event);

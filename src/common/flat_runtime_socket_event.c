@@ -6,6 +6,7 @@ static const char *socket_event_name(FlatSocketEvent event) {
         case FLAT_SOCKET_EVENT_RECEIVE: return "receive";
         case FLAT_SOCKET_EVENT_CLOSE: return "close";
         case FLAT_SOCKET_EVENT_ERROR: return "error";
+        case FLAT_SOCKET_EVENT_CONNECTION: return "connection";
         default: return NULL;
     }
 }

@@ -1502,3 +1502,21 @@ listener natives and their end-to-end examples remain the next layer.
 - [x] Extend `flvm#75` to run a real loopback listener start/stop task.
 - [ ] Expose accepted peer handles and event source IDs to FlatL tasks.
 - [ ] Add language-level peer send/close and server end-to-end examples.
+
+
+### Archive 409 — FlatL WebSocket listener connection event source
+- [x] Add `sockets.wsSource(listenerId)` to expose a stable listener event source.
+- [x] Publish `socket/connection` with `{listenerId, peerId, sourceId}` after the
+  HTTP Upgrade response is fully flushed.
+- [x] Allocate listener and peer event source IDs from the same runtime-wide
+  socket source allocator.
+- [x] Retain pre-subscription listener connection events using the bounded
+  socket replay queue, including the 256-per-source / 4096-total limits.
+- [x] Add `flvm#94` for a real FlatL listener + loopback HTTP Upgrade +
+  `task.spawnFor()` connection event round trip.
+- [ ] Expose FlatL peer send/close operations backed by the nonblocking outgoing
+  queue, then add a complete multi-client FlatL echo example.
+
+**Archive 409 boundary:** FlatL can now discover each accepted peer through the
+listener's `connection` event and immediately subscribe to its peer event source.
+Peer send/close natives are the next step. See `plans/78_FLATL_WS_LISTENER_CONNECTION_EVENTS.md`.

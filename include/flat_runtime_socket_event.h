@@ -14,7 +14,8 @@ typedef enum FlatSocketEvent {
     FLAT_SOCKET_EVENT_OPEN = 1,
     FLAT_SOCKET_EVENT_RECEIVE = 2,
     FLAT_SOCKET_EVENT_CLOSE = 3,
-    FLAT_SOCKET_EVENT_ERROR = 4
+    FLAT_SOCKET_EVENT_ERROR = 4,
+    FLAT_SOCKET_EVENT_CONNECTION = 5
 } FlatSocketEvent;
 
 /* Publish one socket lifecycle/data event through the generic runtime broker.

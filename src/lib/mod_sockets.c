@@ -200,3 +200,19 @@ int flat_native_sockets_ws_stop(FlatNativeCtx *ctx) {
     sockets_ok(ctx);
     return flat_value_set_bool(ctx->out, 1);
 }
+
+
+/* Resolve the stable event source for a listener. The source publishes one
+ * "connection" event per completed HTTP Upgrade handshake. */
+int flat_native_sockets_ws_source(FlatNativeCtx *ctx) {
+    uint64_t listener_id = 0, source_id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_listener_source ||
+        parse_id(ctx, ctx->inner, &listener_id) != 0)
+        return sockets_fail(ctx, "sockets.wsSource.args");
+    if (ctx->task_bridge->socket_listener_source(ctx->task_bridge->user,
+                                                  listener_id, &source_id) != 0 || !source_id)
+        return sockets_fail(ctx, "sockets.wsSource.listener");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)source_id);
+}

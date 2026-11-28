@@ -20,6 +20,40 @@ The module is available to FlatL code running in a task owned by `FlatRuntime`. 
 | `sockets.wsClose(socketId)` | socket ID NUMBER | BOOL | Closes the connection and stops its reader. The ID is invalid afterwards. |
 | `sockets.wsListen(host, port, backlog?)` | bind host STRING, port NUMBER (0–65535), backlog NUMBER (1–1024, default 128) | NUMBER — `listenerId` | Starts a runtime-owned native WebSocket server listener. |
 | `sockets.wsStop(listenerId)` | listener ID NUMBER | BOOL | Stops accepting new peers on that listener. |
+| `sockets.wsSource(listenerId)` | listener ID NUMBER | NUMBER — `sourceId` | Returns the stable event source for completed incoming connections. |
+
+
+### `sockets.wsSource(listenerId)`
+
+Returns the numeric event source associated with a server listener. Subscribe to
+its `connection` event with `task.spawnFor()`; the handler receives an OBJECT
+containing the listener ID, accepted peer ID, and the peer's own event source ID.
+The connection event is emitted only after the HTTP Upgrade response has been
+fully written. The peer source can then be used to subscribe to that peer's
+`open`, `receive`, `close`, and `error` events. Use the peer ID for server send
+and close operations in the next API layer; listener IDs and event source IDs
+are distinct numeric namespaces.
+
+```flat
+listener = sockets.wsListen('127.0.0.1', 8765)
+listenerSource = sockets.wsSource(listener)
+connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onMessage)
+  OK
+
+#onMessage(event)
+  io.outln(event.data)
+  OK
+```
+
+Connection events published before the first matching subscription are retained
+in the bounded socket pre-subscription replay queue, just like early `receive`
+events. The listener source remains valid after `wsStop()` so already queued
+connection events can still be consumed; no new connections are accepted.
 
 ### `sockets.wsSupported()`
 
@@ -77,10 +111,10 @@ closed = sockets.wsClose(wsId)
 
 ## Native WebSocket server event bridge (archive 407)
 
-The native runtime WebSocket server now publishes its peer lifecycle and data
-notifications through the same `socket` event broker used by `wsConnect()`.
-This is currently a host/C runtime integration; FlatL server listener natives
-such as `sockets.wsListen()` and `sockets.wsStop()` are not exposed yet.
+The native runtime WebSocket server publishes peer lifecycle/data notifications
+and listener connection notifications through the same `socket` event broker
+used by `wsConnect()`. FlatL exposes `sockets.wsListen()`, `sockets.wsStop()`,
+and `sockets.wsSource()`; see the listener connection event contract below.
 
 The extended `flat_runtime_ws_server_next_peer_ex()` returns the peer ID and
 event source ID atomically. The compatibility `flat_runtime_ws_server_next_peer()`
@@ -93,9 +127,11 @@ runtime counter and cannot collide with IDs assigned to WebSocket client
 connections. Prefer `next_peer_ex()` if the peer may close before the host
 processes its accepted-peer queue.
 
-The server publishes the same event payload shapes documented below:
+The server publishes the same peer event payload shapes documented below:
 
-- `open`: NULL after the HTTP Upgrade response has completed;
+- listener `connection`: OBJECT `{listenerId, peerId, sourceId}` after the HTTP
+  Upgrade response has completed; it is published on the listener's source ID;
+- peer `open`: NULL after the HTTP Upgrade response has completed;
 - `receive`: OBJECT containing numeric `opcode` and binary-safe STRING `data`
   for complete TEXT/BINARY messages;
 - `error`: STRING for post-upgrade transport, protocol, or bounded-queue errors;
@@ -114,7 +150,8 @@ WebSocket events use the common source kind `'socket'`. The event name identifie
 
 | Event | When it is published | Payload |
 |---|---|---|
-| `open` | Handshake has completed | Empty payload. |
+| `connection` | A listener has completed an incoming peer handshake | OBJECT with `listenerId`, `peerId`, and peer `sourceId`; subscribe on `sockets.wsSource(listenerId)`. |
+| `open` | Peer handshake has completed | Empty payload. |
 | `receive` | A WebSocket frame arrives | OBJECT with `opcode` and `data`; `data` contains the frame payload. |
 | `close` | Peer close or reader termination | Empty payload. |
 | `error` | Transport or reader error occurs | STRING containing the error description. |

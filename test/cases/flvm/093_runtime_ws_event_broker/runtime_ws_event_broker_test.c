@@ -103,7 +103,10 @@ int main(void) {
      * generic socket broker must retain and replay the one-shot notification. */
     {
         uint64_t quanta = 0;
+        /* A listener-level connection notification is queued before the peer
+         * OPEN notification; advance both scheduler-side broker records. */
         if (flat_runtime_schedule(runtime, 100, 1, &quanta) != 0 ||
+            flat_runtime_schedule(runtime, 100, 1, &quanta) != 0 ||
             flat_runtime_event_subscribe(runtime, peer_source_id, "socket", "open", &open_sub) != 0 ||
             flat_runtime_event_subscribe(runtime, peer_source_id, "socket", "receive", &receive_sub) != 0 ||
             flat_runtime_event_subscribe(runtime, peer_source_id, "socket", "close", &close_sub) != 0 ||

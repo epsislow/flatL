@@ -2041,3 +2041,22 @@ and `doc_src/WEBSOCKET_SERVER.md`.
 - [x] Extend `flvm#75` to run a real loopback listener start/stop task.
 - [ ] Expose accepted peer handles and event source IDs to FlatL tasks.
 - [ ] Add language-level peer send/close and server end-to-end examples.
+
+
+## Archive 409 — FlatL WebSocket listener connection events
+
+- Added `sockets.wsSource(listenerId)` to return a stable numeric listener event
+  source without changing the existing numeric return value of `wsListen()`.
+- Completed HTTP Upgrade now publishes `socket/connection` with an OBJECT
+  payload `{listenerId, peerId, sourceId}`. The peer source ID can be passed to
+  `task.spawnFor()` for peer `open`, `receive`, `close`, and `error` events.
+- Listener and peer sources share the runtime-wide socket source allocator.
+- Connection events published before subscription are retained in the bounded
+  pre-subscription replay queue (256 per source / 4096 total).
+- Added `flvm#94`, a real loopback HTTP Upgrade driven by a FlatL
+  `task.spawnFor()` connection handler.
+- Focused validation: `make -j2 all` PASS; `flvm#94` PASS. Full suite remains
+  for the user's Termux run. The test target uses `FLVM_TEST_COMMON_OBJ` to
+  retain the shared native harness cache.
+- Next: expose queued peer send and peer close as FlatL natives, then add a
+  complete multi-client echo example.

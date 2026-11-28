@@ -1,0 +1,14 @@
+use native task
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39127, 16)
+  source = sockets.wsSource(listener)
+  subscription = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  OK
+
+#onConnection(event)
+  io.outln(event.listenerId)
+  io.outln(event.peerId)
+  io.outln(event.sourceId)
+  OK
