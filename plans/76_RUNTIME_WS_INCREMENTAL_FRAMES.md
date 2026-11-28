@@ -18,13 +18,14 @@ or calls into task dispatch.
 - [x] Expose PING, PONG and CLOSE as control events for the runtime layer to act on.
 - [x] Add `flvm#88` covering byte-at-a-time delivery, fragmentation, interleaved
   PING, extended payload lengths, exact input boundaries, and malformed frames.
-- [ ] Integrate the reader into registry-owned peer records and register
+- [x] Integrate the reader into registry-owned peer records and register
   upgraded peers for READ readiness.
-- [ ] Queue completed messages and control events with bounded memory.
-- [ ] Add nonblocking outbound frame queues, including PONG/CLOSE responses,
+- [x] Queue completed messages and control events with bounded memory.
+- [x] Add nonblocking outbound frame queues, including PONG/CLOSE responses,
   partial writes, and WRITE readiness/backpressure.
-- [ ] Publish peer open/message/close/error events through the runtime socket
-  event source and expose the FlatL listener API.
+- [x] Publish peer open/message/close/error events through the runtime socket
+  event source from scheduler-side code; keep the reactor native-only.
+- [ ] Expose the FlatL listener API.
 
 ## Decoder contract
 
@@ -58,8 +59,8 @@ The existing synchronous receive API is unchanged in this increment.
   sockets by waiting for writable readiness when necessary.
 - [x] Add `flvm#89` for runtime frame input, event delivery and compatibility
   receive/PONG behavior.
-- [ ] Add a runtime-owned nonblocking outbound frame queue, partial-write
-  handling, WRITE readiness and bounded backpressure.
+- [x] Add a runtime-owned nonblocking outbound frame queue, partial-write
+  handling, WRITE readiness and bounded backpressure (archives 404-406).
 - [ ] Publish peer lifecycle/message events through the runtime socket event
   broker and expose FlatL `sockets.wsListen()` / `sockets.wsStop()`.
 
@@ -69,3 +70,43 @@ host through a bounded queue. `next_event()` exposes control frames as-is;
 the legacy `receive()` wrapper applies the traditional PING/PONG/CLOSE
 behavior. Explicit sends are still synchronous, and the runtime does not yet
 publish WebSocket events to FlatL tasks. See `doc_src/WEBSOCKET_SERVER.md`.
+
+
+## Archive 406 — aggregate outbound queue memory
+
+The runtime-owned WebSocket registry now enforces a 16 MiB / 1024-frame
+aggregate outbound budget in addition to the 4 MiB / 256-frame per-peer limits.
+Reservations are acquired before frame allocation, retained through partial
+writes, and released when frames fully flush or a peer's remaining queue is
+cleared. `flvm#92` verifies cross-peer backpressure and recovery after peer close.
+The remaining work in this plan is lifecycle/data publication through the
+runtime socket event broker and FlatL server listener natives.
+
+
+## Archive 407 — runtime WebSocket server socket-event bridge
+
+The runtime now bridges native server peer lifecycle and data records into the
+shared `socket` event broker. The I/O callback continues to queue only native
+records; the cooperative/worker scheduler constructs `FlatValue` payloads and
+publishes them in FIFO order. This avoids VM pool access and event-broker work
+inside the reactor callback.
+
+- A successful HTTP Upgrade queues `socket/open` with NULL. The one-shot open
+  replay behavior is inherited from the generic socket broker.
+- Complete TEXT/BINARY messages queue `socket/receive` with the same
+  `{opcode, data}` OBJECT shape as the WebSocket client adapter.
+- Post-upgrade protocol/transport and bounded receive/control queue failures
+  queue `socket/error` STRING followed by `socket/close` NULL where possible.
+- Local close and remote CLOSE-after-flush queue `socket/close` NULL.
+- The bridge queue is bounded to 2048 records / 16 MiB of payload. WAIT
+  subscriber backpressure retains the head record; consuming a subscription
+  event wakes the scheduler to retry. Terminal CLOSE records have reserved
+  count capacity for up to the bounded pending-peer population.
+- Client and server socket event IDs now come from one runtime-wide allocator.
+  `flat_runtime_ws_server_peer_source_id()` maps a transport peer ID to its
+  event source ID, which remains queryable until the scheduler publishes CLOSE.
+- Added `flvm#93` for late OPEN replay, receive payload shape, unique peer event
+  source IDs, protocol ERROR and terminal CLOSE publication.
+
+The FlatL `sockets.wsListen()` / `sockets.wsStop()` natives and peer-handle
+semantics remain the next step.

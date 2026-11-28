@@ -19,8 +19,10 @@ int main(int argc, char **argv) {
         flat_runtime_task_start(runtime, root) != 0) rc = 5;
     if (!rc && flat_runtime_schedule(runtime, 1, 0, &quanta) != 0) rc = 6;
     if (!rc && flat_runtime_task_state(runtime, root) != FLAT_TASK_COMPLETED) rc = 7;
-    if (!rc && flat_runtime_task_state(runtime, root + 1) != FLAT_TASK_COMPLETED) rc = 8;
-    if (!rc && (flat_runtime_task_destroy(runtime, root + 1) != 0 ||
+    if (!rc && flat_runtime_task_state(runtime, root + 1) != FLAT_TASK_COMPLETED ||
+                flat_runtime_task_state(runtime, root + 2) != FLAT_TASK_COMPLETED) rc = 8;
+    if (!rc && (flat_runtime_task_destroy(runtime, root + 2) != 0 ||
+                flat_runtime_task_destroy(runtime, root + 1) != 0 ||
                 flat_runtime_task_destroy(runtime, root) != 0)) rc = 9;
     if (!rc && flat_runtime_destroy(runtime) != 0) rc = 10;
     flat_fb_free(&bc);

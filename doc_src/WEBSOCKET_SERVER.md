@@ -437,3 +437,34 @@ transport close timing. If a control response cannot be queued or written, the
 runtime closes the affected peer rather than leaving a half-closed connection.
 `flvm#91` verifies immediate PONG delivery, CLOSE echo delivery, CLOSE event
 publication, and EOF only after the close response has flushed.
+
+## Runtime-wide outbound memory budget (archive 406)
+
+Outbound queue limits now apply both per peer and across the complete
+`FlatWsServerRegistry` owned by a runtime. Each peer remains limited to 4 MiB
+of encoded frame buffers and 256 frames. The registry-wide aggregate is limited
+to 16 MiB and 1024 frames. The aggregate reservation is acquired before the
+encoded buffer is allocated, so simultaneous enqueue calls cannot exceed the
+budget while constructing frames.
+
+The aggregate byte count represents allocated encoded frame buffers, not only
+unsent socket bytes. A partially written frame continues to count its full
+allocation until the frame is completely flushed. Closing a peer releases all
+remaining queued allocations immediately. If either the per-peer or global
+limit is reached, `flat_runtime_ws_server_send_queued()` returns `1` to report
+backpressure; the error text distinguishes the runtime-wide limit. The global
+budget is per runtime, not process-wide across independent runtimes.
+
+`flvm#92` creates five peers, fills four per-peer queues without reading from
+the clients, verifies aggregate backpressure on the fifth peer, then closes
+one queued peer and verifies that the released capacity can be reused.
+
+
+## Archive 408 — FlatL listener API
+
+The runtime task bridge now exposes `sockets.wsListen(host, port, backlog?)`
+and `sockets.wsStop(listenerId)`. These map to the existing native runtime
+listener operations and preserve the nonblocking I/O service. A listener ID
+is not a peer event source ID; accepted peers still require the native host
+API `flat_runtime_ws_server_next_peer_ex` until the next language-level step.
+The existing `flvm#75` probe now exercises listener start/stop on loopback.

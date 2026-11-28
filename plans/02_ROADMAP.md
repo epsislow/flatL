@@ -1463,3 +1463,42 @@ yet implemented. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
 reactor-driven, but outbound memory is still bounded per peer rather than
 across the whole runtime. FlatL server listener natives and event-broker
 publication remain future work.
+
+### Archive 406 — runtime-wide WebSocket outbound memory budget
+- [x] Add a per-runtime aggregate limit of 16 MiB / 1024 outbound frame
+  reservations, in addition to the existing per-peer 4 MiB / 256 frame limits.
+- [x] Reserve memory accounting before frame allocation and release it only
+  after full flush or peer queue cleanup.
+- [x] Preserve bounded partial writes and close-after-flush behavior.
+- [x] Add `flvm#92` for cross-peer aggregate backpressure and budget recovery.
+- [ ] Publish peer lifecycle and data events through the runtime socket event
+  broker and expose FlatL `sockets.wsListen()` / `sockets.wsStop()`.
+
+**Archive 406 boundary:** outbound queue memory is bounded per peer and per
+runtime. Runtime event-broker publication and FlatL server listener natives
+remain the next major integration layer. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md`.
+
+
+### Archive 407 — native WebSocket server event-broker integration
+- [x] Publish peer OPEN, TEXT/BINARY RECEIVE, ERROR and CLOSE events through
+  the common runtime `socket` event broker without running VM code in the I/O
+  callback.
+- [x] Keep a bounded scheduler-side native event queue with WAIT backpressure
+  retry and wake-up when subscriber capacity is freed.
+- [x] Allocate client and server event source IDs from one runtime-wide
+  namespace and expose the server peer-to-source mapping.
+- [x] Add `flvm#93` for lifecycle/data/error publication and source ID mapping.
+- [ ] Expose FlatL `sockets.wsListen()` / `sockets.wsStop()` and define
+  listener/peer handle and accept semantics.
+
+**Archive 407 boundary:** the server now publishes lifecycle/data events through
+the generic socket broker, and the reactor remains native-only. FlatL server
+listener natives and their end-to-end examples remain the next layer.
+
+
+### Archive 408 — FlatL WebSocket listener natives
+- [x] Add `sockets.wsListen(host, port, backlog?)` and `sockets.wsStop(listenerId)`
+  through the runtime-owned native task bridge.
+- [x] Extend `flvm#75` to run a real loopback listener start/stop task.
+- [ ] Expose accepted peer handles and event source IDs to FlatL tasks.
+- [ ] Add language-level peer send/close and server end-to-end examples.

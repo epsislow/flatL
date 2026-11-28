@@ -1972,3 +1972,72 @@ there is no aggregate runtime-wide outbound memory budget yet. FlatL server
 natives and lifecycle/data publication through the socket event broker remain
 pending. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md` and
 `doc_src/WEBSOCKET_SERVER.md`.
+
+### Archive 406 — runtime-wide WebSocket outbound memory budget
+
+Added aggregate outbound accounting to `FlatWsServerRegistry`, which is owned
+by one `FlatRuntime`. In addition to the existing per-peer 4 MiB / 256 frame
+limits, the registry now caps all encoded outbound allocations at 16 MiB and
+1024 frame reservations. Reservations are acquired under the registry mutex
+before frame encoding/allocation, covering concurrent enqueue attempts. They
+are rolled back on enqueue failure, released when a frame is fully flushed,
+and released for all remaining buffers when a peer closes. Partially sent
+frames retain their full memory charge while their encoded allocation remains
+alive. Hitting either aggregate cap returns the existing backpressure code `1`.
+
+Added `flvm#92`: five independently upgraded peers are created, four queues
+are filled to their per-peer 4 MiB limits while clients do not read, the fifth
+peer receives aggregate backpressure, and closing one queued peer releases
+capacity for the fifth. The new Makefile target uses `FLVM_TEST_COMMON_OBJ`,
+retaining the shared native harness object cache from archive 403.
+
+Validation in this environment: `make -j2 all` PASS; `flvm[85-92]` PASS
+(8/8); `make docs` PASS (54 sections). Full-suite validation is left for the
+user's Termux run.
+
+Boundary: aggregate queue memory is now bounded per runtime. Socket event
+broker publication and FlatL `sockets.wsListen()` / `sockets.wsStop()` natives
+remain pending. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md` and
+`doc_src/WEBSOCKET_SERVER.md`.
+
+
+### Archive 407 — native WebSocket server event-broker integration
+
+Added a scheduler-side bridge from the runtime-owned native WebSocket server
+queues into the shared socket event broker. The I/O callback still performs no
+FlatValue construction or broker publication; it queues native-only records
+and wakes the ready queue. The scheduler converts these records into the same
+public event payload shapes used by the WebSocket client adapter: NULL for
+`open`/`close`, `{opcode, data}` for TEXT/BINARY `receive`, and STRING for
+post-upgrade `error`. Events are published in FIFO order.
+
+The bridge queue is bounded to 2048 records and 16 MiB of payload. A WAIT
+subscriber overflow retains the head event for retry, and consuming a queued
+subscription event wakes the scheduler. Terminal CLOSE events have a reserved
+record allowance sized to the bounded pending-peer population.
+
+Added a shared runtime socket event ID allocator for client and server
+adapters, preventing source ID collisions. The new
+`flat_runtime_ws_server_next_peer_ex()` returns the native peer ID and its
+`task.spawnFor(..., 'socket', ...)` source ID atomically; the compatibility
+`flat_runtime_ws_server_peer_source_id()` provides a mapping lookup while the
+lifecycle record is retained. Added `flvm#93` covering late OPEN
+replay, receive payload shape, distinct source IDs, protocol ERROR and CLOSE.
+
+Validation in this environment: `make -j2 all` PASS; `flvm[85-93]` PASS
+(9/9); dedicated `flvm#93` PASS. Full-suite validation remains for the
+user's Termux run. The Makefile target uses `FLVM_TEST_COMMON_OBJ`, preserving
+the shared C harness object cache from archive 403.
+
+Boundary: server peer lifecycle/data events now reach the common broker. The
+FlatL `sockets.wsListen()` / `sockets.wsStop()` natives and public listener/peer
+handle design remain pending. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`
+and `doc_src/WEBSOCKET_SERVER.md`.
+
+
+### Archive 408 — FlatL WebSocket listener natives
+- [x] Add `sockets.wsListen(host, port, backlog?)` and `sockets.wsStop(listenerId)`
+  through the runtime-owned native task bridge.
+- [x] Extend `flvm#75` to run a real loopback listener start/stop task.
+- [ ] Expose accepted peer handles and event source IDs to FlatL tasks.
+- [ ] Add language-level peer send/close and server end-to-end examples.

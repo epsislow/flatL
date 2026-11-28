@@ -44,7 +44,9 @@ int flat_ws_server_registry_frame_read(FlatWsServerRegistry *, uint64_t,
                                        FlatWsServerFrameEvent *, char *, unsigned long);
 int flat_ws_server_registry_send(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
                                  const void *, unsigned long, char *, unsigned long);
-/* Queue one encoded server frame without blocking. Returns 0=queued, 1=backpressure, -1=error. */
+/* Queue one encoded server frame without blocking. Returns 0=queued, 1=backpressure, -1=error.
+ * Each peer is limited to 4 MiB / 256 frames; the registry-wide aggregate is
+ * limited to 16 MiB / 1024 frames, including frames currently being enqueued. */
 int flat_ws_server_registry_send_enqueue(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
                                          const void *, unsigned long, char *, unsigned long);
 /* Queue a CLOSE frame and reject subsequent sends. The peer is closed by the

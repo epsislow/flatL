@@ -52,6 +52,9 @@ typedef struct FlatTaskNativeBridge {
     int (*socket_send)(void *user, uint64_t socket_id, int opcode,
                        const void *data, size_t length);
     int (*socket_close)(void *user, uint64_t socket_id);
+    int (*socket_listen)(void *user, const char *host, uint16_t port, int backlog,
+                         uint64_t *out_listener_id, uint16_t *out_bound_port);
+    int (*socket_stop)(void *user, uint64_t listener_id);
 } FlatTaskNativeBridge;
 
 #endif

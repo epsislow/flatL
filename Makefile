@@ -1247,3 +1247,12 @@ test-runtime-ws-outbound-queue: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-ws-control-close-queue
 test-runtime-ws-control-close-queue: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/091_runtime_ws_control_close_queue/runtime_ws_control_close_queue_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
+.PHONY: test-runtime-ws-global-outbound-budget
+test-runtime-ws-global-outbound-budget: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/092_runtime_ws_global_outbound_budget/runtime_ws_global_outbound_budget_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
+# Runtime WebSocket server publishes lifecycle/data events through the shared socket broker.
+.PHONY: test-runtime-ws-event-broker
+test-runtime-ws-event-broker: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/093_runtime_ws_event_broker/runtime_ws_event_broker_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm

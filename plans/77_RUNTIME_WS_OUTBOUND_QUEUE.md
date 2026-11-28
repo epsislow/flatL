@@ -63,3 +63,23 @@ New runtime/event-driven server code should use `send_queued()`.
 
 The runtime still lacks a global outbound-memory budget and FlatL-level server
 natives. Per-peer bounds remain 4 MiB / 256 frames.
+
+## Archive 406 — registry-wide outbound memory budget
+
+- [x] Add a 16 MiB aggregate encoded-frame budget per WebSocket registry/runtime.
+- [x] Add an aggregate cap of 1024 queued/in-flight frame reservations.
+- [x] Reserve aggregate bytes and frame slots before allocating encoded buffers,
+  so concurrent enqueues cannot temporarily bypass the configured budget.
+- [x] Release reservations only when a complete frame is flushed or its peer
+  closes and the remaining queue buffers are freed.
+- [x] Preserve the existing per-peer limits of 4 MiB / 256 frames.
+- [x] Return the existing `1` backpressure result when either aggregate limit
+  is reached, with an explicit runtime-wide budget diagnostic.
+- [x] Add `flvm#92` covering aggregate backpressure across multiple peers and
+  budget recovery after closing a peer.
+
+The global budget counts each encoded frame's full allocation until that frame
+has completely flushed; partial socket writes do not release memory accounting
+because the full frame buffer remains allocated. Reservations include frames
+being encoded concurrently, and are rolled back on validation/allocation/peer
+queue failures. A closed peer releases all remaining frame reservations.

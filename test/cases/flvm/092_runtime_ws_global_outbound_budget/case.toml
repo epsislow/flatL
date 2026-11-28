@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 92
+desc = "runtime WebSocket outbound queues share an aggregate memory budget and release it on peer close"
+kind = "exec"
+cmd = "make -s test-runtime-ws-global-outbound-budget TEST_BIN={tmp}/runtime_ws_global_outbound_budget_test && {tmp}/runtime_ws_global_outbound_budget_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-global-outbound-budget-ok"

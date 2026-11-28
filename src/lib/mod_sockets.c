@@ -168,3 +168,35 @@ int flat_native_sockets_ws_close(FlatNativeCtx *ctx) {
     sockets_ok(ctx);
     return flat_value_set_bool(ctx->out, 1);
 }
+
+/* The listener ID is returned as a number; port 0 requests an ephemeral port.
+ * The actual bound port is exposed by the host API for now. */
+int flat_native_sockets_ws_listen(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[3], host[256];
+    uint64_t port, backlog = 128, id = 0;
+    uint16_t bound_port = 0;
+    int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_listen) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 3, &count) != 0 || count < 2 || count > 3 ||
+        parse_string(ctx, parts[0], host, sizeof host) != 0 || !host[0] ||
+        parse_uint(ctx, parts[1], 0, 65535, &port) != 0 ||
+        (count == 3 && parse_uint(ctx, parts[2], 1, 1024, &backlog) != 0))
+        return sockets_fail(ctx, "sockets.wsListen.args");
+    if (ctx->task_bridge->socket_listen(ctx->task_bridge->user, host, (uint16_t)port,
+        (int)backlog, &id, &bound_port) != 0 || !id)
+        return sockets_fail(ctx, "sockets.wsListen.failed");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)id);
+}
+int flat_native_sockets_ws_stop(FlatNativeCtx *ctx) {
+    uint64_t id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_stop || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.wsStop.args");
+    if (ctx->task_bridge->socket_stop(ctx->task_bridge->user, id) != 0)
+        return sockets_fail(ctx, "sockets.wsStop.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}

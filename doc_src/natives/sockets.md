@@ -1,6 +1,6 @@
 # Native module `sockets`
 
-The `sockets` module provides a **runtime-owned WebSocket client** with a shared FlatL API and platform-specific transports: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. Both transports publish through the same `FlatRuntime` socket registry and event broker. Declare it in the source header:
+The `sockets` module provides a **runtime-owned WebSocket client and native server listener** with a shared FlatL API and platform-specific transports: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. Both transports publish through the same `FlatRuntime` socket registry and event broker. Declare it in the source header:
 
 ```flat
 use native sockets
@@ -18,6 +18,8 @@ The module is available to FlatL code running in a task owned by `FlatRuntime`. 
 | `sockets.wsSend(socketId, message)` | socket ID NUMBER, message STRING | BOOL | Sends one text frame. |
 | `sockets.wsSendBinary(socketId, bytes)` | socket ID NUMBER, bytes STRING | BOOL | Sends one binary frame, preserving the stored byte length, including embedded zero bytes. |
 | `sockets.wsClose(socketId)` | socket ID NUMBER | BOOL | Closes the connection and stops its reader. The ID is invalid afterwards. |
+| `sockets.wsListen(host, port, backlog?)` | bind host STRING, port NUMBER (0–65535), backlog NUMBER (1–1024, default 128) | NUMBER — `listenerId` | Starts a runtime-owned native WebSocket server listener. |
+| `sockets.wsStop(listenerId)` | listener ID NUMBER | BOOL | Stops accepting new peers on that listener. |
 
 ### `sockets.wsSupported()`
 
@@ -73,6 +75,39 @@ Stops the reader and closes the connection. Close the socket when it is no longe
 closed = sockets.wsClose(wsId)
 ```
 
+## Native WebSocket server event bridge (archive 407)
+
+The native runtime WebSocket server now publishes its peer lifecycle and data
+notifications through the same `socket` event broker used by `wsConnect()`.
+This is currently a host/C runtime integration; FlatL server listener natives
+such as `sockets.wsListen()` and `sockets.wsStop()` are not exposed yet.
+
+The extended `flat_runtime_ws_server_next_peer_ex()` returns the peer ID and
+event source ID atomically. The compatibility `flat_runtime_ws_server_next_peer()`
+returns only the peer ID; its source ID can be resolved with
+`flat_runtime_ws_server_peer_source_id(runtime, peerId, &sourceId)` while the
+peer lifecycle is retained. Use the `sourceId` with
+`task.spawnFor(sourceId, 'socket', eventName, ...)`; use `peerId` for native
+server send/receive/close operations. Event source IDs come from a shared
+runtime counter and cannot collide with IDs assigned to WebSocket client
+connections. Prefer `next_peer_ex()` if the peer may close before the host
+processes its accepted-peer queue.
+
+The server publishes the same event payload shapes documented below:
+
+- `open`: NULL after the HTTP Upgrade response has completed;
+- `receive`: OBJECT containing numeric `opcode` and binary-safe STRING `data`
+  for complete TEXT/BINARY messages;
+- `error`: STRING for post-upgrade transport, protocol, or bounded-queue errors;
+- `close`: NULL after the peer descriptor has been closed (including after a
+  remote CLOSE response has flushed).
+
+The reactor thread does not create `FlatValue` objects or invoke the broker.
+It queues bounded native event records; the runtime scheduler converts and
+publishes them in FIFO order. The bridge queue is bounded to 2048 events and
+16 MiB of payload. A full subscriber queue using `wait` retains the pending
+native event for retry; consuming a subscription event wakes the scheduler.
+
 ## Events and `task.spawnFor()`
 
 WebSocket events use the common source kind `'socket'`. The event name identifies the event type:
@@ -112,6 +147,30 @@ The runtime protects the usual connect-then-subscribe sequence:
 - If the retained backlog exceeds the new subscription's queue capacity, the default `wait` policy rejects that subscription. Use `dropOldest` or `dropNewest` to accept a smaller queue and apply its stated policy.
 
 Neither transport executes FlatL code from its I/O callback. The native reader thread or browser JavaScript callback publishes to the runtime event broker; the cooperative scheduler creates handler tasks. In FLEditor WASM, the runner uses Asyncify to yield to the browser and resume scheduling while the root task is waiting, allowing WebSocket callbacks to enqueue and run event handlers.
+
+## Native server listener (archive 408)
+
+```flat
+use native sockets
+use native task
+#main
+  listener = sockets.wsListen('127.0.0.1', 8765, 128)
+  io.outln(listener)
+  stopped = sockets.wsStop(listener)
+  OK
+```
+
+`wsListen` and `wsStop` require a runtime-owned task and a build with
+`FLAT_WITH_WS_SERVER=1`. The listener is registered with the nonblocking
+I/O service; it is **not** a peer socket ID and must not be passed to
+`wsSend` or `task.spawnFor`. `wsStop` prevents new accepts but does not
+implicitly close already accepted peers. Port `0` requests an ephemeral
+port; this first language-level API returns the listener ID only, so a
+host should use the C runtime API to retrieve the actual bound port.
+Accepted peer handles and their event-source mapping are currently exposed
+through the C runtime API (`flat_runtime_ws_server_next_peer_ex`), not yet
+through a FlatL native function. Browser WASM does not provide a server
+listener and calls fail with `sockets.wsListen.failed`.
 
 ## Complete example: connect, subscribe, send, close
 
@@ -176,4 +235,4 @@ The repository's runtime-owned integration probe is:
 bin/run_tests 'flvm[75]' -v -e
 ```
 
-It compiles the FlatL probe, creates a `FlatRuntime`, starts a root task and a child task, and prints the value returned by `sockets.wsSupported()`. This is the appropriate support check; `bin/flatl crun` and `bin/flvm` run standalone VMs and do not install the socket task bridge.
+It compiles the FlatL probe, creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.wsSupported()`, and opens/stops a loopback listener on an ephemeral port. This is the appropriate support check; `bin/flatl crun` and `bin/flvm` run standalone VMs and do not install the socket task bridge.

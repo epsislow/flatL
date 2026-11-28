@@ -4,6 +4,8 @@ use native sockets
 #main
   child = task.spawn(#socketProbe)
   task.wait(child)
+  listenerTask = task.spawn(#socketServerProbe)
+  task.wait(listenerTask)
   io.outln('sockets-native-bridge-ok')
   OK
 
@@ -18,4 +20,9 @@ use native sockets
   textSent = sockets.wsSend(wsId, 'hello')
   binarySent = sockets.wsSendBinary(wsId, 'abc')
   closed = sockets.wsClose(wsId)
+  OK
+
+#socketServerProbe
+  listener = sockets.wsListen('127.0.0.1', 0)
+  stopped = sockets.wsStop(listener)
   OK

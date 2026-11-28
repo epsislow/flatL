@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 93
+desc = "runtime WebSocket server publishes open, receive, error and close through the socket event broker"
+kind = "exec"
+cmd = "make -s test-runtime-ws-event-broker TEST_BIN={tmp}/runtime_ws_event_broker_test && {tmp}/runtime_ws_event_broker_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-event-broker-ok"

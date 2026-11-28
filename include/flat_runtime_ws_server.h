@@ -35,6 +35,18 @@ int flat_runtime_ws_server_accept(FlatRuntime *runtime, uint64_t listener_id,
 int flat_runtime_ws_server_next_peer(FlatRuntime *runtime,
                                      uint64_t *out_listener_id,
                                      uint64_t *out_peer_id);
+/* Extended form that returns the unique runtime socket event source ID in
+ * the same dequeue operation. Prefer this when subscribing to peer events. */
+int flat_runtime_ws_server_next_peer_ex(FlatRuntime *runtime,
+                                        uint64_t *out_listener_id,
+                                        uint64_t *out_peer_id,
+                                        uint64_t *out_source_id);
+/* Resolve the runtime-wide socket event source ID for an upgraded peer.
+ * This ID is unique across WebSocket client and server adapters and can be
+ * passed to task.spawnFor(..., sourceKind='socket', ...). It remains available
+ * until the peer's queued CLOSE event has been published by the scheduler. */
+int flat_runtime_ws_server_peer_source_id(FlatRuntime *runtime, uint64_t peer_id,
+                                          uint64_t *out_source_id);
 int flat_runtime_ws_server_next_event(FlatRuntime *runtime,
                                       uint64_t *out_peer_id,
                                       FlatWsServerFrameEvent *out_event);
@@ -49,7 +61,9 @@ int flat_runtime_ws_server_send(FlatRuntime *runtime, uint64_t peer_id,
                                 unsigned long error_capacity);
 /* Enqueue a server frame for reactor-driven nonblocking delivery. Returns
  * 0=accepted, 1=bounded queue full (backpressure), -1=invalid/closed/error.
- * The payload is copied before return; delivery completes asynchronously.
+ * Each peer is limited to 4 MiB / 256 frames and the runtime aggregate to
+ * 16 MiB / 1024 frames. The payload is copied before return; delivery completes
+ * asynchronously.
  * Queueing opcode CLOSE rejects later sends and closes the peer after all
  * queued frames, including CLOSE, have flushed. */
 int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
