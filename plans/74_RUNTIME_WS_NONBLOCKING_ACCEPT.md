@@ -49,3 +49,14 @@ scheduler and preserve the existing registry ownership model.
 - Bounded outgoing queues and backpressure.
 - Event broker publication for connection/open/receive/close/error.
 - FlatL `sockets.wsListen()` / `sockets.wsStop()` surface.
+
+
+## Archive 397 follow-up — peer mutex lifetime
+
+A peer record is retained in the registry list after `close_peer()`. Therefore
+its send/receive mutexes must also remain initialized until
+`registry_destroy()`, which owns the single final destruction for all records.
+`close_peer()` now closes the native descriptor and marks it invalid but does
+not destroy those mutexes. This fixes Android bionic FORTIFY aborts when
+explicit peer close is followed by runtime destruction. The existing `flvm[85]`
+test covers multiple explicitly closed peers plus a still-open peer at teardown.

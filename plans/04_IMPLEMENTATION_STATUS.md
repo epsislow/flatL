@@ -1799,3 +1799,12 @@ Boundary: accepted peer HTTP Upgrade and frame operations remain synchronous.
 Per-peer readiness registration, incremental HTTP/frame parsing, outgoing
 queues/backpressure, event broker publication and FlatL `sockets.wsListen()`
 remain future work.
+
+
+## Archive 397 — Android FORTIFY double-destroy fix
+
+The user's Termux run exposed `FORTIFY: pthread_mutex_destroy called on a destroyed mutex` in `flvm#85`. The cause was a per-peer mutex lifetime mismatch: `flat_ws_server_registry_close_peer()` destroyed a peer's send/receive mutexes, but the closed `WsPeerRec` remained linked in the registry and `flat_ws_server_registry_destroy()` destroyed those same mutexes again. Linux testing did not expose this reliably; Android bionic FORTIFY did.
+
+Fixed ownership by keeping the peer mutexes alive after explicit peer close. `close_peer()` still waits for active operations, closes the native descriptor, and sets its value to -1. `registry_destroy()` is now the sole finalizer for each retained peer record's mutexes. The existing `flvm[85]` exercises two explicit peer closes followed by runtime destruction with a third peer still open.
+
+Validation in this environment: `make -j2 all` PASS; `flvm[85]` PASS; `flvm[76-85]` PASS (10/10). User should rerun `make test` on Termux to confirm the Android FORTIFY failure is resolved across the full suite.

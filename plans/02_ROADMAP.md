@@ -1339,3 +1339,11 @@ only the runtime lifecycle sources.
 - [ ] Add outgoing queues/backpressure and publish peer lifecycle/data events to the socket event broker.
 
 **Archive 396 boundary:** listener acceptance is now readiness-driven and nonblocking. Accepted peers are still handled by the synchronous HTTP Upgrade and frame APIs. There is no per-peer reactor registration, incremental parser, outgoing queue, or FlatL `sockets.wsListen()` yet. See `plans/73_RUNTIME_IO_SERVICE_THREAD.md` and `doc_src/WEBSOCKET_SERVER.md`.
+
+
+## Archive 397 — WebSocket peer mutex lifetime fix
+
+- [x] Keep per-peer send/receive mutexes initialized after `close_peer()` because the closed peer record remains in the registry.
+- [x] Make `registry_destroy()` the sole final owner of per-peer mutex destruction.
+- [x] Preserve `flvm[85]` coverage for explicitly closed peers followed by runtime destruction, including one peer left open for teardown.
+- [ ] Continue with incremental nonblocking HTTP Upgrade and per-peer WebSocket frame state machines.

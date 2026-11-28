@@ -221,3 +221,21 @@ wrapper, and explicit peer/listener close. Focused validation:
 ```sh
 bin/run_tests 'flvm[76-85]' -v -e
 ```
+
+
+## Peer mutex lifetime correction (archive 397)
+
+Closed peer records remain linked in `FlatWsServerRegistry` until registry
+destruction. `flat_ws_server_registry_close_peer()` shuts down and closes the
+native descriptor, marks the record's descriptor invalid, and waits for active
+operations to finish. It deliberately does **not** destroy the record's
+send/receive mutexes. `flat_ws_server_registry_destroy()` owns their single
+final destruction for every peer record, including records explicitly closed
+earlier.
+
+This avoids destroying the same pthread mutex twice when a caller closes a
+peer and subsequently destroys the runtime. Android bionic's fortified
+`pthread_mutex_destroy()` detects that misuse and aborts with
+`FORTIFY: pthread_mutex_destroy called on a destroyed mutex`. The regression
+path is covered by `flvm[85]`: it explicitly closes two accepted peers, leaves
+a third peer open, closes the listener, and then destroys the runtime.

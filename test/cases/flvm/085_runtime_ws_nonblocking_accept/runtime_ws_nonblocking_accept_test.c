@@ -96,7 +96,9 @@ int main(void) {
     if (rc!=1 || queued_listener!=listener_id || !accepted_peer_id) {
         fprintf(stderr,"third peer was not accepted\n"); rc=18; goto done;
     }
-    /* Leave this peer open: runtime destruction must close it after joining I/O. */
+    /* Leave this peer open: registry destruction closes it after joining I/O.
+     * Earlier peers were explicitly closed; their mutexes must remain alive
+     * until registry destruction, which owns their one-time finalization. */
     if (flat_runtime_ws_server_close_listener(runtime,listener_id)!=0) {
         fprintf(stderr,"listener close failed\n"); rc=11; goto done;
     }
