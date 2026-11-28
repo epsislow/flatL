@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 90
+desc = "runtime WebSocket outbound queue delivers large frames through bounded nonblocking partial writes"
+kind = "exec"
+cmd = "make -s test-runtime-ws-outbound-queue TEST_BIN={tmp}/runtime_ws_outbound_queue_test && {tmp}/runtime_ws_outbound_queue_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-outbound-queue-ok"

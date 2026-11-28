@@ -1301,7 +1301,8 @@ backends remain future work.
 - [x] Destroy the server registry before the reactor during runtime teardown; verify implicit listener cleanup.
 - [ ] Register listener descriptors with the reactor and add a single runtime-owned I/O service thread.
 - [ ] Implement nonblocking accept and incremental HTTP Upgrade/frame state machines.
-- [ ] Add outgoing queues/backpressure and publish peer lifecycle/data events to the socket event broker.
+- [x] Add a bounded per-peer nonblocking outbound queue with partial writes and WRITE readiness.
+- [ ] Route automatic PONG/CLOSE responses through the outbound queue and publish peer lifecycle/data events to the socket event broker.
 
 **Archive 393 boundary:** FlatRuntime now owns the registry and reactor resources, but the wrappers still delegate to the synchronous registry. No server descriptor is registered with the reactor yet, and no background I/O loop or FlatL `sockets.wsListen()` exists. See `plans/72_RUNTIME_OWNED_WEBSOCKET_SERVER.md`.
 
@@ -1336,7 +1337,8 @@ only the runtime lifecycle sources.
 - [x] Add nonblocking `flat_runtime_ws_server_next_peer()` and preserve `accept()` as a queue-backed waiting wrapper.
 - [x] Remove listener readiness registration before closing its registry entry; join the service before registry teardown.
 - [ ] Add incremental nonblocking HTTP Upgrade and per-peer WebSocket frame state machines.
-- [ ] Add outgoing queues/backpressure and publish peer lifecycle/data events to the socket event broker.
+- [x] Add a bounded per-peer nonblocking outbound queue with partial writes and WRITE readiness.
+- [ ] Route automatic PONG/CLOSE responses through the outbound queue and publish peer lifecycle/data events to the socket event broker.
 
 **Archive 396 boundary:** listener acceptance is now readiness-driven and nonblocking. Accepted peers are still handled by the synchronous HTTP Upgrade and frame APIs. There is no per-peer reactor registration, incremental parser, outgoing queue, or FlatL `sockets.wsListen()` yet. See `plans/73_RUNTIME_IO_SERVICE_THREAD.md` and `doc_src/WEBSOCKET_SERVER.md`.
 
@@ -1426,6 +1428,19 @@ yet implemented. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
 - [x] Route `flvm[81]`, `flvm[82]`, `flvm[85]`, `flvm[87]` and `flvm[89]` through the existing `FLVM_TEST_COMMON_OBJ` cache.
 - [x] Keep each harness source compiled and linked independently; preserve all test assertions and runtime behavior.
 - [x] Preserve configuration-keyed object directories and generated header dependency files.
-- [ ] Confirm cold-cache and warm-cache full-suite timings on Termux.
+- [x] Confirm cold-cache and warm-cache full-suite timings on Termux (3:52.253 first run; 2:52.667 warm run, 1208/1208 passing).
 
 **Archive 403 boundary:** this is a Makefile/test-infrastructure optimization only. The first invocation builds the shared object cache; subsequent runtime integration harnesses should only compile their own test source and link cached common objects. See `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.
+
+
+### Archive 404 — runtime WebSocket outbound queue
+- [x] Add per-peer encoded-frame FIFO queues bounded to 4 MiB and 256 frames.
+- [x] Add nonblocking partial writes with a 64 KiB per-callback budget and exact offsets.
+- [x] Toggle reactor WRITE interest only while queued frames remain.
+- [x] Expose `flat_runtime_ws_server_send_queued()` with explicit backpressure.
+- [x] Preserve synchronous `flat_runtime_ws_server_send()` for compatibility.
+- [x] Add `flvm#90` for oversized-frame rejection and multi-megabyte delivery to a delayed reader.
+- [ ] Queue automatic control responses and implement close-after-flush behavior.
+- [ ] Publish WebSocket lifecycle/data events through the runtime event broker and expose FlatL server natives.
+
+**Archive 404 boundary:** explicit queued server sends are readiness-driven and bounded. Existing synchronous send and legacy automatic PONG/CLOSE behavior remain for compatibility; automatic control responses are not yet routed through the queue. No FlatL server listener API is exposed yet. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md`.

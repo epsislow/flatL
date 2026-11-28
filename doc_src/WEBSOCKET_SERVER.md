@@ -62,8 +62,8 @@ bin/run_tests 'flvm[76-78]' -v -e
 
 ## Remaining layers
 
-- Add a runtime-owned nonblocking outbound queue with partial writes,
-  WRITE readiness and bounded backpressure.
+- Route automatic PONG/CLOSE responses through the outbound queue and add
+  close-after-flush handling.
 - Publish peer lifecycle and message events through the runtime socket event
   broker so FlatL handlers can consume them.
 - Add FlatL `sockets.wsListen()` / `sockets.wsStop()` and server/client E2E tests.
@@ -372,8 +372,10 @@ queue for one peer: it returns TEXT/BINARY messages in the original
 and echoes CLOSE before returning 2. It polls the runtime queue using the
 provided timeout. Hosts should use either `next_event()` or `receive()` for a
 given peer, not both concurrently, because both APIs consume from the same
-queue. `flat_runtime_ws_server_send()` remains synchronous; its low-level write
-path waits for writable readiness when the socket is nonblocking.
+queue. `flat_runtime_ws_server_send()` remains synchronous for compatibility. New
+code can use `flat_runtime_ws_server_send_queued()` to copy a frame into the
+bounded per-peer queue and return immediately; the runtime I/O service performs
+partial writes using WRITE readiness. See the archive 404 section below.
 
 PING/PONG/CLOSE are exposed as events through `next_event()`; automatic
 responses are only applied by the compatibility `receive()` wrapper. The
@@ -387,3 +389,28 @@ response. Run:
 ```sh
 bin/run_tests 'flvm[85-89]' -v -e
 ```
+
+## Runtime outbound queue (archive 404)
+
+`flat_runtime_ws_server_send_queued()` copies and enqueues one unmasked server
+frame for reactor-driven delivery. It returns immediately and does not wait for
+the remote peer to read. The result is `0` when the frame is accepted, `1` when
+bounded queue capacity applies backpressure, and `-1` for invalid arguments,
+a closed peer, allocation failure, or reactor-registration failure. A successful
+return means the frame was accepted for asynchronous delivery, not that all
+bytes have reached the network.
+
+Each peer has an outbound queue bounded to 4 MiB of encoded frame bytes and
+256 frames. Frames larger than the queue's byte capacity are rejected before
+the payload is copied. The I/O service enables WRITE readiness while a queue is
+nonempty. Each readiness callback writes at most 64 KiB, retains the exact
+partial-write offset, and disables WRITE interest once the queue drains. A
+would-block result leaves the frame queued for the next WRITE notification.
+Queue memory is released when the peer is closed or the registry is destroyed.
+
+`flat_runtime_ws_server_send()` remains the synchronous compatibility API.
+New event-driven integrations should prefer `send_queued()` so application
+threads do not wait for socket writability. The I/O callback remains transport-
+only and never executes FlatL code. `flvm#90` verifies oversized-frame
+backpressure and delivery of a multi-megabyte BINARY frame while the client
+initially delays reads and constrains its receive window.

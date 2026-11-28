@@ -1236,3 +1236,8 @@ test-websocket-server-incremental-upgrade:
 .PHONY: test-runtime-ws-frame-events
 test-runtime-ws-frame-events: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/089_runtime_ws_frame_events/runtime_ws_frame_events_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
+# Runtime reactor drives bounded WebSocket outbound queues and partial writes.
+.PHONY: test-runtime-ws-outbound-queue
+test-runtime-ws-outbound-queue: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/090_runtime_ws_outbound_queue/runtime_ws_outbound_queue_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm

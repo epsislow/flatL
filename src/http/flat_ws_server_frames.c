@@ -54,6 +54,59 @@ static int writen(WsFd fd,const unsigned char*p,size_t n){size_t o=0;while(o<n){
 }
 static int utf8ok(const unsigned char *s, size_t n);
 static int closecode(unsigned c);
+int flat_ws_server_frame_encode(FlatWsServerOpcode op,const void*data,
+                                unsigned long len,unsigned char**out_data,
+                                size_t*out_length,char*err,unsigned long cap){
+ unsigned char *frame;size_t hn=2,total;uint64_t n=len;unsigned i;
+ if(out_data) *out_data=NULL;
+ if(out_length) *out_length=0;
+ if(!out_data||!out_length||(!data&&len)||!(op==1||op==2||op==8||op==9||op==10)||((op&8)&&len>125)){
+  ferr(err,cap,"invalid WebSocket send arguments");return -1;
+ }
+ if(op==FLAT_WS_SERVER_TEXT&&!utf8ok((const unsigned char*)data,(size_t)len)){
+  ferr(err,cap,"WebSocket text payload is not valid UTF-8");return -1;
+ }
+ if(op==FLAT_WS_SERVER_CLOSE&&(len==1||(len>=2&&
+    (!closecode(((unsigned)((const unsigned char*)data)[0]<<8)|((const unsigned char*)data)[1])||
+     !utf8ok((const unsigned char*)data+2,(size_t)len-2))))){
+  ferr(err,cap,"invalid WebSocket close payload");return -1;
+ }
+ if(len<126)hn=2;else if(len<=65535)hn=4;else hn=10;
+ if((uint64_t)len>(uint64_t)(SIZE_MAX-hn)){ferr(err,cap,"WebSocket frame too large");return -1;}
+ total=hn+(size_t)len;frame=(unsigned char*)malloc(total?total:1);if(!frame){ferr(err,cap,"out of memory");return -1;}
+ frame[0]=(unsigned char)(0x80|op);
+ if(len<126)frame[1]=(unsigned char)len;
+ else if(len<=65535){frame[1]=126;frame[2]=(unsigned char)(len>>8);frame[3]=(unsigned char)len;}
+ else{frame[1]=127;for(i=0;i<8;i++)frame[2+i]=(unsigned char)(n>>(56-8*i));}
+ if(len)memcpy(frame+hn,data,(size_t)len);
+ *out_data=frame;*out_length=total;if(err&&cap)err[0]=0;return 0;
+}
+int flat_ws_server_peer_send_bytes_nonblocking(intptr_t peer,const unsigned char*data,
+                                                size_t length,size_t*out_sent){
+ WsFd fd=(WsFd)peer;
+ if(out_sent)*out_sent=0;
+ if(peer==(intptr_t)-1||(!data&&length)||!out_sent)return -1;
+ if(!length)return 0;
+#ifdef _WIN32
+ {int n=send(fd,(const char*)data,(int)(length>65536?65536:length),0);
+  if(n>0){*out_sent=(size_t)n;return 0;}
+  if(n==0)return -1;
+  {int e=WSAGetLastError();if(e==WSAEWOULDBLOCK||e==WSAEINTR)return 1;}return -1;}
+#else
+ {size_t amount=length>65536?65536:length;ssize_t n=send(fd,data,amount,
+#ifdef MSG_NOSIGNAL
+ MSG_NOSIGNAL
+#else
+ 0
+#endif
+ );
+  if(n>0){*out_sent=(size_t)n;return 0;}
+  if(n==0)return -1;
+  if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)return 1;
+  return -1;}
+#endif
+}
+
 int flat_ws_server_peer_send(intptr_t peer,FlatWsServerOpcode op,const void*data,unsigned long len,char*err,unsigned long cap){
  unsigned char h[10];size_t hn=2;uint64_t n=len;WsFd fd=(WsFd)peer;
  if(peer==(intptr_t)-1||(!data&&len)||!(op==1||op==2||op==8||op==9||op==10)||((op&8)&&len>125)){

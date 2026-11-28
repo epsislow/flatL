@@ -44,6 +44,11 @@ int flat_ws_server_registry_frame_read(FlatWsServerRegistry *, uint64_t,
                                        FlatWsServerFrameEvent *, char *, unsigned long);
 int flat_ws_server_registry_send(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
                                  const void *, unsigned long, char *, unsigned long);
+/* Queue one encoded server frame without blocking. Returns 0=queued, 1=backpressure, -1=error. */
+int flat_ws_server_registry_send_enqueue(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
+                                         const void *, unsigned long, char *, unsigned long);
+/* Flush at most one bounded write quantum. Returns 0=drained, 1=still pending, -1=I/O error. */
+int flat_ws_server_registry_send_flush(FlatWsServerRegistry *, uint64_t, int *, char *, unsigned long);
 int flat_ws_server_registry_receive(FlatWsServerRegistry *, uint64_t, long, unsigned long,
                                     FlatWsServerMessage *, char *, unsigned long);
 int flat_ws_server_registry_close_peer(FlatWsServerRegistry *, uint64_t);

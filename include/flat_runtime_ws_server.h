@@ -41,10 +41,19 @@ int flat_runtime_ws_server_next_event(FlatRuntime *runtime,
 int flat_runtime_ws_server_upgrade(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, char *error,
                                    unsigned long error_capacity);
+/* Synchronous compatibility send. Prefer send_queued() for reactor-driven
+ * nonblocking delivery from runtime/event-driven applications. */
 int flat_runtime_ws_server_send(FlatRuntime *runtime, uint64_t peer_id,
                                 FlatWsServerOpcode opcode, const void *data,
                                 unsigned long length, char *error,
                                 unsigned long error_capacity);
+/* Enqueue a server frame for reactor-driven nonblocking delivery. Returns
+ * 0=accepted, 1=bounded queue full (backpressure), -1=invalid/closed/error.
+ * The payload is copied before return; delivery completes asynchronously. */
+int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                       FlatWsServerOpcode opcode, const void *data,
+                                       unsigned long length, char *error,
+                                       unsigned long error_capacity);
 int flat_runtime_ws_server_receive(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, unsigned long max_message_bytes,
                                    FlatWsServerMessage *out_message, char *error,

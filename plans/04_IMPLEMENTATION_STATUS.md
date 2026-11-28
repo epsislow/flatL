@@ -1912,5 +1912,37 @@ list directly for every case. This bypassed the existing configuration-keyed
 objects; only each case's own C harness is compiled per invocation. Test logic,
 assertions, timeouts and runtime code are unchanged. The Makefile checksum
 changes the cache key once, so the first post-update run is a cold cache; later
-cases reuse the object files and `.d` header dependencies. User confirmation of
-Termux cold/warm timing is pending. See `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.
+cases reuse the object files and `.d` header dependencies. User validation on
+Termux: 1208/1208 passed in 3:52.253 on the first run and 2:52.667 on the warm
+run, confirming the intended cache reuse. See `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.
+
+
+### Archive 404 — bounded nonblocking WebSocket outbound queue
+
+Added a per-peer FIFO of encoded, unmasked server frames to the native WebSocket
+registry. Each queue is bounded to 4 MiB and 256 frames. Oversized frames are
+rejected before payload copying; queue-full/oversized results use return code
+`1` to signal backpressure. TEXT UTF-8 and control-frame payloads are validated
+when encoding.
+
+Added a nonblocking raw socket send primitive and a registry flush operation.
+The runtime I/O callback now handles WRITE readiness, advances at most 64 KiB
+per callback, retains partial offsets, and modifies interest back to READ-only
+when the queue drains. Queue buffers are freed when peers close.
+
+Added `flat_runtime_ws_server_send_queued()`: return `0` means the payload was
+copied into the queue, `1` means bounded backpressure, and `-1` means invalid,
+closed, or I/O error. The synchronous `flat_runtime_ws_server_send()` API is
+unchanged for compatibility. Automatic PONG/CLOSE responses still use the
+legacy synchronous path and are intentionally not migrated in this increment.
+
+Added `flvm#90`, which verifies oversized-frame backpressure and sends a
+3 MiB BINARY frame to a client that delays reads and constrains its receive
+window, exercising repeated partial-write readiness. Validation: `make -j2 all`
+PASS; `flvm[85-90]` PASS (6/6); `make docs` PASS. Full-suite validation is
+left for the user's Termux run.
+
+Boundary: automatic control responses, close-after-flush, global runtime memory
+accounting, socket event-broker publication, and FlatL server natives remain
+pending. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md` and
+`doc_src/WEBSOCKET_SERVER.md`.

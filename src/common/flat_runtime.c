@@ -396,6 +396,30 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
 
     if (event->token & FLAT_RUNTIME_WS_PEER_TOKEN) {
         uint64_t peer_id = event->token & ~FLAT_RUNTIME_WS_PEER_TOKEN;
+        if (event->events & FLAT_IO_EVENT_WRITE) {
+            intptr_t write_descriptor = (intptr_t)-1;
+            int pending = 0;
+            int flush_rc;
+            runtime_lock(runtime);
+            if (flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+                    peer_id, &write_descriptor) != 0) {
+                runtime_unlock(runtime);
+                return;
+            }
+            flush_rc = flat_ws_server_registry_send_flush(
+                runtime->ws_server_registry, peer_id, &pending, NULL, 0);
+            if (flush_rc < 0) {
+                (void)flat_io_service_remove(runtime->io_service, write_descriptor);
+                runtime_unlock(runtime);
+                (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry,
+                                                          peer_id);
+                return;
+            }
+            (void)flat_io_service_modify(runtime->io_service, write_descriptor,
+                FLAT_IO_EVENT_READ | (pending ? FLAT_IO_EVENT_WRITE : 0), event->token);
+            runtime_unlock(runtime);
+            if (!(event->events & FLAT_IO_EVENT_READ)) return;
+        }
         for (;;) {
             intptr_t descriptor = (intptr_t)-1;
             unsigned wanted = 0;
@@ -3297,6 +3321,37 @@ int flat_runtime_ws_server_send(FlatRuntime *runtime, uint64_t peer_id,
     return flat_ws_server_registry_send(runtime->ws_server_registry, peer_id,
         opcode, data, length, error, error_capacity);
 }
+int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                       FlatWsServerOpcode opcode, const void *data,
+                                       unsigned long length, char *error,
+                                       unsigned long error_capacity) {
+    intptr_t descriptor = (intptr_t)-1;
+    int rc;
+    if (!runtime || !runtime->ws_server_registry || !runtime->io_service ||
+        flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING) return -1;
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING ||
+        flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+                                                 peer_id, &descriptor) != 0) {
+        runtime_unlock(runtime);
+        if (error && error_capacity)
+            snprintf(error, (size_t)error_capacity, "unknown or closing WebSocket peer");
+        return -1;
+    }
+    rc = flat_ws_server_registry_send_enqueue(runtime->ws_server_registry,
+        peer_id, opcode, data, length, error, error_capacity);
+    if (rc == 0 && flat_io_service_modify(runtime->io_service, descriptor,
+            FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
+            FLAT_RUNTIME_WS_PEER_TOKEN | peer_id) != 0) {
+        (void)flat_io_service_remove(runtime->io_service, descriptor);
+        (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry, peer_id);
+        rc = -1;
+        if (error && error_capacity)
+            snprintf(error, (size_t)error_capacity, "unable to enable WebSocket write readiness");
+    }
+    runtime_unlock(runtime);
+    return rc;
+}
 static int runtime_ws_take_peer_event(FlatRuntime *runtime, uint64_t peer_id,
                                       FlatWsServerFrameEvent *out_event) {
     FlatRuntimeWsPendingEvent **link, *node = NULL;
@@ -3487,6 +3542,13 @@ int flat_runtime_ws_server_send(FlatRuntime *runtime, uint64_t peer_id,
                                 FlatWsServerOpcode opcode, const void *data,
                                 unsigned long length, char *error,
                                 unsigned long error_capacity) {
+    (void)runtime; (void)peer_id; (void)opcode; (void)data; (void)length;
+    (void)error; (void)error_capacity; return -1;
+}
+int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                       FlatWsServerOpcode opcode, const void *data,
+                                       unsigned long length, char *error,
+                                       unsigned long error_capacity) {
     (void)runtime; (void)peer_id; (void)opcode; (void)data; (void)length;
     (void)error; (void)error_capacity; return -1;
 }
