@@ -60,3 +60,38 @@ Archive 399 provides the nonblocking transport state machine only. It is not yet
 wired into `FlatRuntime` or the reactor; callers still drive `step()` manually.
 The runtime's existing `flat_runtime_ws_server_upgrade()` remains synchronous
 until the next integration increment.
+
+
+## Archive 400 — runtime/reactor integration
+
+- [x] Store the `FlatWsServerUpgrade` state in each registry-owned peer record.
+- [x] Expose registry operations to begin and advance an upgrade, retrieve the
+  borrowed peer descriptor, and report the owning listener ID.
+- [x] Register accepted peer descriptors with `FlatIoService` using READ
+  readiness while parsing headers and WRITE readiness while sending the 101
+  response.
+- [x] Use a high-bit peer-token namespace distinct from listener IDs; registry
+  IDs are constrained to the low 63-bit range.
+- [x] Publish accepted peer IDs only after the full 101 response is written.
+- [x] Preserve `flat_runtime_ws_server_upgrade()` as an idempotent compatibility
+  check for peers already upgraded by the runtime service.
+- [x] Serialize peer readiness updates against explicit close and clean up
+  pending upgrade states after joining the I/O service during runtime teardown.
+- [x] Add `flvm[87]` for split handshakes, independent progress across peers,
+  valid 101 responses, and pending-handshake teardown.
+
+### Validation
+
+- `make -j2 all`
+- `bin/run_tests 'flvm[85-87]' -v -e`
+- `make docs`
+- Full `make test` is required on the user's Termux environment before accepting
+  this archive as the new base.
+
+### Boundary
+
+The native runtime now drives HTTP Upgrade asynchronously, but all WebSocket
+frame receive/send operations are still synchronous. The next increment should
+introduce per-peer frame parsing state and readiness registration without
+executing VM code on the I/O thread. Handshake deadlines should be added with
+that lifecycle work or before exposing a long-running public listener API.

@@ -36,6 +36,7 @@ static int readn(WsFd fd,unsigned char *p,size_t n,long ms){size_t o=0;while(o<n
 static int writen(WsFd fd,const unsigned char*p,size_t n){size_t o=0;while(o<n){
 #ifdef _WIN32
  int k=send(fd,(const char*)p+o,(int)(n-o),0);
+ if(k<0){int e=WSAGetLastError();if(e==WSAEWOULDBLOCK||e==WSAEINTR){if(waitfd(fd,1,-1)>0)continue;}return -1;}
 #else
  ssize_t k=send(fd,p+o,n-o,
 #ifdef MSG_NOSIGNAL
@@ -44,8 +45,9 @@ static int writen(WsFd fd,const unsigned char*p,size_t n){size_t o=0;while(o<n){
  0
 #endif
  );
+ if(k<0){if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR){if(waitfd(fd,1,-1)>0)continue;}return -1;}
 #endif
- if(k<=0) return -1;
+ if(k==0) return -1;
  o+=(size_t)k;
  }
  return 0;

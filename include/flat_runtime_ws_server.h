@@ -12,8 +12,15 @@ extern "C" {
  * Listener readiness is monitored by one FlatIoService thread. Accepted peer IDs
  * are queued for the host and retrieved with next_peer(); the I/O thread never
  * executes VM code. Accepted IDs are held in a bounded queue (1024 entries).
- * The compatibility accept() API waits for that queue; next_peer() is nonblocking.
- * Upgrade and peer frame I/O remain synchronous at this stage. */
+ * The I/O service incrementally performs the HTTP Upgrade handshake for every
+ * accepted TCP peer. Peer IDs are published only after the 101 response has
+ * been fully written. The compatibility accept() API waits for that queue;
+ * next_peer() is nonblocking. The explicit upgrade() call remains as a
+ * compatibility check and succeeds for peers already upgraded by the service.
+ * After Upgrade, the same service incrementally decodes incoming WebSocket
+ * frames and places complete data/control events in a bounded queue (1024
+ * events / 16 MiB of payload). The I/O thread never executes VM code; the host
+ * polls next_event(). */
 int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
                                   uint16_t port, int backlog,
                                   uint64_t *out_listener_id,
@@ -22,12 +29,15 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
 int flat_runtime_ws_server_accept(FlatRuntime *runtime, uint64_t listener_id,
                                   long timeout_ms, uint64_t *out_peer_id,
                                   char *error, unsigned long error_capacity);
-/* Retrieve one peer accepted by the runtime I/O service. Returns 1 when a peer
- * is available, 0 when the queue is empty, and -1 on invalid/unsupported use.
+/* Retrieve one peer whose HTTP Upgrade handshake has completed. Returns 1
+ * when a peer is available, 0 when the queue is empty, and -1 on invalid/unsupported use.
  * The caller receives ownership of the peer ID, not its native descriptor. */
 int flat_runtime_ws_server_next_peer(FlatRuntime *runtime,
                                      uint64_t *out_listener_id,
                                      uint64_t *out_peer_id);
+int flat_runtime_ws_server_next_event(FlatRuntime *runtime,
+                                      uint64_t *out_peer_id,
+                                      FlatWsServerFrameEvent *out_event);
 int flat_runtime_ws_server_upgrade(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, char *error,
                                    unsigned long error_capacity);

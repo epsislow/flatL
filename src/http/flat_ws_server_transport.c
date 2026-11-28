@@ -222,6 +222,46 @@ int flat_ws_server_listener_accept(FlatWsServerListener *listener,
     return 0;
 }
 
+int flat_ws_server_peer_set_nonblocking(intptr_t peer, int enabled) {
+#ifdef _WIN32
+    u_long mode = enabled ? 1UL : 0UL;
+    if ((SOCKET)peer == INVALID_SOCKET) return -1;
+    return ioctlsocket((SOCKET)peer, FIONBIO, &mode) == 0 ? 0 : -1;
+#else
+    int flags;
+    if ((int)peer < 0) return -1;
+    flags = fcntl((int)peer, F_GETFL, 0);
+    if (flags < 0) return -1;
+    if (enabled) flags |= O_NONBLOCK;
+    else flags &= ~O_NONBLOCK;
+    return fcntl((int)peer, F_SETFL, flags) == 0 ? 0 : -1;
+#endif
+}
+
+int flat_ws_server_peer_recv_nonblocking(intptr_t peer, unsigned char *buffer,
+                                         size_t capacity, size_t *out_received) {
+    if (out_received) *out_received = 0;
+    if (!buffer || !capacity || !out_received || peer == (intptr_t)-1) return -1;
+#ifdef _WIN32
+    {
+        int n = recv((SOCKET)peer, (char *)buffer,
+                     capacity > (size_t)INT_MAX ? INT_MAX : (int)capacity, 0);
+        if (n > 0) { *out_received = (size_t)n; return 1; }
+        if (n == 0) return -1;
+        if (WSAGetLastError() == WSAEWOULDBLOCK || WSAGetLastError() == WSAEINTR) return 0;
+        return -1;
+    }
+#else
+    {
+        ssize_t n = recv((int)peer, buffer, capacity, 0);
+        if (n > 0) { *out_received = (size_t)n; return 1; }
+        if (n == 0) return -1;
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
+        return -1;
+    }
+#endif
+}
+
 void flat_ws_server_peer_shutdown(intptr_t peer) {
 #ifdef _WIN32
     if ((SOCKET)peer != INVALID_SOCKET) (void)shutdown((SOCKET)peer, SD_BOTH);
@@ -535,6 +575,11 @@ int flat_ws_server_upgrade_step(FlatWsServerUpgrade *u,
     u->complete = 1;
     if (error && error_capacity) error[0] = '\0';
     return 1;
+}
+
+unsigned flat_ws_server_upgrade_wanted_events(const FlatWsServerUpgrade *u) {
+    if (!u || u->failed || u->complete) return 0;
+    return u->response_ready ? 2u : 1u;
 }
 
 void flat_ws_server_upgrade_destroy(FlatWsServerUpgrade *u) {

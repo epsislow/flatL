@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 89
+desc = "runtime I/O service incrementally decodes WebSocket frames and queues bounded peer events"
+kind = "exec"
+cmd = "make -s test-runtime-ws-frame-events TEST_BIN={tmp}/runtime_ws_frame_events_test && {tmp}/runtime_ws_frame_events_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-frame-events-ok"

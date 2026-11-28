@@ -38,13 +38,11 @@ read timeout, `2` after acknowledging a close frame, and `-1` for protocol or
 I/O errors. The caller releases returned data with
 `flat_ws_server_message_free()`. The accepted peer remains caller-owned.
 
-This remains a transport/protocol foundation rather than a runtime-managed
-server: event publication, client registry, and FlatL listener operations are
-not yet implemented. Timeouts currently apply to each individual readiness
-wait, not as one absolute deadline for the complete frame/message operation.
-
-The listener is native-only. Browser WASM cannot bind a TCP listening socket;
-Node.js-hosted WASM support is not part of this implementation increment.
+The server is now owned by `FlatRuntime` and monitored by one `FlatIoService`
+thread. Listener acceptance and HTTP Upgrade are readiness-driven; upgraded
+peers are also decoded incrementally and incoming frame events are queued for
+the host. The server remains native-only. Browser WASM cannot bind a TCP
+listening socket; Node.js-hosted WASM support is not part of this implementation.
 
 ## Validation
 
@@ -62,13 +60,13 @@ Run it with:
 bin/run_tests 'flvm[76-78]' -v -e
 ```
 
-## Planned next layers
+## Remaining layers
 
-- Per-client lifecycle and server registry in `FlatRuntime`.
-- Publish `connection` on the listener's shared `socket` event source; accepted
-  peers receive their own numeric socket IDs and use `open`, `receive`,
-  `close`, and `error` events.
-- FlatL `sockets.wsListen()` / `sockets.wsStop()` and server/client E2E tests.
+- Add a runtime-owned nonblocking outbound queue with partial writes,
+  WRITE readiness and bounded backpressure.
+- Publish peer lifecycle and message events through the runtime socket event
+  broker so FlatL handlers can consume them.
+- Add FlatL `sockets.wsListen()` / `sockets.wsStop()` and server/client E2E tests.
 
 
 ## Native server registry (archive 391)
@@ -269,4 +267,123 @@ layer. Run the focused suite with:
 
 ```sh
 bin/run_tests 'flvm[77-86]' -v -e
+```
+
+## Runtime-driven incremental HTTP Upgrade (archive 400)
+
+The runtime I/O service now owns the progression of the HTTP Upgrade handshake
+for every accepted TCP peer. `FlatWsServerRegistry` stores the per-peer upgrade
+state, and the runtime registers each peer descriptor with the reactor using a
+separate high-bit token namespace (registry IDs remain below bit 63). READ
+readiness advances bounded request parsing; once the request is complete, the
+registration switches to WRITE readiness while the `101 Switching Protocols`
+response is partially written.
+
+A peer is published through `flat_runtime_ws_server_next_peer()` or the
+queue-backed `flat_runtime_ws_server_accept()` only after the complete 101
+response has been written. This keeps the host-facing accepted-peer queue
+protocol-ready while preserving the explicit `flat_runtime_ws_server_upgrade()`
+API as an idempotent compatibility check. Invalid or disconnected handshakes
+are removed from the reactor and closed without blocking the I/O thread.
+
+The callback performs only native registry and reactor work. It does not execute
+VM code or publish FlatValues. Peer close is serialized against the final
+registry-step/reactor-interest update so a stale readiness callback cannot
+re-register a descriptor after explicit close. Runtime destruction still joins
+the I/O service before destroying registry-owned upgrade states and descriptors.
+
+`flvm[87]` verifies that a partial handshake is not published, a second peer can
+complete while the first is waiting for more bytes, both 101 responses are
+valid, and a peer left mid-handshake is cleaned up during runtime teardown.
+Focused validation:
+
+```sh
+bin/run_tests 'flvm[85-87]' -v -e
+```
+
+Incremental WebSocket frame parsing/writing, handshake deadlines, bounded
+outgoing queues/backpressure, event-broker publication, and FlatL server APIs
+remain future work.
+
+
+## Incremental frame decoder (archive 401)
+
+The transport now exposes an opaque `FlatWsServerFrameReader` for incremental
+RFC 6455 client-frame decoding. It is deliberately independent of sockets and
+readiness: the caller supplies each available byte slice to
+`flat_ws_server_frame_reader_feed()`. The decoder reports the exact prefix
+consumed and emits at most one event per call, so any unconsumed suffix can be
+retained by the caller. A return value of 0 means more bytes are needed, 1
+means one event is ready, and -1 means the reader has entered a failed state.
+
+The decoder requires client masking, rejects RSV bits and unsupported opcodes,
+validates canonical extended payload lengths and control-frame constraints,
+checks the configured message limit, and reassembles continuation frames.
+Control frames may be interleaved with fragmented data messages. Completed text
+messages are UTF-8 validated; CLOSE payloads are checked for valid close codes
+and UTF-8 reasons. TEXT/BINARY events carry complete messages, while PING, PONG
+and CLOSE are exposed as control events. The decoder does not send PONG or
+CLOSE responses: those will be queued by the runtime's future nonblocking
+writer so partial writes and backpressure remain centralized.
+
+`flvm[88]` covers byte-at-a-time delivery, fragmented text with an interleaved
+PING, 16-bit payload lengths, exact consumed-byte boundaries, and malformed
+frames. The existing synchronous `flat_ws_server_peer_receive()` API remains
+unchanged. The next step is to attach a reader to each upgraded registry peer,
+drive it from READ readiness, and queue emitted events without executing VM
+code on the I/O thread. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
+
+## Runtime-driven incremental frame input (archive 402)
+
+After the runtime-driven HTTP Upgrade completes, each peer is armed with its own
+`FlatWsServerFrameReader` and remains registered with `FlatIoService` for READ
+readiness. The socket is switched to nonblocking mode for this phase. The I/O
+callback reads available bytes, preserves any unconsumed suffix, and feeds the
+incremental decoder until the socket would block. The callback keeps draining
+already-buffered frame bytes so a partial suffix cannot be stranded after the
+kernel receive buffer becomes empty.
+
+Complete TEXT/BINARY messages and PING/PONG/CLOSE control frames are copied into
+a runtime-owned event queue. The queue is bounded to 1024 events and 16 MiB of
+queued payload. If it fills, the affected peer is closed rather than allowing
+unbounded memory growth. The
+I/O thread performs no VM execution and creates no `FlatValue` objects.
+
+The host can retrieve one event without blocking:
+
+```c
+uint64_t peer_id = 0;
+FlatWsServerFrameEvent event;
+int rc = flat_runtime_ws_server_next_event(runtime, &peer_id, &event);
+if (rc == 1) {
+    /* inspect event.opcode, event.data and event.length */
+    flat_ws_server_frame_event_free(&event);
+}
+```
+
+The event's payload ownership transfers to the caller; release it with
+`flat_ws_server_frame_event_free()`. `next_event()` returns 1 for an event, 0
+when the queue is empty, and -1 for invalid use. Events are globally ordered by
+the runtime queue and carry their peer ID.
+
+The legacy `flat_runtime_ws_server_receive()` wrapper now consumes this same
+queue for one peer: it returns TEXT/BINARY messages in the original
+`FlatWsServerMessage` shape, automatically answers PING with PONG, ignores PONG,
+and echoes CLOSE before returning 2. It polls the runtime queue using the
+provided timeout. Hosts should use either `next_event()` or `receive()` for a
+given peer, not both concurrently, because both APIs consume from the same
+queue. `flat_runtime_ws_server_send()` remains synchronous; its low-level write
+path waits for writable readiness when the socket is nonblocking.
+
+PING/PONG/CLOSE are exposed as events through `next_event()`; automatic
+responses are only applied by the compatibility `receive()` wrapper. The
+runtime-owned nonblocking outbound queue, partial writes, WRITE readiness,
+and explicit backpressure policy remain the next transport increment.
+
+`flvm#89` exercises a complete runtime handshake, byte-at-a-time TEXT input,
+PING event delivery, the compatibility receive path, and the automatic PONG
+response. Run:
+
+```sh
+bin/run_tests 'flvm[85-89]' -v -e
 ```

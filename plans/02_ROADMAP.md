@@ -1359,3 +1359,65 @@ only the runtime lifecycle sources.
 - [ ] Add handshake deadlines, nonblocking frame parsing/writing, outgoing queues/backpressure, event publication and FlatL server APIs.
 
 **Archive 399 boundary:** the incremental HTTP Upgrade engine is implemented and tested at the transport layer, but is not yet integrated with the runtime I/O service. The existing runtime upgrade wrapper remains synchronous. See `plans/75_RUNTIME_WS_INCREMENTAL_UPGRADE.md`.
+
+
+## Archive 400 — runtime-driven nonblocking WebSocket HTTP Upgrade
+
+- [x] Attach an incremental `FlatWsServerUpgrade` state to registry-owned peers.
+- [x] Drive request reads and partial 101 response writes from `FlatIoService`
+  READ/WRITE readiness, without blocking the service thread.
+- [x] Separate listener and peer registration tokens with a high-bit namespace.
+- [x] Publish peer IDs only after the HTTP Upgrade response is fully written;
+  keep the explicit upgrade wrapper idempotent for compatibility.
+- [x] Serialize peer close with readiness-interest changes and destroy pending
+  upgrade state only after the service thread has joined.
+- [x] Add `flvm[87]` for independent progress of multiple handshakes and
+  mid-handshake runtime teardown.
+- [ ] Add handshake deadlines and incremental per-peer WebSocket frame parsing
+  and writing.
+- [ ] Add bounded outgoing queues/backpressure and publish peer lifecycle/data
+  events through the runtime socket event source.
+- [ ] Expose FlatL `sockets.wsListen()` / `sockets.wsStop()` APIs.
+
+**Archive 400 boundary:** HTTP Upgrade is now driven by the runtime I/O service;
+peer frame I/O remains synchronous and no server events or FlatL listener APIs
+are exposed yet. See `plans/75_RUNTIME_WS_INCREMENTAL_UPGRADE.md` and
+`doc_src/WEBSOCKET_SERVER.md`.
+
+
+### Archive 401 — incremental WebSocket frame decoder
+- [x] Add a socket-independent incremental RFC 6455 frame reader with exact
+  consumed-byte reporting and one-event-per-feed semantics.
+- [x] Validate masking, opcodes, RSV bits, canonical payload lengths, control
+  frames, close payloads, UTF-8 text, and configured message limits.
+- [x] Reassemble fragmented data messages while permitting interleaved control
+  frames; expose PING/PONG/CLOSE events to the caller.
+- [x] Add `flvm[88]` for split input, fragmentation, control interleaving,
+  extended lengths, and protocol-error cases.
+- [ ] Integrate frame readers into registry-owned peers and drive them from
+  `FlatIoService` READ readiness.
+- [ ] Add bounded receive queues and nonblocking outgoing frame queues with
+  partial-write handling and backpressure.
+- [ ] Publish server peer/message events through the runtime socket event source
+  and expose FlatL `sockets.wsListen()` / `sockets.wsStop()`.
+
+**Archive 401 boundary:** incremental frame decoding is implemented and tested
+as a transport primitive, but the runtime still uses synchronous peer send and
+receive APIs. The decoder intentionally reports control events rather than
+writing PONG/CLOSE responses; runtime-owned queues and READ/WRITE integration
+are the next step. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
+
+### Archive 402 — runtime-driven WebSocket frame input
+- [x] Attach per-peer incremental frame readers after HTTP Upgrade.
+- [x] Drive nonblocking frame reads from `FlatIoService` READ readiness.
+- [x] Preserve unconsumed input and queue complete data/control events with a
+  1024-event runtime bound.
+- [x] Add host polling API `flat_runtime_ws_server_next_event()` and retain
+  compatibility receive semantics through the runtime event queue.
+- [ ] Add nonblocking outbound queues, partial writes and backpressure.
+- [ ] Bridge peer/message lifecycle into the runtime socket event broker and
+  expose FlatL `sockets.wsListen()` / `sockets.wsStop()`.
+
+**Archive 402 boundary:** incoming frame decoding is runtime-driven; outbound
+writes remain synchronous, and FlatL event publication/listener APIs are not
+yet implemented. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.

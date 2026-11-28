@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 87
+desc = "runtime I/O service advances multiple WebSocket HTTP Upgrade handshakes independently without blocking"
+kind = "exec"
+cmd = "make -s test-runtime-ws-incremental-upgrade TEST_BIN={tmp}/runtime_ws_incremental_upgrade_test && {tmp}/runtime_ws_incremental_upgrade_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-incremental-upgrade-ok"

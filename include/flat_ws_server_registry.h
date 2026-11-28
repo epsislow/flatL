@@ -23,6 +23,25 @@ int flat_ws_server_registry_accept(FlatWsServerRegistry *, uint64_t, long,
                                    uint64_t *, char *, unsigned long);
 int flat_ws_server_registry_upgrade(FlatWsServerRegistry *, uint64_t, long,
                                     char *, unsigned long);
+/* Runtime reactor integration for an accepted peer. begin() switches the
+ * socket to nonblocking mode and returns its borrowed descriptor. step()
+ * advances one readiness-driven handshake step: 0=pending, 1=complete,
+ * -1=failed; out_events is the next READ/WRITE interest mask. */
+int flat_ws_server_registry_peer_descriptor(FlatWsServerRegistry *, uint64_t,
+                                            intptr_t *out_descriptor);
+int flat_ws_server_registry_peer_listener(FlatWsServerRegistry *, uint64_t,
+                                          uint64_t *out_listener_id);
+int flat_ws_server_registry_upgrade_begin(FlatWsServerRegistry *, uint64_t,
+                                          intptr_t *out_descriptor,
+                                          unsigned *out_events,
+                                          char *, unsigned long);
+int flat_ws_server_registry_upgrade_step(FlatWsServerRegistry *, uint64_t,
+                                         unsigned *out_events,
+                                         char *, unsigned long);
+int flat_ws_server_registry_frame_start(FlatWsServerRegistry *, uint64_t);
+/* -2=not yet armed, 0=would block, 1=event, -1=closed/protocol/I/O error. */
+int flat_ws_server_registry_frame_read(FlatWsServerRegistry *, uint64_t,
+                                       FlatWsServerFrameEvent *, char *, unsigned long);
 int flat_ws_server_registry_send(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
                                  const void *, unsigned long, char *, unsigned long);
 int flat_ws_server_registry_receive(FlatWsServerRegistry *, uint64_t, long, unsigned long,

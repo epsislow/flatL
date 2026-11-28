@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 88
+desc = "incremental WebSocket frame reader validates masked frames, fragmentation and control events"
+kind = "exec"
+cmd = "make -s test-websocket-server-incremental-frames TEST_BIN={tmp}/websocket_server_incremental_frames_test && {tmp}/websocket_server_incremental_frames_test"
+expect_exit = 0
+stdout_contains = "websocket-server-incremental-frames-ok"

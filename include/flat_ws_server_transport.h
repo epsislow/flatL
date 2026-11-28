@@ -2,6 +2,7 @@
 #define FLAT_WS_SERVER_TRANSPORT_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,26 @@ typedef struct FlatWsServerMessage {
     unsigned char *data;
     unsigned long length;
 } FlatWsServerMessage;
+
+/* Incremental client-frame decoder. feed() consumes only bytes needed to
+ * produce at most one event; callers retain any unconsumed suffix. It accepts
+ * masked client frames, validates RFC 6455 framing/UTF-8, reassembles fragmented
+ * data messages, and exposes PING/PONG/CLOSE as control events. Returns
+ * 1=event produced, 0=more bytes required, -1=protocol/resource error. */
+typedef struct FlatWsServerFrameReader FlatWsServerFrameReader;
+typedef struct FlatWsServerFrameEvent {
+    FlatWsServerOpcode opcode;
+    unsigned char *data;
+    unsigned long length;
+} FlatWsServerFrameEvent;
+FlatWsServerFrameReader *flat_ws_server_frame_reader_create(unsigned long max_message_bytes);
+void flat_ws_server_frame_reader_destroy(FlatWsServerFrameReader *reader);
+int flat_ws_server_frame_reader_feed(FlatWsServerFrameReader *reader,
+                                     const unsigned char *data, size_t length,
+                                     size_t *out_consumed,
+                                     FlatWsServerFrameEvent *out_event,
+                                     char *error, unsigned long error_capacity);
+void flat_ws_server_frame_event_free(FlatWsServerFrameEvent *event);
 
 /* Native TCP listening socket used by the WebSocket server transport.
  * This low-level layer only owns the listening endpoint; accepted peers are
@@ -50,6 +71,8 @@ FlatWsServerUpgrade *flat_ws_server_upgrade_begin(intptr_t peer,
                                                    unsigned long error_capacity);
 int flat_ws_server_upgrade_step(FlatWsServerUpgrade *upgrade,
                                char *error, unsigned long error_capacity);
+/* Readiness mask for the next step: 1=read, 2=write. */
+unsigned flat_ws_server_upgrade_wanted_events(const FlatWsServerUpgrade *upgrade);
 void flat_ws_server_upgrade_destroy(FlatWsServerUpgrade *upgrade);
 /* Send one unfragmented, unmasked server frame. Control payloads <= 125 bytes. */
 int flat_ws_server_peer_send(intptr_t peer, FlatWsServerOpcode opcode,
@@ -63,6 +86,11 @@ int flat_ws_server_peer_receive(intptr_t peer, long timeout_ms,
                                 FlatWsServerMessage *out_message,
                                 char *error, unsigned long error_capacity);
 void flat_ws_server_message_free(FlatWsServerMessage *message);
+/* Runtime reactor helpers. set_nonblocking() changes the descriptor mode;
+ * recv_nonblocking() returns 1 for bytes, 0 for would-block, and -1 for EOF/error. */
+int flat_ws_server_peer_set_nonblocking(intptr_t peer, int enabled);
+int flat_ws_server_peer_recv_nonblocking(intptr_t peer, unsigned char *buffer,
+                                         size_t capacity, size_t *out_received);
 void flat_ws_server_peer_shutdown(intptr_t peer);
 void flat_ws_server_peer_close(intptr_t peer);
 void flat_ws_server_listener_shutdown(FlatWsServerListener *listener);

@@ -1827,3 +1827,78 @@ Validation: `make -j2 all` PASS; `bin/run_tests 'flvm[77-86]' -v -e` PASS
 increment: the next step is to register peer descriptors with `FlatIoService`
 and drive the upgrade state from READ/WRITE events. See
 `plans/75_RUNTIME_WS_INCREMENTAL_UPGRADE.md`.
+
+
+### Archive 400 — runtime-driven incremental WebSocket HTTP Upgrade
+
+Integrated the transport-level `FlatWsServerUpgrade` state machine into
+`FlatWsServerRegistry` and `FlatIoService`. Accepted TCP peers now enter a
+per-peer READ registration; once the bounded HTTP header has been parsed, the
+registration changes to WRITE while the 101 response is sent, including partial
+writes. Peer registration tokens use bit 63 to distinguish them from listener
+IDs, while registry IDs are constrained to the lower 63-bit range.
+
+The runtime publishes peer IDs only after the full 101 response is written, so
+`next_peer()` and the queue-backed `accept()` return protocol-ready peers. The
+explicit `flat_runtime_ws_server_upgrade()` wrapper remains compatible and
+succeeds for already-upgraded peers. Invalid/disconnected handshakes are
+removed and closed. Peer close is serialized with readiness updates to prevent
+stale callbacks from re-registering a closed descriptor; runtime teardown joins
+the I/O service before destroying pending upgrade states.
+
+Added `flvm[87]`: a partial first handshake remains unpublished while a second
+peer completes independently, both receive the expected 101 response, and a
+third peer left mid-handshake is cleaned up during runtime destruction.
+
+Validation in this environment: `make -j2 all` PASS; `flvm[85-87]` PASS
+(3/3). Full `make test` and Termux validation are pending. Frame receive/send
+remain synchronous; deadlines, incremental frame state, outgoing queues,
+event publication, and FlatL server APIs remain future work.
+
+
+### Archive 401 — incremental WebSocket frame decoder
+
+Added the opaque `FlatWsServerFrameReader` transport primitive. Its feed API
+consumes arbitrary partial input and reports the exact number of bytes consumed
+while emitting at most one complete event. It validates client masking, RSV and
+opcode constraints, canonical extended lengths, control frame rules, message
+size limits, CLOSE status/reason payloads, and completed TEXT UTF-8. Fragmented
+messages are reassembled and PING/PONG/CLOSE can be emitted between fragments.
+The reader is socket-independent and does not perform writes; control responses
+will be handled by the future runtime-owned outgoing queue.
+
+Added `flvm#88` for byte-at-a-time parsing, fragmented text with interleaved
+PING, 16-bit binary payloads, exact consumed boundaries, and malformed input.
+The existing synchronous peer receive/send APIs are unchanged.
+
+Validation in this environment: pending build and focused test execution.
+Boundary: the decoder is not yet attached to registry peers or the runtime I/O
+reactor; receive events are not queued or published to FlatL tasks. See
+`plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
+
+### Archive 402 — runtime-driven WebSocket frame input
+
+Integrated `FlatWsServerFrameReader` into registry-owned peer records. After
+HTTP Upgrade, each peer is switched to nonblocking mode and remains registered
+for READ readiness. The runtime I/O callback reads bounded chunks, retains
+unconsumed suffix bytes, and feeds the parser until the socket would block,
+including draining any already-buffered suffix bytes. Completed TEXT/BINARY messages and PING/PONG/CLOSE
+control frames are transferred into a runtime-owned queue capped at 1024 entries and 16 MiB of queued payload; queue overflow closes the peer. The callback remains native-only and
+does not execute VM code or create `FlatValue` objects.
+
+Added `flat_runtime_ws_server_next_event()` for nonblocking host polling. Event
+payload ownership transfers to the caller and is released with
+`flat_ws_server_frame_event_free()`. The compatibility
+`flat_runtime_ws_server_receive()` now consumes the same queue, returns data
+messages in `FlatWsServerMessage`, answers PING, ignores PONG and echoes CLOSE.
+The synchronous send path was made tolerant of nonblocking descriptors by
+waiting for writable readiness on would-block.
+
+Added `flvm#89`, covering runtime handshake and byte-at-a-time TEXT input,
+PING control-event delivery, compatibility receive, and automatic PONG output.
+Focused validation: `make -j2 all` PASS; `bin/run_tests flvm[85-89] -v -e`
+PASS (5/5). Full-suite validation is left for the user's next Termux run.
+
+Boundary: explicit sends remain synchronous; no bounded outbound queue,
+partial-write state machine, WRITE readiness/backpressure, runtime socket-event
+broker publication, or FlatL `sockets.wsListen()` / `sockets.wsStop()` API yet.

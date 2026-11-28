@@ -25,6 +25,23 @@ static void test_close(TestSocket s) { if (s >= 0) close(s); }
 static void test_pause(void) { struct timespec ts; ts.tv_sec=0; ts.tv_nsec=10000000L; nanosleep(&ts,NULL); }
 #endif
 
+static int test_send_upgrade(TestSocket socket_fd) {
+    static const char request[] =
+        "GET /runtime HTTP/1.1\r\n"
+        "Host: localhost\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: keep-alive, Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+#ifdef _WIN32
+    return send(socket_fd, request, (int)(sizeof request - 1), 0) ==
+           (int)(sizeof request - 1) ? 0 : -1;
+#else
+    return send(socket_fd, request, sizeof request - 1, 0) ==
+           (ssize_t)(sizeof request - 1) ? 0 : -1;
+#endif
+}
+
 int main(void) {
     FlatRuntime *runtime = NULL;
     uint64_t listener_id = 0, queued_listener = 0, peer_id = 0, accepted_peer_id = 0;
@@ -49,10 +66,11 @@ int main(void) {
     address.sin_family=AF_INET;
     address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     address.sin_port=htons(port);
-    if (connect(client,(struct sockaddr *)&address,sizeof address) != 0) {
-        fprintf(stderr,"connect failed\n"); rc=6; goto done;
+    if (connect(client,(struct sockaddr *)&address,sizeof address) != 0 ||
+        test_send_upgrade(client) != 0) {
+        fprintf(stderr,"connect/upgrade request failed\n"); rc=6; goto done;
     }
-    for (i=0;i<200;i++) {
+    for (i=0;i<500;i++) {
         rc=flat_runtime_ws_server_next_peer(runtime,&queued_listener,&peer_id);
         if (rc==1) break;
         if (rc<0) { fprintf(stderr,"next_peer failed\n"); rc=7; goto done; }
@@ -67,12 +85,18 @@ int main(void) {
     if (flat_runtime_ws_server_next_peer(runtime,&queued_listener,&peer_id)!=0) {
         fprintf(stderr,"duplicate peer queue entry\n"); rc=9; goto done;
     }
+    if (flat_runtime_ws_server_upgrade(runtime, accepted_peer_id, 0,
+                                       error, sizeof error) != 0) {
+        fprintf(stderr,"completed async upgrade was not visible: %s\n",error);
+        rc=10; goto done;
+    }
     if (flat_runtime_ws_server_close_peer(runtime,accepted_peer_id)!=0) {
         fprintf(stderr,"peer close failed\n"); rc=10; goto done;
     }
     client2 = socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if (client2 == TEST_INVALID_SOCKET ||
-        connect(client2,(struct sockaddr *)&address,sizeof address) != 0) {
+        connect(client2,(struct sockaddr *)&address,sizeof address) != 0 ||
+        test_send_upgrade(client2) != 0) {
         fprintf(stderr,"second connect failed\n"); rc=13; goto done;
     }
     if (flat_runtime_ws_server_accept(runtime,listener_id,2000,&accepted_peer_id,
@@ -84,10 +108,11 @@ int main(void) {
     }
     client3 = socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if (client3 == TEST_INVALID_SOCKET ||
-        connect(client3,(struct sockaddr *)&address,sizeof address) != 0) {
+        connect(client3,(struct sockaddr *)&address,sizeof address) != 0 ||
+        test_send_upgrade(client3) != 0) {
         fprintf(stderr,"third connect failed\n"); rc=16; goto done;
     }
-    for (i=0;i<200;i++) {
+    for (i=0;i<500;i++) {
         rc=flat_runtime_ws_server_next_peer(runtime,&queued_listener,&accepted_peer_id);
         if (rc==1) break;
         if (rc<0) { fprintf(stderr,"third next_peer failed\n"); rc=17; goto done; }

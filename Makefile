@@ -206,7 +206,7 @@ HTTP_CFLAGS =
 HTTP_LIBS =
 ENSURE_LIBZ_1 =
 else
-HTTP_SRC = src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_registry.c src/common/flat_io_reactor.c src/common/flat_io_service.c
+HTTP_SRC = src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/common/flat_io_reactor.c src/common/flat_io_service.c
 HTTP_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
 HTTP_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 # MSYS2 UCRT64: libcurl PE imports libz-1.dll; mingw zlib package ships zlib1.dll.
@@ -1188,10 +1188,16 @@ test-websocket-server-frames:
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/078_websocket_server_frames/websocket_server_frames_test.c src/http/flat_ws_server_frames.c $(LDFLAGS)
 
 # Thread-safe ownership registry for native WebSocket server listeners and peers.
+# Incremental RFC 6455 client-frame decoder, independent of socket readiness.
+.PHONY: test-websocket-server-incremental-frames
+test-websocket-server-incremental-frames:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -Iinclude -pthread -o $(TEST_BIN) test/cases/flvm/088_websocket_server_incremental_frames/websocket_server_incremental_frames_test.c src/http/flat_ws_server_frame_reader.c $(LDFLAGS)
+
 .PHONY: test-websocket-server-registry
 test-websocket-server-registry:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -Iexternal/hash -Iinclude -o $(TEST_BIN) test/cases/flvm/079_websocket_server_registry/websocket_server_registry_test.c src/http/flat_ws_server_registry.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)
+	$(CC) $(CFLAGS) -pthread -Iexternal/hash -Iinclude -o $(TEST_BIN) test/cases/flvm/079_websocket_server_registry/websocket_server_registry_test.c src/http/flat_ws_server_registry.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)
 
 .PHONY: test-io-reactor
 test-io-reactor:
@@ -1210,6 +1216,11 @@ test-runtime-websocket-ownership:
 test-runtime-ws-nonblocking-accept:
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/085_runtime_ws_nonblocking_accept/runtime_ws_nonblocking_accept_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
+# Runtime reactor drives multiple HTTP Upgrade handshakes incrementally.
+.PHONY: test-runtime-ws-incremental-upgrade
+test-runtime-ws-incremental-upgrade:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/087_runtime_ws_incremental_upgrade/runtime_ws_incremental_upgrade_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
 # Runtime-owned single-thread I/O service over the portable readiness reactor.
 .PHONY: test-io-service
 test-io-service:
@@ -1220,3 +1231,8 @@ test-io-service:
 test-websocket-server-incremental-upgrade:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -Iexternal/hash -pthread -o $(TEST_BIN) test/cases/flvm/086_websocket_server_incremental_upgrade/websocket_server_incremental_upgrade_test.c src/http/flat_ws_server_transport.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)
+
+# Runtime reactor decodes incoming WebSocket frames into a bounded event queue.
+.PHONY: test-runtime-ws-frame-events
+test-runtime-ws-frame-events:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/089_runtime_ws_frame_events/runtime_ws_frame_events_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
