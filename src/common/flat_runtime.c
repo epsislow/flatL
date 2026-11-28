@@ -350,6 +350,37 @@ static void runtime_ws_queue_peer(FlatRuntime *runtime, uint64_t listener_id,
     }
 }
 
+static int runtime_ws_queue_control_response(FlatRuntime *runtime, uint64_t peer_id,
+                                             FlatWsServerOpcode opcode,
+                                             const void *data, unsigned long length) {
+    intptr_t descriptor = (intptr_t)-1;
+    int rc;
+    if (!runtime || !runtime->ws_server_registry || !runtime->io_service) return -1;
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING ||
+        flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+                                                peer_id, &descriptor) != 0) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (opcode == FLAT_WS_SERVER_CLOSE) {
+        rc = flat_ws_server_registry_send_close_enqueue(runtime->ws_server_registry,
+            peer_id, data, length, NULL, 0);
+    } else {
+        rc = flat_ws_server_registry_send_enqueue(runtime->ws_server_registry,
+            peer_id, opcode, data, length, NULL, 0);
+    }
+    if (rc == 0 && flat_io_service_modify(runtime->io_service, descriptor,
+            FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
+            FLAT_RUNTIME_WS_PEER_TOKEN | peer_id) != 0) {
+        (void)flat_io_service_remove(runtime->io_service, descriptor);
+        (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry, peer_id);
+        rc = -1;
+    }
+    runtime_unlock(runtime);
+    return rc;
+}
+
 static int runtime_ws_queue_frame_event(FlatRuntime *runtime, uint64_t peer_id,
                                         FlatWsServerFrameEvent *event) {
     FlatRuntimeWsPendingEvent *node;
@@ -399,6 +430,7 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
         if (event->events & FLAT_IO_EVENT_WRITE) {
             intptr_t write_descriptor = (intptr_t)-1;
             int pending = 0;
+            int close_after_flush = 0;
             int flush_rc;
             runtime_lock(runtime);
             if (flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
@@ -407,8 +439,16 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                 return;
             }
             flush_rc = flat_ws_server_registry_send_flush(
-                runtime->ws_server_registry, peer_id, &pending, NULL, 0);
+                runtime->ws_server_registry, peer_id, &pending, &close_after_flush,
+                NULL, 0);
             if (flush_rc < 0) {
+                (void)flat_io_service_remove(runtime->io_service, write_descriptor);
+                runtime_unlock(runtime);
+                (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry,
+                                                          peer_id);
+                return;
+            }
+            if (close_after_flush) {
                 (void)flat_io_service_remove(runtime->io_service, write_descriptor);
                 runtime_unlock(runtime);
                 (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry,
@@ -469,8 +509,29 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
             }
             runtime_unlock(runtime);
             if (rc == 0) return; /* socket drained */
-            if (runtime_ws_queue_frame_event(runtime, peer_id, &frame_event) != 0)
-                return;
+            if (frame_event.opcode == FLAT_WS_SERVER_PING) {
+                if (runtime_ws_queue_control_response(runtime, peer_id,
+                        FLAT_WS_SERVER_PONG, frame_event.data,
+                        (unsigned long)frame_event.length) != 0) {
+                    flat_ws_server_frame_event_free(&frame_event);
+                    runtime_ws_close_registered_peer(runtime, peer_id);
+                    return;
+                }
+            } else if (frame_event.opcode == FLAT_WS_SERVER_CLOSE) {
+                if (runtime_ws_queue_control_response(runtime, peer_id,
+                        FLAT_WS_SERVER_CLOSE, frame_event.data,
+                        (unsigned long)frame_event.length) != 0) {
+                    flat_ws_server_frame_event_free(&frame_event);
+                    runtime_ws_close_registered_peer(runtime, peer_id);
+                    return;
+                }
+            }
+            {
+                int close_received = frame_event.opcode == FLAT_WS_SERVER_CLOSE;
+                if (runtime_ws_queue_frame_event(runtime, peer_id, &frame_event) != 0)
+                    return;
+                if (close_received) return; /* CLOSE response drains before descriptor close. */
+            }
         }
         return;
     }
@@ -3414,19 +3475,14 @@ int flat_runtime_ws_server_receive(FlatRuntime *runtime, uint64_t peer_id,
                 return 0;
             }
             if (event.opcode == FLAT_WS_SERVER_PING) {
-                int send_rc = flat_runtime_ws_server_send(runtime, peer_id,
-                    FLAT_WS_SERVER_PONG, event.data, event.length, error,
-                    error_capacity);
+                /* The I/O service has already queued the matching PONG. */
                 flat_ws_server_frame_event_free(&event);
-                if (send_rc != 0) return -1;
                 continue;
             }
             if (event.opcode == FLAT_WS_SERVER_CLOSE) {
-                int send_rc = flat_runtime_ws_server_send(runtime, peer_id,
-                    FLAT_WS_SERVER_CLOSE, event.data, event.length, error,
-                    error_capacity);
+                /* The I/O service echoes CLOSE and closes after the queue drains. */
                 flat_ws_server_frame_event_free(&event);
-                return send_rc == 0 ? 2 : -1;
+                return 2;
             }
             flat_ws_server_frame_event_free(&event); /* PONG is ignored by legacy receive(). */
             continue;

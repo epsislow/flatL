@@ -1444,3 +1444,22 @@ yet implemented. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
 - [ ] Publish WebSocket lifecycle/data events through the runtime event broker and expose FlatL server natives.
 
 **Archive 404 boundary:** explicit queued server sends are readiness-driven and bounded. Existing synchronous send and legacy automatic PONG/CLOSE behavior remain for compatibility; automatic control responses are not yet routed through the queue. No FlatL server listener API is exposed yet. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md`.
+
+
+### Archive 405 — automatic WebSocket control replies and close-after-flush
+
+- [x] Route automatic PONG and CLOSE responses through the bounded nonblocking
+  outbound queue.
+- [x] Preserve FIFO ordering and reject new sends once CLOSE is queued.
+- [x] Close peer descriptors only after queued data and the CLOSE response
+  have flushed; continue publishing control events to the host.
+- [x] Update the compatibility receive wrapper to avoid duplicate replies.
+- [x] Add `flvm#91` for control reply and close lifecycle behavior.
+- [ ] Add global runtime outbound-memory accounting and publish WebSocket
+  lifecycle/data events through the runtime socket event broker.
+- [ ] Expose FlatL `sockets.wsListen()` / `sockets.wsStop()` server natives.
+
+**Archive 405 boundary:** control replies and the close handshake are fully
+reactor-driven, but outbound memory is still bounded per peer rather than
+across the whole runtime. FlatL server listener natives and event-broker
+publication remain future work.

@@ -366,21 +366,24 @@ The event's payload ownership transfers to the caller; release it with
 when the queue is empty, and -1 for invalid use. Events are globally ordered by
 the runtime queue and carry their peer ID.
 
-The legacy `flat_runtime_ws_server_receive()` wrapper now consumes this same
-queue for one peer: it returns TEXT/BINARY messages in the original
-`FlatWsServerMessage` shape, automatically answers PING with PONG, ignores PONG,
-and echoes CLOSE before returning 2. It polls the runtime queue using the
-provided timeout. Hosts should use either `next_event()` or `receive()` for a
-given peer, not both concurrently, because both APIs consume from the same
-queue. `flat_runtime_ws_server_send()` remains synchronous for compatibility. New
-code can use `flat_runtime_ws_server_send_queued()` to copy a frame into the
-bounded per-peer queue and return immediately; the runtime I/O service performs
-partial writes using WRITE readiness. See the archive 404 section below.
+The legacy `flat_runtime_ws_server_receive()` wrapper consumes this same queue
+for one peer: it returns TEXT/BINARY messages in the original
+`FlatWsServerMessage` shape, ignores PONG, skips PING because the I/O service
+has already queued its matching PONG, and returns 2 when it consumes CLOSE.
+The I/O service echoes CLOSE and closes the descriptor only after the queued
+CLOSE response (and any earlier queued frames) has been flushed. The wrapper
+polls the runtime queue using the provided timeout. Hosts should use either
+`next_event()` or `receive()` for a given peer, not both concurrently, because
+both APIs consume from the same queue. `flat_runtime_ws_server_send()` remains
+synchronous for compatibility. New code can use
+`flat_runtime_ws_server_send_queued()` to copy a frame into the bounded per-peer
+queue and return immediately; the runtime I/O service performs partial writes
+using WRITE readiness. See the archive 404 and 405 sections below.
 
-PING/PONG/CLOSE are exposed as events through `next_event()`; automatic
-responses are only applied by the compatibility `receive()` wrapper. The
-runtime-owned nonblocking outbound queue, partial writes, WRITE readiness,
-and explicit backpressure policy remain the next transport increment.
+PING/PONG/CLOSE remain visible as events through `next_event()`. Automatic
+PONG and CLOSE responses are now handled by the I/O service using the same
+nonblocking outbound queue as application sends; they no longer depend on a
+host polling `receive()` or `next_event()`.
 
 `flvm#89` exercises a complete runtime handshake, byte-at-a-time TEXT input,
 PING event delivery, the compatibility receive path, and the automatic PONG
@@ -414,3 +417,23 @@ threads do not wait for socket writability. The I/O callback remains transport-
 only and never executes FlatL code. `flvm#90` verifies oversized-frame
 backpressure and delivery of a multi-megabyte BINARY frame while the client
 initially delays reads and constrains its receive window.
+
+
+## Automatic control replies and close-after-flush (archive 405)
+
+The runtime I/O service now handles incoming PING and CLOSE control events
+without requiring application polling. PING is answered with a matching PONG
+queued on the peer's bounded outbound FIFO. CLOSE is echoed through that same
+queue and marks the peer as closing: further sends are rejected, and the
+runtime removes the descriptor from the reactor and closes it only after all
+previously queued frames and the CLOSE response have been written. This keeps
+control replies nonblocking and preserves FIFO ordering when application data
+was already queued.
+
+Control events are still published through `flat_runtime_ws_server_next_event()`.
+The compatibility `flat_runtime_ws_server_receive()` consumes PING without
+sending a duplicate response and returns 2 for CLOSE; it does not own the
+transport close timing. If a control response cannot be queued or written, the
+runtime closes the affected peer rather than leaving a half-closed connection.
+`flvm#91` verifies immediate PONG delivery, CLOSE echo delivery, CLOSE event
+publication, and EOF only after the close response has flushed.

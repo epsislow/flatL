@@ -1946,3 +1946,29 @@ Boundary: automatic control responses, close-after-flush, global runtime memory
 accounting, socket event-broker publication, and FlatL server natives remain
 pending. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md` and
 `doc_src/WEBSOCKET_SERVER.md`.
+
+
+### Archive 405 — runtime WebSocket control replies and close-after-flush
+
+- Incoming PING is answered by queueing a matching PONG on the existing
+  per-peer outbound FIFO; no synchronous socket write occurs in the I/O
+  callback.
+- Incoming CLOSE is echoed through the same queue and marks the peer
+  close-after-flush. The registry rejects subsequent sends, preserves FIFO
+  ordering, and reports completion only after all queued frames drain. The
+  runtime then removes the descriptor from `FlatIoService` before closing it.
+- PING/PONG/CLOSE events remain visible to `next_event()`. The compatibility
+  `receive()` wrapper no longer emits duplicate PONG/CLOSE frames; it consumes
+  PING and returns 2 for CLOSE.
+- Added `flvm#91` covering immediate PONG, CLOSE echo, CLOSE event publication,
+  and EOF after the response flushes. Updated `flvm#89` to assert that the
+  runtime sends PONG before the host polls the event queue.
+- Validation in this environment: `make -j2 all` PASS; `flvm[89-91]` PASS
+  (3/3); dedicated `flvm#91` harness PASS. Full-suite validation remains for
+  the user's Termux run.
+
+Boundary: per-peer outbound queues remain bounded to 4 MiB / 256 frames, but
+there is no aggregate runtime-wide outbound memory budget yet. FlatL server
+natives and lifecycle/data publication through the socket event broker remain
+pending. See `plans/77_RUNTIME_WS_OUTBOUND_QUEUE.md` and
+`doc_src/WEBSOCKET_SERVER.md`.

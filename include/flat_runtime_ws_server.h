@@ -49,7 +49,9 @@ int flat_runtime_ws_server_send(FlatRuntime *runtime, uint64_t peer_id,
                                 unsigned long error_capacity);
 /* Enqueue a server frame for reactor-driven nonblocking delivery. Returns
  * 0=accepted, 1=bounded queue full (backpressure), -1=invalid/closed/error.
- * The payload is copied before return; delivery completes asynchronously. */
+ * The payload is copied before return; delivery completes asynchronously.
+ * Queueing opcode CLOSE rejects later sends and closes the peer after all
+ * queued frames, including CLOSE, have flushed. */
 int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
                                        FlatWsServerOpcode opcode, const void *data,
                                        unsigned long length, char *error,

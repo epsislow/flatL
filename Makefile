@@ -1241,3 +1241,9 @@ test-runtime-ws-frame-events: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-ws-outbound-queue
 test-runtime-ws-outbound-queue: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/090_runtime_ws_outbound_queue/runtime_ws_outbound_queue_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
+# Runtime automatically queues WebSocket control replies and closes peers only
+# after the queued CLOSE response has been flushed.
+.PHONY: test-runtime-ws-control-close-queue
+test-runtime-ws-control-close-queue: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/091_runtime_ws_control_close_queue/runtime_ws_control_close_queue_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm

@@ -110,7 +110,7 @@ int main(void) {
     }
     flat_ws_server_frame_event_free(&event);
 
-    /* PING is exposed as a control event for the next outbound-queue stage. */
+    /* PING remains visible to the host, while the I/O service queues PONG. */
     frames[0] = 0x89; frames[1] = 0x81;
     frames[2] = 0xaa; frames[3] = 0xbb; frames[4] = 0xcc; frames[5] = 0xdd;
     frames[6] = (unsigned char)('p' ^ 0xaa);
@@ -126,6 +126,10 @@ int main(void) {
         fprintf(stderr, "PING event mismatch\n"); goto done;
     }
     flat_ws_server_frame_event_free(&event);
+    n = test_recv(client, (char *)pong, sizeof pong);
+    if (n != 3 || pong[0] != 0x8a || pong[1] != 1 || pong[2] != 'p') {
+        fprintf(stderr, "automatic PONG response mismatch\n"); goto done;
+    }
 
     /* The compatibility receive API consumes the same runtime queue. */
     short_frame[0] = 0x81; short_frame[1] = 0x82;
@@ -142,7 +146,7 @@ int main(void) {
     }
     flat_ws_server_message_free(&message);
 
-    /* Legacy receive handles PING internally and writes a matching PONG. */
+    /* Legacy receive ignores the already-answered PING event and still times out. */
     frames[0] = 0x89; frames[1] = 0x81;
     frames[2] = 0x10; frames[3] = 0x20; frames[4] = 0x30; frames[5] = 0x40;
     frames[6] = (unsigned char)('q' ^ 0x10);

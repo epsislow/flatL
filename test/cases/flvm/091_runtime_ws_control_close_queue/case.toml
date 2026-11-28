@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 91
+desc = "runtime WebSocket automatically queues PONG and flushes CLOSE before closing peer"
+kind = "exec"
+cmd = "make -s test-runtime-ws-control-close-queue TEST_BIN={tmp}/runtime_ws_control_close_queue_test && {tmp}/runtime_ws_control_close_queue_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-control-close-queue-ok"

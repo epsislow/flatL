@@ -10,7 +10,7 @@ typedef struct WsOutFrame { unsigned char *data; size_t length, offset; struct W
 #define WS_OUT_MAX_FRAMES 256u
 #define WS_OUT_FLUSH_BUDGET (64u * 1024u)
 typedef struct WsListenerRec { uint64_t id; FlatWsServerListener *value; unsigned active; int closing; struct WsListenerRec *next; } WsListenerRec;
-typedef struct WsPeerRec { uint64_t id; uint64_t listener_id; intptr_t value; unsigned active; int closing; int upgrade_status; FlatWsServerUpgrade *upgrade; FlatWsServerFrameReader *frame_reader; unsigned char frame_input[16384]; size_t frame_input_used, frame_input_offset; WsOutFrame *send_head, *send_tail; size_t send_queued_bytes, send_queued_frames; FlatMutex send_mutex; FlatMutex receive_mutex; struct WsPeerRec *next; } WsPeerRec;
+typedef struct WsPeerRec { uint64_t id; uint64_t listener_id; intptr_t value; unsigned active; int closing; int upgrade_status; FlatWsServerUpgrade *upgrade; FlatWsServerFrameReader *frame_reader; unsigned char frame_input[16384]; size_t frame_input_used, frame_input_offset; WsOutFrame *send_head, *send_tail; size_t send_queued_bytes, send_queued_frames; int close_after_flush; FlatMutex send_mutex; FlatMutex receive_mutex; struct WsPeerRec *next; } WsPeerRec;
 struct FlatWsServerRegistry { FlatMutex mutex; FlatCond cond; uint64_t next_id; int closing; WsListenerRec *listeners; WsPeerRec *peers; };
 static void regerr(char *e,unsigned long n,const char *s){if(e&&n)snprintf(e,(size_t)n,"%s",s);}
 FlatWsServerRegistry *flat_ws_server_registry_create(void){FlatWsServerRegistry*r=(FlatWsServerRegistry*)calloc(1,sizeof *r);if(!r)return NULL;if(flat_mutex_init(&r->mutex)||flat_cond_init(&r->cond)){free(r);return NULL;}r->next_id=1;return r;}
@@ -190,57 +190,127 @@ int flat_ws_server_registry_frame_read(FlatWsServerRegistry *r, uint64_t id,
 }
 
 int flat_ws_server_registry_upgrade(FlatWsServerRegistry*r,uint64_t id,long ms,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->receive_mutex);if(p->upgrade_status==2){rc=0;}else if(p->upgrade_status!=0){rc=-1;regerr(e,ec,"asynchronous WebSocket upgrade has not completed");}else{flat_mutex_lock(&p->send_mutex);rc=flat_ws_server_peer_accept_upgrade(p->value,ms,e,ec);flat_mutex_unlock(&p->send_mutex);}flat_mutex_unlock(&p->receive_mutex);release_op(r,&p->active);return rc;}
-int flat_ws_server_registry_send(FlatWsServerRegistry*r,uint64_t id,FlatWsServerOpcode op,const void*d,unsigned long n,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->send_mutex);rc=flat_ws_server_peer_send(p->value,op,d,n,e,ec);flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);return rc;}
-int flat_ws_server_registry_send_enqueue(FlatWsServerRegistry*r,uint64_t id,
-                                         FlatWsServerOpcode op,const void*d,
-                                         unsigned long n,char*e,unsigned long ec){
- WsPeerRec*p;WsOutFrame*node=NULL;unsigned char*encoded=NULL;size_t encoded_len=0;int rc=-1;
- if(!r)return -1;
- if((!d&&n)||!(op==FLAT_WS_SERVER_TEXT||op==FLAT_WS_SERVER_BINARY||
-    op==FLAT_WS_SERVER_CLOSE||op==FLAT_WS_SERVER_PING||op==FLAT_WS_SERVER_PONG)||
-    ((op&8)&&n>125)) { regerr(e,ec,"invalid WebSocket send arguments"); return -1; }
- /* Reject oversized frames before allocating/copying their payload. */
- if(n>WS_OUT_MAX_BYTES-10u){regerr(e,ec,"WebSocket frame exceeds outbound queue capacity");return 1;}
- if(flat_ws_server_frame_encode(op,d,n,&encoded,&encoded_len,e,ec)!=0)return -1;
- if(encoded_len>WS_OUT_MAX_BYTES){free(encoded);regerr(e,ec,"WebSocket frame exceeds outbound queue capacity");return 1;}
- node=(WsOutFrame*)calloc(1,sizeof*node);if(!node){free(encoded);regerr(e,ec,"out of memory");return -1;}
- node->data=encoded;node->length=encoded_len;
- flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);
- if(!p){free(node->data);free(node);regerr(e,ec,"unknown or closing peer");return -1;}
- flat_mutex_lock(&p->send_mutex);
- if(p->send_queued_frames>=WS_OUT_MAX_FRAMES||encoded_len>WS_OUT_MAX_BYTES-p->send_queued_bytes){
-  rc=1;regerr(e,ec,"WebSocket outbound queue is full (backpressure)");
- }else{
-  if(p->send_tail)p->send_tail->next=node;else p->send_head=node;
-  p->send_tail=node;p->send_queued_frames++;p->send_queued_bytes+=encoded_len;node=NULL;rc=0;
-  if(e&&ec)e[0]='\0';
- }
- flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);
- if(node){free(node->data);free(node);}return rc;
+int flat_ws_server_registry_send(FlatWsServerRegistry*r,uint64_t id,FlatWsServerOpcode op,const void*d,unsigned long n,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->send_mutex);if(p->close_after_flush){regerr(e,ec,"WebSocket peer is closing after queued frames flush");rc=-1;}else rc=flat_ws_server_peer_send(p->value,op,d,n,e,ec);flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);return rc;}
+static int registry_send_enqueue_internal(FlatWsServerRegistry *r, uint64_t id,
+                                          FlatWsServerOpcode op, const void *d,
+                                          unsigned long n, int close_after_flush,
+                                          char *e, unsigned long ec) {
+    WsPeerRec *p;
+    WsOutFrame *node = NULL;
+    unsigned char *encoded = NULL;
+    size_t encoded_len = 0;
+    int rc = -1;
+    if (!r) return -1;
+    if ((!d && n) || !(op == FLAT_WS_SERVER_TEXT || op == FLAT_WS_SERVER_BINARY ||
+        op == FLAT_WS_SERVER_CLOSE || op == FLAT_WS_SERVER_PING ||
+        op == FLAT_WS_SERVER_PONG) || ((op & 8) && n > 125) ||
+        (close_after_flush && op != FLAT_WS_SERVER_CLOSE)) {
+        regerr(e, ec, "invalid WebSocket send arguments");
+        return -1;
+    }
+    if (n > WS_OUT_MAX_BYTES - 10u) {
+        regerr(e, ec, "WebSocket frame exceeds outbound queue capacity");
+        return 1;
+    }
+    if (flat_ws_server_frame_encode(op, d, n, &encoded, &encoded_len, e, ec) != 0)
+        return -1;
+    if (encoded_len > WS_OUT_MAX_BYTES) {
+        free(encoded);
+        regerr(e, ec, "WebSocket frame exceeds outbound queue capacity");
+        return 1;
+    }
+    node = (WsOutFrame *)calloc(1, sizeof *node);
+    if (!node) { free(encoded); regerr(e, ec, "out of memory"); return -1; }
+    node->data = encoded;
+    node->length = encoded_len;
+    flat_mutex_lock(&r->mutex);
+    p = peer_acquire(r, id);
+    flat_mutex_unlock(&r->mutex);
+    if (!p) {
+        free(node->data); free(node);
+        regerr(e, ec, "unknown or closing peer");
+        return -1;
+    }
+    flat_mutex_lock(&p->send_mutex);
+    if (p->close_after_flush) {
+        rc = -1;
+        regerr(e, ec, "WebSocket peer is closing after queued frames flush");
+    } else if (p->send_queued_frames >= WS_OUT_MAX_FRAMES ||
+               encoded_len > WS_OUT_MAX_BYTES - p->send_queued_bytes) {
+        rc = 1;
+        regerr(e, ec, "WebSocket outbound queue is full (backpressure)");
+    } else {
+        if (p->send_tail) p->send_tail->next = node;
+        else p->send_head = node;
+        p->send_tail = node;
+        p->send_queued_frames++;
+        p->send_queued_bytes += encoded_len;
+        if (close_after_flush) p->close_after_flush = 1;
+        node = NULL;
+        rc = 0;
+        if (e && ec) e[0] = '\0';
+    }
+    flat_mutex_unlock(&p->send_mutex);
+    release_op(r, &p->active);
+    if (node) { free(node->data); free(node); }
+    return rc;
 }
-int flat_ws_server_registry_send_flush(FlatWsServerRegistry*r,uint64_t id,
-                                       int* out_pending,char*e,unsigned long ec){
- WsPeerRec*p;size_t budget=WS_OUT_FLUSH_BUDGET;int rc=0;
- if(out_pending) *out_pending=0;
- if(!r||!out_pending) return -1;
- flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);
- if(!p){regerr(e,ec,"unknown or closing peer");return -1;}
- flat_mutex_lock(&p->send_mutex);
- while(p->send_head&&budget){WsOutFrame*node=p->send_head;size_t sent=0,remain=node->length-node->offset;
-  if(remain>budget)remain=budget;
-  rc=flat_ws_server_peer_send_bytes_nonblocking(p->value,node->data+node->offset,remain,&sent);
-  if(rc==1){rc=0;*out_pending=1;break;}
-  if(rc<0){regerr(e,ec,"WebSocket nonblocking write failed");break;}
-  node->offset+=sent;budget-=sent;
-  if(node->offset==node->length){p->send_head=node->next;if(!p->send_head)p->send_tail=NULL;
-   if(p->send_queued_frames)p->send_queued_frames--;
-   if(p->send_queued_bytes>=node->length)p->send_queued_bytes-=node->length;else p->send_queued_bytes=0;
-   free(node->data);free(node);
-  }
- }
- if(rc==0&&p->send_head)*out_pending=1;
- flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);
- return rc<0?-1:(*out_pending?1:0);
+
+int flat_ws_server_registry_send_enqueue(FlatWsServerRegistry *r, uint64_t id,
+                                         FlatWsServerOpcode op, const void *d,
+                                         unsigned long n, char *e, unsigned long ec) {
+    return registry_send_enqueue_internal(r, id, op, d, n,
+        op == FLAT_WS_SERVER_CLOSE, e, ec);
+}
+
+int flat_ws_server_registry_send_close_enqueue(FlatWsServerRegistry *r, uint64_t id,
+                                               const void *d, unsigned long n,
+                                               char *e, unsigned long ec) {
+    return registry_send_enqueue_internal(r, id, FLAT_WS_SERVER_CLOSE, d, n, 1, e, ec);
+}
+
+int flat_ws_server_registry_send_flush(FlatWsServerRegistry *r, uint64_t id,
+                                       int *out_pending, int *out_close_after_flush,
+                                       char *e, unsigned long ec) {
+    WsPeerRec *p;
+    size_t budget = WS_OUT_FLUSH_BUDGET;
+    int rc = 0;
+    if (out_pending) *out_pending = 0;
+    if (out_close_after_flush) *out_close_after_flush = 0;
+    if (!r || !out_pending || !out_close_after_flush) return -1;
+    flat_mutex_lock(&r->mutex);
+    p = peer_acquire(r, id);
+    flat_mutex_unlock(&r->mutex);
+    if (!p) { regerr(e, ec, "unknown or closing peer"); return -1; }
+    flat_mutex_lock(&p->send_mutex);
+    while (p->send_head && budget) {
+        WsOutFrame *node = p->send_head;
+        size_t sent = 0;
+        size_t remain = node->length - node->offset;
+        if (remain > budget) remain = budget;
+        rc = flat_ws_server_peer_send_bytes_nonblocking(p->value,
+            node->data + node->offset, remain, &sent);
+        if (rc == 1) { rc = 0; *out_pending = 1; break; }
+        if (rc < 0) { regerr(e, ec, "WebSocket nonblocking write failed"); break; }
+        node->offset += sent;
+        budget -= sent;
+        if (node->offset == node->length) {
+            p->send_head = node->next;
+            if (!p->send_head) p->send_tail = NULL;
+            if (p->send_queued_frames) p->send_queued_frames--;
+            if (p->send_queued_bytes >= node->length)
+                p->send_queued_bytes -= node->length;
+            else p->send_queued_bytes = 0;
+            free(node->data);
+            free(node);
+        }
+    }
+    if (rc == 0 && p->send_head) *out_pending = 1;
+    if (rc == 0 && !p->send_head && p->close_after_flush)
+        *out_close_after_flush = 1;
+    flat_mutex_unlock(&p->send_mutex);
+    release_op(r, &p->active);
+    return rc < 0 ? -1 : (*out_pending ? 1 : 0);
 }
 
 int flat_ws_server_registry_receive(FlatWsServerRegistry*r,uint64_t id,long ms,unsigned long max,FlatWsServerMessage*out,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->receive_mutex);rc=flat_ws_server_peer_receive_internal(p->value,ms,max,out,e,ec,&p->send_mutex);flat_mutex_unlock(&p->receive_mutex);release_op(r,&p->active);return rc;}
