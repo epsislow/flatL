@@ -1902,3 +1902,15 @@ PASS (5/5). Full-suite validation is left for the user's next Termux run.
 Boundary: explicit sends remain synchronous; no bounded outbound queue,
 partial-write state machine, WRITE readiness/backpressure, runtime socket-event
 broker publication, or FlatL `sockets.wsListen()` / `sockets.wsStop()` API yet.
+
+### Archive 403 — WebSocket/runtime FLVM harnesses use the shared object cache
+The five runtime-heavy harnesses `flvm[81]`, `flvm[82]`, `flvm[85]`, `flvm[87]`
+and `flvm[89]` were compiling the full `FB_SRC + VM_SRC + PORT_SRC` source
+list directly for every case. This bypassed the existing configuration-keyed
+`FLVM_TEST_COMMON_OBJ` cache and caused repeated full native runtime builds in
+`make test`. Their Makefile targets now depend on and link the shared cached
+objects; only each case's own C harness is compiled per invocation. Test logic,
+assertions, timeouts and runtime code are unchanged. The Makefile checksum
+changes the cache key once, so the first post-update run is a cold cache; later
+cases reuse the object files and `.d` header dependencies. User confirmation of
+Termux cold/warm timing is pending. See `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.

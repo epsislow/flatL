@@ -43,3 +43,22 @@ No runtime implementation, VM behavior, test assertions, stress rounds, timeout 
 - No reduction in concurrency, stress repetitions or test coverage.
 - No shared object cache for the Emscripten harness or unrelated compiler/linker tests.
 - No persistent cache outside `bin/`; `make clean` removes all cached objects.
+
+## WebSocket/runtime harness cache completion (archive 403)
+
+The runtime-owned WebSocket work added five newer FLVM harnesses that initially
+bypassed this cache and passed `FLVM_TEST_COMMON_SRC` directly to the compiler:
+`flvm[81]`, `flvm[82]`, `flvm[85]`, `flvm[87]`, and `flvm[89]`. Because each
+`bin/run_tests` case invokes its own phony Make target with a fresh `TEST_BIN`
+path, those targets recompiled the entire FB/VM/platform source set on every
+case. This explains the large test-suite slowdown observed after the runtime
+I/O/WebSocket tests were introduced.
+
+Archive 403 updates all five targets to depend on and link
+`FLVM_TEST_COMMON_OBJ`, using the existing configuration-keyed object cache and
+`.d` header dependencies. Each case still compiles its own small test harness
+and links a fresh executable. No test body, assertion, timeout, stress level,
+runtime source or feature behavior is changed. The first run after this
+Makefile change is expected to populate a new cache directory because the
+Makefile checksum is part of the cache key; subsequent harnesses and warm test
+runs reuse those objects. `make clean` continues to remove the cache.

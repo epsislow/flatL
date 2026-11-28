@@ -1421,3 +1421,11 @@ are the next step. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
 **Archive 402 boundary:** incoming frame decoding is runtime-driven; outbound
 writes remain synchronous, and FlatL event publication/listener APIs are not
 yet implemented. See `plans/76_RUNTIME_WS_INCREMENTAL_FRAMES.md`.
+
+### Archive 403 — complete native FLVM harness object-cache coverage
+- [x] Route `flvm[81]`, `flvm[82]`, `flvm[85]`, `flvm[87]` and `flvm[89]` through the existing `FLVM_TEST_COMMON_OBJ` cache.
+- [x] Keep each harness source compiled and linked independently; preserve all test assertions and runtime behavior.
+- [x] Preserve configuration-keyed object directories and generated header dependency files.
+- [ ] Confirm cold-cache and warm-cache full-suite timings on Termux.
+
+**Archive 403 boundary:** this is a Makefile/test-infrastructure optimization only. The first invocation builds the shared object cache; subsequent runtime integration harnesses should only compile their own test source and link cached common objects. See `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.

@@ -1204,22 +1204,22 @@ test-io-reactor:
 	$(CC) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/080_io_reactor/io_reactor_test.c src/common/flat_io_reactor.c $(LDFLAGS)
 
 .PHONY: test-runtime-event-worker-wakeup
-test-runtime-event-worker-wakeup:
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/081_runtime_event_worker_wakeup/runtime_event_worker_wakeup_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+test-runtime-event-worker-wakeup: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/081_runtime_event_worker_wakeup/runtime_event_worker_wakeup_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
 .PHONY: test-runtime-websocket-ownership
-test-runtime-websocket-ownership:
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/082_runtime_websocket_ownership/runtime_websocket_ownership_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+test-runtime-websocket-ownership: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/082_runtime_websocket_ownership/runtime_websocket_ownership_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
 # Runtime-owned nonblocking WebSocket listener accept through FlatIoService.
 .PHONY: test-runtime-ws-nonblocking-accept
-test-runtime-ws-nonblocking-accept:
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/085_runtime_ws_nonblocking_accept/runtime_ws_nonblocking_accept_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+test-runtime-ws-nonblocking-accept: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/085_runtime_ws_nonblocking_accept/runtime_ws_nonblocking_accept_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
 # Runtime reactor drives multiple HTTP Upgrade handshakes incrementally.
 .PHONY: test-runtime-ws-incremental-upgrade
-test-runtime-ws-incremental-upgrade:
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/087_runtime_ws_incremental_upgrade/runtime_ws_incremental_upgrade_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+test-runtime-ws-incremental-upgrade: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/087_runtime_ws_incremental_upgrade/runtime_ws_incremental_upgrade_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
 # Runtime-owned single-thread I/O service over the portable readiness reactor.
 .PHONY: test-io-service
@@ -1234,5 +1234,5 @@ test-websocket-server-incremental-upgrade:
 
 # Runtime reactor decodes incoming WebSocket frames into a bounded event queue.
 .PHONY: test-runtime-ws-frame-events
-test-runtime-ws-frame-events:
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/089_runtime_ws_frame_events/runtime_ws_frame_events_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+test-runtime-ws-frame-events: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/089_runtime_ws_frame_events/runtime_ws_frame_events_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm

@@ -171,3 +171,4 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 - [75 — Runtime WebSocket Incremental HTTP Upgrade](75_RUNTIME_WS_INCREMENTAL_UPGRADE.md): transport-level nonblocking HTTP Upgrade state machine, bounded incremental parsing and partial 101 response writes; next step is FlatIoService peer-readiness integration.
 - [76 — Runtime WebSocket Incremental Frames](76_RUNTIME_WS_INCREMENTAL_FRAMES.md): socket-independent incremental RFC 6455 decoder, exact consumed-byte reporting, fragmentation and control-frame event validation; next step is runtime peer/read-queue integration.
+- [54 — Native Test Harness Object Cache](54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md): shared configuration-keyed native runtime objects for C integration harnesses; archive 403 extends cache coverage to the five runtime/WebSocket cases that had bypassed it.
