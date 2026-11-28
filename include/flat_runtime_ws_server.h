@@ -8,10 +8,12 @@
 extern "C" {
 #endif
 
-/* Runtime-owned WebSocket server operations. The runtime owns all descriptors
- * accepted through this API and releases them during explicit peer/listener
- * close or runtime destruction. The current API is synchronous; reactor-driven
- * nonblocking accept/read/write is introduced by the next integration layer. */
+/* Runtime-owned WebSocket server operations. The runtime owns all descriptors.
+ * Listener readiness is monitored by one FlatIoService thread. Accepted peer IDs
+ * are queued for the host and retrieved with next_peer(); the I/O thread never
+ * executes VM code. Accepted IDs are held in a bounded queue (1024 entries).
+ * The compatibility accept() API waits for that queue; next_peer() is nonblocking.
+ * Upgrade and peer frame I/O remain synchronous at this stage. */
 int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
                                   uint16_t port, int backlog,
                                   uint64_t *out_listener_id,
@@ -20,6 +22,12 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
 int flat_runtime_ws_server_accept(FlatRuntime *runtime, uint64_t listener_id,
                                   long timeout_ms, uint64_t *out_peer_id,
                                   char *error, unsigned long error_capacity);
+/* Retrieve one peer accepted by the runtime I/O service. Returns 1 when a peer
+ * is available, 0 when the queue is empty, and -1 on invalid/unsupported use.
+ * The caller receives ownership of the peer ID, not its native descriptor. */
+int flat_runtime_ws_server_next_peer(FlatRuntime *runtime,
+                                     uint64_t *out_listener_id,
+                                     uint64_t *out_peer_id);
 int flat_runtime_ws_server_upgrade(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, char *error,
                                    unsigned long error_capacity);

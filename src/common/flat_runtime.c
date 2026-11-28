@@ -4,7 +4,7 @@
 #include "flat_native_mods.h"
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_WS_SERVER
-#include "flat_io_reactor.h"
+#include "flat_io_service.h"
 #include "flat_ws_server_registry.h"
 #endif
 #if FLAT_WITH_WEBSOCKET
@@ -26,6 +26,7 @@
 #include <math.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <time.h>
 #ifdef FLAT_WASM_BUILD
 #include <emscripten.h>
 #endif
@@ -68,6 +69,12 @@ typedef struct FlatRuntimePendingSocketEvents {
     size_t count;
     struct FlatRuntimePendingSocketEvents *next;
 } FlatRuntimePendingSocketEvents;
+
+typedef struct FlatRuntimeWsPendingPeer {
+    uint64_t listener_id;
+    uint64_t peer_id;
+    struct FlatRuntimeWsPendingPeer *next;
+} FlatRuntimeWsPendingPeer;
 
 typedef struct FlatRuntimeEventSubscription {
     FlatEventSubscriptionId id;
@@ -121,8 +128,12 @@ struct FlatRuntime {
     uint64_t next_socket_id;
 #endif
 #if FLAT_WITH_WS_SERVER
-    FlatIoReactor *io_reactor;
+    FlatIoService *io_service;
     FlatWsServerRegistry *ws_server_registry;
+    int io_service_started;
+    FlatRuntimeWsPendingPeer *ws_pending_peers_head;
+    FlatRuntimeWsPendingPeer *ws_pending_peers_tail;
+    size_t ws_pending_peer_count;
 #endif
     FlatReadyQueue ready_queue;
     unsigned active_runs;
@@ -284,6 +295,52 @@ static void runtime_lock(FlatRuntime *runtime) {
 static void runtime_unlock(FlatRuntime *runtime) {
     if (runtime) (void)flat_mutex_unlock(&runtime->scheduler_mutex);
 }
+
+#if FLAT_WITH_WS_SERVER
+#define FLAT_RUNTIME_WS_PENDING_PEERS_MAX 1024u
+/* The I/O thread only accepts native connections and queues peer IDs. It never
+ * executes VM code or publishes FlatValues. The host/scheduler consumes IDs via
+ * flat_runtime_ws_server_next_peer(). */
+static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
+    FlatRuntime *runtime = (FlatRuntime *)context;
+    unsigned accepted = 0;
+    if (!runtime || !event || !(event->events & FLAT_IO_EVENT_READ)) return;
+    while (accepted < 32) {
+        uint64_t peer_id = 0;
+        FlatRuntimeWsPendingPeer *node;
+        int rc = flat_ws_server_registry_accept(runtime->ws_server_registry,
+                                                event->token, 0, &peer_id,
+                                                NULL, 0);
+        if (rc != 0) break; /* nonblocking accept queue drained */
+        node = (FlatRuntimeWsPendingPeer *)calloc(1, sizeof *node);
+        if (!node) {
+            (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry, peer_id);
+            break;
+        }
+        node->listener_id = event->token;
+        node->peer_id = peer_id;
+        runtime_lock(runtime);
+        if (runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+            runtime->ws_pending_peer_count < FLAT_RUNTIME_WS_PENDING_PEERS_MAX) {
+            if (runtime->ws_pending_peers_tail)
+                runtime->ws_pending_peers_tail->next = node;
+            else
+                runtime->ws_pending_peers_head = node;
+            runtime->ws_pending_peers_tail = node;
+            runtime->ws_pending_peer_count++;
+            node = NULL;
+        }
+        runtime_unlock(runtime);
+        if (node) {
+            (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry,
+                                                      node->peer_id);
+            free(node);
+            break;
+        }
+        accepted++;
+    }
+}
+#endif
 
 /* Dispatch publication is serialized by scheduler_mutex. Queue consumers
  * release the queue mutex before acquiring scheduler_mutex. */
@@ -1092,8 +1149,8 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     }
 #endif
 #if FLAT_WITH_WS_SERVER
-    runtime->io_reactor = flat_io_reactor_create();
-    if (!runtime->io_reactor) {
+    runtime->io_service = flat_io_service_create(runtime_ws_io_callback, runtime);
+    if (!runtime->io_service) {
 #if FLAT_WITH_WEBSOCKET
         (void)flat_mutex_destroy(&runtime->socket_mutex);
 #endif
@@ -1103,8 +1160,8 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     }
     runtime->ws_server_registry = flat_ws_server_registry_create();
     if (!runtime->ws_server_registry) {
-        (void)flat_io_reactor_destroy(runtime->io_reactor);
-        runtime->io_reactor = NULL;
+        (void)flat_io_service_destroy(runtime->io_service);
+        runtime->io_service = NULL;
 #if FLAT_WITH_WEBSOCKET
         (void)flat_mutex_destroy(&runtime->socket_mutex);
 #endif
@@ -1116,7 +1173,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     if (flat_ready_queue_init(&runtime->ready_queue, 16) != 0) {
 #if FLAT_WITH_WS_SERVER
         (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
-        (void)flat_io_reactor_destroy(runtime->io_reactor);
+        (void)flat_io_service_destroy(runtime->io_service);
 #endif
 #if FLAT_WITH_WEBSOCKET
         (void)flat_mutex_destroy(&runtime->socket_mutex);
@@ -1139,7 +1196,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
             (void)flat_ready_queue_destroy(&runtime->ready_queue);
 #if FLAT_WITH_WS_SERVER
             (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
-            (void)flat_io_reactor_destroy(runtime->io_reactor);
+            (void)flat_io_service_destroy(runtime->io_service);
 #endif
 #if FLAT_WITH_WEBSOCKET
             (void)flat_mutex_destroy(&runtime->socket_mutex);
@@ -1155,7 +1212,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
             (void)flat_ready_queue_destroy(&runtime->ready_queue);
 #if FLAT_WITH_WS_SERVER
             (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
-            (void)flat_io_reactor_destroy(runtime->io_reactor);
+            (void)flat_io_service_destroy(runtime->io_service);
 #endif
 #if FLAT_WITH_WEBSOCKET
             (void)flat_mutex_destroy(&runtime->socket_mutex);
@@ -1170,7 +1227,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         (void)flat_ready_queue_destroy(&runtime->ready_queue);
 #if FLAT_WITH_WS_SERVER
         (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
-        (void)flat_io_reactor_destroy(runtime->io_reactor);
+        (void)flat_io_service_destroy(runtime->io_service);
 #endif
 #if FLAT_WITH_WEBSOCKET
         (void)flat_mutex_destroy(&runtime->socket_mutex);
@@ -2990,18 +3047,103 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
                                   uint16_t port, int backlog,
                                   uint64_t *out_listener_id, uint16_t *out_bound_port,
                                   char *error, unsigned long error_capacity) {
-    if (!runtime || !runtime->ws_server_registry ||
+    intptr_t descriptor = (intptr_t)-1;
+    int rc;
+    if (!runtime || !runtime->ws_server_registry || !runtime->io_service ||
         flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING) return -1;
-    return flat_ws_server_registry_listen(runtime->ws_server_registry, host, port,
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    rc = flat_ws_server_registry_listen(runtime->ws_server_registry, host, port,
         backlog, out_listener_id, out_bound_port, error, error_capacity);
+    if (rc == 0 &&
+        (flat_ws_server_registry_listener_descriptor(runtime->ws_server_registry,
+                                                      *out_listener_id, &descriptor) != 0 ||
+         flat_io_service_add(runtime->io_service, descriptor, FLAT_IO_EVENT_READ,
+                             *out_listener_id) != 0)) {
+        (void)flat_ws_server_registry_close_listener(runtime->ws_server_registry,
+                                                     *out_listener_id);
+        *out_listener_id = 0;
+        rc = -1;
+    }
+    if (rc == 0 && !runtime->io_service_started) {
+        if (flat_io_service_start(runtime->io_service) != 0) {
+            (void)flat_io_service_remove(runtime->io_service, descriptor);
+            (void)flat_ws_server_registry_close_listener(runtime->ws_server_registry,
+                                                         *out_listener_id);
+            *out_listener_id = 0;
+            rc = -1;
+        } else {
+            runtime->io_service_started = 1;
+        }
+    }
+    runtime_unlock(runtime);
+    return rc;
 }
+static void runtime_ws_accept_pause_1ms(void) {
+#ifdef _WIN32
+    Sleep(1);
+#else
+    struct timespec delay;
+    delay.tv_sec = 0;
+    delay.tv_nsec = 1000000L;
+    (void)nanosleep(&delay, NULL);
+#endif
+}
+
 int flat_runtime_ws_server_accept(FlatRuntime *runtime, uint64_t listener_id,
                                   long timeout_ms, uint64_t *out_peer_id,
                                   char *error, unsigned long error_capacity) {
-    if (!runtime || !runtime->ws_server_registry ||
+    long waited = 0;
+    if (out_peer_id) *out_peer_id = 0;
+    if (!runtime || !runtime->ws_server_registry || !out_peer_id || timeout_ms < -1 ||
         flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING) return -1;
-    return flat_ws_server_registry_accept(runtime->ws_server_registry, listener_id,
-        timeout_ms, out_peer_id, error, error_capacity);
+    for (;;) {
+        FlatRuntimeWsPendingPeer **link, *node = NULL;
+        runtime_lock(runtime);
+        for (link = &runtime->ws_pending_peers_head; *link; link = &(*link)->next) {
+            if ((*link)->listener_id == listener_id) {
+                node = *link;
+                *link = node->next;
+                if (runtime->ws_pending_peers_tail == node) {
+                    FlatRuntimeWsPendingPeer *tail = runtime->ws_pending_peers_head;
+                    while (tail && tail->next) tail = tail->next;
+                    runtime->ws_pending_peers_tail = tail;
+                }
+                if (runtime->ws_pending_peer_count) runtime->ws_pending_peer_count--;
+                break;
+            }
+        }
+        runtime_unlock(runtime);
+        if (node) {
+            *out_peer_id = node->peer_id;
+            free(node);
+            if (error && error_capacity) error[0] = '\0';
+            return 0;
+        }
+        if (flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING) {
+            if (error && error_capacity)
+                snprintf(error, (size_t)error_capacity, "runtime is shutting down");
+            return -1;
+        }
+        intptr_t listener_descriptor = (intptr_t)-1;
+        if (flat_ws_server_registry_listener_descriptor(runtime->ws_server_registry,
+                                                        listener_id,
+                                                        &listener_descriptor) != 0) {
+            if (error && error_capacity)
+                snprintf(error, (size_t)error_capacity, "unknown or closing listener");
+            return -1;
+        }
+        if (timeout_ms == 0 || (timeout_ms >= 0 && waited >= timeout_ms)) {
+            if (error && error_capacity)
+                snprintf(error, (size_t)error_capacity, "WebSocket accept timed out");
+            return -1;
+        }
+        runtime_ws_accept_pause_1ms();
+        if (timeout_ms >= 0) waited++;
+    }
 }
 int flat_runtime_ws_server_upgrade(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, char *error,
@@ -3034,8 +3176,38 @@ int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id) {
     return flat_ws_server_registry_close_peer(runtime->ws_server_registry, peer_id);
 }
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id) {
+    intptr_t descriptor = (intptr_t)-1;
+    int rc;
     if (!runtime || !runtime->ws_server_registry) return -1;
-    return flat_ws_server_registry_close_listener(runtime->ws_server_registry, listener_id);
+    runtime_lock(runtime);
+    if (flat_ws_server_registry_listener_descriptor(runtime->ws_server_registry,
+                                                     listener_id, &descriptor) == 0)
+        (void)flat_io_service_remove(runtime->io_service, descriptor);
+    rc = flat_ws_server_registry_close_listener(runtime->ws_server_registry, listener_id);
+    runtime_unlock(runtime);
+    return rc;
+}
+
+int flat_runtime_ws_server_next_peer(FlatRuntime *runtime, uint64_t *out_listener_id,
+                                     uint64_t *out_peer_id) {
+    FlatRuntimeWsPendingPeer *node;
+    if (out_listener_id) *out_listener_id = 0;
+    if (out_peer_id) *out_peer_id = 0;
+    if (!runtime || !out_listener_id || !out_peer_id) return -1;
+    runtime_lock(runtime);
+    node = runtime->ws_pending_peers_head;
+    if (!node) {
+        runtime_unlock(runtime);
+        return 0;
+    }
+    runtime->ws_pending_peers_head = node->next;
+    if (!runtime->ws_pending_peers_head) runtime->ws_pending_peers_tail = NULL;
+    if (runtime->ws_pending_peer_count) runtime->ws_pending_peer_count--;
+    runtime_unlock(runtime);
+    *out_listener_id = node->listener_id;
+    *out_peer_id = node->peer_id;
+    free(node);
+    return 1;
 }
 #else
 int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
@@ -3083,6 +3255,13 @@ int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id) {
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id) {
     (void)runtime; (void)listener_id; return -1;
 }
+int flat_runtime_ws_server_next_peer(FlatRuntime *runtime, uint64_t *out_listener_id,
+                                     uint64_t *out_peer_id) {
+    (void)runtime;
+    if (out_listener_id) *out_listener_id = 0;
+    if (out_peer_id) *out_peer_id = 0;
+    return -1;
+}
 #endif
 
 int flat_runtime_destroy(FlatRuntime *runtime) {
@@ -3108,6 +3287,15 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime_unlock(runtime);
     if (busy) return -1;
 
+#if FLAT_WITH_WS_SERVER
+    /* Stop acceptance and join every callback before tearing down runtime state. */
+    if (runtime->io_service) {
+        if (flat_io_service_destroy(runtime->io_service) != 0) return -1;
+        runtime->io_service = NULL;
+        runtime->io_service_started = 0;
+    }
+#endif
+
     if (flat_ready_queue_close(&runtime->ready_queue) != 0) return -1;
     for (;;) {
         uint64_t ignored_id = 0;
@@ -3132,13 +3320,19 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
         free(entry);
     }
 #if FLAT_WITH_WS_SERVER
+    while (runtime->ws_pending_peers_head) {
+        FlatRuntimeWsPendingPeer *next = runtime->ws_pending_peers_head->next;
+        if (runtime->ws_server_registry)
+            (void)flat_ws_server_registry_close_peer(runtime->ws_server_registry,
+                                                     runtime->ws_pending_peers_head->peer_id);
+        free(runtime->ws_pending_peers_head);
+        runtime->ws_pending_peers_head = next;
+    }
+    runtime->ws_pending_peers_tail = NULL;
+    runtime->ws_pending_peer_count = 0;
     if (runtime->ws_server_registry) {
         if (flat_ws_server_registry_destroy(runtime->ws_server_registry) != 0) return -1;
         runtime->ws_server_registry = NULL;
-    }
-    if (runtime->io_reactor) {
-        if (flat_io_reactor_destroy(runtime->io_reactor) != 0) return -1;
-        runtime->io_reactor = NULL;
     }
 #endif
     flat_host_config_destroy(&runtime->host);

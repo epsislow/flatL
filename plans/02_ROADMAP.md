@@ -1324,3 +1324,18 @@ server C API returns unsupported (`-1`) when the native server capability is
 disabled. Regression coverage is `flvm[84]`; the isolated runtime lifecycle
 harness `flvm[15]` explicitly disables the server capability because it links
 only the runtime lifecycle sources.
+
+
+## Archive 396 — FlatRuntime I/O service and nonblocking accept
+
+- [x] Replace FlatRuntime's direct `FlatIoReactor` ownership with `FlatIoService`.
+- [x] Lazily start one runtime-owned I/O thread when the first WebSocket listener is created.
+- [x] Make listener sockets nonblocking and register READ readiness using monotonic listener IDs as tokens.
+- [x] Accept connections from the I/O callback in bounded batches (32 per callback).
+- [x] Queue accepted `(listener_id, peer_id)` pairs in a bounded runtime queue (1024).
+- [x] Add nonblocking `flat_runtime_ws_server_next_peer()` and preserve `accept()` as a queue-backed waiting wrapper.
+- [x] Remove listener readiness registration before closing its registry entry; join the service before registry teardown.
+- [ ] Add incremental nonblocking HTTP Upgrade and per-peer WebSocket frame state machines.
+- [ ] Add outgoing queues/backpressure and publish peer lifecycle/data events to the socket event broker.
+
+**Archive 396 boundary:** listener acceptance is now readiness-driven and nonblocking. Accepted peers are still handled by the synchronous HTTP Upgrade and frame APIs. There is no per-peer reactor registration, incremental parser, outgoing queue, or FlatL `sockets.wsListen()` yet. See `plans/73_RUNTIME_IO_SERVICE_THREAD.md` and `doc_src/WEBSOCKET_SERVER.md`.

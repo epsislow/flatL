@@ -15,6 +15,10 @@ typedef struct FlatWsServerRegistry FlatWsServerRegistry;
 FlatWsServerRegistry *flat_ws_server_registry_create(void);
 int flat_ws_server_registry_listen(FlatWsServerRegistry *, const char *, uint16_t,
                                    int, uint64_t *, uint16_t *, char *, unsigned long);
+/* Returns a borrowed descriptor for reactor registration. Caller serializes
+ * this operation against close_listener; registry retains descriptor ownership. */
+int flat_ws_server_registry_listener_descriptor(FlatWsServerRegistry *, uint64_t,
+                                                intptr_t *out_descriptor);
 int flat_ws_server_registry_accept(FlatWsServerRegistry *, uint64_t, long,
                                    uint64_t *, char *, unsigned long);
 int flat_ws_server_registry_upgrade(FlatWsServerRegistry *, uint64_t, long,

@@ -26,6 +26,9 @@ int flat_ws_server_listener_open(const char *host, uint16_t port, int backlog,
                                  FlatWsServerListener **out_listener,
                                  uint16_t *out_bound_port,
                                  char *error, unsigned long error_capacity);
+/* Borrowed native descriptor for readiness registration. The listener remains
+ * owned by its transport/registry and must not be closed by the caller. */
+intptr_t flat_ws_server_listener_descriptor(FlatWsServerListener *listener);
 /* Accept one TCP peer. timeout_ms: 0 = non-blocking, -1 = wait indefinitely. */
 int flat_ws_server_listener_accept(FlatWsServerListener *listener,
                                    long timeout_ms, intptr_t *out_peer,

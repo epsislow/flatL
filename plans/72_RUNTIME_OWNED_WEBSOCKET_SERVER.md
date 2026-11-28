@@ -6,10 +6,10 @@ Establish FlatRuntime as the lifecycle owner of the native WebSocket server regi
 
 ## Ownership model
 
-- Each native FlatRuntime owns exactly one `FlatWsServerRegistry` and one `FlatIoReactor` when native WebSocket support is enabled.
+- Each native FlatRuntime owns exactly one `FlatWsServerRegistry` and one `FlatIoService` when native WebSocket support is enabled. The service encapsulates its `FlatIoReactor`.
 - The registry owns listener and accepted-peer descriptors inserted through its API.
-- The reactor owns only its internal wake channel and registration table; it does not own registered descriptors.
-- Runtime teardown destroys the WebSocket registry before the reactor, so transport descriptors are closed before reactor resources are released.
+- The service/reactor owns only its internal wake channel and registration table; it does not own registered descriptors.
+- Runtime teardown stops/joins the I/O service before destroying the WebSocket registry, so no readiness callback can race registry teardown.
 - The host must still prevent new runtime API calls from starting concurrently with `flat_runtime_destroy()`, as required by the existing runtime contract.
 - Runtime listener/accept/upgrade/send/receive operations are currently synchronous wrappers. This archive establishes ownership and API boundaries; it does not yet register listener/peer descriptors with the reactor or create a background I/O thread.
 
@@ -57,3 +57,21 @@ The isolated `flvm[15]` lifecycle harness explicitly disables the native
 server capability because it compiles `flat_runtime.c` without the native
 server transport dependencies. This keeps that test focused on host snapshot
 and runtime lifecycle semantics.
+
+
+## Runtime listener readiness integration (archive 396)
+
+The runtime creates `FlatIoService` with its registry, but starts the service
+thread lazily on the first listener. Listener descriptors are registered for
+READ readiness with the monotonic listener ID as token. The listener socket is
+nonblocking. Each readiness callback accepts up to 32 peers and queues their
+IDs for the host; it never runs FlatL or publishes VM values.
+
+The pending accepted-peer queue is bounded at 1024 entries. `next_peer()` is
+the nonblocking dequeue API; the legacy `accept()` API is retained as a
+queue-backed waiting wrapper. Closing a listener removes its descriptor from
+the service before closing the registry listener. Runtime destruction joins
+the service before registry destruction.
+
+This does not yet provide asynchronous peer reads or writes. HTTP Upgrade and
+frame processing still use the existing synchronous transport functions.

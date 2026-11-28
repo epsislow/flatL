@@ -98,10 +98,28 @@ int flat_ws_server_listener_open(const char *host, uint16_t port, int backlog,
         goto fail;
     }
 #ifdef _WIN32
-    listener->fd = (SOCKET)fd;
-    listener->winsock_started = 1;
+    {
+        u_long nonblocking = 1;
+        listener->fd = (SOCKET)fd;
+        listener->winsock_started = 1;
+        if (ioctlsocket(listener->fd, FIONBIO, &nonblocking) != 0) {
+            listener->winsock_started = 0; /* fail: performs the matching WSACleanup */
+            flat_ws_server_listener_close(listener);
+            ws_server_error(error, error_capacity, "unable to make listener nonblocking");
+            goto fail;
+        }
+    }
 #else
-    listener->fd = (int)fd;
+    {
+        int flags;
+        listener->fd = (int)fd;
+        flags = fcntl(listener->fd, F_GETFL, 0);
+        if (flags < 0 || fcntl(listener->fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+            flat_ws_server_listener_close(listener);
+            ws_server_error(error, error_capacity, "unable to make listener nonblocking");
+            goto fail;
+        }
+    }
 #endif
     {
         struct sockaddr_storage address;
@@ -139,6 +157,15 @@ fail:
     WSACleanup();
 #endif
     return -1;
+}
+
+intptr_t flat_ws_server_listener_descriptor(FlatWsServerListener *listener) {
+    if (!listener) return (intptr_t)-1;
+#ifdef _WIN32
+    return (intptr_t)listener->fd;
+#else
+    return (intptr_t)listener->fd;
+#endif
 }
 
 int flat_ws_server_listener_accept(FlatWsServerListener *listener,

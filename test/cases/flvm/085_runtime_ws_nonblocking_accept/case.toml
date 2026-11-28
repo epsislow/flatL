@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 85
+desc = "runtime I/O service accepts WebSocket TCP peers without blocking and queues peer IDs"
+kind = "exec"
+cmd = "make -s test-runtime-ws-nonblocking-accept TEST_BIN={tmp}/runtime_ws_nonblocking_accept_test && {tmp}/runtime_ws_nonblocking_accept_test"
+expect_exit = 0
+stdout_contains = "runtime-ws-nonblocking-accept-ok"

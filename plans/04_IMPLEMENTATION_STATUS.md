@@ -1768,3 +1768,34 @@ Important integration boundary: this archive adds the reusable I/O service but d
 - Updated the isolated `flvm[15]` lifecycle harness to disable native server support because it intentionally links only the runtime lifecycle dependencies.
 - Preserved executable permissions for shell-based test helpers in the archive.
 - Focused validation: native build and docs; `flc[11,12,14,16,17,19]`; `flvm[15,76-84]`; WASM feature-gate object check.
+
+
+## Archive 396 — Runtime I/O service integration and nonblocking accept
+
+Replaced the unused direct `FlatIoReactor` field in `FlatRuntime` with an owned
+`FlatIoService`. The service creates its reactor internally and starts one
+owner thread lazily when the first native WebSocket listener is registered.
+Runtime teardown stops/joins the service before destroying the WebSocket
+registry.
+
+Listener sockets are now nonblocking and registered for READ readiness with
+the monotonic listener ID as the opaque event token. The I/O callback accepts
+up to 32 connections per invocation, creates registry-owned peers, and queues
+their `(listener_id, peer_id)` identities. It never executes VM code. The queue
+is bounded to 1024 peers; connections accepted while full are closed.
+
+Added `flat_runtime_ws_server_next_peer()` as a nonblocking dequeue API.
+`flat_runtime_ws_server_accept()` is preserved as a queue-backed waiting
+wrapper, so native accept is performed only by the I/O service. Closing a
+listener removes its readiness registration before closing the registry entry.
+`flvm[85]` exercises real loopback TCP connections, queue delivery, duplicate
+suppression, the compatibility accept wrapper, and peer/listener close.
+
+Validation: `make -j2 all` PASS; `make docs` PASS; `flvm[76-85]` PASS (10/10).
+The full default suite was not run for this increment. The previous archive 395
+was validated by the user with `make rebuild` and `make test` (1203/1203).
+
+Boundary: accepted peer HTTP Upgrade and frame operations remain synchronous.
+Per-peer readiness registration, incremental HTTP/frame parsing, outgoing
+queues/backpressure, event broker publication and FlatL `sockets.wsListen()`
+remain future work.

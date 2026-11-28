@@ -164,3 +164,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 - [70 — WebSocket Server Registry Lifecycle](70_WEBSOCKET_SERVER_REGISTRY_LIFECYCLE.md): ownership, active-operation tracking, interruptible close and deterministic teardown for native WebSocket listeners and peers.
 - [71 — Runtime I/O Reactor and Event Wakeup](71_RUNTIME_IO_REACTOR_AND_EVENT_WAKEUP.md): portable readiness reactor, cross-thread wakeup, scheduler event publication wake semantics, and the planned bridge into the WebSocket server transport.
+
+- [72 — Runtime-owned WebSocket Server](72_RUNTIME_OWNED_WEBSOCKET_SERVER.md): runtime ownership of the native server registry and host API boundary.
+- [73 — Runtime I/O Service Thread](73_RUNTIME_IO_SERVICE_THREAD.md): single owner thread above the portable readiness reactor.
+- [74 — Runtime WebSocket Nonblocking Accept](74_RUNTIME_WS_NONBLOCKING_ACCEPT.md): listener readiness registration, runtime-owned asynchronous accept, and bounded accepted-peer queue.

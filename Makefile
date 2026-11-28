@@ -1205,6 +1205,11 @@ test-runtime-event-worker-wakeup:
 test-runtime-websocket-ownership:
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/082_runtime_websocket_ownership/runtime_websocket_ownership_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
 
+# Runtime-owned nonblocking WebSocket listener accept through FlatIoService.
+.PHONY: test-runtime-ws-nonblocking-accept
+test-runtime-ws-nonblocking-accept:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/085_runtime_ws_nonblocking_accept/runtime_ws_nonblocking_accept_test.c $(FLVM_TEST_COMMON_SRC) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
 # Runtime-owned single-thread I/O service over the portable readiness reactor.
 .PHONY: test-io-service
 test-io-service:

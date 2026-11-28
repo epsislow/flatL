@@ -170,3 +170,54 @@ returns `-1` when the native server capability is unavailable.
 `flvm[84]` compiles the runtime with the browser-WASM feature combination and
 checks the object has no undefined references to the native reactor or server
 registry, while confirming that the browser WebSocket client remains present.
+
+
+## Runtime I/O service and nonblocking listener accept (archive 396)
+
+Native `FlatRuntime` now owns a `FlatIoService` rather than directly owning a
+bare `FlatIoReactor`. The service is created with the runtime but its owner
+thread starts lazily when the first server listener is registered. It is
+stopped and joined before the WebSocket registry is destroyed.
+
+Each WebSocket listener socket is placed in nonblocking mode and registered
+for READ readiness with the runtime I/O service. The registration token is the
+registry's monotonic listener ID, not the native descriptor. On readiness, the
+I/O callback accepts at most 32 connections per callback invocation, creates
+registry-owned peer records, and queues `(listener_id, peer_id)` pairs for the
+host. It never executes VM code and does not publish FlatValues.
+
+The pending-connection queue is bounded to 1024 peers. If it is full, newly
+accepted peers are closed instead of allowing unbounded memory growth. The
+host can consume accepted peers through:
+
+```c
+int flat_runtime_ws_server_next_peer(
+    FlatRuntime *runtime,
+    uint64_t *out_listener_id,
+    uint64_t *out_peer_id
+);
+```
+
+This is nonblocking and returns 1 when an accepted peer is available, 0 when
+the queue is empty, and -1 for invalid/unsupported use. The existing
+`flat_runtime_ws_server_accept()` API is preserved as a queue-backed waiting
+wrapper: it waits for the runtime I/O service to accept a connection and then
+returns its peer ID. It no longer calls `accept()` itself.
+
+The runtime removes a listener from the service before closing its registry
+entry. Runtime destruction stops/joins the I/O service before destroying the
+registry, so no callback can access the runtime or registry after teardown.
+
+This increment makes listener accept asynchronous, but does not yet make the
+whole WebSocket protocol asynchronous. Accepted peer sockets remain on the
+existing synchronous upgrade/frame I/O path. Incremental HTTP Upgrade and
+frame parsing, peer READ registrations, outgoing queues/backpressure, and
+socket event-broker publication remain future work.
+
+`flvm[85]` covers real loopback TCP connections, readiness-driven accept,
+peer-ID queue delivery, duplicate suppression, the compatibility accept
+wrapper, and explicit peer/listener close. Focused validation:
+
+```sh
+bin/run_tests 'flvm[76-85]' -v -e
+```
