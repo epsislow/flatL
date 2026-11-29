@@ -2112,3 +2112,32 @@ nonblocking send behavior, queue limits, backpressure and graceful close.
 Validation in this environment: `make -j2 all` PASS; FlatL example compile PASS;
 `flvm[75,85-95]` PASS (12/12); `make docs` PASS (54 sections). The full
 1,257-test suite remains for the user's Termux run.
+
+### Archive 412 — Multi-client FlatL WebSocket sessions
+
+Added `examples/websocket_server_multi_client.fl`. The listener's single
+`connection` subscription installs `open`, `receive`, `close`, and `error`
+subscriptions for each accepted peer. Each peer ID is bound as an additional
+handler argument, and TEXT echo replies are queued only to that peer. The
+existing `websocket_server_echo.fl` is now explicitly a single-peer TEXT echo
+sample; documentation no longer describes it as a TEXT/BINARY echo.
+
+Added `flvm#96`, which opens three simultaneous loopback WebSocket clients,
+performs three independent HTTP Upgrade handshakes, sends a distinct TEXT frame
+from each client, verifies that each receives only its own echo, then performs
+client CLOSE handshakes and verifies the server's CLOSE replies. The test also
+checks that all three peer receive callbacks successfully queue their responses.
+
+The sockets reference now documents the per-listener/per-peer event-source
+pattern, bound peer IDs, and the multi-client example. No new native API was
+added. Peer/listener state introspection remains a follow-up design task because
+its semantics need to distinguish active, stopping/closing, and recently closed
+handles without exposing stale registry state.
+
+Archive 412 validation: `make -j2 all` PASS; both WebSocket server examples
+compile with `bin/flc`; `make docs` PASS (54 sections); `flvm[75,85-96]`
+PASS (13/13); `flvm[68-96]` PASS (29/29); and `flvm[96]` PASS in five
+consecutive runs. A full `bin/run_tests -e` run selected 1,215 tests but exceeded
+the available five-minute execution window while progressing through the suite;
+it was interrupted by the execution limit, not by a reported test failure. The
+full-suite result is therefore not claimed as PASS.

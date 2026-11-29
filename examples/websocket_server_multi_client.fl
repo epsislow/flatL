@@ -1,0 +1,39 @@
+-- Native FlatL WebSocket server with independent per-peer subscriptions.
+-- Each peer can send TEXT and BINARY messages; the server echoes the same opcode.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 8765, 128)
+  listenerSource = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln('listening')
+  OK
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose, peerId)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError, peerId)
+  io.outln('peer connected')
+  OK
+
+#onPeerOpen(event, peerId)
+  io.outln('peer ready')
+  OK
+
+#onPeerMessage(event, peerId)
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  OK
+
+#onPeerClose(event, peerId)
+  io.outln('peer disconnected')
+  OK
+
+#onPeerError(event, peerId)
+  io.outln(event)
+  OK

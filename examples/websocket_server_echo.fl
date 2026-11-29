@@ -24,10 +24,6 @@ use native task
   OK
 
 #onPeerMessage(event, peerId)
-  event.opcode == 1
-    queued = sockets.wsServerSendBinary(peerId, event.data)
-    io.outln(queued)
-    OK
   queued = sockets.wsServerSend(peerId, event.data)
   io.outln(queued)
   OK

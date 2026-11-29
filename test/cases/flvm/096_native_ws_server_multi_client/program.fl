@@ -1,0 +1,36 @@
+-- Each upgraded peer gets an independent receive subscription.
+-- TEXT and BINARY messages are echoed using their original frame opcode.
+use native task
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39129, 32)
+  source = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  OK
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose, peerId)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError, peerId)
+  OK
+
+#onPeerOpen(event, peerId)
+  io.outln('opened')
+  OK
+
+#onPeerMessage(event, peerId)
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  OK
+
+#onPeerClose(event, peerId)
+  io.outln('closed')
+  OK
+
+#onPeerError(event, peerId)
+  io.outln(event)
+  OK

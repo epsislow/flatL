@@ -258,55 +258,54 @@ Passing `wsId` as a bound argument to `onOpen` is intentional: event handlers ru
 
 ### Subscribe to server peers
 
-This example accepts peers, subscribes to their lifecycle/data events and echoes both TEXT and BINARY messages while preserving each message opcode.
+A listener has one stable `connection` event source. Each completed connection
+notification contains a distinct `peerId` and `sourceId`; register peer handlers
+inside the connection callback so each client receives its own subscriptions.
+The additional `peerId` argument is bound to each callback task explicitly.
+
+The runnable multi-client example is [`examples/websocket_server_multi_client.fl`](../../examples/websocket_server_multi_client.fl).
+It accepts multiple simultaneous clients, installs independent `open`, `receive`,
+`close` and `error` handlers for every peer, and echoes TEXT messages to the
+originating peer only. The listener and each peer have separate event sources;
+there is no shared receive subscription that can mix messages between clients.
 
 ```flat
 listener = sockets.wsListen('127.0.0.1', 8765, 128)
 listenerSource = sockets.wsSource(listener)
-connectionSub = task.spawnFor(
-  listenerSource, 'socket', 'connection', #onConnection
-)
+connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
 
 #onConnection(connection)
   peerId = connection.peerId
   peerSource = connection.sourceId
-  io.outln(peerId)
-
-  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen)
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId)
   receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
-  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
-  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose, peerId)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError, peerId)
   OK
 
-#onPeerOpen(event)
+#onPeerOpen(event, peerId)
   io.outln('peer opened')
   OK
 
 #onPeerMessage(event, peerId)
-  io.outln(event.opcode)
-  event.opcode == 1
-    queued = sockets.wsServerSendBinary(peerId, event.data)
-    io.outln(queued)
-    OK
   queued = sockets.wsServerSend(peerId, event.data)
   io.outln(queued)
   OK
 
-#onPeerClose(event)
+#onPeerClose(event, peerId)
   io.outln('peer closed')
   OK
 
-#onPeerError(event)
+#onPeerError(event, peerId)
   io.outln(event)
   OK
 ```
 
-The guard routes opcode `1` (TEXT) to `wsServerSend()` and the local `#or`
-handler routes BINARY messages to `wsServerSendBinary()`. The event's `data`
-value is a binary-safe STRING, so embedded zero bytes survive the round trip.
-When the application finishes with a peer, call `sockets.wsServerClose(peerId)`;
-the runtime flushes previously queued output and the CLOSE frame before releasing
-the descriptor.
+This compact example intentionally handles TEXT echo. For BINARY payloads, use
+`sockets.wsServerSendBinary(peerId, event.data)` so the original binary bytes,
+including embedded zero bytes, are preserved. Call `sockets.wsServerClose(peerId)`
+when the application wants to initiate a graceful server-side close; received
+client CLOSE frames are already handled by the runtime's control-frame path.
 
 ### Event buffering and execution model
 

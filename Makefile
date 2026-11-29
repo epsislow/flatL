@@ -1173,6 +1173,12 @@ test-websocket-server-flatl-send-close: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/095_native_ws_server_send_close/ws_server_send_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
+# Validate independent FlatL peer subscriptions and simultaneous WebSocket clients (archive 412).
+.PHONY: test-websocket-server-flatl-multi-client
+test-websocket-server-flatl-multi-client: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/096_native_ws_server_multi_client/ws_server_multi_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Headless browser WebSocket capability/event-loop/echo smoke (Node.js 22+).
 .PHONY: fleditor-wasm-websocket-smoke
 fleditor-wasm-websocket-smoke: fleditor-wasm

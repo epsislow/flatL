@@ -1555,3 +1555,12 @@ lifecycle/data events, queue TEXT/BINARY replies without blocking, and request a
 graceful CLOSE. A complete multi-client echo example is included; the example
 uses the standard runtime event model and does not execute VM code on the I/O
 thread.
+
+### Archive 412 — FlatL multi-client WebSocket peer sessions
+- [x] Add a complete native FlatL multi-client example with one independent set of event subscriptions per accepted peer.
+- [x] Demonstrate binding each `peerId` to its peer event handlers and routing each TEXT reply back to the originating peer.
+- [x] Add `flvm#96` with three simultaneous loopback clients, independent TEXT echo verification, and graceful client CLOSE handshakes.
+- [x] Update the sockets reference to distinguish the multi-client session pattern from the single-peer API examples.
+- [ ] Add explicit peer/listener state introspection after defining lifecycle semantics for stopped listeners, closing peers, and recently closed IDs.
+
+**Archive 412 boundary:** FlatL can now demonstrate and test several simultaneous WebSocket peers with independent subscriptions and isolated replies. Listener/peer state introspection remains a separate API design item; no new state-query native is introduced in this archive.
