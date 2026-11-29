@@ -288,7 +288,8 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 
 ### 80.5 — Cross-platform and documentation
 - [ ] Validate POSIX and Windows implementations independently.
-- [ ] Document unsupported browser WASM operations and any supported host bridge.
+- [x] Keep arbitrary TCP operations unavailable in browser WASM and compile out native-only runtime bridge callbacks/lifecycle references so the WASM target links without native TCP transport symbols.
+- [ ] Document any future supported host bridge.
 - [ ] Add runnable FlatL examples for TCP echo/client-server and UDP request/reply.
 
 ## Non-goals for the first raw-socket increment
@@ -306,3 +307,12 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - A failed or closed socket does not prevent unrelated sockets from progressing.
 - Runtime destruction joins I/O callbacks before freeing socket registries.
 - Automated tests use the repository `bin/run_tests` framework.
+
+
+### Archive 428 — browser WASM TCP link guard
+- [x] Compile out native-only TCP runtime task-bridge callbacks, callback assignments and runtime registry destruction under `FLAT_WASM_BUILD`.
+- [x] Leave optional TCP bridge callbacks unset in WASM so native `sockets.tcp*` calls fail through the existing unsupported-runtime path.
+- [x] Move the native-only TCP registry local variable into the non-WASM branch to remove the Emscripten unused-variable warning.
+- [x] Verify a `FLAT_WASM_BUILD` compile of `flat_runtime.c` has no unresolved `flat_runtime_tcp_*` symbols.
+
+**Archive 428 boundary:** this fixes the WASM link dependency without adding arbitrary TCP capability to browsers. A complete `make fleditor-wasm` run still needs validation in an environment with `emcc`; the current environment has no Emscripten compiler installed.

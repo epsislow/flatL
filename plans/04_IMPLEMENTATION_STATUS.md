@@ -2,9 +2,16 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-427-raw-tcp-flatl-server-natives.zip`  
+**Arhivă curentă:** `flatL-main-428-wasm-tcp-link-guard.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
+
+## Networking checkpoint — archive 428 (2026-11-29)
+
+- Fixed the browser-WASM link failure introduced by the native-host TCP bridge. `flat_runtime.c` now compiles the raw-TCP task-bridge callback declarations, implementations, bridge assignments, and runtime TCP destruction only for non-WASM builds. In browser WASM the task bridge leaves these optional callbacks unset, so `sockets.tcp*` reports the existing runtime-capability error rather than requiring native TCP symbols.
+- Moved the `FlatRuntimeTcp *tcp` local declaration into the native-only branch of `flat_runtime_tcp_get()`, removing the unused-variable warning under `FLAT_WASM_BUILD`.
+- Validation: `make all -j2` PASS; `bin/run_tests 'flvm[107-110]' -v -e` PASS (4/4); `make docs` PASS (55 sections). A compile-only `FLAT_WASM_BUILD` compile of `src/common/flat_runtime.c` using Emscripten API stubs PASS, and `nm -u` confirms the resulting object has no unresolved `flat_runtime_tcp_*` symbols. `emcc` is not installed in this environment, so a full `make fleditor-wasm` link has not been run here; the original linker failure path is specifically removed.
+- No native TCP behavior or native-host API semantics changed. Browser WASM still does not support arbitrary TCP sockets. Full default suite and Windows runtime validation were not run.
 
 ## Networking checkpoint — archive 427 (2026-11-29)
 

@@ -126,7 +126,10 @@ workers, connect timeouts, per-task cancellation ownership, or Windows runtime
 validation. Numeric IPv4/IPv6 addresses are accepted by the listener. The
 `sockets` module and TCP natives are built independently of optional HTTP;
 WebSocket natives remain conditional on the HTTP/WebSocket build. Browser WASM
-does not create the TCP registry.
+does not create the TCP registry: native-only TCP bridge callbacks and teardown
+references are compiled out, leaving those optional task-bridge callbacks unset.
+This preserves the browser capability boundary and avoids unresolved native TCP
+symbols at the WASM link stage.
 
 The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime C event bridge), `flvm#109` (FlatL native listener lifecycle), and `flvm#110` (binary echo through `task.spawnFor`). Run them with `bin/run_tests 'flvm[107-110]' -v -e`. The runtime bridge test checks listener registration, connection metadata, binary receive bytes including NUL and `0xff`, outbound backpressure, queued reply, remote EOF, explicit close and runtime teardown. The FlatL echo test verifies byte-exact round-trip delivery through the native API and scheduled event handlers.
 ## Current limitations
