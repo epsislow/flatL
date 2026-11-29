@@ -310,6 +310,12 @@ static void register_embedded_tcp_sockets(void) {
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CLOSE, flat_native_sockets_tcp_close);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_STATE, flat_native_sockets_tcp_peer_state);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTENER_STATE, flat_native_sockets_tcp_listener_state);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_BIND, flat_native_sockets_udp_bind);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_SOURCE, flat_native_sockets_udp_source);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_BOUND_PORT, flat_native_sockets_udp_bound_port);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_SEND_TO, flat_native_sockets_udp_send_to);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_CLOSE, flat_native_sockets_udp_close);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_UDP_STATE, flat_native_sockets_udp_state);
 }
 
 #if FLAT_WITH_HTTP

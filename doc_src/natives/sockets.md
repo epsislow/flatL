@@ -1,6 +1,6 @@
 # Native module `sockets`
 
-The `sockets` module provides runtime-owned raw TCP client/server streams and WebSocket client/server connections. TCP is part of the native runtime and does not depend on the optional HTTP/WebSocket build. WebSocket client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The WebSocket server listener and all raw TCP operations are native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
+The `sockets` module provides runtime-owned raw TCP client/server streams, UDP datagrams, and WebSocket client/server connections. TCP is part of the native runtime and does not depend on the optional HTTP/WebSocket build. WebSocket client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The WebSocket server listener and all raw TCP/UDP operations are native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
 
 Declare the modules in the source header:
 
@@ -28,6 +28,12 @@ These are all functions currently registered by the `sockets` native module. TCP
 | `sockets.tcpClose(peerId)` | client socket ID or server peer ID NUMBER | BOOL | TCP client/server | Force-closes the peer and discards queued output. |
 | `sockets.tcpPeerState(peerId)` | client socket ID or server peer ID NUMBER | STRING | TCP client/server | Returns `connecting`, `open`, `read-eof`, or `unknown`. |
 | `sockets.tcpListenerState(listenerId)` | listener ID NUMBER | STRING | TCP server | Returns `listening`, `stopped`, or `unknown`. |
+| `sockets.udpBind(host, port)` | bind host STRING, port NUMBER | NUMBER — `socketId` | UDP | Binds a nonblocking datagram socket; port `0` requests an ephemeral port. |
+| `sockets.udpSource(socketId)` | socket ID NUMBER | NUMBER — `sourceId` | UDP | Returns the event source for `receive`, `error`, and `close`. |
+| `sockets.udpBoundPort(socketId)` | socket ID NUMBER | NUMBER — bound port | UDP | Returns the actual local port. |
+| `sockets.udpSendTo(socketId, host, port, bytes)` | socket ID, destination host, destination port, binary-safe STRING | BOOL | UDP | Sends one datagram; returns false if the nonblocking send would block. |
+| `sockets.udpClose(socketId)` | socket ID NUMBER | BOOL | UDP | Closes the datagram socket. |
+| `sockets.udpState(socketId)` | socket ID NUMBER | STRING — `bound` or `unknown` | UDP | Reports whether the handle is active. |
 | `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
 | `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. |
 | `sockets.wsSend(socketId, message)` | client socket ID NUMBER, message STRING | BOOL | Client | Sends one TEXT frame. |
@@ -839,3 +845,61 @@ TCP client and server APIs themselves are not restricted to this supervisor.
 
 `flvm#119` compiles both FlatL programs and runs the paired demonstration on
 POSIX hosts as part of the existing `bin/run_tests` suite.
+
+## Raw UDP datagrams
+
+Native FlatRuntime builds expose UDP datagrams separately from TCP streams and
+WebSocket frames. Each successful receive publishes exactly one
+`socket/receive` event on the source returned by `sockets.udpSource()`.
+
+| Function | Contract |
+|---|---|
+| `sockets.udpBind(host, port)` | Binds a nonblocking IPv4/IPv6 UDP socket and returns its runtime-owned numeric ID. Use port `0` to request an ephemeral port. |
+| `sockets.udpSource(socketId)` | Returns the socket event source ID for `receive`, `error`, and `close`. |
+| `sockets.udpBoundPort(socketId)` | Returns the actual local port assigned by the OS. |
+| `sockets.udpSendTo(socketId, host, port, bytes)` | Sends exactly one datagram. Returns `true` when the OS accepts it, `false` when the nonblocking socket would block, and raises an error for invalid handles or other failures. |
+| `sockets.udpClose(socketId)` | Closes the socket and releases its runtime-owned state. |
+| `sockets.udpState(socketId)` | Returns `bound` while the handle is active, otherwise `unknown`. |
+
+A UDP `receive` event is an object containing `transport='udp'`, binary-safe
+`data`, `remoteAddress`, `remotePort`, `localAddress`, and `localPort`. Empty
+datagrams are valid and produce an empty `data` string. Datagram boundaries
+are preserved; the runtime never concatenates packets or splits one packet
+into multiple events. A truncated or over-limit datagram is discarded and
+reported as an `error` event with `operation='receive'` and
+`category='truncated'`.
+
+`udpSendTo()` reports local OS acceptance only. It does not guarantee delivery,
+ordering, uniqueness, or remote processing. UDP has no sender-side backpressure
+for remote peers. If a local subscriber using the `wait` policy is full, the
+runtime retains one pending datagram for that socket and temporarily pauses
+further reads; the kernel may drop subsequent incoming packets while reads are
+paused. Applications requiring reliability, acknowledgements, ordering, or
+retransmission must implement those semantics at the application layer.
+
+Example bind and subscribe pattern:
+
+```flatL
+socketId = sockets.udpBind('127.0.0.1', 0)
+sourceId = sockets.udpSource(socketId)
+port = sockets.udpBoundPort(socketId)
+
+receiveTask = task.spawnFor(sourceId, 'socket', 'receive', {
+    mode: 'serial',
+    handler: {
+        show event.remoteAddress
+        show event.remotePort
+        show event.data
+    }
+})
+```
+
+The runtime-owned UDP event bridge and WAIT-queue recovery are covered by
+`flvm#121`:
+
+```sh
+bin/run_tests 'flvm[120-121]' -e -v
+```
+
+UDP runtime integration is currently native-host only. Browser WASM cannot open
+arbitrary UDP sockets.

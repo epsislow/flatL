@@ -1,9 +1,9 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport and FlatL client/server integration implemented; UDP nonblocking native transport foundation (80.4.1) implemented and covered by loopback tests. UDP runtime/event integration and FlatL natives remain pending; Windows runtime validation remains.
+**Status:** TCP transport and FlatL client/server integration implemented; UDP nonblocking transport and initial runtime/native/event integration (80.4.1–80.4.2) implemented and covered by loopback tests. Bounded outbound UDP queues, broader runtime saturation/concurrency coverage and Windows validation remain.
 
 This document tracks the implementation boundary for raw sockets. The `native
-sockets` module now exposes raw TCP streams alongside WebSocket APIs. UDP
+sockets` module now exposes raw TCP streams and UDP datagrams alongside WebSocket APIs. UDP
 datagrams remain a separate transport and must not inherit WebSocket frame or
 TCP byte-stream semantics. See [the implementation plan](../plans/80_RAW_SOCKET_TRANSPORTS.md).
 
@@ -56,9 +56,8 @@ thread-safe; its owner must serialize access.
 
 ## UDP transport foundation (80.4.1)
 
-The first UDP increment is a low-level native transport only; it is not yet
-registered with `FlatRuntime`, exposed as `sockets.udp*` FlatL natives, or
-connected to `FlatIoService`/`task.spawnFor()`. Its public C interface is in
+The low-level UDP transport is integrated with a runtime-owned registry and
+`FlatIoService`, and exposed through the `sockets.udp*` FlatL natives. Its public C interface is in
 `include/flat_udp_transport.h`, implemented by
 `src/net/flat_udp_transport.c`.
 
@@ -85,8 +84,7 @@ ordering, uniqueness, or remote processing.
 The focused regression is `flvm#120` (`bin/run_tests 'flvm[120]' -e -v`). It
 checks multiple IPv4 senders, binary payloads, strict datagram boundaries,
 empty datagrams, sender ports, truncation detection, and IPv6 loopback when the
-host supports it. The next increment will add runtime-owned UDP handles,
-bounded datagram queues, event-source delivery, and FlatL natives.
+host supports it. The next increment will add bounded outbound datagram queues and broaden runtime saturation/concurrency coverage.
 
 ## Runtime TCP client bridge (80.3)
 
@@ -197,7 +195,7 @@ Archive 429 adds inbound `WAIT`-policy pause/retry: `flvm#108` fills the subscri
 
 - The runtime-owned C bridge and FlatL native bridge cover TCP server
   listen/accept and client connect, plus accepted/connected peer read/write/close.
-  UDP is not implemented.
+  UDP is available in native FlatRuntime builds through `udp*` natives. Browser WASM does not expose arbitrary UDP sockets.
 - Runtime numeric listener/peer handles, event sources, bounded outbound queues,
   event publication, and runtime teardown are implemented for the server path.
   The peer `open` notification retains the existing null-payload one-shot replay
@@ -275,3 +273,22 @@ server. This demonstrates the actual FlatL native socket/event bridge rather
 than only compiling the examples. `flvm#119` runs this integration demo on
 POSIX hosts; non-POSIX hosts retain the example compilation check. The helper
 is a focused demonstration supervisor, not a general-purpose runtime host.
+
+
+## UDP runtime/event integration (80.4.2 initial increment)
+
+`include/flat_runtime_udp.h` and `src/common/flat_runtime_udp.c` own runtime-scoped
+UDP handles and a dedicated `FlatIoService`. `udpBind()` returns a numeric
+socket ID and event source ID; the FlatL `udpSource()` native retrieves that
+source later. Each complete datagram is copied into one binary-safe `receive`
+event with sender and local address/port metadata. Truncated datagrams are
+discarded and reported as `error` events; partial bytes are never exposed.
+
+When a WAIT-policy receive subscription is full, the adapter retains one
+pending datagram and removes the socket from read readiness until a consumed
+event frees capacity. UDP cannot backpressure remote senders, so additional
+datagrams may be lost by the OS while reads are paused. `udpSendTo()` currently
+uses the nonblocking OS send operation directly and returns false on
+`WOULD_BLOCK`; a runtime-owned outbound datagram queue remains a follow-up.
+The initial runtime regression is `flvm#121`, which covers binary payloads,
+source delivery, WAIT backpressure recovery, close and runtime teardown.

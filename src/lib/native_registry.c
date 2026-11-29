@@ -417,6 +417,12 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sockets", "tcpClose", "sockets.tcpClose(peerId)"),
     META_SIG("sockets", "tcpPeerState", "sockets.tcpPeerState(peerId)"),
     META_SIG("sockets", "tcpListenerState", "sockets.tcpListenerState(listenerId)"),
+    META_SIG("sockets", "udpBind", "sockets.udpBind(host, port)"),
+    META_SIG("sockets", "udpSource", "sockets.udpSource(socketId)"),
+    META_SIG("sockets", "udpBoundPort", "sockets.udpBoundPort(socketId)"),
+    META_SIG("sockets", "udpSendTo", "sockets.udpSendTo(socketId, host, port, bytes)"),
+    META_SIG("sockets", "udpClose", "sockets.udpClose(socketId)"),
+    META_SIG("sockets", "udpState", "sockets.udpState(socketId)"),
     META_SIG("task", "sleep", "task.sleep(milliseconds)"),
 };
 

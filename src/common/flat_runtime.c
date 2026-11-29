@@ -3,6 +3,7 @@
 #include "flat_runtime_socket_event.h"
 #include "flat_runtime_socket.h"
 #include "flat_runtime_tcp.h"
+#include "flat_runtime_udp.h"
 #include "flat_native_mods.h"
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_WS_SERVER
@@ -175,6 +176,7 @@ struct FlatRuntime {
     /* Shared by client and server socket adapters so source IDs never collide. */
     uint64_t next_socket_source_id;
     FlatRuntimeTcp *tcp;
+    FlatRuntimeUdp *udp;
 #if FLAT_WITH_WS_SERVER
     FlatIoService *io_service;
     FlatWsServerRegistry *ws_server_registry;
@@ -480,6 +482,12 @@ static int runtime_task_native_tcp_shutdown_write(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_close(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id);
+static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound);
+static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source);
+static int runtime_task_native_udp_bound_port(void *user, uint64_t id, uint16_t *port);
+static int runtime_task_native_udp_send_to(void *user, uint64_t id, const char *host, uint16_t port, const void *data, size_t length);
+static int runtime_task_native_udp_close(void *user, uint64_t id);
+static int runtime_task_native_udp_state(void *user, uint64_t id);
 #endif
 static FlatChannel *runtime_channel_acquire(FlatRuntime *runtime, FlatChannelId id);
 static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, FlatChannelId id,
@@ -519,6 +527,22 @@ int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_i
     runtime_unlock(runtime);
     *out_id = id;
     return 0;
+}
+
+FlatRuntimeUdp *flat_runtime_udp_get(FlatRuntime *runtime) {
+#ifndef FLAT_WASM_BUILD
+    FlatRuntimeUdp *udp = NULL;
+    if (!runtime) return NULL;
+    runtime_lock(runtime);
+    if (!runtime->udp && runtime->lifecycle == FLAT_RUNTIME_RUNNING)
+        runtime->udp = flat_runtime_udp_create(runtime);
+    udp = runtime->udp;
+    runtime_unlock(runtime);
+    return udp;
+#else
+    (void)runtime;
+    return NULL;
+#endif
 }
 
 FlatRuntimeTcp *flat_runtime_tcp_get(FlatRuntime *runtime) {
@@ -1925,6 +1949,7 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     FlatRuntimeEventSubscription *sub;
     FlatRuntimeEventNode *node;
     FlatRuntimeTcp *tcp = NULL;
+    FlatRuntimeUdp *udp = NULL;
     uint64_t source_id = 0;
     int resume_tcp = 0;
     int rc;
@@ -1947,6 +1972,7 @@ int flat_runtime_event_next(FlatRuntime *runtime,
                  strcmp(sub->event_name, "receive") == 0;
 #ifndef FLAT_WASM_BUILD
     tcp = runtime->tcp;
+    udp = runtime->udp;
 #endif
     rc = flat_value_deep_copy_between(&node->value, out_value, node->coll, node->pool, NULL,
                                       destination_coll, destination_pool, destination_files);
@@ -1964,8 +1990,9 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     (void)flat_ready_queue_wake_all(&runtime->ready_queue);
 #ifndef FLAT_WASM_BUILD
     if (resume_tcp && tcp) flat_runtime_tcp_event_consumed(tcp, source_id);
+    if (resume_tcp && udp) flat_runtime_udp_event_consumed(udp, source_id);
 #else
-    (void)resume_tcp; (void)tcp; (void)source_id;
+    (void)resume_tcp; (void)tcp; (void)udp; (void)source_id;
 #endif
     return 1;
 }
@@ -2271,6 +2298,12 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.tcp_close = runtime_task_native_tcp_close;
     bridge.tcp_peer_state = runtime_task_native_tcp_peer_state;
     bridge.tcp_listener_state = runtime_task_native_tcp_listener_state;
+    bridge.udp_bind = runtime_task_native_udp_bind;
+    bridge.udp_source = runtime_task_native_udp_source;
+    bridge.udp_bound_port = runtime_task_native_udp_bound_port;
+    bridge.udp_send_to = runtime_task_native_udp_send_to;
+    bridge.udp_close = runtime_task_native_udp_close;
+    bridge.udp_state = runtime_task_native_udp_state;
 #endif
     if (flat_vm_set_task_bridge(task->vm, &bridge) != 0) {
         flat_vm_destroy(task->vm);
@@ -3929,6 +3962,14 @@ static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id) {
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id) {
     return flat_runtime_tcp_listener_state((FlatRuntime *)user, listener_id);
 }
+static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound) {
+    return flat_runtime_udp_bind((FlatRuntime *)user, host, port, id, source, bound);
+}
+static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source) { return flat_runtime_udp_source((FlatRuntime *)user, id, source); }
+static int runtime_task_native_udp_bound_port(void *user, uint64_t id, uint16_t *port) { return flat_runtime_udp_bound_port((FlatRuntime *)user, id, port); }
+static int runtime_task_native_udp_send_to(void *user, uint64_t id, const char *host, uint16_t port, const void *data, size_t length) { return flat_runtime_udp_send_to((FlatRuntime *)user, id, host, port, data, length); }
+static int runtime_task_native_udp_close(void *user, uint64_t id) { return flat_runtime_udp_close((FlatRuntime *)user, id); }
+static int runtime_task_native_udp_state(void *user, uint64_t id) { return flat_runtime_udp_state((FlatRuntime *)user, id); }
 
 #endif
 
@@ -4643,6 +4684,13 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
             runtime->lifecycle != FLAT_RUNTIME_STOPPED);
     runtime_unlock(runtime);
     if (busy) return -1;
+
+#if !defined(FLAT_WASM_BUILD)
+    if (runtime->udp) {
+        if (flat_runtime_udp_destroy(runtime->udp) != 0) return -1;
+        runtime->udp = NULL;
+    }
+#endif
 
 #if !defined(FLAT_WASM_BUILD) && !defined(FLAT_RUNTIME_DISABLE_TCP)
     if (runtime->tcp) {

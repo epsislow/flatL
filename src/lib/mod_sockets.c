@@ -510,3 +510,54 @@ int flat_native_sockets_tcp_bound_port(FlatNativeCtx *ctx) {
     sockets_ok(ctx);
     return flat_value_set_number(ctx->out, (double)port);
 }
+
+/* Raw UDP preserves one datagram per receive event. A false send result means
+ * the local nonblocking socket could not accept this datagram at this time. */
+int flat_native_sockets_udp_bind(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2], host[256];
+    uint64_t port = 0, id = 0, source = 0; uint16_t bound = 0; int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_bind) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 2, &count) != 0 || count != 2 || parse_string(ctx, parts[0], host, sizeof host) != 0 || parse_uint(ctx, parts[1], 0, 65535, &port) != 0)
+        return sockets_fail(ctx, "sockets.udpBind.args");
+    if (ctx->task_bridge->udp_bind(ctx->task_bridge->user, host, (uint16_t)port, &id, &source, &bound) != 0 || !id || !source) return sockets_fail(ctx, "sockets.udpBind.failed");
+    sockets_ok(ctx); return flat_value_set_number(ctx->out, (double)id);
+}
+int flat_native_sockets_udp_source(FlatNativeCtx *ctx) {
+    uint64_t id = 0, source = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_source || parse_id(ctx, ctx->inner, &id) != 0) return sockets_fail(ctx, "sockets.udpSource.args");
+    if (ctx->task_bridge->udp_source(ctx->task_bridge->user, id, &source) != 0 || !source) return sockets_fail(ctx, "sockets.udpSource.socket");
+    sockets_ok(ctx); return flat_value_set_number(ctx->out, (double)source);
+}
+int flat_native_sockets_udp_bound_port(FlatNativeCtx *ctx) {
+    uint64_t id = 0; uint16_t port = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_bound_port || parse_id(ctx, ctx->inner, &id) != 0) return sockets_fail(ctx, "sockets.udpBoundPort.args");
+    if (ctx->task_bridge->udp_bound_port(ctx->task_bridge->user, id, &port) != 0) return sockets_fail(ctx, "sockets.udpBoundPort.socket");
+    sockets_ok(ctx); return flat_value_set_number(ctx->out, (double)port);
+}
+int flat_native_sockets_udp_send_to(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[4], host[256]; uint64_t id = 0, port = 0;
+    const unsigned char *data = NULL; size_t length = 0; FlatValue payload; int count = 0, rc;
+    memset(&payload, 0, sizeof payload);
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_send_to) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 4, &count) != 0 || count != 4 || parse_id(ctx, parts[0], &id) != 0 || parse_string(ctx, parts[1], host, sizeof host) != 0 || parse_uint(ctx, parts[2], 1, 65535, &port) != 0 || parse_payload(ctx, parts[3], &data, &length, &payload) != 0) {
+        flat_native_parse_rhs_release(ctx, &payload); return sockets_fail(ctx, "sockets.udpSendTo.args");
+    }
+    rc = ctx->task_bridge->udp_send_to(ctx->task_bridge->user, id, host, (uint16_t)port, data, length);
+    flat_native_parse_rhs_release(ctx, &payload);
+    if (rc < 0) return sockets_fail(ctx, "sockets.udpSendTo.failed");
+    sockets_ok(ctx); return flat_value_set_bool(ctx->out, rc == 0);
+}
+int flat_native_sockets_udp_close(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_close || parse_id(ctx, ctx->inner, &id) != 0) return sockets_fail(ctx, "sockets.udpClose.args");
+    if (ctx->task_bridge->udp_close(ctx->task_bridge->user, id) != 0) return sockets_fail(ctx, "sockets.udpClose.failed");
+    sockets_ok(ctx); return flat_value_set_bool(ctx->out, 1);
+}
+int flat_native_sockets_udp_state(FlatNativeCtx *ctx) {
+    uint64_t id = 0; int state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge || !ctx->task_bridge->udp_state || parse_id(ctx, ctx->inner, &id) != 0) return sockets_fail(ctx, "sockets.udpState.args");
+    state = ctx->task_bridge->udp_state(ctx->task_bridge->user, id);
+    sockets_ok(ctx); return flat_value_set_str_inline(ctx->out, state == 1 ? "bound" : "unknown", state == 1 ? 5 : 7);
+}

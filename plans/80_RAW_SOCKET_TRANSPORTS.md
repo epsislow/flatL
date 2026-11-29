@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; UDP runtime integration, Windows runtime and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 initial runtime/native/event integration implemented and covered by flvm#121; bounded outbound UDP queues, broader error/lifecycle coverage, Windows runtime and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -300,12 +300,13 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [ ] Validate Winsock behavior on a Windows runner and validate on Termux.
 
 #### 80.4.2 — Runtime and FlatL integration
-- [ ] Add a runtime-owned UDP registry with numeric socket IDs and a dedicated I/O service.
+- [x] Add a runtime-owned UDP registry with numeric socket IDs and a dedicated I/O service.
 - [ ] Add bounded per-socket and runtime-wide outbound datagram queues; queue-full must reject the entire datagram.
-- [ ] Publish exactly one `receive` event per complete datagram, including sender/local address metadata.
-- [ ] Define and implement oversize/truncation reporting without publishing partial payloads.
-- [ ] Expose `udpBind`, `udpBoundPort`, `udpSendTo`, `udpClose`, and `udpState` FlatL natives.
+- [x] Publish exactly one `receive` event per complete datagram, including sender/local address metadata.
+- [x] Define and implement oversize/truncation reporting without publishing partial payloads.
+- [x] Expose `udpBind`, `udpSource`, `udpBoundPort`, `udpSendTo`, `udpClose`, and `udpState` FlatL natives.
 - [ ] Add runtime tests for concurrent senders, event backpressure, queue saturation, close and runtime teardown.
+  - [x] Initial `flvm#121` covers binary-safe receive events, one pending datagram under WAIT backpressure, resume after consumption, close and runtime teardown. Concurrent senders and additional saturation/error cases remain.
 
 ### 80.5 — Cross-platform and documentation
 - [ ] Validate POSIX and Windows implementations independently.

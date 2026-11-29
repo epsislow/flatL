@@ -27,4 +27,10 @@ int flat_native_sockets_tcp_shutdown_write(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_close(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_peer_state(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_listener_state(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_bind(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_source(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_bound_port(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_send_to(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_close(FlatNativeCtx *ctx);
+int flat_native_sockets_udp_state(FlatNativeCtx *ctx);
 #endif

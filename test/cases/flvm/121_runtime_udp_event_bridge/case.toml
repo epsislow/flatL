@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 121
+desc = "runtime-owned UDP socket publishes binary-safe datagram events and resumes after WAIT queue backpressure"
+kind = "exec"
+cmd = "make -s test-runtime-udp-event-bridge TEST_BIN={tmp}/runtime_udp_event_bridge_test && {tmp}/runtime_udp_event_bridge_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-event-bridge-ok"

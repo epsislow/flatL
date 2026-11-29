@@ -79,6 +79,12 @@ typedef struct FlatTaskNativeBridge {
     int (*tcp_close)(void *user, uint64_t peer_id);
     int (*tcp_peer_state)(void *user, uint64_t peer_id);
     int (*tcp_listener_state)(void *user, uint64_t listener_id);
+    int (*udp_bind)(void *user, const char *host, uint16_t port, uint64_t *out_socket_id, uint64_t *out_source_id, uint16_t *out_bound_port);
+    int (*udp_source)(void *user, uint64_t socket_id, uint64_t *out_source_id);
+    int (*udp_bound_port)(void *user, uint64_t socket_id, uint16_t *out_bound_port);
+    int (*udp_send_to)(void *user, uint64_t socket_id, const char *host, uint16_t port, const void *data, size_t length);
+    int (*udp_close)(void *user, uint64_t socket_id);
+    int (*udp_state)(void *user, uint64_t socket_id);
 } FlatTaskNativeBridge;
 
 #endif
