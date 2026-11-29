@@ -2,8 +2,15 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-433-tcp-dns-address-fallback.zip`  
+**Arhivă curentă:** `flatL-main-434-tcp-multi-client-termux-loopback.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 434 (2026-11-29)
+
+- Made `flvm#112` portable to Termux by binding its local listener to `127.0.0.1` while retaining `localhost` for the client hostname-resolution path. Kept a line-number diagnostic on assertion failures and removed the unused helper/variable warnings.
+- Added `flvm#113`: 16 simultaneous `localhost` client connects exercise both resolver workers and the bounded queue; the test verifies unique client/accepted-peer IDs and source IDs, maps accepted peers by distinct payload bytes rather than relying on resolver completion order, and checks bidirectional delivery.
+- Updated raw TCP docs, implementation status and roadmap to record the fallback/deadline state, Termux loopback constraint and concurrent-client coverage.
+- Validation in this checkpoint: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm[107-113]` PASS (7/7); `flvm#15` PASS; `flvm[071-074]` PASS (4/4); `flvm[085-090]` PASS (6/6); `flvm[091-106]` PASS (16/16); `flvm#113` passed six consecutive executions locally. 1275 tests are discovered. The full suite, Termux execution of `flvm#113`, Windows runtime validation and deterministic transport fault injection remain pending.
 
 ## Networking checkpoint — archive 433 (2026-11-29)
 
@@ -19,7 +26,7 @@
 - Added a runtime-owned connect timer worker. Expired resolving/connecting peers are removed under the TCP registry mutex, any registered descriptor is removed and closed, and the source receives one `error` (`operation='connect'`, `category='timeout'`) followed by `close`.
 - `tcpClose()` continues to cancel pending work by runtime-scoped peer ID. Resolver workers only re-find peers by ID after `getaddrinfo()`, so a timeout/close cannot resurrect a removed peer. Runtime destruction stops/joins the timer and resolver workers before tearing down the I/O service and registry.
 - Added a `FLAT_RUNTIME_TESTING`-only pending-connect fixture and extended `flvm#112` to verify timeout error payload and `error`-then-`close` order deterministically. The test-only hook is not part of the production FlatL API.
-- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-112]` PASS (6/6); `flvm[071-074]` PASS (4/4). `flvm#112` includes actual `localhost` DNS/IPv6 loopback exchange and deterministic deadline-expiry coverage. Full default suite, full Emscripten link and Windows runtime validation remain open.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-112]` PASS (6/6); `flvm[071-074]` PASS (4/4). `flvm#112` includes actual `localhost` DNS/loopback exchange and deterministic deadline-expiry coverage. Full default suite, full Emscripten link and Windows runtime validation remain open.
 - Retrying alternate DNS addresses after asynchronous connect failure remains pending.
 
 ## Networking checkpoint — archive 431 (2026-11-29)

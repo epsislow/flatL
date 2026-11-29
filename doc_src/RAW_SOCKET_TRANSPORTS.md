@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, and bounded asynchronous hostname resolution implemented. Connect deadlines and UDP remain pending.
+**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, asynchronous DNS, connect deadlines, and bounded multi-address fallback implemented. Sixteen concurrent hostname clients are covered; UDP remains pending.
 
 This document tracks the implementation boundary for raw sockets. The current
 `native sockets` module remains WebSocket-specific; raw TCP streams and UDP
@@ -61,8 +61,11 @@ thread-safe; its owner must serialize access.
 
 Numeric addresses use the direct nonblocking path. Hostnames use two
 runtime-owned resolver workers and a bounded queue of 32 pending jobs. Queue
-saturation is reported synchronously as a connect setup failure. Connect
-deadlines are deferred. `tcpClose(socketId)` cancels the runtime-owned peer.
+saturation is reported synchronously as a connect setup failure. A single
+monotonic deadline (10 seconds by default, up to 300 seconds) covers DNS and all
+connection attempts. Up to 16 unique IPv4/IPv6 candidates are retained and tried
+in resolver order; asynchronous failure advances to the next candidate without
+resetting the deadline. `tcpClose(socketId)` cancels the runtime-owned peer.
 Queued work is skipped; an in-flight OS resolution may finish in the background,
 and its result is discarded after rechecking the runtime-owned peer ID. The OS `getaddrinfo()` call itself is not
 interruptible through this API. An in-progress connection can also be cancelled with
@@ -143,9 +146,9 @@ application message. The example `examples/raw_tcp_server_echo.fl` demonstrates
 an echo handler that queues the exact received chunk using `tcpSend`.
 
 The native bridge is available only in runtime-owned task VMs on native hosts.
-The client path supports numeric addresses and bounded asynchronous hostname
-resolution; connect deadlines, per-task cancellation ownership, and Windows
-runtime validation remain pending. Numeric IPv4/IPv6 addresses are accepted by the listener. The
+The client path supports numeric addresses, bounded asynchronous hostname
+resolution, connect deadlines and multi-address fallback. Per-task cancellation
+ownership and Windows runtime validation remain pending. Numeric IPv4/IPv6 addresses are accepted by the listener. The
 `sockets` module and TCP natives are built independently of optional HTTP;
 WebSocket natives remain conditional on the HTTP/WebSocket build. Browser WASM
 does not create the TCP registry: native-only TCP bridge callbacks and teardown
@@ -165,21 +168,22 @@ Archive 429 adds inbound `WAIT`-policy pause/retry: `flvm#108` fills the subscri
   behavior; peer metadata is supplied in the listener `connection` event.
   FlatL `task.spawnFor()` subscriptions are supported; task-scoped cancellation
   ownership remains pending.
-- Bounded asynchronous DNS resolution is implemented for TCP clients. Connect
-  deadlines, retry across alternate resolved addresses, stable portable error
-  categories, and host capability reporting are still pending.
+- Bounded asynchronous DNS resolution, one connect deadline across DNS and all
+  candidate attempts, and retry across up to 16 resolved addresses are implemented.
+  Stable portable error categories and host capability reporting remain pending.
 - The current automated loopback test runs on the host used for validation.
   Windows compilation/runtime validation remains a separate requirement.
 - Browser WASM does not gain arbitrary TCP socket capability from this code.
 
 The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime
-C event bridge), `flvm#109` (FlatL TCP native listener API), `flvm#110`
-(end-to-end binary echo through `task.spawnFor`), `flvm#111` (numeric TCP client),
-and `flvm#112` (asynchronous hostname resolution). Run them through the repository
-test runner:
+C event bridge and inbound backpressure), `flvm#109` (FlatL TCP native listener API),
+`flvm#110` (binary echo through `task.spawnFor`), `flvm#111` (numeric TCP client),
+`flvm#112` (asynchronous DNS, multi-address fallback and deadline ordering), and
+`flvm#113` (16 concurrent hostname clients and isolated peer event sources). Run
+them through the repository test runner:
 
 ```sh
-bin/run_tests 'flvm[107-110]' -v -e
+bin/run_tests 'flvm[107-113]' -e -v
 ```
 
 The test covers a nonblocking IPv4 loopback connection, accept, binary-safe
@@ -191,4 +195,4 @@ bytes until the expected byte count is available.
 
 ### Archive 431 – bounded asynchronous TCP hostname resolution
 
-`tcpConnect(host, port, timeoutMs?)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The optional timeout defaults to 10,000 ms and is capped at 300,000 ms; a runtime-owned monotonic deadline covers DNS resolution and every TCP connection attempt. DNS results are copied into a bounded list of at most 16 unique IPv4/IPv6 candidates. If a nonblocking connection completes with an error, the I/O callback closes that descriptor and tries the next candidate without resetting the original deadline. Expiry publishes one `error` event (`operation='connect'`, `category='timeout'`) followed by `close`. Closing a peer before expiry cancels the deadline and all remaining candidates by removing its runtime-owned ID. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops and joins the connect timer and resolver workers before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution over IPv6 loopback, binary bidirectional delivery, deterministic fallback from a refused first address to a live second address, and connect deadline event ordering. The resolver fallback path is bounded to 16 unique IPv4/IPv6 candidates; multi-client stress and platform-specific validation remain pending.
+`tcpConnect(host, port, timeoutMs?)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The optional timeout defaults to 10,000 ms and is capped at 300,000 ms; a runtime-owned monotonic deadline covers DNS resolution and every TCP connection attempt. DNS results are copied into a bounded list of at most 16 unique IPv4/IPv6 candidates. If a nonblocking connection completes with an error, the I/O callback closes that descriptor and tries the next candidate without resetting the original deadline. Expiry publishes one `error` event (`operation='connect'`, `category='timeout'`) followed by `close`. Closing a peer before expiry cancels the deadline and all remaining candidates by removing its runtime-owned ID. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops and joins the connect timer and resolver workers before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution against an IPv4 loopback listener, binary bidirectional delivery, deterministic fallback from a refused first address to a live second address, and connect deadline event ordering. `flvm#113` starts 16 `localhost` clients concurrently (more than the two resolver workers), verifies distinct client/accepted-peer IDs and source IDs, and exchanges distinct one-byte payloads in both directions without assuming resolver completion order. Windows runtime validation, transport fault injection and broader stress remain pending.

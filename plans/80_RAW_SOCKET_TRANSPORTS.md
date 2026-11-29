@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, and bounded multi-address fallback; multi-client stress and platform validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, and a 16-client concurrency test; fault injection and platform validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -277,11 +277,14 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Expose TCP client and server operations as FlatL `sockets.tcp*` natives (`tcpConnect`, `tcpPeerSource`, `tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, and state inspection), independent of optional HTTP/WebSocket build flags.
 - [x] Test listener/source/ephemeral-port lifecycle through a FlatL VM (`flvm#109`).
 - [x] Test a real binary-safe TCP echo through `task.spawnFor` connection/receive handlers (`flvm#110`).
-- [x] Test asynchronous `localhost` resolution and IPv6 loopback client/server delivery (`flvm#112`).
+- [x] Test asynchronous `localhost` resolution against an IPv4 loopback listener, binary delivery, address fallback and deadline ordering (`flvm#112`).
+- [x] Stress two resolver workers with 16 concurrent hostname clients; verify distinct peer/source IDs and bidirectional binary event delivery (`flvm#113`).
 - [x] Add inbound publication pause/retry and binary-safe regression coverage in `flvm#108`.
 - [x] Add a runtime-owned bounded asynchronous DNS resolver queue (2 workers, 32 queued jobs), hostname support, logical `tcpClose()` cancellation and teardown joins.
-- [x] Add connect timeout/deadline handling across DNS and TCP handshake.\n- [ ] Retry across multiple resolved addresses after asynchronous connect failure.
-- [ ] Add multi-client stress, fault injection and Windows runtime validation.
+- [x] Add connect timeout/deadline handling across DNS and TCP handshake.
+- [x] Retry across multiple resolved addresses after asynchronous connect failure, preserving the common deadline.
+- [x] Add a 16-client concurrent hostname-connect and bidirectional event-isolation test.
+- [ ] Add deterministic transport fault injection and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.

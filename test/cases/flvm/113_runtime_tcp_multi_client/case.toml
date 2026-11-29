@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 113
+desc = "16 concurrent localhost TCP clients, unique peer sources and binary-safe bidirectional event delivery"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-multi-client TEST_BIN={tmp}/runtime_tcp_multi_client_test && {tmp}/runtime_tcp_multi_client_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-multi-client-"

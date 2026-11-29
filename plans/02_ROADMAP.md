@@ -1782,7 +1782,7 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Resolve with `getaddrinfo()` outside the VM and I/O callback threads.
 - [x] Re-check runtime peer IDs before attaching late DNS results; `tcpClose()` logically cancels the peer and late results are discarded (the OS resolver call itself is not interruptible).
 - [x] Stop and join resolver workers before TCP I/O service and registry teardown.
-- [x] Add `flvm#112` for `localhost` resolution and IPv6 loopback binary exchange.
+- [x] Add `flvm#112` for `localhost` resolution and loopback binary exchange.
 - [ ] Add connect deadlines/timeouts and fallback across multiple resolved addresses.
 
 
@@ -1807,3 +1807,14 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Publish `open` only on successful connection and emit a single terminal `error`/`close` after exhaustion.
 - [x] Add deterministic loopback regression coverage to `flvm#112`.
 - [ ] Multi-client stress/fault injection, Windows runtime validation, and full-suite validation remain pending.
+
+
+### Archive 434 — Termux loopback portability and concurrent TCP clients
+
+- [x] Make the `flvm#112` hostname-resolution regression bind its test listener to `127.0.0.1` while continuing to connect through `localhost`; this avoids assuming that Android/Termux provides a usable `::1` loopback path for the test.
+- [x] Keep a line-number diagnostic for failed assertions in `flvm#112` and remove its unused test helper/variable warnings.
+- [x] Add `flvm#113` with 16 concurrent `localhost` clients, exceeding the two resolver workers while remaining within the bounded 32-job queue.
+- [x] Verify distinct client and accepted-peer IDs/source IDs, match peers by unique payload rather than DNS/accept order, and verify binary-safe bidirectional event delivery.
+- [ ] Add deterministic transport fault injection, broader concurrency/load tests, and Windows runtime validation.
+
+**Archive 434 boundary:** the TCP DNS test no longer assumes IPv6 loopback availability and the runtime is covered by a 16-client concurrent hostname-connect test. This is not a full resolver-queue saturation test or a substitute for Windows and Android execution; the new test still needs to be run on Termux. UDP remains the next transport after the remaining TCP validation work.

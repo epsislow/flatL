@@ -1240,6 +1240,11 @@ test-websocket-server-registry:
 test-runtime-tcp-client-connect: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/111_runtime_tcp_client_connect/runtime_tcp_client_connect_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# Runtime-owned concurrent TCP clients, DNS worker queue and peer-source isolation.
+.PHONY: test-runtime-tcp-multi-client
+test-runtime-tcp-multi-client: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/113_runtime_tcp_multi_client/runtime_tcp_multi_client_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Runtime-owned bounded asynchronous DNS resolver and hostname TCP connect.
 .PHONY: test-runtime-tcp-async-dns
 test-runtime-tcp-async-dns: $(FLVM_TEST_COMMON_OBJ_TESTING)
