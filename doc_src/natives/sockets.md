@@ -1,6 +1,6 @@
 # Native module `sockets`
 
-The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener/event bridge**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
+The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener, peer event bridge, and nonblocking peer send/close API**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
 
 Declare the modules in the source header:
 
@@ -25,8 +25,11 @@ These are all functions currently registered by the `sockets` native module. The
 | `sockets.wsListen(host, port, backlog?)` | bind host STRING, port NUMBER, optional backlog NUMBER | NUMBER — `listenerId` | Server | Starts a native, runtime-owned WebSocket listener. |
 | `sockets.wsStop(listenerId)` | listener ID NUMBER | BOOL | Server | Stops accepting new connections on a listener. |
 | `sockets.wsSource(listenerId)` | listener ID NUMBER | NUMBER — `sourceId` | Server | Returns the event source used for the listener's `connection` events. |
+| `sockets.wsServerSend(peerId, message)` | server peer ID NUMBER, message STRING | BOOL | Server | Queues one TEXT frame without blocking; returns false on bounded-queue backpressure. |
+| `sockets.wsServerSendBinary(peerId, bytes)` | server peer ID NUMBER, bytes STRING | BOOL | Server | Queues one BINARY frame, preserving stored byte length; returns false on backpressure. |
+| `sockets.wsServerClose(peerId)` | server peer ID NUMBER | BOOL | Server | Queues a CLOSE frame and closes after all queued output flushes; returns false on backpressure. |
 
-**Current server API boundary:** FlatL can start/stop a listener and receive connection and peer lifecycle/data events. The server-side peer `send` and peer `close` operations are not registered as FlatL `sockets` functions yet. The existing `wsSend()`, `wsSendBinary()` and `wsClose()` functions are client operations; do not pass a server `peerId` to them. The native C runtime API currently provides the server peer transport operations.
+Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
 
 ## WebSocket client API
 
@@ -155,6 +158,39 @@ stopped = sockets.wsStop(listener)
 
 Stopping a listener does **not** close peers that have already completed their WebSocket handshake. The listener source remains available so already queued `connection` notifications can be consumed. No new connections are accepted. Invalid arguments fail with `sockets.wsStop.args`; an unknown or already-stopped listener fails with `sockets.wsStop.failed`.
 
+### `sockets.wsServerSend(peerId, message)`
+
+Queues one server-to-client WebSocket **TEXT** frame. The call copies the message into the runtime-owned bounded outgoing queue and returns immediately; socket readiness and partial writes are handled by the I/O service.
+
+```flat
+queued = sockets.wsServerSend(peerId, 'hello from the server')
+```
+
+Returns `true` when the frame was accepted into the queue. Returns `false` when the per-peer or runtime-wide outbound queue is full (backpressure); this is a normal flow-control result, not a native exception. Invalid arguments or an unknown/closing peer fail with `sockets.wsServerSend.args` or `sockets.wsServerSend.failed`. The message is a STRING and its stored byte length is used. TEXT payloads must contain valid UTF-8.
+
+The outgoing queue is bounded to 4 MiB / 256 frames per peer and 16 MiB / 1024 frames per runtime. A successful return means queued, not yet delivered; delivery completes asynchronously.
+
+### `sockets.wsServerSendBinary(peerId, bytes)`
+
+Queues one server-to-client WebSocket **BINARY** frame. `bytes` is a binary-safe STRING; the stored byte length is preserved, including embedded zero bytes.
+
+```flat
+payload = bytes.write(258; 'u16 be')
+queued = sockets.wsServerSendBinary(peerId, payload)
+```
+
+Returns `true` when queued and `false` on bounded-queue backpressure. Invalid arguments or an unknown/closing peer fail with `sockets.wsServerSendBinary.args` or `sockets.wsServerSendBinary.failed`. The payload is copied before return, so the caller may reuse or release its value immediately.
+
+### `sockets.wsServerClose(peerId)`
+
+Queues an empty WebSocket CLOSE control frame. The peer is marked as closing immediately: later server sends are rejected. The socket is closed only after previously queued data and the CLOSE frame have been fully flushed.
+
+```flat
+closeQueued = sockets.wsServerClose(peerId)
+```
+
+Returns `true` when CLOSE was queued, or `false` when the bounded outgoing queue cannot accept it. Invalid arguments or an unknown/already-closing peer fail with `sockets.wsServerClose.args` or `sockets.wsServerClose.failed`. The function does not wait for the network flush.
+
 ## Events and `task.spawnFor()`
 
 WebSocket events use the common source kind `'socket'`. Register a handler with:
@@ -222,7 +258,7 @@ Passing `wsId` as a bound argument to `onOpen` is intentional: event handlers ru
 
 ### Subscribe to server peers
 
-This example accepts peers and logs incoming messages. It intentionally does not echo or send a response: FlatL server-side peer send/close natives have not been exposed yet.
+This example accepts peers, subscribes to their lifecycle/data events and echoes both TEXT and BINARY messages while preserving each message opcode.
 
 ```flat
 listener = sockets.wsListen('127.0.0.1', 8765, 128)
@@ -237,7 +273,7 @@ connectionSub = task.spawnFor(
   io.outln(peerId)
 
   openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen)
-  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
   closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
   errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
   OK
@@ -246,9 +282,14 @@ connectionSub = task.spawnFor(
   io.outln('peer opened')
   OK
 
-#onPeerMessage(event)
+#onPeerMessage(event, peerId)
   io.outln(event.opcode)
-  io.outln(event.data)
+  event.opcode == 1
+    queued = sockets.wsServerSendBinary(peerId, event.data)
+    io.outln(queued)
+    OK
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
   OK
 
 #onPeerClose(event)
@@ -259,6 +300,13 @@ connectionSub = task.spawnFor(
   io.outln(event)
   OK
 ```
+
+The guard routes opcode `1` (TEXT) to `wsServerSend()` and the local `#or`
+handler routes BINARY messages to `wsServerSendBinary()`. The event's `data`
+value is a binary-safe STRING, so embedded zero bytes survive the round trip.
+When the application finishes with a peer, call `sockets.wsServerClose(peerId)`;
+the runtime flushes previously queued output and the CLOSE frame before releasing
+the descriptor.
 
 ### Event buffering and execution model
 

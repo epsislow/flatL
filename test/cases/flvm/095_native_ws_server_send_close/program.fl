@@ -1,0 +1,21 @@
+use native task
+use native sockets
+use native bytes
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39128, 16)
+  source = sockets.wsSource(listener)
+  subscription = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  OK
+
+#onConnection(event)
+  invalidText = bytes.write(255; 'u8')
+  ? invalidRejected = sockets.wsServerSend(event.peerId, invalidText)
+  textQueued = sockets.wsServerSend(event.peerId, 'server-text')
+  binaryPayload = bytes.write(66; 'u16 be')
+  binaryQueued = sockets.wsServerSendBinary(event.peerId, binaryPayload)
+  closeQueued = sockets.wsServerClose(event.peerId)
+  io.outln(textQueued)
+  io.outln(binaryQueued)
+  io.outln(closeQueued)
+  OK

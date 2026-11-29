@@ -95,6 +95,28 @@ static int parse_string(FlatNativeCtx *ctx, const char *expr, char *out, size_t 
     flat_native_parse_rhs_release(ctx, &v);
     return rc;
 }
+static int sockets_utf8_valid(const unsigned char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned c = s[i++], need;
+        uint32_t cp;
+        if (c < 0x80) continue;
+        if (c >= 0xc2 && c <= 0xdf) { need = 1; cp = c & 31u; }
+        else if (c >= 0xe0 && c <= 0xef) { need = 2; cp = c & 15u; }
+        else if (c >= 0xf0 && c <= 0xf4) { need = 3; cp = c & 7u; }
+        else return 0;
+        if (i + need > n) return 0;
+        while (need--) {
+            unsigned d = s[i++];
+            if ((d & 0xc0u) != 0x80u) return 0;
+            cp = (cp << 6) | (d & 0x3fu);
+        }
+        if (cp > 0x10ffffu || (cp >= 0xd800u && cp <= 0xdfffu) ||
+            cp < 0x80u || (cp < 0x800u && c >= 0xe0) ||
+            (cp < 0x10000u && c >= 0xf0)) return 0;
+    }
+    return 1;
+}
 int flat_native_sockets_ws_supported(FlatNativeCtx *ctx) {
     int supported;
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->task_bridge ||
@@ -215,4 +237,55 @@ int flat_native_sockets_ws_source(FlatNativeCtx *ctx) {
         return sockets_fail(ctx, "sockets.wsSource.listener");
     sockets_ok(ctx);
     return flat_value_set_number(ctx->out, (double)source_id);
+}
+
+/* Server sends are deliberately queued and nonblocking. Backpressure is a
+ * normal result (false); invalid/closed peers remain native errors. */
+static int sockets_server_send_common(FlatNativeCtx *ctx, int opcode,
+                                      const char *args_error, const char *send_error) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    uint64_t peer_id = 0;
+    const unsigned char *data = NULL;
+    size_t length = 0;
+    FlatValue payload;
+    int count = 0, rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_send) return sockets_fail(ctx, "sockets.runtime");
+    memset(&payload, 0, sizeof payload);
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 2, &count) != 0 || count != 2 ||
+        parse_id(ctx, parts[0], &peer_id) != 0 ||
+        parse_payload(ctx, parts[1], &data, &length, &payload) != 0) {
+        flat_native_parse_rhs_release(ctx, &payload);
+        return sockets_fail(ctx, args_error);
+    }
+    if (opcode == 1 && !sockets_utf8_valid(data, length)) {
+        flat_native_parse_rhs_release(ctx, &payload);
+        return sockets_fail(ctx, args_error);
+    }
+    rc = ctx->task_bridge->socket_server_send(ctx->task_bridge->user, peer_id,
+                                               opcode, data, length);
+    flat_native_parse_rhs_release(ctx, &payload);
+    if (rc < 0) return sockets_fail(ctx, send_error);
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+int flat_native_sockets_ws_server_send(FlatNativeCtx *ctx) {
+    return sockets_server_send_common(ctx, 1, "sockets.wsServerSend.args",
+                                      "sockets.wsServerSend.failed");
+}
+int flat_native_sockets_ws_server_send_binary(FlatNativeCtx *ctx) {
+    return sockets_server_send_common(ctx, 2, "sockets.wsServerSendBinary.args",
+                                      "sockets.wsServerSendBinary.failed");
+}
+int flat_native_sockets_ws_server_close(FlatNativeCtx *ctx) {
+    uint64_t peer_id = 0;
+    int rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_close || parse_id(ctx, ctx->inner, &peer_id) != 0)
+        return sockets_fail(ctx, "sockets.wsServerClose.args");
+    rc = ctx->task_bridge->socket_server_close(ctx->task_bridge->user, peer_id);
+    if (rc < 0) return sockets_fail(ctx, "sockets.wsServerClose.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, rc == 0);
 }

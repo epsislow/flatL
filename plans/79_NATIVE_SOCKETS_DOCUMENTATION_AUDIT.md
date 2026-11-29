@@ -40,3 +40,11 @@ The inventory is checked against `src/lib/mod_sockets.c` and
 Documentation-only. No runtime, native function, ABI or transport behavior is
 changed. The next implementation milestone is FlatL server peer send/close
 operations backed by the existing bounded nonblocking outbound queue.
+
+
+## Archive 411 follow-up
+
+The server peer API is now implemented and registered: `wsServerSend`,
+`wsServerSendBinary`, and `wsServerClose`. The canonical Native Sockets page
+was extended with signatures, arguments, return values, error/backpressure
+semantics, queue limits, UTF-8 behavior and a runnable native TEXT echo example.

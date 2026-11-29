@@ -2082,3 +2082,33 @@ Boundary: documentation-only archive; no native implementation or runtime
 behavior changed. The next server API milestone remains peer send/close natives
 backed by the existing nonblocking outbound queue, followed by a multi-client
 FlatL echo example.
+
+
+### Archive 411 — FlatL WebSocket server peer send/close natives
+
+Added three FlatL native operations backed by the runtime-owned nonblocking
+outbound queue: `sockets.wsServerSend(peerId, message)` for TEXT,
+`sockets.wsServerSendBinary(peerId, bytes)` for BINARY, and
+`sockets.wsServerClose(peerId)` for graceful CLOSE-after-flush. The task-native
+bridge exposes server-peer operations separately from client socket operations,
+so client socket IDs cannot accidentally be used as server peer IDs.
+
+Both send functions copy the binary-safe STRING payload into the bounded queue
+and return `true` when accepted or `false` on ordinary backpressure. Invalid or
+closed peer handles remain native errors. TEXT sends validate UTF-8.
+`wsServerClose()` queues an empty CLOSE frame after previously queued output;
+it marks the peer as closing immediately and the reactor closes the descriptor
+after the queue drains. It also returns `false` if the bounded queue cannot
+accept CLOSE.
+
+Added `flvm#95`, which runs a FlatL connection handler against a real loopback
+WebSocket client, queues a TEXT frame, a BINARY frame and CLOSE, and verifies
+the three unmasked server frames arrive in FIFO order. The test target links
+`FLVM_TEST_COMMON_OBJ`, preserving the shared C harness object cache. Added
+`examples/websocket_server_echo.fl` and updated `doc_src/natives/sockets.md`
+to document all eleven registered socket functions, handle separation,
+nonblocking send behavior, queue limits, backpressure and graceful close.
+
+Validation in this environment: `make -j2 all` PASS; FlatL example compile PASS;
+`flvm[75,85-95]` PASS (12/12); `make docs` PASS (54 sections). The full
+1,257-test suite remains for the user's Termux run.

@@ -497,3 +497,25 @@ The listener source can therefore be used to drain in-flight events after stop.
 HTTP Upgrade, and verifies that the `connection` handler receives the listener,
 peer, and peer-source numeric IDs. The test target links `FLVM_TEST_COMMON_OBJ`
 to preserve the shared C harness compilation cache.
+
+
+## Archive 411 — FlatL server peer send and graceful close
+
+FlatL now exposes the runtime's nonblocking server-peer output operations:
+
+- `sockets.wsServerSend(peerId, message)` queues a TEXT frame.
+- `sockets.wsServerSendBinary(peerId, bytes)` queues a BINARY frame while
+  preserving the STRING's stored byte length.
+- `sockets.wsServerClose(peerId)` queues an empty CLOSE frame after earlier
+  output and closes the peer only after the output queue flushes.
+
+The send functions return `true` when queued and `false` when the bounded
+per-peer (4 MiB / 256 frames) or per-runtime (16 MiB / 1024 frames) queue applies
+backpressure. They do not wait for socket writability. Invalid or closed peer
+IDs remain errors. TEXT payloads are validated as UTF-8. The task-native bridge
+keeps these peer operations separate from the client socket operations.
+
+`flvm#95` verifies the FlatL handler path against a loopback client and checks
+that queued TEXT, BINARY and CLOSE frames are observed in FIFO order. See
+`examples/websocket_server_echo.fl` and `doc_src/natives/sockets.md` for the
+public FlatL API and complete usage example.

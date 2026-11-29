@@ -1514,12 +1514,16 @@ listener natives and their end-to-end examples remain the next layer.
   socket replay queue, including the 256-per-source / 4096-total limits.
 - [x] Add `flvm#94` for a real FlatL listener + loopback HTTP Upgrade +
   `task.spawnFor()` connection event round trip.
-- [ ] Expose FlatL peer send/close operations backed by the nonblocking outgoing
-  queue, then add a complete multi-client FlatL echo example.
+- [x] Expose FlatL peer TEXT/BINARY send and graceful close operations backed
+  by the nonblocking outgoing queue.
+- [x] Add a real FlatL listener/connection handler test that verifies TEXT,
+  BINARY and CLOSE frame order over loopback.
+- [x] Add a native WebSocket TEXT echo example and document queue/backpressure
+  semantics for all server peer operations.
 
-**Archive 409 boundary:** FlatL can now discover each accepted peer through the
-listener's `connection` event and immediately subscribe to its peer event source.
-Peer send/close natives are the next step. See `plans/78_FLATL_WS_LISTENER_CONNECTION_EVENTS.md`.
+**Archive 409 boundary:** FlatL could discover each accepted peer through the
+listener's `connection` event and subscribe to its peer event source. Archive 411
+completes the server peer send/close native layer.
 
 
 ### Archive 410 — Native sockets API reference completeness
@@ -1532,3 +1536,22 @@ Peer send/close natives are the next step. See `plans/78_FLATL_WS_LISTENER_CONNE
 - [ ] Expose FlatL server peer send/close operations and add a complete multi-client echo example.
 
 **Archive 410 boundary:** this is a documentation-completeness update only; it does not add native functions or change runtime behavior. The reference now documents the exact eight functions registered by the `sockets` module.
+
+
+### Archive 411 — FlatL WebSocket server peer send and close
+- [x] Add `sockets.wsServerSend(peerId, message)` for nonblocking TEXT frames.
+- [x] Add `sockets.wsServerSendBinary(peerId, bytes)` for binary-safe BINARY frames.
+- [x] Add `sockets.wsServerClose(peerId)` with CLOSE-after-flush semantics.
+- [x] Return `false` on bounded-queue backpressure without blocking the VM;
+  preserve native errors for invalid/closed peers.
+- [x] Validate UTF-8 before queueing TEXT payloads.
+- [x] Add `flvm#95` for a real FlatL connection handler that queues TEXT, BINARY
+  and CLOSE and verifies wire order from a loopback client.
+- [x] Add `examples/websocket_server_echo.fl` and update the Native Sockets
+  reference with all eleven registered functions.
+
+**Archive 411 boundary:** FlatL can now accept WebSocket peers, subscribe to their
+lifecycle/data events, queue TEXT/BINARY replies without blocking, and request a
+graceful CLOSE. A complete multi-client echo example is included; the example
+uses the standard runtime event model and does not execute VM code on the I/O
+thread.

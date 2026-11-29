@@ -1,0 +1,41 @@
+-- Native FlatL WebSocket TEXT echo server.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 8765, 128)
+  listenerSource = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln(listener)
+  OK
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  OK
+
+#onPeerOpen(event)
+  io.outln('peer opened')
+  OK
+
+#onPeerMessage(event, peerId)
+  event.opcode == 1
+    queued = sockets.wsServerSendBinary(peerId, event.data)
+    io.outln(queued)
+    OK
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  OK
+
+#onPeerClose(event)
+  io.outln('peer closed')
+  OK
+
+#onPeerError(event)
+  io.outln(event)
+  OK

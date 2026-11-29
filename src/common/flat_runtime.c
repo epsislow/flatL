@@ -332,6 +332,9 @@ static int runtime_task_native_socket_listen(void *user, const char *host, uint1
 static int runtime_task_native_socket_stop(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_listener_source(void *user, uint64_t listener_id,
                                                       uint64_t *source_id);
+static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, int opcode,
+                                                  const void *data, size_t length);
+static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id);
 static FlatChannel *runtime_channel_acquire(FlatRuntime *runtime, FlatChannelId id);
 static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, FlatChannelId id,
                                                        FlatTaskId owner_id);
@@ -2022,6 +2025,8 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_listen = runtime_task_native_socket_listen;
     bridge.socket_stop = runtime_task_native_socket_stop;
     bridge.socket_listener_source = runtime_task_native_socket_listener_source;
+    bridge.socket_server_send = runtime_task_native_socket_server_send;
+    bridge.socket_server_close = runtime_task_native_socket_server_close;
     if (flat_vm_set_task_bridge(task->vm, &bridge) != 0) {
         flat_vm_destroy(task->vm);
         free(task);
@@ -3562,6 +3567,14 @@ static int runtime_task_native_socket_listener_source(void *user, uint64_t liste
                                                       uint64_t *source_id) {
     return flat_runtime_ws_server_listener_source_id((FlatRuntime *)user, listener_id, source_id);
 }
+static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, int opcode,
+                                                  const void *data, size_t length) {
+    return flat_runtime_ws_server_send_queued((FlatRuntime *)user, peer_id,
+        (FlatWsServerOpcode)opcode, data, (unsigned long)length, NULL, 0);
+}
+static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id) {
+    return flat_runtime_ws_server_close_peer_queued((FlatRuntime *)user, peer_id, NULL, 0);
+}
 
 #if FLAT_WITH_WEBSOCKET
 int flat_runtime_ws_supported(void) { return flat_ws_supported(); }
@@ -3842,6 +3855,30 @@ int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
     }
     return rc;
 }
+int flat_runtime_ws_server_close_peer_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                              char *error, unsigned long error_capacity) {
+    int rc;
+    if (!runtime || !peer_id || !runtime->ws_server_registry || !runtime->io_service ||
+        flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING) {
+        if (error && error_capacity)
+            snprintf(error, (size_t)error_capacity, "WebSocket runtime is unavailable");
+        return -1;
+    }
+    rc = runtime_ws_queue_control_response(runtime, peer_id, FLAT_WS_SERVER_CLOSE, NULL, 0);
+    if (rc == 1) {
+        if (error && error_capacity)
+            snprintf(error, (size_t)error_capacity, "WebSocket outbound queue is full (backpressure)");
+        return 1;
+    }
+    if (rc != 0 && rc < 0) {
+        if (error && error_capacity)
+            snprintf(error, (size_t)error_capacity, "unable to queue WebSocket CLOSE frame");
+        runtime_ws_queue_broker_error(runtime, peer_id,
+            "Unable to enable WebSocket CLOSE write readiness");
+        runtime_ws_close_registered_peer(runtime, peer_id);
+    } else if (error && error_capacity) error[0] = '\0';
+    return rc;
+}
 static int runtime_ws_take_peer_event(FlatRuntime *runtime, uint64_t peer_id,
                                       FlatWsServerFrameEvent *out_event) {
     FlatRuntimeWsPendingEvent **link, *node = NULL;
@@ -4082,6 +4119,10 @@ int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
                                        unsigned long error_capacity) {
     (void)runtime; (void)peer_id; (void)opcode; (void)data; (void)length;
     (void)error; (void)error_capacity; return -1;
+}
+int flat_runtime_ws_server_close_peer_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                              char *error, unsigned long error_capacity) {
+    (void)runtime; (void)peer_id; (void)error; (void)error_capacity; return -1;
 }
 int flat_runtime_ws_server_receive(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, unsigned long max_message_bytes,

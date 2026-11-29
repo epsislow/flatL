@@ -399,6 +399,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sockets", "wsListen", "sockets.wsListen(host, port, backlog?)"),
     META_SIG("sockets", "wsStop", "sockets.wsStop(listenerId)"),
     META_SIG("sockets", "wsSource", "sockets.wsSource(listenerId)"),
+    META_SIG("sockets", "wsServerSend", "sockets.wsServerSend(peerId, message)"),
+    META_SIG("sockets", "wsServerSendBinary", "sockets.wsServerSendBinary(peerId, bytes)"),
+    META_SIG("sockets", "wsServerClose", "sockets.wsServerClose(peerId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

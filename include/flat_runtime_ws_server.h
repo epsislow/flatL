@@ -78,6 +78,10 @@ int flat_runtime_ws_server_receive(FlatRuntime *runtime, uint64_t peer_id,
                                    long timeout_ms, unsigned long max_message_bytes,
                                    FlatWsServerMessage *out_message, char *error,
                                    unsigned long error_capacity);
+/* Queue a CLOSE frame and close the peer after all queued output has flushed.
+ * Returns 0=queued, 1=backpressure, -1=invalid/closed/error. */
+int flat_runtime_ws_server_close_peer_queued(FlatRuntime *runtime, uint64_t peer_id,
+                                              char *error, unsigned long error_capacity);
 int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id);
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id);
 

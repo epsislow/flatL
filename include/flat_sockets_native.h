@@ -9,4 +9,7 @@ int flat_native_sockets_ws_close(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_listen(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_stop(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_source(FlatNativeCtx *ctx);
+int flat_native_sockets_ws_server_send(FlatNativeCtx *ctx);
+int flat_native_sockets_ws_server_send_binary(FlatNativeCtx *ctx);
+int flat_native_sockets_ws_server_close(FlatNativeCtx *ctx);
 #endif
