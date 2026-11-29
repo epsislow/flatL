@@ -279,12 +279,13 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Test a real binary-safe TCP echo through `task.spawnFor` connection/receive handlers (`flvm#110`).
 - [x] Test asynchronous `localhost` resolution against an IPv4 loopback listener, binary delivery, address fallback and deadline ordering (`flvm#112`).
 - [x] Stress two resolver workers with 16 concurrent hostname clients; verify distinct peer/source IDs and bidirectional binary event delivery (`flvm#113`).
+- [x] Deterministically saturate all 32 waiting DNS queue slots, verify the 33rd connect is rejected with cleared output IDs, then release workers and verify all admitted jobs terminate with one error/close pair (`flvm#114`).
 - [x] Add inbound publication pause/retry and binary-safe regression coverage in `flvm#108`.
 - [x] Add a runtime-owned bounded asynchronous DNS resolver queue (2 workers, 32 queued jobs), hostname support, logical `tcpClose()` cancellation and teardown joins.
 - [x] Add connect timeout/deadline handling across DNS and TCP handshake.
 - [x] Retry across multiple resolved addresses after asynchronous connect failure, preserving the common deadline.
 - [x] Add a 16-client concurrent hostname-connect and bidirectional event-isolation test.
-- [ ] Add deterministic transport fault injection and Windows runtime validation.
+- [ ] Add broader transport fault injection, cancellation/teardown race coverage, and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 114
+desc = "TCP async DNS resolver queue enforces its 32-job bound and resumes queued work after saturation"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-resolver-queue TEST_BIN={tmp}/runtime_tcp_resolver_queue_test && {tmp}/runtime_tcp_resolver_queue_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-resolver-queue-OK"

@@ -76,6 +76,9 @@ struct FlatRuntimeTcp {
     FlatThread timer_thread;
     unsigned resolver_thread_count;
     int resolver_started, resolver_stopping;
+#ifdef FLAT_RUNTIME_TESTING
+    int resolver_test_paused;
+#endif
     int timer_started, timer_stopping;
     TcpResolveJob *resolver_head, *resolver_tail;
     size_t resolver_queued;
@@ -633,7 +636,11 @@ static void *tcp_resolver_worker(void *opaque) {
         uint64_t source_id = 0;
         TcpPeer *peer;
         if (flat_mutex_lock(&tcp->mutex) != 0) return NULL;
-        while (!tcp->resolver_stopping && !tcp->resolver_head)
+        while (!tcp->resolver_stopping && (!tcp->resolver_head
+#ifdef FLAT_RUNTIME_TESTING
+               || tcp->resolver_test_paused
+#endif
+               ))
             if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) {
                 tcp->resolver_stopping = 1;
                 break;
@@ -919,6 +926,20 @@ int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t po
 }
 
 #ifdef FLAT_RUNTIME_TESTING
+int flat_runtime_tcp_test_resolver_pause(FlatRuntime *runtime, int paused) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    if (!tcp || (paused != 0 && paused != 1) || flat_mutex_lock(&tcp->mutex) != 0)
+        return -1;
+    if (tcp->destroying) {
+        flat_mutex_unlock(&tcp->mutex);
+        return -1;
+    }
+    tcp->resolver_test_paused = paused;
+    if (!paused) (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    return 0;
+}
+
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);

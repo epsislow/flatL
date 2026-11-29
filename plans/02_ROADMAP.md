@@ -1817,4 +1817,15 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Verify distinct client and accepted-peer IDs/source IDs, match peers by unique payload rather than DNS/accept order, and verify binary-safe bidirectional event delivery.
 - [ ] Add deterministic transport fault injection, broader concurrency/load tests, and Windows runtime validation.
 
-**Archive 434 boundary:** the TCP DNS test no longer assumes IPv6 loopback availability and the runtime is covered by a 16-client concurrent hostname-connect test. This is not a full resolver-queue saturation test or a substitute for Windows and Android execution; the new test still needs to be run on Termux. UDP remains the next transport after the remaining TCP validation work.
+**Archive 434 boundary:** the TCP DNS test no longer assumes IPv6 loopback availability and the runtime is covered by a 16-client concurrent hostname-connect test. UDP remains the next transport after the remaining TCP validation work.
+
+
+### Archive 435 — deterministic TCP resolver queue saturation
+
+- [x] Add a test-only resolver-worker pause gate so queue-boundary tests do not depend on DNS timing.
+- [x] Fill all 32 pending hostname-resolution queue slots while both workers are held.
+- [x] Verify that the 33rd connect fails synchronously and leaves both output IDs at zero.
+- [x] Release workers and verify every accepted request publishes one terminal `error` and one `close` event, with no duplicate events left pending.
+- [ ] Add broader connect-cancellation/runtime-destroy race injection and Windows runtime validation.
+
+**Archive 435 boundary:** the fixed 32-job queue limit and rejection behavior are deterministically covered. The test gate is compiled only in `FLAT_RUNTIME_TESTING`; it does not add a production API. It does not yet cover resolver cancellation races or full runtime teardown while `getaddrinfo()` is blocked.

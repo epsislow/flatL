@@ -44,6 +44,8 @@ FlatRuntimeTcp *flat_runtime_tcp_get(FlatRuntime *runtime);
 int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id);
 
 #ifdef FLAT_RUNTIME_TESTING
+/* Deterministically hold/release DNS resolver workers for queue-boundary tests. */
+int flat_runtime_tcp_test_resolver_pause(FlatRuntime *runtime, int paused);
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id);
 int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,

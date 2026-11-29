@@ -2,8 +2,15 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-434-tcp-multi-client-termux-loopback.zip`  
+**Arhivă curentă:** `flatL-main-435-tcp-resolver-queue-saturation.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 435 (2026-11-29)
+
+- Added a test-only resolver pause gate under `FLAT_RUNTIME_TESTING`; production builds do not expose or compile the gate state/API.
+- Added `flvm#114`: hold both resolver workers, enqueue exactly 32 `localhost` connects, verify the 33rd request is rejected synchronously and both output IDs remain zero, then release the workers and verify every admitted request publishes exactly one terminal error and close event.
+- This exercises the queue's actual 32-waiting-job boundary deterministically without relying on DNS scheduling races. The test uses a recently released loopback port so successful resolution leads to a refused connection and a terminal event.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm[107-114]` PASS (8/8); `flvm#114` passed five additional consecutive executions; `flvm#15` PASS; `flvm[071-074]` PASS (4/4); `flvm[085-090]` PASS (6/6); `flvm[091-106]` PASS (16/16). 1276 tests are discovered. Clean archive extraction validation and Termux execution of `flvm#114`, Windows runtime validation, cancellation/teardown race injection and the full suite remain pending.
 
 ## Networking checkpoint — archive 434 (2026-11-29)
 
