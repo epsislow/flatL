@@ -1520,3 +1520,15 @@ listener natives and their end-to-end examples remain the next layer.
 **Archive 409 boundary:** FlatL can now discover each accepted peer through the
 listener's `connection` event and immediately subscribe to its peer event source.
 Peer send/close natives are the next step. See `plans/78_FLATL_WS_LISTENER_CONNECTION_EVENTS.md`.
+
+
+### Archive 410 — Native sockets API reference completeness
+
+- [x] Audit the registered `sockets` native functions against `src/lib/mod_sockets.c` and `src/lib/native_registry.c`.
+- [x] Organize the reference by WebSocket client API, native server listener API, and event delivery.
+- [x] Document every currently registered function with signature, arguments, return value, behavior, errors and examples.
+- [x] Clarify client/server handle separation and that server peer send/close are not yet exposed as FlatL natives.
+- [x] Correct stale archive 408/409 boundary notes and distinguish client capability (`wsSupported`) from server build support.
+- [ ] Expose FlatL server peer send/close operations and add a complete multi-client echo example.
+
+**Archive 410 boundary:** this is a documentation-completeness update only; it does not add native functions or change runtime behavior. The reference now documents the exact eight functions registered by the `sockets` module.

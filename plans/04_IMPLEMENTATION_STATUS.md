@@ -2060,3 +2060,25 @@ and `doc_src/WEBSOCKET_SERVER.md`.
   retain the shared native harness cache.
 - Next: expose queued peer send and peer close as FlatL natives, then add a
   complete multi-client echo example.
+
+
+### Archive 410 — Native sockets documentation audit
+
+Reworked `doc_src/natives/sockets.md` as the reference for the complete current
+FlatL `sockets` module. The API inventory is checked against the native module
+implementation and native registry: `wsSupported`, `wsConnect`, `wsSend`,
+`wsSendBinary`, `wsClose`, `wsListen`, `wsStop`, and `wsSource`. Each function
+now has its own signature/behavior section and usage example.
+
+The page separates client socket IDs, server listener IDs, and event source IDs;
+documents client and server event payloads, `task.spawnFor()` registration,
+pre-subscription replay, native/browser differences, build requirements, and
+current limitations. It explicitly states that server peer send/close functions
+are not yet exposed as FlatL natives and that `wsSupported()` checks client
+transport support rather than server-listener availability. The native module
+index and task socket-event cross-reference were updated.
+
+Boundary: documentation-only archive; no native implementation or runtime
+behavior changed. The next server API milestone remains peer send/close natives
+backed by the existing nonblocking outbound queue, followed by a multi-client
+FlatL echo example.

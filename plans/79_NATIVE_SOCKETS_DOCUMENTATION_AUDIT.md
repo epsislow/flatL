@@ -1,0 +1,42 @@
+# Native sockets API documentation audit — archive 410
+
+## Goal
+
+Make `doc_src/natives/sockets.md` the complete reference for every function
+currently registered by the FlatL `sockets` native module. The documentation
+must describe the implemented API, not planned server operations.
+
+## Registered API inventory
+
+The inventory is checked against `src/lib/mod_sockets.c` and
+`src/lib/native_registry.c`:
+
+- `sockets.wsSupported()`
+- `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`
+- `sockets.wsSend(socketId, message)`
+- `sockets.wsSendBinary(socketId, bytes)`
+- `sockets.wsClose(socketId)`
+- `sockets.wsListen(host, port, backlog?)`
+- `sockets.wsStop(listenerId)`
+- `sockets.wsSource(listenerId)`
+
+## Documentation requirements
+
+- Separate WebSocket client operations from native server listener operations.
+- Give every registered function a signature, parameter constraints, return
+  value, behavior, failure behavior and an example.
+- Explain that client socket IDs, server listener IDs, server peer IDs and
+  event source IDs are distinct numeric handles.
+- Document `connection` listener events and peer `open`, `receive`, `close`,
+  and `error` events, including payload shapes and `task.spawnFor()` usage.
+- Explain native/browser client differences and native-only server support.
+- State that `wsSupported()` reports client transport support; it does not
+  report whether the native server listener is compiled in.
+- Explicitly state that server peer send/close are not yet FlatL native
+  functions. Client `wsSend*`/`wsClose` must not be used with server peer IDs.
+
+## Implementation boundary
+
+Documentation-only. No runtime, native function, ABI or transport behavior is
+changed. The next implementation milestone is FlatL server peer send/close
+operations backed by the existing bounded nonblocking outbound queue.

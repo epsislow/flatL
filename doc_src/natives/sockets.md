@@ -1,242 +1,207 @@
 # Native module `sockets`
 
-The `sockets` module provides a **runtime-owned WebSocket client and native server listener** with a shared FlatL API and platform-specific transports: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. Both transports publish through the same `FlatRuntime` socket registry and event broker. Declare it in the source header:
+The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener/event bridge**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
+
+Declare the modules in the source header:
 
 ```flat
 use native sockets
 use native task
 ```
 
-The module is available to FlatL code running in a task owned by `FlatRuntime`. A standalone VM invocation (`bin/flvm`, `bin/flatl run`, or `bin/flatl crun`) does not install this task bridge; use a runtime host for actual socket operations. FLEditor WASM uses the browser WebSocket backend and keeps the runtime alive while the root task waits for event-driven work.
+Socket operations require FlatL code to run in a task owned by `FlatRuntime`. A standalone VM invocation (`bin/flvm`, `bin/flatl run`, or `bin/flatl crun`) does not install this task bridge. Use a runtime host that creates a `FlatRuntime` and drives its scheduler.
 
-## API reference
+## API inventory
 
-| Function | Arguments | Return value | Purpose |
-|---|---|---|---|
-| `sockets.wsSupported()` | none | BOOL | Reports whether the active runtime socket bridge has WebSocket support (`ws` and `wss`). |
-| `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Opens a `ws://` or `wss://` connection. The handshake is synchronous. |
-| `sockets.wsSend(socketId, message)` | socket ID NUMBER, message STRING | BOOL | Sends one text frame. |
-| `sockets.wsSendBinary(socketId, bytes)` | socket ID NUMBER, bytes STRING | BOOL | Sends one binary frame, preserving the stored byte length, including embedded zero bytes. |
-| `sockets.wsClose(socketId)` | socket ID NUMBER | BOOL | Closes the connection and stops its reader. The ID is invalid afterwards. |
-| `sockets.wsListen(host, port, backlog?)` | bind host STRING, port NUMBER (0–65535), backlog NUMBER (1–1024, default 128) | NUMBER — `listenerId` | Starts a runtime-owned native WebSocket server listener. |
-| `sockets.wsStop(listenerId)` | listener ID NUMBER | BOOL | Stops accepting new peers on that listener. |
-| `sockets.wsSource(listenerId)` | listener ID NUMBER | NUMBER — `sourceId` | Returns the stable event source for completed incoming connections. |
+These are all functions currently registered by the `sockets` native module. The client functions operate on **client socket IDs**; the server functions operate on **listener IDs** or return **event source IDs**. These numeric handles are different resource types and are not interchangeable.
 
+| Function | Arguments | Return value | Applies to | Summary |
+|---|---|---|---|---|
+| `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
+| `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. |
+| `sockets.wsSend(socketId, message)` | client socket ID NUMBER, message STRING | BOOL | Client | Sends one TEXT frame. |
+| `sockets.wsSendBinary(socketId, bytes)` | client socket ID NUMBER, bytes STRING | BOOL | Client | Sends one BINARY frame, preserving the stored byte length. |
+| `sockets.wsClose(socketId)` | client socket ID NUMBER | BOOL | Client | Stops the client reader and closes the connection. |
+| `sockets.wsListen(host, port, backlog?)` | bind host STRING, port NUMBER, optional backlog NUMBER | NUMBER — `listenerId` | Server | Starts a native, runtime-owned WebSocket listener. |
+| `sockets.wsStop(listenerId)` | listener ID NUMBER | BOOL | Server | Stops accepting new connections on a listener. |
+| `sockets.wsSource(listenerId)` | listener ID NUMBER | NUMBER — `sourceId` | Server | Returns the event source used for the listener's `connection` events. |
 
-### `sockets.wsSource(listenerId)`
+**Current server API boundary:** FlatL can start/stop a listener and receive connection and peer lifecycle/data events. The server-side peer `send` and peer `close` operations are not registered as FlatL `sockets` functions yet. The existing `wsSend()`, `wsSendBinary()` and `wsClose()` functions are client operations; do not pass a server `peerId` to them. The native C runtime API currently provides the server peer transport operations.
 
-Returns the numeric event source associated with a server listener. Subscribe to
-its `connection` event with `task.spawnFor()`; the handler receives an OBJECT
-containing the listener ID, accepted peer ID, and the peer's own event source ID.
-The connection event is emitted only after the HTTP Upgrade response has been
-fully written. The peer source can then be used to subscribe to that peer's
-`open`, `receive`, `close`, and `error` events. Use the peer ID for server send
-and close operations in the next API layer; listener IDs and event source IDs
-are distinct numeric namespaces.
-
-```flat
-listener = sockets.wsListen('127.0.0.1', 8765)
-listenerSource = sockets.wsSource(listener)
-connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
-
-#onConnection(connection)
-  peerId = connection.peerId
-  peerSource = connection.sourceId
-  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onMessage)
-  OK
-
-#onMessage(event)
-  io.outln(event.data)
-  OK
-```
-
-Connection events published before the first matching subscription are retained
-in the bounded socket pre-subscription replay queue, just like early `receive`
-events. The listener source remains valid after `wsStop()` so already queued
-connection events can still be consumed; no new connections are accepted.
+## WebSocket client API
 
 ### `sockets.wsSupported()`
 
-Returns `true` only when the runtime bridge is present and the linked libcurl advertises both WebSocket protocols. The libcurl version number alone is not used as the capability test.
+Returns `true` when the runtime bridge is present and the active client transport supports both `ws` and `wss`. On native builds, support is determined from the linked libcurl's advertised protocols, not from its version number alone. In browser WASM, support requires the browser's `WebSocket`, `TextEncoder`, and `TextDecoder` APIs.
+
+This function checks **client transport support only**. It does not report whether the native WebSocket server listener was included in the build. Browser security policy (CSP, mixed-content rules, and server origin policy) can still prevent an individual browser connection.
 
 ```flat
 supported = sockets.wsSupported()
 io.outln(supported)
 ```
 
-A call made outside a runtime-owned task fails because there is no socket bridge to query. Native builds return `true` when the linked libcurl advertises both `ws` and `wss`. Browser WASM returns `true` when the browser provides `WebSocket`, `TextEncoder`, and `TextDecoder`. Browser connection policy (CSP, mixed-content rules, and server origin policy) can still prevent an individual connection.
+The call requires a runtime-owned task. If the socket task bridge is absent, it fails with `sockets.runtime`.
 
 ### `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`
+
+Opens a client connection and returns a positive numeric `socketId`. The ID is also the event source ID used with `task.spawnFor()` and source kind `'socket'`.
 
 | Argument | Type | Default | Valid range / meaning |
 |---|---|---:|---|
 | `url` | STRING | — | A `ws://` or `wss://` endpoint. |
-| `connectTimeoutMs` | NUMBER | `10000` | Integer from `1` to `86400000` milliseconds. |
-| `maxFrameBytes` | NUMBER | `1048576` | Integer from `1` to `1073741824` bytes (1 GiB). Maximum accepted inbound frame size. |
-
-Returns a positive numeric `socketId`. Socket IDs share the `socket` event-source namespace used by `task.spawnFor()`.
+| `connectTimeoutMs` | NUMBER | `10000` | Whole milliseconds from `1` to `86400000`. |
+| `maxFrameBytes` | NUMBER | `1048576` | Whole bytes from `1` to `1073741824` (1 GiB); maximum accepted inbound frame size. |
 
 ```flat
 wsId = sockets.wsConnect('ws://127.0.0.1:8765', 5000, 65536)
 ```
 
-On native builds, the connection handshake blocks the calling task until success or failure; a reader thread then receives frames. In browser WASM, the call creates the browser `WebSocket` and returns the ID immediately; the handshake continues asynchronously and `open` or `error` is published later. The browser does not expose a synchronous connect timeout, so the configured timeout is enforced by a timer while the socket remains in CONNECTING state. Both transports publish events to the same runtime broker. The `open` event is retained if it is published before the first matching subscription.
+On native builds, the connection handshake is synchronous from the calling task's perspective: the task continues after success or fails if the handshake cannot be completed. A reader thread then receives frames. In browser WASM, the call creates the browser `WebSocket` and returns the ID immediately; the handshake continues asynchronously and later publishes `open` or `error`. The browser timeout is enforced while the socket remains in CONNECTING state.
+
+Both transports publish events through the runtime broker. The one-shot `open` event and early `receive` events are retained if they arrive before the first matching subscription; see [Events and `task.spawnFor()`](#events-and-taskspawnfor).
+
+Invalid arguments fail with `sockets.wsConnect.args`; connection/handshake failures fail with `sockets.wsConnect.failed`.
 
 ### `sockets.wsSend(socketId, message)`
 
-Sends a WebSocket **text** frame. `message` is passed as a text payload; this function is not the binary-safe API.
+Sends one WebSocket **TEXT** frame on a client connection. `message` is sent as text; use `wsSendBinary()` for binary payloads.
 
 ```flat
 sent = sockets.wsSend(wsId, 'hello from FlatL')
 ```
 
+The call requires a valid, open client socket. On native builds the send uses a fixed 10-second transport timeout and runs synchronously in the calling task. Browser `WebSocket.send()` queues the payload synchronously and fails while the browser socket is still CONNECTING. Success returns `true`; invalid arguments or transport failure raise the corresponding native error (`sockets.wsSend.args` or `sockets.wsSend.failed`).
+
 ### `sockets.wsSendBinary(socketId, bytes)`
 
-Sends a WebSocket **binary** frame. `bytes` is a FlatL STRING value, and the stored byte length is used. Embedded zero bytes are preserved; no base64 conversion or text encoding is performed.
+Sends one WebSocket **BINARY** frame. `bytes` must be a FlatL STRING value; its stored byte length is used, so embedded zero bytes are preserved. No base64 conversion or text encoding is performed.
 
 ```flat
 -- payload is a binary STRING produced by the bytes module.
+payload = bytes.write(258; 'u16 be')
 sent = sockets.wsSendBinary(wsId, payload)
 ```
 
-For arbitrary binary construction and slicing, see [native `bytes`](bytes.md) and pass its binary string value to this function.
+For binary construction and slicing, see [native `bytes`](bytes.md). The same client-open and platform send behavior as `wsSend()` applies. Success returns `true`; invalid arguments or send failure raise `sockets.wsSendBinary.args` or `sockets.wsSendBinary.failed`.
 
 ### `sockets.wsClose(socketId)`
 
-Stops the reader and closes the connection. Close the socket when it is no longer needed; the runtime also owns cleanup when it is destroyed.
+Stops the client reader and closes the client connection. The socket ID is no longer valid for subsequent client operations after a successful close. The runtime also owns cleanup when it is destroyed.
 
 ```flat
 closed = sockets.wsClose(wsId)
 ```
 
-## Native WebSocket server event bridge (archive 407)
+Returns `true` on success. Invalid IDs or close failures raise `sockets.wsClose.args` or `sockets.wsClose.failed`.
 
-The native runtime WebSocket server publishes peer lifecycle/data notifications
-and listener connection notifications through the same `socket` event broker
-used by `wsConnect()`. FlatL exposes `sockets.wsListen()`, `sockets.wsStop()`,
-and `sockets.wsSource()`; see the listener connection event contract below.
+## Native WebSocket server API
 
-The extended `flat_runtime_ws_server_next_peer_ex()` returns the peer ID and
-event source ID atomically. The compatibility `flat_runtime_ws_server_next_peer()`
-returns only the peer ID; its source ID can be resolved with
-`flat_runtime_ws_server_peer_source_id(runtime, peerId, &sourceId)` while the
-peer lifecycle is retained. Use the `sourceId` with
-`task.spawnFor(sourceId, 'socket', eventName, ...)`; use `peerId` for native
-server send/receive/close operations. Event source IDs come from a shared
-runtime counter and cannot collide with IDs assigned to WebSocket client
-connections. Prefer `next_peer_ex()` if the peer may close before the host
-processes its accepted-peer queue.
+The server API is available only in native builds compiled with `FLAT_WITH_WS_SERVER=1`. It uses the runtime-owned nonblocking I/O service. Browser WASM does not provide a server listener; `wsListen()` fails with `sockets.wsListen.failed` there.
 
-The server publishes the same peer event payload shapes documented below:
+### `sockets.wsListen(host, port, backlog?)`
 
-- listener `connection`: OBJECT `{listenerId, peerId, sourceId}` after the HTTP
-  Upgrade response has completed; it is published on the listener's source ID;
-- peer `open`: NULL after the HTTP Upgrade response has completed;
-- `receive`: OBJECT containing numeric `opcode` and binary-safe STRING `data`
-  for complete TEXT/BINARY messages;
-- `error`: STRING for post-upgrade transport, protocol, or bounded-queue errors;
-- `close`: NULL after the peer descriptor has been closed (including after a
-  remote CLOSE response has flushed).
+Creates a listener and returns a positive numeric `listenerId`.
 
-The reactor thread does not create `FlatValue` objects or invoke the broker.
-It queues bounded native event records; the runtime scheduler converts and
-publishes them in FIFO order. The bridge queue is bounded to 2048 events and
-16 MiB of payload. A full subscriber queue using `wait` retains the pending
-native event for retry; consuming a subscription event wakes the scheduler.
+| Argument | Type | Default | Valid range / meaning |
+|---|---|---:|---|
+| `host` | STRING | — | Non-empty local bind address/name accepted by the native listener. |
+| `port` | NUMBER | — | Whole number from `0` to `65535`. `0` requests an ephemeral port. |
+| `backlog` | NUMBER | `128` | Whole number from `1` to `1024`. |
+
+```flat
+listener = sockets.wsListen('127.0.0.1', 8765)
+```
+
+The listener is registered with the nonblocking I/O service; accepting connections and performing HTTP Upgrade happen asynchronously. A listener ID is **not** a peer ID or event source ID. The current FlatL API returns the listener ID only. Although port `0` requests an ephemeral port, FlatL does not yet expose the actual bound port; a native host can retrieve it through the C runtime API.
+
+The call requires a runtime-owned task and a build with server support. Invalid arguments fail with `sockets.wsListen.args`; inability to create/register the listener fails with `sockets.wsListen.failed`.
+
+### `sockets.wsSource(listenerId)`
+
+Returns the stable numeric event `sourceId` associated with a listener. Subscribe to its `connection` event using `task.spawnFor()`:
+
+```flat
+listener = sockets.wsListen('127.0.0.1', 8765)
+listenerSource = sockets.wsSource(listener)
+connectionSub = task.spawnFor(
+  listenerSource, 'socket', 'connection', #onConnection
+)
+
+#onConnection(connection)
+  io.outln(connection.listenerId)
+  io.outln(connection.peerId)
+  io.outln(connection.sourceId)
+  OK
+```
+
+The `connection` payload is an OBJECT with:
+
+- `listenerId` — the listener that accepted the peer;
+- `peerId` — the native server-side peer handle;
+- `sourceId` — the peer's event source ID, for subscribing to peer events.
+
+The `connection` event is published only after the peer's HTTP Upgrade response has been fully written. `wsSource()` requires a listener ID still known to the runtime; invalid arguments fail with `sockets.wsSource.args`, and an unknown listener fails with `sockets.wsSource.listener`. The source mapping remains available after `wsStop()` so queued connection events can still be drained.
+
+Connection events published before the first matching subscription are retained in the bounded pre-subscription socket replay queue (up to 256 events per source and 4096 total), so a client that connects immediately after `wsListen()` is not lost while the FlatL task installs its subscription.
+
+### `sockets.wsStop(listenerId)`
+
+Stops accepting new TCP peers on the listener and returns `true` on success.
+
+```flat
+stopped = sockets.wsStop(listener)
+```
+
+Stopping a listener does **not** close peers that have already completed their WebSocket handshake. The listener source remains available so already queued `connection` notifications can be consumed. No new connections are accepted. Invalid arguments fail with `sockets.wsStop.args`; an unknown or already-stopped listener fails with `sockets.wsStop.failed`.
 
 ## Events and `task.spawnFor()`
 
-WebSocket events use the common source kind `'socket'`. The event name identifies the event type:
-
-| Event | When it is published | Payload |
-|---|---|---|
-| `connection` | A listener has completed an incoming peer handshake | OBJECT with `listenerId`, `peerId`, and peer `sourceId`; subscribe on `sockets.wsSource(listenerId)`. |
-| `open` | Peer handshake has completed | Empty payload. |
-| `receive` | A WebSocket frame arrives | OBJECT with `opcode` and `data`; `data` contains the frame payload. |
-| `close` | Peer close or reader termination | Empty payload. |
-| `error` | Transport or reader error occurs | STRING containing the error description. |
-
-Subscribe with `task.spawnFor(sourceId, sourceKind, eventName, #handler, options?, ...)`. The first handler parameter receives the event payload; additional arguments are copied into each handler task. See [native `task`](task.md) for scheduling and queue options.
+WebSocket events use the common source kind `'socket'`. Register a handler with:
 
 ```flat
-subId = task.spawnFor(wsId, 'socket', 'receive', #onMessage, {
+task.spawnFor(sourceId, 'socket', eventName, #handler, options?, arg1, ...)
+```
+
+The first handler parameter receives the event payload. Additional arguments are copied into each handler task. The subscription belongs to the runtime, not to the lifetime of the task that registers it. See [native `task`](task.md) for handler scheduling, queue capacity, overflow policies and `task.stopFor()`.
+
+### Client events
+
+| Event | When published | Payload |
+|---|---|---|
+| `open` | Client handshake completes | NULL. One-shot event. |
+| `receive` | A TEXT or BINARY message arrives | OBJECT `{opcode, data}`; `data` is a binary-safe STRING. Opcode `1` is TEXT and `2` is BINARY. |
+| `close` | Client reader/connection closes | NULL. |
+| `error` | Connection, transport, frame or bounded receive-queue error | STRING description. |
+
+### Server events
+
+| Event | Source | When published | Payload |
+|---|---|---|---|
+| `connection` | `sockets.wsSource(listenerId)` | A peer's HTTP Upgrade response has fully flushed | OBJECT `{listenerId, peerId, sourceId}`. |
+| `open` | `connection.sourceId` | Peer handshake has completed | NULL. |
+| `receive` | `connection.sourceId` | A complete TEXT/BINARY message arrives | OBJECT `{opcode, data}`; `data` is a binary-safe STRING. |
+| `close` | `connection.sourceId` | Peer descriptor has been closed | NULL. |
+| `error` | `connection.sourceId` | Post-upgrade transport, protocol or bounded-queue error | STRING description. |
+
+The server handles WebSocket control frames internally: PING is answered with PONG through the nonblocking outbound queue, and a received CLOSE is echoed and the peer is closed after queued output is flushed. PING/PONG control frames are not delivered as FlatL `task.spawnFor()` events. The peer `close` event is published after descriptor closure.
+
+### Subscribe to a client
+
+```flat
+wsId = sockets.wsConnect('ws://127.0.0.1:8765')
+openSub = task.spawnFor(wsId, 'socket', 'open', #onOpen, wsId)
+receiveSub = task.spawnFor(wsId, 'socket', 'receive', #onReceive, {
   mode: 'serial',
   queueCapacity: 64,
   overflow: 'dropOldest'
 })
+closeSub = task.spawnFor(wsId, 'socket', 'close', #onClose)
+errorSub = task.spawnFor(wsId, 'socket', 'error', #onError)
 
-#onMessage(event)
-  io.outln(event.opcode)
-  io.outln(event.data)
-  OK
-```
-
-`mode: 'serial'` processes one handler at a time in event order. Use `mode: 'parallel'` and `maxActive` when independent messages may be processed concurrently. Queue overflow policies are `wait`, `dropOldest`, `dropNewest`, and `error`; see the `task.spawnFor()` options table in [native `task`](task.md).
-
-### Events arriving before subscription
-
-The runtime protects the usual connect-then-subscribe sequence:
-
-- The one-shot `open` notification is retained until the first matching `socket/open` subscription. It is consumed once. If `close` occurs before the first subscription, the retained `open` notification is discarded.
-- Incoming `receive` frames are buffered FIFO until the first matching `socket/receive` subscription.
-- The pre-subscription receive buffer is bounded to 256 frames per socket and 4096 frames per runtime.
-- If either transport buffer limit is reached, the reader publishes an `error` event and terminates the connection rather than silently dropping data or growing memory without limit.
-- If the retained backlog exceeds the new subscription's queue capacity, the default `wait` policy rejects that subscription. Use `dropOldest` or `dropNewest` to accept a smaller queue and apply its stated policy.
-
-Neither transport executes FlatL code from its I/O callback. The native reader thread or browser JavaScript callback publishes to the runtime event broker; the cooperative scheduler creates handler tasks. In FLEditor WASM, the runner uses Asyncify to yield to the browser and resume scheduling while the root task is waiting, allowing WebSocket callbacks to enqueue and run event handlers.
-
-## Native server listener (archive 408)
-
-```flat
-use native sockets
-use native task
-#main
-  listener = sockets.wsListen('127.0.0.1', 8765, 128)
-  io.outln(listener)
-  stopped = sockets.wsStop(listener)
-  OK
-```
-
-`wsListen` and `wsStop` require a runtime-owned task and a build with
-`FLAT_WITH_WS_SERVER=1`. The listener is registered with the nonblocking
-I/O service; it is **not** a peer socket ID and must not be passed to
-`wsSend` or `task.spawnFor`. `wsStop` prevents new accepts but does not
-implicitly close already accepted peers. Port `0` requests an ephemeral
-port; this first language-level API returns the listener ID only, so a
-host should use the C runtime API to retrieve the actual bound port.
-Accepted peer handles and their event-source mapping are currently exposed
-through the C runtime API (`flat_runtime_ws_server_next_peer_ex`), not yet
-through a FlatL native function. Browser WASM does not provide a server
-listener and calls fail with `sockets.wsListen.failed`.
-
-## Complete example: connect, subscribe, send, close
-
-This example illustrates the normal event-driven structure. It must be run by a host that creates a `FlatRuntime` root task and drives its scheduler; it is not runnable as a standalone `flatl crun` program.
-
-```flat
-use native sockets
-use native task
-#main
-  supported = sockets.wsSupported()
-  io.outln(supported)
-  wsId = sockets.wsConnect('ws://127.0.0.1:8765', 5000, 65536)
-
-  openSub = task.spawnFor(wsId, 'socket', 'open', #onOpen)
-  receiveSub = task.spawnFor(wsId, 'socket', 'receive', #onReceive, {
-    mode: 'serial',
-    queueCapacity: 64,
-    overflow: 'dropOldest'
-  })
-  closeSub = task.spawnFor(wsId, 'socket', 'close', #onClose)
-  errorSub = task.spawnFor(wsId, 'socket', 'error', #onError)
-
-  -- Wait for open before sending: browser WebSocket connects asynchronously.
-  OK
-
-#onOpen(event)
+#onOpen(event, socketId)
   io.outln('WebSocket opened')
-  sockets.wsSend(wsId, 'hello')
-  -- For binary data, construct a byte string and use wsSendBinary.
+  sockets.wsSend(socketId, 'hello')
   OK
 
 #onReceive(event)
@@ -249,27 +214,86 @@ use native task
   OK
 
 #onError(event)
-  io.outln('WebSocket error')
+  io.outln(event)
   OK
 ```
 
-A production program should also define its application-level completion condition, stop subscriptions with `task.stopFor(subscriptionId)` when they are no longer needed, and close the socket. In browser WASM, send only after the `open` handler runs; `wsSend`/`wsSendBinary` fail while the browser socket is still CONNECTING. `task.stopFor()` refuses removal while a handler dispatch is in progress.
+Passing `wsId` as a bound argument to `onOpen` is intentional: event handlers run in fresh tasks/VMs and receive their event payload followed by the explicitly bound arguments. Send after `open` so the same program works with the asynchronous browser handshake.
+
+### Subscribe to server peers
+
+This example accepts peers and logs incoming messages. It intentionally does not echo or send a response: FlatL server-side peer send/close natives have not been exposed yet.
+
+```flat
+listener = sockets.wsListen('127.0.0.1', 8765, 128)
+listenerSource = sockets.wsSource(listener)
+connectionSub = task.spawnFor(
+  listenerSource, 'socket', 'connection', #onConnection
+)
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  io.outln(peerId)
+
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  OK
+
+#onPeerOpen(event)
+  io.outln('peer opened')
+  OK
+
+#onPeerMessage(event)
+  io.outln(event.opcode)
+  io.outln(event.data)
+  OK
+
+#onPeerClose(event)
+  io.outln('peer closed')
+  OK
+
+#onPeerError(event)
+  io.outln(event)
+  OK
+```
+
+### Event buffering and execution model
+
+- A client's one-shot `open` event is retained until the first matching `socket/open` subscription. If the connection closes before that subscription, the retained `open` is discarded.
+- Incoming client `receive` frames are buffered FIFO until the first matching `socket/receive` subscription. The pre-subscription buffer is bounded to 256 frames per source and 4096 frames per runtime.
+- Listener `connection` events and peer `open`/`receive` events are retained before the first matching subscription. `close` and `error` are not replayed when no matching subscription exists, so register those handlers as soon as the connection handler runs.
+- The server's scheduler-side native event bridge is bounded to 2048 events and 16 MiB of payload. A full subscriber queue using `wait` retains the pending native event for retry; consuming a subscription event wakes the scheduler.
+- If a transport's pre-subscription receive limit is exceeded, it publishes an `error` and terminates the connection rather than silently dropping data or growing memory without limit.
+- If the retained backlog exceeds a new subscription's queue capacity, the default `wait` policy rejects that subscription. Use `dropOldest` or `dropNewest` if accepting a smaller queue is intentional.
+- `mode: 'serial'` processes one handler at a time in event order. `mode: 'parallel'` and `maxActive` allow concurrent handling when messages are independent. Queue overflow policies are `wait`, `dropOldest`, `dropNewest`, and `error`; see [native `task`](task.md).
+
+Neither the native I/O thread nor browser WebSocket callback executes FlatL code. The producer queues native/runtime event data; the cooperative scheduler creates handler tasks. In FLEditor WASM, the runner uses Asyncify to yield to the browser and resume scheduling while the root task waits for event-driven work.
 
 ## Platform support and build notes
 
-- Native support requires `http=1` and a libcurl build that advertises both `ws` and `wss`.
-- `http*` in the build recipe means FlatL links the system libcurl; it does not compile or bundle curl itself. `pkg-config libcurl` supplies the headers and linker flags.
-- FLEditor WASM enables `FLAT_WITH_WEBSOCKET=1` with `FLAT_WASM_BROWSER_WEBSOCKET=1` and compiles the browser adapter instead of the libcurl transport. It uses the browser `WebSocket` API; it does not link libcurl or require pthreads. `wsConnect()` is asynchronous at the transport level, even though it returns a socket ID synchronously. The one-shot runner keeps the runtime alive after root completion while event subscriptions, sockets, or handler tasks remain; applications must explicitly stop subscriptions and close sockets to finish the run.
-- The current `FlatTaskNativeBridge` exposes sockets to runtime-owned task VMs. Standalone VM execution without a runtime task bridge cannot use these operations.
-- `wsConnect` has platform-specific timing: synchronous handshake on native and asynchronous handshake in browser WASM. The send timeout is fixed at 10 seconds on native; browser `WebSocket.send()` queues data synchronously and has no configurable send timeout. Connection timeout and inbound maximum frame size are configurable.
+- Native WebSocket client support requires `http=1` and a libcurl build advertising both `ws` and `wss`.
+- Native WebSocket server support is controlled separately by `FLAT_WITH_WS_SERVER=1`; it is not implied by `wsSupported()`.
+- `http*` in the build recipe means FlatL links the system libcurl; it does not compile or bundle curl. `pkg-config libcurl` supplies headers and linker flags.
+- FLEditor WASM enables `FLAT_WITH_WEBSOCKET=1` with `FLAT_WASM_BROWSER_WEBSOCKET=1` and uses the browser WebSocket API instead of libcurl. It does not require pthreads. Client connection establishment is asynchronous and browser CSP/mixed-content policies still apply. Browser WASM does not implement `wsListen()`.
+- The `sockets` and `task` natives require a runtime task bridge. Standalone VM execution without a runtime task bridge cannot use these operations.
+- Native client handshake is synchronous; browser client handshake is asynchronous. Native send has a fixed 10-second timeout; browser `WebSocket.send()` queues data synchronously and has no configurable send timeout.
 - TCP and UDP are not implemented by this module yet.
 
 ## Testing
 
-The repository's runtime-owned integration probe is:
+The runtime-owned FlatL bridge probe is:
 
 ```bash
 bin/run_tests 'flvm[75]' -v -e
 ```
 
-It compiles the FlatL probe, creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.wsSupported()`, and opens/stops a loopback listener on an ephemeral port. This is the appropriate support check; `bin/flatl crun` and `bin/flvm` run standalone VMs and do not install the socket task bridge.
+It creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.wsSupported()`, and opens/stops a loopback listener on an ephemeral port. The listener connection event path is covered by:
+
+```bash
+bin/run_tests 'flvm[94]' -v -e
+```
+
+The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-94]` range. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
