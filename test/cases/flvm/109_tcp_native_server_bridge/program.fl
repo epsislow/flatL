@@ -1,0 +1,30 @@
+use native task
+use native sockets
+
+#main
+  listener = sockets.tcpListen('127.0.0.1', 0)
+  source = sockets.tcpSource(listener)
+  port = sockets.tcpBoundPort(listener)
+  state = sockets.tcpListenerState(listener)
+  io.outln('tcp-listener:')
+  io.outln(state)
+  io.outln(source)
+  io.outln(port)
+  stopped = sockets.tcpStop(listener)
+  stateAfter = sockets.tcpListenerState(listener)
+  io.outln('tcp-stopped:')
+  io.outln(stateAfter)
+  io.outln('tcp-native-server-bridge-ok')
+  OK
+
+#tcpApiCompileProbe
+  listener = sockets.tcpListen('127.0.0.1', 0, 32)
+  source = sockets.tcpSource(listener)
+  boundPort = sockets.tcpBoundPort(listener)
+  state = sockets.tcpListenerState(listener)
+  sent = sockets.tcpSend(1, 'binary')
+  halfClosed = sockets.tcpShutdownWrite(1)
+  closed = sockets.tcpClose(1)
+  stopped = sockets.tcpStop(listener)
+  peerState = sockets.tcpPeerState(1)
+  OK

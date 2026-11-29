@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport foundation and initial runtime server/event bridge implemented; no public FlatL TCP/UDP native API yet.
+**Status:** TCP transport foundation, runtime server/event bridge, and initial FlatL TCP server natives implemented; TCP client connect and UDP remain pending.
 
 This document tracks the implementation boundary for raw sockets. The current
 `native sockets` module remains WebSocket-specific; raw TCP streams and UDP
@@ -98,44 +98,61 @@ rejects a receive publication, this first increment closes that peer with an
 overflow diagnostic; pausing reads and retrying publication after queue drain
 is a later refinement.
 
-This increment is a C runtime API only. It does not yet add `sockets.tcp*`
-FlatL natives, a TCP client-connect path, asynchronous DNS resolver workers,
-connect timeouts, per-task cancellation ownership, or Windows runtime
-validation. Numeric IPv4/IPv6 addresses are accepted by the listener. Browser
-WASM does not create the TCP registry.
+Archive 427 exposes the accepted-peer server path to FlatL task VMs through
+these native functions:
 
-The focused runtime bridge test is `flvm#108`:
+| Native | Behavior |
+|---|---|
+| `sockets.tcpListen(host, port, backlog?)` | Starts a numeric IPv4/IPv6 listener and returns its listener ID; port `0` requests an ephemeral port. |
+| `sockets.tcpSource(listenerId)` | Returns the listener's `task.spawnFor()` event source. |
+| `sockets.tcpBoundPort(listenerId)` | Returns the actual bound port, including an ephemeral port. |
+| `sockets.tcpStop(listenerId)` | Stops accepting; accepted peers remain alive. |
+| `sockets.tcpSend(socketId, bytes)` | Queues exact bytes; returns `true` when accepted, `false` on backpressure. |
+| `sockets.tcpShutdownWrite(socketId)` | Queues FIN after accepted outbound bytes flush. |
+| `sockets.tcpClose(socketId)` | Force-closes an accepted peer. |
+| `sockets.tcpPeerState(socketId)` | Returns `open`, `read-eof`, or `unknown`. |
+| `sockets.tcpListenerState(listenerId)` | Returns `listening`, `stopped`, or `unknown`. |
 
-```sh
-bin/run_tests 'flvm[108]' -v -e
-```
+Use `task.spawnFor(sourceId, 'socket', 'connection', #handler)` on the listener
+source. The `connection` object provides `socketId` and the peer `sourceId`.
+Subscribe to that peer source's `receive`, `close`, and `error` events. TCP
+`receive.data` is a binary-safe STRING; do not assume one event equals one
+application message. The example `examples/raw_tcp_server_echo.fl` demonstrates
+an echo handler that queues the exact received chunk using `tcpSend`.
 
-It checks runtime listener registration, the listener `connection` event and
-address metadata, peer source ID, binary receive bytes including NUL and `0xff`,
-per-peer outbound backpressure, queued server reply, remote EOF, explicit
-peer/listener close, and runtime teardown of a still-open accepted peer.
+The native bridge is available only in runtime-owned task VMs on native hosts.
+It does not yet add a TCP client-connect path, asynchronous DNS resolver
+workers, connect timeouts, per-task cancellation ownership, or Windows runtime
+validation. Numeric IPv4/IPv6 addresses are accepted by the listener. The
+`sockets` module and TCP natives are built independently of optional HTTP;
+WebSocket natives remain conditional on the HTTP/WebSocket build. Browser WASM
+does not create the TCP registry.
 
+The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime C event bridge), `flvm#109` (FlatL native listener lifecycle), and `flvm#110` (binary echo through `task.spawnFor`). Run them with `bin/run_tests 'flvm[107-110]' -v -e`. The runtime bridge test checks listener registration, connection metadata, binary receive bytes including NUL and `0xff`, outbound backpressure, queued reply, remote EOF, explicit close and runtime teardown. The FlatL echo test verifies byte-exact round-trip delivery through the native API and scheduled event handlers.
 ## Current limitations
 
-- The runtime-owned C bridge currently covers TCP server listen/accept and
-  accepted-peer read/write/close. TCP client connect and the FlatL native bridge
-  are still pending; UDP is not implemented.
+- The runtime-owned C bridge and initial FlatL native bridge cover TCP server
+  listen/accept and accepted-peer read/write/close. TCP client connect and UDP
+  are not implemented.
 - Runtime numeric listener/peer handles, event sources, bounded outbound queues,
   event publication, and runtime teardown are implemented for the server path.
   The peer `open` notification retains the existing null-payload one-shot replay
   behavior; peer metadata is supplied in the listener `connection` event.
-  FlatL `task.spawnFor()` exposure and task-scoped cancellation remain pending.
+  FlatL `task.spawnFor()` subscriptions are supported; task-scoped cancellation
+  ownership remains pending.
 - DNS, connect deadlines, asynchronous resolver workers, stable portable error
   categories, and host capability reporting are still pending.
 - The current automated loopback test runs on the host used for validation.
   Windows compilation/runtime validation remains a separate requirement.
 - Browser WASM does not gain arbitrary TCP socket capability from this code.
 
-The low-level focused test is `flvm#107`, and the runtime event bridge test is
-`flvm#108`; both are run through the repository test runner:
+The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime
+C event bridge), `flvm#109` (FlatL TCP native listener API), and `flvm#110`
+(end-to-end binary echo through `task.spawnFor`). Run them through the repository
+test runner:
 
 ```sh
-bin/run_tests 'flvm[107-108]' -v -e
+bin/run_tests 'flvm[107-110]' -v -e
 ```
 
 The test covers a nonblocking IPv4 loopback connection, accept, binary-safe

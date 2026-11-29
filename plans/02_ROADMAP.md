@@ -1733,3 +1733,16 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Add inbound publication pause/retry, multi-client stress, fault injection and Windows validation.
 
 **Archive 426 boundary:** the raw TCP server path is now runtime-owned and event-driven through the C API, but it is not yet exposed to FlatL programs. The peer `open` event preserves the existing socket adapter's one-shot null-notification contract; the listener `connection` event carries peer metadata. The current inbound overflow policy is explicit peer closure if the event broker refuses publication. TCP client connect and UDP are not implemented.
+
+
+### Archive 427 — raw TCP FlatL server natives (80.3, server API increment)
+- [x] Add runtime task-bridge callbacks for TCP listener/source/port/stop, peer send/shutdown/close and state inspection.
+- [x] Expose `sockets.tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, `tcpPeerState` and `tcpListenerState`, with the native module available even when optional HTTP/WebSocket support is disabled.
+- [x] Preserve byte-exact TCP payloads, including embedded NUL and non-UTF-8 bytes; `tcpSend` reports bounded backpressure as `false`.
+- [x] Add `flvm#109` for listener/source/ephemeral-port/state lifecycle through the FlatL VM.
+- [x] Add `flvm#110` for a real binary-safe loopback echo driven by `task.spawnFor` connection and receive subscriptions.
+- [x] Add `examples/raw_tcp_server_echo.fl` and document the initial FlatL server API.
+- [ ] Add inbound event pause/retry, multi-client stress and fault-injection coverage; validate Windows runtime.
+- [ ] Implement TCP client connect with asynchronous DNS, timeout and cancellation.
+
+**Archive 427 boundary:** FlatL programs can now create native TCP listeners, discover their bound port, subscribe to accepted peers and queue binary-safe responses. The initial API is server-only and native-host-only; no TCP client connect, async DNS, UDP or browser-WASM raw sockets are provided.

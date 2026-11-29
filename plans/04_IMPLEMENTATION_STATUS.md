@@ -2,9 +2,17 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-426-raw-tcp-runtime-event-bridge.zip`  
+**Arhivă curentă:** `flatL-main-427-raw-tcp-flatl-server-natives.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
+
+## Networking checkpoint — archive 427 (2026-11-29)
+
+- Archive 427 exposes the runtime-owned TCP server path through the native `sockets` module: `tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, `tcpPeerState`, and `tcpListenerState`. `tcpSend` accepts binary-safe FlatL strings and reports bounded backpressure as `false`.
+- Added `examples/raw_tcp_server_echo.fl`. `flvm#109` tests listener/source/ephemeral-port/state calls through a FlatL VM; `flvm#110` connects a real loopback TCP client and verifies an echo containing NUL and `0xff`, with connection and receive callbacks dispatched through `task.spawnFor`.
+- The `sockets` module is now built independently of optional HTTP: raw TCP natives remain available with `http=0`, while WebSocket handlers remain conditional. `make rebuild-native -j2 http=0` PASS and `flvm[109-110]` PASS (2/2) in that configuration; default `make rebuild-native -j2` PASS as well.
+- Default-build validation: `flvm[107-110]` PASS (4/4); `flvm[075-076]` PASS (2/2); WebSocket/runtime regressions `flvm[091-096]` PASS (6/6), `flvm[097-102]` PASS (6/6), and `flvm[103-110]` PASS (8/8). `flvm#110` passed 10 additional consecutive repetitions before the final build split. `make docs` PASS (55 sections), and `examples/raw_tcp_server_echo.fl` compiles.
+- Full default suite (1272 discovered) was not run. Windows runtime validation, TCP client connect/async DNS, inbound event pause/retry and UDP remain pending.
 
 ## Networking checkpoint — archive 426 (2026-11-29)
 

@@ -1,0 +1,8 @@
+suite = "flvm"
+id = 110
+desc = "FlatL raw TCP natives dispatch connection and binary receive events through task.spawnFor"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/tcp_echo.fb {root}/test/cases/flvm/110_tcp_native_echo_spawn_for/program.fl && make -s test-tcp-native-echo-spawn-for TEST_BIN={tmp}/tcp_echo_test && {tmp}/tcp_echo_test {tmp}/tcp_echo.fb"
+expect_exit = 0
+stdout_contains = "tcp-native-echo-ready"
+stdout_contains_2 = "tcp-native-echo-spawn-for-ok"

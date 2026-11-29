@@ -298,6 +298,18 @@ static void register_embedded_dom(void) {
 }
 #endif
 
+static void register_embedded_tcp_sockets(void) {
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTEN, flat_native_sockets_tcp_listen);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_SOURCE, flat_native_sockets_tcp_source);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_BOUND_PORT, flat_native_sockets_tcp_bound_port);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_STOP, flat_native_sockets_tcp_stop);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_SEND, flat_native_sockets_tcp_send);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_SHUTDOWN_WRITE, flat_native_sockets_tcp_shutdown_write);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CLOSE, flat_native_sockets_tcp_close);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_STATE, flat_native_sockets_tcp_peer_state);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTENER_STATE, flat_native_sockets_tcp_listener_state);
+}
+
 #if FLAT_WITH_HTTP
 static void register_embedded_http(void) {
     flat_native_plugin_register(FLAT_NATIVE_HTTP_CREATE, flat_native_http_create);
@@ -829,6 +841,7 @@ static void flat_native_runtime_init_locked(void) {
     register_embedded_file();
     register_embedded_date();
     register_embedded_clock();
+    register_embedded_tcp_sockets();
 #if FLAT_WITH_HTTP
     register_embedded_http();
 #endif

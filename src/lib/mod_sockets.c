@@ -1,6 +1,7 @@
 #include "flat_sockets_native.h"
 #include "flat_task_native.h"
 #include "flat_native_util.h"
+#include "flat_native_mods.h"
 #include "flat_number.h"
 #include <stdio.h>
 #include <string.h>
@@ -96,6 +97,7 @@ static int parse_string(FlatNativeCtx *ctx, const char *expr, char *out, size_t 
     flat_native_parse_rhs_release(ctx, &v);
     return rc;
 }
+#if FLAT_WITH_HTTP
 static int sockets_utf8_valid(const unsigned char *s, size_t n) {
     size_t i = 0;
     while (i < n) {
@@ -118,6 +120,9 @@ static int sockets_utf8_valid(const unsigned char *s, size_t n) {
     }
     return 1;
 }
+#endif
+
+#if FLAT_WITH_HTTP
 int flat_native_sockets_ws_supported(FlatNativeCtx *ctx) {
     int supported;
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->task_bridge ||
@@ -351,4 +356,125 @@ int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx) {
     if (rc != 0) return sockets_fail(ctx, "sockets.wsListenerPeers.memory");
     sockets_ok(ctx);
     return flat_value_set_list(ctx->out, list_id);
+}
+
+#endif /* FLAT_WITH_HTTP */
+
+/* Raw TCP server API. Unlike WebSocket messages, TCP payloads are byte streams;
+ * tcpSend therefore accepts any FlatL string and preserves embedded NUL bytes. */
+int flat_native_sockets_tcp_listen(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[3], host[256];
+    uint64_t port = 0, backlog = 128, listener_id = 0, source_id = 0;
+    uint16_t bound_port = 0;
+    int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_listen) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 3, &count) != 0 || count < 2 || count > 3 ||
+        parse_string(ctx, parts[0], host, sizeof host) != 0 || !host[0] ||
+        parse_uint(ctx, parts[1], 0, 65535, &port) != 0 ||
+        (count == 3 && parse_uint(ctx, parts[2], 1, 1024, &backlog) != 0))
+        return sockets_fail(ctx, "sockets.tcpListen.args");
+    if (ctx->task_bridge->tcp_listen(ctx->task_bridge->user, host, (uint16_t)port,
+            (int)backlog, &listener_id, &source_id, &bound_port) != 0 ||
+        !listener_id || !source_id)
+        return sockets_fail(ctx, "sockets.tcpListen.failed");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)listener_id);
+}
+int flat_native_sockets_tcp_source(FlatNativeCtx *ctx) {
+    uint64_t listener_id = 0, source_id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_listener_source || parse_id(ctx, ctx->inner, &listener_id) != 0)
+        return sockets_fail(ctx, "sockets.tcpSource.args");
+    if (ctx->task_bridge->tcp_listener_source(ctx->task_bridge->user, listener_id, &source_id) != 0 || !source_id)
+        return sockets_fail(ctx, "sockets.tcpSource.listener");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)source_id);
+}
+int flat_native_sockets_tcp_stop(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_stop || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.tcpStop.args");
+    if (ctx->task_bridge->tcp_stop(ctx->task_bridge->user, id) != 0)
+        return sockets_fail(ctx, "sockets.tcpStop.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+int flat_native_sockets_tcp_send(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    uint64_t peer_id = 0;
+    const unsigned char *data = NULL;
+    size_t length = 0;
+    FlatValue payload;
+    int count = 0, rc;
+    memset(&payload, 0, sizeof payload);
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_send) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 2, &count) != 0 || count != 2 ||
+        parse_id(ctx, parts[0], &peer_id) != 0 ||
+        parse_payload(ctx, parts[1], &data, &length, &payload) != 0) {
+        flat_native_parse_rhs_release(ctx, &payload);
+        return sockets_fail(ctx, "sockets.tcpSend.args");
+    }
+    rc = ctx->task_bridge->tcp_send(ctx->task_bridge->user, peer_id, data, length);
+    flat_native_parse_rhs_release(ctx, &payload);
+    if (rc < 0) return sockets_fail(ctx, "sockets.tcpSend.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+int flat_native_sockets_tcp_shutdown_write(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_shutdown_write || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.tcpShutdownWrite.args");
+    if (ctx->task_bridge->tcp_shutdown_write(ctx->task_bridge->user, id) != 0)
+        return sockets_fail(ctx, "sockets.tcpShutdownWrite.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+int flat_native_sockets_tcp_close(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_close || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.tcpClose.args");
+    if (ctx->task_bridge->tcp_close(ctx->task_bridge->user, id) != 0)
+        return sockets_fail(ctx, "sockets.tcpClose.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+static int sockets_tcp_state_value(FlatNativeCtx *ctx, int state, int peer) {
+    const char *value;
+    if (peer) value = state == 1 ? "open" : state == 2 ? "read-eof" : "unknown";
+    else value = state == 1 ? "listening" : state == 2 ? "stopped" : "unknown";
+    sockets_ok(ctx);
+    return flat_value_set_str_inline(ctx->out, value, strlen(value));
+}
+int flat_native_sockets_tcp_peer_state(FlatNativeCtx *ctx) {
+    uint64_t id = 0; int state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_peer_state || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.tcpPeerState.args");
+    state = ctx->task_bridge->tcp_peer_state(ctx->task_bridge->user, id);
+    return sockets_tcp_state_value(ctx, state, 1);
+}
+int flat_native_sockets_tcp_listener_state(FlatNativeCtx *ctx) {
+    uint64_t id = 0; int state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_listener_state || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.tcpListenerState.args");
+    state = ctx->task_bridge->tcp_listener_state(ctx->task_bridge->user, id);
+    return sockets_tcp_state_value(ctx, state, 0);
+}
+int flat_native_sockets_tcp_bound_port(FlatNativeCtx *ctx) {
+    uint64_t listener_id = 0; uint16_t port = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_listener_port || parse_id(ctx, ctx->inner, &listener_id) != 0)
+        return sockets_fail(ctx, "sockets.tcpBoundPort.args");
+    if (ctx->task_bridge->tcp_listener_port(ctx->task_bridge->user, listener_id, &port) != 0)
+        return sockets_fail(ctx, "sockets.tcpBoundPort.listener");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)port);
 }

@@ -458,6 +458,17 @@ int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
     flat_mutex_unlock(&tcp->mutex); return l && l->active ? 0 : -1;
 }
 
+int flat_runtime_tcp_listener_port(FlatRuntime *runtime, uint64_t listener_id,
+                                   uint16_t *out_bound_port) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpListener *l;
+    if (out_bound_port) *out_bound_port = 0;
+    if (!tcp || !listener_id || !out_bound_port) return -1;
+    flat_mutex_lock(&tcp->mutex); l = tcp_find_listener(tcp, listener_id);
+    if (!l) { flat_mutex_unlock(&tcp->mutex); return -1; }
+    *out_bound_port = l->bound_port;
+    flat_mutex_unlock(&tcp->mutex); return 0;
+}
+
 int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpListener *l;
     if (!tcp || !listener_id) return -1;

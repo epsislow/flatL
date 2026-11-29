@@ -1,0 +1,41 @@
+-- Native FlatL raw TCP byte-stream echo server.
+-- TCP receive chunks are arbitrary byte sequences, not message-framed records.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+
+#main
+  listener = sockets.tcpListen('127.0.0.1', 8766, 128)
+  listenerSource = sockets.tcpSource(listener)
+  boundPort = sockets.tcpBoundPort(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln('raw TCP listening on:')
+  io.outln(boundPort)
+  OK
+
+#onConnection(connection)
+  socketId = connection.socketId
+  peerSource = connection.sourceId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerData, socketId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  io.outln('tcp peer connected')
+  OK
+
+#onPeerData(event, socketId)
+  event.eof == false #.data
+  queued = sockets.tcpSend(socketId, event.data)
+  io.outln(queued)
+  OK
+
+#or.#onPeerData.data
+  io.outln('tcp peer write side reached EOF')
+  OK
+
+#onPeerClose(event)
+  io.outln('tcp peer closed')
+  OK
+
+#onPeerError(event)
+  io.outln(event)
+  OK

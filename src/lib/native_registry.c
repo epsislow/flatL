@@ -406,6 +406,15 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sockets", "wsListenerState", "sockets.wsListenerState(listenerId)"),
     META_SIG("sockets", "wsListenerPeers", "sockets.wsListenerPeers(listenerId)"),
     META_SIG("sockets", "wsServerCloseAll", "sockets.wsServerCloseAll(listenerId)"),
+    META_SIG("sockets", "tcpListen", "sockets.tcpListen(host, port, backlog?)"),
+    META_SIG("sockets", "tcpSource", "sockets.tcpSource(listenerId)"),
+    META_SIG("sockets", "tcpBoundPort", "sockets.tcpBoundPort(listenerId)"),
+    META_SIG("sockets", "tcpStop", "sockets.tcpStop(listenerId)"),
+    META_SIG("sockets", "tcpSend", "sockets.tcpSend(peerId, bytes)"),
+    META_SIG("sockets", "tcpShutdownWrite", "sockets.tcpShutdownWrite(peerId)"),
+    META_SIG("sockets", "tcpClose", "sockets.tcpClose(peerId)"),
+    META_SIG("sockets", "tcpPeerState", "sockets.tcpPeerState(peerId)"),
+    META_SIG("sockets", "tcpListenerState", "sockets.tcpListenerState(listenerId)"),
     META_SIG("task", "sleep", "task.sleep(milliseconds)"),
 };
 

@@ -1,0 +1,25 @@
+use native sockets
+use native task
+
+#main
+  listener = sockets.tcpListen('127.0.0.1', 39131, 32)
+  source = sockets.tcpSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  io.outln('tcp-native-echo-ready')
+  OK
+
+#onConnection(connection)
+  peerId = connection.socketId
+  peerSource = connection.sourceId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerData, peerId)
+  OK
+
+#onPeerData(event, peerId)
+  event.eof == false #.data
+  queued = sockets.tcpSend(peerId, event.data)
+  io.outln(queued)
+  OK
+
+#or.#onPeerData.data
+  io.outln('tcp-native-peer-eof')
+  OK

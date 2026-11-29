@@ -465,6 +465,16 @@ static int runtime_task_native_socket_server_close_all(void *user, uint64_t list
 static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id);
 static int runtime_task_native_socket_listener_state(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count);
+static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
+                                          uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port);
+static int runtime_task_native_tcp_listener_source(void *user, uint64_t listener_id, uint64_t *source_id);
+static int runtime_task_native_tcp_listener_port(void *user, uint64_t listener_id, uint16_t *bound_port);
+static int runtime_task_native_tcp_stop(void *user, uint64_t listener_id);
+static int runtime_task_native_tcp_send(void *user, uint64_t peer_id, const void *data, size_t length);
+static int runtime_task_native_tcp_shutdown_write(void *user, uint64_t peer_id);
+static int runtime_task_native_tcp_close(void *user, uint64_t peer_id);
+static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id);
+static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id);
 static FlatChannel *runtime_channel_acquire(FlatRuntime *runtime, FlatChannelId id);
 static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, FlatChannelId id,
                                                        FlatTaskId owner_id);
@@ -2229,6 +2239,15 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_server_peer_state = runtime_task_native_socket_peer_state;
     bridge.socket_server_listener_state = runtime_task_native_socket_listener_state;
     bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
+    bridge.tcp_listen = runtime_task_native_tcp_listen;
+    bridge.tcp_listener_source = runtime_task_native_tcp_listener_source;
+    bridge.tcp_listener_port = runtime_task_native_tcp_listener_port;
+    bridge.tcp_stop = runtime_task_native_tcp_stop;
+    bridge.tcp_send = runtime_task_native_tcp_send;
+    bridge.tcp_shutdown_write = runtime_task_native_tcp_shutdown_write;
+    bridge.tcp_close = runtime_task_native_tcp_close;
+    bridge.tcp_peer_state = runtime_task_native_tcp_peer_state;
+    bridge.tcp_listener_state = runtime_task_native_tcp_listener_state;
     if (flat_vm_set_task_bridge(task->vm, &bridge) != 0) {
         flat_vm_destroy(task->vm);
         free(task);
@@ -3846,6 +3865,35 @@ static int runtime_task_native_socket_listener_state(void *user, uint64_t listen
 }
 static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count) {
     return flat_runtime_ws_server_listener_peers((FlatRuntime *)user, listener_id, ids, count);
+}
+static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
+                                          uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port) {
+    return flat_runtime_tcp_listen((FlatRuntime *)user, host, port, backlog,
+                                   listener_id, source_id, bound_port);
+}
+static int runtime_task_native_tcp_listener_source(void *user, uint64_t listener_id, uint64_t *source_id) {
+    return flat_runtime_tcp_listener_source((FlatRuntime *)user, listener_id, source_id);
+}
+static int runtime_task_native_tcp_listener_port(void *user, uint64_t listener_id, uint16_t *bound_port) {
+    return flat_runtime_tcp_listener_port((FlatRuntime *)user, listener_id, bound_port);
+}
+static int runtime_task_native_tcp_stop(void *user, uint64_t listener_id) {
+    return flat_runtime_tcp_stop((FlatRuntime *)user, listener_id);
+}
+static int runtime_task_native_tcp_send(void *user, uint64_t peer_id, const void *data, size_t length) {
+    return flat_runtime_tcp_send((FlatRuntime *)user, peer_id, data, length);
+}
+static int runtime_task_native_tcp_shutdown_write(void *user, uint64_t peer_id) {
+    return flat_runtime_tcp_shutdown_write((FlatRuntime *)user, peer_id);
+}
+static int runtime_task_native_tcp_close(void *user, uint64_t peer_id) {
+    return flat_runtime_tcp_close((FlatRuntime *)user, peer_id);
+}
+static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id) {
+    return flat_runtime_tcp_peer_state((FlatRuntime *)user, peer_id);
+}
+static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id) {
+    return flat_runtime_tcp_listener_state((FlatRuntime *)user, listener_id);
 }
 
 #if FLAT_WITH_WEBSOCKET

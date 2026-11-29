@@ -274,8 +274,10 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Add `flvm#108` for listener events/address metadata, binary receive, per-peer backpressure, queued reply, EOF, close and teardown of a still-open peer.
 - [ ] Add a bounded inbound event retry/pause mechanism; the first increment closes a peer on event-broker publication refusal rather than dropping bytes silently.
 - [ ] Add TCP client connect, async DNS resolver workers, timeout and cancellation.
-- [ ] Expose the C runtime operations as FlatL `sockets.tcp*` natives and test `task.spawnFor` handlers.
-- [ ] Add multi-client stress, backpressure, fault injection and Windows runtime validation.
+- [x] Expose the initial TCP server operations as FlatL `sockets.tcp*` natives (`tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, and state inspection), independent of optional HTTP/WebSocket build flags.
+- [x] Test listener/source/ephemeral-port lifecycle through a FlatL VM (`flvm#109`).
+- [x] Test a real binary-safe TCP echo through `task.spawnFor` connection/receive handlers (`flvm#110`).
+- [ ] Add inbound publication pause/retry, multi-client stress, fault injection and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.

@@ -16,6 +16,8 @@ int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t por
                             uint64_t *out_source_id, uint16_t *out_bound_port);
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
                                      uint64_t *out_source_id);
+int flat_runtime_tcp_listener_port(FlatRuntime *runtime, uint64_t listener_id,
+                                   uint16_t *out_bound_port);
 int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id);
 /* Queue exact bytes in order: 0=accepted, 1=bounded backpressure, -1=invalid/error. */
 int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
