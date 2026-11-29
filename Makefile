@@ -414,8 +414,22 @@ raw-tcp-echo-demo:
 	@echo "raw-tcp-echo-demo is currently supported on POSIX hosts only"
 endif
 
+# POSIX-only two-process demonstration host for the paired raw UDP examples.
+ifneq ($(OS),Windows_NT)
+RAW_UDP_DEMO_TARGET = $(BINDIR)/raw_udp_request_reply_demo$(EXEEXT)
+raw-udp-request-reply-demo: $(RAW_UDP_DEMO_TARGET)
+$(BINDIR)/raw_udp_request_reply_demo$(EXEEXT): examples/native_host/raw_udp_request_reply_demo_host.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) | $(BINDIR)
+	@$(call step_begin,raw-udp-request-reply-demo)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	@$(call step_end)
+else
+RAW_UDP_DEMO_TARGET =
+raw-udp-request-reply-demo:
+	@echo "raw-udp-request-reply-demo is currently supported on POSIX hosts only"
+endif
+
 # Full toolchain binaries + bytecode fixtures (still does not run tests)
-all: $(RAW_TCP_DEMO_TARGET) $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $(BINDIR)/run_tests$(EXEEXT) $(BINDIR)/port_check$(EXEEXT) $(BINDIR)/mkfb$(EXEEXT) $(BINDIR)/fbdump$(EXEEXT) $(BINDIR)/gen_doc_site$(EXEEXT) $(PLUGIN_TARGET) fixtures
+all: $(RAW_TCP_DEMO_TARGET) $(RAW_UDP_DEMO_TARGET) $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $(BINDIR)/run_tests$(EXEEXT) $(BINDIR)/port_check$(EXEEXT) $(BINDIR)/mkfb$(EXEEXT) $(BINDIR)/fbdump$(EXEEXT) $(BINDIR)/gen_doc_site$(EXEEXT) $(PLUGIN_TARGET) fixtures
 ifeq ($(PLUGIN_TARGET),)
 	@$(call step_skip,plugins)
 endif
@@ -1417,3 +1431,13 @@ test-tcp-native-server-bridge: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-tcp-native-echo-spawn-for
 test-tcp-native-echo-spawn-for: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/110_tcp_native_echo_spawn_for/tcp_native_echo_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Concurrent UDP producers, per-socket queue isolation and close-with-pending lifecycle.
+.PHONY: test-runtime-udp-concurrency
+test-runtime-udp-concurrency: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/122_runtime_udp_concurrency/runtime_udp_concurrency_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+# Deterministic UDP resolver saturation, cancellation and teardown lifecycle.
+.PHONY: test-runtime-udp-resolver-lifecycle
+test-runtime-udp-resolver-lifecycle: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/123_runtime_udp_resolver_lifecycle/runtime_udp_resolver_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

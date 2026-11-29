@@ -9,6 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <netdb.h>
+#endif
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -19,6 +25,30 @@
 #define UDP_ID_MAX UINT64_C(9007199254740991)
 #define UDP_DATAGRAM_MAX 65527u
 #define UDP_BATCH_MAX 16u
+#define UDP_SEND_QUEUE_BYTES_MAX (256u * 1024u)
+#define UDP_RUNTIME_QUEUE_BYTES_MAX (4u * 1024u * 1024u)
+#define UDP_SEND_QUEUE_COUNT_MAX 128u
+#define UDP_RUNTIME_QUEUE_COUNT_MAX 2048u
+#define UDP_RESOLVER_WORKERS 2u
+#define UDP_RESOLVER_QUEUE_MAX 32u
+#define UDP_HOST_MAX 253u
+#define UDP_RESOLVER_ADDRESS_MAX 16u
+
+typedef struct UdpDatagram {
+    unsigned char *data;
+    size_t length;
+    FlatTcpAddress destination;
+    struct UdpDatagram *next;
+} UdpDatagram;
+
+typedef struct UdpResolveJob {
+    uint64_t socket_id;
+    uint16_t port;
+    char *host;
+    unsigned char *data;
+    size_t length;
+    struct UdpResolveJob *next;
+} UdpResolveJob;
 
 typedef struct UdpSocket {
     uint64_t id, source_id;
@@ -27,6 +57,8 @@ typedef struct UdpSocket {
     unsigned char *pending;
     size_t pending_length;
     FlatTcpAddress pending_remote;
+    UdpDatagram *send_head, *send_tail;
+    size_t send_bytes, send_count;
     int registered, paused, closed;
     struct UdpSocket *next;
 } UdpSocket;
@@ -34,10 +66,19 @@ typedef struct UdpSocket {
 struct FlatRuntimeUdp {
     FlatRuntime *runtime;
     FlatMutex mutex;
+    FlatCond resolver_cond;
+    FlatThread resolver_threads[UDP_RESOLVER_WORKERS];
+    unsigned resolver_thread_count;
+    int resolver_started, resolver_stopping;
+    UdpResolveJob *resolver_head, *resolver_tail;
+    size_t resolver_queued;
     FlatIoService *service;
     UdpSocket *sockets;
     uint64_t next_id;
-    int destroying, service_started;
+    size_t queued_bytes, queued_count;
+    int destroying, service_started, test_force_would_block;
+    int test_resolver_hold;
+    unsigned test_resolver_active;
 };
 
 static UdpSocket *udp_find(FlatRuntimeUdp *u, uint64_t id) {
@@ -112,6 +153,18 @@ done:
     return rc;
 }
 
+static void udp_datagram_free(UdpDatagram *d) { if (d) { free(d->data); free(d); } }
+static void udp_queue_clear(FlatRuntimeUdp *u, UdpSocket *s) {
+    UdpDatagram *d;
+    while ((d = s->send_head) != NULL) {
+        s->send_head = d->next;
+        if (u->queued_bytes >= d->length) u->queued_bytes -= d->length; else u->queued_bytes = 0;
+        if (u->queued_count) u->queued_count--;
+        udp_datagram_free(d);
+    }
+    s->send_tail = NULL; s->send_bytes = s->send_count = 0;
+}
+
 static void udp_io_callback(void *context, const FlatIoEvent *event) {
     FlatRuntimeUdp *u = (FlatRuntimeUdp *)context;
     UdpSocket *s;
@@ -121,7 +174,29 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
     flat_mutex_lock(&u->mutex);
     s = udp_find(u, event->token);
     if (!s || s->closed || u->destroying || s->paused) { flat_mutex_unlock(&u->mutex); return; }
+    if ((event->events & FLAT_IO_EVENT_WRITE) && s->send_head) {
+        unsigned sent;
+        for (sent = 0; sent < UDP_BATCH_MAX && s->send_head; ++sent) {
+            UdpDatagram *d = s->send_head;
+            long n = u->test_force_would_block ? FLAT_UDP_IO_WOULD_BLOCK :
+                     flat_udp_socket_send_to(s->descriptor, &d->destination, d->data, d->length);
+            if (n == FLAT_UDP_IO_WOULD_BLOCK) break;
+            s->send_head = d->next; if (!s->send_head) s->send_tail = NULL;
+            if (s->send_bytes >= d->length) s->send_bytes -= d->length; else s->send_bytes = 0;
+            if (u->queued_bytes >= d->length) u->queued_bytes -= d->length; else u->queued_bytes = 0;
+            if (s->send_count) s->send_count--;
+            if (u->queued_count) u->queued_count--;
+            if (n != (long)d->length) { uint64_t source = s->source_id; udp_datagram_free(d); (void)udp_publish_error(u, source, "send", "io", "UDP datagram send failed"); }
+            else udp_datagram_free(d);
+        }
+        if (s->registered) {
+            unsigned wanted = (s->paused ? 0u : FLAT_IO_EVENT_READ) | (s->send_head ? FLAT_IO_EVENT_WRITE : 0u);
+            if (wanted) (void)flat_io_service_modify(u->service, (intptr_t)s->descriptor, wanted, s->id);
+            else { (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor); s->registered = 0; }
+        }
+    }
     flat_mutex_unlock(&u->mutex);
+    if (!(event->events & FLAT_IO_EVENT_READ)) return;
     for (count = 0; count < UDP_BATCH_MAX; ++count) {
         FlatTcpAddress remote;
         long n;
@@ -153,25 +228,135 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
     }
 }
 
+
+static void udp_resolve_job_free(UdpResolveJob *job) {
+    if (!job) return;
+    free(job->host); free(job->data); free(job);
+}
+
+static void *udp_resolver_worker(void *opaque) {
+    FlatRuntimeUdp *u = (FlatRuntimeUdp *)opaque;
+    for (;;) {
+        UdpResolveJob *job;
+        struct addrinfo hints, *results = NULL, *it;
+        char service[8];
+        int gai_rc, attempts = 0, sent = 0;
+        flat_mutex_lock(&u->mutex);
+        while (!u->resolver_stopping && !u->resolver_head)
+            if (flat_cond_wait(&u->resolver_cond, &u->mutex) != 0) u->resolver_stopping = 1;
+        if (u->resolver_stopping) { flat_mutex_unlock(&u->mutex); break; }
+        job = u->resolver_head; u->resolver_head = job->next;
+        if (!u->resolver_head) u->resolver_tail = NULL;
+        if (u->resolver_queued) u->resolver_queued--;
+        u->test_resolver_active++;
+        while (u->test_resolver_hold && !u->resolver_stopping)
+            if (flat_cond_wait(&u->resolver_cond, &u->mutex) != 0) u->resolver_stopping = 1;
+        if (u->resolver_stopping) {
+            if (u->test_resolver_active) u->test_resolver_active--;
+            flat_mutex_unlock(&u->mutex); udp_resolve_job_free(job); break;
+        }
+        flat_mutex_unlock(&u->mutex);
+
+        memset(&hints, 0, sizeof hints);
+        hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_DGRAM; hints.ai_protocol = IPPROTO_UDP;
+        snprintf(service, sizeof service, "%u", (unsigned)job->port);
+        gai_rc = getaddrinfo(job->host, service, &hints, &results);
+        if (gai_rc == 0) {
+            for (it = results; it && attempts < (int)UDP_RESOLVER_ADDRESS_MAX; it = it->ai_next) {
+                char numeric[INET6_ADDRSTRLEN];
+                const void *addr = NULL;
+                FlatTcpAddress parsed;
+                if (it->ai_family == AF_INET) addr = &((struct sockaddr_in *)it->ai_addr)->sin_addr;
+                else if (it->ai_family == AF_INET6) addr = &((struct sockaddr_in6 *)it->ai_addr)->sin6_addr;
+                else continue;
+                if (!inet_ntop(it->ai_family, addr, numeric, sizeof numeric)) continue;
+                attempts++;
+                if (flat_tcp_address_parse(numeric, job->port, &parsed) != 0) continue;
+                if (flat_runtime_udp_send_to(u->runtime, job->socket_id, numeric, job->port,
+                                             job->data, job->length) == 0) { sent = 1; break; }
+            }
+            freeaddrinfo(results);
+        }
+        if (!sent) {
+            uint64_t source = 0;
+            if (flat_runtime_udp_source(u->runtime, job->socket_id, &source) == 0)
+                (void)udp_publish_error(u, source, "resolve", gai_rc == 0 ? "unreachable" : "resolve",
+                                        gai_rc == 0 ? "No usable UDP destination address accepted the datagram" : "UDP destination hostname resolution failed");
+        }
+        udp_resolve_job_free(job);
+        flat_mutex_lock(&u->mutex);
+        if (u->test_resolver_active) u->test_resolver_active--;
+        (void)flat_cond_broadcast(&u->resolver_cond);
+        flat_mutex_unlock(&u->mutex);
+    }
+    return NULL;
+}
+
+static int udp_resolver_start_locked(FlatRuntimeUdp *u) {
+    unsigned i;
+    if (u->resolver_started) return 0;
+    if (!flat_threads_supported()) return -1;
+    u->resolver_stopping = 0;
+    for (i = 0; i < UDP_RESOLVER_WORKERS; ++i) {
+        if (flat_thread_create(&u->resolver_threads[i], udp_resolver_worker, u) != 0) {
+            u->resolver_stopping = 1; (void)flat_cond_broadcast(&u->resolver_cond);
+            while (u->resolver_thread_count) (void)flat_thread_join(&u->resolver_threads[--u->resolver_thread_count]);
+            u->resolver_stopping = 0; return -1;
+        }
+        u->resolver_thread_count++;
+    }
+    u->resolver_started = 1;
+    return 0;
+}
+
+static int udp_resolver_enqueue(FlatRuntimeUdp *u, uint64_t socket_id, const char *host,
+                                uint16_t port, const void *data, size_t length) {
+    size_t host_len = strlen(host);
+    UdpResolveJob *job;
+    if (!host_len || host_len > UDP_HOST_MAX) return -1;
+    job = (UdpResolveJob *)calloc(1, sizeof *job);
+    if (!job) return 1;
+    job->host = (char *)malloc(host_len + 1);
+    job->data = (unsigned char *)malloc(length ? length : 1);
+    if (!job->host || !job->data) { udp_resolve_job_free(job); return 1; }
+    memcpy(job->host, host, host_len + 1);
+    if (length) memcpy(job->data, data, length);
+    job->length = length; job->port = port; job->socket_id = socket_id;
+    flat_mutex_lock(&u->mutex);
+    if (u->destroying || u->resolver_queued >= UDP_RESOLVER_QUEUE_MAX ||
+        udp_resolver_start_locked(u) != 0 || !udp_find(u, socket_id)) {
+        flat_mutex_unlock(&u->mutex); udp_resolve_job_free(job); return 1;
+    }
+    if (u->resolver_tail) u->resolver_tail->next = job; else u->resolver_head = job;
+    u->resolver_tail = job; u->resolver_queued++;
+    (void)flat_cond_signal(&u->resolver_cond);
+    flat_mutex_unlock(&u->mutex);
+    return 0;
+}
+
 FlatRuntimeUdp *flat_runtime_udp_create(FlatRuntime *runtime) {
     FlatRuntimeUdp *u;
     if (!runtime) return NULL;
     u = (FlatRuntimeUdp *)calloc(1, sizeof *u);
     if (!u) return NULL;
     if (flat_mutex_init(&u->mutex) != 0) { free(u); return NULL; }
-    if (flat_udp_platform_init() != 0) { flat_mutex_destroy(&u->mutex); free(u); return NULL; }
+    if (flat_cond_init(&u->resolver_cond) != 0) { flat_mutex_destroy(&u->mutex); free(u); return NULL; }
+    if (flat_udp_platform_init() != 0) { flat_cond_destroy(&u->resolver_cond); flat_mutex_destroy(&u->mutex); free(u); return NULL; }
     u->service = flat_io_service_create(udp_io_callback, u);
-    if (!u->service) { flat_udp_platform_cleanup(); flat_mutex_destroy(&u->mutex); free(u); return NULL; }
+    if (!u->service) { flat_udp_platform_cleanup(); flat_cond_destroy(&u->resolver_cond); flat_mutex_destroy(&u->mutex); free(u); return NULL; }
     u->runtime = runtime; u->next_id = 1;
     return u;
 }
 int flat_runtime_udp_destroy(FlatRuntimeUdp *u) {
     UdpSocket *s;
     if (!u) return 0;
-    flat_mutex_lock(&u->mutex); u->destroying = 1; flat_mutex_unlock(&u->mutex);
+    flat_mutex_lock(&u->mutex); u->destroying = 1; u->resolver_stopping = 1;
+    (void)flat_cond_broadcast(&u->resolver_cond); flat_mutex_unlock(&u->mutex);
+    while (u->resolver_thread_count) if (flat_thread_join(&u->resolver_threads[--u->resolver_thread_count]) != 0) return -1;
+    while (u->resolver_head) { UdpResolveJob *job = u->resolver_head; u->resolver_head = job->next; udp_resolve_job_free(job); }
     if (u->service && flat_io_service_destroy(u->service) != 0) return -1;
-    while ((s = u->sockets) != NULL) { u->sockets = s->next; if (s->descriptor != FLAT_UDP_INVALID_DESCRIPTOR) flat_udp_socket_close(s->descriptor); free(s->pending); free(s); }
-    (void)flat_udp_platform_cleanup(); flat_mutex_destroy(&u->mutex); free(u); return 0;
+    while ((s = u->sockets) != NULL) { u->sockets = s->next; if (s->descriptor != FLAT_UDP_INVALID_DESCRIPTOR) flat_udp_socket_close(s->descriptor); free(s->pending); udp_queue_clear(u, s); free(s); }
+    (void)flat_udp_platform_cleanup(); flat_cond_destroy(&u->resolver_cond); flat_mutex_destroy(&u->mutex); free(u); return 0;
 }
 
 int flat_runtime_udp_bind(FlatRuntime *runtime, const char *host, uint16_t port,
@@ -218,12 +403,46 @@ int flat_runtime_udp_bound_port(FlatRuntime *runtime, uint64_t id, uint16_t *out
 }
 int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t id, const char *host, uint16_t port, const void *data, size_t length) {
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime); UdpSocket *s; FlatTcpAddress destination; long n;
-    if (!u || !id || (!data && length) || length > UDP_DATAGRAM_MAX || flat_tcp_address_parse(host, port, &destination) != 0) return -1;
+    UdpDatagram *d; unsigned wanted;
+    if (!u || !id || !host || (!data && length) || length > UDP_DATAGRAM_MAX) return -1;
+    if (flat_tcp_address_parse(host, port, &destination) != 0)
+        return udp_resolver_enqueue(u, id, host, port, data, length);
     flat_mutex_lock(&u->mutex); s = udp_find(u, id);
     if (!s || s->closed || u->destroying) { flat_mutex_unlock(&u->mutex); return -1; }
-    n = flat_udp_socket_send_to(s->descriptor, &destination, data, length);
-    flat_mutex_unlock(&u->mutex);
-    return n == (long)length ? 0 : (n == FLAT_UDP_IO_WOULD_BLOCK ? 1 : -1);
+    if (!s->send_head) {
+        n = u->test_force_would_block ? FLAT_UDP_IO_WOULD_BLOCK :
+            flat_udp_socket_send_to(s->descriptor, &destination, data, length);
+        if (n == (long)length) { flat_mutex_unlock(&u->mutex); return 0; }
+        if (n != FLAT_UDP_IO_WOULD_BLOCK) { flat_mutex_unlock(&u->mutex); return -1; }
+    }
+    if (s->send_count >= UDP_SEND_QUEUE_COUNT_MAX ||
+        u->queued_count >= UDP_RUNTIME_QUEUE_COUNT_MAX ||
+        length > UDP_SEND_QUEUE_BYTES_MAX - s->send_bytes ||
+        length > UDP_RUNTIME_QUEUE_BYTES_MAX - u->queued_bytes) {
+        flat_mutex_unlock(&u->mutex); return 1; /* reject the whole datagram */
+    }
+    d = (UdpDatagram *)calloc(1, sizeof *d);
+    if (!d) { flat_mutex_unlock(&u->mutex); return 1; }
+    d->data = (unsigned char *)malloc(length ? length : 1);
+    if (!d->data) { free(d); flat_mutex_unlock(&u->mutex); return 1; }
+    if (length) memcpy(d->data, data, length);
+    d->length = length; d->destination = destination;
+    if (s->send_tail) s->send_tail->next = d; else s->send_head = d;
+    s->send_tail = d; s->send_bytes += length; s->send_count++;
+    u->queued_bytes += length; u->queued_count++;
+    wanted = (s->paused ? 0u : FLAT_IO_EVENT_READ) | FLAT_IO_EVENT_WRITE;
+    if (s->registered) n = flat_io_service_modify(u->service, (intptr_t)s->descriptor, wanted, s->id);
+    else { n = flat_io_service_add(u->service, (intptr_t)s->descriptor, wanted, s->id); if (n == 0) s->registered = 1; }
+    if (n != 0) {
+        /* Roll back the just-appended datagram atomically on poller failure. */
+        UdpDatagram **link; for (link = &s->send_head; *link && *link != d; link = &(*link)->next) {}
+        if (*link) *link = NULL;
+        s->send_tail = NULL;
+        { UdpDatagram *it; for (it = s->send_head; it; it = it->next) s->send_tail = it; }
+        s->send_bytes -= length; s->send_count--; u->queued_bytes -= length; u->queued_count--; udp_datagram_free(d);
+        flat_mutex_unlock(&u->mutex); return -1;
+    }
+    flat_mutex_unlock(&u->mutex); return 0;
 }
 int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t id) {
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime); UdpSocket **link, *s; uint64_t source;
@@ -233,6 +452,7 @@ int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t id) {
     s = *link; if (!s) { flat_mutex_unlock(&u->mutex); return -1; }
     *link = s->next; source = s->source_id; s->closed = 1;
     if (s->registered) (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor);
+    udp_queue_clear(u, s);
     flat_mutex_unlock(&u->mutex);
     flat_udp_socket_close(s->descriptor); free(s->pending); free(s);
     { FlatCollectionPool *c = flat_coll_create(); FlatStringPool *p = flat_pool_create(); FlatValue v; int rc = -1; memset(&v, 0, sizeof v); if (c && p && flat_value_set_null(&v) == 0) rc = flat_runtime_socket_event_publish(runtime, source, FLAT_SOCKET_EVENT_CLOSE, &v, c, p, NULL); if (c) flat_coll_destroy(c); if (p) flat_pool_destroy(p); return rc < 0 ? -1 : 0; }
@@ -247,7 +467,51 @@ void flat_runtime_udp_event_consumed(FlatRuntimeUdp *u, uint64_t source) {
     rc = udp_publish_receive(u, s, s->pending, s->pending_length, &s->pending_remote);
     if (rc == -2) { flat_mutex_unlock(&u->mutex); return; }
     free(s->pending); s->pending = NULL; s->pending_length = 0; s->paused = 0;
-    if (rc >= 0 && flat_io_service_add(u->service, (intptr_t)s->descriptor, FLAT_IO_EVENT_READ, s->id) == 0) s->registered = 1;
+    if (rc >= 0 && flat_io_service_add(u->service, (intptr_t)s->descriptor,
+            FLAT_IO_EVENT_READ | (s->send_head ? FLAT_IO_EVENT_WRITE : 0u), s->id) == 0) s->registered = 1;
     else { s->paused = 1; }
     flat_mutex_unlock(&u->mutex);
 }
+
+void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u) return;
+    flat_mutex_lock(&u->mutex); u->test_force_would_block = enabled ? 1 : 0;
+    flat_mutex_unlock(&u->mutex);
+}
+
+void flat_runtime_udp_test_resolver_hold(FlatRuntime *runtime, int enabled) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u) return;
+    flat_mutex_lock(&u->mutex);
+    u->test_resolver_hold = enabled != 0;
+    (void)flat_cond_broadcast(&u->resolver_cond);
+    flat_mutex_unlock(&u->mutex);
+}
+
+int flat_runtime_udp_test_resolver_wait_active(FlatRuntime *runtime, unsigned wanted, unsigned timeout_ms) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    unsigned elapsed = 0;
+    if (!u) return -1;
+    flat_mutex_lock(&u->mutex);
+    while ((wanted ? u->test_resolver_active < wanted : u->test_resolver_active != 0) && elapsed < timeout_ms) {
+        flat_mutex_unlock(&u->mutex);
+#ifdef _WIN32
+        Sleep(1);
+#else
+        { struct timespec ts; ts.tv_sec = 0; ts.tv_nsec = 1000000L; nanosleep(&ts, NULL); }
+#endif
+        elapsed++;
+        flat_mutex_lock(&u->mutex);
+    }
+    { int ok = wanted ? u->test_resolver_active >= wanted : u->test_resolver_active == 0; flat_mutex_unlock(&u->mutex); return ok ? 0 : -1; }
+}
+
+int flat_runtime_udp_test_resolver_queued(FlatRuntime *runtime) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    int count;
+    if (!u) return -1;
+    flat_mutex_lock(&u->mutex); count = (int)u->resolver_queued; flat_mutex_unlock(&u->mutex);
+    return count;
+}
+

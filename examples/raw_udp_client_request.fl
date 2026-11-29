@@ -1,0 +1,74 @@
+-- Native FlatL UDP request/reply client.
+-- Sends an application request and verifies a non-ACK textual response.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  socketId = sockets.udpBind('127.0.0.1', 0)
+  sourceId = sockets.udpSource(socketId)
+  state = channel.create()
+  channel.set(state, 'response', '')
+  channel.set(state, 'error', '')
+  receiveSub = task.spawnFor(sourceId, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(sourceId, 'socket', 'error', #onError, state)
+
+  jump #send_request
+
+#send_request
+  sent = sockets.udpSendTo(socketId, 'localhost', 8767, 'status:ready?')
+  io.outln(sent)
+  ticks = 0
+  jump #wait_reply
+
+#wait_reply
+  response = channel.var(state, 'response')
+  response == 'reply:status:ready?' #.reply_received
+  jump #reply_failed
+  failure = channel.var(state, 'error')
+  failure != '' #.socket_error
+  jump #reply_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.wait_more
+  jump #reply_timeout
+
+#or.#wait_reply.reply_received
+  io.outln('UDP request/reply verified:')
+  io.outln('reply:status:ready?')
+  jump #cleanup_ok
+
+#or.#wait_reply.socket_error
+  jump #reply_failed
+
+#or.#wait_reply.wait_more
+  task.sleep(10)
+  jump #wait_reply
+
+#cleanup_ok
+  ? sockets.udpClose(socketId)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? channel.destroy(state)
+  OK
+
+#reply_timeout
+  io.outln('UDP reply timed out')
+  jump #reply_failed
+
+#reply_failed
+  io.outln('UDP request/reply failed')
+  ? sockets.udpClose(socketId)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? channel.destroy(state) -> destroyed
+  FAIL
+
+#onReceive(event, state)
+  channel.set(state, 'response', event.data)
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event.message)
+  OK

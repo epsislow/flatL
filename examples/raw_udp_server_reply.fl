@@ -1,0 +1,20 @@
+-- Native FlatL UDP request/reply server.
+-- Replies with an application-defined payload; this is not a special ACK.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+
+#main
+  socketId = sockets.udpBind('127.0.0.1', 8767)
+  sourceId = sockets.udpSource(socketId)
+  receiveSub = task.spawnFor(sourceId, 'socket', 'receive', #onDatagram, socketId)
+  io.outln('raw UDP request/reply server listening on:')
+  io.outln(sockets.udpBoundPort(socketId))
+  OK
+
+#onDatagram(event, socketId)
+  response = str.concat('reply:', event.data)
+  sent = sockets.udpSendTo(socketId, event.remoteAddress, event.remotePort, response)
+  io.outln('UDP reply queued:')
+  io.outln(sent)
+  OK

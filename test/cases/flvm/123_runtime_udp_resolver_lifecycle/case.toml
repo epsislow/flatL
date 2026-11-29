@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 123
+desc = "UDP resolver queue saturation, close cancellation and runtime teardown with active workers"
+kind = "exec"
+cmd = "make -s test-runtime-udp-resolver-lifecycle TEST_BIN={tmp}/runtime_udp_resolver_lifecycle_test && {tmp}/runtime_udp_resolver_lifecycle_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-resolver-lifecycle-ok"

@@ -292,3 +292,32 @@ uses the nonblocking OS send operation directly and returns false on
 `WOULD_BLOCK`; a runtime-owned outbound datagram queue remains a follow-up.
 The initial runtime regression is `flvm#121`, which covers binary payloads,
 source delivery, WAIT backpressure recovery, close and runtime teardown.
+
+
+## Running the UDP request/reply examples
+
+The repository includes a paired native UDP example:
+
+- [`examples/raw_udp_server_reply.fl`](../examples/raw_udp_server_reply.fl) binds `127.0.0.1:8767`, receives one datagram per event and replies with `reply:` plus the request payload. The reply is an ordinary application message, not a special ACK.
+- [`examples/raw_udp_client_request.fl`](../examples/raw_udp_client_request.fl) binds an ephemeral local port, sends `status:ready?` to `localhost:8767`, and verifies the application-defined `reply:status:ready?` response.
+
+Build and run the paired POSIX demonstration host (Linux and Termux):
+
+```sh
+make all
+make raw-udp-request-reply-demo
+
+demo_tmp="${TMPDIR:-$PWD/.flatl_run_tmp}"
+mkdir -p "$demo_tmp"
+bin/flc -o "$demo_tmp/raw_udp_server_reply.fb" examples/raw_udp_server_reply.fl
+bin/flc -o "$demo_tmp/raw_udp_client_request.fb" examples/raw_udp_client_request.fl
+bin/raw_udp_request_reply_demo "$demo_tmp/raw_udp_server_reply.fb" "$demo_tmp/raw_udp_client_request.fb"
+```
+
+Expected final output includes `RAW UDP REQUEST/REPLY DEMO: PASS`. The supervisor uses a readiness datagram and runs the server and client in separate native `FlatRuntime` processes. It is a demonstration host, not a general-purpose daemon. The fixed server port is `8767`; ensure it is available. The supervisor is POSIX-only; the FlatL UDP APIs remain native-runtime APIs. Browser WASM/FLEditor cannot open arbitrary UDP sockets, so the matching sources under `docs/fleditor_site/examples/native_only/` are reference-only and are intentionally excluded from the runnable browser example manifest.
+
+`flvm#124` compiles the paired FlatL sources and `flvm#125` runs the live request/reply demonstration through the real runtime socket bridge:
+
+```sh
+bin/run_tests 'flvm[124-125]' -e -v
+```

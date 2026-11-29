@@ -20,6 +20,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/task_results.fl` | successful/failed child tasks, `task.state()` and `task.result()` |
 | `task_channel/task_sleep.fl` | monotonic `task.sleep()` timers, zero-duration yield and cooperative task interleaving |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
+| `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |
 
 **Reset project** reloads `main.fl` plus all files listed in `manifest.json`.
 

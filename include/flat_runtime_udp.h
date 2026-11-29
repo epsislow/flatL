@@ -18,6 +18,12 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t socket_id,
 int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t socket_id);
 int flat_runtime_udp_state(FlatRuntime *runtime, uint64_t socket_id);
 void flat_runtime_udp_event_consumed(FlatRuntimeUdp *udp, uint64_t source_id);
+/* Deterministic transport backpressure hook for native runtime tests. */
+void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled);
+/* Deterministic resolver scheduling hooks for native runtime tests. */
+void flat_runtime_udp_test_resolver_hold(FlatRuntime *runtime, int enabled);
+int flat_runtime_udp_test_resolver_wait_active(FlatRuntime *runtime, unsigned wanted, unsigned timeout_ms);
+int flat_runtime_udp_test_resolver_queued(FlatRuntime *runtime);
 FlatRuntimeUdp *flat_runtime_udp_create(FlatRuntime *runtime);
 int flat_runtime_udp_destroy(FlatRuntimeUdp *udp);
 FlatRuntimeUdp *flat_runtime_udp_get(FlatRuntime *runtime);

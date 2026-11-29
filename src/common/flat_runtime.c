@@ -4685,7 +4685,7 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime_unlock(runtime);
     if (busy) return -1;
 
-#if !defined(FLAT_WASM_BUILD)
+#if !defined(FLAT_WASM_BUILD) && !defined(FLAT_RUNTIME_DISABLE_UDP)
     if (runtime->udp) {
         if (flat_runtime_udp_destroy(runtime->udp) != 0) return -1;
         runtime->udp = NULL;

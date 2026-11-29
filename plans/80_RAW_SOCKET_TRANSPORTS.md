@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 initial runtime/native/event integration implemented and covered by flvm#121; bounded outbound UDP queues, broader error/lifecycle coverage, Windows runtime and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 initial runtime/native/event integration implemented and covered by flvm#121; bounded outbound UDP queues and deterministic queue-saturation coverage implemented; broader error/lifecycle coverage, Windows runtime and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -301,18 +301,20 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 
 #### 80.4.2 — Runtime and FlatL integration
 - [x] Add a runtime-owned UDP registry with numeric socket IDs and a dedicated I/O service.
-- [ ] Add bounded per-socket and runtime-wide outbound datagram queues; queue-full must reject the entire datagram.
+- [x] Add bounded per-socket and runtime-wide outbound datagram queues; queue-full rejects the entire datagram.
 - [x] Publish exactly one `receive` event per complete datagram, including sender/local address metadata.
 - [x] Define and implement oversize/truncation reporting without publishing partial payloads.
 - [x] Expose `udpBind`, `udpSource`, `udpBoundPort`, `udpSendTo`, `udpClose`, and `udpState` FlatL natives.
-- [ ] Add runtime tests for concurrent senders, event backpressure, queue saturation, close and runtime teardown.
-  - [x] Initial `flvm#121` covers binary-safe receive events, one pending datagram under WAIT backpressure, resume after consumption, close and runtime teardown. Concurrent senders and additional saturation/error cases remain.
+- [x] Add runtime tests for event backpressure, deterministic outbound queue saturation, FIFO drain, close and runtime teardown.
+  - [x] Add concurrent-sender stress, independent socket queue isolation and close-with-pending lifecycle coverage (`flvm#122`).
+  - [ ] Broader send-error fault injection remains open.
+  - [x] `flvm#121` covers binary-safe receive events, one pending datagram under WAIT backpressure, resume after consumption, deterministic outbound queue saturation, FIFO drain, close and runtime teardown. Concurrent senders and broader send-error cases remain.
 
 ### 80.5 — Cross-platform and documentation
 - [ ] Validate POSIX and Windows implementations independently.
 - [x] Keep arbitrary TCP operations unavailable in browser WASM and compile out native-only runtime bridge callbacks/lifecycle references so the WASM target links without native TCP transport symbols.
 - [ ] Document any future supported host bridge.
-- [ ] Add runnable FlatL examples for TCP echo/client-server and UDP request/reply.
+- [x] Add runnable FlatL examples for TCP echo/client-server and UDP request/reply; `flvm#124` compiles the UDP pair and `flvm#125` runs it through a POSIX native runtime supervisor.
 
 ## Non-goals for the first raw-socket increment
 
@@ -379,4 +381,65 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Keep the test behind `FLAT_RUNTIME_TESTING`; no production TCP API or resolver behavior changes.
 - [ ] Windows runtime validation, broader platform stress, and full-suite validation.
 
-**Archive 438 boundary:** this strengthens deterministic coverage of simultaneous resolver-worker shutdown and peer cleanup. The gate remains immediately before `getaddrinfo()`; the OS resolver call itself is not interruptible. UDP implementation remains pending.
+**Archive 438 boundary:** this strengthens deterministic coverage of simultaneous resolver-worker shutdown and peer cleanup. The gate remains immediately before `getaddrinfo()`; the OS resolver call itself is not interruptible.
+
+
+### Archive 444 — UDP concurrent senders and queue lifecycle
+
+- [x] Add `flvm#122` with four concurrent producer threads submitting 128 datagrams to one socket.
+- [x] Verify FIFO ordering within each producer while allowing unspecified interleaving between concurrent producers.
+- [x] Verify a second socket drains independently while the first socket has queued datagrams.
+- [x] Verify closing a socket with queued datagrams discards the queue and does not emit those datagrams later.
+- [ ] Broader injected send-error cases and Windows runtime validation remain open.
+
+**Archive 444 boundary:** the concurrency test uses deterministic `WOULD_BLOCK` injection to exercise the runtime queue; it does not simulate kernel-level transient send errors beyond `WOULD_BLOCK`.
+
+
+### Archive 443 — bounded UDP outbound queues
+
+- [x] Queue complete UDP datagrams when the nonblocking send reports `WOULD_BLOCK`; preserve FIFO order and datagram boundaries.
+- [x] Bound each socket to 128 queued datagrams / 256 KiB and the runtime to 2,048 datagrams / 4 MiB. Empty datagrams consume a packet slot.
+- [x] Reject a whole datagram with the existing `false` backpressure result when either queue limit is reached; never enqueue a partial payload.
+- [x] Drain queued datagrams from writable readiness in bounded batches and restore the correct READ/WRITE interest after receive-side WAIT backpressure clears.
+- [x] Release queued buffers and aggregate accounting on socket close and runtime teardown.
+- [x] Extend `flvm#121` with deterministic `WOULD_BLOCK`, saturation, and FIFO-drain coverage; repeat the runtime UDP regression ten times.
+- [x] Update native sockets and transport documentation and regenerate the documentation site.
+- [ ] Concurrent-sender stress, broader send-error/lifecycle cases, Windows validation and UDP hostname resolution remain future work.
+
+**Archive 443 boundary:** `udpSendTo()` accepts numeric IPv4/IPv6 destinations only. A successful return means the OS sent the datagram immediately or the complete datagram was accepted into the bounded runtime queue; it is not a delivery guarantee.
+
+
+### Archive 446 — asynchronous UDP hostname destinations
+
+- [x] Accept IPv4/IPv6 literals through the existing immediate nonblocking path.
+- [x] Resolve UDP destination hostnames on a bounded runtime-owned worker pool (2 workers, 32 queued jobs); never call `getaddrinfo()` on the VM or I/O callback thread.
+- [x] Preserve each datagram as one owned job until resolution completes, then pass it into the same bounded per-socket outbound queue.
+- [x] Try up to 16 IPv4/IPv6 resolver candidates and publish a structured `socket/error` event if resolution or all candidate sends fail.
+- [x] Closing the socket before a resolver job completes prevents the late job from sending; runtime destruction wakes and joins resolver workers and frees queued jobs.
+- [x] Extend `flvm#121` with a binary-safe `localhost` hostname send regression.
+- [x] Add deterministic UDP resolver queue saturation/active-worker cancellation tests (`flvm#123`).
+- [ ] Validate Winsock behavior on Windows.
+
+**Archive 446 boundary:** the UDP resolver currently has its own bounded worker queue rather than sharing the TCP resolver implementation. This avoids coupling TCP peer/connect lifecycle to UDP datagram jobs, but duplicates worker-pool mechanics; a later refactor can extract a common resolver service after both paths have stronger lifecycle tests. DNS resolution itself is not interruptible, so teardown joins workers after any in-flight `getaddrinfo()` returns.
+
+
+### Archive 447 — UDP resolver saturation and teardown lifecycle
+
+- [x] Add deterministic resolver worker hold/wait hooks restricted to native runtime tests.
+- [x] Verify the two active workers and 32 queued resolver jobs are bounded; the next hostname send is rejected atomically.
+- [x] Verify closing a UDP socket prevents active and queued hostname jobs from sending after resolution.
+- [x] Verify runtime destruction wakes held resolver workers, discards queued jobs and joins active workers.
+- [x] Add `flvm#123` and update the test target.
+- [ ] Windows/Winsock execution remains outstanding.
+
+**Archive 447 boundary:** DNS lookup itself remains non-interruptible. Socket close invalidates work at the send boundary; runtime teardown signals workers and joins any in-flight `getaddrinfo()` call.
+
+
+### Archive 448 — UDP request/reply examples
+
+- [x] Add a FlatL UDP server that receives datagrams and sends an application-defined `reply:` payload to the sender address/port.
+- [x] Add a FlatL UDP client that binds an ephemeral port, sends a request to `localhost`, and verifies the ordinary reply payload (not a protocol-specific ACK).
+- [x] Add a POSIX native-runtime supervisor with a UDP readiness probe and live request/reply run.
+- [x] Add `flvm#124` compile coverage and `flvm#125` live runtime integration coverage.
+- [x] Add FLEditor source references while explicitly excluding native UDP examples from the browser WASM runnable manifest.
+- [ ] Windows/Winsock live demo validation remains open; the supervisor is POSIX-only.

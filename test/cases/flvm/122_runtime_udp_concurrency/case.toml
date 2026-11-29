@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 122
+desc = "concurrent UDP senders preserve per-producer datagram order, isolate socket queues, and discard queued datagrams on close"
+kind = "exec"
+cmd = "make -s test-runtime-udp-concurrency TEST_BIN={tmp}/runtime_udp_concurrency_test && {tmp}/runtime_udp_concurrency_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-concurrency-ok"

@@ -69,6 +69,37 @@ int main(void) {
     bytes = flat_pool_read(pool, value.u.ref_id, &length);
     CHECK(bytes && length == sizeof payload && memcmp(bytes, payload, length) == 0);
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
+    /* Force native WOULD_BLOCK to exercise bounded FIFO outbound queuing. */
+    flat_runtime_udp_test_force_would_block(rt, 1);
+    { unsigned i; unsigned char out = 0;
+      for (i = 0; i < 128; ++i) { out = (unsigned char)i;
+        CHECK(flat_runtime_udp_send_to(rt, socket_id, "127.0.0.1", sender_address.port, &out, 1) == 0);
+      }
+      out = 0xee;
+      CHECK(flat_runtime_udp_send_to(rt, socket_id, "127.0.0.1", sender_address.port, &out, 1) == 1);
+    }
+    flat_runtime_udp_test_force_would_block(rt, 0);
+    { unsigned i; unsigned char received[8]; FlatTcpAddress remote; long n;
+      for (i = 0; i < 128; ++i) {
+        int tries; n = FLAT_UDP_IO_WOULD_BLOCK;
+        for (tries = 0; tries < 400 && n == FLAT_UDP_IO_WOULD_BLOCK; ++tries) {
+          n = flat_udp_socket_receive_from(sender, received, sizeof received, &remote);
+          if (n == FLAT_UDP_IO_WOULD_BLOCK) pause_ms(2);
+        }
+        CHECK(n == 1 && received[0] == (unsigned char)i);
+      }
+    }
+    /* Hostnames resolve off the VM and I/O threads. */
+    { const unsigned char dns_payload[] = {0xd1, 0x00, 0xfe};
+      unsigned char received[8]; FlatTcpAddress remote; long n = FLAT_UDP_IO_WOULD_BLOCK; int tries;
+      CHECK(flat_runtime_udp_send_to(rt, socket_id, "localhost", sender_address.port,
+                                     dns_payload, sizeof dns_payload) == 0);
+      for (tries = 0; tries < 600 && n == FLAT_UDP_IO_WOULD_BLOCK; ++tries) {
+        n = flat_udp_socket_receive_from(sender, received, sizeof received, &remote);
+        if (n == FLAT_UDP_IO_WOULD_BLOCK) pause_ms(5);
+      }
+      CHECK(n == (long)sizeof dns_payload && memcmp(received, dns_payload, sizeof dns_payload) == 0);
+    }
     CHECK(flat_runtime_udp_state(rt, socket_id) == 1);
     CHECK(flat_runtime_udp_close(rt, socket_id) == 0);
     CHECK(flat_runtime_udp_state(rt, socket_id) == 0);

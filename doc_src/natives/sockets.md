@@ -31,7 +31,7 @@ These are all functions currently registered by the `sockets` native module. TCP
 | `sockets.udpBind(host, port)` | bind host STRING, port NUMBER | NUMBER — `socketId` | UDP | Binds a nonblocking datagram socket; port `0` requests an ephemeral port. |
 | `sockets.udpSource(socketId)` | socket ID NUMBER | NUMBER — `sourceId` | UDP | Returns the event source for `receive`, `error`, and `close`. |
 | `sockets.udpBoundPort(socketId)` | socket ID NUMBER | NUMBER — bound port | UDP | Returns the actual local port. |
-| `sockets.udpSendTo(socketId, host, port, bytes)` | socket ID, destination host, destination port, binary-safe STRING | BOOL | UDP | Sends one datagram; returns false if the nonblocking send would block. |
+| `sockets.udpSendTo(socketId, host, port, bytes)` | socket ID, destination host, destination port, binary-safe STRING | BOOL | UDP | Sends one datagram; queues it when the nonblocking socket would block and returns false only when a bounded queue cannot accept it. Destination hostnames are resolved asynchronously on a bounded runtime worker pool; a true return means the datagram or resolution job was accepted locally, not delivered. |
 | `sockets.udpClose(socketId)` | socket ID NUMBER | BOOL | UDP | Closes the datagram socket. |
 | `sockets.udpState(socketId)` | socket ID NUMBER | STRING — `bound` or `unknown` | UDP | Reports whether the handle is active. |
 | `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
@@ -757,7 +757,7 @@ The server deliberately waits 150 ms before sending the first ACK to demonstrate
 - FLEditor WASM enables `FLAT_WITH_WEBSOCKET=1` with `FLAT_WASM_BROWSER_WEBSOCKET=1` and uses the browser WebSocket API instead of libcurl. It does not require pthreads. Client connection establishment is asynchronous and browser CSP/mixed-content policies still apply. Browser WASM does not implement `wsListen()`.
 - The `sockets` and `task` natives require a runtime task bridge. Standalone VM execution without a runtime task bridge cannot use these operations.
 - Native client handshake is synchronous; browser client handshake is asynchronous. Native send has a fixed 10-second timeout; browser `WebSocket.send()` queues data synchronously and has no configurable send timeout.
-- Raw TCP is available in native builds through the `tcp*` functions documented above. UDP is not implemented yet.
+- Raw TCP and UDP are available in native builds through the `tcp*` and `udp*` functions documented above. Browser WASM cannot open arbitrary TCP/UDP sockets.
 
 ## Testing
 
@@ -857,7 +857,7 @@ WebSocket frames. Each successful receive publishes exactly one
 | `sockets.udpBind(host, port)` | Binds a nonblocking IPv4/IPv6 UDP socket and returns its runtime-owned numeric ID. Use port `0` to request an ephemeral port. |
 | `sockets.udpSource(socketId)` | Returns the socket event source ID for `receive`, `error`, and `close`. |
 | `sockets.udpBoundPort(socketId)` | Returns the actual local port assigned by the OS. |
-| `sockets.udpSendTo(socketId, host, port, bytes)` | Sends exactly one datagram. Returns `true` when the OS accepts it, `false` when the nonblocking socket would block, and raises an error for invalid handles or other failures. |
+| `sockets.udpSendTo(socketId, host, port, bytes)` | Sends exactly one datagram. Returns `true` when the OS accepts the datagram or the bounded outbound queue accepts it; returns `false` when that queue is full, and raises an error for invalid handles or other failures. |
 | `sockets.udpClose(socketId)` | Closes the socket and releases its runtime-owned state. |
 | `sockets.udpState(socketId)` | Returns `bound` while the handle is active, otherwise `unknown`. |
 
@@ -869,7 +869,7 @@ into multiple events. A truncated or over-limit datagram is discarded and
 reported as an `error` event with `operation='receive'` and
 `category='truncated'`.
 
-`udpSendTo()` reports local OS acceptance only. It does not guarantee delivery,
+`udpSendTo()` reports local OS or bounded-queue acceptance only. Per socket, at most 128 datagrams / 256 KiB may be queued; the runtime-wide limit is 2,048 datagrams / 4 MiB. Empty datagrams count toward the packet limit. Queue-full rejects the whole datagram. Queued datagrams drain in FIFO order when the socket becomes writable. Destination hostnames are resolved asynchronously by the bounded UDP resolver worker pool; numeric IPv4/IPv6 addresses are sent immediately. It does not guarantee delivery,
 ordering, uniqueness, or remote processing. UDP has no sender-side backpressure
 for remote peers. If a local subscriber using the `wait` policy is full, the
 runtime retains one pending datagram for that socket and temporarily pauses
@@ -894,7 +894,7 @@ receiveTask = task.spawnFor(sourceId, 'socket', 'receive', {
 })
 ```
 
-The runtime-owned UDP event bridge and WAIT-queue recovery are covered by
+The runtime-owned UDP event bridge, WAIT-queue recovery, outbound queue saturation and FIFO drain are covered by
 `flvm#121`:
 
 ```sh
@@ -903,3 +903,8 @@ bin/run_tests 'flvm[120-121]' -e -v
 
 UDP runtime integration is currently native-host only. Browser WASM cannot open
 arbitrary UDP sockets.
+
+
+### UDP request/reply example
+
+See [`examples/raw_udp_server_reply.fl`](../../examples/raw_udp_server_reply.fl) and [`examples/raw_udp_client_request.fl`](../../examples/raw_udp_client_request.fl) for a native request/reply pair. The server replies with an ordinary application-defined `reply:` message; UDP does not assign special meaning to ACK payloads. Build and run them with `make raw-udp-request-reply-demo` as described in the raw socket transport guide.

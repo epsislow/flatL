@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 124
+desc = "raw UDP request and reply examples compile together"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/raw_udp_server_reply.fb {root}/examples/raw_udp_server_reply.fl && {root}/bin/flc -o {tmp}/raw_udp_client_request.fb {root}/examples/raw_udp_client_request.fl && printf 'raw-udp-paired-examples-compile-ok\\n'"
+expect_exit = 0
+stdout_contains = "raw-udp-paired-examples-compile-ok"
