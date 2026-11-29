@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 native TCP foundation partially implemented  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 runtime server/event bridge partially implemented  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -264,11 +264,18 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 **80.2 implementation boundary:** the new C primitives are not yet linked into the VM/runtime and do not expose FlatL natives or runtime-owned handles. Runtime ownership, event-source integration, bounded runtime-wide accounting, and DNS worker integration remain in 80.3.
 
 ### 80.3 — Runtime integration
-- [ ] Register TCP listeners and connected sockets with `FlatIoService`.
-- [ ] Publish `open`, `receive`, `close`, `error` and listener `connection` events
-      through the existing socket event-source model.
-- [ ] Add FlatL natives and `task.spawnFor` integration.
-- [ ] Add multi-client, backpressure, cancellation and teardown tests.
+- [x] Add a lazily created runtime-owned raw TCP listener/peer registry, separate from WebSocket and independent of the optional HTTP module.
+- [x] Register TCP listeners and accepted peers with a dedicated `FlatIoService`.
+- [x] Allocate listener/peer event source IDs through the runtime-wide socket source allocator.
+- [x] Publish listener `connection` and peer `open`, `receive`, `close`, and overflow `error` events through `sourceKind='socket'`.
+- [x] Add bounded per-peer (1 MiB) and runtime-wide (16 MiB) outbound byte queues; `tcpSend` reports backpressure without accepting rejected bytes.
+- [x] Flush partial writes and honor write-half shutdown after queued bytes drain.
+- [x] Stop/join the TCP I/O service and release listener/peer resources during runtime teardown.
+- [x] Add `flvm#108` for listener events/address metadata, binary receive, per-peer backpressure, queued reply, EOF, close and teardown of a still-open peer.
+- [ ] Add a bounded inbound event retry/pause mechanism; the first increment closes a peer on event-broker publication refusal rather than dropping bytes silently.
+- [ ] Add TCP client connect, async DNS resolver workers, timeout and cancellation.
+- [ ] Expose the C runtime operations as FlatL `sockets.tcp*` natives and test `task.spawnFor` handlers.
+- [ ] Add multi-client stress, backpressure, fault injection and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.

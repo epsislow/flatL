@@ -1718,3 +1718,18 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Validate Winsock on Windows; integrate runtime-owned socket records, event sources, resolver workers and cancellation in 80.3.
 
 **Archive 425 boundary:** TCP C primitives and a bounded ring buffer are implemented and tested on the current POSIX host. They are not yet linked into `FlatRuntime`, exposed as FlatL natives, or integrated with `FlatIoService`. DNS remains deliberately outside this low-level layer because synchronous name resolution would block; 80.3 must provide the bounded asynchronous resolver path. UDP is not started in this archive.
+
+
+### Archive 426 — raw TCP runtime server/event bridge (80.3, partial)
+- [x] Add runtime-owned TCP listener and accepted-peer registry separate from WebSocket.
+- [x] Reuse the runtime-wide socket event-source ID allocator.
+- [x] Keep raw TCP and its I/O service in the core build, independent of optional HTTP (`http=0` build verified).
+- [x] Register listeners/accepted peers with a dedicated nonblocking `FlatIoService`.
+- [x] Publish listener `connection` and peer `open`/`receive`/`close`/overflow `error` events; preserve binary-safe receive chunks and explicit EOF.
+- [x] Add bounded outbound queues (1 MiB per peer, 16 MiB aggregate), partial-write flushing and write-half shutdown.
+- [x] Join the TCP I/O service and release descriptors/queues on runtime teardown.
+- [x] Add `flvm#108` for runtime listener/event/address/data/EOF behavior, per-peer outbound backpressure, and teardown of an intentionally still-open accepted peer.
+- [ ] Add client connect, bounded asynchronous DNS, timeout/cancellation and FlatL native bridge.
+- [ ] Add inbound publication pause/retry, multi-client stress, fault injection and Windows validation.
+
+**Archive 426 boundary:** the raw TCP server path is now runtime-owned and event-driven through the C API, but it is not yet exposed to FlatL programs. The peer `open` event preserves the existing socket adapter's one-shot null-notification contract; the listener `connection` event carries peer metadata. The current inbound overflow policy is explicit peer closure if the event broker refuses publication. TCP client connect and UDP are not implemented.

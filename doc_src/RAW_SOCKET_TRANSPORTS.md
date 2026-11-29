@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP native foundation in progress; no public FlatL TCP/UDP API yet.
+**Status:** TCP transport foundation and initial runtime server/event bridge implemented; no public FlatL TCP/UDP native API yet.
 
 This document tracks the implementation boundary for raw sockets. The current
 `native sockets` module remains WebSocket-specific; raw TCP streams and UDP
@@ -51,23 +51,91 @@ The bounded ring buffer is an internal primitive. `append()` is all-or-nothing:
 bytes were accepted, and `-1` means invalid arguments. It is not internally
 thread-safe; its owner must serialize access.
 
+
+## Runtime TCP server bridge (80.3, first increment)
+
+Archive 426 adds a runtime-owned TCP listener/peer registry:
+
+- `include/flat_runtime_tcp.h`
+- `src/common/flat_runtime_tcp.c`
+
+The runtime creates this registry lazily on first native TCP API use and
+destroys it as part of `flat_runtime_destroy()`. Its dedicated `FlatIoService` is stopped and joined
+before listener and peer descriptors, bounded queues, and registry records are
+released. The TCP registry is separate from the WebSocket registry, while
+socket event source IDs come from the runtime-wide allocator shared with the
+existing socket adapters.
+
+The raw TCP transport and I/O service are part of the core runtime build, not
+the optional HTTP module; `http=0` builds retain raw TCP support. The current C
+host API supports:
+
+- `flat_runtime_tcp_listen()` and `flat_runtime_tcp_listener_source()`;
+- `flat_runtime_tcp_stop()` (stops acceptance; accepted peers remain alive);
+- `flat_runtime_tcp_send()` (copies bytes into a bounded per-peer queue and
+  runtime aggregate queue; returns `1` for backpressure without accepting the
+  bytes);
+- `flat_runtime_tcp_shutdown_write()` (sends FIN after already queued bytes);
+- `flat_runtime_tcp_close()` (force-closes one accepted peer);
+- listener and peer state inspection.
+
+The I/O callback accepts connections in bounded batches and registers accepted
+peers for nonblocking reads. It publishes `connection` on the listener source,
+then `open` on the peer source. `connection` includes `transport`, `listenerId`,
+`socketId`, `sourceId`, and local/remote address and port metadata. The peer
+`open` event follows the existing socket event adapter's one-shot null-notification
+contract; connection metadata is carried by the listener's `connection` event.
+Peer `receive` events carry `{transport:'tcp', data, eof}`; `data` is a binary-safe STRING and
+`eof` distinguishes read-side FIN from full local close. Explicit close and
+terminal transport failures publish `close`; bounded event-publication failure
+closes the peer and attempts an `error` event rather than silently discarding
+stream bytes. The I/O thread publishes scheduler events but never executes
+FlatL code.
+
+Current queue limits are 1 MiB per peer and 16 MiB across the runtime for
+outbound bytes. The existing runtime event broker bounds event delivery. If it
+rejects a receive publication, this first increment closes that peer with an
+overflow diagnostic; pausing reads and retrying publication after queue drain
+is a later refinement.
+
+This increment is a C runtime API only. It does not yet add `sockets.tcp*`
+FlatL natives, a TCP client-connect path, asynchronous DNS resolver workers,
+connect timeouts, per-task cancellation ownership, or Windows runtime
+validation. Numeric IPv4/IPv6 addresses are accepted by the listener. Browser
+WASM does not create the TCP registry.
+
+The focused runtime bridge test is `flvm#108`:
+
+```sh
+bin/run_tests 'flvm[108]' -v -e
+```
+
+It checks runtime listener registration, the listener `connection` event and
+address metadata, peer source ID, binary receive bytes including NUL and `0xff`,
+per-peer outbound backpressure, queued server reply, remote EOF, explicit
+peer/listener close, and runtime teardown of a still-open accepted peer.
+
 ## Current limitations
 
-- These are C transport primitives only. They are not registered in the FlatL
-  native module and are not yet owned by `FlatRuntime`.
-- There are no runtime numeric handles, event sources, `task.spawnFor()`
-  adapters, cancellation hooks, runtime-wide queue budgets, or teardown
-  integration yet.
+- The runtime-owned C bridge currently covers TCP server listen/accept and
+  accepted-peer read/write/close. TCP client connect and the FlatL native bridge
+  are still pending; UDP is not implemented.
+- Runtime numeric listener/peer handles, event sources, bounded outbound queues,
+  event publication, and runtime teardown are implemented for the server path.
+  The peer `open` notification retains the existing null-payload one-shot replay
+  behavior; peer metadata is supplied in the listener `connection` event.
+  FlatL `task.spawnFor()` exposure and task-scoped cancellation remain pending.
 - DNS, connect deadlines, asynchronous resolver workers, stable portable error
   categories, and host capability reporting are still pending.
 - The current automated loopback test runs on the host used for validation.
   Windows compilation/runtime validation remains a separate requirement.
 - Browser WASM does not gain arbitrary TCP socket capability from this code.
 
-The focused test is `flvm#107` and is run through the repository test runner:
+The low-level focused test is `flvm#107`, and the runtime event bridge test is
+`flvm#108`; both are run through the repository test runner:
 
 ```sh
-bin/run_tests 'flvm[107]' -v -e
+bin/run_tests 'flvm[107-108]' -v -e
 ```
 
 The test covers a nonblocking IPv4 loopback connection, accept, binary-safe

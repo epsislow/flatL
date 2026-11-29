@@ -2,6 +2,7 @@
 #include "flat_runtime_event.h"
 #include "flat_runtime_socket_event.h"
 #include "flat_runtime_socket.h"
+#include "flat_runtime_tcp.h"
 #include "flat_native_mods.h"
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_WS_SERVER
@@ -173,6 +174,7 @@ struct FlatRuntime {
 #endif
     /* Shared by client and server socket adapters so source IDs never collide. */
     uint64_t next_socket_source_id;
+    FlatRuntimeTcp *tcp;
 #if FLAT_WITH_WS_SERVER
     FlatIoService *io_service;
     FlatWsServerRegistry *ws_server_registry;
@@ -486,8 +488,7 @@ static void runtime_unlock(FlatRuntime *runtime) {
     if (runtime) (void)flat_mutex_unlock(&runtime->scheduler_mutex);
 }
 
-#if FLAT_WITH_WS_SERVER || FLAT_WITH_WEBSOCKET
-static int runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id) {
+int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id) {
     uint64_t id;
     if (out_id) *out_id = 0;
     if (!runtime || !out_id) return -1;
@@ -503,7 +504,21 @@ static int runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out
     *out_id = id;
     return 0;
 }
+
+FlatRuntimeTcp *flat_runtime_tcp_get(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = NULL;
+    if (!runtime) return NULL;
+#ifdef FLAT_WASM_BUILD
+    return NULL;
+#else
+    runtime_lock(runtime);
+    if (!runtime->tcp && runtime->lifecycle == FLAT_RUNTIME_RUNNING)
+        runtime->tcp = flat_runtime_tcp_create(runtime);
+    tcp = runtime->tcp;
+    runtime_unlock(runtime);
+    return tcp;
 #endif
+}
 
 #if FLAT_WITH_WS_SERVER
 #define FLAT_RUNTIME_WS_PENDING_PEERS_MAX 1024u
@@ -625,7 +640,7 @@ static void runtime_ws_queue_peer(FlatRuntime *runtime, uint64_t listener_id,
     FlatRuntimeWsListenerLifecycle *listener_state;
     uint64_t source_id = 0, listener_source_id = 0;
     int queued = 0;
-    if (!node || !state || runtime_allocate_socket_source_id(runtime, &source_id) != 0) goto fail;
+    if (!node || !state || flat_runtime_allocate_socket_source_id(runtime, &source_id) != 0) goto fail;
     runtime_lock(runtime);
     listener_state = *runtime_ws_listener_lifecycle_link_locked(runtime, listener_id);
     if (listener_state) listener_source_id = listener_state->source_id;
@@ -3853,7 +3868,7 @@ int flat_runtime_ws_connect(FlatRuntime *runtime, const char *url,
     runtime_unlock(runtime);
     entry = (FlatRuntimeSocketEntry *)calloc(1, sizeof *entry);
     if (!entry) return -1;
-    if (runtime_allocate_socket_source_id(runtime, &id) != 0) {
+    if (flat_runtime_allocate_socket_source_id(runtime, &id) != 0) {
         free(entry);
         return -1;
     }
@@ -4544,6 +4559,11 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
             runtime->lifecycle != FLAT_RUNTIME_STOPPED);
     runtime_unlock(runtime);
     if (busy) return -1;
+
+    if (runtime->tcp) {
+        if (flat_runtime_tcp_destroy(runtime->tcp) != 0) return -1;
+        runtime->tcp = NULL;
+    }
 
 #if FLAT_WITH_WS_SERVER
     /* Stop acceptance and join every callback before tearing down runtime state. */

@@ -1,0 +1,38 @@
+#ifndef FLAT_RUNTIME_TCP_H
+#define FLAT_RUNTIME_TCP_H
+
+#include "flat_runtime.h"
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Runtime-owned raw TCP listener/peer registry. IDs are runtime-scoped numbers;
+ * native descriptors never cross this API. */
+int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
+                            int backlog, uint64_t *out_listener_id,
+                            uint64_t *out_source_id, uint16_t *out_bound_port);
+int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
+                                     uint64_t *out_source_id);
+int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id);
+/* Queue exact bytes in order: 0=accepted, 1=bounded backpressure, -1=invalid/error. */
+int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
+                          const void *data, size_t length);
+int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id);
+int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id);
+int flat_runtime_tcp_listener_state(FlatRuntime *runtime, uint64_t listener_id);
+int flat_runtime_tcp_peer_state(FlatRuntime *runtime, uint64_t socket_id);
+
+/* Internal runtime lifecycle hooks. */
+typedef struct FlatRuntimeTcp FlatRuntimeTcp;
+FlatRuntimeTcp *flat_runtime_tcp_create(FlatRuntime *runtime);
+int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp);
+FlatRuntimeTcp *flat_runtime_tcp_get(FlatRuntime *runtime);
+int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 108
+desc = "runtime-owned raw TCP listener, accepted peer events, binary receive, queued send, backpressure, EOF and teardown"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-event-bridge TEST_BIN={tmp}/runtime_tcp_event_bridge_test && {tmp}/runtime_tcp_event_bridge_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-event-bridge-"

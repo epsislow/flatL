@@ -5,7 +5,10 @@
 #include "flat_native.h"
 #include "flat_native_plugin.h"
 #include "flat_native_capability.h"
+#include "flat_native_mods.h"
+#if FLAT_WITH_HTTP
 #include "flat_http_transport.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,10 +126,12 @@ int flat_vm_worker_preflight(FlatVm *vm, char *err, size_t err_size) {
                 return -1;
             }
         }
+#if FLAT_WITH_HTTP
         if (strcmp(context.manifest[i].module, "http") == 0 && flat_http_prepare() != 0) {
             if (err && err_size) snprintf(err, err_size, "HTTP transport initialization failed");
             return -1;
         }
+#endif
     }
     return 0;
 }

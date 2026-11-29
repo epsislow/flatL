@@ -2,17 +2,20 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-425-raw-tcp-transport-foundation.zip`  
+**Arhivă curentă:** `flatL-main-426-raw-tcp-runtime-event-bridge.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
 
-## Networking checkpoint — archive 425 (2026-11-29)
+## Networking checkpoint — archive 426 (2026-11-29)
 
-- Archive 424 defined the raw TCP/UDP API/lifecycle contract and deferred Sync Primitives design.
-- Archive 425 adds `include/flat_tcp_transport.h` and `src/net/flat_tcp_transport.c`: nonblocking IPv4/IPv6 TCP connect/listen/accept, byte reads/writes, EOF, write-half shutdown, address/error inspection, close, and a bounded ring buffer.
-- `flvm#107` validates an IPv4 loopback client/server connection, binary-safe stream transfer, half-close with reverse-direction response, and bounded ring-buffer capacity/wraparound.
-- The primitives are not yet linked into the VM/runtime or exposed through FlatL natives. DNS/resolver workers, runtime handles, event-source integration, backpressure accounting, cancellation and runtime teardown remain for 80.3.
-- Windows Winsock behavior has not been validated in this checkpoint; the current test run is POSIX-host validation only.
+- Archive 424 defined the raw TCP/UDP API/lifecycle contract and deferred Sync Primitives design. Archive 425 added the low-level nonblocking TCP transport and bounded ring buffer.
+- Archive 426 adds `FlatRuntimeTcp`, a lazily created runtime-owned raw TCP listener/accepted-peer registry with its own `FlatIoService`, separate from the WebSocket registry. Socket event source IDs use the existing runtime-wide allocator. The raw TCP sources are part of the core build and do not depend on optional HTTP.
+- The C runtime API now supports listener creation/source lookup/stop, accepted-peer IDs, binary-safe receive events, bounded queued sends, partial-write flushing, write-half shutdown, peer close and state inspection.
+- Event flow uses `sourceKind='socket'`: listener `connection` payloads include listener/socket/source IDs and local/remote address metadata; peer sources publish `open` (the existing one-shot null notification), `receive` (including EOF), `close`, and an overflow `error` when event publication is refused. The peer's metadata is in the listener `connection` event. No FlatL native API or TCP client-connect path is exposed yet.
+- Outbound limits are 1 MiB per peer and 16 MiB runtime-wide. Inbound event publication is bounded by the existing event broker; if publication fails, the peer is closed with an overflow diagnostic instead of silently losing stream bytes. A pause/retry mechanism remains future work.
+- `flvm#108` validates listener registration, connection event, binary receive including embedded NUL/0xff, queued server reply, remote EOF, explicit close, and runtime teardown of a second accepted peer that is deliberately left open.
+- Focused validation: `make rebuild-native -j2` PASS; `make rebuild-native -j2 http=0` PASS (followed by restoring the default build); `bin/run_tests 'flvm[107-108]' -v -e` PASS (2/2) both with HTTP disabled and default; `flvm[058-074]` PASS (17/17); WebSocket/runtime regression tests `flvm[085-099]` PASS (15/15), `flvm[100]` PASS (1/1), `flvm[101]` PASS (1/1), and `flvm[102-108]` PASS (7/7); `flvm#108` passed 10 additional consecutive runs; `make docs` PASS (55 sections). The full default suite (1270 discovered) was not run.
+- Windows Winsock runtime validation, asynchronous DNS, TCP client connect, FlatL `sockets.tcp*` natives, and UDP remain pending.
 
 ## Current checkpoint — archive 352 (2026-11-28)
 
