@@ -18,6 +18,11 @@
 #include <string.h>
 #include <stdint.h>
 
+#define TEST_FAIL() do { \
+    fprintf(stderr, "runtime TCP async DNS failure at line %d\n", __LINE__); \
+    goto done; \
+} while (0)
+
 static void pause_ms(long ms) {
 #ifdef _WIN32
     Sleep((DWORD)ms);
@@ -40,17 +45,6 @@ static int get_number(FlatCollectionPool *coll, const FlatValue *obj,
         v.tag != VAL_NUMBER) return -1;
     *out = (uint64_t)flat_number_as_f64(&v); return 0;
 }
-static int read_exact(FlatTcpDescriptor fd, void *data, size_t length) {
-    unsigned char *p = (unsigned char *)data;
-    size_t done = 0;
-    for (;;) {
-        long n = flat_tcp_socket_read(fd, p + done, length - done);
-        if (n == FLAT_TCP_IO_WOULD_BLOCK) { pause_ms(2); continue; }
-        if (n <= 0) return -1;
-        done += (size_t)n;
-        if (done == length) return 0;
-    }
-}
 int main(void) {
     FlatRuntime *rt = NULL;
     FlatCollectionPool *coll = NULL;
@@ -66,26 +60,32 @@ int main(void) {
     uint16_t port = 0, fallback_port = 0, rejected_port = 0;
     int rc = 1;
     unsigned char payload[] = {'C', 0, 'L', 0xff};
-    unsigned char received[sizeof payload];
     memset(&event, 0, sizeof event); memset(&value, 0, sizeof value);
     rt = flat_runtime_create(NULL); coll = flat_coll_create(); pool = flat_pool_create();
-    if (!rt || !coll || !pool) goto done;
-    if (flat_runtime_tcp_listen(rt, "::1", 0, 16, &listener,
+    if (!rt || !coll || !pool) TEST_FAIL();
+    if (flat_runtime_tcp_listen(rt, "127.0.0.1", 0, 16, &listener,
                                 &listener_source, &port) != 0 || !port ||
         flat_runtime_event_subscribe(rt, listener_source, "socket", "connection", &listener_sub) != 0)
-        goto done;
+        TEST_FAIL();
     if (flat_runtime_tcp_connect(rt, "localhost", port, 10000, &client, &client_source) != 0 ||
         !client || !client_source ||
         flat_runtime_event_subscribe(rt, client_source, "socket", "open", &open_sub) != 0)
-        goto done;
-    if (wait_pending(rt, listener_sub) != 0 || wait_pending(rt, open_sub) != 0) goto done;
+        TEST_FAIL();
+    if (wait_pending(rt, listener_sub) != 0) {
+        fprintf(stderr, "TCP DNS localhost: listener connection event did not arrive\n");
+        TEST_FAIL();
+    }
+    if (wait_pending(rt, open_sub) != 0) {
+        fprintf(stderr, "TCP DNS localhost: client open event did not arrive\n");
+        TEST_FAIL();
+    }
     if (flat_runtime_event_next(rt, listener_sub, coll, pool, NULL, &event) != 1 ||
         get_number(coll, &event, "socketId", &accepted) != 0 ||
         get_number(coll, &event, "sourceId", &accepted_source) != 0 ||
-        !accepted || !accepted_source) goto done;
+        !accepted || !accepted_source) TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     if (flat_runtime_event_next(rt, open_sub, coll, pool, NULL, &event) != 1 ||
-        event.tag != VAL_NULL) goto done;
+        event.tag != VAL_NULL) TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     /* Verify server-to-client and client-to-server payloads through runtime events. */
     {
@@ -95,10 +95,10 @@ int main(void) {
             wait_pending(rt, recv_sub) != 0 ||
             flat_runtime_event_next(rt, recv_sub, coll, pool, NULL, &event) != 1 ||
             flat_obj_get(coll, event.u.coll_id, "data", &value) != 0 || value.tag != VAL_STR_REF)
-            goto done;
+            TEST_FAIL();
         {
             size_t len = 0; const uint8_t *bytes = flat_pool_read(pool, value.u.ref_id, &len);
-            if (!bytes || len != sizeof payload || memcmp(bytes, payload, len) != 0) goto done;
+            if (!bytes || len != sizeof payload || memcmp(bytes, payload, len) != 0) TEST_FAIL();
         }
         flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     }
@@ -109,10 +109,10 @@ int main(void) {
             wait_pending(rt, recv_sub) != 0 ||
             flat_runtime_event_next(rt, recv_sub, coll, pool, NULL, &event) != 1 ||
             flat_obj_get(coll, event.u.coll_id, "data", &value) != 0 || value.tag != VAL_STR_REF)
-            goto done;
+            TEST_FAIL();
         {
             size_t len = 0; const uint8_t *bytes = flat_pool_read(pool, value.u.ref_id, &len);
-            if (!bytes || len != sizeof payload || memcmp(bytes, payload, len) != 0) goto done;
+            if (!bytes || len != sizeof payload || memcmp(bytes, payload, len) != 0) TEST_FAIL();
         }
         flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     }
@@ -133,21 +133,21 @@ int main(void) {
         wait_pending(rt, fallback_open_sub) != 0 ||
         wait_pending(rt, fallback_listener_sub) != 0 ||
         flat_runtime_tcp_peer_state(rt, fallback_client) != 1)
-        goto done;
+        TEST_FAIL();
     if (flat_runtime_event_next(rt, fallback_listener_sub, coll, pool, NULL, &event) != 1 ||
         get_number(coll, &event, "socketId", &fallback_accepted) != 0 ||
         get_number(coll, &event, "sourceId", &fallback_accepted_source) != 0 ||
         !fallback_accepted || !fallback_accepted_source)
-        goto done;
+        TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     if (flat_runtime_event_next(rt, fallback_open_sub, coll, pool, NULL, &event) != 1 ||
         event.tag != VAL_NULL)
-        goto done;
+        TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     if (flat_runtime_tcp_close(rt, fallback_client) != 0 ||
         flat_runtime_tcp_close(rt, fallback_accepted) != 0 ||
         flat_runtime_tcp_stop(rt, fallback_listener) != 0)
-        goto done;
+        TEST_FAIL();
 
     /* Deterministically exercise the runtime-owned connect deadline and event order. */
     if (flat_runtime_tcp_test_pending_timeout(rt, 30, &timeout_client, &timeout_source) != 0 ||
@@ -155,16 +155,16 @@ int main(void) {
         flat_runtime_event_subscribe(rt, timeout_source, "socket", "error", &timeout_error_sub) != 0 ||
         flat_runtime_event_subscribe(rt, timeout_source, "socket", "close", &timeout_close_sub) != 0 ||
         wait_pending(rt, timeout_error_sub) != 0 || wait_pending(rt, timeout_close_sub) != 0)
-        goto done;
+        TEST_FAIL();
     if (flat_runtime_event_next(rt, timeout_error_sub, coll, pool, NULL, &event) != 1 ||
         event.tag != VAL_OBJECT ||
         flat_obj_get(coll, event.u.coll_id, "category", &value) != 0 ||
         value.tag != VAL_STR_INLINE || value.u.ins.len != 7 ||
         memcmp(value.u.ins.bytes, "timeout", 7) != 0)
-        goto done;
+        TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     if (flat_runtime_event_next(rt, timeout_close_sub, coll, pool, NULL, &event) != 1 ||
-        event.tag != VAL_NULL) goto done;
+        event.tag != VAL_NULL) TEST_FAIL();
     flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
 
     if (flat_runtime_tcp_peer_state(rt, client) != 1 ||
@@ -173,7 +173,7 @@ int main(void) {
         !cancelled_client || !cancelled_source ||
         flat_runtime_tcp_close(rt, cancelled_client) != 0 ||
         flat_runtime_tcp_close(rt, accepted) != 0 ||
-        flat_runtime_tcp_stop(rt, listener) != 0) goto done;
+        flat_runtime_tcp_stop(rt, listener) != 0) TEST_FAIL();
     rc = 0;
 done:
     flat_value_release(coll, pool, &event);
