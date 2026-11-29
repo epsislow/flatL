@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; Windows runtime and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; UDP runtime integration, Windows runtime and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -290,11 +290,22 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [ ] Add active-`getaddrinfo()` cancellation/teardown race coverage, broader transport fault injection, and Windows runtime validation.
 
 ### 80.4 — UDP transport
-- [ ] Add nonblocking bind and datagram send-to/receive-from.
-- [ ] Preserve one datagram per receive event; define behavior for truncated
-      datagrams and maximum datagram size.
-- [ ] Add sender address metadata and bounded datagram queues.
-- [ ] Add loopback tests for multiple senders, packet boundaries and error paths.
+
+#### 80.4.1 — Native nonblocking transport foundation
+- [x] Add portable nonblocking IPv4/IPv6 UDP bind and bound-address lookup.
+- [x] Add atomic one-datagram send-to and receive-from primitives.
+- [x] Preserve datagram boundaries, empty datagrams and sender address metadata.
+- [x] Report receive truncation distinctly; never expose a partial datagram as complete.
+- [x] Add `flvm#120` loopback coverage for multiple senders, binary payloads, packet boundaries, empty datagrams, truncation and optional IPv6 loopback.
+- [ ] Validate Winsock behavior on a Windows runner and validate on Termux.
+
+#### 80.4.2 — Runtime and FlatL integration
+- [ ] Add a runtime-owned UDP registry with numeric socket IDs and a dedicated I/O service.
+- [ ] Add bounded per-socket and runtime-wide outbound datagram queues; queue-full must reject the entire datagram.
+- [ ] Publish exactly one `receive` event per complete datagram, including sender/local address metadata.
+- [ ] Define and implement oversize/truncation reporting without publishing partial payloads.
+- [ ] Expose `udpBind`, `udpBoundPort`, `udpSendTo`, `udpClose`, and `udpState` FlatL natives.
+- [ ] Add runtime tests for concurrent senders, event backpressure, queue saturation, close and runtime teardown.
 
 ### 80.5 — Cross-platform and documentation
 - [ ] Validate POSIX and Windows implementations independently.

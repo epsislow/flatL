@@ -10,7 +10,7 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-438-tcp-parallel-active-resolver-stress.zip`  
+**Arhivă curentă:** `flatL-main-442-udp-transport-foundation.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
 ## Networking checkpoint — archive 438 (2026-11-29)
@@ -2481,3 +2481,12 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Updated the Native Sockets TCP echo demonstration instructions to compile bytecode under `$TMPDIR`, falling back to `{repo}/.flatl_run_tmp` when unset.
 - This avoids hard-coded `/tmp` paths on Termux/Android, where the writable temporary directory is supplied through `TMPDIR`.
 - The automated `flvm#119` case already uses the test runner's portable `{tmp}` directory and required no change.
+
+
+## Networking checkpoint — archive 442 (2026-11-29)
+
+- Added low-level nonblocking UDP transport primitives in `include/flat_udp_transport.h` and `src/net/flat_udp_transport.c`: IPv4/IPv6 bind, ephemeral bound-port lookup, atomic datagram send-to, one-datagram receive-from, sender metadata, close, and distinct WOULD_BLOCK/TRUNCATED/ERROR results.
+- UDP shares the TCP transport's reference-counted Winsock startup/cleanup ownership. POSIX sockets are nonblocking and marked close-on-exec.
+- Added `flvm#120` for multiple loopback senders, byte-exact binary datagrams, preserved packet boundaries, empty datagrams, sender-port identity, truncation detection, and IPv6 loopback when available.
+- Added UDP transport source to the native runtime build and documented the 80.4.1 implementation boundary. No UDP runtime registry, event delivery, or FlatL native API is introduced yet.
+- Validation in this environment: pending. Termux and Windows validation are also pending.

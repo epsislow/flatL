@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 120
+desc = "raw UDP nonblocking loopback datagrams preserve packet boundaries, sender metadata, empty payloads and truncation"
+kind = "exec"
+cmd = "make -s test-udp-transport TEST_BIN={tmp}/udp_transport_test && {tmp}/udp_transport_test"
+expect_exit = 0
+stdout_contains = "udp-transport-ok"

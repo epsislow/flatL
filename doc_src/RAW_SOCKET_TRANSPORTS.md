@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, asynchronous DNS, connect deadlines, bounded multi-address fallback, 16 concurrent clients, resolver queue saturation, and queued/active-job lifecycle tests implemented. Windows runtime validation remains; UDP is pending.
+**Status:** TCP transport and FlatL client/server integration implemented; UDP nonblocking native transport foundation (80.4.1) implemented and covered by loopback tests. UDP runtime/event integration and FlatL natives remain pending; Windows runtime validation remains.
 
 This document tracks the implementation boundary for raw sockets. The `native
 sockets` module now exposes raw TCP streams alongside WebSocket APIs. UDP
@@ -51,6 +51,42 @@ The bounded ring buffer is an internal primitive. `append()` is all-or-nothing:
 bytes were accepted, and `-1` means invalid arguments. It is not internally
 thread-safe; its owner must serialize access.
 
+
+
+
+## UDP transport foundation (80.4.1)
+
+The first UDP increment is a low-level native transport only; it is not yet
+registered with `FlatRuntime`, exposed as `sockets.udp*` FlatL natives, or
+connected to `FlatIoService`/`task.spawnFor()`. Its public C interface is in
+`include/flat_udp_transport.h`, implemented by
+`src/net/flat_udp_transport.c`.
+
+The foundation provides:
+
+- nonblocking IPv4/IPv6 datagram socket bind, including port `0` and retrieval
+  of the actual bound address;
+- one-datagram `sendto` with all-or-error semantics (including valid empty
+  datagrams);
+- one-datagram `recvmsg`/`recvfrom` with sender address metadata;
+- distinct `WOULD_BLOCK`, `TRUNCATED`, and `ERROR` results;
+- shared reference-counted Winsock startup/cleanup through the TCP platform
+  helper, and POSIX nonblocking/CLOEXEC descriptors.
+
+`flat_udp_socket_receive_from()` consumes at most one datagram per call. A
+zero return is an empty datagram, not EOF or no-data. If the caller's buffer is
+too small, the datagram is consumed and `FLAT_UDP_IO_TRUNCATED` is returned;
+partial bytes are not reported as a successful complete packet. The caller
+must size its receive buffer according to the configured datagram limit.
+`WOULD_BLOCK` means no datagram is currently available. Successful send means
+only that the local OS accepted the datagram; UDP does not guarantee delivery,
+ordering, uniqueness, or remote processing.
+
+The focused regression is `flvm#120` (`bin/run_tests 'flvm[120]' -e -v`). It
+checks multiple IPv4 senders, binary payloads, strict datagram boundaries,
+empty datagrams, sender ports, truncation detection, and IPv6 loopback when the
+host supports it. The next increment will add runtime-owned UDP handles,
+bounded datagram queues, event-source delivery, and FlatL natives.
 
 ## Runtime TCP client bridge (80.3)
 

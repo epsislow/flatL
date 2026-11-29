@@ -1878,3 +1878,15 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Document build/run instructions and the POSIX-only scope of the demonstration host on the Native Sockets page.
 
 **Archive 440 boundary:** this adds a focused native demonstration host and end-to-end example; it does not change TCP API or transport behavior. UDP remains the next transport milestone.
+
+
+### Archive 442 — UDP nonblocking transport foundation (80.4.1)
+
+- [x] Add `include/flat_udp_transport.h` and `src/net/flat_udp_transport.c` with portable nonblocking IPv4/IPv6 UDP bind, bound-address lookup, send-to, receive-from and close primitives.
+- [x] Share the existing reference-counted Winsock startup/cleanup ownership with TCP.
+- [x] Preserve one datagram per receive call, including empty datagrams; return sender address metadata.
+- [x] Detect receive truncation distinctly (`FLAT_UDP_IO_TRUNCATED`) and never report partial bytes as a complete datagram.
+- [x] Add `flvm#120` for multiple IPv4 senders, binary payloads, packet boundaries, empty datagrams, sender metadata, truncation and optional IPv6 loopback.
+- [ ] Validate the low-level transport in Termux and on Windows.
+
+**Archive 442 boundary:** UDP exists only as a low-level C transport foundation. It is not yet runtime-owned, integrated with `FlatIoService` or the event broker, or exposed as FlatL `sockets.udp*` natives. TCP behavior and APIs are unchanged.
