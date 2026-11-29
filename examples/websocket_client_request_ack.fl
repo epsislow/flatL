@@ -1,0 +1,120 @@
+-- WebSocket request/ACK client with message IDs, timeout and bounded retries.
+-- Connects to websocket_server_request_ack.fl on 127.0.0.1:8766.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  wsId = sockets.wsConnect('ws://127.0.0.1:8766', 5000, 65536)
+  ackState = channel.create()
+  channel.set(ackState, 'opened', false)
+  channel.set(ackState, 'lastAck', '')
+  channel.set(ackState, 'error', '')
+  openSub = task.spawnFor(wsId, 'socket', 'open', #onOpen, wsId, ackState)
+  channel.set(ackState, 'openSub', openSub)
+  receiveOptions = { mode: 'serial', queueCapacity: 64, overflow: 'wait' }
+  receiveSub = task.spawnFor(wsId, 'socket', 'receive', #onReceive, receiveOptions, ackState)
+  channel.set(ackState, 'receiveSub', receiveSub)
+  closeSub = task.spawnFor(wsId, 'socket', 'close', #onClose, ackState)
+  errorSub = task.spawnFor(wsId, 'socket', 'error', #onError, ackState)
+  channel.set(ackState, 'errorSub', errorSub)
+  openTicks = 0
+  jump #wait_open
+
+#wait_open
+  opened = channel.var(ackState, 'opened')
+  opened == true #.ready
+  jump #start_request
+
+#or.#wait_open.ready
+  connectionError = channel.var(ackState, 'error')
+  connectionError == '' #.no_error
+  math.calc('openTicks + 1') -> openTicks
+  openTicks <= 250 #.open_timeout
+  task.sleep(20)
+  jump #wait_open
+
+#or.no_error
+  jump #connection_failed
+
+#or.open_timeout
+  jump #connection_failed
+
+#connection_failed
+  io.outln('WebSocket connection did not open')
+  FAIL
+
+#start_request
+  requestId = 'req-001'
+  expectedAck = str.concat('ACK|', requestId)
+  request = str.concat('REQ|', requestId, '|hello from FlatL')
+  attempt = 0
+  jump #send_attempt
+
+#send_attempt
+  math.calc('attempt + 1') -> attempt
+  attempt <= 3 #.attempt_limit
+  sent = sockets.wsSend(wsId, request)
+  task.sleep(100)
+  lastAck = channel.var(ackState, 'lastAck')
+  lastAck == expectedAck #.ack_received
+  jump #ack_success
+  jump #send_attempt
+
+#or.#send_attempt.attempt_limit
+  io.outln('request timed out after three attempts')
+  FAIL
+
+#or.#send_attempt.ack_received
+  jump #send_attempt
+
+#ack_success
+  io.outln(str.concat('ACK received for ', requestId))
+  -- Allow any queued duplicate request to receive its idempotent ACK too.
+  task.sleep(100)
+  sockets.wsClose(wsId)
+  task.sleep(30)
+  OK
+
+#onOpen(event, socketId, ackState)
+  channel.set(ackState, 'opened', true)
+  OK
+
+#onError(event, ackState)
+  channel.set(ackState, 'error', event)
+  OK
+
+#onReceive(event, ackState)
+  event.opcode == 1 #.text
+  jump #store_ack
+
+#or.#onReceive.text
+  jump #ignore_message
+
+#store_ack
+  channel.set(ackState, 'lastAck', event.data)
+  OK
+
+#ignore_message
+  OK
+
+#onClose(event, ackState)
+  openSub = channel.var(ackState, 'openSub')
+  receiveSub = channel.var(ackState, 'receiveSub')
+  errorSub = channel.var(ackState, 'errorSub')
+  destroyed = false
+  jump #cleanup_client_session
+
+#cleanup_client_session
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? channel.destroy(ackState) -> destroyed
+  destroyed == true #.done
+  io.outln('client session cleaned')
+  OK
+
+#or.#cleanup_client_session.done
+  task.sleep(10)
+  jump #cleanup_client_session

@@ -386,6 +386,7 @@ int flat_native_dom_replace(FlatNativeCtx *ctx);
 
 int flat_native_task_spawn(FlatNativeCtx *ctx);
 int flat_native_task_wait(FlatNativeCtx *ctx);
+int flat_native_task_sleep(FlatNativeCtx *ctx);
 int flat_native_task_state(FlatNativeCtx *ctx);
 int flat_native_task_result(FlatNativeCtx *ctx);
 int flat_native_task_spawn_for(FlatNativeCtx *ctx);

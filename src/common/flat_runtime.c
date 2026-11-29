@@ -23,6 +23,7 @@
 #include "flat_native_plugin.h"
 
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <math.h>
 #include <inttypes.h>
@@ -152,6 +153,8 @@ typedef struct FlatTaskRecord {
     FlatVmResult result;
     FlatTaskId waiting_on;
     FlatChannelId waiting_channel_id;
+    uint64_t wake_at_ms;
+    int timer_waiting;
     int cleanup_owned;
     int cancel_requested;
     FlatEventSubscriptionId event_subscription_id;
@@ -277,6 +280,51 @@ static int runtime_worker_thread_join(FlatThread *thread) {
 #endif
     return flat_thread_join(thread);
 }
+
+/* Timer deadlines use a monotonic clock so wall-clock adjustments cannot
+ * lengthen or shorten task.sleep(). */
+static uint64_t runtime_monotonic_ms(void) {
+#if defined(_WIN32)
+    {
+        uint64_t value = (uint64_t)GetTickCount64();
+        return value ? value : 1u;
+    }
+#elif defined(FLAT_WASM_BUILD)
+    {
+        uint64_t value = (uint64_t)emscripten_get_now();
+        return value ? value : 1u;
+    }
+#else
+    struct timespec now;
+    uint64_t value;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    value = (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    return value ? value : 1u;
+#endif
+}
+
+/* Called only when the runtime has no runnable task. A short bounded idle
+ * wait lets external queue publications/cancellation be observed promptly,
+ * while sleeping tasks remain entirely scheduler-managed (no per-task thread). */
+static void runtime_idle_wait_ms(uint64_t delay_ms) {
+    if (delay_ms == 0) return;
+#if defined(_WIN32)
+    Sleep((DWORD)delay_ms);
+#elif defined(FLAT_WASM_BUILD)
+    emscripten_sleep((unsigned)delay_ms);
+#else
+    {
+        struct timespec delay;
+        delay.tv_sec = (time_t)(delay_ms / 1000u);
+        delay.tv_nsec = (long)(delay_ms % 1000u) * 1000000L;
+        {
+            struct timespec remaining;
+            while (nanosleep(&delay, &remaining) != 0 && errno == EINTR)
+                delay = remaining;
+        }
+    }
+#endif
+}
 static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode *bc,
                                         const FlatVmOptions *opts, const char *entry_label,
                                         FlatTaskState initial_state, const FlatValue *args,
@@ -302,6 +350,7 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
 static int runtime_task_native_stop_for(void *user, uint64_t parent_id,
                                         uint64_t subscription_id);
 static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t target_id);
+static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms);
 static int runtime_task_native_state(void *user, uint64_t task_id, int *out_state);
 static int runtime_task_native_result(void *user, uint64_t task_id,
                                       FlatVmResult *out_result, int *out_task_state);
@@ -1033,6 +1082,40 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
     }
+}
+
+/* Caller holds scheduler_mutex. Timers are ordinary WAITING task records;
+ * the scheduler changes them back to RUNNABLE when their monotonic deadline
+ * expires. A dispatch-owned task is left untouched until its VM turn returns. */
+static void runtime_wake_sleepers_locked(FlatRuntime *runtime, uint64_t now_ms) {
+    FlatTaskRecord *task;
+    if (!runtime || now_ms == 0) return;
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->timer_waiting && task->state == FLAT_TASK_WAITING &&
+            !task->cleanup_owned && !task->dispatch.worker_owned &&
+            task->wake_at_ms <= now_ms) {
+            task->timer_waiting = 0;
+            task->wake_at_ms = 0;
+            task->state = FLAT_TASK_RUNNABLE;
+            (void)runtime_dispatch_wake_locked(runtime, task);
+        }
+    }
+}
+
+/* Caller holds scheduler_mutex. Returns UINT64_MAX when no timer is pending. */
+static uint64_t runtime_next_sleep_delay_locked(const FlatRuntime *runtime,
+                                                uint64_t now_ms) {
+    const FlatTaskRecord *task;
+    uint64_t nearest = UINT64_MAX;
+    if (!runtime) return nearest;
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->timer_waiting && task->state == FLAT_TASK_WAITING &&
+            !task->cleanup_owned) {
+            uint64_t remaining = task->wake_at_ms > now_ms ? task->wake_at_ms - now_ms : 0;
+            if (remaining < nearest) nearest = remaining;
+        }
+    }
+    return nearest;
 }
 
 /* Caller holds scheduler_mutex. */
@@ -2013,6 +2096,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.spawn_for = runtime_task_native_spawn_for;
     bridge.stop_for = runtime_task_native_stop_for;
     bridge.wait = runtime_task_native_wait;
+    bridge.sleep = runtime_task_native_sleep;
     bridge.state = runtime_task_native_state;
     bridge.result = runtime_task_native_result;
     bridge.channel_create = runtime_task_native_channel_create;
@@ -2312,8 +2396,34 @@ static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t tar
     }
     waiter->waiting_on = target_id;
     waiter->waiting_channel_id = 0;
+    waiter->timer_waiting = 0;
+    waiter->wake_at_ms = 0;
     waiter->state = FLAT_TASK_WAITING;
     runtime_dispatch_dequeue_locked(runtime, waiter);
+    runtime_unlock(runtime);
+    return 1;
+}
+
+static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    uint64_t now;
+    if (!runtime || task_id == 0) return -1;
+    now = runtime_monotonic_ms();
+    if (now == 0 || delay_ms > UINT64_MAX - now) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+        runtime_task_owns_channel_transaction(runtime, task_id)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    task->waiting_on = 0;
+    task->waiting_channel_id = 0;
+    task->wake_at_ms = now + delay_ms;
+    task->timer_waiting = 1;
+    task->state = FLAT_TASK_WAITING;
+    runtime_dispatch_dequeue_locked(runtime, task);
     runtime_unlock(runtime);
     return 1;
 }
@@ -2655,6 +2765,8 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     task->result = *cancel_result;
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
+    task->timer_waiting = 0;
+    task->wake_at_ms = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, task->id);
     runtime_release_task_channel_refs_locked(runtime, task->id);
@@ -2762,6 +2874,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         int rc;
         int requeue = 0;
         int cancellation_cleanup = 0;
+        uint64_t sleep_delay_ms = UINT64_MAX;
 
 #if FLAT_WITH_WS_SERVER
         /* Convert one native WebSocket lifecycle/data record into a socket
@@ -2778,6 +2891,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
          * WAITING -> RUNNABLE cycle. The queue mutex is always released before
          * any worker would acquire scheduler_mutex in the future. */
         runtime_lock(runtime);
+        runtime_wake_sleepers_locked(runtime, runtime_monotonic_ms());
         /* CREATED, RUNNABLE and WAITING tasks can be claimed for cleanup without
          * executing another bytecode instruction. A RUNNING task is cleaned by
          * its current owner after flat_vm_step() returns below. */
@@ -2849,8 +2963,19 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             }
         }
         if (scheduler_error || !task) {
+            if (!scheduler_error && max_quanta == 0)
+                sleep_delay_ms = runtime_next_sleep_delay_locked(runtime,
+                                                                 runtime_monotonic_ms());
             runtime_unlock(runtime);
             if (scheduler_error) break;
+            if (sleep_delay_ms != UINT64_MAX) {
+                /* There is no runnable work; sleep briefly and re-check the
+                 * monotonic timer/ready queue. Other runnable tasks are never
+                 * delayed because this path is reached only after queue drain. */
+                runtime_idle_wait_ms(sleep_delay_ms > 10u ? 10u :
+                                     (sleep_delay_ms == 0 ? 1u : sleep_delay_ms));
+                continue;
+            }
             break;
         }
         task->state = FLAT_TASK_RUNNING;
@@ -2895,8 +3020,11 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         } else if (runtime_task_is_terminal(task)) {
             task->cancel_requested = 0;
         }
-        if (runtime_task_is_terminal(task))
+        if (runtime_task_is_terminal(task)) {
+            task->timer_waiting = 0;
+            task->wake_at_ms = 0;
             runtime_event_handler_task_finished_locked(runtime, task);
+        }
         if (task->state == FLAT_TASK_COMPLETED || task->state == FLAT_TASK_FAILED) {
             runtime_abort_task_channel_transactions_locked(runtime, task->id);
             runtime_release_task_channel_refs_locked(runtime, task->id);
@@ -2983,6 +3111,20 @@ static void *runtime_worker_main(void *opaque) {
         }
         if (quanta != 0) continue;
 
+        /* Timer-waiting tasks do not occupy the ready queue. Workers use a
+         * bounded idle sleep while the nearest timer is pending, then re-enter
+         * the scheduler to publish due tasks. */
+        {
+            uint64_t timer_delay;
+            runtime_lock(runtime);
+            timer_delay = runtime_next_sleep_delay_locked(runtime, runtime_monotonic_ms());
+            runtime_unlock(runtime);
+            if (timer_delay != UINT64_MAX) {
+                runtime_idle_wait_ms(timer_delay > 10u ? 10u :
+                                     (timer_delay == 0 ? 1u : timer_delay));
+                continue;
+            }
+        }
         /* Wait without consuming the queue item. Queue lock is released before
          * the next scheduler_mutex acquisition, preserving lock order. */
         wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue, wake_epoch);

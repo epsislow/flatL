@@ -1,0 +1,19 @@
+-- Scheduler-managed timers: sleeping tasks yield while other tasks continue.
+use native task
+
+#main
+  io.outln('main: start')
+  worker = task.spawn(#worker)
+  task.sleep(100)
+  io.outln('main: resumed after 100 ms')
+  task.wait(worker)
+  io.outln('main: done')
+  OK
+
+#worker
+  io.outln('worker: start')
+  task.sleep(40)
+  io.outln('worker: resumed after 40 ms')
+  task.sleep(0)
+  io.outln('worker: yielded once')
+  OK

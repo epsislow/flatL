@@ -1607,3 +1607,26 @@ thread.
 - [x] Print `;` for the first successful test in each suite and `.` for subsequent successes.
 - [x] Keep marker state independent per suite and ignore skips/failures when deciding the first success.
 - [x] Preserve green/cyan suite alternation in compact and `--each` modes; document progress markers.
+
+
+### Archive 418 — WebSocket listener shutdown concurrency stress
+- [x] Add `flvm#100` with twelve simultaneous loopback peers and one remote TCP disconnect immediately before shutdown.
+- [x] Invoke `wsServerCloseAll()` from every peer-open callback to verify repeated/idempotent shutdown calls.
+- [x] Verify the remaining eleven clients receive CLOSE, all twelve peers publish close events, and the listener remains `closed`.
+- [x] Document disconnect-vs-shutdown behavior and the stress-test boundary.
+
+**Archive 418 boundary:** this increment adds regression coverage for concurrent peer teardown and repeated listener shutdown. It does not change the sockets API or claim deterministic outbound-queue backpressure coverage.
+
+
+### Archive 419 — scheduler-managed task.sleep timers
+- [x] Add `task.sleep(milliseconds)` with integer range 0–604800000 ms and monotonic deadlines.
+- [x] Suspend only the current task; keep other runnable tasks schedulable and avoid per-task threads/busy-wait.
+- [x] Wake due tasks in both cooperative and native worker-pool scheduling.
+- [x] Reject sleep while the task owns a Channel transaction.
+- [x] Add `flvm#101` for timer interleaving, zero-duration yield, invalid ranges, Channel-transaction rejection, and worker-pool wakeup.
+- [x] Add the timer example to the FLEditor Task/Channel manifest and extend the cooperative WASM smoke coverage and native scheduled-runner test `flvm#56`.
+- [x] Add the browser-capable request/ACK client to the FLEditor example manifest.
+- [x] Add FlatL WebSocket request/ACK server/client examples with message IDs, serial per-peer processing, duplicate suppression, timeout, bounded retry, and server close-time Channel cleanup.
+- [x] Add `flvm#102` with two real loopback requests sharing one message ID; verify two ACK frames, one application processing pass, and peer Channel cleanup.
+
+**Archive 419 boundary:** this increment adds a general-purpose scheduler timer primitive and uses it to demonstrate an application-level WebSocket ACK protocol. It does not add transport-level delivery guarantees: an ACK is an application message, and successful `wsSend`/`wsServerSend` only reports queue/transport acceptance according to each API's documented behavior.

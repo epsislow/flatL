@@ -120,6 +120,34 @@ int flat_native_task_wait(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+int flat_native_task_sleep(FlatNativeCtx *ctx) {
+    FlatValue value;
+    double milliseconds;
+    uint64_t delay_ms;
+    int rc;
+    memset(&value, 0, sizeof value);
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->sleep)
+        return task_fail(ctx, "task.sleep.context");
+    if (!ctx->inner || !ctx->out || !ctx->io_status ||
+        flat_native_parse_expr(ctx, ctx->inner, &value) != 0 || value.tag != VAL_NUMBER) {
+        flat_value_release(ctx->coll, ctx->pool, &value);
+        return task_fail(ctx, "task.sleep.args");
+    }
+    milliseconds = flat_number_as_f64(&value);
+    flat_value_release(ctx->coll, ctx->pool, &value);
+    /* Keep deadlines bounded and exactly representable across supported hosts. */
+    if (!(milliseconds >= 0.0) || milliseconds > 604800000.0 ||
+        milliseconds != (double)(uint64_t)milliseconds)
+        return task_fail(ctx, "task.sleep.range");
+    delay_ms = (uint64_t)milliseconds;
+    rc = ctx->task_bridge->sleep(ctx->task_bridge->user,
+                                 ctx->task_bridge->task_id, delay_ms);
+    if (rc < 0) return task_fail(ctx, "task.sleep.failed");
+    if (rc > 0) ctx->task_bridge->yield_requested = 1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_task_state(FlatNativeCtx *ctx) {
     uint64_t task_id;
     int state;

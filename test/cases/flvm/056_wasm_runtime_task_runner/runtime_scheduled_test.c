@@ -6,7 +6,7 @@
 
 int main(int argc, char **argv) {
     int file_index;
-    if (argc != 4) return 2;
+    if (argc != 5) return 2;
 
     for (file_index = 1; file_index < argc; ++file_index) {
         FlatBytecode bc;

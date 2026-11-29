@@ -1,6 +1,6 @@
 # Task Runtime — persistent VM and cooperative task model
 
-**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser.
+**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers.
 
 ## 1. Runtime, VM, and task are different objects
 
@@ -22,7 +22,7 @@ The scheduler-visible task states are:
 | `CREATED` | Task record and VM have been allocated but execution has not started. |
 | `RUNNABLE` | Task may be selected by the scheduler. |
 | `RUNNING` | The scheduler has claimed this task for the current VM turn. In the current runtime only one scheduler-driving thread is allowed. |
-| `WAITING` | Task is suspended on a scheduler dependency, initially another task's completion. |
+| `WAITING` | Task is suspended on a scheduler dependency, Channel contention, or a scheduler-managed timer. |
 | `COMPLETED` | VM terminated with `OK` or normal end-of-program completion. |
 | `FAILED` | VM terminated with `FAIL`, unhandled panic, malformed bytecode, or runtime error. The exact termination code remains queryable. |
 | `CANCELLED` | A cancellation request was observed at a safe point and task-owned resources were cleaned up. |
@@ -32,8 +32,8 @@ Allowed transitions:
 ```text
 CREATED -> RUNNABLE -> RUNNING
 RUNNING -> RUNNABLE       (instruction budget exhausted / cooperative yield)
-RUNNING -> WAITING        (task.wait dependency not yet complete)
-WAITING -> RUNNABLE       (dependency completed or failed)
+RUNNING -> WAITING        (task.wait dependency, Channel contention, or timer)
+WAITING -> RUNNABLE       (dependency completed/failed or timer expired)
 RUNNING -> COMPLETED
 RUNNING -> FAILED
 CREATED -> CANCELLED
@@ -70,9 +70,14 @@ At a yield boundary, all of the following must remain intact:
 
 A resume starts at the saved next instruction and must not re-run the previous opcode or duplicate its side effects.
 
+
+### 3.1 Scheduler-managed timers (`task.sleep`)
+
+`task.sleep(milliseconds)` completes its native instruction, advances the VM instruction pointer, and transitions the current task from RUNNING to WAITING with a monotonic wake deadline. It does not call `sleep()`/`nanosleep()` from the VM native handler and does not create an OS thread. The scheduler continues dispatching other RUNNABLE tasks. When no task is runnable, the scheduler idles in bounded waits and rechecks timer deadlines and external wakeups. The worker-pool idle path uses the same deadline records; workers re-enter scheduling when a timer is due. A zero-duration sleep is a one-turn cooperative yield. The supported integer range is 0–604800000 ms (seven days). A task cannot sleep while it owns a Channel transaction.
+
 The instruction budget is a cooperative scheduling quantum, not a hard wall-clock limit. One opcode may execute nested work or a native function before reaching the next safe point. Therefore a long-running or blocking native call can delay every other cooperative task. The first scheduler does not preempt native calls. Native operations that need to become asynchronously waitable require a later continuation/polling contract; they must not pretend that a C stack frame can be suspended.
 
-The initial implementation should support budget-based yield first. Explicit `task.yield()` and task waiting should be added only after the bytecode-boundary mechanism is proven. No OS thread is created by yield/resume.
+The bytecode-boundary mechanism is now used by instruction-budget yields, `task.wait()`, Channel-contention retries, and `task.sleep()`. The native wait/timer operations complete their instruction before yielding, so resumption starts at the next instruction. No OS thread is created per yielded or sleeping task.
 
 ## 4. Bytecode and options ownership
 
@@ -469,3 +474,10 @@ The optional options OBJECT supports `mode` (`parallel` or `serial`, default `pa
 When a queue is full, `wait` returns a backpressure result to the publisher so it can retain and retry the event; it does not block the host callback. `dropOldest` replaces the oldest queued event, `dropNewest` discards only the new event for the full subscription, and `error` rejects publication. The C publish API returns `-2` for WAIT backpressure and `-3` for ERROR overflow. WAIT/ERROR fan-out is atomic: no matching subscription queue is changed if a matching WAIT/ERROR queue is full.
 
 `task.spawnForMode()` and `task.spawnForLimit()` remain compatibility helpers; new code should prefer the options OBJECT on `task.spawnFor()`. `task.stopFor(subscriptionId)` unregisters the subscription and discards queued events; it is rejected while a handler is active.
+
+
+## Archive 419 — scheduler-managed task.sleep timers
+
+`task.sleep(milliseconds)` adds a timer wait to the existing task lifecycle. The native validates a whole millisecond duration from 0 through seven days, records a monotonic deadline in the current runtime-owned task, marks it WAITING, and yields after the native instruction completes. The scheduler wakes due tasks and resumes them at the next bytecode instruction. Zero milliseconds yields once. Sleeping while holding a Channel transaction is rejected. Cooperative scheduling and the native worker pool use the same runtime-owned timer state; no per-task thread is created.
+
+`flvm#101` validates interleaving of a parent and child with different timers, zero-duration yield, elapsed wall time, invalid negative duration, and the worker-pool path.

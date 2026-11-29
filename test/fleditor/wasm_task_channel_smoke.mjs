@@ -53,7 +53,12 @@ try {
     'successful state=\n5\nsuccessful exit=\n0\n',
     'failed state=\n6\nfailed exit=\n2\nfailed termination=\n3\n',
   ]);
-  console.log('OK: fleditor wasm Task/Channel cooperative runtime (inventory, rollback, task results)');
+  await runExample('task_sleep.fl', [
+    'main: start\n', 'worker: start\n',
+    'worker: resumed after 40 ms\n', 'worker: yielded once\n',
+    'main: resumed after 100 ms\n', 'main: done\n',
+  ]);
+  console.log('OK: fleditor wasm Task/Channel cooperative runtime (inventory, rollback, task results, task.sleep)');
 } catch (error) {
   console.error('wasm_task_channel_smoke: FAILED');
   console.error(error);

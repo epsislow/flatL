@@ -1,0 +1,9 @@
+use native task
+use native channel
+
+#main
+  state = channel.create()
+  channel.lock(state)
+  task.sleep(1)
+  channel.unlock(state)
+  OK

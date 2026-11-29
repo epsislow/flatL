@@ -84,7 +84,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `executor` | [executor.md](./executor.md) |
 | `csv` | [csv.md](./csv.md) |
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
-| `task` | [task.md](./task.md) — cooperative task spawn/wait/state |
+| `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
 
 ## WASM availability

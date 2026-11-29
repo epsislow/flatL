@@ -1,0 +1,97 @@
+-- WebSocket request/ACK server with per-peer duplicate suppression.
+-- Request format: REQ|messageId|payload; ACK format: ACK|messageId.
+-- Run in a native FlatRuntime host, then start websocket_client_request_ack.fl.
+use native sockets
+use native task
+use native channel
+use native math
+use native list
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 8766, 128)
+  listenerSource = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln('request/ACK server listening on 127.0.0.1:8766')
+  OK
+
+#onConnection(connection)
+  peerState = channel.create()
+  channel.set(peerState, 'lastRequestId', '')
+  options = { mode: 'serial', queueCapacity: 64, overflow: 'wait' }
+  receiveSub = task.spawnFor(connection.sourceId, 'socket', 'receive', #onMessage, options, connection.peerId, peerState)
+  channel.set(peerState, 'receiveSub', receiveSub)
+  closeSub = task.spawnFor(connection.sourceId, 'socket', 'close', #onPeerClose, peerState)
+  io.outln('client connected')
+  OK
+
+#onMessage(event, peerId, peerState)
+  event.opcode == 1 #.text
+  jump #parse_request
+
+#or.#onMessage.text
+  jump #ignore_message
+
+#parse_request
+  parts = str.split(event.data, '|')
+  kind = list.get(parts, 0)
+  kind == 'REQ' #.request
+  jump #process_request
+
+#or.#parse_request.request
+  jump #ignore_message
+
+#process_request
+  messageId = list.get(parts, 1)
+  lastRequestId = channel.var(peerState, 'lastRequestId')
+  messageId == lastRequestId #.duplicate
+  jump #send_ack
+
+#or.#process_request.duplicate
+  jump #process_new
+
+#process_new
+  channel.set(peerState, 'lastRequestId', messageId)
+  io.outln(str.concat('processed once: ', messageId))
+  -- Simulate work that takes longer than the client's 100 ms ACK timeout.
+  -- The retry is queued by the serial subscription and will be deduplicated.
+  task.sleep(150)
+  jump #send_ack
+
+#send_ack
+  ack = str.concat('ACK|', messageId)
+  sendAttempt = 0
+  jump #ack_try
+
+#ack_try
+  math.calc('sendAttempt + 1') -> sendAttempt
+  sendAttempt <= 5 #.attempt_limit
+  queued = sockets.wsServerSend(peerId, ack)
+  queued == true #.queued
+  OK
+
+#or.#ack_try.attempt_limit
+  io.outln('ACK could not be queued after retries')
+  OK
+
+#or.#ack_try.queued
+  task.sleep(25)
+  jump #ack_try
+
+#ignore_message
+  OK
+
+#onPeerClose(event, peerState)
+  receiveSub = channel.var(peerState, 'receiveSub')
+  destroyed = false
+  jump #cleanup_peer_session
+
+#cleanup_peer_session
+  ? task.stopFor(receiveSub)
+  ? channel.destroy(peerState) -> destroyed
+  destroyed == true #.done
+  io.outln('peer session cleaned')
+  OK
+
+#or.#cleanup_peer_session.done
+  task.sleep(10)
+  jump #cleanup_peer_session

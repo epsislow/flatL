@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 102
+desc = "WebSocket request/ACK retries are deduplicated and peer session state is cleaned up"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/websocket_client_request_ack.fb {root}/examples/websocket_client_request_ack.fl && {root}/bin/flc -o {tmp}/websocket_request_ack.fb {root}/test/cases/flvm/102_websocket_request_ack/program.fl && make -s test-websocket-request-ack TEST_BIN={tmp}/websocket_request_ack_test && {tmp}/websocket_request_ack_test {tmp}/websocket_request_ack.fb"
+expect_exit = 0
+stdout_contains = "websocket-request-ack-ok"

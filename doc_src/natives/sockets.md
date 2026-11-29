@@ -215,9 +215,12 @@ CLOSE was accepted remain `closing`; call it again after some output drains to
 retry peers that are still `open`. Already-closing, closed, and concurrently
 removed peers are treated as complete. A retry is valid after the listener has
 become `closed`; the listener ID and peer records remain queryable until runtime
-destruction. A listener ID unknown to this runtime, invalid argument syntax, or
-a runtime shutdown fails with `sockets.wsServerCloseAll.failed` or
-`sockets.wsServerCloseAll.args`.
+destruction. Repeated calls are idempotent: peers already closing or closed
+are not sent another CLOSE frame. If a remote client disconnects while the
+snapshot is being processed, that peer is treated as concurrently
+removed/closed and the remaining peers are still processed. A listener ID
+unknown to this runtime, invalid argument syntax, or a runtime shutdown fails
+with `sockets.wsServerCloseAll.failed` or `sockets.wsServerCloseAll.args`.
 
 This call does not wait for peer CLOSE handshakes or descriptor cleanup. Subscribe
 to each peer's `close` event if the application needs to observe completion. The
@@ -423,6 +426,26 @@ client CLOSE frames are already handled by the runtime's control-frame path.
 
 Neither the native I/O thread nor browser WebSocket callback executes FlatL code. The producer queues native/runtime event data; the cooperative scheduler creates handler tasks. In FLEditor WASM, the runner uses Asyncify to yield to the browser and resume scheduling while the root task waits for event-driven work.
 
+## Application-level request/ACK protocol
+
+WebSocket send success is not an application acknowledgement. `wsSend()` reports that the client transport accepted the send operation; `wsServerSend()` reports that the server accepted the frame into its bounded output queue. Neither proves that the remote application processed the request. For that, define an application protocol with a request ID and a matching ACK message.
+
+The paired examples implement a simple TEXT protocol:
+
+- Request: `REQ|messageId|payload`
+- Acknowledgement: `ACK|messageId`
+
+The client subscribes to `open` before sending (so it also works with the asynchronous browser handshake), waits for the matching ACK, and retries up to three times after 100 ms timeouts. The server uses a serial receive subscription per peer and remembers the last processed message ID. A duplicate retry is acknowledged again without repeating the application operation. The example intentionally has one in-flight request per client; a production protocol with concurrent/out-of-order requests should use a bounded cache of recent IDs rather than only the last ID.
+
+Both sides use `task.sleep(milliseconds)` to yield while waiting; other runtime tasks and event handlers continue to run. The server retries a queued ACK on bounded-output backpressure. The server stops its receive subscription on the peer close event before destroying the per-peer Channel, so the Channel is not released while an event handler still holds it. The client example is a one-shot runtime task; its temporary Channel is released by runtime cleanup after the event handlers drain.
+
+Runnable examples:
+
+- [`examples/websocket_server_request_ack.fl`](../../examples/websocket_server_request_ack.fl) — native FlatRuntime server on `127.0.0.1:8766`.
+- [`examples/websocket_client_request_ack.fl`](../../examples/websocket_client_request_ack.fl) — client for the paired server; uses the `open` event and can run with native libcurl WebSocket support or the FLEditor browser transport.
+
+The server deliberately waits 150 ms before sending the first ACK to demonstrate why the client retries. Remove that delay in an application that does not need to simulate slow processing.
+
 ## Platform support and build notes
 
 - Native WebSocket client support requires `http=1` and a libcurl build advertising both `ws` and `wss`.
@@ -447,4 +470,4 @@ It creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.
 bin/run_tests 'flvm[94]' -v -e
 ```
 
-The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-94]` range. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
+The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-100]` range. The request/ACK protocol and per-peer Channel cleanup are covered by `flvm#102`; scheduler timers are covered by `flvm#101`. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.

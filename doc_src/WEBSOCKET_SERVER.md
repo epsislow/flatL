@@ -556,3 +556,16 @@ frame. The listener ID remains queryable as `closed`.
 Added `flvm#99` with three simultaneous loopback clients. Each receives an
 independent server CLOSE frame; FlatL observes all three peer close events and
 confirms the listener is closed. Added `examples/websocket_server_shutdown.fl`.
+
+
+## Archive 418 — Listener shutdown concurrency stress
+
+Added `flvm#100` to exercise listener-wide shutdown with twelve simultaneous
+loopback peers. One client drops its TCP connection immediately before the
+shutdown callbacks run; the remaining eleven must each receive a server CLOSE.
+Every peer-open callback invokes `wsServerCloseAll()` so the test also checks
+repeated/idempotent calls after the first callback has stopped the listener.
+The test verifies all twelve peer-close events and the final `closed` listener
+state. It is a regression test for disconnect-vs-shutdown races and concurrent
+peer teardown; it does not change the public API or claim to force outbound
+queue backpressure.

@@ -11,6 +11,7 @@ use native task
   items = [3, 5, 7]
   child = task.spawn(#worker, price, label, items)
   task.wait(child)
+  task.sleep(250)
   state = task.state(child)
   io.outln(state)
   OK
@@ -34,6 +35,7 @@ A native host normally creates and starts the root task through the C `FlatRunti
 | `task.spawnForLimit(...)` | Compatibility helper; same as mode helper followed by positive whole NUMBER `maxActive` | NUMBER — subscription ID | Legacy concurrency helper; prefer `task.spawnFor()` with `mode` and `maxActive` in its options OBJECT |
 | `task.stopFor(subscriptionId)` | Positive whole NUMBER subscription ID | BOOL — `true` when removed | Unregisters the handler and discards queued events; fails if dispatch is currently in progress |
 | `task.wait(taskId)` | Positive whole NUMBER task ID | BOOL — `true` when the wait request is accepted | If the target is non-terminal, the current task enters WAITING and yields to the scheduler. It resumes after the target reaches COMPLETED, FAILED, or CANCELLED. If the target is already terminal, execution continues immediately |
+| `task.sleep(milliseconds)` | Whole NUMBER from `0` to `604800000` (7 days) | BOOL — `true` when the timer is registered | Suspends the current task until its monotonic timer expires. Other runnable tasks continue; zero milliseconds yields to the scheduler once |
 | `task.state(taskId)` | Positive whole NUMBER task ID | NUMBER — `FlatTaskState` numeric value | Queries a task's current lifecycle state |
 | `task.result(taskId)` | Positive whole NUMBER task ID | OBJECT — `{ state, exitCode, termination, diagnostic }` | Returns a terminal task's result summary. It fails while the task is non-terminal or unknown |
 
@@ -94,7 +96,17 @@ The state numbers match the public C enum in `include/flat_task.h`:
 
 `task.wait()` does not block the OS thread. Its native handler asks the runtime to record the dependency, and the VM yields after the native instruction has completed and advanced its instruction pointer. The native call is not repeated after wakeup. A failed or cancelled target also wakes its waiters; use `task.state(id)` after the wait to distinguish its outcome. A task cannot call `task.wait()` while it owns an explicit Channel transaction; the request fails rather than suspending while holding the transaction. See [channel.md](./channel.md) for the scheduler transaction-priority rule.
 
+`task.sleep(milliseconds)` is also a scheduler suspension, not an OS-thread sleep. The runtime records a monotonic wake deadline and returns the task to RUNNABLE when the deadline expires. Other runnable tasks continue executing while this task is asleep. If every task is waiting on a timer, the scheduler idles in bounded sleeps until the nearest deadline (and rechecks external wakeups); it does not spin or create one thread per sleeping task. `task.sleep(0)` yields once and becomes runnable on the next scheduler pass. The accepted range is an integer from 0 through 604800000 milliseconds (seven days); fractional, negative, nonnumeric, and larger values fail with `task.sleep.range` or `task.sleep.args`; using it without a runtime task bridge fails with `task.sleep.context`. Sleeping while holding a Channel transaction is rejected with `task.sleep.failed`, because a task must not suspend while retaining a transaction.
+
 `task.result(taskId)` is available only after the target reaches a terminal state. The returned object contains the numeric task `state`, VM `exitCode`, numeric `termination` (`FlatTermination`), and a `diagnostic` string. The diagnostic is truncated to `FLAT_INLINE_STR_MAX` bytes for this native object. This is execution metadata, not a user-defined block return value; FlatL blocks do not gain a new return-value convention from this API. The C API `flat_runtime_task_result()` continues to expose the complete fixed-size `FlatVmResult` diagnostic.
+
+The timer regression test is `flvm#101`:
+
+```bash
+bin/run_tests 'flvm[101]' -v -e
+```
+
+It checks cooperative interleaving, zero-duration yield, invalid durations, rejection while holding a Channel transaction, and the worker-pool timer path.
 
 Task natives are only available when the VM has a task bridge installed by a runtime-owned task. The FLEditor WASM adapter uses the single-threaded cooperative scheduler; it does not enable `flat_runtime_workers_start()` or browser Web Workers. Native runtime worker mode is a separate host capability and is subject to platform and native-module capability checks. Wait-cycle detection, Channel contention retry, cancellation, and worker-pool lifecycle are implemented and covered by the FLVM integration suite. Runtime Channels are available through `use native channel`; see [channel.md](./channel.md). A Channel ID can be passed as a normal numeric argument to `task.spawn()`.
 

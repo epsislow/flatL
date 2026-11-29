@@ -8,6 +8,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     }
     if (id == FLAT_NATIVE_TASK_SPAWN) return flat_native_task_spawn(ctx);
     if (id == FLAT_NATIVE_TASK_WAIT) return flat_native_task_wait(ctx);
+    if (id == FLAT_NATIVE_TASK_SLEEP) return flat_native_task_sleep(ctx);
     if (id == FLAT_NATIVE_TASK_STATE) return flat_native_task_state(ctx);
     if (id == FLAT_NATIVE_TASK_RESULT) return flat_native_task_result(ctx);
     if (id == FLAT_NATIVE_TASK_SPAWN_FOR) return flat_native_task_spawn_for(ctx);

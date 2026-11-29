@@ -1,0 +1,5 @@
+use native task
+
+#main
+  task.sleep(-1)
+  OK

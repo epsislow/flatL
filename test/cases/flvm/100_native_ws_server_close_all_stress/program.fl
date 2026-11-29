@@ -1,0 +1,27 @@
+-- Close all peers gracefully and stop accepting new connections.
+use native task
+use native sockets
+use native list
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39137, 32)
+  source = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection, listener)
+  OK
+
+#onConnection(event, listenerId)
+  peerId = event.peerId
+  peerSource = event.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, listenerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  OK
+
+#onPeerOpen(event, listenerId)
+  result = sockets.wsServerCloseAll(listenerId)
+  io.outln(result)
+  io.outln(sockets.wsListenerState(listenerId))
+  OK
+
+#onPeerClose(event)
+  io.outln('peer-closed')
+  OK

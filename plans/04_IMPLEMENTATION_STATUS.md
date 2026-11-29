@@ -2215,3 +2215,28 @@ focused regression and full-suite validation remain pending.
 - The marker uses the same suite color as the remaining success markers (green/cyan alternation), and applies to compact and `--each` output.
 - Updated `doc_src/TOOLCHAIN.md` to document `;`, `.`, `F`, and `s` progress markers.
 - Validation: `make -j2 all` PASS; `bin/run_tests json path -e` PASS (59/59); compact `bin/run_tests json path` PASS (59/59); marker and suite-color ANSI behavior checked through a pseudo-terminal; `NO_COLOR` behavior remains supported. Full suite not run for this presentation-only change.
+
+
+## Archive 418 — WebSocket listener shutdown concurrency stress
+
+Added `flvm#100`, a loopback integration stress case with twelve simultaneous
+WebSocket peers. One client disconnects its TCP transport immediately before
+shutdown processing; the other eleven must receive a server CLOSE. Every
+peer-open callback invokes `wsServerCloseAll()`, exercising repeated calls
+after the listener has already crossed the shutdown boundary. The harness
+checks all twelve peer-close events, successful idempotent results, final
+listener state, and runtime/task cleanup.
+
+Validation: `make -j2 all` PASS; `flvm#100` PASS in five consecutive runs;
+`flvm[75,85-100]` PASS (17/17). The test intentionally does not claim to
+force outbound queue backpressure; deterministic backpressure coverage remains
+a separate follow-up.
+
+
+## Archive 419 — scheduler-managed task.sleep and WebSocket request/ACK examples
+
+Added `task.sleep(milliseconds)` to the built-in `task` module. The native accepts an integer duration from 0 through 604800000 ms (seven days), rejects invalid/fractional/negative/out-of-range values, and rejects suspension while the current task owns a Channel transaction. The runtime stores a monotonic wake deadline in the existing task record, transitions the task to WAITING, and wakes it through the scheduler when due. `task.sleep(0)` is a one-pass cooperative yield. The VM advances past the native instruction before yielding, so the sleep native is not replayed. Cooperative and worker-pool schedulers use the same timer state; idle scheduler paths use bounded sleeps rather than spinning or allocating one thread per task.
+
+Added `flvm#101`: verifies parent/child interleaving across different timer deadlines, zero-duration yield, elapsed time, negative-duration panic, and timer wakeup under a two-worker runtime. Added `examples/task_channel/task_sleep.fl`. Added `examples/websocket_server_request_ack.fl` and `examples/websocket_client_request_ack.fl`. The server uses per-peer serial event handling and remembers the last processed message ID so a retry is ACKed again without repeating the application operation. The client waits for the matching `ACK|messageId`, times out, and retries a bounded number of times. The server re-ACKs duplicate IDs without repeating the application operation; both examples stop their relevant event subscriptions on close and destroy the session Channel only after its handler references drain. The examples distinguish queue acceptance from application-level ACK. Added `flvm#102`, which uses a real loopback WebSocket client to send the same request twice, verifies two matching ACK frames, exactly one processing pass, and close-time Channel cleanup.
+
+Validation: `make -j2 all` PASS; the timer, server, client, and FLEditor client examples compile with `bin/flc`; `make docs` PASS (54 sections); `flvm[22-30,37-43,56,75,85-102]` PASS (36/36); `flvm#101` PASS in three consecutive runs and `flvm#102` PASS in three consecutive runs. `flvm#101` covers negative duration and rejection while holding a Channel transaction, as well as cooperative and worker-pool wakeup. `flvm#102` is a real loopback WebSocket integration: two duplicate requests produce two ACK frames, one processing pass, and successful per-peer Channel cleanup. The FLEditor example manifest and Node WASM smoke test include `task_sleep.fl`; `flvm#56` runs it through the one-shot scheduled runtime. The browser request/ACK client is included in the FLEditor example manifest. The `bin/gen_doc_site` Makefile build and docs targets now reapply its executable bit, so `make docs` works after clean extraction/build even when the archive extractor drops Unix mode bits. Emscripten was not installed in this build environment, so a fresh WASM rebuild/Node smoke run was not performed. Full suite not run in this increment.
