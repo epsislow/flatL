@@ -62,6 +62,14 @@ int flat_ws_server_registry_receive(FlatWsServerRegistry *, uint64_t, long, unsi
                                     FlatWsServerMessage *, char *, unsigned long);
 int flat_ws_server_registry_close_peer(FlatWsServerRegistry *, uint64_t);
 int flat_ws_server_registry_close_listener(FlatWsServerRegistry *, uint64_t);
+/* Introspection states: listener 0=unknown, 1=listening, 2=closing, 3=closed;
+ * peer 0=unknown, 1=handshaking, 2=open, 3=closing, 4=closed, 5=failed. */
+int flat_ws_server_registry_listener_state(FlatWsServerRegistry *, uint64_t);
+int flat_ws_server_registry_peer_state(FlatWsServerRegistry *, uint64_t);
+/* Snapshot of non-closed peers belonging to a known listener. Returns -2
+ * when capacity is too small and reports the required count. */
+int flat_ws_server_registry_listener_peers(FlatWsServerRegistry *, uint64_t,
+                                            uint64_t *, size_t, size_t *);
 /* Returns -1 if called from an operation using this registry; otherwise waits
  * for all in-flight operations and destroys all remaining resources. */
 int flat_ws_server_registry_destroy(FlatWsServerRegistry *);

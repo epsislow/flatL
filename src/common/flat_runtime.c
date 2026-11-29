@@ -335,6 +335,9 @@ static int runtime_task_native_socket_listener_source(void *user, uint64_t liste
 static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, int opcode,
                                                   const void *data, size_t length);
 static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id);
+static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id);
+static int runtime_task_native_socket_listener_state(void *user, uint64_t listener_id);
+static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count);
 static FlatChannel *runtime_channel_acquire(FlatRuntime *runtime, FlatChannelId id);
 static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, FlatChannelId id,
                                                        FlatTaskId owner_id);
@@ -2027,6 +2030,9 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_listener_source = runtime_task_native_socket_listener_source;
     bridge.socket_server_send = runtime_task_native_socket_server_send;
     bridge.socket_server_close = runtime_task_native_socket_server_close;
+    bridge.socket_server_peer_state = runtime_task_native_socket_peer_state;
+    bridge.socket_server_listener_state = runtime_task_native_socket_listener_state;
+    bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
     if (flat_vm_set_task_bridge(task->vm, &bridge) != 0) {
         flat_vm_destroy(task->vm);
         free(task);
@@ -3575,6 +3581,15 @@ static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, 
 static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id) {
     return flat_runtime_ws_server_close_peer_queued((FlatRuntime *)user, peer_id, NULL, 0);
 }
+static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id) {
+    return flat_runtime_ws_server_peer_state((FlatRuntime *)user, peer_id);
+}
+static int runtime_task_native_socket_listener_state(void *user, uint64_t listener_id) {
+    return flat_runtime_ws_server_listener_state((FlatRuntime *)user, listener_id);
+}
+static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count) {
+    return flat_runtime_ws_server_listener_peers((FlatRuntime *)user, listener_id, ids, count);
+}
 
 #if FLAT_WITH_WEBSOCKET
 int flat_runtime_ws_supported(void) { return flat_ws_supported(); }
@@ -3997,6 +4012,35 @@ int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listene
     return rc;
 }
 
+int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id) {
+    if (!runtime || !runtime->ws_server_registry) return 0;
+    return flat_ws_server_registry_listener_state(runtime->ws_server_registry, listener_id);
+}
+int flat_runtime_ws_server_peer_state(FlatRuntime *runtime, uint64_t peer_id) {
+    if (!runtime || !runtime->ws_server_registry) return 0;
+    return flat_ws_server_registry_peer_state(runtime->ws_server_registry, peer_id);
+}
+int flat_runtime_ws_server_listener_peers(FlatRuntime *runtime, uint64_t listener_id,
+                                          uint64_t **out_ids, size_t *out_count) {
+    size_t count = 0; uint64_t *ids = NULL; int rc, attempt;
+    if (out_ids) *out_ids = NULL;
+    if (out_count) *out_count = 0;
+    if (!runtime || !runtime->ws_server_registry || !out_ids || !out_count) return -1;
+    for (attempt = 0; attempt < 4; ++attempt) {
+        rc = flat_ws_server_registry_listener_peers(runtime->ws_server_registry, listener_id, NULL, 0, &count);
+        if (rc != -2 && rc != 0) return -1;
+        free(ids); ids = NULL;
+        if (!count) { *out_ids = NULL; *out_count = 0; return 0; }
+        ids = (uint64_t *)calloc(count, sizeof *ids);
+        if (!ids) return -1;
+        rc = flat_ws_server_registry_listener_peers(runtime->ws_server_registry, listener_id, ids, count, &count);
+        if (rc == 0) { *out_ids = ids; *out_count = count; return 0; }
+        if (rc != -2) { free(ids); return -1; }
+    }
+    free(ids);
+    return -1; /* A continuously growing listener prevented a stable snapshot. */
+}
+
 static int runtime_ws_server_next_peer_internal(FlatRuntime *runtime,
                                                  uint64_t *out_listener_id,
                                                  uint64_t *out_peer_id,
@@ -4138,6 +4182,15 @@ int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id) {
 }
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id) {
     (void)runtime; (void)listener_id; return -1;
+}
+int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id) {
+    (void)runtime; (void)listener_id; return 0;
+}
+int flat_runtime_ws_server_peer_state(FlatRuntime *runtime, uint64_t peer_id) {
+    (void)runtime; (void)peer_id; return 0;
+}
+int flat_runtime_ws_server_listener_peers(FlatRuntime *runtime, uint64_t listener_id, uint64_t **ids, size_t *count) {
+    (void)runtime; (void)listener_id; if (ids) *ids = NULL; if (count) *count = 0; return -1;
 }
 int flat_runtime_ws_server_next_peer(FlatRuntime *runtime, uint64_t *out_listener_id,
                                      uint64_t *out_peer_id) {

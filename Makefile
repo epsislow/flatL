@@ -1274,3 +1274,15 @@ test-runtime-ws-global-outbound-budget: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-ws-event-broker
 test-runtime-ws-event-broker: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/093_runtime_ws_event_broker/runtime_ws_event_broker_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
+
+# Validate FlatL WebSocket listener/peer lifecycle introspection.
+.PHONY: test-websocket-server-flatl-state
+test-websocket-server-flatl-state: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/097_native_ws_server_state/ws_server_state_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Validate FlatL listener peer enumeration snapshots.
+.PHONY: test-websocket-server-flatl-peers
+test-websocket-server-flatl-peers: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/098_native_ws_listener_peers/ws_listener_peers_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

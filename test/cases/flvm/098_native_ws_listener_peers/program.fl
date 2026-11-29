@@ -1,0 +1,42 @@
+-- Listener peer enumeration returns a snapshot of live peer IDs.
+use native task
+use native sockets
+use native list
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39131, 16)
+  io.outln(sockets.wsListenerState(listener))
+  io.outln(sockets.wsListenerState(999999))
+  source = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection, listener)
+  OK
+
+#onConnection(event, listenerId)
+  peerId = event.peerId
+  peerSource = event.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId, listenerId)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose, peerId, listenerId)
+  OK
+
+#onPeerOpen(event, peerId, listenerId)
+  peers = sockets.wsListenerPeers(listenerId)
+  io.outln(list.len(peers))
+  io.outln(list.get(peers, 0) == peerId)
+  io.outln(sockets.wsPeerState(peerId))
+  OK
+
+#onPeerMessage(event, peerId)
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  closeQueued = sockets.wsServerClose(peerId)
+  io.outln(closeQueued)
+  OK
+
+#onPeerClose(event, peerId, listenerId)
+  io.outln(sockets.wsPeerState(peerId))
+  remaining = sockets.wsListenerPeers(listenerId)
+  io.outln(list.len(remaining))
+  stopped = sockets.wsStop(listenerId)
+  io.outln(sockets.wsListenerState(listenerId))
+  OK

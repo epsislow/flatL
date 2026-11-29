@@ -1561,6 +1561,33 @@ thread.
 - [x] Demonstrate binding each `peerId` to its peer event handlers and routing each TEXT reply back to the originating peer.
 - [x] Add `flvm#96` with three simultaneous loopback clients, independent TEXT echo verification, and graceful client CLOSE handshakes.
 - [x] Update the sockets reference to distinguish the multi-client session pattern from the single-peer API examples.
-- [ ] Add explicit peer/listener state introspection after defining lifecycle semantics for stopped listeners, closing peers, and recently closed IDs.
 
 **Archive 412 boundary:** FlatL can now demonstrate and test several simultaneous WebSocket peers with independent subscriptions and isolated replies. Listener/peer state introspection remains a separate API design item; no new state-query native is introduced in this archive.
+
+
+### Archive 413 — FlatL WebSocket lifecycle state introspection
+- [x] Add `sockets.wsListenerState(listenerId)` with `listening`, `closing`, `closed`, and `unknown` states.
+- [x] Add `sockets.wsPeerState(peerId)` with `handshaking`, `open`, `closing`, `closed`, `failed`, and `unknown` states.
+- [x] Keep closed registry records queryable until runtime destruction so closed and unknown IDs remain distinguishable.
+- [x] Add `flvm#97` for FlatL-visible state strings and real loopback lifecycle transitions.
+- [x] Add `examples/websocket_server_state.fl` showing listener and peer state queries.
+- [x] Document snapshot semantics and the distinction between peer/listener IDs and event source IDs.
+
+**Archive 413 boundary:** this increment adds read-only lifecycle introspection. It does not add peer enumeration, listener enumeration, or resource ownership changes.
+
+
+### Archive 414 — WebSocket listener peer enumeration
+- [x] Add `sockets.wsListenerPeers(listenerId)` returning a snapshot LIST of live peer IDs for a known listener.
+- [x] Synchronize registry enumeration, exclude closed/shutting-down peers, and handle concurrent growth with bounded retries.
+- [x] Add FlatL integration test `flvm#98` and update native sockets documentation.
+- [x] Validate with `make -j2 all`, `make docs`, and `flvm[75,85-98]` (15/15).
+
+
+### Archive 415 — alternating test-runner suite colors
+- [x] Alternate successful progress dots between green and cyan whenever the selected suite changes, starting with green.
+- [x] Apply suite-based color alternation in both compact and `--each` output modes.
+- [x] Keep failure markers red and skip markers yellow.
+- [x] Detect terminal output and disable ANSI color when stdout is redirected, `NO_COLOR` is present, or `TERM=dumb`.
+- [x] Document the progress-color behavior in `doc_src/TOOLCHAIN.md`.
+
+**Archive 415 boundary:** this is a test-runner presentation change only. Test discovery, ordering, filtering, execution, exit status, and summary counts are unchanged.

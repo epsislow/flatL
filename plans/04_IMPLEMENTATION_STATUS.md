@@ -2141,3 +2141,45 @@ consecutive runs. A full `bin/run_tests -e` run selected 1,215 tests but exceede
 the available five-minute execution window while progressing through the suite;
 it was interrupted by the execution limit, not by a reported test failure. The
 full-suite result is therefore not claimed as PASS.
+
+
+### Archive 413 — WebSocket listener and peer state queries
+
+Added `sockets.wsListenerState(listenerId)` and `sockets.wsPeerState(peerId)`.
+The listener states are `listening`, `closing`, `closed`, and `unknown`; peer
+states are `handshaking`, `open`, `closing`, `closed`, `failed`, and `unknown`.
+The registry retains closed listener/peer records for the lifetime of the
+runtime, which lets callers distinguish a recently closed handle from an
+unknown ID. Queries return snapshots and do not hold resource ownership after
+return. The task-native bridge exposes separate callbacks for peer and listener
+state. Native/browser client socket handles remain separate from server peer
+and listener handles.
+
+Added `flvm#97`, a real loopback test that checks FlatL-visible `listening`,
+`unknown`, and `open` states, then checks `closed` peer and listener states
+from FlatL after the CLOSE event and listener stop. Added
+`examples/websocket_server_state.fl` as a runnable state-inspection pattern.
+
+Validation in this environment: `make -j2 all` PASS; both WebSocket server
+examples compile; `make docs` PASS (54 sections); `flvm[75,85-97]` PASS
+(14/14); and a clean extraction rebuild plus `flvm#97` PASS. A full
+`bin/run_tests -e` run selected 1,216 tests but hit the 300-second execution
+limit while progressing through `flvm#62`; no failure was reported before the
+timeout, so the full-suite result is not claimed as PASS.
+
+
+## Archive 414 — WebSocket listener peer enumeration
+- `sockets.wsListenerPeers(listenerId)` returns a FlatL LIST of live peer IDs for a known listener.
+- Snapshot is synchronized and non-reserving; peers may change state immediately afterward.
+- Registry snapshot retries if peers arrive between sizing and collection; fully closed and registry-shutting-down records are excluded. A peer with queued graceful CLOSE may remain listed until its descriptor is closed.
+- Added `flvm#98` to validate FlatL native list construction and enumeration on a real WebSocket connection.
+- Validation: `make -j2 all` PASS; `make docs` PASS (54 sections); `bin/run_tests 'flvm[75,85-98]' -v -e` PASS (15/15). The full default suite selected 1217 tests but exceeded the 300-second execution limit in this environment after 320 tests, with no reported failure before timeout.
+
+
+## Current checkpoint — archive 415 (2026-11-29)
+
+- Updated `src/run_tests/main.c` so successful progress dots alternate green/cyan by selected suite, starting green; alternation works with and without `--each`.
+- Failure markers remain red and skip markers remain yellow. ANSI color is enabled only for terminal stdout and is disabled by `NO_COLOR` or `TERM=dumb`.
+- Updated `doc_src/TOOLCHAIN.md` with the behavior.
+- Validation: `make -j2 run_tests` PASS; `bin/run_tests 'json[1]' 'path[1]' -e` PASS (2/2); TTY output confirmed green then cyan; `NO_COLOR=1` TTY output contained no ANSI escape sequences.
+- Full suite not run for this presentation-only change.

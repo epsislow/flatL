@@ -519,3 +519,25 @@ keeps these peer operations separate from the client socket operations.
 that queued TEXT, BINARY and CLOSE frames are observed in FIFO order. See
 `examples/websocket_server_echo.fl` and `doc_src/natives/sockets.md` for the
 public FlatL API and complete usage example.
+
+
+## Archive 413 — FlatL listener and peer lifecycle introspection
+
+FlatL now exposes two read-only state queries:
+
+- `sockets.wsListenerState(listenerId)` returns `listening`, `closing`,
+  `closed`, or `unknown`.
+- `sockets.wsPeerState(peerId)` returns `handshaking`, `open`, `closing`,
+  `closed`, `failed`, or `unknown`.
+
+Closed listener and peer records remain queryable until the owning runtime is
+destroyed, so an application can distinguish a recently closed ID from an
+unknown ID. `closing` is observable during asynchronous peer CLOSE-after-flush
+and transport shutdown. State queries are snapshots and do not reserve a
+resource or prevent concurrent lifecycle transitions. Client socket IDs,
+server listener IDs, peer IDs, and event source IDs remain separate handle
+spaces at the API level.
+
+`flvm#97` checks the native string states from FlatL, including unknown IDs,
+open peers, and closed peer/listener states after the CLOSE event and listener stop.
+See `examples/websocket_server_state.fl` for a runnable state-inspection pattern.

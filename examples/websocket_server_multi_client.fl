@@ -3,6 +3,7 @@
 -- Run inside a host that owns and schedules a FlatRuntime.
 use native sockets
 use native task
+use native list
 
 #main
   listener = sockets.wsListen('127.0.0.1', 8765, 128)
@@ -13,6 +14,8 @@ use native task
 
 #onConnection(connection)
   peerId = connection.peerId
+  listenerPeers = sockets.wsListenerPeers(connection.listenerId)
+  io.outln(list.len(listenerPeers))
   peerSource = connection.sourceId
   openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId)
   receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)

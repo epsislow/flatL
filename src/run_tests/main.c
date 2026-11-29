@@ -10,10 +10,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ANSI_GREEN "\x1b[32m"
-#define ANSI_RED "\x1b[31m"
-#define ANSI_YELLOW "\x1b[33m"
-#define ANSI_RESET "\x1b[0m"
+#ifdef _WIN32
+#include <io.h>
+#define RUN_TESTS_ISATTY(fd) _isatty(fd)
+#define RUN_TESTS_FILENO(stream) _fileno(stream)
+#else
+#include <unistd.h>
+#define RUN_TESTS_ISATTY(fd) isatty(fd)
+#define RUN_TESTS_FILENO(stream) fileno(stream)
+#endif
+
+static int g_color_enabled = 1;
+
+#define ANSI_GREEN (g_color_enabled ? "\x1b[32m" : "")
+#define ANSI_CYAN (g_color_enabled ? "\x1b[36m" : "")
+#define ANSI_RED (g_color_enabled ? "\x1b[31m" : "")
+#define ANSI_YELLOW (g_color_enabled ? "\x1b[33m" : "")
+#define ANSI_RESET (g_color_enabled ? "\x1b[0m" : "")
 
 #define DEFAULT_PROGRESS_WIDTH 40
 
@@ -22,6 +35,7 @@ typedef struct {
     int chars_on_line;
     int total;
     int width;
+    const char *dot_color;
 } Progress;
 
 typedef struct {
@@ -177,6 +191,16 @@ static int load_built_mods(const char *repo, BuiltMods *out) {
     return 0;
 }
 
+static int progress_detect_color(void) {
+    const char *no_color = getenv("NO_COLOR");
+    const char *term = getenv("TERM");
+
+    if (no_color != NULL || (term != NULL && strcmp(term, "dumb") == 0)) {
+        return 0;
+    }
+    return RUN_TESTS_ISATTY(RUN_TESTS_FILENO(stdout)) != 0;
+}
+
 static void progress_flush(void) {
     fflush(stdout);
 }
@@ -194,6 +218,7 @@ static void progress_init(Progress *p, int total, int width) {
     p->chars_on_line = 0;
     p->total = total;
     p->width = width > 0 ? width : DEFAULT_PROGRESS_WIDTH;
+    p->dot_color = ANSI_GREEN;
 }
 
 static void progress_on_fail(Progress *p, const FlatCase *c, int verbose, const char *err) {
@@ -216,7 +241,7 @@ static void progress_on_result(Progress *p, int ok, const FlatCase *c, int verbo
         printf("  #%d (%d/%d) %s\n  ", c->id, p->run, p->total, c->desc);
     }
     if (ok) {
-        printf("%s.%s", ANSI_GREEN, ANSI_RESET);
+        printf("%s.%s", p->dot_color ? p->dot_color : "", ANSI_RESET);
     } else {
         printf("%sF%s", ANSI_RED, ANSI_RESET);
     }
@@ -663,6 +688,7 @@ int main(int argc, char **argv) {
                    &show_time, &list_only) != 0) {
         return 2;
     }
+    g_color_enabled = progress_detect_color();
     if (help) {
         print_help(argv[0]);
         filters_free(&filters);
@@ -726,6 +752,7 @@ int main(int argc, char **argv) {
 
     {
         const char *cur_suite = "";
+        int suite_color_index = 0;
         for (i = 0; i < ncases; i++) {
             FlatCase *c = &cases[i];
             char err[512];
@@ -738,15 +765,21 @@ int main(int argc, char **argv) {
             if (!filter_match(&filters, c)) {
                 continue;
             }
-            if (each && strcmp(cur_suite, c->suite) != 0) {
-                if (cur_suite[0] != '\0') {
+            if (strcmp(cur_suite, c->suite) != 0) {
+                if (each && cur_suite[0] != '\0') {
                     progress_finish_line(&progress);
                     printf("\n");
                 }
                 cur_suite = c->suite;
-                progress_init(&progress, count_filtered(cases, ncases, &filters, &categ, cur_suite),
-                              progress_width);
-                printf("%s%s:%s\n", ANSI_YELLOW, c->suite, ANSI_RESET);
+                if (each) {
+                    progress_init(&progress,
+                                  count_filtered(cases, ncases, &filters, &categ, cur_suite),
+                                  progress_width);
+                }
+                progress.dot_color = (suite_color_index++ % 2 == 0) ? ANSI_GREEN : ANSI_CYAN;
+                if (each) {
+                    printf("%s%s:%s\n", ANSI_YELLOW, c->suite, ANSI_RESET);
+                }
             }
 
             {

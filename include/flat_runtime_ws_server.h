@@ -84,6 +84,12 @@ int flat_runtime_ws_server_close_peer_queued(FlatRuntime *runtime, uint64_t peer
                                               char *error, unsigned long error_capacity);
 int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id);
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id);
+/* State values are documented by flat_ws_server_registry.h. */
+int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id);
+int flat_runtime_ws_server_peer_state(FlatRuntime *runtime, uint64_t peer_id);
+/* Allocates a snapshot of live peer IDs for a known listener; caller frees *out_ids. */
+int flat_runtime_ws_server_listener_peers(FlatRuntime *runtime, uint64_t listener_id,
+                                          uint64_t **out_ids, size_t *out_count);
 
 #ifdef __cplusplus
 }

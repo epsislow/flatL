@@ -13,7 +13,7 @@ Socket operations require FlatL code to run in a task owned by `FlatRuntime`. A 
 
 ## API inventory
 
-These are all functions currently registered by the `sockets` native module. The client functions operate on **client socket IDs**; the server functions operate on **listener IDs** or return **event source IDs**. These numeric handles are different resource types and are not interchangeable.
+These are all functions currently registered by the `sockets` native module. The client functions operate on **client socket IDs**; server functions operate on **listener IDs** or **peer IDs**, while `wsSource()` returns an **event source ID**. These numeric handles are different resource types and are not interchangeable.
 
 | Function | Arguments | Return value | Applies to | Summary |
 |---|---|---|---|---|
@@ -28,6 +28,9 @@ These are all functions currently registered by the `sockets` native module. The
 | `sockets.wsServerSend(peerId, message)` | server peer ID NUMBER, message STRING | BOOL | Server | Queues one TEXT frame without blocking; returns false on bounded-queue backpressure. |
 | `sockets.wsServerSendBinary(peerId, bytes)` | server peer ID NUMBER, bytes STRING | BOOL | Server | Queues one BINARY frame, preserving stored byte length; returns false on backpressure. |
 | `sockets.wsServerClose(peerId)` | server peer ID NUMBER | BOOL | Server | Queues a CLOSE frame and closes after all queued output flushes; returns false on backpressure. |
+| `sockets.wsPeerState(peerId)` | server peer ID NUMBER | STRING | Server | Returns `handshaking`, `open`, `closing`, `closed`, `failed`, or `unknown`. |
+| `sockets.wsListenerState(listenerId)` | listener ID NUMBER | STRING | Server | Returns `listening`, `closing`, `closed`, or `unknown`. |
+| `sockets.wsListenerPeers(listenerId)` | listener ID NUMBER | LIST of peer ID NUMBERs | Server | Returns a snapshot of live peers belonging to the listener. |
 
 Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
 
@@ -191,6 +194,75 @@ closeQueued = sockets.wsServerClose(peerId)
 
 Returns `true` when CLOSE was queued, or `false` when the bounded outgoing queue cannot accept it. Invalid arguments or an unknown/already-closing peer fail with `sockets.wsServerClose.args` or `sockets.wsServerClose.failed`. The function does not wait for the network flush.
 
+### `sockets.wsPeerState(peerId)`
+
+Returns the current lifecycle state of a server peer without changing it. The
+peer ID must be a positive numeric server peer handle; client socket IDs and
+event source IDs are not accepted as peer handles.
+
+```flat
+state = sockets.wsPeerState(peerId)
+-- state: 'handshaking', 'open', 'closing', 'closed', 'failed', or 'unknown'
+```
+
+The states mean:
+
+- `handshaking`: the peer was accepted but its HTTP Upgrade has not completed.
+- `open`: the WebSocket Upgrade completed and the peer accepts operations.
+- `closing`: a graceful CLOSE is queued or the transport is being shut down.
+- `closed`: the peer's descriptor has been closed. Closed records remain
+  queryable until the owning runtime is destroyed.
+- `failed`: the Upgrade failed and the peer has not yet been removed from the
+  registry by runtime cleanup.
+- `unknown`: the ID does not identify a peer in this runtime.
+
+The state is a snapshot; it can change immediately after the call returns.
+Invalid argument syntax fails with `sockets.wsPeerState.args`.
+
+### `sockets.wsListenerState(listenerId)`
+
+Returns the lifecycle state of a native server listener:
+
+```flat
+state = sockets.wsListenerState(listenerId)
+-- state: 'listening', 'closing', 'closed', or 'unknown'
+```
+
+`listening` means the listener is accepting connections. `closing` means stop
+has begun but descriptor cleanup is not complete. `closed` means the listener
+has been closed; its ID remains queryable until runtime destruction. An ID
+unknown to this runtime returns `unknown`. The result is a snapshot and does
+not reserve the listener or prevent a concurrent stop. Invalid argument
+syntax fails with `sockets.wsListenerState.args`.
+
+
+### `sockets.wsListenerPeers(listenerId)`
+
+Returns a LIST containing the IDs of peers currently owned by the listener. The
+list is a point-in-time snapshot; it is not a live view and does not reserve the
+peers. Peers whose descriptors have already been closed or whose registry shutdown
+has begun are excluded. A peer with a graceful CLOSE queued can still appear
+until its queued output flushes and the descriptor closes. A peer can transition
+to `closing` or `closed` immediately after the snapshot is returned, so check
+`wsPeerState(peerId)` before acting on an individual entry.
+
+```flat
+peers = sockets.wsListenerPeers(listener)
+count = list.len(peers)
+i = 0
+while i < count
+  peerId = list.get(peers, i)
+  io.outln(sockets.wsPeerState(peerId))
+  math.calc('i + 1') -> i
+end
+```
+
+A known listener with no live peers returns an empty list. A listener ID that
+was never registered in this runtime fails with `sockets.wsListenerPeers.failed`;
+invalid argument syntax fails with `sockets.wsListenerPeers.args`. The runtime
+retries a snapshot if new peers arrive during enumeration and reports failure
+if the listener keeps growing too quickly to obtain a stable bounded snapshot.
+
 ## Events and `task.spawnFor()`
 
 WebSocket events use the common source kind `'socket'`. Register a handler with:
@@ -263,7 +335,7 @@ notification contains a distinct `peerId` and `sourceId`; register peer handlers
 inside the connection callback so each client receives its own subscriptions.
 The additional `peerId` argument is bound to each callback task explicitly.
 
-The runnable multi-client example is [`examples/websocket_server_multi_client.fl`](../../examples/websocket_server_multi_client.fl).
+The runnable multi-client example is [`examples/websocket_server_multi_client.fl`](../../examples/websocket_server_multi_client.fl). The lifecycle query example is [`examples/websocket_server_state.fl`](../../examples/websocket_server_state.fl).
 It accepts multiple simultaneous clients, installs independent `open`, `receive`,
 `close` and `error` handlers for every peer, and echoes TEXT messages to the
 originating peer only. The listener and each peer have separate event sources;

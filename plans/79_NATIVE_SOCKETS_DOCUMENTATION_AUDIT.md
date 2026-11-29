@@ -48,3 +48,12 @@ The server peer API is now implemented and registered: `wsServerSend`,
 `wsServerSendBinary`, and `wsServerClose`. The canonical Native Sockets page
 was extended with signatures, arguments, return values, error/backpressure
 semantics, queue limits, UTF-8 behavior and a runnable native TEXT echo example.
+
+
+## Archive 413 follow-up
+
+The API inventory now includes `wsPeerState()` and `wsListenerState()`. The
+canonical reference documents all lifecycle values, closed-versus-unknown ID
+semantics, snapshot behavior, and argument errors. `flvm#97` verifies the
+FlatL-visible state values and the loopback server lifecycle. The sockets
+module now registers thirteen functions.

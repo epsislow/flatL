@@ -1,0 +1,36 @@
+-- Listener and peer state introspection, including unknown and closing states.
+use native task
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39130, 16)
+  io.outln(sockets.wsListenerState(listener))
+  io.outln(sockets.wsListenerState(999999))
+  source = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection, listener)
+  OK
+
+#onConnection(event, listenerId)
+  peerId = event.peerId
+  peerSource = event.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen, peerId)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose, peerId, listenerId)
+  OK
+
+#onPeerOpen(event, peerId)
+  io.outln(sockets.wsPeerState(peerId))
+  OK
+
+#onPeerMessage(event, peerId)
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  closeQueued = sockets.wsServerClose(peerId)
+  io.outln(closeQueued)
+  OK
+
+#onPeerClose(event, peerId, listenerId)
+  io.outln(sockets.wsPeerState(peerId))
+  stopped = sockets.wsStop(listenerId)
+  io.outln(sockets.wsListenerState(listenerId))
+  OK

@@ -380,4 +380,61 @@ static void peer_send_queue_clear(FlatWsServerRegistry *r, WsPeerRec *p) {
  * destruction for every record, including peers closed earlier by the caller. */
 int flat_ws_server_registry_close_peer(FlatWsServerRegistry*r,uint64_t id){WsPeerRec*p;if(!r)return -1;flat_mutex_lock(&r->mutex);for(p=r->peers;p&&p->id!=id;p=p->next){}if(!p||p->closing){flat_mutex_unlock(&r->mutex);return -1;}p->closing=1;if(p->value!=(intptr_t)-1)flat_ws_server_peer_shutdown(p->value);while(p->active)flat_cond_wait(&r->cond,&r->mutex);{intptr_t fd=p->value;FlatWsServerUpgrade *upgrade=p->upgrade;FlatWsServerFrameReader *reader=p->frame_reader;p->upgrade=NULL;p->frame_reader=NULL;p->value=(intptr_t)-1;flat_mutex_unlock(&r->mutex);flat_mutex_lock(&p->send_mutex);peer_send_queue_clear(r, p);flat_mutex_unlock(&p->send_mutex);if(upgrade)flat_ws_server_upgrade_destroy(upgrade);if(reader)flat_ws_server_frame_reader_destroy(reader);flat_ws_server_peer_close(fd);/* Keep per-peer mutexes alive until registry_destroy(). Closed peer records remain in the registry, whose final teardown owns their one-time mutex destruction. */}return 0;}
 int flat_ws_server_registry_close_listener(FlatWsServerRegistry*r,uint64_t id){WsListenerRec*p;if(!r)return -1;flat_mutex_lock(&r->mutex);for(p=r->listeners;p&&p->id!=id;p=p->next){}if(!p||p->closing){flat_mutex_unlock(&r->mutex);return -1;}p->closing=1;flat_ws_server_listener_shutdown(p->value);while(p->active)flat_cond_wait(&r->cond,&r->mutex);{FlatWsServerListener*value=p->value;p->value=NULL;flat_ws_server_listener_close(value);flat_mutex_unlock(&r->mutex);}return 0;}
+int flat_ws_server_registry_listener_state(FlatWsServerRegistry *r, uint64_t id) {
+    WsListenerRec *l;
+    int state = 0;
+    if (!r || !id) return 0;
+    flat_mutex_lock(&r->mutex);
+    for (l = r->listeners; l; l = l->next) {
+        if (l->id == id) { state = !l->value ? 3 : (l->closing ? 2 : 1); break; }
+    }
+    flat_mutex_unlock(&r->mutex);
+    return state;
+}
+
+int flat_ws_server_registry_listener_peers(FlatWsServerRegistry *r, uint64_t listener_id,
+                                            uint64_t *ids, size_t capacity, size_t *out_count) {
+    WsListenerRec *l; WsPeerRec *p; size_t count = 0;
+    if (out_count) *out_count = 0;
+    if (!r || !listener_id || !out_count || (capacity && !ids)) return -1;
+    flat_mutex_lock(&r->mutex);
+    for (l = r->listeners; l && l->id != listener_id; l = l->next) {}
+    if (!l) { flat_mutex_unlock(&r->mutex); return -1; }
+    for (p = r->peers; p; p = p->next) {
+        if (p->listener_id != listener_id || p->closing || p->value == (intptr_t)-1) continue;
+        if (count < capacity) ids[count] = p->id;
+        count++;
+    }
+    *out_count = count;
+    flat_mutex_unlock(&r->mutex);
+    return count > capacity ? -2 : 0;
+}
+
+int flat_ws_server_registry_peer_state(FlatWsServerRegistry *r, uint64_t id) {
+    WsPeerRec *p;
+    int state = 0, closing = 0, closed = 0, upgrade_status = 0, close_after_flush = 0;
+    if (!r || !id) return 0;
+    flat_mutex_lock(&r->mutex);
+    for (p = r->peers; p; p = p->next) if (p->id == id) break;
+    if (p) { p->active++; closing = p->closing; closed = p->value == (intptr_t)-1; }
+    flat_mutex_unlock(&r->mutex);
+    if (!p) return 0;
+    if (closed) state = 4;
+    else if (closing) state = 3;
+    else {
+        flat_mutex_lock(&p->receive_mutex);
+        upgrade_status = p->upgrade_status;
+        flat_mutex_unlock(&p->receive_mutex);
+        flat_mutex_lock(&p->send_mutex);
+        close_after_flush = p->close_after_flush;
+        flat_mutex_unlock(&p->send_mutex);
+        if (close_after_flush) state = 3;
+        else if (upgrade_status == 2) state = 2;
+        else if (upgrade_status < 0) state = 5;
+        else state = 1;
+    }
+    release_op(r, &p->active);
+    return state;
+}
+
 int flat_ws_server_registry_destroy(FlatWsServerRegistry*r){WsListenerRec*l;WsPeerRec*p;if(!r)return -1;flat_mutex_lock(&r->mutex);r->closing=1;for(l=r->listeners;l;l=l->next){l->closing=1;if(l->value)flat_ws_server_listener_shutdown(l->value);}for(p=r->peers;p;p=p->next){p->closing=1;if(p->value!=(intptr_t)-1)flat_ws_server_peer_shutdown(p->value);}for(;;){unsigned busy=0;for(l=r->listeners;l;l=l->next)busy+=l->active;for(p=r->peers;p;p=p->next)busy+=p->active;if(!busy)break;flat_cond_wait(&r->cond,&r->mutex);}flat_mutex_unlock(&r->mutex);while((l=r->listeners)!=NULL){r->listeners=l->next;if(l->value)flat_ws_server_listener_close(l->value);free(l);}while((p=r->peers)!=NULL){r->peers=p->next;if(p->upgrade)flat_ws_server_upgrade_destroy(p->upgrade);if(p->frame_reader)flat_ws_server_frame_reader_destroy(p->frame_reader);if(p->value!=(intptr_t)-1)flat_ws_server_peer_close(p->value);peer_send_queue_clear(r, p);flat_mutex_destroy(&p->receive_mutex);flat_mutex_destroy(&p->send_mutex);free(p);}flat_cond_destroy(&r->cond);flat_mutex_destroy(&r->mutex);free(r);return 0;}

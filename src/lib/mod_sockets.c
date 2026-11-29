@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 static int sockets_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
@@ -288,4 +289,54 @@ int flat_native_sockets_ws_server_close(FlatNativeCtx *ctx) {
     if (rc < 0) return sockets_fail(ctx, "sockets.wsServerClose.failed");
     sockets_ok(ctx);
     return flat_value_set_bool(ctx->out, rc == 0);
+}
+
+static int sockets_state_value(FlatNativeCtx *ctx, int state, int peer) {
+    static const char *peer_states[] = { "unknown", "handshaking", "open", "closing", "closed", "failed" };
+    static const char *listener_states[] = { "unknown", "listening", "closing", "closed" };
+    const char *value;
+    if (peer) value = state >= 0 && state <= 5 ? peer_states[state] : "unknown";
+    else value = state >= 0 && state <= 3 ? listener_states[state] : "unknown";
+    sockets_ok(ctx);
+    return flat_value_set_str_inline(ctx->out, value, strlen(value));
+}
+int flat_native_sockets_ws_peer_state(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    int state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_peer_state || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.wsPeerState.args");
+    state = ctx->task_bridge->socket_server_peer_state(ctx->task_bridge->user, id);
+    return sockets_state_value(ctx, state, 1);
+}
+int flat_native_sockets_ws_listener_state(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    int state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_listener_state || parse_id(ctx, ctx->inner, &id) != 0)
+        return sockets_fail(ctx, "sockets.wsListenerState.args");
+    state = ctx->task_bridge->socket_server_listener_state(ctx->task_bridge->user, id);
+    return sockets_state_value(ctx, state, 0);
+}
+
+int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx) {
+    uint64_t listener_id = 0, *ids = NULL; size_t count = 0, i;
+    FlatValue *items = NULL; uint32_t list_id = 0; int rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->coll || !ctx->pool || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_listener_peers ||
+        parse_id(ctx, ctx->inner, &listener_id) != 0)
+        return sockets_fail(ctx, "sockets.wsListenerPeers.args");
+    rc = ctx->task_bridge->socket_server_listener_peers(ctx->task_bridge->user, listener_id, &ids, &count);
+    if (rc != 0 || count > 1000000u) { free(ids); return sockets_fail(ctx, "sockets.wsListenerPeers.failed"); }
+    if (count) {
+        items = (FlatValue *)calloc(count, sizeof *items);
+        if (!items) { free(ids); return sockets_fail(ctx, "sockets.wsListenerPeers.memory"); }
+        for (i = 0; i < count; ++i) flat_value_set_number(&items[i], (double)ids[i]);
+    }
+    free(ids);
+    rc = flat_list_build(ctx->coll, ctx->pool, items, (int)count, &list_id);
+    free(items);
+    if (rc != 0) return sockets_fail(ctx, "sockets.wsListenerPeers.memory");
+    sockets_ok(ctx);
+    return flat_value_set_list(ctx->out, list_id);
 }
