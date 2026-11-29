@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP client/server runtime integration implemented in part  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, and bounded multi-address fallback; multi-client stress and platform validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -328,4 +328,15 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Apply one monotonic deadline across hostname resolution and nonblocking TCP handshake.
 - [x] Expire in-flight DNS/connect peers from a runtime-owned timer worker.
 - [x] Publish one timeout error followed by close; `tcpClose()` continues to cancel pending work by ID.
-- [ ] Retry subsequent DNS addresses after asynchronous connect failure.
+- [x] Retry subsequent DNS addresses after asynchronous connect failure, preserving the original connect deadline and trying at most 16 unique IPv4/IPv6 candidates.
+
+
+### Archive 433 — TCP DNS address fallback
+
+- [x] Preserve a bounded, deduplicated list of up to 16 IPv4/IPv6 addresses returned by DNS.
+- [x] Attempt candidates in resolver order; immediate socket/connect/poller failures advance to the next candidate.
+- [x] When a nonblocking connect fails asynchronously, close/remove its descriptor and continue with the next candidate.
+- [x] Keep the original monotonic connect deadline across all candidate attempts.
+- [x] Publish `open` only after a candidate connects; publish one `error` then `close` only after all candidates fail or the common deadline expires.
+- [x] Extend `flvm#112` with deterministic loopback fallback coverage using a refused first port and a listening second port.
+- [ ] Multi-client stress/fault injection and Windows runtime validation remain open.

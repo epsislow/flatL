@@ -2,8 +2,16 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-432-tcp-connect-deadline.zip`  
+**Arhivă curentă:** `flatL-main-433-tcp-dns-address-fallback.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 433 (2026-11-29)
+
+- DNS results are copied into a bounded list of up to 16 unique IPv4/IPv6 candidates owned by the TCP peer. Resolver list memory is released after copying; peer candidate storage is released on close, timeout, failure, or runtime teardown.
+- Candidate attempts are nonblocking. Immediate failures advance synchronously to the next candidate; asynchronous connect errors remove and close the failed descriptor, then register the next candidate with the same peer ID/source ID. The original monotonic connect deadline is preserved across every attempt.
+- `open` is published only when one candidate connects. If all candidates fail, the peer is removed and receives one `error` (`operation='connect'`) followed by `close`. Timeout still terminates the entire operation with `category='timeout'`.
+- Added deterministic two-address loopback fallback coverage to `flvm#112`: the first candidate targets a recently released local port and the second targets an active local listener.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-112]` PASS (6/6); `flvm[071-074]` PASS (4/4); `flvm[085-090]` PASS (6/6); `flvm[091-106]` PASS (16/16); `flvm#112` passed five additional consecutive repetitions. 1274 tests are discovered; the full suite, full Emscripten link, and Windows runtime validation were not run.
 
 ## Networking checkpoint — archive 432 (2026-11-29)
 

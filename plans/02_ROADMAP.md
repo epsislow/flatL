@@ -1797,3 +1797,13 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Multi-client stress/fault injection and Windows runtime validation remain open.
 
 **Archive 432 boundary:** TCP hostname resolution and connection establishment now share one bounded, monotonic deadline. The operating-system `getaddrinfo()` call itself remains non-interruptible; the runtime can expire and remove the peer while the resolver worker finishes, and runtime destruction still joins that worker before teardown.
+
+
+### Archive 433 — TCP DNS address fallback
+
+- [x] Copy at most 16 unique IPv4/IPv6 resolver results into runtime-owned peer state.
+- [x] Retry the next address after immediate or asynchronous connection failure; each candidate gets a fresh nonblocking descriptor.
+- [x] Keep one original monotonic deadline for DNS plus all connection attempts; no retry extends the timeout.
+- [x] Publish `open` only on successful connection and emit a single terminal `error`/`close` after exhaustion.
+- [x] Add deterministic loopback regression coverage to `flvm#112`.
+- [ ] Multi-client stress/fault injection, Windows runtime validation, and full-suite validation remain pending.

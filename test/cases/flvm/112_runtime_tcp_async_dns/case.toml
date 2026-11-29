@@ -1,6 +1,6 @@
 suite = "flvm"
 id = 112
-desc = "runtime-owned async DNS, hostname TCP client connect, deadline expiry and error/close ordering"
+desc = "runtime-owned async DNS, multi-address TCP connect fallback, deadline expiry and error/close ordering"
 kind = "exec"
 cmd = "make -s test-runtime-tcp-async-dns TEST_BIN={tmp}/runtime_tcp_async_dns_test && {tmp}/runtime_tcp_async_dns_test"
 expect_exit = 0

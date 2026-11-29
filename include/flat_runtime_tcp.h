@@ -46,6 +46,9 @@ int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_i
 #ifdef FLAT_RUNTIME_TESTING
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id);
+int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,
+                                           uint16_t second_port, uint32_t timeout_ms,
+                                           uint64_t *out_socket_id, uint64_t *out_source_id);
 #endif
 
 #ifdef __cplusplus

@@ -60,7 +60,10 @@ int main(void) {
     uint64_t client = 0, client_source = 0, open_sub = 0, accepted = 0, accepted_source = 0;
     uint64_t cancelled_client = 0, cancelled_source = 0;
     uint64_t timeout_client = 0, timeout_source = 0, timeout_error_sub = 0, timeout_close_sub = 0;
-    uint16_t port = 0;
+    uint64_t fallback_listener = 0, fallback_listener_source = 0, fallback_listener_sub = 0;
+    uint64_t fallback_reserve_listener = 0, fallback_client = 0, fallback_source = 0;
+    uint64_t fallback_open_sub = 0, fallback_accepted = 0, fallback_accepted_source = 0;
+    uint16_t port = 0, fallback_port = 0, rejected_port = 0;
     int rc = 1;
     unsigned char payload[] = {'C', 0, 'L', 0xff};
     unsigned char received[sizeof payload];
@@ -113,6 +116,39 @@ int main(void) {
         }
         flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
     }
+    /* Force the first IPv4 candidate to a recently closed local port. Its
+     * asynchronous refusal must advance to the second candidate, where the
+     * loopback server is listening, without resetting the original deadline. */
+    if (flat_runtime_tcp_listen(rt, "127.0.0.1", 0, 16, &fallback_listener,
+                                &fallback_listener_source, &fallback_port) != 0 || !fallback_port ||
+        flat_runtime_event_subscribe(rt, fallback_listener_source, "socket", "connection",
+                                     &fallback_listener_sub) != 0 ||
+        flat_runtime_tcp_listen(rt, "127.0.0.1", 0, 4, &fallback_reserve_listener,
+                                &listener_source, &rejected_port) != 0 || !rejected_port ||
+        flat_runtime_tcp_stop(rt, fallback_reserve_listener) != 0 ||
+        flat_runtime_tcp_test_connect_fallback(rt, rejected_port, fallback_port, 5000,
+                                               &fallback_client, &fallback_source) != 0 ||
+        !fallback_client || !fallback_source ||
+        flat_runtime_event_subscribe(rt, fallback_source, "socket", "open", &fallback_open_sub) != 0 ||
+        wait_pending(rt, fallback_open_sub) != 0 ||
+        wait_pending(rt, fallback_listener_sub) != 0 ||
+        flat_runtime_tcp_peer_state(rt, fallback_client) != 1)
+        goto done;
+    if (flat_runtime_event_next(rt, fallback_listener_sub, coll, pool, NULL, &event) != 1 ||
+        get_number(coll, &event, "socketId", &fallback_accepted) != 0 ||
+        get_number(coll, &event, "sourceId", &fallback_accepted_source) != 0 ||
+        !fallback_accepted || !fallback_accepted_source)
+        goto done;
+    flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
+    if (flat_runtime_event_next(rt, fallback_open_sub, coll, pool, NULL, &event) != 1 ||
+        event.tag != VAL_NULL)
+        goto done;
+    flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
+    if (flat_runtime_tcp_close(rt, fallback_client) != 0 ||
+        flat_runtime_tcp_close(rt, fallback_accepted) != 0 ||
+        flat_runtime_tcp_stop(rt, fallback_listener) != 0)
+        goto done;
+
     /* Deterministically exercise the runtime-owned connect deadline and event order. */
     if (flat_runtime_tcp_test_pending_timeout(rt, 30, &timeout_client, &timeout_source) != 0 ||
         !timeout_client || !timeout_source ||
