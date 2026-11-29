@@ -2240,3 +2240,35 @@ Added `task.sleep(milliseconds)` to the built-in `task` module. The native accep
 Added `flvm#101`: verifies parent/child interleaving across different timer deadlines, zero-duration yield, elapsed time, negative-duration panic, and timer wakeup under a two-worker runtime. Added `examples/task_channel/task_sleep.fl`. Added `examples/websocket_server_request_ack.fl` and `examples/websocket_client_request_ack.fl`. The server uses per-peer serial event handling and remembers the last processed message ID so a retry is ACKed again without repeating the application operation. The client waits for the matching `ACK|messageId`, times out, and retries a bounded number of times. The server re-ACKs duplicate IDs without repeating the application operation; both examples stop their relevant event subscriptions on close and destroy the session Channel only after its handler references drain. The examples distinguish queue acceptance from application-level ACK. Added `flvm#102`, which uses a real loopback WebSocket client to send the same request twice, verifies two matching ACK frames, exactly one processing pass, and close-time Channel cleanup.
 
 Validation: `make -j2 all` PASS; the timer, server, client, and FLEditor client examples compile with `bin/flc`; `make docs` PASS (54 sections); `flvm[22-30,37-43,56,75,85-102]` PASS (36/36); `flvm#101` PASS in three consecutive runs and `flvm#102` PASS in three consecutive runs. `flvm#101` covers negative duration and rejection while holding a Channel transaction, as well as cooperative and worker-pool wakeup. `flvm#102` is a real loopback WebSocket integration: two duplicate requests produce two ACK frames, one processing pass, and successful per-peer Channel cleanup. The FLEditor example manifest and Node WASM smoke test include `task_sleep.fl`; `flvm#56` runs it through the one-shot scheduled runtime. The browser request/ACK client is included in the FLEditor example manifest. The `bin/gen_doc_site` Makefile build and docs targets now reapply its executable bit, so `make docs` works after clean extraction/build even when the archive extractor drops Unix mode bits. Emscripten was not installed in this build environment, so a fresh WASM rebuild/Node smoke run was not performed. Full suite not run in this increment.
+
+
+## Archive 420 — deterministic WebSocket close-all backpressure recovery
+
+Added `flvm#103`, an integration test for partial listener-wide shutdown under
+real bounded outbound-queue backpressure. The test uses a `FLAT_RUNTIME_TESTING`
+only seam to pause WRITE readiness for one peer, fills that peer's 256-frame
+queue, and leaves a second peer writable. The first `flat_runtime_ws_server_close_all()`
+call must queue CLOSE for the writable peer, return `1` for partial backpressure,
+and leave the blocked peer open. The harness verifies the first peer receives
+exactly one CLOSE, resumes WRITE readiness for the blocked peer, drains every
+previously accepted TEXT frame, retries close-all until it returns `0`, and
+verifies the blocked peer receives exactly one CLOSE. It also checks repeated
+close-all idempotence, no extra frames, final closed peer states, and runtime
+cleanup. The test-only pause/resume hooks are compiled only in testing runtime
+objects and are not part of the production API or ABI.
+
+Updated `doc_src/natives/sockets.md` with a retry loop using
+`task.sleep(25)` so applications yield while outbound queues drain instead of
+busy-waiting. Updated the roadmap and implementation status.
+
+Validation: `make -j2 all` PASS; `make docs` PASS (54 sections);
+`flvm[75,85-103]` PASS (20/20); `flvm[1-59]` PASS (59/59);
+`flvm[60-84]` PASS (25/25); `flvm#103` PASS in five consecutive runs;
+`flc[11,12,14,16,17,19]` PASS (6/6). The `flvm#84` WASM feature-gate
+stub was extended with `emscripten_get_now()` after the new monotonic timer
+clock exposed that missing test stub. A full `make test` run selected 1222
+cases but exceeded this environment's 300-second execution limit after 348
+cases; the first attempt also exposed lost executable bits on shell scripts in
+the extracted working copy. All repository shell scripts were restored as
+executable and the six affected boundary tests were rerun successfully. The
+full suite is not claimed as completed in this environment.

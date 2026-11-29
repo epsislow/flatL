@@ -1630,3 +1630,14 @@ thread.
 - [x] Add `flvm#102` with two real loopback requests sharing one message ID; verify two ACK frames, one application processing pass, and peer Channel cleanup.
 
 **Archive 419 boundary:** this increment adds a general-purpose scheduler timer primitive and uses it to demonstrate an application-level WebSocket ACK protocol. It does not add transport-level delivery guarantees: an ACK is an application message, and successful `wsSend`/`wsServerSend` only reports queue/transport acceptance according to each API's documented behavior.
+
+
+### Archive 420 — deterministic WebSocket close-all backpressure recovery
+- [x] Add a test-only runtime hook to pause WRITE readiness for one peer; keep the hook absent from production builds and public APIs.
+- [x] Add `flvm#103` to fill one peer's bounded queue deterministically while a second peer remains writable.
+- [x] Verify the first `wsServerCloseAll()` attempt returns partial backpressure after queuing CLOSE for the unblocked peer.
+- [x] Resume the blocked peer, drain its accepted frames, retry shutdown, and verify it receives exactly one CLOSE.
+- [x] Verify repeated close-all calls do not emit duplicate CLOSE frames and all peer records reach `closed`.
+- [x] Document a `task.sleep()`-based retry pattern that yields instead of busy-waiting.
+
+**Archive 420 boundary:** this increment adds deterministic regression coverage for the existing retryable close-all contract. No production WebSocket API or queue limit is changed; the WRITE pause/resume seam exists only in `FLAT_RUNTIME_TESTING` builds.

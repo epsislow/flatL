@@ -227,6 +227,22 @@ to each peer's `close` event if the application needs to observe completion. The
 listener is stopped as part of this operation; use `wsServerClose(peerId)` when
 you want to close an individual peer while leaving the listener active.
 
+A `false` result is a flow-control outcome, not a terminal shutdown failure. Use
+a scheduler yield between retries so queued frames can drain without busy-waiting:
+
+```flat
+allQueued = false
+while not allQueued
+  allQueued = sockets.wsServerCloseAll(listener)
+  if not allQueued
+    task.sleep(25)
+  end
+end
+```
+
+A successful retry does not enqueue another CLOSE for peers that accepted one on
+an earlier attempt. The listener remains closed throughout the retry sequence.
+
 Runnable example: [`examples/websocket_server_shutdown.fl`](../../examples/websocket_server_shutdown.fl). The first TEXT message requests server shutdown.
 
 ### `sockets.wsPeerState(peerId)`

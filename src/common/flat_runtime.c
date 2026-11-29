@@ -191,6 +191,9 @@ struct FlatRuntime {
     int ws_broker_dispatching;
     FlatRuntimeWsPeerLifecycle *ws_peer_lifecycles;
     FlatRuntimeWsListenerLifecycle *ws_listener_lifecycles;
+#ifdef FLAT_RUNTIME_TESTING
+    uint64_t ws_test_paused_peer_writes;
+#endif
 #endif
     FlatReadyQueue ready_queue;
     unsigned active_runs;
@@ -227,6 +230,8 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                                      uint64_t max_quanta, uint64_t *out_quanta,
                                      int worker_mode);
 static void *runtime_worker_main(void *opaque);
+static void runtime_lock(FlatRuntime *runtime);
+static void runtime_unlock(FlatRuntime *runtime);
 
 #ifdef FLAT_RUNTIME_TESTING
 static int runtime_test_create_fail_after = -1;
@@ -244,6 +249,37 @@ void flat_runtime_test_worker_fail_join_after(int successful_joins) {
 void flat_runtime_test_worker_join_delay_ms(int delay_ms) {
     atomic_store(&runtime_test_join_delay_ms, delay_ms > 0 ? delay_ms : 0);
 }
+
+#if FLAT_WITH_WS_SERVER
+void flat_runtime_test_ws_server_pause_peer_writes(FlatRuntime *runtime, uint64_t peer_id) {
+    intptr_t descriptor = (intptr_t)-1;
+    if (!runtime || !peer_id || !runtime->ws_server_registry || !runtime->io_service) return;
+    runtime_lock(runtime);
+    if (flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+            peer_id, &descriptor) == 0) {
+        runtime->ws_test_paused_peer_writes = peer_id;
+        (void)flat_io_service_modify(runtime->io_service, descriptor,
+            FLAT_IO_EVENT_READ, (UINT64_C(1) << 63) | peer_id);
+    }
+    runtime_unlock(runtime);
+}
+
+void flat_runtime_test_ws_server_resume_peer_writes(FlatRuntime *runtime, uint64_t peer_id) {
+    intptr_t descriptor = (intptr_t)-1;
+    if (!runtime || !peer_id || !runtime->ws_server_registry || !runtime->io_service) return;
+    runtime_lock(runtime);
+    if (runtime->ws_test_paused_peer_writes == peer_id &&
+        flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+            peer_id, &descriptor) == 0) {
+        runtime->ws_test_paused_peer_writes = 0;
+        (void)flat_io_service_modify(runtime->io_service, descriptor,
+            FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
+            (UINT64_C(1) << 63) | peer_id);
+    }
+    runtime_unlock(runtime);
+    (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+}
+#endif
 #endif
 
 static int runtime_worker_thread_create(FlatThread *thread, FlatThreadFn fn, void *arg) {
@@ -623,7 +659,11 @@ static int runtime_ws_queue_control_response(FlatRuntime *runtime, uint64_t peer
         rc = flat_ws_server_registry_send_enqueue(runtime->ws_server_registry,
             peer_id, opcode, data, length, NULL, 0);
     }
-    if (rc == 0 && flat_io_service_modify(runtime->io_service, descriptor,
+    if (rc == 0
+#ifdef FLAT_RUNTIME_TESTING
+        && runtime->ws_test_paused_peer_writes != peer_id
+#endif
+        && flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
             FLAT_RUNTIME_WS_PEER_TOKEN | peer_id) != 0) {
         (void)flat_io_service_remove(runtime->io_service, descriptor);
@@ -4000,7 +4040,11 @@ int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
     }
     rc = flat_ws_server_registry_send_enqueue(runtime->ws_server_registry,
         peer_id, opcode, data, length, error, error_capacity);
-    if (rc == 0 && flat_io_service_modify(runtime->io_service, descriptor,
+    if (rc == 0
+#ifdef FLAT_RUNTIME_TESTING
+        && runtime->ws_test_paused_peer_writes != peer_id
+#endif
+        && flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
             FLAT_RUNTIME_WS_PEER_TOKEN | peer_id) != 0) {
         (void)flat_io_service_remove(runtime->io_service, descriptor);

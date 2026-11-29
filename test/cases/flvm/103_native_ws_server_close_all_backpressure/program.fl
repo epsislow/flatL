@@ -1,0 +1,7 @@
+-- Runtime-owned listener used by the C integration harness to force a
+-- deterministic per-peer outbound queue backpressure condition.
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39138, 8)
+  OK

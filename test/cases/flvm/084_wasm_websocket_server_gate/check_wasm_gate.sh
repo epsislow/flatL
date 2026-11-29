@@ -7,6 +7,7 @@ nm=${NM:-nm}
 
 cat > "$tmp/emscripten.h" <<'EOF'
 static inline void emscripten_sleep(unsigned int ms) { (void)ms; }
+static inline double emscripten_get_now(void) { return 1.0; }
 EOF
 
 "$cc" -std=c11 -Wall -Wextra \
