@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 115
+desc = "TCP queued DNS cancellation suppresses late events and runtime teardown drains queued resolver work"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-resolver-lifecycle TEST_BIN={tmp}/runtime_tcp_resolver_lifecycle_test && {tmp}/runtime_tcp_resolver_lifecycle_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-resolver-lifecycle-OK"

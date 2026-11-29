@@ -1250,6 +1250,11 @@ test-runtime-tcp-multi-client: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-tcp-resolver-queue: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/114_runtime_tcp_resolver_queue/runtime_tcp_resolver_queue_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# TCP resolver cancellation and runtime teardown with queued DNS work.
+.PHONY: test-runtime-tcp-resolver-lifecycle
+test-runtime-tcp-resolver-lifecycle: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/115_runtime_tcp_resolver_lifecycle/runtime_tcp_resolver_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Runtime-owned bounded asynchronous DNS resolver and hostname TCP connect.
 .PHONY: test-runtime-tcp-async-dns
 test-runtime-tcp-async-dns: $(FLVM_TEST_COMMON_OBJ_TESTING)

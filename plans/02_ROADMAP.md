@@ -1829,3 +1829,12 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Add broader connect-cancellation/runtime-destroy race injection and Windows runtime validation.
 
 **Archive 435 boundary:** the fixed 32-job queue limit and rejection behavior are deterministically covered. The test gate is compiled only in `FLAT_RUNTIME_TESTING`; it does not add a production API. It does not yet cover resolver cancellation races or full runtime teardown while `getaddrinfo()` is blocked.
+
+
+### Archive 436 — TCP queued resolver cancellation and teardown
+
+- Add `flvm#115` to cancel a hostname connect while its resolver job is still queued. The test verifies one immediate `close`, no `error`, and no duplicate terminal event after the resolver workers resume and drain the canceled job.
+- Add a teardown scenario that pauses both resolver workers, queues hostname connects, and destroys the runtime. Teardown must wake and join the workers and free queued jobs and resolving peers.
+- Keep the deterministic pause hook and test target behind `FLAT_RUNTIME_TESTING`; no production FlatL API is added.
+
+**Archive 436 boundary:** queued cancellation and queued-work teardown are covered. This does not simulate cancellation while the OS `getaddrinfo()` call is actively blocked; that call remains non-interruptible and the worker is joined during runtime destruction. Windows runtime validation and broader transport fault injection remain open.

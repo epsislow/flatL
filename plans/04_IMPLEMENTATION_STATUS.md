@@ -2435,3 +2435,11 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - `flvm#112` verifies `localhost` resolution over IPv6 loopback and binary bidirectional delivery.
 - Connect deadlines/timeouts and trying alternate resolved addresses after asynchronous connect failure remain pending.
 - Validation in this checkpoint: `make all -j2` PASS; `flvm[111-112]` PASS (2/2); broader TCP/WebSocket regressions pending.
+
+
+## Archive 436 — TCP queued resolver lifecycle
+
+- Added `flvm#115` for logical `tcpClose()` cancellation while a DNS job is queued. It verifies the canceled peer receives one `close` event, no `error`, and no late/duplicate terminal event after resolver workers resume.
+- Added a runtime teardown scenario with both resolver workers held and eight queued hostname connections. Destruction wakes/joins the workers and releases queued jobs and resolving peers.
+- Test-only resolver pause remains guarded by `FLAT_RUNTIME_TESTING`; no production API was added.
+- Active `getaddrinfo()` remains non-interruptible; the test does not claim to interrupt it. Windows runtime validation and broader transport fault injection remain pending.

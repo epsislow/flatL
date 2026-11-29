@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, and a 16-client concurrency test; fault injection and platform validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued cancellation and queued-work teardown; deeper active-resolver race and platform validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -280,12 +280,14 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Test asynchronous `localhost` resolution against an IPv4 loopback listener, binary delivery, address fallback and deadline ordering (`flvm#112`).
 - [x] Stress two resolver workers with 16 concurrent hostname clients; verify distinct peer/source IDs and bidirectional binary event delivery (`flvm#113`).
 - [x] Deterministically saturate all 32 waiting DNS queue slots, verify the 33rd connect is rejected with cleared output IDs, then release workers and verify all admitted jobs terminate with one error/close pair (`flvm#114`).
+- [x] Cancel a hostname connect while its job is still queued; verify it publishes exactly one close and no late error/duplicate close after workers resume (`flvm#115`).
+- [x] Destroy a runtime with resolver workers paused and queued hostname jobs; verify teardown wakes and joins workers and releases queued jobs/peers (`flvm#115`).
 - [x] Add inbound publication pause/retry and binary-safe regression coverage in `flvm#108`.
 - [x] Add a runtime-owned bounded asynchronous DNS resolver queue (2 workers, 32 queued jobs), hostname support, logical `tcpClose()` cancellation and teardown joins.
 - [x] Add connect timeout/deadline handling across DNS and TCP handshake.
 - [x] Retry across multiple resolved addresses after asynchronous connect failure, preserving the common deadline.
 - [x] Add a 16-client concurrent hostname-connect and bidirectional event-isolation test.
-- [ ] Add broader transport fault injection, cancellation/teardown race coverage, and Windows runtime validation.
+- [ ] Add active-`getaddrinfo()` cancellation/teardown race coverage, broader transport fault injection, and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.
