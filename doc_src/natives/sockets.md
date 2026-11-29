@@ -1,6 +1,6 @@
 # Native module `sockets`
 
-The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener, peer event bridge, and nonblocking peer send/close API and listener-wide graceful shutdown**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
+The `sockets` module provides runtime-owned raw TCP client/server streams and WebSocket client/server connections. TCP is part of the native runtime and does not depend on the optional HTTP/WebSocket build. WebSocket client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The WebSocket server listener and all raw TCP operations are native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
 
 Declare the modules in the source header:
 
@@ -13,10 +13,21 @@ Socket operations require FlatL code to run in a task owned by `FlatRuntime`. A 
 
 ## API inventory
 
-These are all functions currently registered by the `sockets` native module. The client functions operate on **client socket IDs**; server functions operate on **listener IDs** or **peer IDs**, while `wsSource()` returns an **event source ID**. These numeric handles are different resource types and are not interchangeable.
+These are all functions currently registered by the `sockets` native module. TCP and WebSocket use separate APIs and resource registries. Client socket IDs, server peer IDs, listener IDs, and event source IDs are distinct numeric handle types and are not interchangeable.
 
 | Function | Arguments | Return value | Applies to | Summary |
 |---|---|---|---|---|
+| `sockets.tcpConnect(host, port, timeoutMs?)` | host STRING, port NUMBER, optional timeout NUMBER | NUMBER — client `socketId` | TCP client | Starts a nonblocking TCP connection; hostname resolution is asynchronous. |
+| `sockets.tcpPeerSource(socketId)` | client socket ID NUMBER | NUMBER — `sourceId` | TCP client | Returns the event source for `open`, `receive`, `error`, and `close`. |
+| `sockets.tcpListen(host, port, backlog?)` | bind host STRING, port NUMBER, optional backlog NUMBER | NUMBER — `listenerId` | TCP server | Starts a native nonblocking TCP listener; port `0` requests an ephemeral port. |
+| `sockets.tcpSource(listenerId)` | listener ID NUMBER | NUMBER — `sourceId` | TCP server | Returns the event source for accepted `connection` events. |
+| `sockets.tcpBoundPort(listenerId)` | listener ID NUMBER | NUMBER — bound port | TCP server | Returns the actual local port, including an ephemeral port selected for port `0`. |
+| `sockets.tcpStop(listenerId)` | listener ID NUMBER | BOOL | TCP server | Stops accepting new connections; existing peers remain open. |
+| `sockets.tcpSend(peerId, bytes)` | client socket ID or server peer ID NUMBER, binary-safe STRING | BOOL | TCP client/server | Queues bytes in order; returns false on bounded outbound-queue backpressure. |
+| `sockets.tcpShutdownWrite(peerId)` | client socket ID or server peer ID NUMBER | BOOL | TCP client/server | Queues a write-side FIN after previously accepted bytes flush; reads may continue. |
+| `sockets.tcpClose(peerId)` | client socket ID or server peer ID NUMBER | BOOL | TCP client/server | Force-closes the peer and discards queued output. |
+| `sockets.tcpPeerState(peerId)` | client socket ID or server peer ID NUMBER | STRING | TCP client/server | Returns `connecting`, `open`, `read-eof`, or `unknown`. |
+| `sockets.tcpListenerState(listenerId)` | listener ID NUMBER | STRING | TCP server | Returns `listening`, `stopped`, or `unknown`. |
 | `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
 | `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. |
 | `sockets.wsSend(socketId, message)` | client socket ID NUMBER, message STRING | BOOL | Client | Sends one TEXT frame. |
@@ -34,6 +45,268 @@ These are all functions currently registered by the `sockets` native module. The
 | `sockets.wsServerCloseAll(listenerId)` | listener ID NUMBER | BOOL | Server | Stops the listener and queues graceful CLOSE for every live peer; returns false if any peer hits backpressure. |
 
 Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Use `wsServerCloseAll()` to stop a listener and gracefully close its current peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
+
+## Raw TCP API
+
+Raw TCP is a byte stream, not a message protocol. TCP does not preserve the
+boundaries of application writes: one `tcpSend()` can be observed as multiple
+`receive` events, and several writes can be coalesced into one event. If an
+application needs records, define framing (for example a fixed-size header,
+length prefix, delimiter with escaping, or an application protocol).
+
+All TCP operations require a task running inside a `FlatRuntime`. They are
+available on native builds; browser WASM does not expose arbitrary TCP sockets.
+TCP uses the runtime-owned nonblocking I/O service and bounded queues. The I/O
+thread publishes events but never executes FlatL handlers.
+
+### `sockets.tcpConnect(host, port, timeoutMs?)`
+
+Starts a client connection and returns a positive `socketId` immediately. The
+connection proceeds asynchronously; subscribe to `open` and `error` before
+waiting for completion. `host` accepts numeric IPv4/IPv6 addresses and hostnames.
+
+| Argument | Type | Default | Valid range / meaning |
+|---|---|---:|---|
+| `host` | STRING | — | Non-empty IPv4/IPv6 address or hostname. |
+| `port` | NUMBER | — | Whole number from `1` to `65535`. |
+| `timeoutMs` | NUMBER | `10000` | Whole milliseconds from `1` to `300000`; one deadline covers DNS and all connect attempts. |
+
+Hostnames are resolved by two runtime-owned workers and a queue of at most 32
+pending jobs. Up to 16 unique IPv4/IPv6 candidates are retained and attempted
+in resolver order. The same monotonic deadline applies across DNS and candidate
+fallback. Queue saturation or invalid setup fails the native call. A completed
+connection publishes `open`; a terminal connect failure publishes `error`
+followed by `close`. `tcpClose()` logically cancels queued or active resolver
+work; an OS `getaddrinfo()` already in progress is not interruptible, so runtime
+teardown joins the worker after the OS call returns.
+
+```flat
+socketId = sockets.tcpConnect('localhost', 8766, 5000)
+peerSource = sockets.tcpPeerSource(socketId)
+openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, socketId)
+receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onReceive)
+errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError)
+closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose)
+
+#onOpen(event, socketId)
+  queued = sockets.tcpSend(socketId, 'hello')
+  io.outln(queued)
+  OK
+```
+
+`tcpConnect()` returns the client socket handle, not the event source; call
+`tcpPeerSource()` to obtain the source used by `task.spawnFor()`.
+
+### `sockets.tcpPeerSource(socketId)`
+
+Returns the stable event source associated with a client socket. It is valid
+while the peer record is owned by the runtime. Subscribe to `open`, `receive`,
+`error`, and `close` events. The `open` event is a one-shot notification; the
+runtime retains it until the first matching subscription. The client peer's
+`open` event has a null payload; connection metadata is not currently exposed
+as a separate client event object.
+
+```flat
+peerSource = sockets.tcpPeerSource(socketId)
+openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen)
+```
+
+Invalid or unknown socket IDs fail with `sockets.tcpPeerSource.args` or
+`sockets.tcpPeerSource.peer`.
+
+### `sockets.tcpListen(host, port, backlog?)`
+
+Creates a native TCP listener and returns a positive `listenerId`.
+
+| Argument | Type | Default | Valid range / meaning |
+|---|---|---:|---|
+| `host` | STRING | — | Numeric IPv4/IPv6 bind address, or `*` for IPv4 wildcard bind. |
+| `port` | NUMBER | — | Whole number from `0` to `65535`; `0` requests an ephemeral port. |
+| `backlog` | NUMBER | `128` | Whole number from `1` to `1024`. |
+
+```flat
+listenerId = sockets.tcpListen('127.0.0.1', 8766, 128)
+listenerSource = sockets.tcpSource(listenerId)
+connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+```
+
+The listener begins accepting asynchronously. `listenerId` is not a peer ID or
+event source ID. Use `tcpBoundPort()` to discover the actual port when `0` was
+requested. A listener can accept multiple simultaneous peers; each accepted
+peer receives its own `socketId` and event `sourceId`.
+
+### `sockets.tcpSource(listenerId)`
+
+Returns the stable event source for the listener's `connection` events. The
+connection callback receives an OBJECT with `transport`, `listenerId`,
+`socketId`, `sourceId`, `remoteAddress`, `remotePort`, `localAddress`, and
+`localPort`. Subscribe to each peer's events inside the connection handler.
+
+```flat
+#onConnection(connection)
+  peerId = connection.socketId
+  peerSource = connection.sourceId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerData, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  OK
+```
+
+### `sockets.tcpBoundPort(listenerId)`
+
+Returns the actual local TCP port assigned to a listener. This is especially
+useful when the listener was created with port `0`, allowing a client or test
+to connect without hard-coding an available port.
+
+```flat
+listenerId = sockets.tcpListen('127.0.0.1', 0)
+port = sockets.tcpBoundPort(listenerId)
+io.outln(port)
+```
+
+Unknown listeners fail with `sockets.tcpBoundPort.listener`; malformed IDs
+fail with `sockets.tcpBoundPort.args`.
+
+### `sockets.tcpStop(listenerId)`
+
+Stops accepting new connections and closes the listening descriptor. It does
+not close peers that were already accepted; those peers can continue sending
+and receiving until they close or the runtime is destroyed.
+
+```flat
+stopped = sockets.tcpStop(listenerId)
+```
+
+Returns `true` when the listener is stopped. This is not a graceful close of
+all clients. There is no TCP `tcpServerCloseAll()` API in the current module;
+track peer IDs from `connection` events and close them individually if needed.
+
+### `sockets.tcpSend(peerId, bytes)`
+
+Queues the exact bytes for a client socket or accepted server peer. The payload
+must be a FlatL STRING; its stored byte length is used, so embedded NUL and
+non-text bytes are preserved. Accepted calls are sent in order. The function
+is nonblocking and returns `true` when the complete payload is accepted into
+bounded output queues, or `false` when backpressure prevents accepting it.
+A `true` result is not proof of remote receipt or application processing.
+Retry a `false` result only when the application has a suitable retry/wakeup
+strategy; do not spin in a tight loop.
+
+```flat
+queued = sockets.tcpSend(peerId, event.data)
+queued == true #.accepted
+jump #backpressure
+#or.#accepted
+  OK
+#backpressure
+  io.outln('TCP output queue is full; retry later')
+  OK
+```
+
+Current outbound limits are 1 MiB per peer and 16 MiB across the runtime.
+Rejected payloads are not partially accepted.
+
+### `sockets.tcpShutdownWrite(peerId)`
+
+Requests an orderly write-half shutdown. A FIN is sent only after bytes already
+accepted by `tcpSend()` have flushed. The peer can still receive data from the
+remote side after its local write side is shut down. This is useful for
+request/response protocols where the client signals that it has finished
+sending but still expects a response.
+
+```flat
+sockets.tcpSend(peerId, requestBytes)
+sockets.tcpShutdownWrite(peerId)
+```
+
+Returns `true` when the shutdown request is accepted. Further sends on that
+write side are rejected. This does not close the read side.
+
+### `sockets.tcpClose(peerId)`
+
+Force-closes a client socket or accepted server peer. It does not wait for
+queued output to flush and does not promise remote delivery. It also logically
+cancels a pending client connection or hostname resolution; an already-running
+OS resolver call may finish later, but its result is discarded after the peer
+ID is rechecked.
+
+```flat
+closed = sockets.tcpClose(peerId)
+```
+
+Returns `true` on successful close. Use `tcpShutdownWrite()` instead when the
+application needs to flush queued bytes and half-close gracefully.
+
+### `sockets.tcpPeerState(peerId)`
+
+Returns a STRING snapshot:
+
+- `connecting` — a client connection is still resolving or establishing;
+- `open` — the peer can currently transfer data;
+- `read-eof` — the remote write side has closed; local writes may still work;
+- `unknown` — the ID is not a live peer in this runtime.
+
+```flat
+state = sockets.tcpPeerState(peerId)
+```
+
+This is an instantaneous snapshot, not a reservation; the peer can transition
+immediately after the call.
+
+### `sockets.tcpListenerState(listenerId)`
+
+Returns `listening`, `stopped`, or `unknown`. `stopped` means the listener no
+longer accepts new peers; it says nothing about peers accepted earlier.
+
+```flat
+state = sockets.tcpListenerState(listenerId)
+```
+
+## TCP events and stream behavior
+
+TCP events use source kind `'socket'`, the same scheduler bridge as WebSocket,
+but their payloads are stream-oriented:
+
+| Event | Source | Payload | Meaning |
+|---|---|---|---|
+| `connection` | `tcpSource(listenerId)` | OBJECT with `listenerId`, `socketId`, `sourceId`, local/remote address and port, `transport:'tcp'` | A new server peer was accepted. |
+| `open` | peer source | NULL | A client connect completed or accepted server peer became available. |
+| `receive` | peer source | OBJECT `{transport:'tcp', data, eof}` | A stream chunk arrived, or `eof:true` indicates remote write-side FIN. |
+| `error` | peer source | OBJECT `{transport:'tcp', operation, category, message}` | A terminal or operation-specific transport failure. |
+| `close` | peer source | NULL | The peer was closed. |
+
+For `receive`, a non-empty `data` value is a binary-safe STRING. `eof` is
+`false` for data chunks and `true` for read-side EOF. TCP can deliver data and
+EOF as separate events. Do not treat EOF as an immediate full-duplex close:
+the local write side can remain usable. A terminal local close produces the
+peer `close` lifecycle event.
+
+The event broker applies bounded subscription queues. With a `wait` subscriber
+queue full, TCP retains at most one pending read chunk (up to 16 KiB) per peer,
+pauses READ readiness and retries publication after the scheduler consumes an
+event. A hard `error` overflow or failure to retain/re-arm closes the peer
+rather than silently dropping stream bytes. The runtime outbound limits are
+1 MiB per peer and 16 MiB globally.
+
+## Paired raw TCP examples
+
+The repository contains a runnable echo pair:
+
+- [`examples/raw_tcp_server_echo.fl`](../../examples/raw_tcp_server_echo.fl) — listens on `127.0.0.1:8766`, accepts multiple clients, and echoes every received byte chunk to the same peer.
+- [`examples/raw_tcp_client_echo.fl`](../../examples/raw_tcp_client_echo.fl) — connects to `localhost:8766`, waits for `open`, sends a request and accumulates the echoed stream until it matches the request.
+
+Run both under separate native hosts that each create and schedule a
+`FlatRuntime`: start the server host first, then the client host. The server
+prints the selected bound port. The client uses `localhost`, so the runtime's
+asynchronous DNS path is exercised even though the server binds explicitly to
+IPv4 loopback. Both programs need a runtime host; running them directly with a
+standalone VM command does not install the socket task bridge.
+
+The echo server handles arbitrary stream chunks, but the client example uses a
+single short text payload for clarity. Real protocols should add message framing
+and handle partial logical messages across multiple `receive` events. For
+binary protocols, use byte strings from the native `bytes` module; `tcpSend()`
+will preserve embedded zero bytes.
 
 ## WebSocket client API
 
@@ -324,7 +597,7 @@ if the listener keeps growing too quickly to obtain a stable bounded snapshot.
 
 ## Events and `task.spawnFor()`
 
-WebSocket events use the common source kind `'socket'`. Register a handler with:
+TCP and WebSocket events use the common source kind `'socket'`. Register a handler with:
 
 ```flat
 task.spawnFor(sourceId, 'socket', eventName, #handler, options?, arg1, ...)
@@ -478,9 +751,20 @@ The server deliberately waits 150 ms before sending the first ACK to demonstrate
 - FLEditor WASM enables `FLAT_WITH_WEBSOCKET=1` with `FLAT_WASM_BROWSER_WEBSOCKET=1` and uses the browser WebSocket API instead of libcurl. It does not require pthreads. Client connection establishment is asynchronous and browser CSP/mixed-content policies still apply. Browser WASM does not implement `wsListen()`.
 - The `sockets` and `task` natives require a runtime task bridge. Standalone VM execution without a runtime task bridge cannot use these operations.
 - Native client handshake is synchronous; browser client handshake is asynchronous. Native send has a fixed 10-second timeout; browser `WebSocket.send()` queues data synchronously and has no configurable send timeout.
-- TCP and UDP are not implemented by this module yet.
+- Raw TCP is available in native builds through the `tcp*` functions documented above. UDP is not implemented yet.
 
 ## Testing
+
+The raw TCP native/runtime regression group is `flvm#107` through `flvm#118`:
+
+```bash
+bin/run_tests 'flvm[107-118]' -e -v
+```
+
+It covers the nonblocking transport, server event bridge, FlatL native server
+and client APIs, binary echo, DNS fallback and deadlines, 16 concurrent clients,
+resolver queue saturation, cancellation, active-worker teardown and parallel
+resolver lifecycle stress, and compilation of the paired client/server examples (`flvm#118`). The paired examples are documented above.
 
 The runtime-owned FlatL bridge probe is:
 

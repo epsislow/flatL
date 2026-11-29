@@ -2,10 +2,10 @@
 
 **Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, asynchronous DNS, connect deadlines, bounded multi-address fallback, 16 concurrent clients, resolver queue saturation, and queued/active-job lifecycle tests implemented. Windows runtime validation remains; UDP is pending.
 
-This document tracks the implementation boundary for raw sockets. The current
-`native sockets` module remains WebSocket-specific; raw TCP streams and UDP
-datagrams are separate transports and must not inherit WebSocket frame or
-message semantics. See [the implementation plan](../plans/80_RAW_SOCKET_TRANSPORTS.md).
+This document tracks the implementation boundary for raw sockets. The `native
+sockets` module now exposes raw TCP streams alongside WebSocket APIs. UDP
+datagrams remain a separate transport and must not inherit WebSocket frame or
+TCP byte-stream semantics. See [the implementation plan](../plans/80_RAW_SOCKET_TRANSPORTS.md).
 
 ## TCP foundation (80.2)
 
@@ -181,11 +181,11 @@ C event bridge and inbound backpressure), `flvm#109` (FlatL TCP native listener 
 `flvm#112` (asynchronous DNS, multi-address fallback and deadline ordering), and
 `flvm#113` (16 concurrent hostname clients and isolated peer event sources),
 `flvm#114` (resolver queue saturation), `flvm#115` (queued cancellation and
-teardown), `flvm#116` (active resolver ownership), and `flvm#117` (parallel
-active-worker teardown stress). Run them through the repository test runner:
+teardown), `flvm#116` (active resolver ownership), `flvm#117` (parallel
+active-worker teardown stress), and `flvm#118` (compile the paired FlatL client/server echo examples). Run them through the repository test runner:
 
 ```sh
-bin/run_tests 'flvm[107-117]' -e -v
+bin/run_tests 'flvm[107-118]' -e -v
 ```
 
 The test covers a nonblocking IPv4 loopback connection, accept, binary-safe
@@ -217,4 +217,11 @@ The suite covers nonblocking TCP transport, runtime listener/client event bridge
 
 `flvm#117` repeats 12 runtime lifecycles. In each iteration it queues two hostname connects, waits until both resolver workers have dequeued and own their jobs, closes one peer and checks its single `close`/no `error` outcome, then destroys the runtime while both workers are still held before `getaddrinfo()`. This exercises simultaneous worker shutdown and peer cleanup repeatedly without depending on external DNS timing. The test uses only the existing `FLAT_RUNTIME_TESTING` pause/observation controls; no production API or TCP behavior changes. It does not simulate interruption of a system resolver call already in progress.
 
-Run the expanded regression group with `bin/run_tests 'flvm[107-117]' -e -v`.
+Run the expanded regression group with `bin/run_tests 'flvm[107-118]' -e -v`.
+
+
+### Archive 439 — complete native sockets TCP reference and paired examples
+
+The native sockets reference now documents the complete registered `tcp*` FlatL API alongside the existing WebSocket API: client connect and peer source, server listen/source/bound-port/stop, binary-safe send, write-half shutdown, force close, and peer/listener state inspection. Each TCP function has its own contract, arguments, return value, error/queue behavior and usage sample. The page also documents the TCP event payloads, byte-stream framing rules, DNS worker/queue/deadline limits, inbound/outbound backpressure, native-only platform boundary and runtime task requirement.
+
+Added `examples/raw_tcp_client_echo.fl` as the client counterpart to `examples/raw_tcp_server_echo.fl`. The client connects to `localhost:8766`, subscribes to its peer source, waits for `open`, sends a payload, accumulates receive chunks, checks the echo, and cleans up subscriptions and state. Both examples compile with `bin/flc`; `flvm#118` keeps this compile check in the normal test runner. The docs site page is regenerated from `doc_src/natives/sockets.md` by `make docs`; the paired example links are relative to the repository examples directory.

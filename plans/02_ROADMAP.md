@@ -1860,3 +1860,14 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Windows runtime validation, broader cross-platform stress, and full-suite validation remain open.
 
 **Archive 438 boundary:** simultaneous active-worker cancellation and teardown are now exercised repeatedly. The test does not interrupt an OS `getaddrinfo()` call already in progress. UDP remains the next transport milestone after remaining TCP platform validation.
+
+
+### Archive 439 — native sockets TCP documentation and paired examples
+
+- [x] Expand `doc_src/natives/sockets.md` so the API inventory includes every registered raw TCP native as well as WebSocket functions.
+- [x] Document each TCP function individually: parameters, defaults/ranges, return values, state values, event source usage, failure/backpressure behavior, cancellation, half-close, and runtime/platform constraints.
+- [x] Document TCP event payloads and byte-stream semantics, including why `receive` event boundaries are not application message boundaries.
+- [x] Add `examples/raw_tcp_client_echo.fl` to pair with `examples/raw_tcp_server_echo.fl`; the client resolves `localhost`, waits for `open`, sends, accumulates echoed stream chunks, and cleans up.
+- [x] Compile both examples with `bin/flc`, add `flvm#118` as a regression compile check, and regenerate `docs/doc_site` through `make docs`.
+
+**Archive 439 boundary:** documentation and example increment only; no TCP transport behavior or native API signatures change. UDP remains unimplemented.

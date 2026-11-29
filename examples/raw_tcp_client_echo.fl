@@ -1,0 +1,140 @@
+-- Native FlatL raw TCP byte-stream echo client.
+-- Connects to examples/raw_tcp_server_echo.fl on 127.0.0.1:8766.
+-- Run inside a host that owns and schedules a FlatRuntime.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  socketId = sockets.tcpConnect('localhost', 8766, 5000)
+  peerSource = sockets.tcpPeerSource(socketId)
+  state = channel.create()
+  channel.set(state, 'opened', false)
+  channel.set(state, 'response', '')
+  channel.set(state, 'error', '')
+  channel.set(state, 'closed', false)
+
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, state)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError, state)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose, state)
+
+  ticks = 0
+  jump #wait_open
+
+#wait_open
+  opened = channel.var(state, 'opened')
+  opened == true #.ready
+  jump #send_payload
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.open_failed
+  jump #connection_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.open_wait_more
+  jump #connection_failed
+
+#or.#wait_open.ready
+  jump #send_payload
+
+#or.#wait_open.open_failed
+  jump #connection_failed
+
+#or.#wait_open.open_wait_more
+  task.sleep(10)
+  jump #wait_open
+
+#send_payload
+  payload = 'hello from FlatL TCP client'
+  sent = sockets.tcpSend(socketId, payload)
+  sent == true #.queued
+  jump #wait_echo
+
+#or.#send_payload.queued
+  jump #send_failed
+
+#wait_echo
+  response = channel.var(state, 'response')
+  response == payload #.received
+  jump #echo_success
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.echo_failed
+  jump #connection_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.echo_wait_more
+  jump #echo_timeout
+
+#or.#wait_echo.received
+  jump #echo_success
+
+#or.#wait_echo.echo_failed
+  jump #connection_failed
+
+#or.#wait_echo.echo_wait_more
+  task.sleep(10)
+  jump #wait_echo
+
+#echo_success
+  io.outln('TCP echo received:')
+  io.outln(response)
+  ? sockets.tcpClose(socketId)
+  jump #cleanup
+
+#echo_timeout
+  io.outln('TCP echo timed out')
+  ? sockets.tcpClose(socketId)
+  FAIL
+
+#connection_failed
+  io.outln('TCP connection failed:')
+  io.outln(channel.var(state, 'error'))
+  jump #cleanup_failed
+
+#send_failed
+  io.outln('TCP send failed or outbound queue is full')
+  ? sockets.tcpClose(socketId)
+  FAIL
+
+#cleanup
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state) -> destroyed
+  destroyed == true #.cleanup_ok
+  OK
+
+#or.#cleanup.cleanup_ok
+  task.sleep(10)
+  jump #cleanup
+
+#cleanup_failed
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state) -> destroyed
+  destroyed == true #.cleanup_failed_ok
+  FAIL
+
+#or.#cleanup_failed.cleanup_failed_ok
+  task.sleep(10)
+  jump #cleanup_failed
+
+#onOpen(event, state)
+  channel.set(state, 'opened', true)
+  OK
+
+#onReceive(event, state)
+  data = channel.var(state, 'response')
+  data = str.concat(data, event.data)
+  channel.set(state, 'response', data)
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event.message)
+  OK
+
+#onClose(event, state)
+  channel.set(state, 'closed', true)
+  OK

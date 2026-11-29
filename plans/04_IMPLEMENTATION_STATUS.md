@@ -1,3 +1,11 @@
+## Archive 439 — native sockets TCP documentation and paired examples
+
+- Expanded `doc_src/natives/sockets.md` with the full registered TCP native inventory and individual API reference for all 11 `tcp*` functions.
+- Added TCP-specific event payload and byte-stream semantics, DNS/connect deadline behavior, bounded queue/backpressure, half-close, cancellation, runtime task and native-only platform notes.
+- Added `examples/raw_tcp_client_echo.fl`, paired with `examples/raw_tcp_server_echo.fl`, for a separate FlatL TCP client/server echo demonstration.
+- Both TCP examples compile with `bin/flc`; new `flvm#118` keeps this compile check in the repository test runner. `make all -j2` PASS, `make docs` PASS (55 sections), and `flvm[107-118]` PASS (12/12; 1280 discovered).
+- No transport implementation or native signatures changed. Termux validation of the example pair remains pending.
+
 # Task Runtime — stadiul implementării
 
 **Ultima actualizare:** 2026-11-29  
