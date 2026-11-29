@@ -1591,3 +1591,19 @@ thread.
 - [x] Document the progress-color behavior in `doc_src/TOOLCHAIN.md`.
 
 **Archive 415 boundary:** this is a test-runner presentation change only. Test discovery, ordering, filtering, execution, exit status, and summary counts are unchanged.
+
+
+### Archive 416 — Listener-wide graceful WebSocket shutdown
+- [x] Add `sockets.wsServerCloseAll(listenerId)` to stop accepting new peers and queue CLOSE for every live upgraded peer.
+- [x] Make partial backpressure explicit (`false`) and the operation retryable without disturbing peers already closing.
+- [x] Close peers that are still handshaking/failed at the transport layer because they cannot receive a WebSocket CLOSE frame.
+- [x] Add `flvm#99` with three simultaneous clients and verify all receive CLOSE plus all peer close events.
+- [x] Add `examples/websocket_server_shutdown.fl` and document shutdown boundary, retry behavior, and listener state.
+
+**Archive 416 boundary:** `wsServerCloseAll()` is a listener-wide shutdown operation: it closes the listener immediately, then gracefully drains all currently upgraded peers. Individual `wsServerClose(peerId)` continues to leave the listener active.
+
+
+### Archive 417 — test-runner suite boundary marker
+- [x] Print `;` for the first successful test in each suite and `.` for subsequent successes.
+- [x] Keep marker state independent per suite and ignore skips/failures when deciding the first success.
+- [x] Preserve green/cyan suite alternation in compact and `--each` modes; document progress markers.

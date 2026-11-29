@@ -66,7 +66,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | Module | Doc |
 |--------|-----|
 | `http` | [http.md](./http.md) — synchronous HTTP/HTTPS requests |
-| `sockets` | [sockets.md](./sockets.md) — WebSocket client/server peer APIs, listener/peer lifecycle states, native listener, multi-client event handlers and platform behavior |
+| `sockets` | [sockets.md](./sockets.md) — WebSocket client/server peer APIs, listener-wide graceful shutdown, lifecycle states, native listener, multi-client event handlers and platform behavior |
 | `dom` | [dom.md](./dom.md) — HTML5 parsing, DOM, CSS selectors |
 | `env` | [env.md](./env.md) — process / override env + program argv |
 | `path` | [path.md](./path.md) — string path join / base / dir / ext / normalize |

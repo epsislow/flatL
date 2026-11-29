@@ -1,0 +1,29 @@
+-- The first TEXT message requests a graceful shutdown of this server.
+-- wsServerCloseAll stops the listener and closes every current peer.
+use native task
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 8765, 128)
+  source = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection, listener)
+  io.outln('WebSocket server listening on 127.0.0.1:8765')
+  OK
+
+#onConnection(event, listenerId)
+  peerId = event.peerId
+  peerSource = event.sourceId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId, listenerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  OK
+
+#onPeerMessage(event, peerId, listenerId)
+  queued = sockets.wsServerSend(peerId, 'server shutting down')
+  io.outln(queued)
+  closed = sockets.wsServerCloseAll(listenerId)
+  io.outln(closed)
+  OK
+
+#onPeerClose(event)
+  io.outln('peer closed')
+  OK

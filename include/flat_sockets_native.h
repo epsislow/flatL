@@ -12,6 +12,7 @@ int flat_native_sockets_ws_source(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_server_send(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_server_send_binary(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_server_close(FlatNativeCtx *ctx);
+int flat_native_sockets_ws_server_close_all(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_peer_state(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_listener_state(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx);

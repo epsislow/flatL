@@ -541,3 +541,18 @@ spaces at the API level.
 `flvm#97` checks the native string states from FlatL, including unknown IDs,
 open peers, and closed peer/listener states after the CLOSE event and listener stop.
 See `examples/websocket_server_state.fl` for a runnable state-inspection pattern.
+
+
+## Archive 416 — Listener-wide graceful shutdown
+
+`sockets.wsServerCloseAll(listenerId)` stops the listener before taking a live-peer
+snapshot, so no new accepts are admitted after the shutdown boundary. It queues
+WebSocket CLOSE for every upgraded peer and returns `false` if any queue reports
+backpressure. Partial success is retained: accepted peers stay `closing`, and a
+subsequent call retries peers that remain `open`. Handshaking/failed peers are
+closed at the transport layer because they cannot receive a WebSocket control
+frame. The listener ID remains queryable as `closed`.
+
+Added `flvm#99` with three simultaneous loopback clients. Each receives an
+independent server CLOSE frame; FlatL observes all three peer close events and
+confirms the listener is closed. Added `examples/websocket_server_shutdown.fl`.

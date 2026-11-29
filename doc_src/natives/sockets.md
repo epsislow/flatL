@@ -1,6 +1,6 @@
 # Native module `sockets`
 
-The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener, peer event bridge, and nonblocking peer send/close API**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
+The optional `sockets` module provides runtime-owned WebSocket **client connections** and a native **WebSocket server listener, peer event bridge, and nonblocking peer send/close API and listener-wide graceful shutdown**. Client transports are platform-specific: native builds use linked libcurl, while FLEditor WASM uses the browser JavaScript `WebSocket` API. The server listener is native-only. Client and server events use the same `FlatRuntime` socket event broker and the `task.spawnFor()` API.
 
 Declare the modules in the source header:
 
@@ -31,8 +31,9 @@ These are all functions currently registered by the `sockets` native module. The
 | `sockets.wsPeerState(peerId)` | server peer ID NUMBER | STRING | Server | Returns `handshaking`, `open`, `closing`, `closed`, `failed`, or `unknown`. |
 | `sockets.wsListenerState(listenerId)` | listener ID NUMBER | STRING | Server | Returns `listening`, `closing`, `closed`, or `unknown`. |
 | `sockets.wsListenerPeers(listenerId)` | listener ID NUMBER | LIST of peer ID NUMBERs | Server | Returns a snapshot of live peers belonging to the listener. |
+| `sockets.wsServerCloseAll(listenerId)` | listener ID NUMBER | BOOL | Server | Stops the listener and queues graceful CLOSE for every live peer; returns false if any peer hits backpressure. |
 
-Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
+Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Use `wsServerCloseAll()` to stop a listener and gracefully close its current peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
 
 ## WebSocket client API
 
@@ -193,6 +194,37 @@ closeQueued = sockets.wsServerClose(peerId)
 ```
 
 Returns `true` when CLOSE was queued, or `false` when the bounded outgoing queue cannot accept it. Invalid arguments or an unknown/already-closing peer fail with `sockets.wsServerClose.args` or `sockets.wsServerClose.failed`. The function does not wait for the network flush.
+
+### `sockets.wsServerCloseAll(listenerId)`
+
+Stops accepting new connections on `listenerId`, then takes a snapshot of its
+currently live peers and queues a graceful CLOSE frame for every upgraded peer.
+The listener becomes `closed` immediately; peer descriptors remain alive until
+their queued output (including CLOSE) has flushed. Peers still in the HTTP
+Upgrade handshake, or whose handshake failed, cannot receive a WebSocket CLOSE
+frame and are closed at the transport level.
+
+```flat
+allQueued = sockets.wsServerCloseAll(listener)
+-- true: every live upgraded peer accepted a CLOSE frame
+-- false: at least one peer hit outbound-queue backpressure
+```
+
+The operation is intentionally retryable. If it returns `false`, peers whose
+CLOSE was accepted remain `closing`; call it again after some output drains to
+retry peers that are still `open`. Already-closing, closed, and concurrently
+removed peers are treated as complete. A retry is valid after the listener has
+become `closed`; the listener ID and peer records remain queryable until runtime
+destruction. A listener ID unknown to this runtime, invalid argument syntax, or
+a runtime shutdown fails with `sockets.wsServerCloseAll.failed` or
+`sockets.wsServerCloseAll.args`.
+
+This call does not wait for peer CLOSE handshakes or descriptor cleanup. Subscribe
+to each peer's `close` event if the application needs to observe completion. The
+listener is stopped as part of this operation; use `wsServerClose(peerId)` when
+you want to close an individual peer while leaving the listener active.
+
+Runnable example: [`examples/websocket_server_shutdown.fl`](../../examples/websocket_server_shutdown.fl). The first TEXT message requests server shutdown.
 
 ### `sockets.wsPeerState(peerId)`
 

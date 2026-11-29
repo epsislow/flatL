@@ -400,7 +400,7 @@ bin/run_tests e2e[1-7] flc -v -e
 bin/run_tests -w 20          # wrap progress dots (default: 40 per line)
 ```
 
-Progress prints `.` / `F` (flushed after each character so dots appear one-by-one). Successful-test dots alternate by suite: the first selected suite is green, the next cyan, then green/cyan in turn. This also applies without `-e`, even though suite headings are only shown with `-e`. ANSI colors are enabled only when stdout is a terminal; they are disabled when `NO_COLOR` is set or `TERM=dumb`. After every **N** progress characters (see **`-w` / `--progress-width`**, default **40**) a line ends with **`(run/total)`**, same idea as `sside`’s `node/run_tests.js`.
+Progress prints `;` for the first successful test in each selected suite, then `.` for subsequent successful tests; `F` marks failures and `s` marks skips. The first-success marker makes suite boundaries visible in compact output. Successful-test markers alternate green/cyan by suite: the first selected suite is green, the next cyan, then green/cyan in turn. This also applies without `-e`, even though suite headings are only shown with `-e`. ANSI colors are enabled only when stdout is a terminal; they are disabled when `NO_COLOR` is set or `TERM=dumb`. After every **N** progress characters (see **`-w` / `--progress-width`**, default **40**) a line ends with **`(run/total)`**, same idea as `sside`’s `node/run_tests.js`.
 
 ### Filters
 

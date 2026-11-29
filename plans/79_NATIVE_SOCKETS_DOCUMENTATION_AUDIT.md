@@ -19,6 +19,13 @@ The inventory is checked against `src/lib/mod_sockets.c` and
 - `sockets.wsListen(host, port, backlog?)`
 - `sockets.wsStop(listenerId)`
 - `sockets.wsSource(listenerId)`
+- `sockets.wsServerSend(peerId, message)`
+- `sockets.wsServerSendBinary(peerId, bytes)`
+- `sockets.wsServerClose(peerId)`
+- `sockets.wsPeerState(peerId)`
+- `sockets.wsListenerState(listenerId)`
+- `sockets.wsListenerPeers(listenerId)`
+- `sockets.wsServerCloseAll(listenerId)`
 
 ## Documentation requirements
 
@@ -56,4 +63,14 @@ The API inventory now includes `wsPeerState()` and `wsListenerState()`. The
 canonical reference documents all lifecycle values, closed-versus-unknown ID
 semantics, snapshot behavior, and argument errors. `flvm#97` verifies the
 FlatL-visible state values and the loopback server lifecycle. The sockets
-module now registers thirteen functions.
+module now registers fifteen functions.
+
+
+## Archive 416 follow-up
+
+The API inventory now includes `wsServerCloseAll(listenerId)`. The reference
+explains its listener-stop boundary, graceful CLOSE queueing, retry behavior
+after partial backpressure, and transport-level cleanup for peers that have not
+completed HTTP Upgrade. `flvm#99` verifies three simultaneous client CLOSE
+frames and all three peer close events. The sockets module now registers fifteen
+functions.

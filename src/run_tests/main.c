@@ -36,6 +36,7 @@ typedef struct {
     int total;
     int width;
     const char *dot_color;
+    int suite_has_success;
 } Progress;
 
 typedef struct {
@@ -219,6 +220,7 @@ static void progress_init(Progress *p, int total, int width) {
     p->total = total;
     p->width = width > 0 ? width : DEFAULT_PROGRESS_WIDTH;
     p->dot_color = ANSI_GREEN;
+    p->suite_has_success = 0;
 }
 
 static void progress_on_fail(Progress *p, const FlatCase *c, int verbose, const char *err) {
@@ -241,7 +243,9 @@ static void progress_on_result(Progress *p, int ok, const FlatCase *c, int verbo
         printf("  #%d (%d/%d) %s\n  ", c->id, p->run, p->total, c->desc);
     }
     if (ok) {
-        printf("%s.%s", p->dot_color ? p->dot_color : "", ANSI_RESET);
+        const char *marker = p->suite_has_success ? "." : ";";
+        printf("%s%s%s", p->dot_color ? p->dot_color : "", marker, ANSI_RESET);
+        p->suite_has_success = 1;
     } else {
         printf("%sF%s", ANSI_RED, ANSI_RESET);
     }
@@ -771,6 +775,7 @@ int main(int argc, char **argv) {
                     printf("\n");
                 }
                 cur_suite = c->suite;
+                progress.suite_has_success = 0;
                 if (each) {
                     progress_init(&progress,
                                   count_filtered(cases, ncases, &filters, &categ, cur_suite),

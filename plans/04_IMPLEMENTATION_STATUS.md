@@ -2183,3 +2183,35 @@ timeout, so the full-suite result is not claimed as PASS.
 - Updated `doc_src/TOOLCHAIN.md` with the behavior.
 - Validation: `make -j2 run_tests` PASS; `bin/run_tests 'json[1]' 'path[1]' -e` PASS (2/2); TTY output confirmed green then cyan; `NO_COLOR=1` TTY output contained no ANSI escape sequences.
 - Full suite not run for this presentation-only change.
+
+
+## Archive 416 — Listener-wide graceful WebSocket shutdown
+
+Added `sockets.wsServerCloseAll(listenerId)`. It first stops the listener,
+creating a shutdown boundary that prevents new accepts, then snapshots the
+listener's remaining peers. For each upgraded peer it queues CLOSE through the
+existing bounded outbound path. The native returns `true` when all applicable
+peers accepted CLOSE and `false` when one or more peers encountered backpressure.
+Already-closing/closed peers are treated as complete, so callers can retry after
+queues drain without duplicating CLOSE. Peers still handshaking or with failed
+Upgrade are closed at the transport layer because WebSocket control frames are
+not available before a successful Upgrade. The listener state becomes `closed`
+immediately; peer descriptor cleanup remains asynchronous.
+
+Added `flvm#99`, which connects three real loopback clients, invokes the new
+FlatL API from peer-open handlers, verifies each client receives a server CLOSE,
+checks all three peer close events, and confirms the listener is closed. Added
+`examples/websocket_server_shutdown.fl` and updated the native sockets and
+WebSocket server references, README, and roadmap.
+
+Validation in this environment: `make -j2 all` PASS; `flvm#99` PASS; further
+focused regression and full-suite validation remain pending.
+
+
+## Archive 417 — first-success marker per test suite
+
+- Updated `src/run_tests/main.c`: the first successful test in each selected suite prints `;` instead of `.`, while later successful tests in that suite continue to print `.`.
+- The marker resets at every suite boundary and only a successful test consumes it; skipped and failed tests do not.
+- The marker uses the same suite color as the remaining success markers (green/cyan alternation), and applies to compact and `--each` output.
+- Updated `doc_src/TOOLCHAIN.md` to document `;`, `.`, `F`, and `s` progress markers.
+- Validation: `make -j2 all` PASS; `bin/run_tests json path -e` PASS (59/59); compact `bin/run_tests json path` PASS (59/59); marker and suite-color ANSI behavior checked through a pseudo-terminal; `NO_COLOR` behavior remains supported. Full suite not run for this presentation-only change.

@@ -84,6 +84,10 @@ int flat_runtime_ws_server_close_peer_queued(FlatRuntime *runtime, uint64_t peer
                                               char *error, unsigned long error_capacity);
 int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id);
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id);
+/* Stop accepting on a listener, then queue graceful CLOSE for every live peer.
+ * Returns 0=all CLOSE frames queued, 1=partial backpressure (safe to retry), -1=error.
+ * Peers still handshaking/failed are closed at the transport level. */
+int flat_runtime_ws_server_close_all(FlatRuntime *runtime, uint64_t listener_id);
 /* State values are documented by flat_ws_server_registry.h. */
 int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id);
 int flat_runtime_ws_server_peer_state(FlatRuntime *runtime, uint64_t peer_id);

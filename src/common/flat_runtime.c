@@ -335,6 +335,7 @@ static int runtime_task_native_socket_listener_source(void *user, uint64_t liste
 static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, int opcode,
                                                   const void *data, size_t length);
 static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id);
+static int runtime_task_native_socket_server_close_all(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id);
 static int runtime_task_native_socket_listener_state(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count);
@@ -2030,6 +2031,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_listener_source = runtime_task_native_socket_listener_source;
     bridge.socket_server_send = runtime_task_native_socket_server_send;
     bridge.socket_server_close = runtime_task_native_socket_server_close;
+    bridge.socket_server_close_all = runtime_task_native_socket_server_close_all;
     bridge.socket_server_peer_state = runtime_task_native_socket_peer_state;
     bridge.socket_server_listener_state = runtime_task_native_socket_listener_state;
     bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
@@ -3581,6 +3583,9 @@ static int runtime_task_native_socket_server_send(void *user, uint64_t peer_id, 
 static int runtime_task_native_socket_server_close(void *user, uint64_t peer_id) {
     return flat_runtime_ws_server_close_peer_queued((FlatRuntime *)user, peer_id, NULL, 0);
 }
+static int runtime_task_native_socket_server_close_all(void *user, uint64_t listener_id) {
+    return flat_runtime_ws_server_close_all((FlatRuntime *)user, listener_id);
+}
 static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id) {
     return flat_runtime_ws_server_peer_state((FlatRuntime *)user, peer_id);
 }
@@ -4012,6 +4017,50 @@ int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listene
     return rc;
 }
 
+int flat_runtime_ws_server_close_all(FlatRuntime *runtime, uint64_t listener_id) {
+    uint64_t *peer_ids = NULL;
+    size_t peer_count = 0, i;
+    int listener_state, rc, backpressure = 0;
+    if (!runtime || !listener_id || !runtime->ws_server_registry ||
+        !runtime->io_service || flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING)
+        return -1;
+
+    /* Stop accepting first. This makes the peer snapshot a shutdown boundary: no
+     * new accepted sessions can be added after the listener has been removed. */
+    listener_state = flat_runtime_ws_server_listener_state(runtime, listener_id);
+    if (listener_state == 1) {
+        if (flat_runtime_ws_server_close_listener(runtime, listener_id) != 0) return -1;
+    } else if (listener_state != 2 && listener_state != 3) {
+        return -1;
+    }
+
+    rc = flat_runtime_ws_server_listener_peers(runtime, listener_id, &peer_ids, &peer_count);
+    if (rc != 0) { free(peer_ids); return -1; }
+    for (i = 0; i < peer_count; ++i) {
+        int state = flat_runtime_ws_server_peer_state(runtime, peer_ids[i]);
+        if (state == 2) {
+            rc = flat_runtime_ws_server_close_peer_queued(runtime, peer_ids[i], NULL, 0);
+            if (rc == 1) backpressure = 1;
+            else if (rc < 0) {
+                /* A remote close may race this snapshot. Treat an already-closing
+                 * or closed peer as complete; preserve genuine runtime errors. */
+                state = flat_runtime_ws_server_peer_state(runtime, peer_ids[i]);
+                if (state != 3 && state != 4 && state != 0) { free(peer_ids); return -1; }
+            }
+        } else if (state == 1 || state == 5) {
+            /* No WebSocket CLOSE can be sent before Upgrade completes. */
+            rc = flat_runtime_ws_server_close_peer(runtime, peer_ids[i]);
+            if (rc != 0) {
+                state = flat_runtime_ws_server_peer_state(runtime, peer_ids[i]);
+                if (state != 3 && state != 4 && state != 0) { free(peer_ids); return -1; }
+            }
+        }
+        /* States 0/3/4 are already gone or closing; nothing more to queue. */
+    }
+    free(peer_ids);
+    return backpressure ? 1 : 0;
+}
+
 int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id) {
     if (!runtime || !runtime->ws_server_registry) return 0;
     return flat_ws_server_registry_listener_state(runtime->ws_server_registry, listener_id);
@@ -4181,6 +4230,9 @@ int flat_runtime_ws_server_close_peer(FlatRuntime *runtime, uint64_t peer_id) {
     (void)runtime; (void)peer_id; return -1;
 }
 int flat_runtime_ws_server_close_listener(FlatRuntime *runtime, uint64_t listener_id) {
+    (void)runtime; (void)listener_id; return -1;
+}
+int flat_runtime_ws_server_close_all(FlatRuntime *runtime, uint64_t listener_id) {
     (void)runtime; (void)listener_id; return -1;
 }
 int flat_runtime_ws_server_listener_state(FlatRuntime *runtime, uint64_t listener_id) {

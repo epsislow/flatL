@@ -290,6 +290,18 @@ int flat_native_sockets_ws_server_close(FlatNativeCtx *ctx) {
     sockets_ok(ctx);
     return flat_value_set_bool(ctx->out, rc == 0);
 }
+int flat_native_sockets_ws_server_close_all(FlatNativeCtx *ctx) {
+    uint64_t listener_id = 0;
+    int rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->socket_server_close_all ||
+        parse_id(ctx, ctx->inner, &listener_id) != 0)
+        return sockets_fail(ctx, "sockets.wsServerCloseAll.args");
+    rc = ctx->task_bridge->socket_server_close_all(ctx->task_bridge->user, listener_id);
+    if (rc < 0) return sockets_fail(ctx, "sockets.wsServerCloseAll.failed");
+    sockets_ok(ctx);
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
 
 static int sockets_state_value(FlatNativeCtx *ctx, int state, int peer) {
     static const char *peer_states[] = { "unknown", "handshaking", "open", "closing", "closed", "failed" };
