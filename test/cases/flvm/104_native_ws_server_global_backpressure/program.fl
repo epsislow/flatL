@@ -1,0 +1,7 @@
+-- Runtime-owned listener used by the C integration harness to saturate the
+-- aggregate outbound queue across multiple peers.
+use native sockets
+
+#main
+  listener = sockets.wsListen('127.0.0.1', 39139, 8)
+  OK

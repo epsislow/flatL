@@ -243,6 +243,14 @@ end
 A successful retry does not enqueue another CLOSE for peers that accepted one on
 an earlier attempt. The listener remains closed throughout the retry sequence.
 
+The outbound budget is shared by every WebSocket server peer in the runtime:
+16 MiB / 1024 frames globally, in addition to the 4 MiB / 256 frame limit per
+peer. If a peer is closed while it still has queued output, its remaining
+encoded-frame allocations are released immediately. This can make capacity
+available for a later `wsServerCloseAll()` retry even when other peers remain
+backpressured. Peers that already accepted CLOSE remain `closing` (or become
+`closed`) and are not sent another CLOSE on subsequent calls.
+
 Runnable example: [`examples/websocket_server_shutdown.fl`](../../examples/websocket_server_shutdown.fl). The first TEXT message requests server shutdown.
 
 ### `sockets.wsPeerState(peerId)`
@@ -486,4 +494,16 @@ It creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.
 bin/run_tests 'flvm[94]' -v -e
 ```
 
-The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-100]` range. The request/ACK protocol and per-peer Channel cleanup are covered by `flvm#102`; scheduler timers are covered by `flvm#101`. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
+The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-105]` range. Aggregate outbound-budget recovery across multi-peer shutdown is covered by `flvm#104`; deterministic per-peer close-all retry is covered by `flvm#103`; runtime teardown with queued output and an in-flight I/O callback is covered by `flvm#105`. The request/ACK protocol and per-peer Channel cleanup are covered by `flvm#102`; scheduler timers are covered by `flvm#101`. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
+
+
+### Runtime teardown versus graceful WebSocket shutdown
+
+Destroying a `FlatRuntime` is a forceful cleanup boundary: the runtime stops
+and joins its I/O service before destroying the WebSocket registry, then closes
+remaining descriptors and discards queued outbound frames. It does not flush
+those frames or guarantee delivery of a CLOSE frame. If graceful peer shutdown
+is required, call `sockets.wsServerCloseAll(listenerId)`, retry while it returns
+`false` due to backpressure, and wait until the peers report `closed` before
+destroying the runtime. The I/O service join ensures callbacks already in
+progress finish before registry-owned state is released.

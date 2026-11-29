@@ -1316,3 +1316,17 @@ test-websocket-server-flatl-close-all-stress: $(FLVM_TEST_COMMON_OBJ)
 test-websocket-server-flatl-close-all-backpressure: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/103_native_ws_server_close_all_backpressure/ws_server_close_all_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Saturate the runtime-wide WebSocket outbound budget across several peers and
+# verify that closing peers releases reservations for subsequent close-all retries.
+.PHONY: test-websocket-server-flatl-global-backpressure
+test-websocket-server-flatl-global-backpressure: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/104_native_ws_server_global_backpressure/ws_server_global_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Verify runtime teardown joins in-flight WebSocket I/O callbacks before freeing
+# the registry and releases queued frames/peer descriptors across repeated cycles.
+.PHONY: test-websocket-server-runtime-destroy
+test-websocket-server-runtime-destroy: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/105_runtime_ws_destroy_lifecycle/runtime_ws_destroy_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

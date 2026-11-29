@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 105
+desc = "WebSocket runtime destruction drains I/O callbacks before registry teardown and frees pending peer queues"
+kind = "exec"
+cmd = "make -s test-websocket-server-runtime-destroy TEST_BIN={tmp}/runtime_ws_destroy_test && {tmp}/runtime_ws_destroy_test"
+expect_exit = 0
+stdout_contains = "runtime-websocket-destroy-lifecycle-ok"

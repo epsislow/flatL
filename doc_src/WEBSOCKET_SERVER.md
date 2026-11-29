@@ -569,3 +569,50 @@ The test verifies all twelve peer-close events and the final `closed` listener
 state. It is a regression test for disconnect-vs-shutdown races and concurrent
 peer teardown; it does not change the public API or claim to force outbound
 queue backpressure.
+
+## Archive 421 — aggregate backpressure across listener shutdown
+
+Added `flvm#104` to verify the runtime-wide 16 MiB outbound budget across
+multiple simultaneous peers. The harness pauses WRITE readiness for six peers,
+then fills four per-peer queues to exactly 4 MiB each (four 1 MiB encoded
+frames per peer). A send to another peer and the first listener-wide shutdown
+both report aggregate backpressure while the 16 MiB reservation is occupied.
+
+The test closes two full peers and retries shutdown. Their queue allocations
+are released immediately; the two previously empty peers can now accept CLOSE,
+while the two still-full peers continue to report backpressure. A later retry
+after closing the remaining full peers returns success without affecting the
+two peers that already accepted CLOSE. The clients verify exactly two graceful
+CLOSE frames, four transport EOFs, no duplicate frames, final closed states,
+and runtime teardown.
+
+The deterministic WRITE pause seam now supports multiple simultaneous peers,
+but remains compiled only in `FLAT_RUNTIME_TESTING` builds. Production queue
+limits and the public WebSocket API are unchanged.
+
+
+## Archive 422 — runtime destruction and callback quiescence
+
+Runtime teardown is a forceful ownership boundary, not a graceful WebSocket
+shutdown protocol. `flat_runtime_destroy()` first verifies that task/runtime
+work has stopped, then stops and joins the runtime I/O service. Only after the
+I/O thread has exited (including any callback already in progress) does it
+destroy the WebSocket registry, close remaining listener/peer descriptors, and
+free queued outbound frames and their aggregate budget reservations. This order
+prevents an I/O callback from accessing registry or runtime state after it has
+been freed.
+
+A runtime may therefore be destroyed with a listener still open, peers still
+connected, queued output not yet flushed, or a partial `wsServerCloseAll()`
+result. Those resources are closed during teardown; pending application frames
+are discarded rather than flushed. If the remote application must receive a
+WebSocket CLOSE frame, call `wsServerCloseAll()` and retry while it reports
+backpressure, then wait for the peers to reach `closed` before destroying the
+runtime.
+
+`flvm#105` covers repeated destruction with queued output and partially completed
+listener shutdown. It also pauses an already-entered peer I/O callback, starts
+`flat_runtime_destroy()` on another thread, verifies destruction waits, then
+releases the callback and checks that teardown completes. The callback pause is
+a test-only seam compiled under `FLAT_RUNTIME_TESTING`; it is not part of the
+production API.

@@ -2272,3 +2272,39 @@ cases; the first attempt also exposed lost executable bits on shell scripts in
 the extracted working copy. All repository shell scripts were restored as
 executable and the six affected boundary tests were rerun successfully. The
 full suite is not claimed as completed in this environment.
+
+## Archive 421 — runtime-wide WebSocket backpressure during multi-peer shutdown
+
+Added `flvm#104`, a six-peer loopback integration test for the runtime-wide
+outbound queue budget. The harness pauses WRITE readiness for all six peers,
+then fills four peer queues with four 1 MiB encoded frames each, occupying the
+exact 16 MiB aggregate budget. An additional send and the first
+`wsServerCloseAll()` attempt both report backpressure.
+
+Closing two full peers releases their queued allocations immediately. A retry
+then queues CLOSE for the two previously empty peers while correctly reporting
+partial backpressure for the two still-full peers. After those remaining full
+peers are closed, another retry succeeds without disturbing the already-closing
+peers. The clients verify exactly two CLOSE frames, four EOFs, no duplicate
+frames, final closed states, and runtime/task cleanup.
+
+The `FLAT_RUNTIME_TESTING` WRITE pause seam now tracks multiple peer IDs rather
+than one. It remains absent from production builds and public APIs. No
+production WebSocket queue limits or runtime behavior were changed.
+
+Validation: `make -j2 all` PASS; `make docs` PASS (54 sections);
+`flvm[75,85-104]` PASS (21/21); `flvm[1-59]` PASS (59/59);
+`flvm[60-83]` PASS (24/24) and `flvm[84]` PASS (1/1);
+`flvm[90-100,102-104]` PASS (14/14); `flvm#104` PASS in five consecutive
+runs. The first `flvm[60-84]` invocation hit a lost executable bit on the
+extracted `flvm#84` shell script after tests 60–83 had passed; repository shell
+scripts were restored as executable and `flvm#84` was rerun successfully.
+Full default suite not run for this increment.
+
+
+## Current checkpoint — archive 422 (2026-11-29)
+
+- Added `flvm#105` for WebSocket runtime destruction lifecycle. Repeated cycles leave outbound frames queued, invoke partial listener-wide shutdown in selected cycles, and call `flat_runtime_destroy()` without individually closing the listener or peers. The test verifies both client transports reach EOF and that pending queue/descriptor cleanup completes.
+- Added a deterministic `FLAT_RUNTIME_TESTING`-only I/O callback pause seam. The test pauses a peer callback after it has entered, starts runtime destruction on another thread, verifies destroy remains blocked, then releases the callback and confirms destruction completes. This validates that `flat_io_service_destroy()` joins an in-flight callback before `flat_ws_server_registry_destroy()` frees callback-visible state.
+- Production code and public WebSocket APIs are unchanged; the existing teardown order was retained. Runtime destruction performs forceful transport cleanup and frees queued output; it does not promise to flush pending application frames or deliver graceful WebSocket CLOSE frames. Use `wsServerCloseAll()` and retry through backpressure before runtime destruction when graceful delivery is required.
+- Validation: `make -j2 all` PASS; `flvm[105]` PASS and the native harness passed five additional consecutive executions; `flvm[74,83,92-105]` PASS (16/16). `make docs` PASS (54 sections), including a fresh extraction/rebuild/docs/test cycle from the generated archive; full default suite not run for this checkpoint.

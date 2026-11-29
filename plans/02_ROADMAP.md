@@ -1641,3 +1641,24 @@ thread.
 - [x] Document a `task.sleep()`-based retry pattern that yields instead of busy-waiting.
 
 **Archive 420 boundary:** this increment adds deterministic regression coverage for the existing retryable close-all contract. No production WebSocket API or queue limit is changed; the WRITE pause/resume seam exists only in `FLAT_RUNTIME_TESTING` builds.
+
+### Archive 421 — runtime-wide WebSocket backpressure during multi-peer shutdown
+- [x] Extend the test-only WRITE-readiness pause seam to hold multiple peers simultaneously; keep it absent from production builds and public APIs.
+- [x] Add `flvm#104` with six simultaneous peers and deterministically fill four per-peer queues to the exact 16 MiB runtime aggregate limit.
+- [x] Verify another peer's send and the first `wsServerCloseAll()` both report aggregate backpressure.
+- [x] Close two full peers and verify their queued allocations are released so a retry can queue CLOSE for two previously empty peers while still reporting partial backpressure for the remaining full peers.
+- [x] Close the remaining full peers, retry shutdown, and verify already-closing peers do not receive duplicate CLOSE frames.
+- [x] Verify two graceful CLOSE frames, four transport EOFs, final peer states, and runtime/task cleanup.
+- [x] Update WebSocket server and native sockets documentation.
+
+**Archive 421 boundary:** no production queue limits or public socket APIs change. The change expands only the test-build pause/resume seam and adds deterministic coverage for the existing runtime-wide 16 MiB / 1024-frame budget, release-on-peer-close behavior, and retryable listener shutdown.
+
+
+### Archive 422 — WebSocket runtime destruction and I/O callback quiescence
+- [x] Add a `FLAT_RUNTIME_TESTING`-only hook that can pause one peer's I/O callback at entry; do not expose it in production APIs.
+- [x] Add `flvm#105` to prove `flat_runtime_destroy()` waits for an already-entered I/O callback before destroying runtime-owned registry state.
+- [x] Add repeated teardown cycles with queued outbound frames, a partially completed `wsServerCloseAll()`, one peer already `closing`, and another still `open`.
+- [x] Verify runtime destruction closes listener/peer descriptors and releases pending outbound queues without requiring individual peer/listener close calls.
+- [x] Document the distinction between graceful close-all draining and forceful runtime teardown.
+
+**Archive 422 boundary:** no production WebSocket API, queue limit, or teardown ordering is changed. The new synchronization seam exists only in `FLAT_RUNTIME_TESTING` builds. The tests validate the existing order: stop/join the I/O service first, then destroy registry-owned peers, listeners, and queued frames. Runtime destruction is not a substitute for graceful CLOSE delivery; applications that require a WebSocket CLOSE frame must complete `wsServerCloseAll()` retries before destroying the runtime.

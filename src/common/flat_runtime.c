@@ -192,7 +192,8 @@ struct FlatRuntime {
     FlatRuntimeWsPeerLifecycle *ws_peer_lifecycles;
     FlatRuntimeWsListenerLifecycle *ws_listener_lifecycles;
 #ifdef FLAT_RUNTIME_TESTING
-    uint64_t ws_test_paused_peer_writes;
+    uint64_t ws_test_paused_peer_writes[64];
+    size_t ws_test_paused_peer_writes_count;
 #endif
 #endif
     FlatReadyQueue ready_queue;
@@ -237,6 +238,25 @@ static void runtime_unlock(FlatRuntime *runtime);
 static int runtime_test_create_fail_after = -1;
 static int runtime_test_join_fail_after = -1;
 static atomic_int runtime_test_join_delay_ms = ATOMIC_VAR_INIT(0);
+#if FLAT_WITH_WS_SERVER
+static atomic_ullong runtime_test_ws_io_pause_peer = ATOMIC_VAR_INIT(0);
+static atomic_int runtime_test_ws_io_pause_enabled = ATOMIC_VAR_INIT(0);
+static atomic_int runtime_test_ws_io_pause_entered = ATOMIC_VAR_INIT(0);
+
+void flat_runtime_test_ws_io_pause_peer_callback(uint64_t peer_id, int pause) {
+    if (pause) {
+        atomic_store(&runtime_test_ws_io_pause_entered, 0);
+        atomic_store(&runtime_test_ws_io_pause_peer, (unsigned long long)peer_id);
+        atomic_store(&runtime_test_ws_io_pause_enabled, 1);
+    } else {
+        atomic_store(&runtime_test_ws_io_pause_enabled, 0);
+    }
+}
+
+int flat_runtime_test_ws_io_peer_callback_entered(void) {
+    return atomic_load(&runtime_test_ws_io_pause_entered);
+}
+#endif
 
 void flat_runtime_test_worker_fail_create_after(int successful_creates) {
     runtime_test_create_fail_after = successful_creates;
@@ -251,13 +271,27 @@ void flat_runtime_test_worker_join_delay_ms(int delay_ms) {
 }
 
 #if FLAT_WITH_WS_SERVER
+static int runtime_test_ws_peer_writes_paused_locked(const FlatRuntime *runtime,
+                                                       uint64_t peer_id) {
+    size_t i;
+    for (i = 0; i < runtime->ws_test_paused_peer_writes_count; ++i)
+        if (runtime->ws_test_paused_peer_writes[i] == peer_id) return 1;
+    return 0;
+}
+
 void flat_runtime_test_ws_server_pause_peer_writes(FlatRuntime *runtime, uint64_t peer_id) {
     intptr_t descriptor = (intptr_t)-1;
+    size_t i;
     if (!runtime || !peer_id || !runtime->ws_server_registry || !runtime->io_service) return;
     runtime_lock(runtime);
-    if (flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
+    for (i = 0; i < runtime->ws_test_paused_peer_writes_count; ++i)
+        if (runtime->ws_test_paused_peer_writes[i] == peer_id) break;
+    if (i == runtime->ws_test_paused_peer_writes_count &&
+        i < sizeof runtime->ws_test_paused_peer_writes / sizeof runtime->ws_test_paused_peer_writes[0] &&
+        flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
             peer_id, &descriptor) == 0) {
-        runtime->ws_test_paused_peer_writes = peer_id;
+        runtime->ws_test_paused_peer_writes[i] = peer_id;
+        runtime->ws_test_paused_peer_writes_count++;
         (void)flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ, (UINT64_C(1) << 63) | peer_id);
     }
@@ -266,12 +300,17 @@ void flat_runtime_test_ws_server_pause_peer_writes(FlatRuntime *runtime, uint64_
 
 void flat_runtime_test_ws_server_resume_peer_writes(FlatRuntime *runtime, uint64_t peer_id) {
     intptr_t descriptor = (intptr_t)-1;
+    size_t i;
     if (!runtime || !peer_id || !runtime->ws_server_registry || !runtime->io_service) return;
     runtime_lock(runtime);
-    if (runtime->ws_test_paused_peer_writes == peer_id &&
+    for (i = 0; i < runtime->ws_test_paused_peer_writes_count; ++i)
+        if (runtime->ws_test_paused_peer_writes[i] == peer_id) break;
+    if (i < runtime->ws_test_paused_peer_writes_count &&
         flat_ws_server_registry_peer_descriptor(runtime->ws_server_registry,
             peer_id, &descriptor) == 0) {
-        runtime->ws_test_paused_peer_writes = 0;
+        runtime->ws_test_paused_peer_writes[i] =
+            runtime->ws_test_paused_peer_writes[runtime->ws_test_paused_peer_writes_count - 1];
+        runtime->ws_test_paused_peer_writes_count--;
         (void)flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
             (UINT64_C(1) << 63) | peer_id);
@@ -661,7 +700,7 @@ static int runtime_ws_queue_control_response(FlatRuntime *runtime, uint64_t peer
     }
     if (rc == 0
 #ifdef FLAT_RUNTIME_TESTING
-        && runtime->ws_test_paused_peer_writes != peer_id
+        && !runtime_test_ws_peer_writes_paused_locked(runtime, peer_id)
 #endif
         && flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
@@ -893,6 +932,22 @@ static int runtime_ws_queue_broker_error(FlatRuntime *runtime, uint64_t peer_id,
 static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
     FlatRuntime *runtime = (FlatRuntime *)context;
     if (!runtime || !event) return;
+
+#ifdef FLAT_RUNTIME_TESTING
+    if (event->token & FLAT_RUNTIME_WS_PEER_TOKEN) {
+        uint64_t test_peer_id = event->token & ~FLAT_RUNTIME_WS_PEER_TOKEN;
+        if (atomic_load(&runtime_test_ws_io_pause_enabled) &&
+            atomic_load(&runtime_test_ws_io_pause_peer) ==
+                (unsigned long long)test_peer_id) {
+            struct timespec delay;
+            delay.tv_sec = 0;
+            delay.tv_nsec = 1000000L;
+            atomic_store(&runtime_test_ws_io_pause_entered, 1);
+            while (atomic_load(&runtime_test_ws_io_pause_enabled))
+                (void)nanosleep(&delay, NULL);
+        }
+    }
+#endif
 
     if (event->token & FLAT_RUNTIME_WS_PEER_TOKEN) {
         uint64_t peer_id = event->token & ~FLAT_RUNTIME_WS_PEER_TOKEN;
@@ -4042,7 +4097,7 @@ int flat_runtime_ws_server_send_queued(FlatRuntime *runtime, uint64_t peer_id,
         peer_id, opcode, data, length, error, error_capacity);
     if (rc == 0
 #ifdef FLAT_RUNTIME_TESTING
-        && runtime->ws_test_paused_peer_writes != peer_id
+        && !runtime_test_ws_peer_writes_paused_locked(runtime, peer_id)
 #endif
         && flat_io_service_modify(runtime->io_service, descriptor,
             FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE,
