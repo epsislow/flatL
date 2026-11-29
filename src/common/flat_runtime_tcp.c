@@ -78,6 +78,8 @@ struct FlatRuntimeTcp {
     int resolver_started, resolver_stopping;
 #ifdef FLAT_RUNTIME_TESTING
     int resolver_test_paused;
+    int resolver_test_active_paused;
+    unsigned resolver_test_active_count;
 #endif
     int timer_started, timer_stopping;
     TcpResolveJob *resolver_head, *resolver_tail;
@@ -660,6 +662,24 @@ static void *tcp_resolver_worker(void *opaque) {
             continue;
         }
         source_id = peer->source_id;
+#ifdef FLAT_RUNTIME_TESTING
+        tcp->resolver_test_active_count++;
+        (void)flat_cond_broadcast(&tcp->resolver_cond);
+        while (!tcp->resolver_stopping && tcp->resolver_test_active_paused) {
+            if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) {
+                tcp->resolver_stopping = 1;
+                break;
+            }
+        }
+        if (tcp->resolver_stopping) {
+            if (tcp->resolver_test_active_count) tcp->resolver_test_active_count--;
+            (void)flat_cond_broadcast(&tcp->resolver_cond);
+            flat_mutex_unlock(&tcp->mutex);
+            free(job->host);
+            free(job);
+            return NULL;
+        }
+#endif
         flat_mutex_unlock(&tcp->mutex);
 
         memset(&hints, 0, sizeof hints);
@@ -729,6 +749,13 @@ static void *tcp_resolver_worker(void *opaque) {
                 tcp_peer_free(peer);
             }
         }
+#ifdef FLAT_RUNTIME_TESTING
+        if (flat_mutex_lock(&tcp->mutex) == 0) {
+            if (tcp->resolver_test_active_count) tcp->resolver_test_active_count--;
+            (void)flat_cond_broadcast(&tcp->resolver_cond);
+            flat_mutex_unlock(&tcp->mutex);
+        }
+#endif
         free(job->host); free(job);
     }
 }
@@ -938,6 +965,29 @@ int flat_runtime_tcp_test_resolver_pause(FlatRuntime *runtime, int paused) {
     if (!paused) (void)flat_cond_broadcast(&tcp->resolver_cond);
     flat_mutex_unlock(&tcp->mutex);
     return 0;
+}
+
+int flat_runtime_tcp_test_resolver_active_pause(FlatRuntime *runtime, int paused) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    if (!tcp || (paused != 0 && paused != 1) || flat_mutex_lock(&tcp->mutex) != 0)
+        return -1;
+    if (tcp->destroying) {
+        flat_mutex_unlock(&tcp->mutex);
+        return -1;
+    }
+    tcp->resolver_test_active_paused = paused;
+    (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    return 0;
+}
+
+int flat_runtime_tcp_test_resolver_active_count(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    int count;
+    if (!tcp || flat_mutex_lock(&tcp->mutex) != 0) return -1;
+    count = (int)tcp->resolver_test_active_count;
+    flat_mutex_unlock(&tcp->mutex);
+    return count;
 }
 
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,

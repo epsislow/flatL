@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, asynchronous DNS, connect deadlines, and bounded multi-address fallback implemented. Sixteen concurrent hostname clients are covered; UDP remains pending.
+**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, asynchronous DNS, connect deadlines, bounded multi-address fallback, 16 concurrent clients, resolver queue saturation, and queued/active-job lifecycle tests implemented. Windows runtime validation remains; UDP is pending.
 
 This document tracks the implementation boundary for raw sockets. The current
 `native sockets` module remains WebSocket-specific; raw TCP streams and UDP
@@ -196,3 +196,16 @@ bytes until the expected byte count is available.
 ### Archive 431 – bounded asynchronous TCP hostname resolution
 
 `tcpConnect(host, port, timeoutMs?)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The optional timeout defaults to 10,000 ms and is capped at 300,000 ms; a runtime-owned monotonic deadline covers DNS resolution and every TCP connection attempt. DNS results are copied into a bounded list of at most 16 unique IPv4/IPv6 candidates. If a nonblocking connection completes with an error, the I/O callback closes that descriptor and tries the next candidate without resetting the original deadline. Expiry publishes one `error` event (`operation='connect'`, `category='timeout'`) followed by `close`. Closing a peer before expiry cancels the deadline and all remaining candidates by removing its runtime-owned ID. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops and joins the connect timer and resolver workers before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution against an IPv4 loopback listener, binary bidirectional delivery, deterministic fallback from a refused first address to a live second address, and connect deadline event ordering. `flvm#113` starts 16 `localhost` clients concurrently (more than the two resolver workers), verifies distinct client/accepted-peer IDs and source IDs, and exchanges distinct one-byte payloads in both directions without assuming resolver completion order. Windows runtime validation, transport fault injection and broader stress remain pending.
+
+
+### Archive 437 – active TCP resolver lifecycle
+
+`flvm#116` deterministically holds a resolver worker after it has removed a DNS job from the pending queue and taken ownership of it, but before calling `getaddrinfo()`. One scenario calls `tcpClose()` while the worker owns the job, then releases the worker and verifies that the canceled peer receives exactly one `close` and no late `error`. A second scenario destroys the runtime while a worker owns a dequeued job; teardown wakes and joins the worker before freeing resolver state. The pause and active-worker observation hooks exist only in `FLAT_RUNTIME_TESTING`. They do not interrupt or simulate an indefinitely blocked OS `getaddrinfo()` call: if the OS resolver is already running, runtime destruction waits for it to return and joins the worker.
+
+The current TCP regression group is `flvm#107` through `flvm#116`:
+
+```sh
+bin/run_tests 'flvm[107-116]' -e -v
+```
+
+The suite covers nonblocking TCP transport, runtime listener/client event bridges, binary-safe transfer, inbound/outbound backpressure, hostname DNS and candidate fallback, connect deadlines, 16 concurrent clients, the 32-job resolver queue bound, queued and dequeued-job cancellation, and resolver teardown. Windows runtime validation and full-suite validation remain open.

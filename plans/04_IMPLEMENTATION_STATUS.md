@@ -2,8 +2,15 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-435-tcp-resolver-queue-saturation.zip`  
+**Arhivă curentă:** `flatL-main-437-tcp-active-resolver-lifecycle.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 437 (2026-11-29)
+
+- Added `FLAT_RUNTIME_TESTING`-only controls that pause a resolver worker after it dequeues a DNS job and before `getaddrinfo()`, and expose the count of workers currently owning dequeued jobs. Production builds do not compile these controls.
+- Added `flvm#116`: close a peer while its DNS job is owned by a paused worker, then release the worker and verify the peer receives exactly one `close` and no late `error`; the worker must finish without resurrecting the peer.
+- Added a second `flvm#116` scenario that destroys the runtime while a worker owns a dequeued job. Teardown wakes the worker, joins it, and only then releases resolver state.
+- Validation: `make -j2 all` PASS; `make docs` PASS (55 sections); `flvm[107-116]` PASS (10/10); `flvm#116` passed 10 additional consecutive executions; `flvm#15` PASS; `flvm[071-074]` PASS (4/4); `flvm[085-090]` PASS (6/6); `flvm[091-106]` PASS (16/16). 1278 tests are discovered. Termux execution of `flvm#116`, Windows runtime validation, full-suite validation, and an actual OS-blocked `getaddrinfo()` teardown test remain pending.
 
 ## Networking checkpoint — archive 435 (2026-11-29)
 

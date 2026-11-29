@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued cancellation and queued-work teardown; deeper active-resolver race and platform validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; Windows runtime and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -346,3 +346,14 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Publish `open` only after a candidate connects; publish one `error` then `close` only after all candidates fail or the common deadline expires.
 - [x] Extend `flvm#112` with deterministic loopback fallback coverage using a refused first port and a listening second port.
 - [ ] Multi-client stress/fault injection and Windows runtime validation remain open.
+
+
+### Archive 437 — active TCP resolver lifecycle
+
+- [x] Add test-only pause/observation controls for resolver workers after dequeue and before `getaddrinfo()`.
+- [x] Verify `tcpClose()` wins while a worker owns a dequeued job: after worker release, no late `error` or duplicate `close` is published.
+- [x] Verify runtime destruction wakes and joins a worker that owns a dequeued job before resolver synchronization and peer state are freed.
+- [x] Keep all test controls behind `FLAT_RUNTIME_TESTING`; no production API changes.
+- [ ] Windows runtime validation, broader stress/fault injection, and full-suite validation.
+
+**Boundary:** this deterministic gate exercises worker/job ownership before entering the OS resolver. It does not make `getaddrinfo()` interruptible or simulate an OS resolver call that blocks indefinitely. If `getaddrinfo()` is already running, runtime destruction waits for that worker to return and then joins it.

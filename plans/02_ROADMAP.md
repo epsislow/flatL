@@ -1838,3 +1838,14 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - Keep the deterministic pause hook and test target behind `FLAT_RUNTIME_TESTING`; no production FlatL API is added.
 
 **Archive 436 boundary:** queued cancellation and queued-work teardown are covered. This does not simulate cancellation while the OS `getaddrinfo()` call is actively blocked; that call remains non-interruptible and the worker is joined during runtime destruction. Windows runtime validation and broader transport fault injection remain open.
+
+
+### Archive 437 — active TCP resolver job lifecycle and race injection
+
+- [x] Add test-only controls to pause resolver workers after they dequeue a job and before entering `getaddrinfo()`, and to observe workers that currently own dequeued jobs.
+- [x] Add `flvm#116` to close a peer while a resolver worker owns its job; after releasing the worker, verify that DNS completion cannot publish a late `error` or duplicate `close`.
+- [x] Add `flvm#116` runtime teardown while a resolver worker owns a dequeued job; teardown wakes the worker, joins it, and only then destroys resolver synchronization and peer state.
+- [x] Keep all deterministic worker controls behind `FLAT_RUNTIME_TESTING`; production resolver behavior and public FlatL APIs are unchanged.
+- [ ] Validate Windows runtime behavior, run broader stress/fault injection, and complete the full-suite pass.
+
+**Archive 437 boundary:** active worker ownership of a dequeued resolver job is now tested deterministically, including logical peer cancellation and runtime teardown. The test gate is immediately before `getaddrinfo()`; it does not pretend the OS resolver call can be interrupted or simulate an indefinitely blocked `getaddrinfo()`. Runtime destruction still joins a worker if the OS call is actually in progress. UDP remains pending.

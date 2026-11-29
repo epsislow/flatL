@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 116
+desc = "TCP active resolver job cancellation suppresses late events and runtime teardown joins dequeued workers"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-active-resolver TEST_BIN={tmp}/runtime_tcp_active_resolver_test && {tmp}/runtime_tcp_active_resolver_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-active-resolver-OK"
