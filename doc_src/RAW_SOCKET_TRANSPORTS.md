@@ -179,11 +179,13 @@ The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime
 C event bridge and inbound backpressure), `flvm#109` (FlatL TCP native listener API),
 `flvm#110` (binary echo through `task.spawnFor`), `flvm#111` (numeric TCP client),
 `flvm#112` (asynchronous DNS, multi-address fallback and deadline ordering), and
-`flvm#113` (16 concurrent hostname clients and isolated peer event sources). Run
-them through the repository test runner:
+`flvm#113` (16 concurrent hostname clients and isolated peer event sources),
+`flvm#114` (resolver queue saturation), `flvm#115` (queued cancellation and
+teardown), `flvm#116` (active resolver ownership), and `flvm#117` (parallel
+active-worker teardown stress). Run them through the repository test runner:
 
 ```sh
-bin/run_tests 'flvm[107-113]' -e -v
+bin/run_tests 'flvm[107-117]' -e -v
 ```
 
 The test covers a nonblocking IPv4 loopback connection, accept, binary-safe
@@ -208,4 +210,11 @@ The current TCP regression group is `flvm#107` through `flvm#116`:
 bin/run_tests 'flvm[107-116]' -e -v
 ```
 
-The suite covers nonblocking TCP transport, runtime listener/client event bridges, binary-safe transfer, inbound/outbound backpressure, hostname DNS and candidate fallback, connect deadlines, 16 concurrent clients, the 32-job resolver queue bound, queued and dequeued-job cancellation, and resolver teardown. Windows runtime validation and full-suite validation remain open.
+The suite covers nonblocking TCP transport, runtime listener/client event bridges, binary-safe transfer, inbound/outbound backpressure, hostname DNS and candidate fallback, connect deadlines, 16 concurrent clients, the 32-job resolver queue bound, queued and dequeued-job cancellation, and repeated teardown while both resolver workers own active jobs. Windows runtime validation and full-suite validation remain open.
+
+
+### Archive 438 – parallel active resolver teardown stress
+
+`flvm#117` repeats 12 runtime lifecycles. In each iteration it queues two hostname connects, waits until both resolver workers have dequeued and own their jobs, closes one peer and checks its single `close`/no `error` outcome, then destroys the runtime while both workers are still held before `getaddrinfo()`. This exercises simultaneous worker shutdown and peer cleanup repeatedly without depending on external DNS timing. The test uses only the existing `FLAT_RUNTIME_TESTING` pause/observation controls; no production API or TCP behavior changes. It does not simulate interruption of a system resolver call already in progress.
+
+Run the expanded regression group with `bin/run_tests 'flvm[107-117]' -e -v`.

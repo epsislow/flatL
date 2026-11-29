@@ -1849,3 +1849,14 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Validate Windows runtime behavior, run broader stress/fault injection, and complete the full-suite pass.
 
 **Archive 437 boundary:** active worker ownership of a dequeued resolver job is now tested deterministically, including logical peer cancellation and runtime teardown. The test gate is immediately before `getaddrinfo()`; it does not pretend the OS resolver call can be interrupted or simulate an indefinitely blocked `getaddrinfo()`. Runtime destruction still joins a worker if the OS call is actually in progress. UDP remains pending.
+
+
+### Archive 438 — parallel active TCP resolver teardown stress
+
+- [x] Add `flvm#117` with 12 repeated runtime lifecycles, each holding both resolver workers after dequeue and before `getaddrinfo()`.
+- [x] Cancel one peer while its worker owns the job; verify exactly one `close` and no `error`.
+- [x] Destroy each runtime while both resolver workers still own jobs, exercising the multi-worker stop/broadcast/join path repeatedly.
+- [x] Keep all controls test-only; no production TCP API changes.
+- [ ] Windows runtime validation, broader cross-platform stress, and full-suite validation remain open.
+
+**Archive 438 boundary:** simultaneous active-worker cancellation and teardown are now exercised repeatedly. The test does not interrupt an OS `getaddrinfo()` call already in progress. UDP remains the next transport milestone after remaining TCP platform validation.

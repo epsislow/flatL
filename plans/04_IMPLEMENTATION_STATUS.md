@@ -2,8 +2,14 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-437-tcp-active-resolver-lifecycle.zip`  
+**Arhivă curentă:** `flatL-main-438-tcp-parallel-active-resolver-stress.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 438 (2026-11-29)
+
+- Added `flvm#117`: 12 repeated runtime lifecycles, each with both DNS resolver workers holding dequeued jobs before `getaddrinfo()`. One peer is closed while its worker owns the job; the test verifies exactly one `close` and no `error`, then destroys the runtime while both workers remain held.
+- This exercises repeated stop/broadcast/join with both resolver workers active and peer cleanup racing with worker ownership. Test controls remain exclusive to `FLAT_RUNTIME_TESTING`; no production TCP API or runtime behavior was changed.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm[107-117]` PASS (11/11); `flvm#117` passed 30 additional consecutive direct executions; `flvm#15` PASS; `flvm[071-074]` PASS (4/4); `flvm[085-090]` PASS (6/6); `flvm[091-106]` PASS (16/16). 1279 tests are discovered. The archive was extracted cleanly and `make all -j2`, `make docs`, and `flvm[107-117]` passed again. Termux validation of `flvm#117`, Windows runtime validation, and full-suite validation remain open.
 
 ## Networking checkpoint — archive 437 (2026-11-29)
 

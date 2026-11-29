@@ -354,6 +354,17 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Verify `tcpClose()` wins while a worker owns a dequeued job: after worker release, no late `error` or duplicate `close` is published.
 - [x] Verify runtime destruction wakes and joins a worker that owns a dequeued job before resolver synchronization and peer state are freed.
 - [x] Keep all test controls behind `FLAT_RUNTIME_TESTING`; no production API changes.
-- [ ] Windows runtime validation, broader stress/fault injection, and full-suite validation.
+- [x] Add repeated two-worker active-job cancellation/runtime-teardown stress (`flvm#117`).
+- [ ] Windows runtime validation, OS-resolver-in-progress teardown validation where feasible, and full-suite validation.
 
 **Boundary:** this deterministic gate exercises worker/job ownership before entering the OS resolver. It does not make `getaddrinfo()` interruptible or simulate an OS resolver call that blocks indefinitely. If `getaddrinfo()` is already running, runtime destruction waits for that worker to return and then joins it.
+
+
+### Archive 438 — parallel active resolver teardown stress
+
+- [x] Add `flvm#117`, repeating 12 runtime lifecycles with both resolver workers holding dequeued DNS jobs.
+- [x] In every iteration, cancel one active peer, verify exactly one `close` and no `error`, then destroy the runtime while both workers are still held.
+- [x] Keep the test behind `FLAT_RUNTIME_TESTING`; no production TCP API or resolver behavior changes.
+- [ ] Windows runtime validation, broader platform stress, and full-suite validation.
+
+**Archive 438 boundary:** this strengthens deterministic coverage of simultaneous resolver-worker shutdown and peer cleanup. The gate remains immediately before `getaddrinfo()`; the OS resolver call itself is not interruptible. UDP implementation remains pending.

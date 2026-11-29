@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 117
+desc = "TCP parallel active DNS resolver workers tolerate peer cancellation and repeated runtime teardown"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-parallel-active-resolver TEST_BIN={tmp}/runtime_tcp_parallel_active_resolver_test && {tmp}/runtime_tcp_parallel_active_resolver_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-parallel-active-resolver-OK"
