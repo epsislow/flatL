@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport foundation, runtime server/event bridge, and initial FlatL TCP server natives implemented; TCP client connect and UDP remain pending.
+**Status:** TCP transport foundation, runtime server/event bridge, FlatL TCP client/server natives, and bounded asynchronous hostname resolution implemented. Connect deadlines and UDP remain pending.
 
 This document tracks the implementation boundary for raw sockets. The current
 `native sockets` module remains WebSocket-specific; raw TCP streams and UDP
@@ -52,6 +52,25 @@ bytes were accepted, and `-1` means invalid arguments. It is not internally
 thread-safe; its owner must serialize access.
 
 
+## Runtime TCP client bridge (80.3)
+
+| Function | Contract |
+|---|---|
+| `sockets.tcpConnect(host, port)` | Starts a nonblocking connection to a numeric IPv4/IPv6 address or queues hostname resolution, then returns a runtime-owned peer ID. DNS and the TCP handshake do not block the calling VM. |
+| `sockets.tcpPeerSource(socketId)` | Returns the event source for the client peer. Subscribe to `open`, `receive`, `error`, and `close` events. |
+
+Numeric addresses use the direct nonblocking path. Hostnames use two
+runtime-owned resolver workers and a bounded queue of 32 pending jobs. Queue
+saturation is reported synchronously as a connect setup failure. Connect
+deadlines are deferred. `tcpClose(socketId)` cancels the runtime-owned peer.
+Queued work is skipped; an in-flight OS resolution may finish in the background,
+and its result is discarded after rechecking the runtime-owned peer ID. The OS `getaddrinfo()` call itself is not
+interruptible through this API. An in-progress connection can also be cancelled with
+`tcpClose(socketId)`. A successful handshake
+publishes `open`; a failed handshake publishes `error` followed by `close`.
+Client peers use the same binary-safe send, half-close, receive and lifecycle
+contract as accepted server peers.
+
 ## Runtime TCP server bridge (80.3, first increment)
 
 Archive 426 adds a runtime-owned TCP listener/peer registry:
@@ -87,16 +106,19 @@ then `open` on the peer source. `connection` includes `transport`, `listenerId`,
 contract; connection metadata is carried by the listener's `connection` event.
 Peer `receive` events carry `{transport:'tcp', data, eof}`; `data` is a binary-safe STRING and
 `eof` distinguishes read-side FIN from full local close. Explicit close and
-terminal transport failures publish `close`; bounded event-publication failure
-closes the peer and attempts an `error` event rather than silently discarding
-stream bytes. The I/O thread publishes scheduler events but never executes
-FlatL code.
+terminal transport failures publish `close`. When a `WAIT` subscriber queue is
+full, TCP retains the just-read chunk (at most one 16 KiB chunk per peer),
+disables READ readiness, and retries publication after `flat_runtime_event_next()`
+releases a queue slot. Once accepted, READ readiness is restored and the kernel
+continues buffering the remaining stream. A hard `ERROR` overflow or an internal
+retention/re-arm failure publishes an error and closes the peer rather than
+silently discarding stream bytes. The I/O thread never executes FlatL code.
 
 Current queue limits are 1 MiB per peer and 16 MiB across the runtime for
-outbound bytes. The existing runtime event broker bounds event delivery. If it
-rejects a receive publication, this first increment closes that peer with an
-overflow diagnostic; pausing reads and retrying publication after queue drain
-is a later refinement.
+outbound bytes. The runtime event broker bounds event delivery. A TCP peer
+retains one pending receive chunk and pauses READ readiness when a `WAIT`
+subscriber is full; consuming a queued event retries the retained chunk and
+restores READ readiness. The pending chunk is bounded by the 16 KiB read size.
 
 Archive 427 exposes the accepted-peer server path to FlatL task VMs through
 these native functions:
@@ -121,9 +143,9 @@ application message. The example `examples/raw_tcp_server_echo.fl` demonstrates
 an echo handler that queues the exact received chunk using `tcpSend`.
 
 The native bridge is available only in runtime-owned task VMs on native hosts.
-It does not yet add a TCP client-connect path, asynchronous DNS resolver
-workers, connect timeouts, per-task cancellation ownership, or Windows runtime
-validation. Numeric IPv4/IPv6 addresses are accepted by the listener. The
+The client path supports numeric addresses and bounded asynchronous hostname
+resolution; connect deadlines, per-task cancellation ownership, and Windows
+runtime validation remain pending. Numeric IPv4/IPv6 addresses are accepted by the listener. The
 `sockets` module and TCP natives are built independently of optional HTTP;
 WebSocket natives remain conditional on the HTTP/WebSocket build. Browser WASM
 does not create the TCP registry: native-only TCP bridge callbacks and teardown
@@ -131,27 +153,29 @@ references are compiled out, leaving those optional task-bridge callbacks unset.
 This preserves the browser capability boundary and avoids unresolved native TCP
 symbols at the WASM link stage.
 
-The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime C event bridge), `flvm#109` (FlatL native listener lifecycle), and `flvm#110` (binary echo through `task.spawnFor`). Run them with `bin/run_tests 'flvm[107-110]' -v -e`. The runtime bridge test checks listener registration, connection metadata, binary receive bytes including NUL and `0xff`, outbound backpressure, queued reply, remote EOF, explicit close and runtime teardown. The FlatL echo test verifies byte-exact round-trip delivery through the native API and scheduled event handlers.
+Archive 429 adds inbound `WAIT`-policy pause/retry: `flvm#108` fills the subscriber queue, verifies the TCP chunk is retained, drains the queue, and checks byte-exact delivery after the producer resumes. The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime C event bridge), `flvm#109` (FlatL native listener lifecycle), and `flvm#110` (binary echo through `task.spawnFor`). Run them with `bin/run_tests 'flvm[107-110]' -v -e`. The runtime bridge test checks listener registration, connection metadata, binary receive bytes including NUL and `0xff`, outbound backpressure, queued reply, remote EOF, explicit close and runtime teardown. The FlatL echo test verifies byte-exact round-trip delivery through the native API and scheduled event handlers.
 ## Current limitations
 
-- The runtime-owned C bridge and initial FlatL native bridge cover TCP server
-  listen/accept and accepted-peer read/write/close. TCP client connect and UDP
-  are not implemented.
+- The runtime-owned C bridge and FlatL native bridge cover TCP server
+  listen/accept and client connect, plus accepted/connected peer read/write/close.
+  UDP is not implemented.
 - Runtime numeric listener/peer handles, event sources, bounded outbound queues,
   event publication, and runtime teardown are implemented for the server path.
   The peer `open` notification retains the existing null-payload one-shot replay
   behavior; peer metadata is supplied in the listener `connection` event.
   FlatL `task.spawnFor()` subscriptions are supported; task-scoped cancellation
   ownership remains pending.
-- DNS, connect deadlines, asynchronous resolver workers, stable portable error
+- Bounded asynchronous DNS resolution is implemented for TCP clients. Connect
+  deadlines, retry across alternate resolved addresses, stable portable error
   categories, and host capability reporting are still pending.
 - The current automated loopback test runs on the host used for validation.
   Windows compilation/runtime validation remains a separate requirement.
 - Browser WASM does not gain arbitrary TCP socket capability from this code.
 
 The focused tests are `flvm#107` (transport foundation), `flvm#108` (runtime
-C event bridge), `flvm#109` (FlatL TCP native listener API), and `flvm#110`
-(end-to-end binary echo through `task.spawnFor`). Run them through the repository
+C event bridge), `flvm#109` (FlatL TCP native listener API), `flvm#110`
+(end-to-end binary echo through `task.spawnFor`), `flvm#111` (numeric TCP client),
+and `flvm#112` (asynchronous hostname resolution). Run them through the repository
 test runner:
 
 ```sh
@@ -163,3 +187,8 @@ stream transfer, write-half shutdown with continued reverse-direction data,
 and bounded ring-buffer capacity/wraparound. It intentionally does not assume
 that one `read()` corresponds to one `write()`; the test accumulates stream
 bytes until the expected byte count is available.
+
+
+### Archive 431 – bounded asynchronous TCP hostname resolution
+
+`tcpConnect(host, port)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops the resolver workers and joins them before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution over IPv6 loopback and binary bidirectional delivery. Connect deadlines and fallback across multiple resolved addresses remain pending.

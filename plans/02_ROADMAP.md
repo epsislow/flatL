@@ -1746,3 +1746,41 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Implement TCP client connect with asynchronous DNS, timeout and cancellation.
 
 **Archive 427 boundary:** FlatL programs can now create native TCP listeners, discover their bound port, subscribe to accepted peers and queue binary-safe responses. The initial API is server-only and native-host-only; no TCP client connect, async DNS, UDP or browser-WASM raw sockets are provided.
+
+
+### Archive 428 — WASM TCP link guard and lifecycle-test regression
+- [x] Compile out native TCP task-bridge references and runtime teardown references for browser WASM, keeping arbitrary raw TCP unavailable in the browser target.
+- [x] Remove the unused TCP local warning from the WASM branch of `flat_runtime_tcp_get()`.
+- [x] Fix the focused runtime lifecycle test build so it explicitly disables the optional TCP registry teardown reference when compiling `flat_runtime.c` without the TCP transport source (`FLAT_RUNTIME_DISABLE_TCP`).
+- [x] Preserve executable mode on directly invoked test shell scripts in generated archives.
+
+**Archive 428 boundary:** this increment fixes build/link boundaries only. It does not change native TCP behavior. Full `emcc` link was not available in the implementation environment.
+
+### Archive 429 — TCP inbound WAIT backpressure
+- [x] Retain one exact receive chunk (up to 16 KiB) per TCP peer when a `WAIT` subscriber queue is full.
+- [x] Pause READ readiness while the retained chunk is pending; preserve WRITE readiness when outbound bytes still need flushing.
+- [x] Retry publication when `flat_runtime_event_next()` consumes a receive event, and resume READ readiness only after successful publication.
+- [x] Keep `ERROR` overflow and internal allocation/reactor failures explicit; close the peer with an error rather than silently losing bytes.
+- [x] Extend `flvm#108` with a full-queue loopback test proving byte-exact delivery after backpressure clears.
+- [ ] Add multi-client stress, transport fault injection and Windows runtime validation.
+
+**Archive 429 boundary:** the server-side TCP receive path now applies event-broker `WAIT` backpressure without closing the peer or losing the retained chunk. The next TCP milestone is client connect with asynchronous DNS, timeout and cancellation; UDP remains after TCP client support.
+
+
+### Archive 430 — runtime TCP client connect foundation
+- [x] Add nonblocking runtime-owned TCP client connect for numeric IPv4/IPv6 addresses.
+- [x] Publish client `open` or `error` then `close` lifecycle events on a dedicated peer source.
+- [x] Add `sockets.tcpConnect(host, port)` and `sockets.tcpPeerSource(socketId)`; close can cancel an in-progress handshake.
+- [x] Add `flvm#111` for loopback client/server connection and bidirectional binary event delivery.
+- [ ] Add bounded asynchronous DNS resolution, timeout/deadline and hostname support.
+
+
+## Archive 431 – bounded asynchronous TCP hostname resolution
+
+- [x] Preserve the direct nonblocking path for numeric IPv4/IPv6 addresses.
+- [x] Add two runtime-owned resolver workers and a 32-job bounded hostname queue.
+- [x] Resolve with `getaddrinfo()` outside the VM and I/O callback threads.
+- [x] Re-check runtime peer IDs before attaching late DNS results; `tcpClose()` logically cancels the peer and late results are discarded (the OS resolver call itself is not interruptible).
+- [x] Stop and join resolver workers before TCP I/O service and registry teardown.
+- [x] Add `flvm#112` for `localhost` resolution and IPv6 loopback binary exchange.
+- [ ] Add connect deadlines/timeouts and fallback across multiple resolved addresses.

@@ -2,9 +2,26 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-428-wasm-tcp-link-guard.zip`  
+**Arhivă curentă:** `flatL-main-431-tcp-async-dns.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
+## Networking checkpoint — archive 431 (2026-11-29)
+
+- Added a runtime-owned bounded asynchronous DNS queue for TCP clients: two resolver workers and at most 32 queued jobs. Numeric IPv4/IPv6 addresses still use the direct nonblocking connect path. Hostnames resolve with `getaddrinfo()` off the VM and I/O callback threads.
+- Resolver jobs own a bounded hostname copy and retain only the runtime peer ID. `tcpClose()` removes the peer; queued jobs are skipped and an in-flight OS resolver result is discarded after rechecking the registry. `getaddrinfo()` itself cannot be interrupted. Runtime teardown signals and joins resolver workers before destroying the I/O service and peer registry.
+- Added `flvm#112` for `localhost` resolution over IPv6 loopback and bidirectional binary delivery; it also closes a second resolving peer before teardown.
+- Validation: `make rebuild-native -j2` PASS; `make all -j2 http=0` PASS; restored default `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-112]` PASS (6/6); `flvm[071-074]` PASS (4/4); `flvm[091-106]` PASS (16/16); `flvm#112` passed five additional consecutive executions. Full 1274-test suite, full Emscripten link, and Windows runtime validation remain open.
+- Connect deadlines/timeouts and fallback across multiple resolved addresses remain pending.
+
+
+## Networking checkpoint — archive 429 (2026-11-29)
+
+- Fixed the `flvm#15` link regression introduced by the TCP runtime lifecycle reference. Its focused lifecycle build now explicitly defines `FLAT_RUNTIME_DISABLE_TCP`, because that test intentionally links `flat_runtime.c` without the TCP transport implementation. Production and full VM builds retain normal TCP teardown.
+- Completed bounded TCP inbound `WAIT` backpressure. When the event broker returns `-2`, the peer retains the exact read chunk (maximum 16 KiB), pauses READ readiness, and keeps any already-queued WRITE readiness active. The event broker's `flat_runtime_event_next()` notifies the existing TCP registry after a receive event is consumed; the registry retries the retained chunk and restores READ readiness only after successful publication. Remaining bytes stay in the OS receive buffer while reads are paused.
+- `ERROR` overflow (`-3`) remains a hard error and closes the peer; allocation or readiness re-registration failures also close with an explicit error. No TCP stream bytes are silently discarded on normal `WAIT` backpressure.
+- Extended `flvm#108` to fill the default 256-event receive queue, send a binary chunk while full, drain the queue, and verify that the retained chunk arrives byte-exactly after the queue frees capacity. The test exercises the actual TCP loopback path and the event broker consumer notification.
+- Restored executable mode for shell scripts invoked directly by test cases, including `flvm#84`'s WASM capability gate. This prevents false failures after extracting an archive whose mode metadata was not preserved.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-110]` PASS (4/4); `flvm[071-090]` PASS after restoring executable mode for `flvm#84` (20/20); `flvm[091-110]` PASS (20/20); `flvm#108` passed 10 additional consecutive repetitions. Full default suite was not completed in this environment. Full `emcc` WASM link and Windows runtime validation remain unavailable here.
 
 ## Networking checkpoint — archive 428 (2026-11-29)
 
@@ -2371,3 +2388,19 @@ explicitly deferred; the immediate sequence remains TCP first, then UDP.
 Validation: documentation/plan review only. No build or tests were required
 because no source code or executable behavior changed. The next step is 80.2,
 starting with native nonblocking TCP transport primitives and loopback tests.
+
+
+## Archive 430 — TCP client connect foundation
+- Archive 430 adds a runtime-owned nonblocking TCP client peer path for numeric IPv4/IPv6 addresses, shares the existing peer send/receive/backpressure/close machinery, and publishes `open` or `error`/`close` on the client peer source.
+- FlatL exposes `sockets.tcpConnect(host, port)` and `sockets.tcpPeerSource(socketId)`. `tcpClose(socketId)` cancels an in-progress handshake.
+- `flvm#111` validates runtime client-to-server and server-to-client binary event delivery on loopback.
+- At the Archive 430 checkpoint, DNS worker queue, hostname support and connect deadlines were pending; Archive 431 implements the bounded resolver queue and logical peer cancellation. Connect deadlines remain pending.
+
+
+## Archive 431 – TCP asynchronous DNS resolver
+
+- `sockets.tcpConnect(host, port)` now supports hostnames through a runtime-owned bounded resolver queue (two workers, 32 queued jobs); numeric IPv4/IPv6 remains on the direct nonblocking path.
+- Resolver jobs own their hostname and refer to peers by runtime-scoped ID. `tcpClose()` removes the runtime peer; queued work is skipped and late in-flight `getaddrinfo()` results are discarded after checking the registry under its mutex. The OS resolver call itself is not interruptible. Runtime destruction signals and joins resolver workers before destroying the I/O service.
+- `flvm#112` verifies `localhost` resolution over IPv6 loopback and binary bidirectional delivery.
+- Connect deadlines/timeouts and trying alternate resolved addresses after asynchronous connect failure remain pending.
+- Validation in this checkpoint: `make all -j2` PASS; `flvm[111-112]` PASS (2/2); broader TCP/WebSocket regressions pending.

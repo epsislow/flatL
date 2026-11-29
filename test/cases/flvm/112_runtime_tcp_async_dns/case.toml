@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 112
+desc = "runtime-owned bounded asynchronous DNS resolver and hostname TCP client connect"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-async-dns TEST_BIN={tmp}/runtime_tcp_async_dns_test && {tmp}/runtime_tcp_async_dns_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-async-dns-"

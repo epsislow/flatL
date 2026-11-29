@@ -66,6 +66,9 @@ typedef struct FlatTaskNativeBridge {
     int (*socket_server_listener_state)(void *user, uint64_t listener_id);
     int (*socket_server_listener_peers)(void *user, uint64_t listener_id, uint64_t **out_ids, size_t *out_count);
     /* Raw TCP server operations: send returns 0=queued, 1=backpressure, -1=error. */
+    int (*tcp_connect)(void *user, const char *host, uint16_t port,
+                       uint64_t *out_socket_id, uint64_t *out_source_id);
+    int (*tcp_peer_source)(void *user, uint64_t socket_id, uint64_t *out_source_id);
     int (*tcp_listen)(void *user, const char *host, uint16_t port, int backlog,
                       uint64_t *out_listener_id, uint64_t *out_source_id, uint16_t *out_bound_port);
     int (*tcp_listener_source)(void *user, uint64_t listener_id, uint64_t *out_source_id);

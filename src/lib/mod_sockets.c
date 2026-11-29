@@ -360,6 +360,37 @@ int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx) {
 
 #endif /* FLAT_WITH_HTTP */
 
+/* Nonblocking TCP client connect. Numeric IPv4/IPv6 addresses start directly;
+ * hostnames enter the runtime's bounded asynchronous resolver queue. */
+int flat_native_sockets_tcp_connect(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2], host[256];
+    uint64_t port = 0, socket_id = 0, source_id = 0;
+    int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_connect) return sockets_fail(ctx, "sockets.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 2, &count) != 0 || count != 2 ||
+        parse_string(ctx, parts[0], host, sizeof host) != 0 || !host[0] ||
+        parse_uint(ctx, parts[1], 1, 65535, &port) != 0)
+        return sockets_fail(ctx, "sockets.tcpConnect.args");
+    if (ctx->task_bridge->tcp_connect(ctx->task_bridge->user, host, (uint16_t)port,
+            &socket_id, &source_id) != 0 || !socket_id || !source_id)
+        return sockets_fail(ctx, "sockets.tcpConnect.failed");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)socket_id);
+}
+int flat_native_sockets_tcp_peer_source(FlatNativeCtx *ctx) {
+    uint64_t socket_id = 0, source_id = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->tcp_peer_source ||
+        parse_id(ctx, ctx->inner, &socket_id) != 0)
+        return sockets_fail(ctx, "sockets.tcpPeerSource.args");
+    if (ctx->task_bridge->tcp_peer_source(ctx->task_bridge->user, socket_id, &source_id) != 0 ||
+        !source_id) return sockets_fail(ctx, "sockets.tcpPeerSource.peer");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)source_id);
+}
+
 /* Raw TCP server API. Unlike WebSocket messages, TCP payloads are byte streams;
  * tcpSend therefore accepts any FlatL string and preserves embedded NUL bytes. */
 int flat_native_sockets_tcp_listen(FlatNativeCtx *ctx) {
@@ -447,7 +478,7 @@ int flat_native_sockets_tcp_close(FlatNativeCtx *ctx) {
 }
 static int sockets_tcp_state_value(FlatNativeCtx *ctx, int state, int peer) {
     const char *value;
-    if (peer) value = state == 1 ? "open" : state == 2 ? "read-eof" : "unknown";
+    if (peer) value = state == 1 ? "open" : state == 2 ? "read-eof" : state == 3 ? "connecting" : "unknown";
     else value = state == 1 ? "listening" : state == 2 ? "stopped" : "unknown";
     sockets_ok(ctx);
     return flat_value_set_str_inline(ctx->out, value, strlen(value));

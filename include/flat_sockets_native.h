@@ -16,6 +16,8 @@ int flat_native_sockets_ws_server_close_all(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_peer_state(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_listener_state(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx);
+int flat_native_sockets_tcp_connect(FlatNativeCtx *ctx);
+int flat_native_sockets_tcp_peer_source(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_listen(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_source(FlatNativeCtx *ctx);
 int flat_native_sockets_tcp_bound_port(FlatNativeCtx *ctx);

@@ -299,6 +299,8 @@ static void register_embedded_dom(void) {
 #endif
 
 static void register_embedded_tcp_sockets(void) {
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CONNECT, flat_native_sockets_tcp_connect);
+    flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_SOURCE, flat_native_sockets_tcp_peer_source);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTEN, flat_native_sockets_tcp_listen);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_SOURCE, flat_native_sockets_tcp_source);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_BOUND_PORT, flat_native_sockets_tcp_bound_port);

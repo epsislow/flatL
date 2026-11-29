@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 111
+desc = "runtime-owned nonblocking TCP client connect, open event and bidirectional binary stream"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-client-connect TEST_BIN={tmp}/runtime_tcp_client_connect_test && {tmp}/runtime_tcp_client_connect_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-client-connect-"

@@ -406,6 +406,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sockets", "wsListenerState", "sockets.wsListenerState(listenerId)"),
     META_SIG("sockets", "wsListenerPeers", "sockets.wsListenerPeers(listenerId)"),
     META_SIG("sockets", "wsServerCloseAll", "sockets.wsServerCloseAll(listenerId)"),
+    META_SIG("sockets", "tcpConnect", "sockets.tcpConnect(numericHost, port)"),
+    META_SIG("sockets", "tcpPeerSource", "sockets.tcpPeerSource(socketId)"),
     META_SIG("sockets", "tcpListen", "sockets.tcpListen(host, port, backlog?)"),
     META_SIG("sockets", "tcpSource", "sockets.tcpSource(listenerId)"),
     META_SIG("sockets", "tcpBoundPort", "sockets.tcpBoundPort(listenerId)"),

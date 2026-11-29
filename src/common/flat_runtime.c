@@ -466,6 +466,9 @@ static int runtime_task_native_socket_peer_state(void *user, uint64_t peer_id);
 static int runtime_task_native_socket_listener_state(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count);
 #ifndef FLAT_WASM_BUILD
+static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_t port,
+                                            uint64_t *socket_id, uint64_t *source_id);
+static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, uint64_t *source_id);
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
                                           uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port);
 static int runtime_task_native_tcp_listener_source(void *user, uint64_t listener_id, uint64_t *source_id);
@@ -1920,6 +1923,9 @@ int flat_runtime_event_next(FlatRuntime *runtime,
                             FlatValue *out_value) {
     FlatRuntimeEventSubscription *sub;
     FlatRuntimeEventNode *node;
+    FlatRuntimeTcp *tcp = NULL;
+    uint64_t source_id = 0;
+    int resume_tcp = 0;
     int rc;
     if (!runtime || subscription_id == 0 || !destination_coll || !destination_pool || !out_value)
         return -1;
@@ -1935,6 +1941,12 @@ int flat_runtime_event_next(FlatRuntime *runtime,
         runtime_unlock(runtime);
         return 0;
     }
+    source_id = sub->source_id;
+    resume_tcp = strcmp(sub->source_kind, "socket") == 0 &&
+                 strcmp(sub->event_name, "receive") == 0;
+#ifndef FLAT_WASM_BUILD
+    tcp = runtime->tcp;
+#endif
     rc = flat_value_deep_copy_between(&node->value, out_value, node->coll, node->pool, NULL,
                                       destination_coll, destination_pool, destination_files);
     if (rc != 0) {
@@ -1949,6 +1961,11 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     /* Freeing a bounded subscriber slot may unblock a native producer that
      * retained a socket event under WAIT backpressure. */
     (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+#ifndef FLAT_WASM_BUILD
+    if (resume_tcp && tcp) flat_runtime_tcp_event_consumed(tcp, source_id);
+#else
+    (void)resume_tcp; (void)tcp; (void)source_id;
+#endif
     return 1;
 }
 
@@ -2242,6 +2259,8 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_server_listener_state = runtime_task_native_socket_listener_state;
     bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
 #ifndef FLAT_WASM_BUILD
+    bridge.tcp_connect = runtime_task_native_tcp_connect;
+    bridge.tcp_peer_source = runtime_task_native_tcp_peer_source;
     bridge.tcp_listen = runtime_task_native_tcp_listen;
     bridge.tcp_listener_source = runtime_task_native_tcp_listener_source;
     bridge.tcp_listener_port = runtime_task_native_tcp_listener_port;
@@ -3871,6 +3890,13 @@ static int runtime_task_native_socket_listener_peers(void *user, uint64_t listen
     return flat_runtime_ws_server_listener_peers((FlatRuntime *)user, listener_id, ids, count);
 }
 #ifndef FLAT_WASM_BUILD
+static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, uint64_t *source_id) {
+    return flat_runtime_tcp_peer_source((FlatRuntime *)user, socket_id, source_id);
+}
+static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_t port,
+                                            uint64_t *socket_id, uint64_t *source_id) {
+    return flat_runtime_tcp_connect((FlatRuntime *)user, host, port, socket_id, source_id);
+}
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
                                           uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port) {
     return flat_runtime_tcp_listen((FlatRuntime *)user, host, port, backlog,
@@ -4615,7 +4641,7 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime_unlock(runtime);
     if (busy) return -1;
 
-#ifndef FLAT_WASM_BUILD
+#if !defined(FLAT_WASM_BUILD) && !defined(FLAT_RUNTIME_DISABLE_TCP)
     if (runtime->tcp) {
         if (flat_runtime_tcp_destroy(runtime->tcp) != 0) return -1;
         runtime->tcp = NULL;

@@ -1231,6 +1231,16 @@ test-websocket-server-registry:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -Iexternal/hash -Iinclude -o $(TEST_BIN) test/cases/flvm/079_websocket_server_registry/websocket_server_registry_test.c src/http/flat_ws_server_registry.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)
 
+# Runtime-owned nonblocking TCP client connect and bidirectional event delivery.
+.PHONY: test-runtime-tcp-client-connect
+test-runtime-tcp-client-connect: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/111_runtime_tcp_client_connect/runtime_tcp_client_connect_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+# Runtime-owned bounded asynchronous DNS resolver and hostname TCP connect.
+.PHONY: test-runtime-tcp-async-dns
+test-runtime-tcp-async-dns: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/112_runtime_tcp_async_dns/runtime_tcp_async_dns_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Runtime-owned raw TCP listener, peer event source and bounded output bridge.
 .PHONY: test-runtime-tcp-event-bridge
 test-runtime-tcp-event-bridge: $(FLVM_TEST_COMMON_OBJ)

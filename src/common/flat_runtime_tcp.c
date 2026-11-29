@@ -16,8 +16,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#ifndef _WIN32
+#include <limits.h>
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#include <netdb.h>
 #endif
 
 #define TCP_PEER_TOKEN (UINT64_C(1) << 63)
@@ -26,6 +30,9 @@
 #define TCP_READ_CHUNK 16384u
 #define TCP_PEER_QUEUE_MAX (1024u * 1024u)
 #define TCP_RUNTIME_QUEUE_MAX (16u * 1024u * 1024u)
+#define TCP_RESOLVER_WORKERS 2u
+#define TCP_RESOLVER_QUEUE_MAX 32u
+#define TCP_HOST_MAX 253u
 
 typedef struct TcpListener {
     uint64_t id, source_id;
@@ -40,13 +47,28 @@ typedef struct TcpPeer {
     FlatTcpDescriptor descriptor;
     FlatTcpBuffer *output;
     size_t queued_bytes;
-    int read_eof, write_closing, registered, closed;
+    int read_eof, write_closing, registered, read_paused, closed, connecting, resolving;
+    unsigned char *pending_receive;
+    size_t pending_receive_length;
     struct TcpPeer *next;
 } TcpPeer;
+
+typedef struct TcpResolveJob {
+    uint64_t peer_id;
+    uint16_t port;
+    char *host;
+    struct TcpResolveJob *next;
+} TcpResolveJob;
 
 struct FlatRuntimeTcp {
     FlatRuntime *runtime;
     FlatMutex mutex;
+    FlatCond resolver_cond;
+    FlatThread resolver_threads[TCP_RESOLVER_WORKERS];
+    unsigned resolver_thread_count;
+    int resolver_started, resolver_stopping;
+    TcpResolveJob *resolver_head, *resolver_tail;
+    size_t resolver_queued;
     FlatIoService *service;
     TcpListener *listeners;
     TcpPeer *peers;
@@ -208,6 +230,7 @@ static void tcp_peer_free(TcpPeer *peer) {
     if (!peer) return;
     if (peer->descriptor != FLAT_TCP_INVALID_DESCRIPTOR) (void)flat_tcp_socket_close(peer->descriptor);
     if (peer->output) flat_tcp_buffer_destroy(peer->output);
+    free(peer->pending_receive);
     free(peer);
 }
 
@@ -299,16 +322,76 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             peer = tcp_find_peer(tcp, peer_id);
             if (!peer || peer->closed) { flat_mutex_unlock(&tcp->mutex); return; }
             source_id = peer->source_id;
+            if (peer->connecting &&
+                (event->events & (FLAT_IO_EVENT_WRITE | FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))) {
+                int connect_error = 0;
+                if (flat_tcp_socket_get_error(peer->descriptor, &connect_error) != 0 ||
+                    connect_error != 0) {
+                    (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                    tcp_peer_unlink_locked(tcp, peer);
+                    peer->closed = 1;
+                    flat_mutex_unlock(&tcp->mutex);
+                    tcp_peer_free(peer);
+                    (void)tcp_publish_error(tcp, source_id, "connect", "io",
+                                            "TCP connection attempt failed");
+                    (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                    return;
+                }
+                peer->connecting = 0;
+                if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                                           FLAT_IO_EVENT_READ, TCP_PEER_TOKEN | peer_id) != 0) {
+                    (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                    tcp_peer_unlink_locked(tcp, peer);
+                    peer->closed = 1;
+                    flat_mutex_unlock(&tcp->mutex);
+                    tcp_peer_free(peer);
+                    (void)tcp_publish_error(tcp, source_id, "connect", "io",
+                                            "unable to arm TCP reads after connect");
+                    (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                    return;
+                }
+                (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_OPEN);
+            }
+            if (peer->connecting) {
+                flat_mutex_unlock(&tcp->mutex);
+                return;
+            }
             if ((event->events & (FLAT_IO_EVENT_READ | FLAT_IO_EVENT_HANGUP | FLAT_IO_EVENT_ERROR)) && !peer->read_eof)
                 n = flat_tcp_socket_read(peer->descriptor, buffer, sizeof buffer);
             if (n > 0) {
-                if (tcp_publish_receive(tcp, source_id, buffer, (size_t)n, 0) < 0) {
+                int publish_rc = tcp_publish_receive(tcp, source_id, buffer, (size_t)n, 0);
+                if (publish_rc == -2) {
+                    unsigned wanted = peer->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u;
+                    peer->pending_receive = (unsigned char *)malloc((size_t)n);
+                    if (!peer->pending_receive) publish_rc = -1;
+                    else {
+                        memcpy(peer->pending_receive, buffer, (size_t)n);
+                        peer->pending_receive_length = (size_t)n;
+                        peer->read_paused = 1;
+                        if (peer->registered) {
+                            if (wanted) {
+                                if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                                        wanted, TCP_PEER_TOKEN | peer_id) != 0) publish_rc = -1;
+                            } else {
+                                if (flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor) != 0)
+                                    publish_rc = -1;
+                                else peer->registered = 0;
+                            }
+                        }
+                    }
+                    if (publish_rc == -2) {
+                        flat_mutex_unlock(&tcp->mutex);
+                        return; /* kernel retains remaining stream bytes until consumer drains */
+                    }
+                }
+                if (publish_rc < 0) {
                     (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
                     tcp_peer_unlink_locked(tcp, peer); peer->closed = 1;
                     flat_mutex_unlock(&tcp->mutex);
                     tcp_peer_free(peer);
-                    (void)tcp_publish_error(tcp, source_id, "receive", "overflow",
-                                            "TCP receive event queue rejected stream bytes; peer closed");
+                    (void)tcp_publish_error(tcp, source_id, "receive", publish_rc == -3 ? "overflow" : "io",
+                                            publish_rc == -3 ? "TCP receive event queue rejected stream bytes" :
+                                            "TCP receive event could not be retained; peer closed");
                     (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
                     return;
                 }
@@ -372,16 +455,226 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
     }
 }
 
+static int tcp_resolve_address(const struct addrinfo *ai, uint16_t port,
+                               FlatTcpAddress *out) {
+    if (!ai || !out) return -1;
+    memset(out, 0, sizeof *out);
+    if (ai->ai_family == AF_INET && ai->ai_addrlen >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *v4 = (const struct sockaddr_in *)ai->ai_addr;
+        out->family = 4; out->port = port;
+        memcpy(out->address, &v4->sin_addr, 4);
+        return 0;
+    }
+    if (ai->ai_family == AF_INET6 && ai->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+        const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)ai->ai_addr;
+        out->family = 6; out->port = port;
+        memcpy(out->address, &v6->sin6_addr, 16);
+        return 0;
+    }
+    return -1;
+}
+
+/* Called with tcp->mutex held. The resolver thread only attaches a descriptor
+ * after re-checking the peer ID, so tcpClose() safely cancels in-flight DNS. */
+static int tcp_resolver_attach_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
+                                      const FlatTcpAddress *address,
+                                      int *publish_open) {
+    FlatTcpDescriptor descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+    FlatTcpAddress local;
+    int connect_rc;
+    *publish_open = 0;
+    if (flat_tcp_socket_create_for_address(address, &descriptor) != 0) return -1;
+    connect_rc = flat_tcp_socket_connect(descriptor, address);
+    if (connect_rc < 0) { flat_tcp_socket_close(descriptor); return -1; }
+    if (connect_rc == 0 && flat_tcp_socket_get_local_address(descriptor, &local) != 0) {
+        flat_tcp_socket_close(descriptor);
+        return -1;
+    }
+    if (flat_io_service_add(tcp->service, (intptr_t)descriptor,
+            connect_rc == 1 ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ,
+            TCP_PEER_TOKEN | peer->id) != 0) {
+        flat_tcp_socket_close(descriptor);
+        return -1;
+    }
+    if (!tcp->service_started) {
+        if (flat_io_service_start(tcp->service) != 0) {
+            (void)flat_io_service_remove(tcp->service, (intptr_t)descriptor);
+            flat_tcp_socket_close(descriptor);
+            return -1;
+        }
+        tcp->service_started = 1;
+    }
+    peer->descriptor = descriptor;
+    peer->connecting = connect_rc == 1;
+    peer->resolving = 0;
+    peer->registered = 1;
+    *publish_open = !peer->connecting;
+    return 0;
+}
+
+static void *tcp_resolver_worker(void *opaque) {
+    FlatRuntimeTcp *tcp = (FlatRuntimeTcp *)opaque;
+    for (;;) {
+        TcpResolveJob *job;
+        struct addrinfo hints, *results = NULL, *ai;
+        char service[8];
+        int gai_rc, attached = 0, publish_open = 0;
+        uint64_t source_id = 0;
+        TcpPeer *peer;
+        if (flat_mutex_lock(&tcp->mutex) != 0) return NULL;
+        while (!tcp->resolver_stopping && !tcp->resolver_head)
+            if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) {
+                tcp->resolver_stopping = 1;
+                break;
+            }
+        if (tcp->resolver_stopping) {
+            flat_mutex_unlock(&tcp->mutex);
+            return NULL;
+        }
+        job = tcp->resolver_head;
+        tcp->resolver_head = job->next;
+        if (!tcp->resolver_head) tcp->resolver_tail = NULL;
+        if (tcp->resolver_queued) tcp->resolver_queued--;
+        peer = tcp_find_peer(tcp, job->peer_id);
+        if (!peer || peer->closed || !peer->resolving || tcp->destroying) {
+            flat_mutex_unlock(&tcp->mutex);
+            free(job->host); free(job);
+            continue;
+        }
+        source_id = peer->source_id;
+        flat_mutex_unlock(&tcp->mutex);
+
+        memset(&hints, 0, sizeof hints);
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
+        (void)snprintf(service, sizeof service, "%u", (unsigned)job->port);
+        gai_rc = getaddrinfo(job->host, service, &hints, &results);
+        if (gai_rc == 0) {
+            for (ai = results; ai; ai = ai->ai_next) {
+                FlatTcpAddress address;
+                if (tcp_resolve_address(ai, job->port, &address) != 0) continue;
+                if (flat_mutex_lock(&tcp->mutex) != 0) break;
+                peer = tcp_find_peer(tcp, job->peer_id);
+                if (tcp->destroying || !peer || peer->closed || !peer->resolving) {
+                    flat_mutex_unlock(&tcp->mutex);
+                    break;
+                }
+                if (tcp_resolver_attach_locked(tcp, peer, &address, &publish_open) == 0) {
+                    attached = 1;
+                    source_id = peer->source_id;
+                    /* Publish while holding the registry lock so tcpClose() or
+                     * runtime teardown cannot overtake a late DNS completion. */
+                    if (publish_open) (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_OPEN);
+                    flat_mutex_unlock(&tcp->mutex);
+                    break;
+                }
+                flat_mutex_unlock(&tcp->mutex);
+            }
+        }
+        if (results) freeaddrinfo(results);
+        if (!attached) {
+            int removed = 0;
+            if (flat_mutex_lock(&tcp->mutex) == 0) {
+                peer = tcp_find_peer(tcp, job->peer_id);
+                if (peer && peer->resolving && !tcp->destroying) {
+                    source_id = peer->source_id;
+                    tcp_peer_unlink_locked(tcp, peer);
+                    peer->closed = 1;
+                    removed = 1;
+                }
+                flat_mutex_unlock(&tcp->mutex);
+            }
+            if (removed) {
+                (void)tcp_publish_error(tcp, source_id, "resolve", "dns",
+                        gai_rc == 0 ? "no usable TCP address was resolved" : "TCP hostname resolution failed");
+                (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                tcp_peer_free(peer);
+            }
+        }
+        free(job->host); free(job);
+    }
+}
+
+static int tcp_resolver_start_locked(FlatRuntimeTcp *tcp) {
+    unsigned i;
+    if (tcp->resolver_started) return 0;
+    if (!flat_threads_supported()) return -1;
+    tcp->resolver_stopping = 0;
+    for (i = 0; i < TCP_RESOLVER_WORKERS; ++i) {
+        if (flat_thread_create(&tcp->resolver_threads[i], tcp_resolver_worker, tcp) != 0) {
+            tcp->resolver_stopping = 1;
+            (void)flat_cond_broadcast(&tcp->resolver_cond);
+            flat_mutex_unlock(&tcp->mutex);
+            while (tcp->resolver_thread_count) {
+                unsigned index = --tcp->resolver_thread_count;
+                if (flat_thread_join(&tcp->resolver_threads[index]) != 0) {
+                    (void)flat_mutex_lock(&tcp->mutex);
+                    return -1;
+                }
+            }
+            if (flat_mutex_lock(&tcp->mutex) != 0) return -1;
+            tcp->resolver_stopping = 0;
+            return -1;
+        }
+        tcp->resolver_thread_count++;
+    }
+    tcp->resolver_started = 1;
+    return 0;
+}
+
+static int tcp_resolver_enqueue(FlatRuntimeTcp *tcp, const char *host, uint16_t port,
+                                uint64_t *out_socket_id, uint64_t *out_source_id) {
+    TcpResolveJob *job = NULL;
+    TcpPeer *peer = NULL;
+    uint64_t source_id = 0, socket_id = 0;
+    size_t host_len = strlen(host);
+    int rc = -1;
+    if (!host_len || host_len > TCP_HOST_MAX) return -1;
+    job = (TcpResolveJob *)calloc(1, sizeof *job);
+    peer = (TcpPeer *)calloc(1, sizeof *peer);
+    if (!job || !peer || !(job->host = (char *)malloc(host_len + 1)) ||
+        !(peer->output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX)) ||
+        flat_runtime_allocate_socket_source_id(tcp->runtime, &source_id) != 0) goto done;
+    memcpy(job->host, host, host_len + 1);
+    peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+    peer->source_id = source_id;
+    peer->resolving = 1;
+    job->port = port;
+    flat_mutex_lock(&tcp->mutex);
+    if (tcp->destroying || tcp->resolver_queued >= TCP_RESOLVER_QUEUE_MAX ||
+        tcp_resolver_start_locked(tcp) != 0 || !(socket_id = tcp_next_id(tcp))) {
+        flat_mutex_unlock(&tcp->mutex); goto done;
+    }
+    peer->id = socket_id;
+    job->peer_id = socket_id;
+    peer->next = tcp->peers; tcp->peers = peer; tcp->peer_count++;
+    if (tcp->resolver_tail) tcp->resolver_tail->next = job;
+    else tcp->resolver_head = job;
+    tcp->resolver_tail = job;
+    tcp->resolver_queued++;
+    (void)flat_cond_signal(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    *out_socket_id = socket_id;
+    *out_source_id = source_id;
+    return 0;
+done:
+    if (peer) tcp_peer_free(peer);
+    if (job) { free(job->host); free(job); }
+    return rc;
+}
+
 FlatRuntimeTcp *flat_runtime_tcp_create(FlatRuntime *runtime) {
     FlatRuntimeTcp *tcp;
     if (!runtime) return NULL;
     tcp = (FlatRuntimeTcp *)calloc(1, sizeof *tcp);
     if (!tcp) return NULL;
     if (flat_mutex_init(&tcp->mutex) != 0) { free(tcp); return NULL; }
-    if (flat_tcp_platform_init() != 0) { flat_mutex_destroy(&tcp->mutex); free(tcp); return NULL; }
+    if (flat_cond_init(&tcp->resolver_cond) != 0) { flat_mutex_destroy(&tcp->mutex); free(tcp); return NULL; }
+    if (flat_tcp_platform_init() != 0) { flat_cond_destroy(&tcp->resolver_cond); flat_mutex_destroy(&tcp->mutex); free(tcp); return NULL; }
     tcp->service = flat_io_service_create(tcp_io_callback, tcp);
     if (!tcp->service) {
-        (void)flat_tcp_platform_cleanup(); flat_mutex_destroy(&tcp->mutex); free(tcp); return NULL;
+        (void)flat_tcp_platform_cleanup(); flat_cond_destroy(&tcp->resolver_cond); flat_mutex_destroy(&tcp->mutex); free(tcp); return NULL;
     }
     tcp->runtime = runtime; tcp->next_id = 1;
     return tcp;
@@ -390,7 +683,21 @@ FlatRuntimeTcp *flat_runtime_tcp_create(FlatRuntime *runtime) {
 int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp) {
     TcpListener *l; TcpPeer *p;
     if (!tcp) return 0;
-    flat_mutex_lock(&tcp->mutex); tcp->destroying = 1; flat_mutex_unlock(&tcp->mutex);
+    flat_mutex_lock(&tcp->mutex);
+    tcp->destroying = 1;
+    tcp->resolver_stopping = 1;
+    (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    while (tcp->resolver_thread_count) {
+        if (flat_thread_join(&tcp->resolver_threads[--tcp->resolver_thread_count]) != 0) return -1;
+    }
+    tcp->resolver_started = 0;
+    while (tcp->resolver_head) {
+        TcpResolveJob *job = tcp->resolver_head;
+        tcp->resolver_head = job->next;
+        free(job->host); free(job);
+    }
+    tcp->resolver_tail = NULL; tcp->resolver_queued = 0;
     if (tcp->service) {
         if (flat_io_service_destroy(tcp->service) != 0) return -1;
         tcp->service = NULL;
@@ -404,7 +711,67 @@ int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp) {
         tcp->peers = p->next; tcp_peer_free(p);
     }
     (void)flat_tcp_platform_cleanup();
+    flat_cond_destroy(&tcp->resolver_cond);
     flat_mutex_destroy(&tcp->mutex); free(tcp); return 0;
+}
+
+int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t port,
+                             uint64_t *out_socket_id, uint64_t *out_source_id) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    FlatTcpAddress address, local;
+    FlatTcpDescriptor descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+    TcpPeer *peer = NULL;
+    uint64_t source_id = 0, socket_id = 0;
+    int connect_rc, connecting;
+    if (out_socket_id) *out_socket_id = 0;
+    if (out_source_id) *out_source_id = 0;
+    if (!tcp || !host || !*host || !out_socket_id || !out_source_id) return -1;
+    if (flat_tcp_address_parse(host, port, &address) != 0)
+        return tcp_resolver_enqueue(tcp, host, port, out_socket_id, out_source_id);
+    if (flat_tcp_socket_create_for_address(&address, &descriptor) != 0) return -1;
+    connect_rc = flat_tcp_socket_connect(descriptor, &address);
+    if (connect_rc < 0) { flat_tcp_socket_close(descriptor); return -1; }
+    peer = (TcpPeer *)calloc(1, sizeof *peer);
+    if (!peer || !(peer->output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX)) ||
+        flat_runtime_allocate_socket_source_id(runtime, &source_id) != 0) {
+        if (peer) tcp_peer_free(peer);
+        flat_tcp_socket_close(descriptor);
+        return -1;
+    }
+    peer->descriptor = descriptor;
+    peer->source_id = source_id;
+    peer->connecting = connect_rc == 1;
+    connecting = peer->connecting;
+    if (!peer->connecting && flat_tcp_socket_get_local_address(descriptor, &local) != 0) {
+        tcp_peer_free(peer); return -1;
+    }
+    flat_mutex_lock(&tcp->mutex);
+    socket_id = tcp_next_id(tcp);
+    if (!socket_id || tcp->destroying) {
+        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+    }
+    peer->id = socket_id;
+    peer->next = tcp->peers; tcp->peers = peer; tcp->peer_count++;
+    if (flat_io_service_add(tcp->service, (intptr_t)descriptor,
+            peer->connecting ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ,
+            TCP_PEER_TOKEN | socket_id) != 0) {
+        tcp_peer_unlink_locked(tcp, peer);
+        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+    }
+    peer->registered = 1;
+    if (!tcp->service_started) {
+        if (flat_io_service_start(tcp->service) != 0) {
+            (void)flat_io_service_remove(tcp->service, (intptr_t)descriptor);
+            tcp_peer_unlink_locked(tcp, peer);
+            flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+        }
+        tcp->service_started = 1;
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    if (!connecting) (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_OPEN);
+    *out_socket_id = socket_id;
+    *out_source_id = source_id;
+    return 0;
 }
 
 int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
@@ -446,6 +813,23 @@ int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t por
     }
     *out_listener_id = listener->id; *out_source_id = source_id; *out_bound_port = bound.port;
     flat_mutex_unlock(&tcp->mutex); return 0;
+}
+
+int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
+                                 uint64_t *out_source_id) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    int found = 0;
+    if (out_source_id) *out_source_id = 0;
+    if (!tcp || !socket_id || !out_source_id) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed) {
+        *out_source_id = peer->source_id;
+        found = 1;
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return found ? 0 : -1;
 }
 
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
@@ -490,7 +874,7 @@ int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
         int rc = (!p->closed && !p->write_closing) ? 0 : -1;
         flat_mutex_unlock(&tcp->mutex); return rc;
     }
-    if (!p || p->closed || p->write_closing || p->queued_bytes + length > TCP_PEER_QUEUE_MAX ||
+    if (!p || p->closed || p->resolving || p->write_closing || p->queued_bytes + length > TCP_PEER_QUEUE_MAX ||
         tcp->queued_bytes + length > TCP_RUNTIME_QUEUE_MAX) {
         int rc = p && !p->closed && !p->write_closing ? 1 : -1;
         flat_mutex_unlock(&tcp->mutex); return rc;
@@ -528,7 +912,7 @@ int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpPeer *p;
     if (!tcp || !socket_id) return -1;
     flat_mutex_lock(&tcp->mutex); p = tcp_find_peer(tcp, socket_id);
-    if (!p || p->closed || p->write_closing) { flat_mutex_unlock(&tcp->mutex); return -1; }
+    if (!p || p->closed || p->resolving || p->write_closing) { flat_mutex_unlock(&tcp->mutex); return -1; }
     p->write_closing = 1;
     if (!p->queued_bytes && flat_tcp_socket_shutdown_write(p->descriptor) != 0) {
         p->write_closing = 0;
@@ -548,6 +932,70 @@ int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id) {
     tcp_peer_free(p); (void)tcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE); return 0;
 }
 
+void flat_runtime_tcp_event_consumed(FlatRuntimeTcp *tcp, uint64_t source_id) {
+    TcpPeer *peer;
+    int publish_rc;
+    unsigned wanted;
+    if (!tcp || !source_id) return;
+    flat_mutex_lock(&tcp->mutex);
+    for (peer = tcp->peers; peer; peer = peer->next)
+        if (peer->source_id == source_id) break;
+    if (!peer || peer->closed || !peer->read_paused || !peer->pending_receive) {
+        flat_mutex_unlock(&tcp->mutex);
+        return;
+    }
+    publish_rc = tcp_publish_receive(tcp, source_id, peer->pending_receive,
+                                     peer->pending_receive_length, 0);
+    if (publish_rc == -2) {
+        flat_mutex_unlock(&tcp->mutex);
+        return; /* another WAIT subscriber still has no capacity */
+    }
+    if (publish_rc < 0) {
+        (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+        tcp_peer_unlink_locked(tcp, peer);
+        peer->closed = 1;
+        flat_mutex_unlock(&tcp->mutex);
+        tcp_peer_free(peer);
+        (void)tcp_publish_error(tcp, source_id, "receive", publish_rc == -3 ? "overflow" : "io",
+                                "TCP receive event could not be resumed; peer closed");
+        (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+        return;
+    }
+    free(peer->pending_receive);
+    peer->pending_receive = NULL;
+    peer->pending_receive_length = 0;
+    peer->read_paused = 0;
+    wanted = FLAT_IO_EVENT_READ | (peer->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u);
+    if (peer->registered) {
+        if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                                   wanted, TCP_PEER_TOKEN | peer->id) != 0) {
+            (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+            tcp_peer_unlink_locked(tcp, peer);
+            peer->closed = 1;
+            flat_mutex_unlock(&tcp->mutex);
+            tcp_peer_free(peer);
+            (void)tcp_publish_error(tcp, source_id, "receive", "io",
+                                    "unable to resume TCP read readiness");
+            (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+            return;
+        }
+    } else {
+        if (flat_io_service_add(tcp->service, (intptr_t)peer->descriptor,
+                                wanted, TCP_PEER_TOKEN | peer->id) != 0) {
+            tcp_peer_unlink_locked(tcp, peer);
+            peer->closed = 1;
+            flat_mutex_unlock(&tcp->mutex);
+            tcp_peer_free(peer);
+            (void)tcp_publish_error(tcp, source_id, "receive", "io",
+                                    "unable to re-register paused TCP peer");
+            (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+            return;
+        }
+        peer->registered = 1;
+    }
+    flat_mutex_unlock(&tcp->mutex);
+}
+
 int flat_runtime_tcp_listener_state(FlatRuntime *runtime, uint64_t listener_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpListener *l; int state = 0;
     if (!tcp || !listener_id) return 0;
@@ -559,6 +1007,6 @@ int flat_runtime_tcp_peer_state(FlatRuntime *runtime, uint64_t socket_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpPeer *p; int state = 0;
     if (!tcp || !socket_id) return 0;
     flat_mutex_lock(&tcp->mutex); p = tcp_find_peer(tcp, socket_id);
-    if (p) state = p->read_eof ? 2 : 1;
+    if (p) state = (p->connecting || p->resolving) ? 3 : (p->read_eof ? 2 : 1);
     flat_mutex_unlock(&tcp->mutex); return state;
 }

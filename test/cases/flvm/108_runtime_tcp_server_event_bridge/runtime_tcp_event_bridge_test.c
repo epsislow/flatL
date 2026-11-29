@@ -142,6 +142,37 @@ int main(void) {
             if (!bytes || len != sizeof payload || memcmp(bytes, payload, len) != 0) goto done;
         }
         flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
+        /* Fill the WAIT-policy subscriber queue, then prove TCP pauses reads
+         * and resumes the retained stream chunk when one slot is consumed. */
+        {
+            FlatValue filler;
+            unsigned i;
+            unsigned char held[] = {'W', 0, 'T', 0xff};
+            memset(&filler, 0, sizeof filler);
+            if (flat_value_set_str_inline(&filler, "filler", 6) != 0) goto done;
+            for (i = 0; i < FLAT_RUNTIME_EVENT_QUEUE_MAX; ++i) {
+                int pr = flat_runtime_event_publish(rt, peer_source, "socket", "receive", &filler, coll, pool, NULL);
+                if (pr != 1) { fprintf(stderr, "fill failed i=%u rc=%d\n", i, pr); goto done; }
+            }
+            if (write_all(client, held, sizeof held) != 0) { fprintf(stderr, "held write failed\n"); goto done; }
+            pause_ms(100);
+            for (i = 0; i <= FLAT_RUNTIME_EVENT_QUEUE_MAX; ++i) {
+                if (flat_runtime_event_next(rt, recv_sub, coll, pool, NULL, &event) != 1)
+                    goto done;
+                if (i == FLAT_RUNTIME_EVENT_QUEUE_MAX) {
+                    FlatValue data_value;
+                    size_t len = 0;
+                    const uint8_t *bytes;
+                    if (event.tag != VAL_OBJECT ||
+                        flat_obj_get(coll, event.u.coll_id, "data", &data_value) != 0 ||
+                        data_value.tag != VAL_STR_REF) goto done;
+                    bytes = flat_pool_read(pool, data_value.u.ref_id, &len);
+                    if (!bytes || len != sizeof held || memcmp(bytes, held, len) != 0)
+                        goto done;
+                }
+                flat_value_release(coll, pool, &event); memset(&event, 0, sizeof event);
+            }
+        }
         {
             size_t too_large_len = 1024u * 1024u + 1u;
             unsigned char *too_large = (unsigned char *)malloc(too_large_len);

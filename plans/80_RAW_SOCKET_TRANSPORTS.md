@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 runtime server/event bridge partially implemented  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP client/server runtime integration implemented in part  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -272,12 +272,16 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Flush partial writes and honor write-half shutdown after queued bytes drain.
 - [x] Stop/join the TCP I/O service and release listener/peer resources during runtime teardown.
 - [x] Add `flvm#108` for listener events/address metadata, binary receive, per-peer backpressure, queued reply, EOF, close and teardown of a still-open peer.
-- [ ] Add a bounded inbound event retry/pause mechanism; the first increment closes a peer on event-broker publication refusal rather than dropping bytes silently.
-- [ ] Add TCP client connect, async DNS resolver workers, timeout and cancellation.
-- [x] Expose the initial TCP server operations as FlatL `sockets.tcp*` natives (`tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, and state inspection), independent of optional HTTP/WebSocket build flags.
+- [x] On `WAIT` publication backpressure, retain one bounded TCP receive chunk per peer, disable READ readiness, retry when a subscriber consumes an event, then re-enable READ; `ERROR` remains a hard overflow that closes the peer.
+- [x] Add nonblocking runtime-owned TCP client connect for numeric IPv4/IPv6 addresses, peer event sources, open/error/close lifecycle and cancellation through `tcpClose`.
+- [x] Expose TCP client and server operations as FlatL `sockets.tcp*` natives (`tcpConnect`, `tcpPeerSource`, `tcpListen`, `tcpSource`, `tcpBoundPort`, `tcpStop`, `tcpSend`, `tcpShutdownWrite`, `tcpClose`, and state inspection), independent of optional HTTP/WebSocket build flags.
 - [x] Test listener/source/ephemeral-port lifecycle through a FlatL VM (`flvm#109`).
 - [x] Test a real binary-safe TCP echo through `task.spawnFor` connection/receive handlers (`flvm#110`).
-- [ ] Add inbound publication pause/retry, multi-client stress, fault injection and Windows runtime validation.
+- [x] Test asynchronous `localhost` resolution and IPv6 loopback client/server delivery (`flvm#112`).
+- [x] Add inbound publication pause/retry and binary-safe regression coverage in `flvm#108`.
+- [x] Add a runtime-owned bounded asynchronous DNS resolver queue (2 workers, 32 queued jobs), hostname support, logical `tcpClose()` cancellation and teardown joins.
+- [ ] Add connect timeout/deadline handling and retry across multiple resolved addresses.
+- [ ] Add multi-client stress, fault injection and Windows runtime validation.
 
 ### 80.4 — UDP transport
 - [ ] Add nonblocking bind and datagram send-to/receive-from.
