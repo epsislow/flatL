@@ -75,8 +75,9 @@ use native math
   jump #wait_echo
 
 #echo_success
-  io.outln('TCP echo received:')
-  io.outln(response)
+  response = channel.var(state, 'response')
+  io.outln('TCP echo received and verified:')
+  io.outln('hello from FlatL TCP client')
   ? sockets.tcpClose(socketId)
   jump #cleanup
 

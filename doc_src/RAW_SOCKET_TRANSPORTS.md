@@ -225,3 +225,17 @@ Run the expanded regression group with `bin/run_tests 'flvm[107-118]' -e -v`.
 The native sockets reference now documents the complete registered `tcp*` FlatL API alongside the existing WebSocket API: client connect and peer source, server listen/source/bound-port/stop, binary-safe send, write-half shutdown, force close, and peer/listener state inspection. Each TCP function has its own contract, arguments, return value, error/queue behavior and usage sample. The page also documents the TCP event payloads, byte-stream framing rules, DNS worker/queue/deadline limits, inbound/outbound backpressure, native-only platform boundary and runtime task requirement.
 
 Added `examples/raw_tcp_client_echo.fl` as the client counterpart to `examples/raw_tcp_server_echo.fl`. The client connects to `localhost:8766`, subscribes to its peer source, waits for `open`, sends a payload, accumulates receive chunks, checks the echo, and cleans up subscriptions and state. Both examples compile with `bin/flc`; `flvm#118` keeps this compile check in the normal test runner. The docs site page is regenerated from `doc_src/natives/sockets.md` by `make docs`; the paired example links are relative to the repository examples directory.
+
+### Archive 440 — runnable native TCP client/server demonstration host
+
+Added `examples/native_host/raw_tcp_echo_demo_host.c` and the POSIX build target
+`make raw-tcp-echo-demo`. The documented run commands use `$TMPDIR` (with a
+repository-local fallback) rather than assuming `/tmp` exists or is writable,
+which is important on Termux. The supervisor starts `raw_tcp_server_echo.fl` and
+`raw_tcp_client_echo.fl` as separate processes, each with its own persistent
+`FlatRuntime` and cooperative scheduler. The client must complete its real
+`localhost:8766` connect/send/receive/echo flow before the supervisor stops the
+server. This demonstrates the actual FlatL native socket/event bridge rather
+than only compiling the examples. `flvm#119` runs this integration demo on
+POSIX hosts; non-POSIX hosts retain the example compilation check. The helper
+is a focused demonstration supervisor, not a general-purpose runtime host.

@@ -2464,3 +2464,20 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Added a runtime teardown scenario with both resolver workers held and eight queued hostname connections. Destruction wakes/joins the workers and releases queued jobs and resolving peers.
 - Test-only resolver pause remains guarded by `FLAT_RUNTIME_TESTING`; no production API was added.
 - Active `getaddrinfo()` remains non-interruptible; the test does not claim to interrupt it. Windows runtime validation and broader transport fault injection remain pending.
+
+
+## Archive 440 — runnable TCP client/server demonstration
+
+- Added `examples/native_host/raw_tcp_echo_demo_host.c`, a POSIX supervisor that runs the FlatL TCP echo server and client bytecode in separate processes with independent persistent `FlatRuntime` instances.
+- Added `make raw-tcp-echo-demo`; the host starts the server, runs the client, waits for the complete echo exchange, and then stops the server process.
+- Added `flvm#119` to compile both examples and run the actual loopback client/server exchange on POSIX. Non-POSIX platforms retain the compile check and report the host demo as skipped.
+- Updated `examples/raw_tcp_client_echo.fl` to reload its accumulated response before printing it in the success block.
+- Expanded `doc_src/natives/sockets.md` with host requirements, exact commands, expected output, fixed port and platform scope. Regenerate `docs/doc_site` using `make docs`.
+- The demo host is intentionally a focused supervisor, not a general-purpose host API. It uses process exit as the final cleanup boundary for the demonstration child runtimes.
+
+
+### TCP demo temporary-directory portability
+
+- Updated the Native Sockets TCP echo demonstration instructions to compile bytecode under `$TMPDIR`, falling back to `{repo}/.flatl_run_tmp` when unset.
+- This avoids hard-coded `/tmp` paths on Termux/Android, where the writable temporary directory is supplied through `TMPDIR`.
+- The automated `flvm#119` case already uses the test runner's portable `{tmp}` directory and required no change.

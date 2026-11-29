@@ -1871,3 +1871,10 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Compile both examples with `bin/flc`, add `flvm#118` as a regression compile check, and regenerate `docs/doc_site` through `make docs`.
 
 **Archive 439 boundary:** documentation and example increment only; no TCP transport behavior or native API signatures change. UDP remains unimplemented.
+
+### Archive 440 — runnable TCP client/server demonstration
+- [x] Add a POSIX native host supervisor that runs the FlatL TCP echo server and client as separate processes, each with a persistent `FlatRuntime` scheduler.
+- [x] Add `make raw-tcp-echo-demo` and integrate the paired live loopback exchange as `flvm#119`.
+- [x] Document build/run instructions and the POSIX-only scope of the demonstration host on the Native Sockets page.
+
+**Archive 440 boundary:** this adds a focused native demonstration host and end-to-end example; it does not change TCP API or transport behavior. UDP remains the next transport milestone.

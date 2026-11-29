@@ -314,7 +314,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e test-websocket-server-listener test-tcp-transport test-runtime-tcp-event-bridge fleditor-rebuild ensure-libz-1
+.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e raw-tcp-echo-demo test-websocket-server-listener test-tcp-transport test-runtime-tcp-event-bridge fleditor-rebuild ensure-libz-1
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -326,6 +326,7 @@ help:
 	@echo "  make fbdump       bytecode disassembler only"
 	@echo "  make flvm         rebuild VM only"
 	@echo "  make flc          rebuild compiler only"
+	@echo "  make raw-tcp-echo-demo  build POSIX two-process TCP echo demonstration host"
 	@echo "  make flatl        rebuild driver (compile/run/crun) only"
 	@echo "  make mkfb         rebuild fixture helper only"
 	@echo "  make run_tests    rebuild test runner only"
@@ -399,8 +400,22 @@ help:
 	@echo ""
 	@echo "Docs: doc_src/TOOLCHAIN.md  doc_src/FMOD_MODULES.md  |  Pages: docs/"
 
+# POSIX-only two-process demonstration host for the paired raw TCP examples.
+ifneq ($(OS),Windows_NT)
+RAW_TCP_DEMO_TARGET = $(BINDIR)/raw_tcp_echo_demo$(EXEEXT)
+raw-tcp-echo-demo: $(RAW_TCP_DEMO_TARGET)
+$(BINDIR)/raw_tcp_echo_demo$(EXEEXT): examples/native_host/raw_tcp_echo_demo_host.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) | $(BINDIR)
+	@$(call step_begin,raw-tcp-echo-demo)
+	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	@$(call step_end)
+else
+RAW_TCP_DEMO_TARGET =
+raw-tcp-echo-demo:
+	@echo "raw-tcp-echo-demo is currently supported on POSIX hosts only"
+endif
+
 # Full toolchain binaries + bytecode fixtures (still does not run tests)
-all: $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $(BINDIR)/run_tests$(EXEEXT) $(BINDIR)/port_check$(EXEEXT) $(BINDIR)/mkfb$(EXEEXT) $(BINDIR)/fbdump$(EXEEXT) $(BINDIR)/gen_doc_site$(EXEEXT) $(PLUGIN_TARGET) fixtures
+all: $(RAW_TCP_DEMO_TARGET) $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $(BINDIR)/run_tests$(EXEEXT) $(BINDIR)/port_check$(EXEEXT) $(BINDIR)/mkfb$(EXEEXT) $(BINDIR)/fbdump$(EXEEXT) $(BINDIR)/gen_doc_site$(EXEEXT) $(PLUGIN_TARGET) fixtures
 ifeq ($(PLUGIN_TARGET),)
 	@$(call step_skip,plugins)
 endif

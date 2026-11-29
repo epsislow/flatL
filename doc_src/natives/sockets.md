@@ -791,3 +791,51 @@ is required, call `sockets.wsServerCloseAll(listenerId)`, retry while it returns
 `false` due to backpressure, and wait until the peers report `closed` before
 destroying the runtime. The I/O service join ensures callbacks already in
 progress finish before registry-owned state is released.
+
+## Running the TCP echo client and server together
+
+The repository includes a paired, real TCP example:
+
+- [`examples/raw_tcp_server_echo.fl`](../../examples/raw_tcp_server_echo.fl) listens on `127.0.0.1:8766`, accepts multiple peers and echoes every received byte chunk.
+- [`examples/raw_tcp_client_echo.fl`](../../examples/raw_tcp_client_echo.fl) connects to `localhost:8766`, waits for `open`, sends a payload, accumulates receive chunks until the complete echo is available, and cleans up its subscriptions and Channel.
+
+These programs need a host that owns a persistent `FlatRuntime` and drives
+`flat_runtime_schedule()`. The ordinary `bin/flvm` command is a direct VM
+runner and does not provide the Task/Channel runtime bridge required by
+`task.spawnFor()`.
+
+On POSIX native hosts (including Linux and Termux), build the demonstration
+supervisor and run both bytecode programs in separate processes:
+
+```sh
+make all
+make raw-tcp-echo-demo
+
+# Prefer the platform-provided temporary directory (Termux sets TMPDIR).
+# Fall back to a repository-local directory when TMPDIR is not defined.
+demo_tmp="${TMPDIR:-$PWD/.flatl_run_tmp}"
+mkdir -p "$demo_tmp"
+
+bin/flc -o "$demo_tmp/raw_tcp_server_echo.fb" examples/raw_tcp_server_echo.fl
+bin/flc -o "$demo_tmp/raw_tcp_client_echo.fb" examples/raw_tcp_client_echo.fl
+bin/raw_tcp_echo_demo "$demo_tmp/raw_tcp_server_echo.fb" "$demo_tmp/raw_tcp_client_echo.fb"
+```
+
+Expected final output:
+
+```text
+TCP echo received and verified:
+hello from FlatL TCP client
+TCP demo client completed successfully
+RAW TCP CLIENT/SERVER DEMO: PASS
+```
+
+The supervisor starts a server process, runs the client in a second process,
+and stops the server after the client exits. It is a small demonstration host,
+not a general-purpose daemon or an embeddable runtime API. The listener port is
+fixed at `8766`; ensure it is available before running. The demonstration host
+currently uses POSIX process APIs and is not built on native Windows. The FlatL
+TCP client and server APIs themselves are not restricted to this supervisor.
+
+`flvm#119` compiles both FlatL programs and runs the paired demonstration on
+POSIX hosts as part of the existing `bin/run_tests` suite.
