@@ -222,6 +222,11 @@
       "file": "natives/http.md"
     },
     {
+      "id": "raw-socket-transports",
+      "label": "Raw TCP/UDP transports",
+      "file": "RAW_SOCKET_TRANSPORTS.md"
+    },
+    {
       "id": "sockets-native",
       "label": "Native sockets",
       "file": "natives/sockets.md"

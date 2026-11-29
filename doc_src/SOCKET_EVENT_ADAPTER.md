@@ -9,7 +9,7 @@ The host adapter publishes lifecycle/data events through `flat_runtime_socket_ev
 | Event | Meaning |
 |---|---|
 | `open` | Connection has completed its transport handshake/open sequence |
-| `receive` | One message or datagram has arrived |
+| `receive` | Transport data has arrived: a WebSocket message, an arbitrary TCP stream chunk, or exactly one UDP datagram |
 | `close` | Connection has closed |
 | `error` | A transport error has occurred |
 | `connection` | A server listener has completed an incoming connection handshake |
@@ -27,6 +27,15 @@ subscriptionId = task.spawnFor(socketId, 'socket', 'receive', #onReceive)
 ```
 
 A transport adapter must treat a `-2` publication result as backpressure and retain/retry the event; `-3` is an explicit overflow error. It must not execute FlatL handlers from its callback or transport thread. Scheduler dispatch remains runtime-owned.
+
+For raw TCP, a `receive` payload represents an arbitrary non-empty byte chunk,
+not an application message. A remote FIN is reported after preceding data as a
+receive payload with `eof: true`; this read-side EOF does not itself imply that
+the local write side is closed. For UDP, each `receive` payload represents
+exactly one datagram and includes its sender address/port. WebSocket continues
+to publish complete reassembled messages. These transport-specific payload
+contracts are being documented ahead of the raw TCP/UDP implementation; they
+do not imply that raw sockets are already available.
 
 ## Current implementation boundary
 

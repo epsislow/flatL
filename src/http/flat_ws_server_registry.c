@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdatomic.h>
 
 typedef struct WsOutFrame { unsigned char *data; size_t length, offset; struct WsOutFrame *next; } WsOutFrame;
 #define WS_OUT_MAX_BYTES (4u * 1024u * 1024u)
@@ -16,6 +17,17 @@ typedef struct WsPeerRec { uint64_t id; uint64_t listener_id; intptr_t value; un
 struct FlatWsServerRegistry { FlatMutex mutex; FlatCond cond; uint64_t next_id; int closing; size_t outbound_queued_bytes, outbound_queued_frames; WsListenerRec *listeners; WsPeerRec *peers; };
 static void regerr(char *e,unsigned long n,const char *s){if(e&&n)snprintf(e,(size_t)n,"%s",s);}
 static void registry_outbound_release(FlatWsServerRegistry *r, size_t bytes, size_t frames);
+/* Internal one-shot fault hook. Its declaration is exposed only to
+ * FLAT_RUNTIME_TESTING harnesses; production code has no caller. */
+static atomic_int ws_registry_test_fail_alloc_stage = ATOMIC_VAR_INIT(0);
+void flat_ws_server_registry_test_fail_next_alloc(int stage) {
+    atomic_store(&ws_registry_test_fail_alloc_stage, stage);
+}
+static int ws_registry_test_take_alloc_failure(int stage) {
+    int expected = stage;
+    return atomic_compare_exchange_strong(&ws_registry_test_fail_alloc_stage,
+                                          &expected, 0);
+}
 FlatWsServerRegistry *flat_ws_server_registry_create(void){FlatWsServerRegistry*r=(FlatWsServerRegistry*)calloc(1,sizeof *r);if(!r)return NULL;if(flat_mutex_init(&r->mutex)||flat_cond_init(&r->cond)){free(r);return NULL;}r->next_id=1;return r;}
 static uint64_t allocid(FlatWsServerRegistry*r){uint64_t id=r->next_id;if(!id||id>=(UINT64_C(1)<<63))return 0;r->next_id++;return id;}
 int flat_ws_server_registry_listen(FlatWsServerRegistry*r,const char*h,uint16_t port,int backlog,uint64_t*out,uint16_t*bound,char*e,unsigned long ec){WsListenerRec*x;FlatWsServerListener*l=NULL;uint64_t id;if(out)*out=0;if(!r||!out||!bound)return -1;if(flat_ws_server_listener_open(h,port,backlog,&l,bound,e,ec))return -1;x=(WsListenerRec*)calloc(1,sizeof*x);if(!x){flat_ws_server_listener_close(l);return -1;}flat_mutex_lock(&r->mutex);id=r->closing?0:allocid(r);if(id){x->id=id;x->value=l;x->next=r->listeners;r->listeners=x;*out=id;}flat_mutex_unlock(&r->mutex);if(!id){flat_ws_server_listener_close(l);free(x);regerr(e,ec,"registry is shutting down or ID space exhausted");return -1;}return 0;}
@@ -251,11 +263,20 @@ static int registry_send_enqueue_internal(FlatWsServerRegistry *r, uint64_t id,
     reserved = 1;
     flat_mutex_unlock(&r->mutex);
 
-    if (flat_ws_server_frame_encode(op, d, n, &encoded, &actual_len, e, ec) != 0 ||
+    if (ws_registry_test_take_alloc_failure(1) ||
+        flat_ws_server_frame_encode(op, d, n, &encoded, &actual_len, e, ec) != 0 ||
         actual_len != encoded_len) {
         free(encoded);
         registry_outbound_release(r, encoded_len, 1);
         release_op(r, &p->active);
+        if (!e || !ec || !e[0]) regerr(e, ec, "injected WebSocket frame allocation failure");
+        return -1;
+    }
+    if (ws_registry_test_take_alloc_failure(2)) {
+        free(encoded);
+        registry_outbound_release(r, encoded_len, 1);
+        release_op(r, &p->active);
+        regerr(e, ec, "injected WebSocket outbound queue node allocation failure");
         return -1;
     }
     node = (WsOutFrame *)calloc(1, sizeof *node);

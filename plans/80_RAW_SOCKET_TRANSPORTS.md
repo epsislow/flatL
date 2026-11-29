@@ -1,0 +1,299 @@
+# Raw TCP/UDP socket transports
+
+**Status:** 80.1 contract defined; 80.2 native TCP foundation partially implemented  
+**Scope:** general native sockets that are not WebSocket
+
+## Current state
+
+The FlatL `sockets` native module currently exposes WebSocket client/server
+operations. The native implementation is in `src/lib/mod_sockets.c`, with
+declarations in `include/flat_sockets_native.h`. It does not currently expose
+raw TCP stream or UDP datagram operations.
+
+The project already has reusable infrastructure:
+- `FlatIoReactor` for portable readiness notification (`poll`/`WSAPoll`);
+- `FlatIoService` for runtime-owned I/O callbacks;
+- runtime numeric socket event sources using the shared `sourceKind='socket'`;
+- bounded runtime event delivery and task subscription through `task.spawnFor`;
+- runtime teardown that stops and joins the I/O service before destroying
+  transport-owned registries.
+
+These are foundations, not proof that raw TCP/UDP semantics already exist.
+
+## Design principles
+
+1. **Keep transport semantics distinct.** TCP is an ordered byte stream with
+   partial reads/writes and no message boundaries. UDP is a datagram transport
+   that preserves datagram boundaries and may lose, duplicate, or reorder
+   packets. Neither should inherit WebSocket frames, UTF-8 validation, ping,
+   pong, or close-frame behavior.
+2. **Use numeric handles.** Expose stable runtime-owned numeric IDs to FlatL;
+   never expose native descriptors or pointers.
+3. **Use bounded queues.** Define per-socket and runtime-wide limits for queued
+   bytes, queued datagrams, and pending events. Backpressure must be explicit
+   and retryable.
+4. **Do not execute FlatL code on the I/O thread.** The I/O service performs
+   nonblocking transport work and publishes events. The scheduler runs handlers.
+5. **Make lifecycle explicit.** Define connect/listen/accept, read/write,
+   half-close, close, cancellation, peer disconnect, error and runtime teardown.
+6. **Keep host capabilities explicit.** Native POSIX and Windows support are
+   separate from browser WASM. Browser WASM cannot open arbitrary TCP/UDP
+   sockets; do not imply otherwise.
+7. **Preserve the event-source contract.** Use numeric source IDs and
+   `sourceKind='socket'`; event payloads must identify the transport and
+   operation without conflating TCP chunks and UDP datagrams.
+
+## 80.1 — API and lifecycle contract
+
+This section is a design contract, not an implementation claim. The names below
+are the proposed FlatL surface; they are not available in archive 423.
+
+### Shared rules
+
+- TCP and UDP handles are positive NUMBER values allocated by the runtime.
+  They are opaque IDs, not file descriptors and not pointers.
+- Handles are runtime-scoped. A handle from one `FlatRuntime` cannot be used
+  in another runtime.
+- A socket handle owns its native descriptor, buffers, event source, and
+  transport state. A listener owns its listening descriptor and accepted-peer
+  registry, but each accepted peer receives its own socket handle and source.
+- Native socket calls are valid only from runtime-owned task VMs, matching the
+  existing `sockets` module boundary.
+- Network I/O is nonblocking after registration. No FlatL handler executes on
+  the I/O service thread.
+- All inbound and outbound storage is bounded. A queue-full result is normal
+  backpressure, not a panic. Invalid handles, invalid arguments, and terminal
+  transport failures remain errors.
+- `task.spawnFor()` subscriptions use `sourceKind='socket'`. Event payloads
+  include a `transport` field (`'tcp'` or `'udp'`) so a shared source namespace
+  does not erase transport identity.
+
+### TCP client API
+
+Proposed functions:
+
+| Function | Contract |
+|---|---|
+| `sockets.tcpSupported()` | Returns whether the current host/runtime provides raw TCP. |
+| `sockets.tcpConnect(host, port, timeoutMs?)` | Allocates and returns a socket ID immediately. Connection proceeds asynchronously; `open` or `error` is published later. |
+| `sockets.tcpSend(socketId, data)` | Queues the exact bytes in `data` in order. Returns `true` when accepted, `false` on bounded-queue backpressure. Does not wait for remote receipt. |
+| `sockets.tcpShutdownWrite(socketId)` | Requests an orderly write-half shutdown after already queued bytes flush. Further sends are rejected. Reads may continue. |
+| `sockets.tcpClose(socketId)` | Force-closes the connection and releases queued data. It does not promise to flush pending writes. |
+| `sockets.tcpState(socketId)` | Returns `connecting`, `open`, `read_eof`, `write_closing`, `closing`, `closed`, `failed`, or `unknown`. |
+
+`tcpConnect()` must not block a scheduler worker while waiting for DNS or the
+TCP handshake. DNS resolution must therefore run outside the calling VM and
+outside the I/O service callback thread. The initial design uses a bounded
+runtime-owned resolver work queue; resolver workers return results to the
+runtime, and the I/O service remains available to unrelated sockets. Queue
+saturation is a normal connect failure. Resolution must be covered by the
+connect timeout/cancellation lifecycle. The initial implementation supports
+hostname resolution and IPv4/IPv6 addresses, subject to the host's resolver
+capabilities.
+
+### TCP server API
+
+| Function | Contract |
+|---|---|
+| `sockets.tcpListen(host, port, backlog?)` | Starts a nonblocking listener and returns a listener ID. Port `0` requests an ephemeral port. |
+| `sockets.tcpSource(listenerId)` | Returns the stable event source ID for incoming accepted connections. |
+| `sockets.tcpBoundPort(listenerId)` | Returns the actual bound port, including when port `0` was requested. |
+| `sockets.tcpStop(listenerId)` | Stops accepting new connections. It does not implicitly close already accepted peers. |
+| `sockets.tcpListenerState(listenerId)` | Returns `listening`, `closing`, `closed`, or `unknown`. |
+
+The I/O service accepts connections and creates one runtime-owned socket handle
+per peer. A `connection` event on the listener source carries an object with
+`transport`, `listenerId`, `socketId`, `sourceId`, `remoteAddress`,
+`remotePort`, `localAddress`, and `localPort`. The peer's own source publishes
+its subsequent data and lifecycle events. Stopping a listener leaves accepted
+peers alive, matching the existing WebSocket server shutdown boundary.
+
+### TCP stream semantics
+
+- `open` payload: `{transport:'tcp', socketId, localAddress, localPort,
+  remoteAddress, remotePort}`.
+- `receive` payload: `{transport:'tcp', data, eof:false}` for a non-empty
+  stream chunk, or `{transport:'tcp', eof:true}` for read-side EOF.
+- `error` payload: `{transport:'tcp', operation, category, message}`.
+- `close` payload: `{transport:'tcp', reason}`.
+- A `receive` event carries one arbitrary non-empty byte chunk read from the
+  stream. Chunk boundaries have no application meaning and are not stable
+  across operating systems, packetization, or callback timing.
+- One application write may produce multiple receive events; several writes
+  may be coalesced into one receive event. Applications must implement their
+  own framing (length prefix, delimiter, fixed-size records, etc.).
+- `tcpSend()` preserves byte order across accepted calls. A `true` result means
+  the bytes were copied into the bounded local output queue, not that the peer
+  received or processed them.
+- Partial OS writes are handled internally by the transport. The queued suffix
+  remains pending until written or the connection is closed.
+- A remote FIN is a read-side EOF, not automatically a full-duplex close. The
+  runtime publishes a `receive` event with `{transport:'tcp', eof:true}` after
+  all preceding data chunks. The local write side may remain usable until the
+  application calls `tcpShutdownWrite()` or `tcpClose()`, or a terminal error
+  occurs.
+- `close` means the runtime has completed local connection teardown. It is
+  distinct from read-side EOF. `error` carries a stable error category and a
+  diagnostic message; platform-specific error numbers are optional metadata.
+- `tcpShutdownWrite()` queues a FIN after all bytes already accepted by
+  `tcpSend()`. It is idempotent only if the API contract later explicitly says
+  so; otherwise repeated or invalid-state calls return a native error.
+
+### UDP API
+
+Proposed functions:
+
+| Function | Contract |
+|---|---|
+| `sockets.udpSupported()` | Returns whether the current host/runtime provides raw UDP. |
+| `sockets.udpBind(host, port, maxDatagramBytes?)` | Binds a datagram socket and returns its socket ID. Port `0` requests an ephemeral port. |
+| `sockets.udpBoundPort(socketId)` | Returns the actual bound port. |
+| `sockets.udpSendTo(socketId, host, port, data)` | Queues/sends one datagram to the destination. Returns `true` when accepted, `false` on bounded-queue backpressure. |
+| `sockets.udpClose(socketId)` | Closes the datagram socket and releases queued data. |
+| `sockets.udpState(socketId)` | Returns `bound`, `closing`, `closed`, `failed`, or `unknown`. |
+
+Each UDP `receive` event represents exactly one datagram and carries
+`{transport:'udp', data, remoteAddress, remotePort, localAddress, localPort}`.
+UDP `error` payloads use `{transport:'udp', operation, category, message}`;
+`close` payloads use `{transport:'udp', reason}`.
+Datagrams are never concatenated or split into multiple application events.
+The configured maximum datagram size is enforced before publication. A
+truncated datagram is never silently presented as complete: the transport
+reports a distinct truncation/error condition and drops that datagram.
+
+UDP send success means local acceptance by the socket API/queue only. It does
+not imply delivery, ordering, uniqueness, or remote processing. Reliability,
+retransmission, acknowledgements, and deduplication remain application-level
+protocol concerns.
+
+### Data representation
+
+- `data` is a binary-safe FlatL STRING. Its stored byte length is sent exactly,
+  including embedded zero bytes; no additional UTF-8 encoding or validation is
+  performed by the raw transport.
+- Receive payloads expose binary-safe STRING values, consistent with the
+  existing FlatL byte-buffer APIs. Applications that expect text must decode/
+  validate the byte sequence explicitly.
+- TCP receive chunks and UDP datagrams are copied into runtime-owned event
+  payloads before the I/O callback releases its temporary storage.
+- Payload size and aggregate event memory are bounded. The exact defaults and
+  configurable limits are to be fixed in 80.2/80.3 after reviewing the runtime
+  event broker's existing limits and memory accounting.
+
+### Backpressure and event delivery
+
+- TCP outbound queue limits are per connection and runtime-wide. A `false`
+  return from `tcpSend()` means no bytes from that call were accepted; retrying
+  the same payload after capacity becomes available is safe.
+- UDP outbound queue limits are per socket and runtime-wide. A `false` return
+  means the datagram was not accepted; retrying does not duplicate a queued
+  datagram.
+- Inbound data must not be read indefinitely when event delivery is blocked.
+  The transport retains bounded pending data and disables READ readiness when
+  its inbound budget is exhausted, then re-enables it when the event queue
+  drains. The existing event broker retains pre-subscription socket `receive`
+  and listener `connection` events in its bounded replay queue; transport
+  adapters must retry `-2` publication results and handle `-3` overflow. If a hard limit is reached despite this flow control, the socket
+  reports an explicit overflow error and is closed rather than silently
+  dropping TCP stream bytes.
+- UDP cannot apply sender-side backpressure to remote peers. If its bounded
+  receive budget is exhausted, the socket reports overflow/drop accounting;
+  it must not misrepresent missing datagrams as a continuous stream.
+- A future `drain`/writable notification may be added if retry loops using
+  `task.sleep()` prove insufficient. It is not part of the first API contract.
+
+### DNS, timeout, errors and cancellation
+
+- Host arguments accept IPv4 literals, IPv6 literals, and DNS hostnames.
+  Address family selection is automatic; an explicit family selector is not
+  part of the first API.
+- TCP connect timeout covers name resolution and connection establishment.
+  Cancellation/close during resolution or connect prevents a late completion
+  from publishing `open` for a closed handle.
+- UDP destination resolution must use the same bounded resolver work queue; it
+  must not block a VM or the I/O callback. Resolved destinations may be cached
+  only within the owning runtime/socket lifecycle.
+- Error payloads expose stable categories such as `resolve`, `timeout`,
+  `refused`, `reset`, `unreachable`, `overflow`, `truncated`, and `io`, plus a
+  human-readable message. Native OS error codes are diagnostic metadata, not
+  portable program logic.
+- Runtime destruction first stops/joins the I/O service, then closes and frees
+  raw transport registries, descriptors, queues, and event-source mappings.
+  Destruction is forceful and does not promise to flush queued application data.
+
+### Registry decision
+
+Use a **separate raw-socket registry** initially, with a shared runtime handle
+allocator/source contract only if an audit shows it can be introduced without
+coupling WebSocket peer/listener lifecycle to raw TCP/UDP. Do not merge raw TCP
+or UDP records into the WebSocket registry: WebSocket peers have frame state,
+HTTP upgrade state, close-frame semantics, and different queue accounting.
+
+### Platform capability boundary
+
+- Native POSIX: TCP/UDP supported through nonblocking sockets and the existing
+  reactor backend.
+- Native Windows: TCP/UDP supported through Winsock and the existing
+  `WSAPoll` reactor backend; startup/cleanup ownership must be explicit.
+- Browser WASM: arbitrary TCP/UDP sockets are unsupported by browser security
+  boundaries. `tcpSupported()` and `udpSupported()` return `false`; calls fail
+  with stable capability errors. A future host-provided bridge is a separate
+  capability, not a claim of browser raw-socket support.
+
+## Proposed implementation phases
+
+### 80.1 — API and lifecycle contract
+- [x] Specify TCP client connect and TCP server listen/accept.
+- [x] Specify stream read semantics, including partial reads, EOF and half-close.
+- [x] Specify queued writes, partial writes, ordering and backpressure.
+- [x] Specify UDP bind, send-to and receive-from with datagram boundaries.
+- [x] Specify address representation, DNS resolution, timeout and error reporting.
+- [x] Specify handle ownership, cancellation and runtime destruction.
+- [x] Decide to keep raw TCP/UDP registry separate from WebSocket registry initially.
+
+### 80.2 — TCP transport foundation
+- [x] Add portable nonblocking TCP socket creation for IPv4/IPv6 address families.
+- [x] Add numeric-address parsing, nonblocking connect, listen and accept primitives.
+- [x] Add byte-oriented read/write results, partial-write retry contract, EOF and write-half shutdown.
+- [x] Add a bounded all-or-nothing ring buffer for stream input/output accounting.
+- [x] Add `flvm#107` loopback coverage for client/server lifecycle, binary-safe bytes, half-close and ring-buffer capacity/wraparound.
+- [ ] Add fault-path tests for refused connections, invalid descriptors, and listener/accept failures.
+- [ ] Add asynchronous DNS resolver queue and connect timeout/cancellation integration in 80.3; synchronous DNS is intentionally absent from this low-level layer.
+- [ ] Validate the Windows Winsock implementation on a Windows runner.
+
+**80.2 implementation boundary:** the new C primitives are not yet linked into the VM/runtime and do not expose FlatL natives or runtime-owned handles. Runtime ownership, event-source integration, bounded runtime-wide accounting, and DNS worker integration remain in 80.3.
+
+### 80.3 — Runtime integration
+- [ ] Register TCP listeners and connected sockets with `FlatIoService`.
+- [ ] Publish `open`, `receive`, `close`, `error` and listener `connection` events
+      through the existing socket event-source model.
+- [ ] Add FlatL natives and `task.spawnFor` integration.
+- [ ] Add multi-client, backpressure, cancellation and teardown tests.
+
+### 80.4 — UDP transport
+- [ ] Add nonblocking bind and datagram send-to/receive-from.
+- [ ] Preserve one datagram per receive event; define behavior for truncated
+      datagrams and maximum datagram size.
+- [ ] Add sender address metadata and bounded datagram queues.
+- [ ] Add loopback tests for multiple senders, packet boundaries and error paths.
+
+### 80.5 — Cross-platform and documentation
+- [ ] Validate POSIX and Windows implementations independently.
+- [ ] Document unsupported browser WASM operations and any supported host bridge.
+- [ ] Add runnable FlatL examples for TCP echo/client-server and UDP request/reply.
+
+## Non-goals for the first raw-socket increment
+
+- TLS and certificate management.
+- Reliable delivery or application-level acknowledgements over UDP.
+- Multicast/broadcast unless a later requirement justifies them.
+- Exposing arbitrary OS socket options before the core lifecycle is stable.
+
+## Acceptance criteria
+
+- TCP stream data is never presented as implicit message-framed data.
+- UDP datagram boundaries and sender addresses are preserved.
+- Every queue is bounded and backpressure is observable.
+- A failed or closed socket does not prevent unrelated sockets from progressing.
+- Runtime destruction joins I/O callbacks before freeing socket registries.
+- Automated tests use the repository `bin/run_tests` framework.

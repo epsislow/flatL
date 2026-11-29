@@ -310,7 +310,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e test-websocket-server-listener fleditor-rebuild ensure-libz-1
+.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e test-websocket-server-listener test-tcp-transport fleditor-rebuild ensure-libz-1
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -1231,6 +1231,11 @@ test-websocket-server-registry:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -Iexternal/hash -Iinclude -o $(TEST_BIN) test/cases/flvm/079_websocket_server_registry/websocket_server_registry_test.c src/http/flat_ws_server_registry.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS)
 
+# Raw TCP transport primitives; runtime/FlatL integration is a later phase.
+.PHONY: test-tcp-transport
+test-tcp-transport:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/107_tcp_transport_foundation/tcp_transport_test.c src/net/flat_tcp_transport.c $(LDFLAGS) $(if $(filter Windows_NT,$(OS)),-lws2_32,)
+
 .PHONY: test-io-reactor
 test-io-reactor:
 	$(CC) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/080_io_reactor/io_reactor_test.c src/common/flat_io_reactor.c $(LDFLAGS)
@@ -1330,3 +1335,9 @@ test-websocket-server-flatl-global-backpressure: $(FLVM_TEST_COMMON_OBJ_TESTING)
 test-websocket-server-runtime-destroy: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/105_runtime_ws_destroy_lifecycle/runtime_ws_destroy_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Deterministically inject outbound allocation failures and verify reservation rollback.
+.PHONY: test-websocket-server-alloc-fault-recovery
+test-websocket-server-alloc-fault-recovery: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/106_native_ws_server_alloc_fault_recovery/ws_alloc_fault_recovery_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

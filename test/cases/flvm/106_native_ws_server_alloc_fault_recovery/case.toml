@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 106
+desc = "WebSocket outbound allocation faults roll back aggregate reservations and isolate peers"
+kind = "exec"
+cmd = "make -s test-websocket-server-alloc-fault-recovery TEST_BIN={tmp}/ws_alloc_fault_test && {tmp}/ws_alloc_fault_test"
+expect_exit = 0
+stdout_contains = "websocket-server-allocation-fault-recovery-ok"

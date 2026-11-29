@@ -616,3 +616,25 @@ listener shutdown. It also pauses an already-entered peer I/O callback, starts
 releases the callback and checks that teardown completes. The callback pause is
 a test-only seam compiled under `FLAT_RUNTIME_TESTING`; it is not part of the
 production API.
+
+
+## Archive 423 — outbound allocation fault recovery
+
+Added `flvm#106` with deterministic, one-shot allocation fault injection at the
+two allocation boundaries in the queued-send path:
+
+1. encoded WebSocket frame creation, after the runtime-wide byte/frame budget
+   reservation has been acquired;
+2. outbound queue-node allocation, after the encoded frame has been created
+   and while the same reservation is still held.
+
+For each injected failure, the registry releases the reserved aggregate bytes
+and frame count, releases the peer operation reference, and returns an error.
+The test retries a send on the same peer and sends successfully through a
+second peer. Both peers remain `open`, demonstrating that an allocation error
+does not poison the peer lifecycle or prevent another peer from making progress.
+
+The injection entry point is an internal test seam. Its declaration is
+available to `FLAT_RUNTIME_TESTING` harnesses only; it is not part of the
+FlatL `sockets` API. Production queue limits and normal allocation behavior
+are unchanged.

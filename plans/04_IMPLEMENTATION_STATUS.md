@@ -1,10 +1,18 @@
 # Task Runtime — stadiul implementării
 
-**Ultima actualizare:** 2026-11-28  
-**Arhivă de referință:** `flatL-main-351-fleditor-wasm-task-channel.zip`
-**Arhivă curentă:** `flatL-main-365-event-serial-dispatch.zip`  
+**Ultima actualizare:** 2026-11-29  
+**Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
+**Arhivă curentă:** `flatL-main-425-raw-tcp-transport-foundation.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
+
+## Networking checkpoint — archive 425 (2026-11-29)
+
+- Archive 424 defined the raw TCP/UDP API/lifecycle contract and deferred Sync Primitives design.
+- Archive 425 adds `include/flat_tcp_transport.h` and `src/net/flat_tcp_transport.c`: nonblocking IPv4/IPv6 TCP connect/listen/accept, byte reads/writes, EOF, write-half shutdown, address/error inspection, close, and a bounded ring buffer.
+- `flvm#107` validates an IPv4 loopback client/server connection, binary-safe stream transfer, half-close with reverse-direction response, and bounded ring-buffer capacity/wraparound.
+- The primitives are not yet linked into the VM/runtime or exposed through FlatL natives. DNS/resolver workers, runtime handles, event-source integration, backpressure accounting, cancellation and runtime teardown remain for 80.3.
+- Windows Winsock behavior has not been validated in this checkpoint; the current test run is POSIX-host validation only.
 
 ## Current checkpoint — archive 352 (2026-11-28)
 
@@ -2308,3 +2316,40 @@ Full default suite not run for this increment.
 - Added a deterministic `FLAT_RUNTIME_TESTING`-only I/O callback pause seam. The test pauses a peer callback after it has entered, starts runtime destruction on another thread, verifies destroy remains blocked, then releases the callback and confirms destruction completes. This validates that `flat_io_service_destroy()` joins an in-flight callback before `flat_ws_server_registry_destroy()` frees callback-visible state.
 - Production code and public WebSocket APIs are unchanged; the existing teardown order was retained. Runtime destruction performs forceful transport cleanup and frees queued output; it does not promise to flush pending application frames or deliver graceful WebSocket CLOSE frames. Use `wsServerCloseAll()` and retry through backpressure before runtime destruction when graceful delivery is required.
 - Validation: `make -j2 all` PASS; `flvm[105]` PASS and the native harness passed five additional consecutive executions; `flvm[74,83,92-105]` PASS (16/16). `make docs` PASS (54 sections), including a fresh extraction/rebuild/docs/test cycle from the generated archive; full default suite not run for this checkpoint.
+
+
+## Current checkpoint — archive 423 (2026-11-29)
+
+- Added `flvm#106` for deterministic WebSocket outbound allocation-failure recovery.
+- The registry now has internal one-shot fault injection at the encoded-frame and queue-node allocation boundaries. Both occur after the aggregate outbound reservation is taken; each failure path must release that reservation and the active peer operation reference.
+- The test injects each failure independently, retries successfully on the same peer, sends successfully through a second peer, verifies both peers remain `open`, and then verifies runtime teardown closes both transports.
+- The test hook declaration is exposed only under `FLAT_RUNTIME_TESTING`; it is not a FlatL native or public sockets API. Production queue limits and normal send semantics are unchanged.
+- Validation: `make -j2 all` PASS; `make docs` PASS (54 sections); `bin/run_tests 'flvm[103-106]' -v -e` PASS (4/4); `flvm#106` passed five additional consecutive runs (5/5). The test case output names for #103–#105 were made unique to avoid collisions with stale `/tmp` artifacts from earlier runs. Full default suite not run.
+
+### Networking roadmap after archive 423
+
+The current `sockets` native module is WebSocket-only. The next track is
+`plans/80_RAW_SOCKET_TRANSPORTS.md`, covering raw TCP streams and UDP datagrams
+on the existing portable reactor/event-source foundation. WebSocket message
+semantics must remain separate from TCP stream and UDP datagram semantics.
+
+
+## Archive 424 — raw TCP/UDP API contract and deferred synchronization plan
+
+Defined the first raw-socket API/lifecycle contract in
+`plans/80_RAW_SOCKET_TRANSPORTS.md`. The proposed API separates TCP streams
+from UDP datagrams, uses runtime-owned numeric handles, defines asynchronous
+TCP connect/listen/accept, stream chunk/EOF/half-close behavior, bounded
+queues and explicit backpressure, UDP datagram boundaries and sender metadata,
+DNS/timeouts, cancellation, runtime teardown, and native POSIX/Windows versus
+browser WASM capabilities. Raw TCP/UDP will initially use a separate registry
+rather than sharing WebSocket peer records. The API names in the plan are
+proposals only and are not implemented in this archive.
+
+Added `plans/81_SYNC_PRIMITIVES.md` to retain the proposed scheduler-aware
+Mutex, WaitGroup, Once, Atomic, RWLock and future Barrier design. This work is
+explicitly deferred; the immediate sequence remains TCP first, then UDP.
+
+Validation: documentation/plan review only. No build or tests were required
+because no source code or executable behavior changed. The next step is 80.2,
+starting with native nonblocking TCP transport primitives and loopback tests.

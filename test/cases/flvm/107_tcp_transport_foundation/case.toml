@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 107
+desc = "raw TCP nonblocking loopback lifecycle, half-close, binary stream and bounded buffer"
+kind = "exec"
+cmd = "make -s test-tcp-transport TEST_BIN={tmp}/tcp_transport_test && {tmp}/tcp_transport_test"
+expect_exit = 0
+stdout_contains = "tcp-transport-ok"

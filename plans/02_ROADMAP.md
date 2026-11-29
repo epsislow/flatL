@@ -1662,3 +1662,59 @@ thread.
 - [x] Document the distinction between graceful close-all draining and forceful runtime teardown.
 
 **Archive 422 boundary:** no production WebSocket API, queue limit, or teardown ordering is changed. The new synchronization seam exists only in `FLAT_RUNTIME_TESTING` builds. The tests validate the existing order: stop/join the I/O service first, then destroy registry-owned peers, listeners, and queued frames. Runtime destruction is not a substitute for graceful CLOSE delivery; applications that require a WebSocket CLOSE frame must complete `wsServerCloseAll()` retries before destroying the runtime.
+
+
+### Archive 423 — WebSocket outbound allocation-failure recovery
+- [x] Add one-shot fault injection for encoded-frame allocation after aggregate budget reservation.
+- [x] Add one-shot fault injection for outbound queue-node allocation after frame encoding.
+- [x] Verify both failures release the aggregate reservation and peer operation reference.
+- [x] Verify a retry on the affected peer succeeds and a second peer remains usable.
+- [x] Keep the fault seam out of the FlatL native API and expose its declaration only to testing builds.
+- [x] Add `flvm#106` and document the failure/rollback contract.
+
+**Archive 423 boundary:** this increment validates allocation rollback in the queued WebSocket send path. It does not change the production transport, queue limits, public API, or I/O reactor error policy. Frame-write errors and reactor registration/modify failures remain separate fault-injection targets for a later audit.
+
+### Next networking direction — general sockets beyond WebSocket
+The current FlatL `sockets` native surface in `src/lib/mod_sockets.c` and
+`include/flat_sockets_native.h` is WebSocket-specific (`wsConnect`, `wsSend`,
+`wsListen`, `wsServerSend`, peer/listener state and related operations). The
+portable `FlatIoReactor`, runtime event broker, and I/O service provide reusable
+infrastructure, but they are not yet a general TCP/UDP socket API.
+
+The next networking track is [80 — Raw TCP/UDP socket transports](80_RAW_SOCKET_TRANSPORTS.md).
+Start with an inventory and contract design, then implement the raw transport
+primitives independently of WebSocket framing:
+- TCP client connect, stream receive/send, half-close and full close;
+- TCP server listen/accept using runtime-owned numeric handles;
+- UDP bind/send-to/receive-from datagrams;
+- bounded inbound/outbound queues and explicit backpressure;
+- readiness events through the existing `sourceKind='socket'` event model;
+- deterministic ownership, cancellation and runtime teardown;
+- POSIX, Windows and WASM capability boundaries.
+
+Do not force TCP streams or UDP datagrams through WebSocket message semantics.
+Reuse the reactor/event infrastructure where appropriate, while keeping
+transport-specific framing, buffering, and lifecycle contracts separate.
+
+
+### Archive 424 — raw TCP/UDP contract and deferred sync design
+- [x] Define the raw TCP client/server API and asynchronous lifecycle.
+- [x] Specify TCP byte-stream semantics, arbitrary receive chunks, partial OS writes, EOF and write-half shutdown.
+- [x] Define UDP bind/send-to/receive-from semantics with preserved datagram boundaries and sender metadata.
+- [x] Define numeric runtime-owned handles, bounded queues, backpressure, DNS/timeout behavior, cancellation and teardown.
+- [x] Decide to keep raw TCP/UDP registries separate from the WebSocket registry initially.
+- [x] Record the proposed scheduler-aware Mutex, WaitGroup, Once, Atomic and RWLock design in `plans/81_SYNC_PRIMITIVES.md`, explicitly deferred behind TCP/UDP.
+
+**Archive 424 boundary:** design and roadmap only. No raw TCP/UDP transport, FlatL native API, synchronization primitive, or runtime behavior is implemented in this increment. The next implementation step is 80.2: native nonblocking TCP transport foundation and focused loopback tests.
+
+
+### Archive 425 — raw TCP native foundation (80.2, partial)
+- [x] Add a portable C transport layer for nonblocking IPv4/IPv6 TCP sockets.
+- [x] Add numeric address parsing, connect/listen/accept, byte reads/writes, write-half shutdown, socket error/address inspection, and close.
+- [x] Add a bounded all-or-nothing stream ring buffer with peek/read and wraparound.
+- [x] Add `flvm#107` for real IPv4 loopback client/server transfer, binary-safe payloads, half-close and bounded-buffer behavior.
+- [x] Document the distinction between the C foundation and the not-yet-implemented FlatL/runtime API.
+- [ ] Complete refused-connect and additional error-path coverage.
+- [ ] Validate Winsock on Windows; integrate runtime-owned socket records, event sources, resolver workers and cancellation in 80.3.
+
+**Archive 425 boundary:** TCP C primitives and a bounded ring buffer are implemented and tested on the current POSIX host. They are not yet linked into `FlatRuntime`, exposed as FlatL natives, or integrated with `FlatIoService`. DNS remains deliberately outside this low-level layer because synchronous name resolution would block; 80.3 must provide the bounded asynchronous resolver path. UDP is not started in this archive.

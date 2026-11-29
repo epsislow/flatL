@@ -73,6 +73,11 @@ int flat_ws_server_registry_listener_peers(FlatWsServerRegistry *, uint64_t,
 /* Returns -1 if called from an operation using this registry; otherwise waits
  * for all in-flight operations and destroys all remaining resources. */
 int flat_ws_server_registry_destroy(FlatWsServerRegistry *);
+
+#ifdef FLAT_RUNTIME_TESTING
+/* Test-only one-shot allocation failures: 1=encoded frame, 2=queue node. */
+void flat_ws_server_registry_test_fail_next_alloc(int stage);
+#endif
 #ifdef __cplusplus
 }
 #endif
