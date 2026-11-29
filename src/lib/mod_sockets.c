@@ -363,18 +363,19 @@ int flat_native_sockets_ws_listener_peers(FlatNativeCtx *ctx) {
 /* Nonblocking TCP client connect. Numeric IPv4/IPv6 addresses start directly;
  * hostnames enter the runtime's bounded asynchronous resolver queue. */
 int flat_native_sockets_tcp_connect(FlatNativeCtx *ctx) {
-    char buf[FGIR_MAX_LINE], *parts[2], host[256];
-    uint64_t port = 0, socket_id = 0, source_id = 0;
+    char buf[FGIR_MAX_LINE], *parts[3], host[256];
+    uint64_t port = 0, timeout_ms = 10000, socket_id = 0, source_id = 0;
     int count = 0;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
         !ctx->task_bridge->tcp_connect) return sockets_fail(ctx, "sockets.runtime");
     snprintf(buf, sizeof buf, "%s", ctx->inner);
-    if (split_args(buf, parts, 2, &count) != 0 || count != 2 ||
+    if (split_args(buf, parts, 3, &count) != 0 || count < 2 || count > 3 ||
         parse_string(ctx, parts[0], host, sizeof host) != 0 || !host[0] ||
-        parse_uint(ctx, parts[1], 1, 65535, &port) != 0)
+        parse_uint(ctx, parts[1], 1, 65535, &port) != 0 ||
+        (count == 3 && parse_uint(ctx, parts[2], 1, 300000, &timeout_ms) != 0))
         return sockets_fail(ctx, "sockets.tcpConnect.args");
     if (ctx->task_bridge->tcp_connect(ctx->task_bridge->user, host, (uint16_t)port,
-            &socket_id, &source_id) != 0 || !socket_id || !source_id)
+            (uint32_t)timeout_ms, &socket_id, &source_id) != 0 || !socket_id || !source_id)
         return sockets_fail(ctx, "sockets.tcpConnect.failed");
     sockets_ok(ctx);
     return flat_value_set_number(ctx->out, (double)socket_id);

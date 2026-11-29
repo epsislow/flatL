@@ -275,7 +275,7 @@ FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(L
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC))
-FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o
+FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o
 
 $(FLVM_TEST_OBJDIR):
 	@mkdir -p "$@"
@@ -288,7 +288,11 @@ $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o: src/common/flat_runtime.c
 	@mkdir -p "$(@D)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
--include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d
+$(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o: src/common/flat_runtime_tcp.c | $(FLVM_TEST_OBJDIR)
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+
+-include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d
 
 FLAT_TIME_SRC = src/common/flat_time.c
 FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/flat_func.c \
@@ -1238,8 +1242,8 @@ test-runtime-tcp-client-connect: $(FLVM_TEST_COMMON_OBJ)
 
 # Runtime-owned bounded asynchronous DNS resolver and hostname TCP connect.
 .PHONY: test-runtime-tcp-async-dns
-test-runtime-tcp-async-dns: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/112_runtime_tcp_async_dns/runtime_tcp_async_dns_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+test-runtime-tcp-async-dns: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/112_runtime_tcp_async_dns/runtime_tcp_async_dns_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 # Runtime-owned raw TCP listener, peer event source and bounded output bridge.
 .PHONY: test-runtime-tcp-event-bridge

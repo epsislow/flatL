@@ -18,6 +18,7 @@ use native sockets
   OK
 
 #tcpApiCompileProbe
+  clientWithDeadline = sockets.tcpConnect('localhost', 12345, 250)
   listener = sockets.tcpListen('127.0.0.1', 0, 32)
   source = sockets.tcpSource(listener)
   boundPort = sockets.tcpBoundPort(listener)

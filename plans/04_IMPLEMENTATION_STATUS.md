@@ -2,8 +2,17 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-431-tcp-async-dns.zip`  
+**Arhivă curentă:** `flatL-main-432-tcp-connect-deadline.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
+
+## Networking checkpoint — archive 432 (2026-11-29)
+
+- Added optional `timeoutMs` to `sockets.tcpConnect(host, port, timeoutMs?)`; default is 10,000 ms and the accepted maximum is 300,000 ms. The same monotonic deadline covers asynchronous DNS resolution and the nonblocking TCP handshake.
+- Added a runtime-owned connect timer worker. Expired resolving/connecting peers are removed under the TCP registry mutex, any registered descriptor is removed and closed, and the source receives one `error` (`operation='connect'`, `category='timeout'`) followed by `close`.
+- `tcpClose()` continues to cancel pending work by runtime-scoped peer ID. Resolver workers only re-find peers by ID after `getaddrinfo()`, so a timeout/close cannot resurrect a removed peer. Runtime destruction stops/joins the timer and resolver workers before tearing down the I/O service and registry.
+- Added a `FLAT_RUNTIME_TESTING`-only pending-connect fixture and extended `flvm#112` to verify timeout error payload and `error`-then-`close` order deterministically. The test-only hook is not part of the production FlatL API.
+- Validation: `make all -j2` PASS; `make docs` PASS (55 sections); `flvm#15` PASS; `flvm[107-112]` PASS (6/6); `flvm[071-074]` PASS (4/4). `flvm#112` includes actual `localhost` DNS/IPv6 loopback exchange and deterministic deadline-expiry coverage. Full default suite, full Emscripten link and Windows runtime validation remain open.
+- Retrying alternate DNS addresses after asynchronous connect failure remains pending.
 
 ## Networking checkpoint — archive 431 (2026-11-29)
 

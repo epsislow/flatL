@@ -75,7 +75,7 @@ Proposed functions:
 | Function | Contract |
 |---|---|
 | `sockets.tcpSupported()` | Returns whether the current host/runtime provides raw TCP. |
-| `sockets.tcpConnect(host, port, timeoutMs?)` | Allocates and returns a socket ID immediately. Connection proceeds asynchronously; `open` or `error` is published later. |
+| `sockets.tcpConnect(host, port, timeoutMs?)` | Allocates and returns a socket ID immediately. Connection proceeds asynchronously; `open` or `error` is published later. The optional timeout covers DNS plus TCP handshake; default 10,000 ms, maximum 300,000 ms. |
 | `sockets.tcpSend(socketId, data)` | Queues the exact bytes in `data` in order. Returns `true` when accepted, `false` on bounded-queue backpressure. Does not wait for remote receipt. |
 | `sockets.tcpShutdownWrite(socketId)` | Requests an orderly write-half shutdown after already queued bytes flush. Further sends are rejected. Reads may continue. |
 | `sockets.tcpClose(socketId)` | Force-closes the connection and releases queued data. It does not promise to flush pending writes. |
@@ -280,7 +280,7 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Test asynchronous `localhost` resolution and IPv6 loopback client/server delivery (`flvm#112`).
 - [x] Add inbound publication pause/retry and binary-safe regression coverage in `flvm#108`.
 - [x] Add a runtime-owned bounded asynchronous DNS resolver queue (2 workers, 32 queued jobs), hostname support, logical `tcpClose()` cancellation and teardown joins.
-- [ ] Add connect timeout/deadline handling and retry across multiple resolved addresses.
+- [x] Add connect timeout/deadline handling across DNS and TCP handshake.\n- [ ] Retry across multiple resolved addresses after asynchronous connect failure.
 - [ ] Add multi-client stress, fault injection and Windows runtime validation.
 
 ### 80.4 — UDP transport
@@ -320,3 +320,12 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Verify a `FLAT_WASM_BUILD` compile of `flat_runtime.c` has no unresolved `flat_runtime_tcp_*` symbols.
 
 **Archive 428 boundary:** this fixes the WASM link dependency without adding arbitrary TCP capability to browsers. A complete `make fleditor-wasm` run still needs validation in an environment with `emcc`; the current environment has no Emscripten compiler installed.
+
+
+### Archive 432 — TCP connect deadlines
+
+- [x] Add optional `timeoutMs` to `sockets.tcpConnect(host, port, timeoutMs?)`.
+- [x] Apply one monotonic deadline across hostname resolution and nonblocking TCP handshake.
+- [x] Expire in-flight DNS/connect peers from a runtime-owned timer worker.
+- [x] Publish one timeout error followed by close; `tcpClose()` continues to cancel pending work by ID.
+- [ ] Retry subsequent DNS addresses after asynchronous connect failure.

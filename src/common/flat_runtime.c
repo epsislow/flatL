@@ -467,6 +467,7 @@ static int runtime_task_native_socket_listener_state(void *user, uint64_t listen
 static int runtime_task_native_socket_listener_peers(void *user, uint64_t listener_id, uint64_t **ids, size_t *count);
 #ifndef FLAT_WASM_BUILD
 static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_t port,
+                                            uint32_t timeout_ms,
                                             uint64_t *socket_id, uint64_t *source_id);
 static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, uint64_t *source_id);
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
@@ -3894,8 +3895,10 @@ static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, u
     return flat_runtime_tcp_peer_source((FlatRuntime *)user, socket_id, source_id);
 }
 static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_t port,
+                                            uint32_t timeout_ms,
                                             uint64_t *socket_id, uint64_t *source_id) {
-    return flat_runtime_tcp_connect((FlatRuntime *)user, host, port, socket_id, source_id);
+    return flat_runtime_tcp_connect((FlatRuntime *)user, host, port, timeout_ms,
+                                    socket_id, source_id);
 }
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
                                           uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port) {

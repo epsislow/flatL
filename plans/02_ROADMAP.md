@@ -1784,3 +1784,16 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Stop and join resolver workers before TCP I/O service and registry teardown.
 - [x] Add `flvm#112` for `localhost` resolution and IPv6 loopback binary exchange.
 - [ ] Add connect deadlines/timeouts and fallback across multiple resolved addresses.
+
+
+### Archive 432 — TCP connect deadline
+
+- [x] Extend `sockets.tcpConnect(host, port, timeoutMs?)`; default timeout is 10 seconds and the maximum accepted timeout is 300 seconds.
+- [x] Apply a single monotonic deadline across asynchronous DNS resolution and the nonblocking TCP handshake.
+- [x] Add a runtime-owned timeout worker. Expiry removes the pending peer, closes any registered descriptor, and publishes exactly one `error` (`operation='connect'`, `category='timeout'`) followed by `close`.
+- [x] Preserve logical cancellation: `tcpClose()` removes the peer ID so resolver completions and timer scans cannot resurrect it.
+- [x] Add a deterministic `FLAT_RUNTIME_TESTING` timeout fixture and extend `flvm#112` to verify timeout event order without relying on external DNS/network conditions.
+- [ ] Retry alternate DNS addresses after an asynchronous connect failure.
+- [ ] Multi-client stress/fault injection and Windows runtime validation remain open.
+
+**Archive 432 boundary:** TCP hostname resolution and connection establishment now share one bounded, monotonic deadline. The operating-system `getaddrinfo()` call itself remains non-interruptible; the runtime can expire and remove the peer while the resolver worker finishes, and runtime destruction still joins that worker before teardown.

@@ -69,7 +69,7 @@ int main(void) {
                                 &listener_source, &port) != 0 || !port ||
         flat_runtime_event_subscribe(rt, listener_source, "socket", "connection", &listener_sub) != 0)
         goto done;
-    if (flat_runtime_tcp_connect(rt, "127.0.0.1", port, &client, &client_source) != 0 ||
+    if (flat_runtime_tcp_connect(rt, "127.0.0.1", port, 10000, &client, &client_source) != 0 ||
         !client || !client_source ||
         flat_runtime_event_subscribe(rt, client_source, "socket", "open", &open_sub) != 0)
         goto done;

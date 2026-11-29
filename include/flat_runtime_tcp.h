@@ -14,6 +14,7 @@ typedef struct FlatRuntimeTcp FlatRuntimeTcp;
 /* Runtime-owned raw TCP listener/peer registry. IDs are runtime-scoped numbers;
  * native descriptors never cross this API. */
 int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t port,
+                             uint32_t timeout_ms,
                              uint64_t *out_socket_id, uint64_t *out_source_id);
 int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
                             int backlog, uint64_t *out_listener_id,
@@ -41,6 +42,11 @@ FlatRuntimeTcp *flat_runtime_tcp_create(FlatRuntime *runtime);
 int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp);
 FlatRuntimeTcp *flat_runtime_tcp_get(FlatRuntime *runtime);
 int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id);
+
+#ifdef FLAT_RUNTIME_TESTING
+int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
+                                          uint64_t *out_socket_id, uint64_t *out_source_id);
+#endif
 
 #ifdef __cplusplus
 }

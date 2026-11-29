@@ -56,7 +56,7 @@ thread-safe; its owner must serialize access.
 
 | Function | Contract |
 |---|---|
-| `sockets.tcpConnect(host, port)` | Starts a nonblocking connection to a numeric IPv4/IPv6 address or queues hostname resolution, then returns a runtime-owned peer ID. DNS and the TCP handshake do not block the calling VM. |
+| `sockets.tcpConnect(host, port, timeoutMs?)` | Starts a nonblocking connection to a numeric IPv4/IPv6 address or queues hostname resolution, then returns a runtime-owned peer ID. DNS and the TCP handshake do not block the calling VM. |
 | `sockets.tcpPeerSource(socketId)` | Returns the event source for the client peer. Subscribe to `open`, `receive`, `error`, and `close` events. |
 
 Numeric addresses use the direct nonblocking path. Hostnames use two
@@ -191,4 +191,4 @@ bytes until the expected byte count is available.
 
 ### Archive 431 – bounded asynchronous TCP hostname resolution
 
-`tcpConnect(host, port)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops the resolver workers and joins them before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution over IPv6 loopback and binary bidirectional delivery. Connect deadlines and fallback across multiple resolved addresses remain pending.
+`tcpConnect(host, port, timeoutMs?)` now keeps numeric IPv4/IPv6 addresses on the direct nonblocking path and sends hostnames to a runtime-owned resolver queue. The optional timeout defaults to 10,000 ms and is capped at 300,000 ms; a runtime-owned monotonic deadline covers both DNS resolution and the TCP handshake. Expiry publishes one `error` event (`operation='connect'`, `category='timeout'`) followed by `close`. Closing a peer before expiry cancels the deadline by removing its runtime-owned ID. The queue is capped at 32 pending jobs and serviced by two resolver workers. Each job owns a bounded hostname copy and references its peer only by runtime-scoped ID; workers re-check that ID under the runtime TCP mutex before attaching a socket. `tcpClose()` removes the peer, so queued and in-flight DNS completions become harmless no-ops. Runtime teardown stops and joins the connect timer and resolver workers before destroying the I/O service or peer registry. `flvm#112` verifies `localhost` resolution over IPv6 loopback and binary bidirectional delivery. Fallback across multiple resolved addresses remains pending.
