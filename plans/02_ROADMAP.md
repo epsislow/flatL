@@ -2419,3 +2419,23 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Add bounded bidirectional forwarding, partial writes, half-close, channel cleanup and per-channel/aggregate quotas.
 
 **Archive 496 boundary:** the native pinned connector is implemented and tested as a standalone primitive. It rechecks the policy itself, so a fabricated resolver result cannot bypass address/port restrictions. The relay still does not wire `TCP_OPEN` to resolver/connector or forward stream data. The local FLEditor simulator and paired virtual TCP example remain independent of the native tunnel.
+
+
+## FLEditor paired TCP example correction (archive 498)
+
+- [x] Correct the paired client sample's event ordering: virtual `tcpConnect()` publishes `open` synchronously before returning, so a subscription installed after the call cannot observe it.
+- [x] Register receive/error subscriptions after obtaining the peer, then queue the initial request directly; add progress output and a regression guard.
+- [x] Preserve imported-module handler prefixing and server-side connection/receive subscriptions.
+
+**Archive 498 boundary:** this fixes the missed-open-event defect in the example and is covered by the virtual TCP runtime regression suite plus FLEditor compile/source smoke checks. A full browser WASM run was not available in this environment because `emcc` is not installed; verify the sample in the user's FLEditor browser after importing this archive.
+
+
+## FLEditor cooperative execution Stop (archive 499)
+
+- [x] Change Run to Stop while an entry is executing, and restore Run only after runtime cleanup.
+- [x] Export a guarded WASM cancellation request and observe it between cooperative scheduler quanta.
+- [x] Escalate the active scheduler-owned runtime to `FLAT_RUNTIME_SHUTDOWN_CANCEL`, cancelling root/child tasks and their registered event work.
+- [x] Wake pending terminal input with `FLAT_IO_PANIC_CANCEL`; report a distinct user-stopped terminal epilog.
+- [x] Add source-level regression checks for UI wiring, WASM export and scheduler observation.
+
+**Archive 499 boundary:** cancellation is cooperative and can be observed while the scheduler yields to the browser. It cannot forcibly interrupt a synchronous native/WASM call that never yields to the event loop. Browser execution still needs an Emscripten build and interactive browser validation; `emcc` is unavailable in this environment.

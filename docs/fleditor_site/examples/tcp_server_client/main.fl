@@ -15,7 +15,9 @@ use "client.fl" as #cli_
   channel.set(state, 'clientError', '')
   channel.set(state, 'serverError', '')
   call #srv_start(state)
+  io.outln('TCP demo: server listening')
   call #cli_start(state)
+  io.outln('TCP demo: client connected and request queued')
   ticks = 0
   jump #wait_result
 
@@ -48,7 +50,7 @@ use "client.fl" as #cli_
   jump #wait_result
 
 #failed
-  io.outln('FLEditor TCP server/client example: FAIL')
+  io.outln('FLEditor TCP server/client example: FAIL (timeout or endpoint error)')
   io.outln(channel.var(state, 'clientError'))
   io.outln(channel.var(state, 'serverError'))
   call #cli_stop(state)

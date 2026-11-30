@@ -239,3 +239,5 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 
 - [110 — Remote Tunnel asynchronous DNS resolver](110_REMOTE_TUNNEL_ASYNC_DNS_RESOLVER.md): bounded native DNS worker queue, policy validation of every numeric result, caller-thread completion polling and paired FLEditor TCP server/client example.
+
+- [112 — FLEditor Cooperative Execution Stop](112_FLEDITOR_EXECUTION_STOP.md): Run/Stop UI, guarded WASM cancellation request and scheduler-owned task cleanup.

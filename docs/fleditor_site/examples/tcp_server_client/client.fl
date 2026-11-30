@@ -7,20 +7,17 @@ use native channel
   socket = sockets.tcpConnect('fleditor-demo-server', 9010, 5000)
   channel.set(state, 'clientSocket', socket)
   source = sockets.tcpPeerSource(socket)
-  openSub = task.spawnFor(source, 'socket', 'open', #cli_onOpen, socket, state)
   receiveSub = task.spawnFor(source, 'socket', 'receive', #cli_onReceive, state)
   errorSub = task.spawnFor(source, 'socket', 'error', #cli_onError, state)
-  channel.set(state, 'clientOpenSub', openSub)
   channel.set(state, 'clientReceiveSub', receiveSub)
   channel.set(state, 'clientErrorSub', errorSub)
-  OK
-
-#onOpen(event, socket, state)
+  -- The virtual TCP adapter publishes the open event synchronously from tcpConnect().
+  -- Registering an open subscription after tcpConnect() would miss that event.
   sent = sockets.tcpSend(socket, 'hello from FLEditor client')
   sent == true #.send_failed
   OK
 
-#or.#onOpen.send_failed
+#or.#start.send_failed
   channel.set(state, 'clientError', 'client send queue rejected data')
   OK
 
@@ -37,11 +34,9 @@ use native channel
   OK
 
 #stop(state)
-  openSub = channel.var(state, 'clientOpenSub')
   receiveSub = channel.var(state, 'clientReceiveSub')
   errorSub = channel.var(state, 'clientErrorSub')
   socket = channel.var(state, 'clientSocket')
-  ? task.stopFor(openSub)
   ? task.stopFor(receiveSub)
   ? task.stopFor(errorSub)
   ? sockets.tcpClose(socket)

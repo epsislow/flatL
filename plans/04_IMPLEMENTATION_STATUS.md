@@ -3098,3 +3098,23 @@ controls. Local Simulator remains independent.
 - Added `doc_src/TUNNEL_PINNED_CONNECTOR.md` and plan 111; updated resolver docs, documentation index, roadmap and implementation status. Connector is included in native `HTTP_SRC` and not in the WASM source graph.
 
 **Still pending:** integrate resolver completion and connector lifecycle into authenticated relay `TCP_OPEN`; then add bounded bidirectional TCP forwarding, partial writes, half-close, channel cleanup and per-channel/aggregate quotas. UDP forwarding, WINDOW_UPDATE, relay executable/config/CLI and FLEditor Remote Tunnel Connect/Disconnect remain future work. Local Simulator remains independent.
+
+
+## FLEditor paired TCP example correction — archive 498
+
+- Fixed `tcp_server_client/client.fl`: the in-memory virtual TCP adapter publishes the client's `open` event synchronously inside `sockets.tcpConnect()`, before the call returns. The previous example subscribed to `open` afterward and therefore missed it, so it never sent the request.
+- The client now installs receive/error subscriptions and queues its first request immediately after `tcpConnect()` returns. Removed the impossible late `open` subscription.
+- Added startup progress output, updated the examples documentation and strengthened `examples_smoke.mjs` to prevent reintroducing the late-open subscription.
+- Validation: `bin/run_tests 'flvm[148-159]' -v -e` passed 12/12; `make docs`, `make fleditor-smoke`, `make fleditor-examples-smoke` (35 files), and `make -j2 all` passed.
+- Browser WASM execution was not performed because Emscripten (`emcc`) is unavailable in this environment.
+
+
+## FLEditor execution cancellation — archive 499
+
+- Run control changes to Stop while a program is active; it remains actionable during Asyncify scheduler yields.
+- `flat_wasm_request_cancel()` accepts requests only while a run is active. The scheduled runtime observes the request between quanta and escalates to `FLAT_RUNTIME_SHUTDOWN_CANCEL`, so the root task, child tasks and event subscriptions are cleaned up through the existing scheduler lifecycle.
+- Pending terminal input is woken with `FLAT_IO_PANIC_CANCEL`; terminal completion reports `stopped by user`.
+- The UI returns to Run/idle only after the WASM run and runtime cleanup return.
+- Validation: `bin/run_tests flvm[38-46]` 9/9; `make -j2 all`; `make docs`; `make fleditor-smoke`; `make fleditor-examples-smoke`; `node --check docs/fleditor_site/js/fleditor.js`.
+
+**Limitation:** cooperative Stop cannot preempt a synchronous native/WASM function that does not yield to the browser. Emscripten build and live browser testing were not available (`emcc` absent).

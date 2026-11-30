@@ -29,6 +29,10 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <string.h>
+
+#ifdef FLAT_WASM_BUILD
+extern int flat_wasm_cancel_requested(void);
+#endif
 #include <math.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -5145,19 +5149,26 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
     /* Browser transports (WebSocket, Fetch completion, timers) publish events
      * on the JS thread. Keep the runtime alive while the root task is waiting;
      * Asyncify yields to the browser so those callbacks can enqueue work. */
-    for (;;) {
-        schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);
-        if (schedule_rc != 0) break;
-        if (!have_root_result && flat_runtime_task_result(runtime, root_id, &root_result) == 0) {
-            have_root_result = 1;
-            rc = root_result.exit_code;
+    {
+        int cancel_requested = 0;
+        for (;;) {
+            if (!cancel_requested && flat_wasm_cancel_requested()) {
+                cancel_requested = 1;
+                (void)flat_runtime_shutdown_request(runtime, FLAT_RUNTIME_SHUTDOWN_CANCEL);
+            }
+            schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);
+            if (schedule_rc != 0) break;
+            if (!have_root_result && flat_runtime_task_result(runtime, root_id, &root_result) == 0) {
+                have_root_result = 1;
+                rc = root_result.exit_code;
+            }
+            if (runtime_wasm_prune_closed_subscriptions(runtime) != 0) {
+                schedule_rc = -1;
+                break;
+            }
+            if (have_root_result && !runtime_wasm_has_async_work(runtime)) break;
+            emscripten_sleep(10);
         }
-        if (runtime_wasm_prune_closed_subscriptions(runtime) != 0) {
-            schedule_rc = -1;
-            break;
-        }
-        if (have_root_result && !runtime_wasm_has_async_work(runtime)) break;
-        emscripten_sleep(10);
     }
 #else
     schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);

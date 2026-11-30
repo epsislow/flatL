@@ -21,7 +21,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/task_sleep.fl` | monotonic `task.sleep()` timers, zero-duration yield and cooperative task interleaving |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
 | `virtual_tcp_echo_half_close.fl` | in-memory TCP echo using `sockets.tcp*`, `task.spawnFor`, stream accumulation and bidirectional half-close; works in FLEditor WASM without a gateway |
-| `tcp_server_client/main.fl` + `server.fl` + `client.fl` | paired TCP server and client modules; `main.fl` orchestrates both over the FLEditor in-memory virtual network, so it runs without a native server or gateway |
+| `tcp_server_client/main.fl` + `server.fl` + `client.fl` | paired TCP server and client modules; `main.fl` orchestrates both over the FLEditor in-memory virtual network, with request send ordered after synchronous virtual connect |
 | `virtual_udp_request_reply.fl` | in-memory UDP request/reply using `sockets.udp*` and Channel; works in FLEditor WASM without a gateway |
 | `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |
 
@@ -37,3 +37,10 @@ The paired `tcp_server_client` sample imports `server.fl` as `#srv_` and
 `#srv_onConnection` and `#cli_onReceive`), because `use ... as #Prefix` applies
 the prefix to block labels as well as exported entry points. The examples smoke
 check compiles this project and verifies these handler references resolve.
+
+### Virtual TCP connect event timing
+
+The in-memory FLEditor `sockets.tcpConnect()` creates the virtual peer and publishes
+its `open` event synchronously before returning. Therefore the paired client sample
+registers `receive` and `error` subscriptions after the call, then sends its first
+request immediately; it must not wait for a late `open` subscription.

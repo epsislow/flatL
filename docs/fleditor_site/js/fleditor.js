@@ -537,7 +537,8 @@
     COMPLETE: 2,
     FAIL: 3,
     PANIC: 4,
-    ERROR: 5
+    ERROR: 5,
+    CANCELLED: 6
   };
 
   function runFinishedEpilog(exitCode, termReason, panicDetail) {
@@ -550,6 +551,9 @@
     }
     if (termReason === FLAT_TERM.COMPLETE) {
       return '-- finished: complete';
+    }
+    if (termReason === FLAT_TERM.CANCELLED) {
+      return '-- finished: stopped by user';
     }
     if (termReason === FLAT_TERM.PANIC) {
       return detail ? '-- finished: panic — ' + detail : '-- finished: panic';
@@ -2913,9 +2917,9 @@
 
   function updateRunSaveButtons() {
     const open = hasOpenFile();
-    if (!running) {
-      runBtn.disabled = !open;
-    }
+    runBtn.disabled = !running && !open;
+    runBtn.textContent = running ? 'Stop' : 'Run';
+    runBtn.title = running ? 'Stop execution' : 'Run';
     if (fbDumpBtn) {
       const flOpen = open && editorViewMode === 'flatl' && /\.fl$/i.test(currentOpenPath());
       fbDumpBtn.hidden = !flOpen;
@@ -5209,6 +5213,23 @@
     }
   }
 
+  function onStop() {
+    if (!running || !wasmModule) return;
+    runBtn.disabled = true;
+    runBtn.textContent = 'Stopping…';
+    runBtn.title = 'Stopping execution';
+    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
+    if (ioDialog && ioDialog.open) ioDialog.close();
+    try {
+      const rc = wasmModule.ccall('flat_wasm_request_cancel', 'number', [], []);
+      if (rc !== 0) term.write('\r\n[stop] cancellation request was not accepted\r\n');
+      else term.write('\r\n[stop] cancellation requested…\r\n');
+    } catch (e) {
+      term.write('\r\n[stop error] ' + (e && e.message ? e.message : String(e)) + '\r\n');
+      runBtn.disabled = false;
+    }
+  }
+
   async function onRun() {
     if (running || fbDumping) return;
     if (!hasOpenFile()) {
@@ -5222,7 +5243,7 @@
       if (!wasmModule) return;
     }
     running = true;
-    runBtn.disabled = true;
+    updateRunSaveButtons();
     if (fbDumpBtn) fbDumpBtn.disabled = true;
     setStatus('compiling');
     setTerminalOpen(true);
@@ -6313,7 +6334,7 @@
     initLayoutControls();
     window.addEventListener('resize', scheduleLayoutRefresh);
     clearBtn.addEventListener('click', () => term.clear());
-    runBtn.addEventListener('click', () => onRun());
+    runBtn.addEventListener('click', () => { if (running) onStop(); else onRun(); });
     if (fbDumpBtn) fbDumpBtn.addEventListener('click', () => onFbDump());
     if (codeMapBtn) {
       codeMapBtn.addEventListener('click', function () {

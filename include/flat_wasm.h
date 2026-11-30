@@ -24,6 +24,10 @@ int flat_wasm_run_source(const char *source, char *err, size_t err_sz);
 
 int flat_wasm_run_entry(const char *entry_path, char *err, size_t err_sz);
 
+/* Request cooperative cancellation of the active browser run. Returns 0 when
+ * accepted, -1 when no run is active. */
+int flat_wasm_request_cancel(void);
+
 void flat_wasm_free(void *p);
 
 /* Last browser-facing run termination (FlatTermination); 0 if no run yet. */

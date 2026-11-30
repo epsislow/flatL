@@ -328,3 +328,8 @@ yet wired into relay `TCP_OPEN` and does not open sockets. OS `getaddrinfo()`
 cannot be interrupted; cancellation discards its result and shutdown joins the
 worker. The paired FLEditor TCP server/client sample is a local virtual-network
 demo, not a Remote Tunnel connection.
+
+
+## FLEditor execution cancellation
+
+The FLEditor Run control becomes Stop while a program is active. Stop requests cooperative cancellation of the scheduler-owned root task and its child tasks. Cancellation is observed between scheduler quanta; pending terminal input is woken with the cancellation status. Browser execution cannot forcibly interrupt a synchronous native/WASM call that never yields to the browser event loop. The UI returns to idle after runtime cleanup completes.

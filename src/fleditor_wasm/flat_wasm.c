@@ -23,6 +23,19 @@
 
 static int g_last_termination;
 static char g_last_panic_msg[256];
+/* Browser Stop is observed by the cooperative scheduler between quanta. */
+static volatile int g_run_cancel_requested;
+static volatile int g_run_active;
+
+int flat_wasm_request_cancel(void) {
+    if (!g_run_active) return -1;
+    g_run_cancel_requested = 1;
+    return 0;
+}
+
+int flat_wasm_cancel_requested(void) {
+    return g_run_cancel_requested ? 1 : 0;
+}
 
 static struct {
     unsigned max_jumps;
@@ -342,7 +355,10 @@ int flat_wasm_run(const uint8_t *fb, size_t len, char *err, size_t err_sz) {
     memset(&run_result, 0, sizeof run_result);
     flat_wasm_fill_vm_opts(&opts);
     g_last_panic_msg[0] = '\0';
+    g_run_cancel_requested = 0;
+    g_run_active = 1;
     rc = flat_runtime_run_scheduled(&bc, &opts, &run_result);
+    g_run_active = 0;
     g_last_termination = (int)run_result.termination;
     if (run_result.diagnostic[0] != '\0') {
         snprintf(g_last_panic_msg, sizeof g_last_panic_msg, "%s",

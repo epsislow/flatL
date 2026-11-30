@@ -336,6 +336,11 @@
       "id": "tunnel-pinned-connector",
       "label": "Remote Tunnel pinned TCP connector",
       "file": "TUNNEL_PINNED_CONNECTOR.md"
+    },
+    {
+      "id": "fleditor-execution-stop",
+      "label": "FLEditor execution Stop",
+      "file": "FLEDITOR_EXECUTION_STOP.md"
     }
   ]
 }

@@ -10,6 +10,22 @@ const repo = path.resolve(__dirname, '../..');
 const examplesDir = path.join(repo, 'docs/fleditor_site/examples');
 const manifest = JSON.parse(fs.readFileSync(path.join(examplesDir, 'manifest.json'), 'utf8'));
 
+// Stop must be a real cooperative WASM cancellation request, not just a UI state change.
+const editorSource = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor.js'), 'utf8');
+const wasmSource = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
+const runtimeSource = fs.readFileSync(path.join(repo, 'src/common/flat_runtime.c'), 'utf8');
+const wasmMakefile = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
+for (const [label, condition] of [
+  ['Run button switches to Stop', editorSource.includes("runBtn.textContent = running ? 'Stop' : 'Run'")],
+  ['Stop invokes the WASM cancellation export', editorSource.includes("ccall('flat_wasm_request_cancel'")],
+  ['WASM exports cancellation request', wasmMakefile.includes('_flat_wasm_request_cancel')],
+  ['WASM cancellation is observed by scheduled runtime', runtimeSource.includes('flat_wasm_cancel_requested()')],
+  ['WASM cancellation request is rejected when idle', wasmSource.includes('if (!g_run_active) return -1;')],
+  ['terminal input is woken on Stop', editorSource.includes('if (ioPendingWake) finishIoWake(\'\', IO_PANIC_CANCEL)')],
+]) {
+  if (!condition) throw new Error('missing execution cancellation behavior: ' + label);
+}
+
 if (!Array.isArray(manifest.files) || manifest.files.length < 3) {
   console.error('examples_smoke: manifest too small');
   process.exit(1);
@@ -40,7 +56,7 @@ try {
   });
   const requiredLabels = [
     '#srv_onConnection', '#srv_onReceive',
-    '#cli_onOpen', '#cli_onReceive', '#cli_onError',
+    '#cli_onReceive', '#cli_onError',
   ];
   for (const label of requiredLabels) {
     if (!dump.includes('label=' + label)) {
@@ -49,13 +65,19 @@ try {
   }
   const requiredRegistrations = [
     "#srv_onConnection, state)", "#srv_onReceive, peer, state)",
-    "#cli_onOpen, socket, state)", "#cli_onReceive, state)",
-    "#cli_onError, state)",
+    "#cli_onReceive, state)", "#cli_onError, state)",
   ];
   for (const registration of requiredRegistrations) {
     if (!dump.includes(registration)) {
       throw new Error('TCP example does not register prefixed handler: ' + registration);
     }
+  }
+  const clientSource = fs.readFileSync(path.join(examplesDir, 'tcp_server_client/client.fl'), 'utf8');
+  if (clientSource.includes("'open', #cli_onOpen")) {
+    throw new Error('TCP client subscribes to an open event that virtual tcpConnect publishes synchronously');
+  }
+  if (!(clientSource.indexOf("'receive', #cli_onReceive") < clientSource.indexOf("sockets.tcpSend(socket"))) {
+    throw new Error('TCP client must subscribe to receive before sending its request');
   }
 } catch (error) {
   console.error('examples_smoke: TCP imported-module handler regression:', error.message);
@@ -65,5 +87,5 @@ try {
 }
 
 if (process.exitCode !== 1) {
-  console.log('OK: fleditor examples smoke (' + manifest.files.length + ' files; TCP module handlers compile)');
+  console.log('OK: fleditor examples smoke (' + manifest.files.length + ' files; TCP handlers and Stop control checked)');
 }
