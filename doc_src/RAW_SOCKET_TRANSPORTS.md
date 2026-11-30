@@ -340,3 +340,37 @@ Added the native-test-only `flat_runtime_udp_test_fail_next_send()` hook and
 a second socket drains successfully, then verifies an immediate failure also
 publishes an error and does not send payload bytes. No production FlatL native
 was added for fault injection. Windows/Winsock execution remains outstanding.
+
+### UDP close and asynchronous error ordering
+
+UDP socket close is serialized with runtime-owned send, receive, and resolver
+state. An asynchronous `socket/error` is published only while the socket is
+still registered. Therefore, once `udpClose()` removes the socket, a delayed
+resolver or receive failure cannot publish a later error for that source. An
+error already committed while the socket is registered is ordered before the
+subsequent `close` event. Queued datagrams are discarded atomically when the
+socket closes; they are not sent by a later writable notification.
+
+The native regression `flvm#127` covers close with a queued datagram and close
+while a hostname-resolution job is held by a deterministic test gate. It checks
+for one close event, no late error, and no post-close datagram. The test gate is
+native-test-only and does not change the FlatL sockets API.
+
+
+### UDP runtime stress coverage
+
+`flvm#128` exercises 96 repeated UDP bind/close cycles and verifies that
+runtime socket IDs and event-source IDs are not reused. It then queues hostname
+sends on eight independent sockets while both resolver workers are held, closes
+half of the sockets while work is active or queued, and verifies that the
+closed sockets receive exactly one `close` event and no late `error` event.
+The remaining sockets stay independently registered and can be closed after
+the resolver queue drains. Run the focused regression with:
+
+```sh
+bin/run_tests 'flvm[128]' -e -v
+```
+
+This stress case complements the deterministic queue saturation and close-race
+tests; it is not a substitute for allocator fault injection or platform-specific
+Winsock validation.

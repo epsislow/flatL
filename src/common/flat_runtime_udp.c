@@ -154,6 +154,23 @@ done:
     return rc;
 }
 
+/* Publish asynchronous errors while holding the registry lock. This makes
+ * the error-vs-close ordering linearizable: once udpClose removes a socket,
+ * no delayed resolver/I/O path can publish a later error for its source. */
+static int udp_publish_error_if_open(FlatRuntimeUdp *u, uint64_t socket_id,
+                                     const char *operation, const char *category,
+                                     const char *message) {
+    UdpSocket *s;
+    int rc = -1;
+    if (!u || !socket_id) return -1;
+    flat_mutex_lock(&u->mutex);
+    s = udp_find(u, socket_id);
+    if (s && !s->closed && !u->destroying)
+        rc = udp_publish_error(u, s->source_id, operation, category, message);
+    flat_mutex_unlock(&u->mutex);
+    return rc;
+}
+
 static void udp_datagram_free(UdpDatagram *d) { if (d) { free(d->data); free(d); } }
 static void udp_queue_clear(FlatRuntimeUdp *u, UdpSocket *s) {
     UdpDatagram *d;
@@ -212,11 +229,11 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
         n = flat_udp_socket_receive_from(s->descriptor, buffer, sizeof buffer, &remote);
         if (n == FLAT_UDP_IO_WOULD_BLOCK) { flat_mutex_unlock(&u->mutex); return; }
         if (n == FLAT_UDP_IO_TRUNCATED) {
-            uint64_t source = s->source_id;
+            uint64_t socket_id = s->id;
             flat_mutex_unlock(&u->mutex);
             /* Never publish partial datagram bytes as a complete message. */
-            (void)udp_publish_error(u, source, "receive", "truncated",
-                                    "UDP datagram exceeded the runtime receive limit and was discarded");
+            (void)udp_publish_error_if_open(u, socket_id, "receive", "truncated",
+                                            "UDP datagram exceeded the runtime receive limit and was discarded");
             continue;
         }
         if (n < 0) { flat_mutex_unlock(&u->mutex); return; }
@@ -224,11 +241,11 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
         if (rc == -2) {
             s->pending = (unsigned char *)malloc(n ? (size_t)n : 1);
             if (s->pending) { if (n) memcpy(s->pending, buffer, (size_t)n); s->pending_length = (size_t)n; s->pending_remote = remote; s->paused = 1; s->registered = 0; (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor); }
-            else { uint64_t source = s->source_id; flat_mutex_unlock(&u->mutex); (void)udp_publish_error(u, source, "receive", "io", "UDP pending datagram allocation failed"); return; }
+            else { uint64_t socket_id = s->id; flat_mutex_unlock(&u->mutex); (void)udp_publish_error_if_open(u, socket_id, "receive", "io", "UDP pending datagram allocation failed"); return; }
             flat_mutex_unlock(&u->mutex);
             return;
         }
-        if (rc < 0) { uint64_t source = s->source_id; s->paused = 1; s->registered = 0; (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor); flat_mutex_unlock(&u->mutex); (void)udp_publish_error(u, source, "receive", rc == -3 ? "overflow" : "io", "UDP receive event could not be queued"); return; }
+        if (rc < 0) { uint64_t socket_id = s->id; s->paused = 1; s->registered = 0; (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor); flat_mutex_unlock(&u->mutex); (void)udp_publish_error_if_open(u, socket_id, "receive", rc == -3 ? "overflow" : "io", "UDP receive event could not be queued"); return; }
         flat_mutex_unlock(&u->mutex);
     }
 }
@@ -283,10 +300,9 @@ static void *udp_resolver_worker(void *opaque) {
             freeaddrinfo(results);
         }
         if (!sent) {
-            uint64_t source = 0;
-            if (flat_runtime_udp_source(u->runtime, job->socket_id, &source) == 0)
-                (void)udp_publish_error(u, source, "resolve", gai_rc == 0 ? "unreachable" : "resolve",
-                                        gai_rc == 0 ? "No usable UDP destination address accepted the datagram" : "UDP destination hostname resolution failed");
+            (void)udp_publish_error_if_open(u, job->socket_id, "resolve",
+                                            gai_rc == 0 ? "unreachable" : "resolve",
+                                            gai_rc == 0 ? "No usable UDP destination address accepted the datagram" : "UDP destination hostname resolution failed");
         }
         udp_resolve_job_free(job);
         flat_mutex_lock(&u->mutex);
@@ -423,8 +439,8 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t id, const char *host
         if (n == (long)length) { flat_mutex_unlock(&u->mutex); return 0; }
         if (n != FLAT_UDP_IO_WOULD_BLOCK) {
             uint64_t source = s->source_id;
-            flat_mutex_unlock(&u->mutex);
             (void)udp_publish_error(u, source, "send", "io", "UDP datagram send failed");
+            flat_mutex_unlock(&u->mutex);
             return -1;
         }
     }

@@ -1442,7 +1442,17 @@ test-runtime-udp-concurrency: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-udp-send-errors: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/126_runtime_udp_send_errors/runtime_udp_send_errors_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# UDP close ordering against pending WRITE callbacks and active resolver jobs.
+.PHONY: test-runtime-udp-close-races
+test-runtime-udp-close-races: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/127_runtime_udp_close_races/runtime_udp_close_races_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Deterministic UDP resolver saturation, cancellation and teardown lifecycle.
 .PHONY: test-runtime-udp-resolver-lifecycle
 test-runtime-udp-resolver-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/123_runtime_udp_resolver_lifecycle/runtime_udp_resolver_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+# UDP socket churn, concurrent resolver jobs and close/lifecycle stress.
+.PHONY: test-runtime-udp-stress
+test-runtime-udp-stress: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/128_runtime_udp_stress/runtime_udp_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

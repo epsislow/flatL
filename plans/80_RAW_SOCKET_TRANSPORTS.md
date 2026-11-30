@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 initial runtime/native/event integration implemented and covered by flvm#121; bounded outbound UDP queues and deterministic queue-saturation coverage implemented; broader error/lifecycle coverage, Windows runtime and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 runtime/native/event integration implemented; outbound queues, async DNS, request/reply examples, send-error handling, close-race coverage and socket/resolver stress implemented through 80.4.10; Windows/Winsock validation and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -453,3 +453,25 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Continue draining unrelated sockets after one socket's send failure.
 - [x] Add a native-test-only one-shot send-failure hook and `flvm#126` covering queued and immediate failure paths.
 - [ ] Windows/Winsock fault-injection execution remains open.
+
+
+### Archive 450 — UDP close ordering and resolver races
+
+- [x] Make asynchronous UDP error publication conditional on the socket still being registered, under the UDP registry lock. This linearizes `socket/error` against `udpClose()` so a delayed resolver/receive failure cannot publish after the close transition.
+- [x] Keep immediate send failure publication inside the registry critical section so its error event is ordered before a concurrent close event.
+- [x] Add `flvm#127` to close a socket while a queued datagram has WRITE interest pending; verify the queued datagram is discarded, exactly one `close` is published, and no late `error` appears.
+- [x] Add deterministic active-resolver close coverage: hold a dequeued hostname job, close its socket, release the worker, and verify exactly one `close` with no late `error` or duplicate lifecycle event.
+- [ ] Windows/Winsock execution and full-suite validation remain open.
+
+**Archive 450 boundary:** the deterministic resolver gate pauses after a worker dequeues a hostname job and before entering `getaddrinfo()`. It verifies close-vs-job ownership and late-event suppression, but does not make the OS resolver interruptible or simulate an indefinitely blocked resolver call. Kernel-level callback timing remains covered through the runtime's serialized registry/poller interaction rather than a synthetic callback thread pause.
+
+
+### Archive 451 — UDP socket and resolver stress
+
+- [x] Add `flvm#128` with 96 repeated bind/close cycles; verify socket IDs and event-source IDs remain strictly unique and socket state transitions to unknown after close.
+- [x] Exercise eight independent UDP sockets with hostname sends while both resolver workers are held; close half while jobs are active/queued, then release workers and verify closed sockets receive exactly one `close` and no delayed `error`.
+- [x] Verify remaining sockets remain independently registered and can be closed after concurrent resolver work drains.
+- [x] Repeat `flvm#128` ten times and run `flvm[15,107-128]` successfully on the Linux development host.
+- [ ] Run the same stress case on Termux and under ASan/UBSan; Windows/Winsock validation remains open.
+
+**Archive 451 boundary:** this increment stresses handle/source allocation, resolver concurrency, cancellation and repeated descriptor lifecycle. It does not yet inject allocator failures into every UDP allocation site; that deserves a separate deterministic fault-injection increment rather than pretending ordinary stress proves out-of-memory cleanup.

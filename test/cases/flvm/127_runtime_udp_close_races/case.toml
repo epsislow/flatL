@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 127
+desc = "UDP close linearizes against pending writable callbacks and active DNS resolution without late or duplicate lifecycle events"
+kind = "exec"
+cmd = "make -s test-runtime-udp-close-races TEST_BIN={tmp}/runtime_udp_close_races_test && {tmp}/runtime_udp_close_races_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-close-races-ok"

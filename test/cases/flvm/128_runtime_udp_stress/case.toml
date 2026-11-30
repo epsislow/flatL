@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 128
+desc = "UDP socket churn, parallel resolver work, close races, and independent socket lifecycle stress"
+kind = "exec"
+cmd = "make -s test-runtime-udp-stress TEST_BIN={tmp}/runtime_udp_stress_test && {tmp}/runtime_udp_stress_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-stress-ok"
