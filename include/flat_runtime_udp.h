@@ -18,6 +18,10 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t socket_id,
 int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t socket_id);
 int flat_runtime_udp_state(FlatRuntime *runtime, uint64_t socket_id);
 void flat_runtime_udp_event_consumed(FlatRuntimeUdp *udp, uint64_t source_id);
+#ifdef FLAT_RUNTIME_TESTING
+/* Fail the selected subsequent UDP-owned allocation (1-based) once. */
+void flat_runtime_udp_test_fail_alloc(FlatRuntime *runtime, unsigned allocation_index);
+#endif
 /* Deterministic transport backpressure hook for native runtime tests. */
 void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled);
 /* Inject one deterministic hard send failure for a selected socket (native tests only). */

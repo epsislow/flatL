@@ -1906,3 +1906,29 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Document the cache completion and its configuration-key invalidation behavior in `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.
 
 **Archive 453 boundary:** Makefile build optimization only. TCP/UDP runtime behavior, host protocol, test assertions and test coverage are unchanged.
+
+
+### Archive 454 — deterministic UDP queued-send allocation failures
+- [x] Add test-only fault injection at the UDP queued-datagram node and payload allocation boundaries.
+- [x] Add `flvm#129` to prove both failures reject the complete datagram without corrupting queue accounting, and that the same socket recovers and sends byte-exact data.
+- [ ] Extend allocation-failure coverage to resolver-job copies, pending receive retention, and event-payload construction.
+- [ ] Run UDP stress under ASan/UBSan and validate Winsock behavior on Windows.
+
+**Archive 454 boundary:** deterministic coverage is added for the two allocations used to enqueue a blocked datagram. Other UDP allocation sites remain outside this fault-injection increment.
+
+
+### Archive 455 — deterministic UDP resolver-job allocation failures
+- [x] Route resolver-job, hostname-copy and payload-copy allocations through the existing test-only one-shot allocator hook.
+- [x] Add `flvm#130` to fail each allocation independently and verify that no partial resolver job is queued and the socket remains usable.
+- [ ] Extend fault injection to pending receive retention and event-payload construction.
+- [ ] Run UDP stress under ASan/UBSan and validate Winsock behavior on Windows.
+
+**Archive 455 boundary:** deterministic fault coverage now includes the three allocations performed before a hostname-based UDP send enters the resolver queue. Pending receive retention and event construction remain future coverage.
+
+
+### Archive 456 — UDP pending-receive allocation fault recovery
+- [x] Route the pending datagram retention allocation through the test-only allocation-failure hook.
+- [x] Add `flvm#131` for allocation failure under event-queue `WAIT`, subsequent datagram retention, queue drain and byte-exact resumed delivery.
+- [ ] Run the focused suite on Termux and UDP stress under ASan/UBSan; validate Winsock behavior on Windows.
+
+**Archive 456 boundary:** deterministic fault coverage for pending receive-buffer allocation only. No public API change. A datagram already consumed from the OS cannot be restored after allocation failure; the test verifies that the socket remains usable for later datagrams.

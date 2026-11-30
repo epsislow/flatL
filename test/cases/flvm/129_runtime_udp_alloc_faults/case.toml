@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 129
+desc = "UDP queued datagram allocation failures roll back cleanly and the same socket recovers"
+kind = "exec"
+cmd = "make -s test-runtime-udp-alloc-faults TEST_BIN={tmp}/runtime_udp_alloc_faults_test && {tmp}/runtime_udp_alloc_faults_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-alloc-faults-ok"

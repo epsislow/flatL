@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 130
+desc = "UDP resolver job allocation failures release partial copies and preserve socket usability"
+kind = "exec"
+cmd = "make -s test-runtime-udp-resolver-alloc-faults TEST_BIN={tmp}/runtime_udp_resolver_alloc_faults_test && {tmp}/runtime_udp_resolver_alloc_faults_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-resolver-alloc-faults-ok"

@@ -78,9 +78,31 @@ struct FlatRuntimeUdp {
     size_t queued_bytes, queued_count;
     int destroying, service_started, test_force_would_block;
     uint64_t test_fail_send_socket_id;
+    unsigned test_alloc_fail_at, test_alloc_count;
     int test_resolver_hold;
     unsigned test_resolver_active;
 };
+
+static int udp_test_should_fail_alloc(FlatRuntimeUdp *u) {
+#ifdef FLAT_RUNTIME_TESTING
+    if (u && u->test_alloc_fail_at) {
+        unsigned current = ++u->test_alloc_count;
+        if (current == u->test_alloc_fail_at) {
+            u->test_alloc_fail_at = 0;
+            return 1;
+        }
+    }
+#else
+    (void)u;
+#endif
+    return 0;
+}
+static void *udp_owned_malloc(FlatRuntimeUdp *u, size_t size) {
+    return udp_test_should_fail_alloc(u) ? NULL : malloc(size);
+}
+static void *udp_owned_calloc(FlatRuntimeUdp *u, size_t count, size_t size) {
+    return udp_test_should_fail_alloc(u) ? NULL : calloc(count, size);
+}
 
 static UdpSocket *udp_find(FlatRuntimeUdp *u, uint64_t id) {
     UdpSocket *s; for (s = u ? u->sockets : NULL; s; s = s->next) if (s->id == id) return s; return NULL;
@@ -239,7 +261,7 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
         if (n < 0) { flat_mutex_unlock(&u->mutex); return; }
         rc = udp_publish_receive(u, s, buffer, (size_t)n, &remote);
         if (rc == -2) {
-            s->pending = (unsigned char *)malloc(n ? (size_t)n : 1);
+            s->pending = (unsigned char *)udp_owned_malloc(u, n ? (size_t)n : 1);
             if (s->pending) { if (n) memcpy(s->pending, buffer, (size_t)n); s->pending_length = (size_t)n; s->pending_remote = remote; s->paused = 1; s->registered = 0; (void)flat_io_service_remove(u->service, (intptr_t)s->descriptor); }
             else { uint64_t socket_id = s->id; flat_mutex_unlock(&u->mutex); (void)udp_publish_error_if_open(u, socket_id, "receive", "io", "UDP pending datagram allocation failed"); return; }
             flat_mutex_unlock(&u->mutex);
@@ -335,10 +357,10 @@ static int udp_resolver_enqueue(FlatRuntimeUdp *u, uint64_t socket_id, const cha
     size_t host_len = strlen(host);
     UdpResolveJob *job;
     if (!host_len || host_len > UDP_HOST_MAX) return -1;
-    job = (UdpResolveJob *)calloc(1, sizeof *job);
+    job = (UdpResolveJob *)udp_owned_calloc(u, 1, sizeof *job);
     if (!job) return 1;
-    job->host = (char *)malloc(host_len + 1);
-    job->data = (unsigned char *)malloc(length ? length : 1);
+    job->host = (char *)udp_owned_malloc(u, host_len + 1);
+    job->data = (unsigned char *)udp_owned_malloc(u, length ? length : 1);
     if (!job->host || !job->data) { udp_resolve_job_free(job); return 1; }
     memcpy(job->host, host, host_len + 1);
     if (length) memcpy(job->data, data, length);
@@ -450,9 +472,9 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t id, const char *host
         length > UDP_RUNTIME_QUEUE_BYTES_MAX - u->queued_bytes) {
         flat_mutex_unlock(&u->mutex); return 1; /* reject the whole datagram */
     }
-    d = (UdpDatagram *)calloc(1, sizeof *d);
+    d = (UdpDatagram *)udp_owned_calloc(u, 1, sizeof *d);
     if (!d) { flat_mutex_unlock(&u->mutex); return 1; }
-    d->data = (unsigned char *)malloc(length ? length : 1);
+    d->data = (unsigned char *)udp_owned_malloc(u, length ? length : 1);
     if (!d->data) { free(d); flat_mutex_unlock(&u->mutex); return 1; }
     if (length) memcpy(d->data, data, length);
     d->length = length; d->destination = destination;
@@ -501,6 +523,17 @@ void flat_runtime_udp_event_consumed(FlatRuntimeUdp *u, uint64_t source) {
     else { s->paused = 1; }
     flat_mutex_unlock(&u->mutex);
 }
+
+#ifdef FLAT_RUNTIME_TESTING
+void flat_runtime_udp_test_fail_alloc(FlatRuntime *runtime, unsigned allocation_index) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u) return;
+    flat_mutex_lock(&u->mutex);
+    u->test_alloc_count = 0;
+    u->test_alloc_fail_at = allocation_index;
+    flat_mutex_unlock(&u->mutex);
+}
+#endif
 
 void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled) {
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);

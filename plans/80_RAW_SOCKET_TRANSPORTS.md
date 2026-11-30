@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 runtime/native/event integration implemented; outbound queues, async DNS, request/reply examples, send-error handling, close-race coverage and socket/resolver stress implemented through 80.4.10; Windows/Winsock validation and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 runtime/native/event integration implemented; outbound queues, async DNS, request/reply examples, send-error handling, close-race coverage, socket/resolver stress and deterministic queued-send, resolver-job and pending-receive allocation-fault recovery implemented through 80.4.13; Windows/Winsock validation and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state
@@ -475,3 +475,24 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [ ] Run the same stress case on Termux and under ASan/UBSan; Windows/Winsock validation remains open.
 
 **Archive 451 boundary:** this increment stresses handle/source allocation, resolver concurrency, cancellation and repeated descriptor lifecycle. It does not yet inject allocator failures into every UDP allocation site; that deserves a separate deterministic fault-injection increment rather than pretending ordinary stress proves out-of-memory cleanup.
+
+
+### Archive 454 — UDP queued-send allocation fault recovery
+
+- Added a `FLAT_RUNTIME_TESTING`-only allocation fault hook for the two
+  runtime-owned queued-datagram allocations: queue node and payload buffer.
+- Added `flvm#129` to force the nonblocking send path into its queue, fail each
+  allocation boundary independently, and verify that the same socket accepts
+  a later datagram and delivers its exact binary payload after WRITE resumes.
+- The hook is absent from production builds; no public FlatL native or runtime
+  behavior changes.
+- This is focused queue-allocation coverage, not a claim that every UDP
+  allocation site or every out-of-memory path is fault-injected.
+
+
+### 80.4.13 — UDP pending-receive allocation fault recovery
+
+- Route the retained-datagram buffer allocation through the existing test-only UDP allocation wrapper. Production builds still use the standard allocator and expose no new API.
+- Add `flvm#131`: fill the receive event queue, inject failure when the runtime tries to retain the first datagram after `WAIT`, then send a second datagram. Verify that the socket remains live, the next pending datagram is retained, and draining the queue resumes delivery byte-for-byte.
+- The datagram whose retention allocation fails has already been consumed from the OS socket and cannot be replayed; the test explicitly validates recovery on the next datagram rather than claiming lossless recovery from an out-of-memory condition.
+- Validation on the current host: `make -s test-runtime-udp-pending-alloc-faults` and `flvm#131`. Termux sanitizer and Windows/Winsock validation remain open.

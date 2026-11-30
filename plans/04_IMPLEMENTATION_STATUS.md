@@ -2514,3 +2514,32 @@ starting with native nonblocking TCP transport primitives and loopback tests.
   the 55-section documentation site. The shared cache contains 96 common
   object files for the active configuration. The user confirmed that archive
   452's `flvm[115-150]` selection passed 14/14.
+
+
+## Networking checkpoint — archive 454
+
+- Added a test-only one-shot UDP allocation fault hook and `flvm#129` for
+  queued-datagram node/payload allocation rollback. The test verifies both
+  failures leave the socket usable and that a subsequent binary datagram is
+  delivered after writable readiness resumes.
+- The hook is compiled only with `FLAT_RUNTIME_TESTING`; production API and
+  transport behavior are unchanged. Resolver-job, pending-receive and
+  event-payload allocation failures remain future coverage.
+- Validation: `make -j2 all` PASS; `make docs` PASS (55 sections);
+  `flvm[120-129]` PASS (10/10); `flvm#129` passed five additional
+  consecutive runs. Termux ASan/UBSan and Windows/Winsock validation remain
+  open.
+
+
+## Networking checkpoint — archive 455
+
+- Routed the UDP resolver-job structure, hostname copy and datagram payload copy through the existing test-only allocation-failure hook. Production builds still call the standard allocator through the wrappers and expose no new public API.
+- Added `flvm#130`, which injects failure at each of the three allocation boundaries for hostname-based UDP sends, checks that the operation is rejected, and then verifies byte-exact delivery through the same socket using a numeric loopback destination.
+- Pending receive retention and event-payload construction allocations remain uncovered; sanitizer and Windows/Winsock validation remain open.
+
+
+## Networking checkpoint — archive 456
+
+- Routed the UDP pending-receive retention buffer allocation through the existing `FLAT_RUNTIME_TESTING` allocation-failure hook; production behavior and public API are unchanged.
+- Added `flvm#131`: while the receive event queue is full, inject failure for the first pending-buffer allocation, then send another datagram and verify that it is retained and delivered byte-exactly after queue drain. This confirms socket recovery and WAIT resumption; it does not claim that a datagram already consumed from the OS can be recovered after allocation failure.
+- Current-host focused test passed. Termux validation, ASan/UBSan and Windows/Winsock validation remain open.
