@@ -869,7 +869,7 @@ into multiple events. A truncated or over-limit datagram is discarded and
 reported as an `error` event with `operation='receive'` and
 `category='truncated'`.
 
-`udpSendTo()` reports local OS or bounded-queue acceptance only. Per socket, at most 128 datagrams / 256 KiB may be queued; the runtime-wide limit is 2,048 datagrams / 4 MiB. Empty datagrams count toward the packet limit. Queue-full rejects the whole datagram. Queued datagrams drain in FIFO order when the socket becomes writable. Destination hostnames are resolved asynchronously by the bounded UDP resolver worker pool; numeric IPv4/IPv6 addresses are sent immediately. It does not guarantee delivery,
+`udpSendTo()` reports local OS or bounded-queue acceptance only. Per socket, at most 128 datagrams / 256 KiB may be queued; the runtime-wide limit is 2,048 datagrams / 4 MiB. Empty datagrams count toward the packet limit. Queue-full rejects the whole datagram. Queued datagrams drain in FIFO order when the socket becomes writable. Destination hostnames are resolved asynchronously by the bounded UDP resolver worker pool; numeric IPv4/IPv6 addresses are sent immediately. When a hostname resolves to multiple addresses, the runtime tries candidates until one accepts the datagram; failed intermediate candidates do not publish an error if a later candidate succeeds. A single asynchronous error is published only when no candidate accepts the datagram. It does not guarantee delivery,
 ordering, uniqueness, or remote processing. UDP has no sender-side backpressure
 for remote peers. If a local subscriber using the `wait` policy is full, the
 runtime retains one pending datagram for that socket and temporarily pauses

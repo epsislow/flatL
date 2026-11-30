@@ -1446,6 +1446,11 @@ test-runtime-udp-concurrency: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-udp-send-errors: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/126_runtime_udp_send_errors/runtime_udp_send_errors_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# UDP hostname fallback must not report a transient error when a later DNS candidate succeeds.
+.PHONY: test-runtime-udp-resolver-fallback
+test-runtime-udp-resolver-fallback: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/133_runtime_udp_resolver_fallback/runtime_udp_resolver_fallback_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # UDP close ordering against pending WRITE callbacks and active resolver jobs.
 .PHONY: test-runtime-udp-close-races
 test-runtime-udp-close-races: $(FLVM_TEST_COMMON_OBJ)

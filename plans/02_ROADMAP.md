@@ -1938,6 +1938,37 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Route receive-event collection, string-pool and binary-payload-copy boundaries through the existing `FLAT_RUNTIME_TESTING` one-shot fault hook.
 - [x] Route error-event collection and string-pool construction through the same test-only hook.
 - [x] Add `flvm#132` to verify receive construction failures publish a receive error without leaking partial ownership, and error construction failures do not poison the socket or prevent a later send.
-- [ ] Run the focused UDP suite on Termux and UDP stress under ASan/UBSan; validate Winsock behavior on Windows.
+- [x] Run UDP stress and the focused allocation-fault harnesses under ASan/UBSan on the available POSIX host (archive 458).
+- [ ] Run the focused UDP suite on Termux and validate Winsock behavior on Windows.
 
 **Archive 457 boundary:** deterministic fault injection covers the externally-owned collection/string-pool/payload-copy boundaries in UDP receive and error event construction. Allocations internal to `flat_obj_build()` and the event broker are not individually fault-injected. A receive datagram already consumed from the OS cannot be restored after event construction failure.
+
+### Archive 458 — TCP/UDP sanitizer sweep
+- [x] Run the TCP queued/active/parallel resolver lifecycle harnesses under ASan/UBSan.
+- [x] Run UDP resolver lifecycle, close-race and socket-churn stress harnesses under ASan/UBSan.
+- [x] Run all four deterministic UDP allocation-fault harnesses (`flvm#129-132`) under ASan/UBSan with leak detection.
+- [x] Rebuild the ordinary non-sanitized configuration and run `flvm[115-132]` plus documentation generation.
+- [x] Run ThreadSanitizer on selected TCP/UDP close/resolver, concurrent-send, backpressure and allocation-fault harnesses (archive 459).
+- [ ] Validate the focused matrix on Termux and Windows/Winsock.
+
+**Archive 458 boundary:** validation and engineering documentation only; no runtime source, public API, or test behavior changed. Sanitizer evidence applies only to the ten named native harnesses in `plans/82_TCP_UDP_SANITIZER_SWEEP.md`.
+
+
+### Archive 459 — focused TCP/UDP ThreadSanitizer sweep
+- [x] Run TCP queued/active/parallel resolver lifecycle harnesses under GCC ThreadSanitizer.
+- [x] Run UDP receive backpressure, concurrent sender, resolver lifecycle, close-race and socket-churn harnesses under ThreadSanitizer.
+- [x] Run UDP allocation-fault harnesses `flvm#129-132` under ThreadSanitizer.
+- [x] Record exact focused results and exclusions in `plans/83_TCP_UDP_THREAD_SANITIZER_SWEEP.md`.
+- [ ] Validate the focused matrix on Termux and Windows/Winsock.
+
+**Archive 459 boundary:** validation and engineering documentation only; no runtime source, public API, or test behavior changed. The twelve named native harnesses passed on the available POSIX host; this is not a claim that all TCP/UDP code is race-free.
+
+
+### Archive 460 — TCP/UDP ownership audit and UDP resolver fallback error isolation
+- [x] Audit TCP/UDP resolver-job, socket, pending-buffer, event-payload and callback ownership boundaries.
+- [x] Review subsystem/service/runtime lock ordering and teardown sequencing.
+- [x] Fix UDP hostname resolution so failed intermediate address candidates do not publish misleading send errors when a later candidate succeeds.
+- [x] Add `flvm#133` for deterministic first-candidate failure followed by successful later-family delivery with no error event.
+- [x] Run the affected `flvm[115-133]` coverage as smaller independent ranges.
+
+**Archive 460 boundary:** UDP resolver fallback error reporting and regression coverage only, plus source-level ownership documentation. No public API or language syntax changes. Windows/Winsock and Termux validation of the new regression remain open.

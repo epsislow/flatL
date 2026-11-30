@@ -2550,4 +2550,37 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Added `FLAT_RUNTIME_TESTING`-only allocation failure points for UDP receive-event collection creation, string-pool creation and binary payload copying, plus error-event collection and string-pool creation. Production builds continue to use the normal allocation functions and expose no new public API.
 - Added `flvm#132` to verify receive event construction failures clean up partial ownership and publish a receive error; error event construction failures are also injected while forcing a send error, after which the same socket successfully sends a datagram.
 - The test does not claim recovery of an inbound datagram already consumed from the OS. Allocations internal to object building/event broker remain outside this injection boundary.
-- Termux validation, ASan/UBSan and Windows/Winsock validation remain open.
+- Termux and Windows/Winsock validation remain open; the POSIX ASan/UBSan evidence is recorded in archive 458.
+
+
+## Networking checkpoint — archive 458: TCP/UDP ASan/UBSan sweep
+
+- Compiled and ran dedicated harnesses `flvm#115`, `#116`, `#117`, `#123`,
+  `#127`, `#128`, and allocation-failure cases `#129`–`#132` with GCC
+  `-fsanitize=address,undefined -fno-omit-frame-pointer` and LeakSanitizer enabled.
+  All ten harnesses passed without sanitizer reports.
+- Rebuilt the normal configuration with `make -j2 all`; `make docs` passed
+  (55 sections); `bin/run_tests 'flvm[115-132]' -e -v` passed 18/18 with
+  1294 discovered cases.
+- The first sanitizer compile using `-O1 -g` exceeded the outer command limit;
+  the same build was resumed with `-O0 -g0` and four parallel jobs and completed.
+- This is focused evidence only. ThreadSanitizer, Termux, Windows/Winsock and
+  the full test suite remain unverified. No production source or public API
+  changed in this validation-only checkpoint.
+
+
+## Networking checkpoint — archive 459: TCP/UDP ThreadSanitizer sweep
+
+- Ran twelve focused native harnesses with GCC 14.2.0 ThreadSanitizer and `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`: `flvm#115-117`, `#121-123`, and `#127-132`. All twelve passed without TSan reports.
+- The coverage includes TCP resolver cancellation/teardown, UDP receive backpressure, concurrent senders, resolver lifecycle, close races, socket churn and all four UDP allocation-fault harnesses.
+- An exploratory contiguous `flvm[115-132]` run exceeded the outer command time limit while executing `flvm#119`; it is explicitly excluded from the result. The focused harnesses were rerun separately and passed.
+- This is POSIX-host-only focused evidence. Termux and Windows/Winsock TSan remain open; no production source or public API changed.
+
+
+## Networking checkpoint — archive 460: ownership audit and UDP resolver fallback
+
+- Audited TCP/UDP socket registry, resolver-job, pending-buffer, event-payload, callback and teardown ownership paths, and documented the observed lock ordering in `plans/84_TCP_UDP_OWNERSHIP_AUDIT_AND_UDP_FALLBACK.md`.
+- Fixed a UDP hostname-resolution reporting issue: a failed intermediate DNS candidate no longer emits a `send` error if a later candidate successfully accepts the datagram. When every candidate fails, the resolver still emits one aggregate asynchronous error. Numeric-address send errors retain their prior behavior.
+- Added `flvm#133`, which injects a failure on the first candidate and checks exact delivery through a later address family with no transient error event. The test explicitly skips when dual-family localhost resolution is unavailable. A negative-control run with the old publication behavior made the regression fail as expected.
+- Validation in this workspace: `make -j2 all` PASS; `flvm[115-119]` 5/5; `flvm[120-124]` 5/5; `flvm[125-128]` 4/4; `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS; `make docs` PASS (55 sections).
+- Termux validation of archive 460 and real Windows/Winsock validation remain open.

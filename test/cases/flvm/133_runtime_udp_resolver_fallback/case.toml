@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 133
+desc = "UDP hostname send fallback does not publish errors for failed candidates when a later address succeeds"
+kind = "exec"
+cmd = "make -s test-runtime-udp-resolver-fallback TEST_BIN={tmp}/runtime_udp_resolver_fallback_test && {tmp}/runtime_udp_resolver_fallback_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-resolver-fallback-ok"
