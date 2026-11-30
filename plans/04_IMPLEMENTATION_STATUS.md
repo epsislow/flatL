@@ -2490,3 +2490,11 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Added `flvm#120` for multiple loopback senders, byte-exact binary datagrams, preserved packet boundaries, empty datagrams, sender-port identity, truncation detection, and IPv6 loopback when available.
 - Added UDP transport source to the native runtime build and documented the 80.4.1 implementation boundary. No UDP runtime registry, event delivery, or FlatL native API is introduced yet.
 - Validation in this environment: pending. Termux and Windows validation are also pending.
+
+
+## Archive 452 — native socket demo build ownership
+
+- Removed the TCP and UDP demonstration supervisor executables from `all`, which also removes them from `make rebuild` and `make rebuild-native`.
+- Kept the explicit `raw-tcp-echo-demo` and `raw-udp-request-reply-demo` targets for developers who want to build and run them manually.
+- Changed `flvm#119` and `flvm#125` to build the corresponding supervisor on demand before running the real separate-process FlatL client/server exchange. Non-POSIX builds retain a clearly reported skip after compiling the FlatL examples.
+- Updated raw socket and native sockets documentation.

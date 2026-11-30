@@ -907,4 +907,6 @@ arbitrary UDP sockets.
 
 ### UDP request/reply example
 
-See [`examples/raw_udp_server_reply.fl`](../../examples/raw_udp_server_reply.fl) and [`examples/raw_udp_client_request.fl`](../../examples/raw_udp_client_request.fl) for a native request/reply pair. The server replies with an ordinary application-defined `reply:` message; UDP does not assign special meaning to ACK payloads. Build and run them with `make raw-udp-request-reply-demo` as described in the raw socket transport guide.
+See [`examples/raw_udp_server_reply.fl`](../../examples/raw_udp_server_reply.fl) and [`examples/raw_udp_client_request.fl`](../../examples/raw_udp_client_request.fl) for a native request/reply pair. The server replies with an ordinary application-defined `reply:` message; UDP does not assign special meaning to ACK payloads. Build and run them with `make raw-udp-request-reply-demo` for a manual standalone run. The native host
+is not part of `make all` or `make rebuild`; `flvm#125` builds it on demand
+when the automated test case runs.

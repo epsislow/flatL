@@ -305,7 +305,9 @@ The repository includes a paired native UDP example:
 - [`examples/raw_udp_server_reply.fl`](../examples/raw_udp_server_reply.fl) binds `127.0.0.1:8767`, receives one datagram per event and replies with `reply:` plus the request payload. The reply is an ordinary application message, not a special ACK.
 - [`examples/raw_udp_client_request.fl`](../examples/raw_udp_client_request.fl) binds an ephemeral local port, sends `status:ready?` to `localhost:8767`, and verifies the application-defined `reply:status:ready?` response.
 
-Build and run the paired POSIX demonstration host (Linux and Termux):
+Build and run the paired POSIX demonstration host (Linux and Termux). The
+standalone host is not built by `make all` or `make rebuild`; `flvm#125` builds
+it on demand when the test case runs. For manual execution:
 
 ```sh
 make all
@@ -320,7 +322,10 @@ bin/raw_udp_request_reply_demo "$demo_tmp/raw_udp_server_reply.fb" "$demo_tmp/ra
 
 Expected final output includes `RAW UDP REQUEST/REPLY DEMO: PASS`. The supervisor uses a readiness datagram and runs the server and client in separate native `FlatRuntime` processes. It is a demonstration host, not a general-purpose daemon. The fixed server port is `8767`; ensure it is available. The supervisor is POSIX-only; the FlatL UDP APIs remain native-runtime APIs. Browser WASM/FLEditor cannot open arbitrary UDP sockets, so the matching sources under `docs/fleditor_site/examples/native_only/` are reference-only and are intentionally excluded from the runnable browser example manifest.
 
-`flvm#124` compiles the paired FlatL sources and `flvm#125` runs the live request/reply demonstration through the real runtime socket bridge:
+`flvm#124` compiles the paired FlatL sources and `flvm#125` builds the native
+supervisor on demand, then runs the live request/reply demonstration through
+the real runtime socket bridge. The explicit `make raw-udp-request-reply-demo`
+target remains available for manual standalone runs:
 
 ```sh
 bin/run_tests 'flvm[124-125]' -e -v

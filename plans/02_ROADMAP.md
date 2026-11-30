@@ -1890,3 +1890,12 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Validate the low-level transport in Termux and on Windows.
 
 **Archive 442 boundary:** UDP exists only as a low-level C transport foundation. It is not yet runtime-owned, integrated with `FlatIoService` or the event broker, or exposed as FlatL `sockets.udp*` natives. TCP behavior and APIs are unchanged.
+
+
+### Archive 452 — build native TCP/UDP demo hosts from their test cases
+- [x] Remove the POSIX `raw_tcp_echo_demo` and `raw_udp_request_reply_demo` executables from the `all` dependency list, so `make rebuild` does not build demonstration-only hosts.
+- [x] Keep the explicit `make raw-tcp-echo-demo` and `make raw-udp-request-reply-demo` targets for manual standalone use.
+- [x] Update `flvm#119` and `flvm#125` to compile their FlatL examples, build the matching native host on demand, and execute the real two-process demonstration on POSIX.
+- [x] Keep non-POSIX behavior explicit: examples still compile and the native-host portion reports SKIPPED.
+
+**Archive 452 boundary:** build orchestration and regression-test integration only; no TCP/UDP runtime behavior or public native API changes.
