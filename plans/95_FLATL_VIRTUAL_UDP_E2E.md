@@ -47,9 +47,34 @@ still requires a real Emscripten build and browser execution to be validated.
 - Emscripten build and browser run: NOT RUN (`emcc` unavailable; supplied
   source tree has no `Makefile.wasm`).
 
+## Emscripten build integration — archive 479
+
+The complete project snapshot supplied for archive 479 includes the real
+`Makefile.wasm`. Its `VM_SRC` now explicitly includes:
+
+- `src/common/flat_runtime_virtual_udp.c`
+- `src/net/flat_virtual_net.c`
+
+The existing `src/common/flat_runtime_socket_event.c` remains in the WASM
+source graph. The native POSIX/Winsock UDP/TCP runtime and transport sources
+are deliberately not added to `Makefile.wasm`; browser WASM uses the in-memory
+virtual UDP backend. The two virtual sources are included regardless of the
+`http=0/1` option, so the runtime's virtual UDP references are link-complete
+independently of the HTTP/WebSocket feature selection.
+
+Validation for archive 479:
+
+- `cc -std=c11 -Wall -Wextra -Werror -Iinclude -DFLAT_WASM_BUILD -fsyntax-only src/common/flat_runtime_virtual_udp.c src/net/flat_virtual_net.c`: PASS.
+- Expanded `WASM_SRC` inspection for `http=0` and `http=1`: both virtual
+  sources present; native TCP/UDP transport sources absent.
+- `flvm[15,141-145]`: PASS (6/6).
+- `make -j2 all`: PASS; `make docs`: PASS (57 sections).
+- Actual Emscripten link and browser execution remain unverified in this
+  environment because `emcc` is unavailable. The user should run
+  `make fleditor-wasm` in the Termux environment that has Emscripten.
+
 ## Next
 
-Inspect/recover the project's real Emscripten build source graph, add the
-virtual network/adapter objects to it without pulling in POSIX/Winsock transport
-sources, then execute this exact example in FLEditor WASM. After UDP is proven
-in-browser, implement the virtual TCP stream/listener model separately.
+Run the actual Emscripten build and execute
+`virtual_udp_request_reply.fl` in FLEditor WASM. After UDP is proven in-browser,
+implement the virtual TCP stream/listener model separately.

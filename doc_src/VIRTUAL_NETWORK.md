@@ -61,12 +61,16 @@ network object survives between runs in the loaded WASM module. This makes the
 local simulator the default for FLEditor's existing one-shot runner without a
 separate gateway or application-level setup.
 
-The Emscripten-specific `Makefile.wasm` is absent from the supplied source
-archive, and `emcc` is not installed in this environment. The changed runtime,
-adapter and virtual-network C sources pass a compile-only `FLAT_WASM_BUILD`
-check using Emscripten API stubs, but the actual Emscripten source graph, link
-and FLEditor browser E2E remain unverified. The next step is to add the new
-sources to the real `Makefile.wasm` and run the UDP E2E test.
+The complete source snapshot used for archive 479 includes the project's
+actual `Makefile.wasm`. Its `VM_SRC` explicitly includes
+`src/common/flat_runtime_virtual_udp.c` and `src/net/flat_virtual_net.c`, while
+keeping native POSIX/Winsock TCP/UDP transport sources out of the browser
+build. Both virtual sources remain included with either `http=0` or `http=1`.
+The two files pass strict compile-only validation with `-DFLAT_WASM_BUILD`, and
+the expanded WASM source list contains the expected virtual sources. The actual
+Emscripten link and FLEditor browser E2E remain unverified here because `emcc`
+is unavailable in this environment; run `make fleditor-wasm` in the Termux
+Emscripten environment before declaring browser validation complete.
 
 
 

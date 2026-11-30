@@ -2,7 +2,7 @@
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
 
-**Ultima arhivă de networking:** `flatL-main-473-tunnel-session-channel-lifecycle.zip`. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
+**Ultima arhivă de networking:** arhiva 479 integrează sursele virtual UDP în `Makefile.wasm`; link-ul Emscripten și E2E-ul browser încă așteaptă validarea în Termux. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
 
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
 
@@ -73,7 +73,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 **Baseline inițial:** `flatL-main-251-task-runtime-foundation.zip`, derivată din `flatL-main(57).zip`.
 
-**Ultima arhivă de networking:** `flatL-main-473-tunnel-session-channel-lifecycle.zip`.
+**Ultima arhivă de networking:** arhiva 479 integrează sursele virtual UDP în `Makefile.wasm`; link-ul Emscripten și E2E-ul browser încă așteaptă validarea în Termux.
 
 **Ultimul checkpoint validat integral de utilizator:** arhiva 398 trece `make test` în Termux (1204/1204). Arhiva 399 adaugă motorul incremental HTTP Upgrade; așteaptă validarea utilizatorului pe Termux înainte de integrarea următoarei etape.
 
@@ -198,3 +198,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 
 **Archive 475:** adds an additive FlatRuntime virtual UDP adapter and `flvm#144`, verifying event delivery between two runtimes sharing one in-memory network. Existing native UDP and WASM bridge selection are unchanged.
+
+**Archive 478:** adds the `FLAT_RUNTIME_DISABLE_UDP` guard around virtual UDP teardown, fixing the minimal runtime test link without changing enabled UDP behavior.
+
+**Archive 479:** uses the complete supplied branch snapshot and adds the virtual UDP adapter/network sources to the real `Makefile.wasm` source graph. Native POSIX/Winsock transport sources remain excluded. Source-list and strict C syntax checks pass; actual Emscripten linking/browser execution remain to be confirmed in Termux.

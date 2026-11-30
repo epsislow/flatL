@@ -2755,3 +2755,12 @@ Validation: `make -j2 all` PASS; `bin/run_tests 'flvm[141-144]' -v -e` PASS (4/4
 - Updated `doc_src/VIRTUAL_NETWORK.md`, plans 93/94/95, plan index and roadmap.
 
 Validation: `bin/run_tests 'flvm[134-145]' -v -e` PASS (12/12); `make -j2 all` PASS; `make docs` PASS (57 sections); the test compiles the `.fl` source with `flc` and executes it through the runtime bridge. This is a native-host E2E test with an explicitly attached virtual network, not an actual browser/WASM run. `Makefile.wasm` remains absent from the supplied source tree and `emcc` is unavailable, so Emscripten link and FLEditor browser validation remain open.
+
+## Networking checkpoint — archive 479: Emscripten virtual UDP source graph
+
+- Started from the newly supplied complete branch snapshot containing the real `Makefile.wasm`; no files were reconstructed from the older, unrelated branch archive.
+- Added `src/common/flat_runtime_virtual_udp.c` and `src/net/flat_virtual_net.c` to the WASM `VM_SRC` list. The existing `flat_runtime_socket_event.c` was already present.
+- Kept native POSIX/Winsock TCP/UDP transport implementations out of the WASM source graph. The virtual backend is included for both `http=0` and `http=1` configurations.
+- Strict compile-only check of the two new WASM sources passed; source-list expansion checks passed for both HTTP configurations.
+
+Validation: `flvm[15,141-145]` PASS (6/6); `make -j2 all` PASS; `make docs` PASS (57 sections); `doc_src/index.json` validated by the documentation build. Actual `emcc` link and browser E2E were not run because Emscripten is unavailable in this environment. Next: user runs `make fleditor-wasm` in Termux, then `virtual_udp_request_reply.fl` in FLEditor.

@@ -2179,3 +2179,21 @@ FLEditor WASM callbacks are not yet enabled.
 - [ ] Reconcile the real `Makefile.wasm` source list and run the FLEditor WASM/browser UDP example.
 
 **Archive 477 boundary:** FlatL API/task-bridge behavior is validated against an explicitly attached in-memory network in the native runtime harness. This does not claim that Emscripten links or the browser UI has been tested.
+
+### Archive 478 — UDP-disabled runtime link guard
+
+- [x] Guard virtual UDP adapter destruction when `FLAT_RUNTIME_DISABLE_UDP` is set, so minimal runtime builds do not acquire a link dependency on the optional adapter.
+- [x] Verify `flvm#15` and the virtual UDP/tunnel cases `flvm[141-145]`.
+
+**Archive 478 boundary:** fixes the optional-UDP link configuration without changing runtime behavior when UDP is enabled. The WASM source graph still requires the virtual UDP adapter and network sources.
+
+
+### Archive 479 — Emscripten virtual UDP source integration
+
+- [x] Use the complete branch snapshot containing the real `Makefile.wasm` as the base; preserve its existing feature options and source graph.
+- [x] Add `src/common/flat_runtime_virtual_udp.c` and `src/net/flat_virtual_net.c` to `VM_SRC`, which feeds `WASM_SRC`.
+- [x] Keep native POSIX/Winsock TCP/UDP transport sources excluded from the browser build.
+- [x] Verify both `http=0` and `http=1` expanded source lists contain the virtual backend sources.
+- [ ] Run the actual Emscripten link and FLEditor browser UDP E2E in the Termux environment with `emcc`.
+
+**Archive 479 boundary:** the missing virtual UDP symbols from the reported WASM linker failure are now represented in the Emscripten source graph. C syntax and source-list checks pass, but the actual Emscripten link/browser run has not yet been performed in this environment.
