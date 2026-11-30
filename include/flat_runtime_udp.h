@@ -26,6 +26,8 @@ void flat_runtime_udp_test_fail_alloc(FlatRuntime *runtime, unsigned allocation_
 void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled);
 /* Inject one deterministic hard send failure for a selected socket (native tests only). */
 void flat_runtime_udp_test_fail_next_send(FlatRuntime *runtime, uint64_t socket_id);
+/* Pin resolver candidate family order for deterministic native regression tests (0=system order). */
+void flat_runtime_udp_test_resolver_first_family(FlatRuntime *runtime, int family);
 /* Deterministic resolver scheduling hooks for native runtime tests. */
 void flat_runtime_udp_test_resolver_hold(FlatRuntime *runtime, int enabled);
 int flat_runtime_udp_test_resolver_wait_active(FlatRuntime *runtime, unsigned wanted, unsigned timeout_ms);

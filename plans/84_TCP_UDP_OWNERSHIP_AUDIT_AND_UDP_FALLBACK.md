@@ -114,3 +114,7 @@ limit seen with larger grouped selections.
 This archive changes only UDP hostname-candidate error reporting and adds one
 regression test plus engineering documentation. No public native signature or
 FlatL language syntax changes.
+
+## Follow-up — deterministic regression ordering (archive 461)
+
+Termux validation of archive 460 showed that `flvm#133` relied on two independent `getaddrinfo("localhost")` calls returning the same IPv4/IPv6 ordering. That is not guaranteed across platforms. The regression now uses `flat_runtime_udp_test_resolver_first_family()` to pin the first candidate family for this test only. Default resolver behavior remains the platform's native order. The sender/receiver are bound to the other family, so the first candidate fails and the next-family fallback must deliver the datagram. The test continues to assert exact binary payload delivery and no intermediate socket error event.

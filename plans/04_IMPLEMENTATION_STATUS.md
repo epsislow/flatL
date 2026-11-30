@@ -2584,3 +2584,10 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Added `flvm#133`, which injects a failure on the first candidate and checks exact delivery through a later address family with no transient error event. The test explicitly skips when dual-family localhost resolution is unavailable. A negative-control run with the old publication behavior made the regression fail as expected.
 - Validation in this workspace: `make -j2 all` PASS; `flvm[115-119]` 5/5; `flvm[120-124]` 5/5; `flvm[125-128]` 4/4; `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS; `make docs` PASS (55 sections).
 - Termux validation of archive 460 and real Windows/Winsock validation remain open.
+
+## Networking checkpoint — archive 461: deterministic UDP fallback regression
+
+- Corrected `flvm#133` after Termux exposed a real test portability issue: the test's preliminary `getaddrinfo("localhost")` lookup could return a different IPv4/IPv6 order from the runtime resolver worker's later lookup. The test therefore sometimes bound its receiver to the family that was attempted first, making the injected first-candidate failure consume the only usable path.
+- Added `flat_runtime_udp_test_resolver_first_family()` as a deterministic native-test hook. The resolver worker preserves normal system ordering by default; only the test explicitly requests a preferred first family. The test now deliberately makes that first family incompatible with its bound sender/receiver, then verifies that the later family delivers the exact binary payload without a transient error event.
+- Validation in this workspace: `make -j2 all` PASS; `make docs` PASS (55 sections); split ranges `flvm[115-119]` 5/5, `flvm[120-124]` 5/5, `flvm[125-128]` 4/4, `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS.
+- Termux validation of archive 461 remains open.

@@ -1972,3 +1972,11 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Run the affected `flvm[115-133]` coverage as smaller independent ranges.
 
 **Archive 460 boundary:** UDP resolver fallback error reporting and regression coverage only, plus source-level ownership documentation. No public API or language syntax changes. Windows/Winsock and Termux validation of the new regression remain open.
+
+### Archive 461 — deterministic UDP resolver fallback regression
+- [x] Make `flvm#133` independent of resolver address-order rotation between the test's discovery lookup and the runtime worker lookup.
+- [x] Add a native-test resolver-family ordering hook; leave system resolver order unchanged by default.
+- [x] Keep the sender and receiver on the fallback family and force the other family to be attempted first, then verify exact payload delivery and absence of transient error events.
+- [x] Re-run `flvm[115-119]`, `flvm[120-124]`, `flvm[125-128]`, and `flvm[129-133]` as separate ranges.
+
+**Archive 461 boundary:** deterministic test infrastructure and regression-test correction only. UDP production resolver behavior is unchanged from archive 460; the new family-order hook is inactive unless explicitly set by a native test.

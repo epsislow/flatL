@@ -80,6 +80,7 @@ struct FlatRuntimeUdp {
     uint64_t test_fail_send_socket_id;
     unsigned test_alloc_fail_at, test_alloc_count;
     int test_resolver_hold;
+    int test_resolver_first_family;
     unsigned test_resolver_active;
 };
 
@@ -372,7 +373,7 @@ static void *udp_resolver_worker(void *opaque) {
         UdpResolveJob *job;
         struct addrinfo hints, *results = NULL, *it;
         char service[8];
-        int gai_rc, attempts = 0, sent = 0;
+        int gai_rc, attempts = 0, sent = 0, preferred_family = 0, pass;
         flat_mutex_lock(&u->mutex);
         while (!u->resolver_stopping && !u->resolver_head)
             if (flat_cond_wait(&u->resolver_cond, &u->mutex) != 0) u->resolver_stopping = 1;
@@ -387,6 +388,7 @@ static void *udp_resolver_worker(void *opaque) {
             if (u->test_resolver_active) u->test_resolver_active--;
             flat_mutex_unlock(&u->mutex); udp_resolve_job_free(job); break;
         }
+        preferred_family = u->test_resolver_first_family;
         flat_mutex_unlock(&u->mutex);
 
         memset(&hints, 0, sizeof hints);
@@ -394,20 +396,29 @@ static void *udp_resolver_worker(void *opaque) {
         snprintf(service, sizeof service, "%u", (unsigned)job->port);
         gai_rc = getaddrinfo(job->host, service, &hints, &results);
         if (gai_rc == 0) {
-            for (it = results; it && attempts < (int)UDP_RESOLVER_ADDRESS_MAX; it = it->ai_next) {
-                char numeric[INET6_ADDRSTRLEN];
-                const void *addr = NULL;
-                FlatTcpAddress parsed;
-                if (it->ai_family == AF_INET) addr = &((struct sockaddr_in *)it->ai_addr)->sin_addr;
-                else if (it->ai_family == AF_INET6) addr = &((struct sockaddr_in6 *)it->ai_addr)->sin6_addr;
-                else continue;
-                if (!inet_ntop(it->ai_family, addr, numeric, sizeof numeric)) continue;
-                attempts++;
-                if (flat_tcp_address_parse(numeric, job->port, &parsed) != 0) continue;
-                if (udp_send_to_address(u, job->socket_id, &parsed,
-                                        job->data, job->length, 0) == 0) {
-                    sent = 1;
-                    break;
+            /* Test builds can pin candidate-family order so fallback coverage
+             * does not depend on resolver ordering changing between lookups. */
+            for (pass = 0; pass < (preferred_family ? 2 : 1) && !sent &&
+                            attempts < (int)UDP_RESOLVER_ADDRESS_MAX; ++pass) {
+                for (it = results; it && attempts < (int)UDP_RESOLVER_ADDRESS_MAX; it = it->ai_next) {
+                    char numeric[INET6_ADDRSTRLEN];
+                    const void *addr = NULL;
+                    FlatTcpAddress parsed;
+                    if (it->ai_family != AF_INET && it->ai_family != AF_INET6) continue;
+                    if (preferred_family &&
+                        ((pass == 0 && it->ai_family != (preferred_family == 4 ? AF_INET : AF_INET6)) ||
+                         (pass == 1 && it->ai_family == (preferred_family == 4 ? AF_INET : AF_INET6))))
+                        continue;
+                    if (it->ai_family == AF_INET) addr = &((struct sockaddr_in *)it->ai_addr)->sin_addr;
+                    else addr = &((struct sockaddr_in6 *)it->ai_addr)->sin6_addr;
+                    if (!inet_ntop(it->ai_family, addr, numeric, sizeof numeric)) continue;
+                    attempts++;
+                    if (flat_tcp_address_parse(numeric, job->port, &parsed) != 0) continue;
+                    if (udp_send_to_address(u, job->socket_id, &parsed,
+                                            job->data, job->length, 0) == 0) {
+                        sent = 1;
+                        break;
+                    }
                 }
             }
             freeaddrinfo(results);
@@ -596,6 +607,14 @@ void flat_runtime_udp_test_fail_next_send(FlatRuntime *runtime, uint64_t socket_
     if (!u) return;
     flat_mutex_lock(&u->mutex);
     u->test_fail_send_socket_id = socket_id;
+    flat_mutex_unlock(&u->mutex);
+}
+
+void flat_runtime_udp_test_resolver_first_family(FlatRuntime *runtime, int family) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u || (family != 0 && family != 4 && family != 6)) return;
+    flat_mutex_lock(&u->mutex);
+    u->test_resolver_first_family = family;
     flat_mutex_unlock(&u->mutex);
 }
 
