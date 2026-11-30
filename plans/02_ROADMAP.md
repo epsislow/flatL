@@ -1980,3 +1980,12 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Re-run `flvm[115-119]`, `flvm[120-124]`, `flvm[125-128]`, and `flvm[129-133]` as separate ranges.
 
 **Archive 461 boundary:** deterministic test infrastructure and regression-test correction only. UDP production resolver behavior is unchanged from archive 460; the new family-order hook is inactive unless explicitly set by a native test.
+
+### Archive 462 — deterministic UDP resolver candidate-list regression
+- [x] Replace the localhost IPv4/IPv6 ordering assumption in `flvm#133` with an explicit two-candidate native-test resolver result.
+- [x] Exercise the normal UDP resolver candidate-attempt loop: injected first-candidate send failure, second-candidate successful delivery, exact binary payload and no transient error event.
+- [x] Preserve normal `getaddrinfo()` behavior and system candidate ordering when no native-test override is configured.
+- [x] Run `flvm[115-119]`, `flvm[120-124]`, `flvm[125-128]`, and `flvm[129-133]` separately; repeat `flvm#133` five additional times.
+- [ ] Validate the new deterministic regression on Termux and Windows/Winsock.
+
+**Archive 462 boundary:** test determinism only; production resolver ordering and FlatL socket API behavior are unchanged. The native test hook overrides the next resolver result list only for explicit harness use.

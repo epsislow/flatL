@@ -2591,3 +2591,12 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Added `flat_runtime_udp_test_resolver_first_family()` as a deterministic native-test hook. The resolver worker preserves normal system ordering by default; only the test explicitly requests a preferred first family. The test now deliberately makes that first family incompatible with its bound sender/receiver, then verifies that the later family delivers the exact binary payload without a transient error event.
 - Validation in this workspace: `make -j2 all` PASS; `make docs` PASS (55 sections); split ranges `flvm[115-119]` 5/5, `flvm[120-124]` 5/5, `flvm[125-128]` 4/4, `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS.
 - Termux validation of archive 461 remains open.
+
+
+## Networking checkpoint — archive 462: deterministic UDP candidate-list test
+
+- Replaced the `localhost` dual-stack/family-order dependency in `flvm#133` with `flat_runtime_udp_test_resolver_candidates()`, which supplies an explicit two-address result list to the next native-test resolver job.
+- The test now injects a first-candidate failure and confirms that the second candidate delivers the exact binary datagram without a transient error event. It no longer skips or relies on IPv6 availability, and does not compare independent `getaddrinfo()` orderings.
+- Normal resolver behavior is unchanged: absent the native-test override, the worker still calls `getaddrinfo()` and tries candidates in system-returned order.
+- Validation in the available POSIX workspace: `flvm[115-119]` 5/5; `flvm[120-124]` 5/5; `flvm[125-128]` 4/4; `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS; `make -j2 all` PASS; `make docs` PASS (55 sections).
+- Termux validation of archive 462 and real Windows/Winsock execution remain open.

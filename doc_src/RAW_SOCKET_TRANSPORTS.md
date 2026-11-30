@@ -379,3 +379,13 @@ bin/run_tests 'flvm[128]' -e -v
 This stress case complements the deterministic queue saturation and close-race
 tests; it is not a substitute for allocator fault injection or platform-specific
 Winsock validation.
+
+### Archive 462 — UDP hostname fallback regression portability
+
+`flvm#133` now supplies a deterministic two-address resolver result through a
+native-test-only hook instead of assuming `localhost` resolves to both IPv4 and
+IPv6 in a stable order. The test forces the first candidate send to fail and
+verifies that a later loopback candidate delivers the exact binary datagram
+without a transient error event. This changes only test determinism: normal UDP
+hostname resolution still uses `getaddrinfo()` and tries the returned
+candidates in their native order.

@@ -118,3 +118,14 @@ FlatL language syntax changes.
 ## Follow-up — deterministic regression ordering (archive 461)
 
 Termux validation of archive 460 showed that `flvm#133` relied on two independent `getaddrinfo("localhost")` calls returning the same IPv4/IPv6 ordering. That is not guaranteed across platforms. The regression now uses `flat_runtime_udp_test_resolver_first_family()` to pin the first candidate family for this test only. Default resolver behavior remains the platform's native order. The sender/receiver are bound to the other family, so the first candidate fails and the next-family fallback must deliver the datagram. The test continues to assert exact binary payload delivery and no intermediate socket error event.
+
+## Follow-up — explicit candidate-list injection (archive 462)
+
+Termux showed that the archive-461 family-order hook still depended on a
+host exposing two localhost families. Archive 462 replaces that approach with
+`flat_runtime_udp_test_resolver_candidates()`, which supplies two explicit
+numeric candidates to the next native-test resolver job. `flvm#133` now forces
+the first attempt to fail and sends the second candidate to an IPv4 loopback
+receiver. It asserts exact binary delivery and no transient error event, with
+no dual-stack or resolver-order assumption. Production `getaddrinfo()` order
+is unchanged. See `plans/85_UDP_RESOLVER_FALLBACK_TEST_DETERMINISM.md`.

@@ -80,7 +80,8 @@ struct FlatRuntimeUdp {
     uint64_t test_fail_send_socket_id;
     unsigned test_alloc_fail_at, test_alloc_count;
     int test_resolver_hold;
-    int test_resolver_first_family;
+    char test_resolver_candidates[2][46];
+    unsigned test_resolver_candidate_count;
     unsigned test_resolver_active;
 };
 
@@ -373,7 +374,9 @@ static void *udp_resolver_worker(void *opaque) {
         UdpResolveJob *job;
         struct addrinfo hints, *results = NULL, *it;
         char service[8];
-        int gai_rc, attempts = 0, sent = 0, preferred_family = 0, pass;
+        int gai_rc = 0, attempts = 0, sent = 0;
+        char test_candidates[2][46];
+        unsigned test_candidate_count = 0, candidate_index;
         flat_mutex_lock(&u->mutex);
         while (!u->resolver_stopping && !u->resolver_head)
             if (flat_cond_wait(&u->resolver_cond, &u->mutex) != 0) u->resolver_stopping = 1;
@@ -388,27 +391,39 @@ static void *udp_resolver_worker(void *opaque) {
             if (u->test_resolver_active) u->test_resolver_active--;
             flat_mutex_unlock(&u->mutex); udp_resolve_job_free(job); break;
         }
-        preferred_family = u->test_resolver_first_family;
+        test_candidate_count = u->test_resolver_candidate_count;
+        if (test_candidate_count) {
+            memcpy(test_candidates, u->test_resolver_candidates, sizeof test_candidates);
+            u->test_resolver_candidate_count = 0;
+        }
         flat_mutex_unlock(&u->mutex);
 
         memset(&hints, 0, sizeof hints);
         hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_DGRAM; hints.ai_protocol = IPPROTO_UDP;
         snprintf(service, sizeof service, "%u", (unsigned)job->port);
-        gai_rc = getaddrinfo(job->host, service, &hints, &results);
-        if (gai_rc == 0) {
-            /* Test builds can pin candidate-family order so fallback coverage
-             * does not depend on resolver ordering changing between lookups. */
-            for (pass = 0; pass < (preferred_family ? 2 : 1) && !sent &&
-                            attempts < (int)UDP_RESOLVER_ADDRESS_MAX; ++pass) {
+        if (test_candidate_count) {
+            /* Native tests can inject an explicit resolver result list. This
+             * exercises the real candidate loop without depending on localhost
+             * family availability or getaddrinfo ordering on the host. */
+            for (candidate_index = 0; candidate_index < test_candidate_count; ++candidate_index) {
+                FlatTcpAddress parsed;
+                attempts++;
+                if (flat_tcp_address_parse(test_candidates[candidate_index], job->port, &parsed) != 0)
+                    continue;
+                if (udp_send_to_address(u, job->socket_id, &parsed,
+                                        job->data, job->length, 0) == 0) {
+                    sent = 1;
+                    break;
+                }
+            }
+        } else {
+            gai_rc = getaddrinfo(job->host, service, &hints, &results);
+            if (gai_rc == 0) {
                 for (it = results; it && attempts < (int)UDP_RESOLVER_ADDRESS_MAX; it = it->ai_next) {
                     char numeric[INET6_ADDRSTRLEN];
                     const void *addr = NULL;
                     FlatTcpAddress parsed;
                     if (it->ai_family != AF_INET && it->ai_family != AF_INET6) continue;
-                    if (preferred_family &&
-                        ((pass == 0 && it->ai_family != (preferred_family == 4 ? AF_INET : AF_INET6)) ||
-                         (pass == 1 && it->ai_family == (preferred_family == 4 ? AF_INET : AF_INET6))))
-                        continue;
                     if (it->ai_family == AF_INET) addr = &((struct sockaddr_in *)it->ai_addr)->sin_addr;
                     else addr = &((struct sockaddr_in6 *)it->ai_addr)->sin6_addr;
                     if (!inet_ntop(it->ai_family, addr, numeric, sizeof numeric)) continue;
@@ -420,8 +435,8 @@ static void *udp_resolver_worker(void *opaque) {
                         break;
                     }
                 }
+                freeaddrinfo(results);
             }
-            freeaddrinfo(results);
         }
         if (!sent) {
             (void)udp_publish_error_if_open(u, job->socket_id, "resolve",
@@ -610,11 +625,19 @@ void flat_runtime_udp_test_fail_next_send(FlatRuntime *runtime, uint64_t socket_
     flat_mutex_unlock(&u->mutex);
 }
 
-void flat_runtime_udp_test_resolver_first_family(FlatRuntime *runtime, int family) {
+void flat_runtime_udp_test_resolver_candidates(FlatRuntime *runtime,
+                                               const char *first, const char *second) {
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
-    if (!u || (family != 0 && family != 4 && family != 6)) return;
+    size_t first_len, second_len;
+    if (!u || !first || !second) return;
+    first_len = strlen(first);
+    second_len = strlen(second);
+    if (!first_len || !second_len || first_len >= sizeof u->test_resolver_candidates[0] ||
+        second_len >= sizeof u->test_resolver_candidates[1]) return;
     flat_mutex_lock(&u->mutex);
-    u->test_resolver_first_family = family;
+    memcpy(u->test_resolver_candidates[0], first, first_len + 1);
+    memcpy(u->test_resolver_candidates[1], second, second_len + 1);
+    u->test_resolver_candidate_count = 2;
     flat_mutex_unlock(&u->mutex);
 }
 
