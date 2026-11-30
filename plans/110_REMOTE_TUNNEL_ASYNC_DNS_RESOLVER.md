@@ -27,9 +27,9 @@ return the exact checked addresses for a later pinned connect.
 - OS `getaddrinfo()` is not interruptible. Cancellation discards the eventual
   result; destroy joins the worker and can wait for DNS to return. Deadline
   status is determined when the system resolver returns.
-- Resolver results are not yet connected. The future connector must use the
-  returned numeric `FlatTcpAddress` directly and must not perform another DNS
-  lookup.
+- Archive 496 adds `FlatTunnelConnector`, which consumes the numeric results,
+  rechecks every candidate against the destination policy, and connects without
+  another DNS lookup. Relay channel integration remains pending.
 - The resolver is native-only and is deliberately absent from the WASM source
   graph. Browser samples use the independent local virtual network.
 - TCP forwarding, half-close, channel quotas, UDP, WINDOW_UPDATE and the

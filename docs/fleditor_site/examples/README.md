@@ -28,3 +28,12 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 **Reset project** reloads `main.fl` plus all files listed in `manifest.json`.
 
 Task/Channel samples run through the FLEditor WASM cooperative runtime. They do not start an OS worker pool; the browser scheduler is single-threaded and cooperative. These are teaching samples, not the full `test/cases/` CI corpus.
+
+### Imported-module event handlers
+
+The paired `tcp_server_client` sample imports `server.fl` as `#srv_` and
+`client.fl` as `#cli_`. Event-handler block references passed to
+`task.spawnFor()` must use the imported, prefixed block labels (for example,
+`#srv_onConnection` and `#cli_onReceive`), because `use ... as #Prefix` applies
+the prefix to block labels as well as exported entry points. The examples smoke
+check compiles this project and verifies these handler references resolve.

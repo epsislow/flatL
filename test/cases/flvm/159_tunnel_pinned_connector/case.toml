@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 159
+desc = "Pinned nonblocking tunnel connector uses only checked numeric resolver candidates, fails over and transfers socket ownership"
+kind = "exec"
+cmd = "make -s test-tunnel-connector TEST_BIN={tmp}/tunnel_connector_test && {tmp}/tunnel_connector_test"
+expect_exit = 0
+stdout_contains = "tunnel-connector-validated"

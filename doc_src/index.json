@@ -331,6 +331,11 @@
       "id": "tunnel-dns-resolver",
       "label": "Remote Tunnel asynchronous DNS resolver",
       "file": "TUNNEL_DNS_RESOLVER.md"
+    },
+    {
+      "id": "tunnel-pinned-connector",
+      "label": "Remote Tunnel pinned TCP connector",
+      "file": "TUNNEL_PINNED_CONNECTOR.md"
     }
   ]
 }

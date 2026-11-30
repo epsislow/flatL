@@ -3086,3 +3086,15 @@ controls. Local Simulator remains independent.
 - Added `doc_src/TUNNEL_DNS_RESOLVER.md` and plan 110. Resolver is native-only and excluded from WASM.
 
 **Still pending:** wire resolver completions into relay TCP_OPEN handling, connect to the exact checked numeric address with nonblocking TCP, implement bidirectional TCP forwarding/half-close/quotas, UDP forwarding, WINDOW_UPDATE, relay executable/config/CLI and FLEditor Remote Tunnel Connect/Disconnect. Local Simulator remains independent.
+
+
+## Remote Tunnel checkpoint — archive 496: pinned nonblocking TCP connector
+
+- Added `FlatTunnelConnector` (`flat_tunnel_connector.h/.c`) as a native-only connect primitive. It accepts only `FLAT_TUNNEL_RESOLVE_OK` numeric results and has no hostname/DNS API.
+- The connector borrows the destination policy and independently rechecks every candidate address and port before opening any socket; this protects against fabricated or stale resolver result structures.
+- Candidates are attempted in resolver order using nonblocking TCP connect. `FlatIoReactor` reports write/error/hangup readiness; `SO_ERROR` and `getpeername()` confirm the handshake. Failed candidates are closed before failover.
+- A single monotonic deadline covers the entire candidate sequence. The single-use lifecycle supports cancel/destroy and `take_socket()` ownership transfer.
+- Added `flvm#159` for real loopback failover (`127.0.0.2` refused, `127.0.0.1` accepted), remote endpoint identity, ownership transfer, failed resolver status and forged private-address rejection.
+- Added `doc_src/TUNNEL_PINNED_CONNECTOR.md` and plan 111; updated resolver docs, documentation index, roadmap and implementation status. Connector is included in native `HTTP_SRC` and not in the WASM source graph.
+
+**Still pending:** integrate resolver completion and connector lifecycle into authenticated relay `TCP_OPEN`; then add bounded bidirectional TCP forwarding, partial writes, half-close, channel cleanup and per-channel/aggregate quotas. UDP forwarding, WINDOW_UPDATE, relay executable/config/CLI and FLEditor Remote Tunnel Connect/Disconnect remain future work. Local Simulator remains independent.

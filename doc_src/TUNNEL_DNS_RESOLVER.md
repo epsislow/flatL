@@ -20,9 +20,9 @@ hostname authorization and numeric TCP connection setup.
 - Completion callbacks run only from `flat_tunnel_resolver_poll()` on the
   caller's thread. The worker never calls relay/VM callbacks directly.
 - Each successful result contains the exact numeric addresses that passed the
-  policy check. A future connector must pass one of those addresses directly
-  to `flat_tcp_socket_create_for_address()` / `flat_tcp_socket_connect()`;
-  it must not resolve the hostname again.
+  policy check. Archive 496 adds `FlatTunnelConnector`, which accepts these
+  numeric addresses directly, rechecks them against the policy, and never
+  resolves the hostname again.
 
 ## Limits and lifecycle
 
@@ -36,10 +36,10 @@ request deadline; it cannot forcibly interrupt a blocked system resolver.
 Consequently `destroy()` joins workers and may wait for an in-progress OS DNS
 call to return. The policy object is borrowed and must outlive the resolver.
 
-This component is not yet wired to relay `TCP_OPEN` or to a TCP connector. It
-provides the bounded, policy-checked resolution stage only. Pinned nonblocking
-connect, channel association, stream forwarding, half-close and quotas remain
-next. The browser/WASM build does not include this native worker resolver.
+This resolver is not yet wired to relay `TCP_OPEN`. Archive 496 adds the
+standalone pinned nonblocking connector, but resolver completion and connector
+lifecycle are not yet associated with relay channels. Stream forwarding,
+half-close and quotas remain future work. The browser/WASM build does not include this native worker resolver.
 
 ## FLEditor paired server/client sample
 

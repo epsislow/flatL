@@ -7,7 +7,7 @@ use native channel
   listener = sockets.tcpListen('fleditor-demo-server', 9010, 4)
   channel.set(state, 'listener', listener)
   listenerSource = sockets.tcpSource(listener)
-  subscription = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection, state)
+  subscription = task.spawnFor(listenerSource, 'socket', 'connection', #srv_onConnection, state)
   channel.set(state, 'serverConnectionSub', subscription)
   OK
 
@@ -15,7 +15,7 @@ use native channel
   peer = connection.socketId
   channel.set(state, 'serverPeer', peer)
   peerSource = sockets.tcpPeerSource(peer)
-  subscription = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, peer, state)
+  subscription = task.spawnFor(peerSource, 'socket', 'receive', #srv_onReceive, peer, state)
   channel.set(state, 'serverReceiveSub', subscription)
   channel.set(state, 'serverReady', true)
   OK

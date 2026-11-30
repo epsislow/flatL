@@ -2405,3 +2405,17 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Add bidirectional TCP forwarding, half-close, channel cleanup and per-channel quotas.
 
 **Archive 495 boundary:** asynchronous DNS and policy checking are implemented as a standalone native helper, but the relay does not yet invoke it and no destination TCP connection is opened. `getaddrinfo()` cannot be forcibly interrupted; cancellation discards its result and destroy joins workers. The FLEditor server/client example uses the in-memory virtual network only and is not a Remote Tunnel relay. Local Simulator remains independent.
+
+
+## Remote Tunnel — pinned nonblocking TCP connector (archive 496)
+
+- [x] Add a single-use native connector that consumes only numeric resolver candidates.
+- [x] Recheck every address and port against the destination policy immediately before opening a socket.
+- [x] Attempt candidates sequentially with nonblocking TCP connect and `FlatIoReactor` write/error/hangup readiness.
+- [x] Preserve one end-to-end monotonic deadline across all candidate attempts.
+- [x] Expose cancellation, terminal statuses and explicit descriptor ownership transfer.
+- [x] Add `flvm#159` loopback failover and forged/private-address rejection coverage.
+- [ ] Integrate resolver and connector lifecycle into authenticated relay `TCP_OPEN` channel state.
+- [ ] Add bounded bidirectional forwarding, partial writes, half-close, channel cleanup and per-channel/aggregate quotas.
+
+**Archive 496 boundary:** the native pinned connector is implemented and tested as a standalone primitive. It rechecks the policy itself, so a fabricated resolver result cannot bypass address/port restrictions. The relay still does not wire `TCP_OPEN` to resolver/connector or forward stream data. The local FLEditor simulator and paired virtual TCP example remain independent of the native tunnel.
