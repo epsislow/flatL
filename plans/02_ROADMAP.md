@@ -2014,6 +2014,18 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Set the runtime UDP payload ceiling to 65,507 bytes, the maximum IPv4 UDP payload, so the same documented limit works consistently for IPv4 and IPv6 destinations.
 - [x] Add `flvm#136` for exact maximum-size inbound and outbound datagrams, rejection of a 65,508-byte send, and successful follow-up send on the same socket.
 - [x] Document that oversized sends are rejected before native socket I/O and are never partially queued.
-- [ ] Validate `flvm#136` on Termux and Windows/Winsock.
+- [x] Validate `flvm#136` on Termux (user-reported pass).
+- [ ] Validate `flvm#136` on Windows/Winsock.
 
 **Archive 465 boundary:** runtime payload ceiling and focused boundary regression only. No public API shape or language syntax changes.
+
+Termux confirmation: the user reported that the archive-465 tests passed. Windows/Winsock validation remains open.
+
+
+### Archive 466 — UDP receive truncation recovery
+- [x] Add a native-test-only receive-capacity override so truncation is deterministic without relying on platform-specific maximum datagram sizes.
+- [x] Add `flvm#137` to verify the transport consumes an oversized datagram, the runtime publishes `receive/truncated`, and no partial receive payload is exposed.
+- [x] Verify a subsequent smaller datagram is delivered byte-exactly and the same socket remains active.
+- [ ] Validate `flvm#137` on Termux and Windows/Winsock.
+
+**Archive 466 boundary:** deterministic receive-truncation regression and native-test hook only. Production receive capacity, transport behavior, public sockets API and language syntax are unchanged.

@@ -22,6 +22,9 @@ void flat_runtime_udp_event_consumed(FlatRuntimeUdp *udp, uint64_t source_id);
 /* Fail the selected subsequent UDP-owned or event-payload allocation (1-based) once. */
 void flat_runtime_udp_test_fail_alloc(FlatRuntime *runtime, unsigned allocation_index);
 #endif
+/* Override the runtime receive buffer capacity for deterministic truncation tests.
+ * Zero restores the production capacity. Native tests only. */
+void flat_runtime_udp_test_receive_capacity(FlatRuntime *runtime, size_t capacity);
 /* Deterministic transport backpressure hook for native runtime tests. */
 void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled);
 /* Inject one deterministic hard send failure for a selected socket (native tests only). */

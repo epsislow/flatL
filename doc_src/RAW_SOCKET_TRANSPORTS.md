@@ -420,3 +420,15 @@ datagram that cannot fit is discarded and reported as truncated rather than
 exposed as a complete payload. `flvm#136` checks exact maximum-size inbound
 and outbound payloads, rejection of a 65,508-byte send, and successful use of
 the same socket after that rejection.
+
+
+### UDP receive truncation and recovery
+
+A UDP receive operation consumes one complete datagram. If the caller's receive
+buffer is too small, the transport reports a distinct `TRUNCATED` result rather
+than returning partial bytes as if they were a complete message. The runtime
+discards that datagram and publishes a `socket/error` event with operation
+`receive` and category `truncated`; it then continues receiving later datagrams.
+The socket remains open and usable. `flvm#137` forces a small native-test receive
+capacity, verifies the error and absence of a partial receive event, then sends
+a smaller datagram and checks exact delivery through the same socket.

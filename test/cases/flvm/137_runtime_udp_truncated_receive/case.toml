@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 137
+desc = "UDP truncated datagrams publish a receive error, discard partial bytes and preserve socket recovery"
+kind = "exec"
+cmd = "make -s test-runtime-udp-truncated-receive TEST_BIN={tmp}/runtime_udp_truncated_receive_test && {tmp}/runtime_udp_truncated_receive_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-truncated-receive-ok"

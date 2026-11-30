@@ -2628,3 +2628,16 @@ The user ran `bin/run_tests 'flvm[129-133]' -e -v` on Termux and reported 5/5 pa
 - Standardized the runtime maximum UDP payload to 65,507 bytes, the maximum IPv4 UDP payload after IPv4 and UDP headers. This avoids accepting a 65,508–65,527-byte range that cannot be sent as a normal IPv4 UDP datagram, while retaining a portable limit for both address families.
 - Added `flvm#136`: an inbound maximum-size datagram is delivered byte-exactly as one event; an outbound maximum-size datagram is delivered byte-exactly; a 65,508-byte send is rejected before native I/O; and a subsequent small send succeeds on the same socket.
 - Focused native harness passed in the current POSIX workspace. Termux and Windows/Winsock validation remain open.
+
+
+## Networking checkpoint — archive 466: UDP receive truncation recovery
+
+- Added a native-test-only receive-capacity override to force truncation consistently across POSIX and Winsock without requiring a platform-dependent maximum-size packet.
+- Added `flvm#137`: a datagram larger than the forced receive capacity must produce a `socket/error` event (`operation=receive`, `category=truncated`) and must not produce a partial `socket/receive` event. A following smaller datagram must be delivered byte-exactly through the same socket.
+- The transport already distinguished `FLAT_UDP_IO_TRUNCATED` (`MSG_TRUNC` on POSIX and `WSAEMSGSIZE` on Windows); this archive adds deterministic runtime-level regression coverage rather than changing production receive semantics.
+- POSIX validation pending in this checkpoint. Termux and Windows/Winsock validation remain open.
+
+
+## Cross-platform confirmation — archive 465
+
+The user reported that the archive-465 tests passed on their Termux environment. This confirms the portable payload-boundary regression on Termux. Windows/Winsock execution remains unverified.

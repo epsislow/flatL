@@ -79,6 +79,7 @@ struct FlatRuntimeUdp {
     int destroying, service_started, test_force_would_block;
     uint64_t test_fail_send_socket_id;
     unsigned test_alloc_fail_at, test_alloc_count;
+    size_t test_receive_capacity;
     int test_resolver_hold;
     char test_resolver_candidates[2][46];
     unsigned test_resolver_candidate_count;
@@ -300,6 +301,7 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
     UdpSocket *s;
     unsigned count;
     unsigned char buffer[UDP_DATAGRAM_MAX];
+    size_t receive_capacity;
     if (!u || !event || !event->token) return;
     flat_mutex_lock(&u->mutex);
     s = udp_find(u, event->token);
@@ -338,7 +340,8 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
         flat_mutex_lock(&u->mutex);
         s = udp_find(u, event->token);
         if (!s || s->closed || s->paused || u->destroying) { flat_mutex_unlock(&u->mutex); return; }
-        n = flat_udp_socket_receive_from(s->descriptor, buffer, sizeof buffer, &remote);
+        receive_capacity = u->test_receive_capacity ? u->test_receive_capacity : sizeof buffer;
+        n = flat_udp_socket_receive_from(s->descriptor, buffer, receive_capacity, &remote);
         if (n == FLAT_UDP_IO_WOULD_BLOCK) { flat_mutex_unlock(&u->mutex); return; }
         if (n == FLAT_UDP_IO_TRUNCATED) {
             uint64_t socket_id = s->id;
@@ -609,6 +612,14 @@ void flat_runtime_udp_test_fail_alloc(FlatRuntime *runtime, unsigned allocation_
     flat_mutex_unlock(&u->mutex);
 }
 #endif
+
+void flat_runtime_udp_test_receive_capacity(FlatRuntime *runtime, size_t capacity) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u || capacity > UDP_DATAGRAM_MAX) return;
+    flat_mutex_lock(&u->mutex);
+    u->test_receive_capacity = capacity;
+    flat_mutex_unlock(&u->mutex);
+}
 
 void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled) {
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
