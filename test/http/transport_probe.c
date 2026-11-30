@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
     req.url = argv[1];
     req.timeout_ms = 3000;
     req.max_body_bytes = 1024 * 1024;
-    if (flat_http_perform(&req, &resp)) return 3;
+    if (flat_http_perform(&req, &resp)) { fprintf(stderr, "transport error %d: %s\n", resp.error_code, resp.error); return 3; }
     ok = resp.status == atol(argv[2]) && resp.body && strcmp(resp.body, argv[3]) == 0;
     flat_http_response_free(&resp);
     if (!ok) { fputs("response mismatch\n", stderr); return 4; }

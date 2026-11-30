@@ -1517,3 +1517,8 @@ test-runtime-udp-event-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
 .PHONY: test-runtime-udp-reactor-fairness
 test-runtime-udp-reactor-fairness: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/140_runtime_udp_reactor_fairness/runtime_udp_reactor_fairness_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+
+.PHONY: test-http-transport
+test-http-transport:
+	bin/run_tests 'http[33]' -v

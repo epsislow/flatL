@@ -2664,3 +2664,16 @@ The user reported that the archive-465 tests passed on their Termux environment.
 ## Browser tunnel direction — planned, not implemented
 
 The next networking initiative is plan 90: define the backend/event contract, implement a standalone authenticated gateway and multiplexed WebSocket protocol, then deliver TCP client, TCP reverse-listener, UDP datagram and UDP bind/reply support in phases. FLEditor only stores preferences and connects its WASM runtime to the gateway; it does not host the gateway. UDP over WebSocket preserves datagram framing but not native UDP loss/reordering/latency semantics because the tunnel rides over TCP.
+
+
+## Networking checkpoint — archive 470: socket backend contract / Phase 0
+
+- Audited the current FlatL socket boundary. `sockets.tcp*` and `sockets.udp*` call optional `FlatTaskNativeBridge` callbacks; native builds install callbacks that reach the runtime TCP/UDP registries. This language/task bridge remains the public API boundary and does not need tunnel-specific changes.
+- Confirmed native TCP and UDP registries independently own descriptors, resolver work, bounded queues and `FlatIoService` instances. TCP/UDP public handles are transport-local; event source IDs are allocated from the runtime-wide source namespace.
+- Confirmed browser WASM intentionally leaves TCP/UDP task-bridge callbacks unset and the runtime getters return `NULL`. Existing browser WebSocket support is a separate event adapter and does not provide arbitrary TCP/UDP.
+- Added `plans/91_SOCKET_BACKEND_CONTRACT.md`: event payloads and ordering, runtime handle/source/gateway-channel identity mapping, backend responsibilities, capability/failure semantics, browser callback integration, bounded backpressure and teardown requirements.
+- Updated plan 90: Phase 0 is complete. The backend vtable is deliberately deferred until it can be introduced with the first real tunnel transport integration and validated against TCP/UDP behavior, rather than adding an unused abstraction.
+- User validation: `flvm[133-140]` PASS (8/8) on Termux. This includes the UDP resolver fallback, empty datagrams, bounded queues, max payload, truncation recovery, receive fairness, reactor fairness and runtime readiness across the event-batch boundary.
+- No C/runtime behavior changed. `make docs` is the documentation validation for this checkpoint; Windows/Winsock validation remains open.
+
+**Next:** Phase 1 — standalone FlatL Tunnel Gateway protocol/session design and implementation. FLEditor remains static/browser-only; the gateway is a separate native process.

@@ -1,0 +1,10 @@
+suite = "http"
+id = 33
+desc = "native libcurl transport reaches loopback HTTP server"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_transport_tests.js"
+expect_exit = 0
+stdout_contains = "PASS success"
+stdout_contains_2 = "PASS not_found"
+stdout_contains_3 = "PASS server_error"

@@ -84,7 +84,7 @@ Seventy-five pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `
 | Goal | Command |
 |------|---------|
 | Run date suite only | `bin/run_tests date -v` |
-| Regenerate case folders (maintainers) | `make date_generate_tests` or `python3 scripts/gen_date_tests.py` |
+| Regenerate case folders (maintainers) | `make date_generate_tests` |
 
 Deterministic **`now`** / **`today`** cases set **`FLAT_DATE_NOW_SEC`** (and sometimes **`FLAT_DATE_RUN_OFFSET`**) in `case.toml` **`run =`** lines.
 
@@ -152,3 +152,9 @@ bin/run_tests perf[7-10] -v
 Increase repetitions for more stable comparisons, e.g. `FLAT_PERF_ROUNDS=9 make test-perf`.
 These are diagnostic baselines, not claims that a single scenario isolates one internal function
 perfectly; interpret them alongside profiling and source inspection.
+
+### Test implementation language policy
+
+Automated test cases and test runners use the existing `bin/run_tests` framework
+with C/C++ or Node.js helpers where native/browser integration requires them.
+Do not add Python test cases, Python mutation helpers, or Python test runners.

@@ -7,6 +7,26 @@ sockets` module now exposes raw TCP streams and UDP datagrams alongside WebSocke
 datagrams remain a separate transport and must not inherit WebSocket frame or
 TCP byte-stream semantics. See [the implementation plan](../plans/80_RAW_SOCKET_TRANSPORTS.md).
 
+
+## Browser/WASM capability boundary and tunnel direction
+
+Native raw TCP/UDP support does not imply browser raw-socket support. Under
+`FLAT_WASM_BUILD`, the runtime currently leaves the TCP/UDP task-bridge callbacks
+unset and its native TCP/UDP registry accessors return no registry. As a result,
+`sockets.tcp*` and `sockets.udp*` are unavailable in the current browser build.
+The browser WebSocket adapter is a separate capability and is not a raw socket
+backend.
+
+The planned browser path is an internal socket backend that connects the WASM
+runtime to an independent native FlatL Tunnel Gateway over one multiplexed
+WebSocket session. The gateway, not FLEditor, opens/binds real TCP/UDP sockets.
+FLEditor remains a static browser application with no server-side component.
+The tunnel's internal WebSocket is separate from application-level
+`sockets.wsConnect()` connections. UDP tunneled through WebSocket preserves
+datagram boundaries but cannot reproduce native UDP loss, reordering or
+head-of-line behavior. See [the tunnel roadmap](../plans/90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md)
+and [the socket backend contract](../plans/91_SOCKET_BACKEND_CONTRACT.md).
+
 ## TCP foundation (80.2)
 
 The first C-level foundation lives in:

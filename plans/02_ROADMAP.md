@@ -2058,8 +2058,19 @@ Termux confirmation: the user reported that the archive-465 tests passed. Window
 
 **Archive 469 boundary:** UDP runtime/reactor fairness regression coverage and a design roadmap only. No UDP/TCP runtime behavior, public sockets API, FLEditor settings or tunnel implementation changes.
 
-### Next networking initiative — FlatL TCP/UDP Browser Tunnel (planning only)
-- [ ] Phase 0: audit and define the socket backend/event contract.
+### Archive 470 — socket backend contract and Phase 0 audit
+- [x] Audit `FlatTaskNativeBridge` and confirm the public FlatL `sockets.tcp*` / `sockets.udp*` API can remain unchanged.
+- [x] Map native TCP/UDP registry ownership, runtime-wide event source IDs and existing event payloads.
+- [x] Confirm browser WASM leaves raw TCP/UDP task-bridge callbacks unset; existing browser WebSocket support is a separate adapter.
+- [x] Define the boundary between runtime facades/event lifecycle and native/browser transport backends.
+- [x] Define handle/source/channel identity mapping, capability behavior, backpressure and teardown rules in `plans/91_SOCKET_BACKEND_CONTRACT.md`.
+- [x] Record user Termux validation: `flvm[133-140]` PASS (8/8).
+
+**Archive 470 boundary:** documentation/design audit only. No C implementation, FlatL API, native transport behavior, FLEditor UI or gateway code changed. The backend vtable is intentionally deferred until the first real tunnel transport integration.
+
+### Next networking initiative — FlatL TCP/UDP Browser Tunnel
+- [x] Phase 0: audit and define the socket backend/event contract.
+
 - [ ] Phase 1: standalone authenticated gateway and versioned multiplexed WebSocket protocol.
 - [ ] Phase 2–3: TCP outbound client and inbound reverse-listener support.
 - [ ] Phase 4–5: UDP outbound datagrams and inbound gateway-side bind/reply support.

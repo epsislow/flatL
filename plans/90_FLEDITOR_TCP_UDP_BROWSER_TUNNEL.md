@@ -2,9 +2,11 @@
 
 ## Status
 
-**Planning approved; implementation not started.** This plan follows the native
-TCP/UDP runtime work and the UDP/reactor fairness checks in archives 467–469.
-The tunnel must not assume that FLEditor has a server-side component.
+**Phase 0 complete (archive 470); gateway implementation not started.** The
+native runtime/task-bridge/event audit and backend contract are recorded in
+[plan 91](91_SOCKET_BACKEND_CONTRACT.md). This plan follows the native TCP/UDP
+runtime work and UDP/reactor fairness checks in archives 467–470. The tunnel
+must not assume that FLEditor has a server-side component.
 
 ## Problem and browser boundary
 
@@ -199,18 +201,19 @@ default.
 
 ### Phase 0 — backend and event-contract audit
 
-- [ ] Map current TCP/UDP runtime registry, callbacks, native dispatch and WASM
+- [x] Map current TCP/UDP runtime registry, callbacks, native dispatch and WASM
   build exclusions.
-- [ ] Define the internal backend interface without changing public FlatL
+- [x] Define the internal backend boundary without changing public FlatL
   sockets API or native behavior.
-- [ ] Specify how existing event IDs/source IDs map to logical tunnel channels.
-- [ ] Specify capability detection and behavior when tunnel is disabled,
-  unavailable or disconnected.
-- [ ] Add design tests for event ordering, close idempotence, stale channel IDs
-  and bounded queues.
+- [x] Specify the split between transport-local FlatL handles, runtime-wide
+  source IDs and session-scoped tunnel channel IDs.
+- [x] Specify capability and disconnected-gateway behavior.
+- [x] Record event payloads, ordering, backpressure and teardown rules.
+- [ ] Implement the backend interface and lifecycle/design tests alongside the
+  first real transport integration; avoid introducing an unused vtable.
 
-**Exit:** a written contract that native POSIX/Winsock and browser tunnel backends
-can implement without exposing tunnel-specific details to FlatL programs.
+**Exit:** written contract complete in plan 91. Backend implementation is staged
+with the first gateway transport integration.
 
 ### Phase 1 — gateway skeleton and protocol
 

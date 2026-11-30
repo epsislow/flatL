@@ -1,9 +1,10 @@
 # HTTP transport smoke (standalone)
 
 This directory contains a **standalone C transport test**, not the FlatL VM suite.
-Run `python3 test/http/run_transport_tests.py` (requires libcurl development headers,
-C compiler, Python >= 3.11). It starts a loopback HTTP server using cases from
-`mock_cases.toml`, compiles the C probe, and verifies success/404/500 without internet.
+Run `bin/run_tests http[33] -v` (or `make test-http-transport`). The case uses
+Node.js to start a loopback HTTP server and compile/run the C probe; it verifies
+success/404/500 without internet. Node.js, libcurl development headers and a C
+compiler are required.
 
 ## Layout
 

@@ -2,6 +2,6 @@ suite = "types"
 id = 75
 desc = "reject truncated SCHM section"
 kind = "exec"
-cmd = "sh -c '{root}/bin/flc -o {tmp}/ok.fb {case}/program.fl && python3 {case}/patch.py {tmp}/ok.fb && printf \"\" | {root}/bin/flvm {tmp}/ok.fb'"
+cmd = "sh -c '{root}/bin/flc -o {tmp}/ok.fb {case}/program.fl && cc -std=c11 -Wall -Wextra -Werror -o {tmp}/patch_schm {root}/test/tools/patch_schm.c && {tmp}/patch_schm truncate {tmp}/ok.fb && printf \"\" | {root}/bin/flvm {tmp}/ok.fb'"
 expect_exit = 1
 stderr_contains = "invalid SCHM"
