@@ -1,6 +1,6 @@
 # Raw TCP/UDP transport development
 
-**Status:** TCP transport and FlatL client/server integration implemented; UDP nonblocking transport and initial runtime/native/event integration (80.4.1–80.4.2) implemented and covered by loopback tests. Bounded outbound UDP queues, broader runtime saturation/concurrency coverage and Windows validation remain.
+**Status:** TCP transport and FlatL client/server integration implemented; UDP nonblocking transport, bounded outbound queues, runtime/native/event integration, payload-boundary handling, truncation recovery and receive-batching fairness are implemented and covered by loopback tests. Additional saturation/concurrency coverage and Windows validation remain.
 
 This document tracks the implementation boundary for raw sockets. The `native
 sockets` module now exposes raw TCP streams and UDP datagrams alongside WebSocket APIs. UDP
@@ -432,3 +432,18 @@ discards that datagram and publishes a `socket/error` event with operation
 The socket remains open and usable. `flvm#137` forces a small native-test receive
 capacity, verifies the error and absence of a partial receive event, then sends
 a smaller datagram and checks exact delivery through the same socket.
+
+### UDP receive fairness and batching
+
+The runtime limits each UDP I/O callback to `UDP_BATCH_MAX` (16) inbound
+datagrams per socket. The callback yields after that batch so the I/O service
+can dispatch other descriptors that were ready in the same reactor result;
+a busy socket does not drain its entire receive queue in one callback. The
+same bound applies to outbound queued datagrams.
+
+`flvm#138` keeps 53 datagrams queued on one runtime socket while a second
+runtime socket is also readable. It verifies that the second socket makes
+progress and that all datagrams on the busy socket are delivered exactly once
+in their original per-socket order across multiple batches. The current bound
+of 16 is retained; this stage found no runtime change necessary. See
+[the receive fairness plan](../plans/88_UDP_RECEIVE_FAIRNESS_AND_BATCHING.md).

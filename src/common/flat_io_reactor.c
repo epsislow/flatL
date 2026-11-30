@@ -51,6 +51,8 @@ struct FlatIoReactor {
     ReactorEntry *entries;
     size_t count;
     size_t capacity;
+    intptr_t next_scan_descriptor;
+    int has_next_scan_descriptor;
 #ifdef _WIN32
     ReactorSocket wake_read;
     ReactorSocket wake_write;
@@ -218,7 +220,7 @@ int flat_io_reactor_wake(FlatIoReactor *r) {
 
 int flat_io_reactor_wait(FlatIoReactor *r, FlatIoEvent *out, size_t capacity, long timeout_ms) {
     ReactorEntry *snapshot = NULL;
-    size_t count, i;
+    size_t count, i, start = 0, last_index = 0;
     int rc, produced = 0;
 #ifdef _WIN32
     WSAPOLLFD *fds = NULL;
@@ -229,6 +231,14 @@ int flat_io_reactor_wait(FlatIoReactor *r, FlatIoEvent *out, size_t capacity, lo
     if (flat_mutex_lock(&r->mutex) != 0) return -1;
     if (r->closing) { flat_mutex_unlock(&r->mutex); return -1; }
     count = r->count;
+    if (count && r->has_next_scan_descriptor) {
+        for (i = 0; i < count; ++i) {
+            if (r->entries[i].descriptor == r->next_scan_descriptor) {
+                start = i;
+                break;
+            }
+        }
+    }
     if (count) {
         snapshot = (ReactorEntry *)malloc(count * sizeof *snapshot);
         if (!snapshot) { flat_mutex_unlock(&r->mutex); return -1; }
@@ -256,13 +266,29 @@ int flat_io_reactor_wait(FlatIoReactor *r, FlatIoEvent *out, size_t capacity, lo
     if (rc < 0) { free(fds); free(snapshot); return -1; }
     if (rc > 0 && fds[0].revents) reactor_drain_wake(r);
     for (i = 0; i < count && (size_t)produced < capacity; ++i) {
+        size_t index = start + i;
         unsigned events = 0;
-        short re = fds[i + 1].revents;
+        short re;
+        if (index >= count) index -= count;
+        re = fds[index + 1].revents;
         if (re & REACTOR_READ_RESULT) events |= FLAT_IO_EVENT_READ;
         if (re & REACTOR_WRITE_RESULT) events |= FLAT_IO_EVENT_WRITE;
         if (re & (POLLERR | POLLNVAL)) events |= FLAT_IO_EVENT_ERROR;
         if (re & POLLHUP) events |= FLAT_IO_EVENT_HANGUP;
-        if (events) { out[produced].token = snapshot[i].token; out[produced].events = events; produced++; }
+        if (events) {
+            out[produced].token = snapshot[index].token;
+            out[produced].events = events;
+            last_index = index;
+            produced++;
+        }
+    }
+    if (produced > 0 && count > 0 &&
+        flat_mutex_lock(&r->mutex) == 0) {
+        /* Keep the next scan position tied to descriptor identity rather than
+         * array position: remove() compacts registrations by swapping entries. */
+        r->next_scan_descriptor = snapshot[(last_index + 1) % count].descriptor;
+        r->has_next_scan_descriptor = 1;
+        flat_mutex_unlock(&r->mutex);
     }
     free(fds); free(snapshot);
     return produced;

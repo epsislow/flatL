@@ -35,7 +35,9 @@ int flat_io_reactor_modify(FlatIoReactor *reactor, intptr_t descriptor,
                            unsigned events, uint64_t token);
 int flat_io_reactor_remove(FlatIoReactor *reactor, intptr_t descriptor);
 /* Wait returns event count (0 on timeout), or -1 on error. timeout_ms: -1
- * waits indefinitely. A wake returns 0. out_events/capacity must be valid. */
+ * waits indefinitely. A wake returns 0. out_events/capacity must be valid.
+ * When more descriptors are ready than capacity, successive waits rotate the
+ * scan start so registrations later in the table are not permanently starved. */
 int flat_io_reactor_wait(FlatIoReactor *reactor, FlatIoEvent *out_events,
                          size_t capacity, long timeout_ms);
 /* Interrupt a thread blocked in wait. Multiple wakes may coalesce. */

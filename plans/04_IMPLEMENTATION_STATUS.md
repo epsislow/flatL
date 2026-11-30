@@ -2641,3 +2641,26 @@ The user ran `bin/run_tests 'flvm[129-133]' -e -v` on Termux and reported 5/5 pa
 ## Cross-platform confirmation — archive 465
 
 The user reported that the archive-465 tests passed on their Termux environment. This confirms the portable payload-boundary regression on Termux. Windows/Winsock execution remains unverified.
+
+
+## Networking checkpoint — archive 468: I/O reactor readiness-batch fairness
+
+- Audit found a generic starvation case in `flat_io_reactor_wait()`: each wait scanned the registration snapshot from index zero and stopped at the caller's event capacity. With more than 64 continuously ready descriptors, the first 64 could be returned forever.
+- Added a round-robin scan cursor tied to descriptor identity. The next scan starts immediately after the last emitted readiness event, wrapping around; if that descriptor has been removed, scanning safely starts at the beginning.
+- The cursor advances only when readiness events are returned, not on timeout or wake-only waits. The public API and bounded event capacity are unchanged.
+- Added `flvm#139`, registering 130 simultaneously readable socket pairs and requiring three 64-event batches to cover all 130 registrations.
+- POSIX validation: `flvm#139` PASS; full native build PASS; documentation build PASS. Repeated and adjacent regression runs are recorded with archive 468.
+- Windows/Winsock and Termux execution remain open; the Windows harness currently defers the POSIX-specific socketpair scenario.
+
+## Networking checkpoint — archive 469 (2026-11-30)
+
+- Added `flvm#140`: 70 runtime-owned UDP sockets are made readable before event collection. The test verifies every socket's receive subscription gets exactly one byte-exact datagram, crossing the real `FlatIoService` 64-event batch boundary and validating the generic reactor fairness fix through the UDP runtime.
+- `flvm#140` passed its initial run and five additional consecutive runs. `flvm[134-140]` passed 7/7.
+- Added `plans/90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md`, a phased architecture roadmap for a standalone native gateway and browser/WASM socket backend. It explicitly preserves FLEditor as a static browser application with no server-side component.
+- No transport behavior, public sockets API, FLEditor UI or tunnel code changed in this checkpoint.
+- Validation: `flvm[120-128]` PASS (9/9), `flvm[129-133]` PASS (5/5), `flvm[134-140]` PASS (7/7), `make -j2 all` PASS, `make docs` PASS (55 sections), and UBSan `flvm[139]` + `flvm[140]` PASS. An ASan attempt did not complete within the available command time limit; it is not counted as a result.
+- Remaining platform validation: Termux and Windows/Winsock for the focused UDP/reactor matrix. ASan/UBSan/TSan and broader lifecycle validation should be run as the next audit step where the host runtime permits.
+
+## Browser tunnel direction — planned, not implemented
+
+The next networking initiative is plan 90: define the backend/event contract, implement a standalone authenticated gateway and multiplexed WebSocket protocol, then deliver TCP client, TCP reverse-listener, UDP datagram and UDP bind/reply support in phases. FLEditor only stores preferences and connects its WASM runtime to the gateway; it does not host the gateway. UDP over WebSocket preserves datagram framing but not native UDP loss/reordering/latency semantics because the tunnel rides over TCP.

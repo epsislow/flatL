@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 140
+desc = "UDP runtime delivers readiness to every socket when more than one reactor event batch is simultaneously ready"
+kind = "exec"
+cmd = "make -s test-runtime-udp-reactor-fairness TEST_BIN={tmp}/runtime_udp_reactor_fairness_test && {tmp}/runtime_udp_reactor_fairness_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-reactor-fairness-ok"

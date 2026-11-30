@@ -1326,6 +1326,10 @@ test-udp-transport:
 test-io-reactor:
 	$(CC) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/080_io_reactor/io_reactor_test.c src/common/flat_io_reactor.c $(LDFLAGS)
 
+.PHONY: test-io-reactor-fairness
+test-io-reactor-fairness:
+	$(CC) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/139_io_reactor_fairness/io_reactor_fairness_test.c src/common/flat_io_reactor.c $(LDFLAGS)
+
 .PHONY: test-runtime-event-worker-wakeup
 test-runtime-event-worker-wakeup: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/081_runtime_event_worker_wakeup/runtime_event_worker_wakeup_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm
@@ -1480,6 +1484,11 @@ test-runtime-udp-close-races: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-udp-resolver-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/123_runtime_udp_resolver_lifecycle/runtime_udp_resolver_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# UDP receive batching must let another ready socket progress without reordering datagrams.
+.PHONY: test-runtime-udp-receive-fairness
+test-runtime-udp-receive-fairness: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/138_runtime_udp_receive_fairness/runtime_udp_receive_fairness_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # UDP socket churn, concurrent resolver jobs and close/lifecycle stress.
 .PHONY: test-runtime-udp-stress
 test-runtime-udp-stress: $(FLVM_TEST_COMMON_OBJ)
@@ -1504,3 +1513,7 @@ test-runtime-udp-pending-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
 .PHONY: test-runtime-udp-event-alloc-faults
 test-runtime-udp-event-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/132_runtime_udp_event_alloc_faults/runtime_udp_event_alloc_faults_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+.PHONY: test-runtime-udp-reactor-fairness
+test-runtime-udp-reactor-fairness: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/140_runtime_udp_reactor_fairness/runtime_udp_reactor_fairness_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

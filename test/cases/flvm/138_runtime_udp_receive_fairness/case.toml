@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 138
+desc = "UDP receive batching lets another ready socket progress and preserves per-socket datagram order"
+kind = "exec"
+cmd = "make -s test-runtime-udp-receive-fairness TEST_BIN={tmp}/runtime_udp_receive_fairness_test && {tmp}/runtime_udp_receive_fairness_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-receive-fairness-ok"

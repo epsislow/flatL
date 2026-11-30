@@ -2029,3 +2029,43 @@ Termux confirmation: the user reported that the archive-465 tests passed. Window
 - [ ] Validate `flvm#137` on Termux and Windows/Winsock.
 
 **Archive 466 boundary:** deterministic receive-truncation regression and native-test hook only. Production receive capacity, transport behavior, public sockets API and language syntax are unchanged.
+
+
+### Archive 467 — UDP receive fairness and batching
+- [x] Verify the UDP receive callback yields after its bounded `UDP_BATCH_MAX` receive batch.
+- [x] Add `flvm#138` for concurrent ready UDP sockets, exact datagram delivery and per-socket order.
+- [x] Keep the existing UDP batch limit and production callback behavior unchanged.
+- [ ] Validate `flvm#138` on Termux and Windows/Winsock.
+
+**Archive 467 boundary:** UDP receive fairness regression coverage only; no UDP runtime behavior or public API changes.
+
+
+### Archive 468 — I/O reactor readiness-batch fairness
+- [x] Reproduce the fixed-order scan issue when more than 64 registered descriptors remain readable.
+- [x] Add a descriptor-identity round-robin scan cursor to `flat_io_reactor_wait()`.
+- [x] Add `flvm#139` with 130 simultaneously readable descriptors and three 64-event batches.
+- [x] Document the generic reactor fairness guarantee and callback limitations.
+- [ ] Validate `flvm#139` on Termux and Windows/Winsock.
+
+**Archive 468 boundary:** generic readiness-batch scheduling fix. Event capacity, public API signatures, readiness masks, descriptor ownership, UDP batching and FlatL language semantics are unchanged.
+
+### Archive 469 — UDP readiness coverage across the reactor batch boundary
+- [x] Add `flvm#140` with 70 runtime-owned UDP sockets made readable before event collection; verify every subscription receives exactly one byte-exact datagram.
+- [x] Exercise the real `FlatIoService` 64-event batch boundary end-to-end, not only the generic reactor harness.
+- [x] Repeat `flvm#140` five additional times and run `flvm[134-140]`.
+- [x] Record the next networking direction as the independent FlatL TCP/UDP Browser Tunnel plan in `plans/90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md`.
+- [ ] Validate `flvm#140` and the remaining focused UDP matrix on Termux and Windows/Winsock.
+
+**Archive 469 boundary:** UDP runtime/reactor fairness regression coverage and a design roadmap only. No UDP/TCP runtime behavior, public sockets API, FLEditor settings or tunnel implementation changes.
+
+### Next networking initiative — FlatL TCP/UDP Browser Tunnel (planning only)
+- [ ] Phase 0: audit and define the socket backend/event contract.
+- [ ] Phase 1: standalone authenticated gateway and versioned multiplexed WebSocket protocol.
+- [ ] Phase 2–3: TCP outbound client and inbound reverse-listener support.
+- [ ] Phase 4–5: UDP outbound datagrams and inbound gateway-side bind/reply support.
+- [ ] Phase 6: FLEditor Networking Settings and diagnostics.
+- [ ] Phase 7: security, lifecycle, sanitizer and cross-platform hardening.
+
+FLEditor remains a static browser/WASM application. The gateway is a separate
+native service, not a FLEditor server component. See plan 90 for semantics,
+security requirements, settings proposal and phase exit criteria.

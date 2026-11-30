@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 139
+desc = "I/O reactor rotates bounded readiness batches so registrations beyond capacity are not starved"
+kind = "exec"
+cmd = "make -s test-io-reactor-fairness TEST_BIN={tmp}/io_reactor_fairness_test && {tmp}/io_reactor_fairness_test"
+expect_exit = 0
+stdout_contains = "io-reactor-fairness-ok"
