@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 151
+desc = "Tunnel operation payload schemas round-trip with strict lengths, channel rules and resource bounds"
+kind = "exec"
+cmd = "make -s test-tunnel-message-payloads TEST_BIN={tmp}/tunnel_message_payloads_test && {tmp}/tunnel_message_payloads_test"
+expect_exit = 0
+stdout_contains = "tunnel-message-payloads-ok"

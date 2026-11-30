@@ -2,8 +2,9 @@
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
 
-**Ultima arhivă de networking:** arhiva 479 integrează sursele virtual UDP în `Makefile.wasm`; link-ul Emscripten și E2E-ul browser încă așteaptă validarea în Termux. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
+**Ultima etapă de networking:** arhiva 489 adaugă adapterul de sesiune gateway FLT1 și testul de interoperabilitate client/gateway în memorie. Arhiva 488 a adăugat adapterul client, iar arhivele 484–485 au adăugat setările și statisticile simulatorului local în FLEditor. Integrarea cu transporturile WebSocket native/browser și relay-ul executabil rămân pași separați. Utilizatorul a confirmat anterior rebuild-ul WASM complet pentru UDP; integrarea nouă a setărilor trebuie verificată printr-un nou rebuild și test în browser. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
 
+- [104 — Remote Tunnel Gateway Session Adapter](104_REMOTE_TUNNEL_GATEWAY_SESSION_ADAPTER.md): server-side HELLO/HELLO_ACK/AUTH boundary and paired adapter interoperability.
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
 
 ## Documente
@@ -73,7 +74,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 **Baseline inițial:** `flatL-main-251-task-runtime-foundation.zip`, derivată din `flatL-main(57).zip`.
 
-**Ultima arhivă de networking:** arhiva 479 integrează sursele virtual UDP în `Makefile.wasm`; link-ul Emscripten și E2E-ul browser încă așteaptă validarea în Termux.
+**Ultima arhivă de networking:** arhiva 484 adaugă setările Networking persistente în FLEditor și configurarea WASM a simulatorului înainte de fiecare Run. Utilizatorul a confirmat anterior rebuild-ul WASM complet pentru UDP; integrarea nouă a setărilor trebuie verificată printr-un nou rebuild și test în browser.
 
 **Ultimul checkpoint validat integral de utilizator:** arhiva 398 trece `make test` în Termux (1204/1204). Arhiva 399 adaugă motorul incremental HTTP Upgrade; așteaptă validarea utilizatorului pe Termux înainte de integrarea următoarei etape.
 
@@ -187,6 +188,9 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [94 — Runtime Virtual UDP Adapter](94_RUNTIME_VIRTUAL_UDP_ADAPTER.md): runtime-owned source IDs and standard receive-event publication for multiple runtimes sharing one virtual network.
 - [95 — FlatL Virtual UDP End-to-End](95_FLATL_VIRTUAL_UDP_E2E.md): real FlatL request/reply using the virtual runtime UDP bridge, `task.spawnFor` and Channel.
 - [96 — Virtual TCP Transport Core](96_VIRTUAL_TCP_TRANSPORT_CORE.md): in-memory TCP listeners, paired peers, ordered stream buffers, backpressure, half-close and core tests.
+- [97 — Runtime Virtual TCP Adapter](97_RUNTIME_VIRTUAL_TCP_ADAPTER.md): FlatRuntime TCP source IDs, standard event publication, WAIT-backpressure recovery and WASM task-bridge selection.
+- [98 — FlatL Virtual TCP End-to-End](98_FLATL_VIRTUAL_TCP_E2E.md): runnable FlatL TCP echo example, arbitrary stream chunk accumulation, `task.spawnFor`, and bidirectional half-close.
+- [99 — Virtual TCP Multi-client Lifecycle Hardening](99_VIRTUAL_TCP_MULTI_CLIENT_LIFECYCLE_HARDENING.md): multi-client stream isolation, accepted-peer survival, bounded stopped-listener history and listener handle reclamation.
 - [Tunnel Gateway Protocol](../doc_src/TUNNEL_GATEWAY_PROTOCOL.md): version-1 `FLT1` binary frame layout, assigned frame IDs, strict codec boundary and security/session work still pending.
 
 **Archive 469:** `flvm#140` exercises 70 simultaneously readable runtime UDP sockets across the I/O service's 64-event batch boundary. `flvm[134-140]` passes on the current POSIX workspace. Termux and Windows/Winsock validation remain open.
@@ -205,3 +209,23 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 **Archive 479:** uses the complete supplied branch snapshot and adds the virtual UDP adapter/network sources to the real `Makefile.wasm` source graph. The user confirmed the full Termux rebuild, including WASM, succeeds and all 145 registered `flvm` tests pass.
 
 **Archive 480:** adds the transport-only virtual TCP listener/peer model to `FlatVirtualNet`, including ordered byte streams, bounded queues, partial reads, write-half shutdown, EOF, abortive close and readiness callbacks. `flvm#146` covers core semantics. Runtime TCP adapter and FlatL/WASM bridge integration remain next.
+
+
+**Archive 482:** adds `flvm#148` and a runnable FLEditor virtual TCP echo example. It validates the existing `sockets.tcp*` language API, multiple stream writes, chunk accumulation and EOF/half-close in both directions. A fresh Termux WASM rebuild and browser run remain to be confirmed.
+
+**Archive 483:** hardens virtual TCP for 24 simultaneous clients and repeated listener creation/stop. Stopped listener objects are now freed and handle capacity reclaimed; a fixed 64-ID history preserves recent stopped-state diagnostics without unbounded tombstone growth. `flvm#149`, the focused regression group, ASan/UBSan/leak checks, native build, docs and FLEditor example smoke test pass. FLEditor Networking Settings remain the next UI phase.
+
+**Archive 481:** integrates `FlatRuntimeVirtualTcp` with the existing TCP task bridge. Two runtimes sharing one `FlatVirtualNet` exchange TCP stream data and lifecycle events; `flvm#147` checks connection/open events, embedded-NUL stream bytes, 256-event WAIT backpressure recovery, half-close, reverse-direction traffic and teardown. Native TCP remains unchanged. The WASM source graph includes the adapter, but a fresh Termux Emscripten build and FlatL/FLEditor TCP E2E are still pending.
+
+- [100 — FLEditor Virtual Network Settings](100_FLEDITOR_VIRTUAL_NETWORK_SETTINGS.md): adds persistent simulator/TCP/UDP toggles and bounded resource controls to FLEditor Settings, applied before each WASM run.
+
+- [100 — FLEditor Virtual Network Settings](100_FLEDITOR_VIRTUAL_NETWORK_SETTINGS.md): persistent TCP/UDP simulator controls, WASM configuration and live resource statistics.
+- [101 — Remote Tunnel Operations and Lifecycle](101_REMOTE_TUNNEL_OPERATIONS_AND_LIFECYCLE.md): operational contract for FLEditor Connect/Disconnect, relay service start/stop, configuration, authentication, reconnect, shutdown and troubleshooting.
+
+
+**Archive 486:** adds `doc_src/REMOTE_TUNNEL_OPERATIONS.md` and plan 101. The guide documents the future hosted/self-hosted workflow, client Connect/Disconnect, relay service lifecycle, configuration responsibilities, security, reconnect and troubleshooting. It clearly states that only FLT1 framing and session primitives exist today; there is no runnable tunnel client/relay, CLI or FLEditor tunnel control yet.
+- [102 — Remote Tunnel operation payload schemas](102_REMOTE_TUNNEL_OPERATION_PAYLOADS.md): FLT1 v1 control/TCP/UDP message payload contract and codec validation.
+
+- [103 — Remote Tunnel WebSocket/FLT1 Client Adapter](103_REMOTE_TUNNEL_WEBSOCKET_ADAPTER.md): transport-independent binary WebSocket message adapter, HELLO/HELLO_ACK/AUTH/AUTH_OK client state machine, heartbeat and lifecycle validation.
+
+- [105 — Native Remote Tunnel WebSocket Binding](105_REMOTE_TUNNEL_NATIVE_WEBSOCKET_BINDING.md): native client and upgraded gateway-peer wrappers around the existing WebSocket transports, with a real loopback test when libcurl WebSocket support is available.

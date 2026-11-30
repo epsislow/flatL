@@ -632,3 +632,39 @@
 .fleditor-env-form-actions [hidden] {
   display: none !important;
 }
+
+.fleditor-network-live {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--fl-border, #555);
+  border-radius: 8px;
+}
+.fleditor-network-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fleditor-network-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.fleditor-network-live-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--fl-panel, rgba(127,127,127,.08));
+}
+.fleditor-network-live-grid span {
+  color: var(--fl-muted, #999);
+  font-size: .85em;
+}
+.fleditor-network-live-grid strong {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

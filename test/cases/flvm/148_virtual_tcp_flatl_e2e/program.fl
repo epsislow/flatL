@@ -1,0 +1,162 @@
+-- End-to-end FlatL TCP echo over the in-memory virtual network.
+-- Two writes are echoed as a byte stream; the client half-closes its write side,
+-- the server replies before its own half-close, and both sides observe EOF.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  listener = sockets.tcpListen('node-server', 9002, 8)
+  listenerSource = sockets.tcpSource(listener)
+  state = channel.create()
+  channel.set(state, 'serverReady', false)
+  channel.set(state, 'serverPeer', 0)
+  serverSub = 0
+  channel.set(state, 'serverSawEof', false)
+  channel.set(state, 'response', '')
+  channel.set(state, 'responseValid', false)
+  channel.set(state, 'serverSendFailed', false)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection, state)
+  client = sockets.tcpConnect('node-server', 9002, 5000)
+  clientSource = sockets.tcpPeerSource(client)
+  clientSub = task.spawnFor(clientSource, 'socket', 'receive', #onClientReceive, state)
+  ticks = 0
+  jump #wait_server
+
+#wait_server
+  serverReady = channel.var(state, 'serverReady')
+  serverReady == true #.not_ready
+  serverPeer = channel.var(state, 'serverPeer')
+  serverSource = sockets.tcpPeerSource(serverPeer)
+  serverSub = task.spawnFor(serverSource, 'socket', 'receive', #onServerReceive, serverPeer, state)
+  jump #send_payload
+
+#or.#wait_server.not_ready
+  math.calc('ticks + 1') -> ticks
+  ticks < 100 #.timeout_server
+  task.sleep(1)
+  jump #wait_server
+
+#or.timeout_server
+  jump #failed
+
+#send_payload
+  firstSent = sockets.tcpSend(client, 'FlatL virtual ')
+  firstSent == true #.first_failed
+  secondSent = sockets.tcpSend(client, 'TCP echo')
+  secondSent == true #.second_failed
+  shutdown = sockets.tcpShutdownWrite(client)
+  shutdown == true #.shutdown_failed
+  ticks = 0
+  jump #wait_response
+
+#or.#send_payload.first_failed
+  jump #failed
+
+#or.#send_payload.second_failed
+  jump #failed
+
+#or.#send_payload.shutdown_failed
+  jump #failed
+
+#wait_response
+  serverSendFailed = channel.var(state, 'serverSendFailed')
+  serverSendFailed == false #.server_send_failed
+  responseValid = channel.var(state, 'responseValid')
+  responseValid == true #.not_valid
+  serverSawEof = channel.var(state, 'serverSawEof')
+  serverSawEof == true #.not_server_eof
+  jump #success
+
+#or.#wait_response.server_send_failed
+  jump #failed
+
+#or.#wait_response.not_valid
+  math.calc('ticks + 1') -> ticks
+  ticks < 100 #.timeout_response
+  task.sleep(1)
+  jump #wait_response
+
+#or.#wait_response.not_server_eof
+  math.calc('ticks + 1') -> ticks
+  ticks < 100 #.timeout_server_eof
+  task.sleep(1)
+  jump #wait_response
+
+#or.timeout_response
+  jump #failed
+
+#or.timeout_server_eof
+  jump #failed
+
+#success
+  io.outln('virtual TCP FlatL echo + half-close: PASS')
+  jump #cleanup
+
+#failed
+  io.outln('virtual TCP FlatL echo + half-close: FAIL')
+  jump #cleanup_failed
+
+#cleanup
+  task.sleep(1)
+  serverPeer = channel.var(state, 'serverPeer')
+  ? task.stopFor(serverSub)
+  ? task.stopFor(clientSub)
+  ? task.stopFor(connectionSub)
+  ? sockets.tcpStop(listener)
+  ? sockets.tcpClose(client)
+  ? sockets.tcpClose(serverPeer)
+  ? channel.destroy(state)
+  OK
+
+#cleanup_failed
+  task.sleep(1)
+  serverPeer = channel.var(state, 'serverPeer')
+  ? task.stopFor(serverSub)
+  ? task.stopFor(clientSub)
+  ? task.stopFor(connectionSub)
+  ? sockets.tcpStop(listener)
+  ? sockets.tcpClose(client)
+  ? sockets.tcpClose(serverPeer)
+  ? channel.destroy(state)
+  FAIL
+
+#onConnection(connection, state)
+  peerId = connection.socketId
+  peerSource = connection.sourceId
+  channel.set(state, 'serverPeer', peerId)
+  channel.set(state, 'serverReady', true)
+  OK
+
+#onServerReceive(event, peerId, state)
+  event.eof == false #.server_data
+  queued = sockets.tcpSend(peerId, event.data)
+  queued == true #.send_backpressure
+  OK
+
+#or.#onServerReceive.send_backpressure
+  channel.set(state, 'serverSendFailed', true)
+  OK
+
+#or.#onServerReceive.server_data
+  ? sockets.tcpShutdownWrite(peerId)
+  channel.set(state, 'serverSawEof', true)
+  OK
+
+#onClientReceive(event, state)
+  event.eof == false #.client_data
+  response = channel.var(state, 'response')
+  response = str.concat(response, event.data)
+  channel.set(state, 'response', response)
+  OK
+
+#or.#onClientReceive.client_data
+  response = channel.var(state, 'response')
+  response == 'FlatL virtual TCP echo' #.response_valid
+  channel.set(state, 'responseValid', true)
+  OK
+
+#or.response_valid
+  channel.set(state, 'responseValid', false)
+  OK

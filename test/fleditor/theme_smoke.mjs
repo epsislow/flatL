@@ -8,11 +8,14 @@ import path from 'path';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const themeJs = path.join(repo, 'docs/fleditor_site/js/fleditor-theme.js');
+const settingsJs = path.join(repo, 'docs/fleditor_site/js/fleditor-settings.js');
 
 const require = createRequire(import.meta.url);
 require(themeJs);
+require(settingsJs);
 
 const T = globalThis.FleditorTheme;
+const S = globalThis.FleditorSettings;
 
 class MemStorage {
   constructor() {
@@ -101,6 +104,26 @@ if (T.loadHttpPrefs(store2).allowCrossOrigin !== false) {
   console.error('theme_smoke: http prefs save');
   process.exit(1);
 }
+const netPrefs = T.saveNetworkPrefs(store2, {
+  simulatorEnabled: false,
+  tcpEnabled: false,
+  udpEnabled: true,
+  maxEndpoints: 4096,
+  udpMaxDatagrams: 512,
+  udpMaxBytes: 2097152,
+  tcpMaxPeerBytes: 2097152,
+  tcpMaxTotalBytes: 33554432,
+  tcpMaxBacklog: 32,
+  ephemeralPortFirst: 50000,
+  ephemeralPortLast: 60000,
+});
+if (!netPrefs || netPrefs.simulatorEnabled !== false || netPrefs.tcpEnabled !== false ||
+    netPrefs.udpEnabled !== true || netPrefs.maxEndpoints !== 4096 ||
+    netPrefs.udpMaxDatagrams !== 512 || netPrefs.tcpMaxBacklog !== 32 ||
+    netPrefs.ephemeralPortFirst !== 50000 || netPrefs.ephemeralPortLast !== 60000) {
+  console.error('theme_smoke: networking prefs save', netPrefs);
+  process.exit(1);
+}
 T.resetAllSettings(store2);
 if (store2.getItem(T.THEME_KEY) != null || T.loadEditorPrefs(store2).fontSize !== 14) {
   console.error('theme_smoke: resetAllSettings');
@@ -111,6 +134,59 @@ if (
   T.loadHttpPrefs(store2).allowCrossOrigin !== true
 ) {
   console.error('theme_smoke: resetAllSettings http prefs');
+  process.exit(1);
+}
+if (
+  store2.getItem(T.NETWORK_PREFS_KEY) != null ||
+  T.loadNetworkPrefs(store2).simulatorEnabled !== true ||
+  T.loadNetworkPrefs(store2).tcpEnabled !== true ||
+  T.loadNetworkPrefs(store2).udpEnabled !== true
+) {
+  console.error('theme_smoke: resetAllSettings networking prefs');
+  process.exit(1);
+}
+const clampedNetworkPrefs = T.saveNetworkPrefs(store2, {
+  maxEndpoints: 0,
+  udpMaxBytes: 999999999,
+  tcpMaxBacklog: 9999,
+  ephemeralPortFirst: 65000,
+  ephemeralPortLast: 64000,
+});
+if (clampedNetworkPrefs.maxEndpoints !== 1 || clampedNetworkPrefs.udpMaxBytes !== 67108864 ||
+    clampedNetworkPrefs.tcpMaxBacklog !== 1024 || clampedNetworkPrefs.ephemeralPortLast !== 65535) {
+  console.error('theme_smoke: networking prefs bounds', clampedNetworkPrefs);
+  process.exit(1);
+}
+
+const netStore = new MemStorage();
+T.saveNetworkPrefs(netStore, {
+  simulatorEnabled: false,
+  tcpEnabled: false,
+  udpEnabled: true,
+  maxEndpoints: 77,
+  udpMaxDatagrams: 88,
+  udpMaxBytes: 9999,
+  tcpMaxPeerBytes: 12345,
+  tcpMaxTotalBytes: 54321,
+  tcpMaxBacklog: 7,
+  ephemeralPortFirst: 55000,
+  ephemeralPortLast: 55100,
+});
+globalThis.localStorage = netStore;
+let configureCall = null;
+const applied = S.applyNetworkingToWasm({
+  ccall(name, returnType, argTypes, args) {
+    configureCall = { name, returnType, argTypes, args };
+    return 0;
+  },
+});
+delete globalThis.localStorage;
+if (!applied || !configureCall || configureCall.name !== 'flat_wasm_virtual_net_configure' ||
+    configureCall.args.length !== 11 || configureCall.args[0] !== 0 ||
+    configureCall.args[1] !== 0 || configureCall.args[2] !== 1 ||
+    configureCall.args[3] !== 77 || configureCall.args[8] !== 7 ||
+    configureCall.args[9] !== 55000 || configureCall.args[10] !== 55100) {
+  console.error('theme_smoke: WASM network config bridge', configureCall);
   process.exit(1);
 }
 

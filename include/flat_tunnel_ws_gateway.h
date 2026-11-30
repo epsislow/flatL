@@ -1,0 +1,58 @@
+#ifndef FLAT_TUNNEL_WS_GATEWAY_H
+#define FLAT_TUNNEL_WS_GATEWAY_H
+
+#include "flat_tunnel_messages.h"
+#include "flat_tunnel_session.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct FlatTunnelWsGateway FlatTunnelWsGateway;
+
+typedef enum FlatTunnelWsGatewayState {
+    FLAT_TUNNEL_WS_GATEWAY_NEW = 0,
+    FLAT_TUNNEL_WS_GATEWAY_VERSION_NEGOTIATED = 1,
+    FLAT_TUNNEL_WS_GATEWAY_AUTHENTICATED = 2,
+    FLAT_TUNNEL_WS_GATEWAY_CLOSED = 3,
+    FLAT_TUNNEL_WS_GATEWAY_FAILED = 4
+} FlatTunnelWsGatewayState;
+
+typedef int (*FlatTunnelGatewaySendBinary)(void *context,
+                                           const unsigned char *data,
+                                           size_t length);
+typedef void (*FlatTunnelGatewayCloseTransport)(void *context);
+typedef void (*FlatTunnelGatewayOnMessage)(void *context,
+                                           const FlatTunnelMessage *message);
+typedef void (*FlatTunnelGatewayOnError)(void *context, int code,
+                                         const char *message);
+
+typedef struct FlatTunnelWsGatewayCallbacks {
+    FlatTunnelGatewaySendBinary send_binary;
+    FlatTunnelGatewayCloseTransport close_transport;
+    FlatTunnelAuthVerify verify_auth;
+    FlatTunnelGatewayOnMessage on_message;
+    FlatTunnelGatewayOnError on_error;
+} FlatTunnelWsGatewayCallbacks;
+
+/* Server-side FLT1 handshake/session adapter. The WebSocket host supplies one
+ * complete message per receive call and sends complete binary messages through
+ * send_binary. All calls belong to one serialized connection event loop.
+ * Callbacks must not re-enter this object or destroy it; defer such work. */
+FlatTunnelWsGateway *flat_tunnel_ws_gateway_create(
+    const FlatTunnelWsGatewayCallbacks *callbacks, void *context,
+    size_t max_frame_bytes);
+void flat_tunnel_ws_gateway_destroy(FlatTunnelWsGateway *gateway);
+int flat_tunnel_ws_gateway_receive(FlatTunnelWsGateway *gateway,
+                                   int websocket_opcode,
+                                   const unsigned char *data, size_t length);
+int flat_tunnel_ws_gateway_send(FlatTunnelWsGateway *gateway,
+                                const FlatTunnelMessage *message);
+void flat_tunnel_ws_gateway_transport_closed(FlatTunnelWsGateway *gateway);
+FlatTunnelWsGatewayState flat_tunnel_ws_gateway_state(
+    const FlatTunnelWsGateway *gateway);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

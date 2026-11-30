@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 147
+desc = "Two FlatRuntime instances exchange TCP streams through a shared virtual network adapter"
+kind = "exec"
+cmd = "make -s test-runtime-virtual-tcp-bridge TEST_BIN={tmp}/runtime_virtual_tcp_bridge_test && {tmp}/runtime_virtual_tcp_bridge_test"
+expect_exit = 0
+stdout_contains = "runtime-virtual-tcp-bridge-ok"

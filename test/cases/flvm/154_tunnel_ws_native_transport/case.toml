@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 154
+desc = "Native FLT1 client and upgraded WebSocket peer bindings drive the real WebSocket transports and interoperate over loopback when libcurl has ws/wss support"
+kind = "exec"
+cmd = "make -s test-tunnel-ws-native TEST_BIN={tmp}/tunnel_ws_native_test && {tmp}/tunnel_ws_native_test"
+expect_exit = 0
+stdout_contains = "tunnel-ws-native-"

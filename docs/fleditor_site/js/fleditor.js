@@ -4654,6 +4654,17 @@
     } catch (_pathErr) {
       /* older UI / wasm without path exports */
     }
+    if (!FleditorSettings.applyNetworkingToWasm(Module)) {
+      term.write('\r\n[networking error] could not apply virtual network settings; rebuild FLEditor WASM.\r\n');
+      Module._free(errBuf);
+      setStatus('error');
+      return {
+        exitCode: 1,
+        compileFailed: false,
+        termination: FLAT_TERM.ERROR,
+        panicDetail: 'virtual network configuration failed',
+      };
+    }
     setStatus('running');
     const memPath = P.memfsEntryPath(entryPath);
     let runRc = Module.ccall(
@@ -6291,6 +6302,9 @@
       showAlert: showAlert,
       getWasmToolchainVersion: getWasmToolchainVersion,
       getWasmMods: getWasmMods,
+      getWasmModule: function () {
+        return wasmModule;
+      },
     });
     await initEditor();
     FleditorSettings.applyEditorPrefs();

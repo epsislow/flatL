@@ -411,3 +411,7 @@ The Project panel keeps its file-tree controls compact. Use the **⋮** action i
 ZIP import rejects unsafe paths, encrypted archives, ZIP64 archives, unsupported compression methods, corrupt CRC values, and oversized archives. Current limits are 10,000 entries, 50 MiB per file, and 100 MiB total uncompressed data. ZIP export writes uncompressed entries for broad compatibility; imported ZIPs may use STORE or DEFLATE.
 
 Project import/export works with the existing Project model in `localStorage`; it does not introduce a second project storage format.
+
+## Networking and optional remote tunnel
+
+FLEditor Settings → Networking configures the browser-local virtual TCP/UDP simulator and shows its live resource statistics. The simulator is offline and does not expose sockets to other tabs or devices. The optional remote WebSocket tunnel is not yet a runnable feature; see [Remote Tunnel Operations](REMOTE_TUNNEL_OPERATIONS.md) for the planned user/operator workflow and current implementation boundary.

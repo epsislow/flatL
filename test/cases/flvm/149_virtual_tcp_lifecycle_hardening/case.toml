@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 149
+desc = "Virtual TCP multi-client isolation, accepted-peer survival, and bounded listener lifecycle"
+kind = "exec"
+cmd = "make -s test-virtual-tcp-hardening TEST_BIN={tmp}/virtual_tcp_hardening_test && {tmp}/virtual_tcp_hardening_test"
+expect_exit = 0
+stdout_contains = "virtual-tcp-network-ok"

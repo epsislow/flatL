@@ -30,6 +30,7 @@
     "task_channel/task_results.fl",
     "task_channel/task_sleep.fl",
     "websocket_client_request_ack.fl",
-    "virtual_udp_request_reply.fl"
+    "virtual_udp_request_reply.fl",
+    "virtual_tcp_echo_half_close.fl"
   ]
 }

@@ -36,9 +36,13 @@ rewrite before a backend is actually integrated.
   that are intentionally connected to the same virtual network.
 - Virtual UDP preserves one datagram per receive, including empty datagrams,
   remote endpoint metadata, FIFO order and explicit bounded backpressure.
-- Virtual TCP transport core now models listener/accept, paired peers, ordered
-  byte streams, partial reads, bounded all-or-nothing send backpressure,
-  half-close and abortive close. Runtime event/source integration remains next.
+- Virtual TCP now models listener/accept, paired peers, ordered byte streams,
+  partial reads, bounded all-or-nothing send backpressure, half-close and
+  abortive close. `FlatRuntimeVirtualTcp` allocates runtime-owned source IDs,
+  publishes the existing connection/open/receive/error/close events and pauses
+  stream consumption when a WAIT subscriber is full. The TCP task bridge
+  selects this adapter when a virtual network is attached; native builds still
+  use the existing OS TCP backend otherwise.
 - Virtual network APIs are serialized/event-loop owned unless a later explicit
   synchronization contract is added.
 - A runtime's logical handles and event source IDs remain independent of
@@ -77,8 +81,15 @@ TCP and UDP events retain the contracts documented in
 2. Integrate UDP into FlatRuntime and WASM event publication (implemented and
    user-validated with the full Termux WASM rebuild).
 3. Integrate virtual TCP peer/listener lifecycle into FlatRuntime and its event
-   broker; transport-only core is implemented.
-4. Enable existing TCP bridge callbacks in WASM and add FlatL-level E2E tests.
+   broker (implemented in archive 481; `flvm#147`).
+4. Enable TCP bridge callbacks in WASM (implemented in source and Makefile;
+   fresh Termux Emscripten build and browser E2E remain pending) and add a
+   FlatL-level TCP echo example.
 5. Add optional WebSocket tunnel adapter.
 
 This ordering ensures local simulation is useful before remote networking exists.
+
+
+### Archive 482 follow-up
+
+The FlatL-level virtual TCP echo/half-close test `flvm#148` now validates the existing `sockets.tcp*` API through `FlatRuntimeVirtualTcp`. The same runnable program is available in FLEditor starter examples. The native TCP backend remains unchanged. The fresh Termux Emscripten build and actual browser execution for TCP are still pending user validation.

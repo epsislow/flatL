@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 152
+desc = "WebSocket FLT1 adapter performs ordered HELLO/HELLO_ACK/AUTH, binary message validation, heartbeat and terminal lifecycle"
+kind = "exec"
+cmd = "make -s test-tunnel-ws-adapter TEST_BIN={tmp}/tunnel_ws_adapter_test && {tmp}/tunnel_ws_adapter_test"
+expect_exit = 0
+stdout_contains = "tunnel-ws-adapter-ok"

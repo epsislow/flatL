@@ -40,6 +40,13 @@ const char *flat_wasm_mods(void);
 
 /* Applied to the next flat_wasm_run / flat_wasm_run_entry (same semantics as flvm). */
 void flat_wasm_set_run_limits(unsigned max_jumps, unsigned max_steps, int no_jump_limit);
+/* FLEditor networking preferences, applied before the next run. Sizes are bytes. */
+int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,
+                                    unsigned max_endpoints, unsigned udp_max_datagrams,
+                                    unsigned udp_max_bytes, unsigned tcp_max_peer_bytes,
+                                    unsigned tcp_max_total_bytes, unsigned tcp_max_backlog,
+                                    unsigned ephemeral_port_first, unsigned ephemeral_port_last);
+const char *flat_wasm_virtual_net_stats_json(void);
 
 /* Env/argv for native env.* — overrides only (no host process env in WASM). Call before run. */
 void flat_wasm_env_clear(void);

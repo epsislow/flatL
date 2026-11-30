@@ -237,6 +237,11 @@
       "file": "TUNNEL_GATEWAY_PROTOCOL.md"
     },
     {
+      "id": "remote-tunnel-operations",
+      "label": "Remote tunnel operations",
+      "file": "REMOTE_TUNNEL_OPERATIONS.md"
+    },
+    {
       "id": "sockets-native",
       "label": "Native sockets",
       "file": "natives/sockets.md"
@@ -285,6 +290,27 @@
       "id": "runtime-channels",
       "label": "Runtime Channels",
       "file": "CHANNELS.md"
+    },
+    {
+      "title": "Remote Tunnel Operation Messages",
+      "file": "TUNNEL_OPERATION_MESSAGES.md",
+      "id": "remote-tunnel-operation-messages",
+      "label": "Remote Tunnel operation messages"
+    },
+    {
+      "id": "tunnel-websocket-adapter",
+      "label": "Tunnel WebSocket adapter",
+      "file": "TUNNEL_WEBSOCKET_ADAPTER.md"
+    },
+    {
+      "id": "tunnel-websocket-gateway",
+      "label": "Tunnel WebSocket gateway",
+      "file": "TUNNEL_WEBSOCKET_GATEWAY.md"
+    },
+    {
+      "id": "tunnel-websocket-native",
+      "label": "Native tunnel WebSocket binding",
+      "file": "TUNNEL_WEBSOCKET_NATIVE.md"
     }
   ]
 }

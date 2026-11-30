@@ -24,8 +24,9 @@ static uint32_t read_u32_be(const unsigned char *p) {
 
 int flat_tunnel_frame_type_valid(uint8_t type) {
     switch (type) {
-        case FLAT_TUNNEL_HELLO: case FLAT_TUNNEL_AUTH:
-        case FLAT_TUNNEL_AUTH_OK: case FLAT_TUNNEL_AUTH_ERROR:
+        case FLAT_TUNNEL_HELLO: case FLAT_TUNNEL_HELLO_ACK:
+        case FLAT_TUNNEL_AUTH: case FLAT_TUNNEL_AUTH_OK:
+        case FLAT_TUNNEL_AUTH_ERROR:
         case FLAT_TUNNEL_PING: case FLAT_TUNNEL_PONG:
         case FLAT_TUNNEL_TCP_OPEN: case FLAT_TUNNEL_TCP_OPENED:
         case FLAT_TUNNEL_TCP_DATA: case FLAT_TUNNEL_TCP_SHUTDOWN_WRITE:

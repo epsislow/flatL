@@ -93,3 +93,8 @@ Not yet implemented: runtime-owned TCP adapter, socket source ID allocation,
 `connection`/`open`/`receive`/`error`/`close` event publication, task bridge
 selection in WASM, FlatL TCP echo E2E and FLEditor TCP example. Those are the
 next implementation phase. Native TCP behavior is not modified here.
+
+
+### Archive 482 follow-up
+
+The FlatL-level virtual TCP echo/half-close test `flvm#148` now validates the existing `sockets.tcp*` API through `FlatRuntimeVirtualTcp`. The same runnable program is available in FLEditor starter examples. The native TCP backend remains unchanged. The fresh Termux Emscripten build and actual browser execution for TCP are still pending user validation.

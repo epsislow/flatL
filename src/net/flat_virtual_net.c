@@ -42,6 +42,11 @@ typedef struct FlatVirtualTcpListener {
     void *notify_user;
 } FlatVirtualTcpListener;
 
+/* Keep a small bounded history so listener_state() can report STOPPED after
+ * the listener's resources have been released. This avoids retaining one
+ * heap object per listener ever created during a long-running browser session. */
+#define FLAT_VIRTUAL_TCP_STOPPED_HISTORY 64u
+
 typedef struct FlatVirtualEndpoint {
     uint64_t id;
     uint16_t port;
@@ -67,6 +72,10 @@ struct FlatVirtualNet {
     FlatVirtualTcpPeer *tcp_peers;
     size_t tcp_handle_count;
     size_t tcp_queued_bytes;
+    uint64_t udp_backpressure_events;
+    uint64_t tcp_backpressure_events;
+    uint64_t tcp_stopped_listener_ids[FLAT_VIRTUAL_TCP_STOPPED_HISTORY];
+    size_t tcp_stopped_listener_next;
 };
 
 static int host_equal(const char *a, const char *b) {
@@ -171,6 +180,8 @@ FlatVirtualNet *flat_virtual_net_create(const FlatVirtualNetConfig *config) {
         selected.max_tcp_queued_bytes_per_peer = FLAT_VIRTUAL_NET_DEFAULT_QUEUE_BYTES;
     if (!selected.max_tcp_queued_bytes_total)
         selected.max_tcp_queued_bytes_total = FLAT_VIRTUAL_NET_DEFAULT_TCP_QUEUE_BYTES_TOTAL;
+    if (!selected.max_tcp_backlog)
+        selected.max_tcp_backlog = FLAT_VIRTUAL_NET_DEFAULT_MAX_TCP_BACKLOG; /* preserve explicit API backlog unless host config caps it */
     if (!selected.ephemeral_port_first) selected.ephemeral_port_first = 49152;
     if (!selected.ephemeral_port_last) selected.ephemeral_port_last = 65535;
     if (selected.ephemeral_port_first == 0 ||
@@ -179,7 +190,8 @@ FlatVirtualNet *flat_virtual_net_create(const FlatVirtualNetConfig *config) {
         selected.max_queued_datagrams_per_endpoint > 1048576u ||
         selected.max_queued_bytes_per_endpoint > 64u * 1024u * 1024u ||
         selected.max_tcp_queued_bytes_per_peer > 64u * 1024u * 1024u ||
-        selected.max_tcp_queued_bytes_total > 256u * 1024u * 1024u)
+        selected.max_tcp_queued_bytes_total > 256u * 1024u * 1024u ||
+        selected.max_tcp_backlog > 1024u)
         return NULL;
     network = (FlatVirtualNet *)calloc(1, sizeof *network);
     if (!network) return NULL;
@@ -191,6 +203,45 @@ FlatVirtualNet *flat_virtual_net_create(const FlatVirtualNetConfig *config) {
     network->next_ephemeral_port = selected.ephemeral_port_first;
     network->next_tcp_ephemeral_port = selected.ephemeral_port_first;
     return network;
+}
+
+static void stats_add_size(size_t *value, size_t add) {
+    if (SIZE_MAX - *value < add) *value = SIZE_MAX;
+    else *value += add;
+}
+
+int flat_virtual_net_get_stats(const FlatVirtualNet *network,
+                               FlatVirtualNetStats *out_stats) {
+    size_t i;
+    const FlatVirtualTcpListener *listener;
+    const FlatVirtualTcpPeer *peer;
+    if (!network || !out_stats) return FLAT_VIRTUAL_NET_INVALID;
+    memset(out_stats, 0, sizeof *out_stats);
+    out_stats->limit_endpoints = network->config.max_endpoints;
+    out_stats->limit_udp_datagrams_per_endpoint =
+        network->config.max_queued_datagrams_per_endpoint;
+    out_stats->limit_udp_bytes_per_endpoint = network->config.max_queued_bytes_per_endpoint;
+    out_stats->limit_tcp_bytes_per_peer = network->config.max_tcp_queued_bytes_per_peer;
+    out_stats->limit_tcp_bytes_total = network->config.max_tcp_queued_bytes_total;
+    out_stats->limit_tcp_backlog = network->config.max_tcp_backlog;
+    out_stats->udp_backpressure_events = network->udp_backpressure_events;
+    out_stats->tcp_backpressure_events = network->tcp_backpressure_events;
+    for (i = 0; i < network->config.max_endpoints; ++i) {
+        const FlatVirtualEndpoint *endpoint = &network->endpoints[i];
+        if (!endpoint->active) continue;
+        out_stats->udp_endpoints++;
+        stats_add_size(&out_stats->udp_queued_datagrams, endpoint->queued_datagrams);
+        stats_add_size(&out_stats->udp_queued_bytes, endpoint->queued_bytes);
+    }
+    for (listener = network->tcp_listeners; listener; listener = listener->next) {
+        if (listener->active) out_stats->tcp_listeners++;
+        stats_add_size(&out_stats->tcp_pending_accepts, listener->pending_count);
+    }
+    for (peer = network->tcp_peers; peer; peer = peer->next) {
+        if (!peer->closed) out_stats->tcp_peers++;
+    }
+    out_stats->tcp_queued_bytes = network->tcp_queued_bytes;
+    return FLAT_VIRTUAL_NET_OK;
 }
 
 int flat_virtual_net_destroy(FlatVirtualNet *network) {
@@ -292,7 +343,11 @@ int flat_virtual_net_udp_send_to(FlatVirtualNet *network, uint64_t socket_id,
                  (destination->queued_bytes > network->config.max_queued_bytes_per_endpoint
                       ? network->config.max_queued_bytes_per_endpoint
                       : destination->queued_bytes))
+    {
+        if (network->udp_backpressure_events != UINT64_MAX)
+            network->udp_backpressure_events++;
         return FLAT_VIRTUAL_NET_BACKPRESSURE;
+    }
     if (length > (size_t)-1 - sizeof *packet) return FLAT_VIRTUAL_NET_INVALID;
     packet = (FlatVirtualDatagram *)malloc(sizeof *packet + length);
     if (!packet) return FLAT_VIRTUAL_NET_CAPACITY;
@@ -431,6 +486,36 @@ static FlatVirtualTcpListener *tcp_find_listener(FlatVirtualNet *network,
     return NULL;
 }
 
+static void tcp_remember_stopped_listener(FlatVirtualNet *network, uint64_t id) {
+    if (!network || !id) return;
+    network->tcp_stopped_listener_ids[network->tcp_stopped_listener_next] = id;
+    network->tcp_stopped_listener_next =
+        (network->tcp_stopped_listener_next + 1u) % FLAT_VIRTUAL_TCP_STOPPED_HISTORY;
+}
+
+static int tcp_was_recently_stopped(const FlatVirtualNet *network, uint64_t id) {
+    size_t i;
+    if (!network || !id) return 0;
+    for (i = 0; i < FLAT_VIRTUAL_TCP_STOPPED_HISTORY; ++i)
+        if (network->tcp_stopped_listener_ids[i] == id) return 1;
+    return 0;
+}
+
+static void tcp_listener_unlink_free(FlatVirtualNet *network,
+                                     FlatVirtualTcpListener *listener) {
+    FlatVirtualTcpListener **link;
+    if (!network || !listener) return;
+    for (link = &network->tcp_listeners; *link; link = &(*link)->next) {
+        if (*link == listener) {
+            *link = listener->next;
+            if (network->tcp_handle_count) network->tcp_handle_count--;
+            break;
+        }
+    }
+    tcp_remember_stopped_listener(network, listener->id);
+    free(listener);
+}
+
 static FlatVirtualTcpPeer *tcp_find_peer(FlatVirtualNet *network, uint64_t id) {
     FlatVirtualTcpPeer *peer;
     for (peer = network ? network->tcp_peers : NULL; peer; peer = peer->next)
@@ -551,6 +636,7 @@ int flat_virtual_net_tcp_listen(FlatVirtualNet *network, const char *host,
     if (!network || !host_valid(host) || !out_listener_id || !out_bound_port)
         return FLAT_VIRTUAL_NET_INVALID;
     if (!backlog) backlog = FLAT_VIRTUAL_NET_DEFAULT_TCP_BACKLOG;
+    if (backlog > network->config.max_tcp_backlog) backlog = network->config.max_tcp_backlog;
     if (backlog > network->config.max_endpoints) backlog = network->config.max_endpoints;
     if (!backlog) return FLAT_VIRTUAL_NET_CAPACITY;
     wildcard = host_equal(host, "*") || host_equal(host, "0.0.0.0");
@@ -668,7 +754,9 @@ int flat_virtual_net_tcp_accept(FlatVirtualNet *network, uint64_t listener_id,
         !remote_host_capacity || !out_remote_port)
         return FLAT_VIRTUAL_NET_INVALID;
     listener = tcp_find_listener(network, listener_id);
-    if (!listener) return FLAT_VIRTUAL_NET_NOT_FOUND;
+    if (!listener)
+        return tcp_was_recently_stopped(network, listener_id)
+            ? FLAT_VIRTUAL_NET_EMPTY : FLAT_VIRTUAL_NET_NOT_FOUND;
     peer = listener->pending_head;
     if (!peer) return FLAT_VIRTUAL_NET_EMPTY;
     if (strlen(peer->local_host) + 1u > local_host_capacity ||
@@ -744,8 +832,11 @@ int flat_virtual_net_tcp_send(FlatVirtualNet *network, uint64_t peer_id,
     if (!destination || destination->closed || destination->peer_closed)
         return FLAT_VIRTUAL_NET_CLOSED;
     if (length > destination->incoming_limit - destination->incoming_length ||
-        length > network->config.max_tcp_queued_bytes_total - network->tcp_queued_bytes)
+        length > network->config.max_tcp_queued_bytes_total - network->tcp_queued_bytes) {
+        if (network->tcp_backpressure_events != UINT64_MAX)
+            network->tcp_backpressure_events++;
         return FLAT_VIRTUAL_NET_BACKPRESSURE;
+    }
     if (!length) return FLAT_VIRTUAL_NET_OK;
     if (tcp_peer_reserve(destination, destination->incoming_length + length) != 0)
         return FLAT_VIRTUAL_NET_CAPACITY;
@@ -877,6 +968,7 @@ int flat_virtual_net_tcp_stop(FlatVirtualNet *network, uint64_t listener_id) {
         tcp_peer_unlink_free(network, peer);
         peer = next;
     }
+    tcp_listener_unlink_free(network, listener);
     return FLAT_VIRTUAL_NET_OK;
 }
 
@@ -884,7 +976,8 @@ int flat_virtual_net_tcp_listener_state(const FlatVirtualNet *network,
                                         uint64_t listener_id) {
     FlatVirtualTcpListener *listener = tcp_find_listener((FlatVirtualNet *)network,
                                                           listener_id);
-    return listener ? (listener->active ? 1 : 2) : 0;
+    if (listener) return listener->active ? 1 : 2;
+    return tcp_was_recently_stopped(network, listener_id) ? 2 : 0;
 }
 
 int flat_virtual_net_tcp_peer_state(const FlatVirtualNet *network,
@@ -904,7 +997,10 @@ int flat_virtual_net_tcp_pending_accepts(const FlatVirtualNet *network,
     if (out_pending) *out_pending = 0;
     if (!network || !listener_id || !out_pending) return FLAT_VIRTUAL_NET_INVALID;
     listener = tcp_find_listener((FlatVirtualNet *)network, listener_id);
-    if (!listener) return FLAT_VIRTUAL_NET_NOT_FOUND;
+    if (!listener) {
+        if (tcp_was_recently_stopped(network, listener_id)) return FLAT_VIRTUAL_NET_OK;
+        return FLAT_VIRTUAL_NET_NOT_FOUND;
+    }
     *out_pending = listener->pending_count;
     return FLAT_VIRTUAL_NET_OK;
 }

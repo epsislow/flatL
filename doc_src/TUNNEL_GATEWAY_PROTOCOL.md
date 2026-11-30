@@ -46,6 +46,7 @@ UDP payload <= 65,507 bytes plus its metadata).
 | 4 | AUTH_ERROR | control |
 | 5 | PING | control |
 | 6 | PONG | control |
+| 7 | HELLO_ACK | control; selected protocol version:u16 |
 | 16 | TCP_OPEN | new TCP channel |
 | 17 | TCP_OPENED | TCP channel |
 | 18 | TCP_DATA | TCP channel |
@@ -97,9 +98,12 @@ following before enabling forwarding:
 - A WebSocket session loss invalidates all channel mappings and closes all
   gateway sockets; reconnect creates a new session.
 
-The next implementation slice defines operation-specific payload schemas,
-authentication/version negotiation and the session/channel state machine, then
-uses the existing native WebSocket server transport for the standalone gateway.
+The operation payload schemas and server-side session/channel state primitive
+are implemented. Archive 488 adds the transport-independent client adapter;
+archive 489 adds the paired gateway adapter and an in-memory client/gateway
+interoperability test for HELLO/HELLO_ACK/AUTH/AUTH_OK and authenticated
+operations. Neither adapter is yet bound to the native/browser WebSocket
+implementations or a runnable relay server.
 
 ## Session handshake and authentication payloads
 
@@ -110,9 +114,10 @@ on control channel `0`:
    `max_version:u16`, both big-endian. The range must include version 1.
 2. Server selects version 1. The negotiated version is retained in the
    session; an unsupported or malformed range is rejected without advancing
-   state. (The WebSocket adapter is responsible for sending the response
-   `HELLO` containing the selected version as a two-byte big-endian value.)
-3. Client `AUTH`: `token_length:u16` followed by exactly that many token bytes.
+   state. The server replies with `HELLO_ACK` (frame type 7), whose payload is
+   the selected version as a two-byte big-endian value.
+3. After validating `HELLO_ACK`, client sends `AUTH`: `token_length:u16`
+   followed by exactly that many token bytes.
    Token length is 1–256 bytes. No trailing bytes are permitted.
 4. The gateway-provided verifier validates the borrowed token bytes. On
    success the session becomes authenticated; on failure it remains in the
@@ -120,8 +125,9 @@ on control channel `0`:
    moves the session to CLOSING. The session layer never stores or logs token
    bytes. The gateway verifier must use
    `flat_tunnel_constant_time_equal()` when comparing a configured credential.
-5. Server `AUTH_OK` has an empty payload. `AUTH_ERROR` is reserved for a
-   gateway response; its structured error payload is not yet implemented.
+5. Server `AUTH_OK` has an empty payload. `AUTH_ERROR` carries a nonzero
+   status, diagnostic length and diagnostic bytes as defined in
+   `TUNNEL_OPERATION_MESSAGES.md`.
 
 All handshake frames must use protocol version 1, channel ID 0 and zero flags.
 AUTH before successful HELLO, duplicate HELLO, and any channel operation before
@@ -158,3 +164,6 @@ authentication success/failure and three-attempt lockout, constant-time
 credential comparison contract, TCP half-close transitions, UDP/listener close,
 unknown/stale channel IDs, active-channel capacity, monotonic channel IDs and
 session-wide teardown.
+
+
+For the native transport wrappers added in archive 490, see [Native Tunnel WebSocket Binding](TUNNEL_WEBSOCKET_NATIVE.md). The browser event-client adapter and runnable relay remain separate future steps.

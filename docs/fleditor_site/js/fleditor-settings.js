@@ -13,6 +13,8 @@
   let terminalPrefs = T.loadTerminalPrefs();
   /** @type {ReturnType<typeof T.loadHttpPrefs>} */
   let httpPrefs = T.loadHttpPrefs();
+  /** @type {ReturnType<typeof T.loadNetworkPrefs>} */
+  let networkPrefs = T.loadNetworkPrefs();
   /** @type {ReturnType<typeof T.loadEnvPrefs>} */
   let envPrefs = T.loadEnvPrefs();
   let editingEnvKey = null;
@@ -36,6 +38,8 @@
   let getWasmToolchainVersion = null;
   /** @type {null | (() => string | null)} */
   let getWasmMods = null;
+  let getWasmModule = null;
+  let networkingStatsTimer = null;
 
   let dialog = null;
   let themeSelect = null;
@@ -257,6 +261,7 @@
         editor: 'Editor',
         terminal: 'Terminal',
         http: 'HTTP',
+        networking: 'Networking',
         env: 'Env',
         path: 'Path',
         about: 'About',
@@ -268,6 +273,10 @@
     }
     if (sectionId === 'http') {
       refreshHttpPanel();
+    }
+    if (sectionId === 'networking') {
+      refreshNetworkingPanel();
+      refreshNetworkingStats();
     }
     if (sectionId === 'env') {
       refreshEnvPanel();
@@ -328,6 +337,157 @@
       cross.checked = httpPrefs.allowCrossOrigin !== false;
     }
     applyHttpPrefs();
+  }
+
+  function refreshNetworkingPanel() {
+    networkPrefs = T.loadNetworkPrefs();
+    const fields = {
+      settingsNetSimulatorEnabled: 'simulatorEnabled',
+      settingsNetTcpEnabled: 'tcpEnabled',
+      settingsNetUdpEnabled: 'udpEnabled',
+      settingsNetMaxEndpoints: 'maxEndpoints',
+      settingsNetUdpMaxDatagrams: 'udpMaxDatagrams',
+      settingsNetUdpMaxBytes: 'udpMaxBytes',
+      settingsNetTcpMaxPeerBytes: 'tcpMaxPeerBytes',
+      settingsNetTcpMaxTotalBytes: 'tcpMaxTotalBytes',
+      settingsNetTcpMaxBacklog: 'tcpMaxBacklog',
+      settingsNetEphemeralPortFirst: 'ephemeralPortFirst',
+      settingsNetEphemeralPortLast: 'ephemeralPortLast',
+    };
+    Object.keys(fields).forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const key = fields[id];
+      if (el.type === 'checkbox') el.checked = !!networkPrefs[key];
+      else el.value = String(networkPrefs[key]);
+    });
+    syncNetworkingFieldsDisabled();
+    const status = document.getElementById('settingsNetStatus');
+    if (status) {
+      status.textContent = networkPrefs.simulatorEnabled
+        ? 'Enabled. TCP: ' + (networkPrefs.tcpEnabled ? 'on' : 'off') +
+          '; UDP: ' + (networkPrefs.udpEnabled ? 'on' : 'off') +
+          '. Saved preferences are applied before the next Run.'
+        : 'Disabled. Socket APIs are unavailable in the WASM run until the simulator is enabled.';
+    }
+  }
+
+  function formatNetworkBytes(value) {
+    const n = Math.max(0, Number(value) || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MiB';
+  }
+
+  function refreshNetworkingStats() {
+    const summary = document.getElementById('settingsNetLiveSummary');
+    if (!summary) return;
+    const Module = getWasmModule ? getWasmModule() : null;
+    if (!Module || typeof Module.ccall !== 'function') {
+      summary.textContent = 'WASM module is not loaded yet.';
+      return;
+    }
+    try {
+      const raw = Module.ccall('flat_wasm_virtual_net_stats_json', 'string', [], []);
+      const stats = raw ? JSON.parse(raw) : null;
+      if (!stats || stats.ok !== true) {
+        summary.textContent = 'Runtime statistics are unavailable. Rebuild FLEditor WASM.';
+        return;
+      }
+      const values = {
+        settingsNetStatTcpListeners: stats.tcpListeners,
+        settingsNetStatTcpPeers: stats.tcpPeers,
+        settingsNetStatTcpPending: stats.tcpPendingAccepts,
+        settingsNetStatTcpBytes: formatNetworkBytes(stats.tcpQueuedBytes),
+        settingsNetStatTcpBackpressure: stats.tcpBackpressure,
+        settingsNetStatUdpEndpoints: stats.udpEndpoints,
+        settingsNetStatUdpDatagrams: stats.udpQueuedDatagrams,
+        settingsNetStatUdpBytes: formatNetworkBytes(stats.udpQueuedBytes),
+        settingsNetStatUdpBackpressure: stats.udpBackpressure,
+      };
+      Object.keys(values).forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(values[id] == null ? 0 : values[id]);
+      });
+      summary.textContent = stats.enabled
+        ? 'Simulator active · TCP ' + (stats.tcpEnabled ? 'enabled' : 'disabled') +
+          ' · UDP ' + (stats.udpEnabled ? 'enabled' : 'disabled')
+        : 'Simulator disabled. No virtual endpoints are currently available.';
+    } catch (_e) {
+      summary.textContent = 'Could not read runtime statistics.';
+    }
+  }
+
+  function syncNetworkingFieldsDisabled() {
+    const simulator = document.getElementById('settingsNetSimulatorEnabled');
+    const tcp = document.getElementById('settingsNetTcpEnabled');
+    const udp = document.getElementById('settingsNetUdpEnabled');
+    const simOn = !simulator || simulator.checked;
+    if (tcp) tcp.disabled = !simOn;
+    if (udp) udp.disabled = !simOn;
+    [
+      'settingsNetMaxEndpoints', 'settingsNetEphemeralPortFirst', 'settingsNetEphemeralPortLast',
+    ].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !simOn;
+    });
+    [
+      'settingsNetTcpMaxPeerBytes', 'settingsNetTcpMaxTotalBytes', 'settingsNetTcpMaxBacklog',
+    ].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !simOn || (tcp && !tcp.checked);
+    });
+    [
+      'settingsNetUdpMaxDatagrams', 'settingsNetUdpMaxBytes',
+    ].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !simOn || (udp && !udp.checked);
+    });
+  }
+
+  function saveNetworkingFromForm() {
+    const value = function (id) {
+      const el = document.getElementById(id);
+      return el ? el.value : '';
+    };
+    const checked = function (id) {
+      const el = document.getElementById(id);
+      return !!(el && el.checked);
+    };
+    networkPrefs = T.saveNetworkPrefs(null, {
+      simulatorEnabled: checked('settingsNetSimulatorEnabled'),
+      tcpEnabled: checked('settingsNetTcpEnabled'),
+      udpEnabled: checked('settingsNetUdpEnabled'),
+      maxEndpoints: Number(value('settingsNetMaxEndpoints')),
+      udpMaxDatagrams: Number(value('settingsNetUdpMaxDatagrams')),
+      udpMaxBytes: Number(value('settingsNetUdpMaxBytes')),
+      tcpMaxPeerBytes: Number(value('settingsNetTcpMaxPeerBytes')),
+      tcpMaxTotalBytes: Number(value('settingsNetTcpMaxTotalBytes')),
+      tcpMaxBacklog: Number(value('settingsNetTcpMaxBacklog')),
+      ephemeralPortFirst: Number(value('settingsNetEphemeralPortFirst')),
+      ephemeralPortLast: Number(value('settingsNetEphemeralPortLast')),
+    });
+    refreshNetworkingPanel();
+  }
+
+  function applyNetworkingToWasm(Module) {
+    networkPrefs = T.loadNetworkPrefs();
+    if (!Module || typeof Module.ccall !== 'function') return false;
+    try {
+      const rc = Module.ccall(
+        'flat_wasm_virtual_net_configure', 'number',
+        ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
+        [networkPrefs.simulatorEnabled ? 1 : 0, networkPrefs.tcpEnabled ? 1 : 0,
+          networkPrefs.udpEnabled ? 1 : 0, networkPrefs.maxEndpoints,
+          networkPrefs.udpMaxDatagrams, networkPrefs.udpMaxBytes,
+          networkPrefs.tcpMaxPeerBytes, networkPrefs.tcpMaxTotalBytes,
+          networkPrefs.tcpMaxBacklog, networkPrefs.ephemeralPortFirst,
+          networkPrefs.ephemeralPortLast]
+      );
+      return rc === 0;
+    } catch (_e) {
+      return false;
+    }
   }
 
   function findEnvEntryIndex(key) {
@@ -578,6 +738,7 @@
     editorPrefs = T.loadEditorPrefs();
     terminalPrefs = T.loadTerminalPrefs();
     httpPrefs = T.loadHttpPrefs();
+    networkPrefs = T.loadNetworkPrefs();
     const editorFont = document.getElementById('settingsEditorFontSize');
     const editorLines = document.getElementById('settingsEditorLineNumbers');
     const editorTab = document.getElementById('settingsEditorTabSize');
@@ -625,6 +786,7 @@
       httpCross.checked = httpPrefs.allowCrossOrigin !== false;
     }
     applyHttpPrefs();
+    refreshNetworkingPanel();
   }
 
   function syncTerminalRunLimitFieldsDisabled() {
@@ -662,7 +824,7 @@
       resetAllBtn.addEventListener('click', async function () {
         if (
           !window.confirm(
-            'Reset all settings? Theme, editor, terminal, HTTP, Env, and Path preferences will return to defaults. Project and panel layout are not affected.'
+            'Reset all settings? Theme, editor, terminal, HTTP, Networking, Env, and Path preferences will return to defaults. Project and panel layout are not affected.'
           )
         ) {
           return;
@@ -672,6 +834,7 @@
         editorPrefs = defaults.editorPrefs;
         terminalPrefs = defaults.terminalPrefs;
         httpPrefs = defaults.httpPrefs || Object.assign({}, T.DEFAULT_HTTP_PREFS);
+        networkPrefs = defaults.networkPrefs || Object.assign({}, T.DEFAULT_NETWORK_PREFS);
         envPrefs =
           defaults.envPrefs ||
           Object.assign({}, T.DEFAULT_ENV_PREFS, { entries: [] });
@@ -684,6 +847,7 @@
         applyTerminalPrefs();
         applyHttpPrefs();
         refreshHttpPanel();
+        refreshNetworkingPanel();
         refreshEnvPanel();
         refreshPathPanel();
         if (showAlertFn) {
@@ -865,6 +1029,20 @@
       });
     }
 
+    const networkRefresh = document.getElementById('settingsNetRefresh');
+    if (networkRefresh) networkRefresh.addEventListener('click', refreshNetworkingStats);
+
+    [
+      'settingsNetSimulatorEnabled', 'settingsNetTcpEnabled', 'settingsNetUdpEnabled',
+      'settingsNetMaxEndpoints', 'settingsNetUdpMaxDatagrams', 'settingsNetUdpMaxBytes',
+      'settingsNetTcpMaxPeerBytes', 'settingsNetTcpMaxTotalBytes', 'settingsNetTcpMaxBacklog',
+      'settingsNetEphemeralPortFirst', 'settingsNetEphemeralPortLast',
+    ].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', saveNetworkingFromForm);
+    });
+
     const envArgs = document.getElementById('settingsEnvProgramArgs');
     if (envArgs) {
       envArgs.addEventListener('change', function () {
@@ -971,11 +1149,13 @@
     showAlertFn = options.showAlert || null;
     getWasmToolchainVersion = options.getWasmToolchainVersion || null;
     getWasmMods = options.getWasmMods || null;
+    getWasmModule = options.getWasmModule || null;
 
     themeState = T.loadThemeState();
     editorPrefs = T.loadEditorPrefs();
     terminalPrefs = T.loadTerminalPrefs();
     httpPrefs = T.loadHttpPrefs();
+    networkPrefs = T.loadNetworkPrefs();
     envPrefs = T.loadEnvPrefs();
     pathPrefs = T.loadPathPrefs();
     applyHttpPrefs();
@@ -985,6 +1165,12 @@
     }
 
     initSettingsModal();
+    if (!networkingStatsTimer && typeof global.setInterval === 'function') {
+      networkingStatsTimer = global.setInterval(function () {
+        const section = document.getElementById('settingsSectionNetworking');
+        if (dialog && dialog.open && section && !section.hidden) refreshNetworkingStats();
+      }, 1000);
+    }
   }
 
   function getTerminalPrefs() {
@@ -993,6 +1179,10 @@
 
   function getHttpPrefs() {
     return httpPrefs;
+  }
+
+  function getNetworkPrefs() {
+    return T.loadNetworkPrefs();
   }
 
   function getEnvPrefs() {
@@ -1099,6 +1289,9 @@
     init,
     getTerminalPrefs,
     getHttpPrefs,
+    getNetworkPrefs,
+    applyNetworkingToWasm,
+    refreshNetworkingStats,
     getEnvPrefs,
     getPathPrefs,
     splitProgramArgs,

@@ -14,11 +14,30 @@ extern "C" {
 #define FLAT_VIRTUAL_NET_DEFAULT_QUEUE_DATAGRAMS 256u
 #define FLAT_VIRTUAL_NET_DEFAULT_QUEUE_BYTES (1024u * 1024u)
 #define FLAT_VIRTUAL_NET_DEFAULT_TCP_BACKLOG 16u
+#define FLAT_VIRTUAL_NET_DEFAULT_MAX_TCP_BACKLOG 1024u
 #define FLAT_VIRTUAL_NET_DEFAULT_TCP_QUEUE_BYTES_TOTAL (16u * 1024u * 1024u)
 
 typedef struct FlatVirtualNet FlatVirtualNet;
 typedef void (*FlatVirtualNetUdpNotify)(void *user, uint64_t socket_id);
 typedef void (*FlatVirtualNetTcpNotify)(void *user, uint64_t handle_id);
+
+typedef struct FlatVirtualNetStats {
+    size_t udp_endpoints;
+    size_t udp_queued_datagrams;
+    size_t udp_queued_bytes;
+    size_t tcp_listeners;
+    size_t tcp_peers;
+    size_t tcp_pending_accepts;
+    size_t tcp_queued_bytes;
+    uint64_t udp_backpressure_events;
+    uint64_t tcp_backpressure_events;
+    size_t limit_endpoints;
+    size_t limit_udp_datagrams_per_endpoint;
+    size_t limit_udp_bytes_per_endpoint;
+    size_t limit_tcp_bytes_per_peer;
+    size_t limit_tcp_bytes_total;
+    size_t limit_tcp_backlog;
+} FlatVirtualNetStats;
 
 typedef struct FlatVirtualNetConfig {
     size_t max_endpoints;
@@ -28,6 +47,7 @@ typedef struct FlatVirtualNetConfig {
     uint16_t ephemeral_port_last;
     size_t max_tcp_queued_bytes_per_peer; /* default 1 MiB */
     size_t max_tcp_queued_bytes_total;    /* default 16 MiB */
+    size_t max_tcp_backlog;               /* zero selects compatibility ceiling 1024 */
 } FlatVirtualNetConfig;
 
 typedef enum FlatVirtualNetResult {
@@ -49,6 +69,8 @@ typedef enum FlatVirtualNetResult {
  * Multiple runtimes can share one instance to communicate in the same virtual LAN. */
 FlatVirtualNet *flat_virtual_net_create(const FlatVirtualNetConfig *config);
 int flat_virtual_net_destroy(FlatVirtualNet *network);
+/* Snapshot current resource usage and cumulative backpressure counts. */
+int flat_virtual_net_get_stats(const FlatVirtualNet *network, FlatVirtualNetStats *out_stats);
 
 /* Bind host/port. "*" and "0.0.0.0" bind all virtual IPv4 hosts. Port zero
  * allocates from the configured ephemeral range. Host names are logical labels;
@@ -104,7 +126,8 @@ int flat_virtual_net_udp_pending(const FlatVirtualNet *network,
  * tcp_shutdown_write preserves already queued bytes and signals EOF after them.
  * tcp_close is abortive and discards unread bytes at the remote peer. Stopping
  * a listener rejects new connects and closes pending, not-yet-accepted peers;
- * already accepted peers remain alive.
+ * already accepted peers remain alive. Stopped listener state is retained in
+ * a bounded 64-ID history; older stopped IDs eventually become unknown.
  */
 int flat_virtual_net_tcp_listen(FlatVirtualNet *network, const char *host,
                                 uint16_t port, size_t backlog,

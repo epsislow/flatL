@@ -36,6 +36,51 @@ void flat_wasm_set_run_limits(unsigned max_jumps, unsigned max_steps, int no_jum
     g_wasm_run_limits.no_jump_limit = no_jump_limit ? 1 : 0;
 }
 
+int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,
+                                    unsigned max_endpoints, unsigned udp_max_datagrams,
+                                    unsigned udp_max_bytes, unsigned tcp_max_peer_bytes,
+                                    unsigned tcp_max_total_bytes, unsigned tcp_max_backlog,
+                                    unsigned ephemeral_port_first, unsigned ephemeral_port_last) {
+    FlatVirtualNetConfig config;
+    memset(&config, 0, sizeof config);
+    config.max_endpoints = (size_t)max_endpoints;
+    config.max_queued_datagrams_per_endpoint = (size_t)udp_max_datagrams;
+    config.max_queued_bytes_per_endpoint = (size_t)udp_max_bytes;
+    config.max_tcp_queued_bytes_per_peer = (size_t)tcp_max_peer_bytes;
+    config.max_tcp_queued_bytes_total = (size_t)tcp_max_total_bytes;
+    config.max_tcp_backlog = (size_t)tcp_max_backlog;
+    config.ephemeral_port_first = (uint16_t)ephemeral_port_first;
+    config.ephemeral_port_last = (uint16_t)ephemeral_port_last;
+    return flat_runtime_wasm_virtual_net_configure(enabled, tcp_enabled, udp_enabled, &config);
+}
+
+const char *flat_wasm_virtual_net_stats_json(void) {
+    static char json[768];
+    FlatVirtualNetStats stats;
+    int enabled = 0, tcp_enabled = 0, udp_enabled = 0;
+    if (flat_runtime_wasm_virtual_net_get_stats(&stats, &enabled,
+            &tcp_enabled, &udp_enabled) != 0) {
+        return "{\"ok\":false}";
+    }
+    (void)snprintf(json, sizeof json,
+        "{\"ok\":true,\"enabled\":%s,\"tcpEnabled\":%s,\"udpEnabled\":%s,"
+        "\"udpEndpoints\":%llu,\"udpQueuedDatagrams\":%llu,\"udpQueuedBytes\":%llu,"
+        "\"tcpListeners\":%llu,\"tcpPeers\":%llu,\"tcpPendingAccepts\":%llu,"
+        "\"tcpQueuedBytes\":%llu,\"udpBackpressure\":%llu,\"tcpBackpressure\":%llu}",
+        enabled ? "true" : "false", tcp_enabled ? "true" : "false",
+        udp_enabled ? "true" : "false",
+        (unsigned long long)stats.udp_endpoints,
+        (unsigned long long)stats.udp_queued_datagrams,
+        (unsigned long long)stats.udp_queued_bytes,
+        (unsigned long long)stats.tcp_listeners,
+        (unsigned long long)stats.tcp_peers,
+        (unsigned long long)stats.tcp_pending_accepts,
+        (unsigned long long)stats.tcp_queued_bytes,
+        (unsigned long long)stats.udp_backpressure_events,
+        (unsigned long long)stats.tcp_backpressure_events);
+    return json;
+}
+
 void flat_wasm_env_clear(void) {
     flat_env_reset();
     flat_env_set_use_process(0);

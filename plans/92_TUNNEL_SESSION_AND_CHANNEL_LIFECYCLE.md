@@ -38,3 +38,8 @@ Before these primitives are connected to a WebSocket transport, specify:
 
 No standalone gateway server or local installation is in scope for the default
 FLEditor simulator experience. Relay deployment remains optional and separate.
+
+
+## Operational workflow and documentation contract
+
+Archive 486 adds `doc_src/REMOTE_TUNNEL_OPERATIONS.md` and plan 101. They define the required separation between FLEditor Connect/Disconnect and relay service start/stop, hosted versus self-hosted relay configuration, token handling, graceful shutdown, reconnect semantics, security policy and troubleshooting. These are target behaviors, not currently available commands: the WebSocket client, relay executable, CLI/config schema and FLEditor remote controls are still unimplemented. Exact operational commands must be documented only after the actual relay interface is implemented and tested.

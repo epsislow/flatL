@@ -2804,3 +2804,208 @@ while processing #45, but #45 passed when run alone and no assertion failure
 was reported. The user had already confirmed all 145 tests passed on Termux
 before this archive. The native TCP backend and FlatL TCP task bridge are
 unchanged. Runtime virtual TCP integration is the next step.
+
+
+## Networking checkpoint — archive 481: FlatRuntime virtual TCP adapter
+
+- Added `FlatRuntimeVirtualTcp` in `include/flat_runtime_virtual_tcp.h` and
+  `src/common/flat_runtime_virtual_tcp.c`, attached to an externally owned
+  shared `FlatVirtualNet`.
+- Added runtime-owned source IDs for TCP listeners and peers; accepted peers
+  publish the established connection metadata and open event. Client peers
+  publish open; receive events retain the native TCP payload (`transport`,
+  `data`, `eof`). Error and close events use the standard event broker.
+- Implemented listener/connect/accept bridge operations, send/backpressure,
+  independent write-half shutdown, peer/listener state and close/stop lifecycle.
+- Receive delivery uses non-consuming peek followed by event publication and
+  consume. WAIT backpressure pauses the peer and `flat_runtime_event_next()`
+  automatically resumes it. Fatal publication failures close the peer rather
+  than consuming bytes silently.
+- Routed the existing `FlatTaskNativeBridge` TCP callbacks through the virtual
+  adapter when attached. Native builds without a virtual adapter continue to
+  call the existing POSIX/Winsock `flat_runtime_tcp_*` implementation.
+- FLEditor's one-shot WASM runtime now attaches TCP and UDP adapters to the same
+  module-lifetime virtual network. `Makefile.wasm` includes the TCP adapter
+  source and still excludes native OS TCP transport sources.
+- Added `flvm#147`: two independent runtimes share one network and validate
+  connection/open events, embedded-NUL byte streams, 256-event queue
+  backpressure and recovery, half-close, reverse-direction response, EOF and
+  teardown. Added plan 97 and updated plans 90/91/96, roadmap, plan index and
+  virtual-network documentation.
+
+Validation: `flvm[15,141-147]` PASS (8/8); `make -j2 all` PASS; direct
+`test-runtime-virtual-tcp-bridge` PASS. The supplied workspace has no `.git`
+metadata. The user's confirmed full Termux/WASM rebuild for archive 479
+predates this TCP adapter; archive 481 still requires a fresh Termux `rebuild`
+and browser TCP E2E. Native TCP behavior is unchanged.
+
+
+## Networking checkpoint — archive 482: FlatL virtual TCP E2E
+
+- Added `flvm#148`, compiling and executing a normal FlatL TCP echo program
+  against a runtime with an attached in-memory `FlatVirtualNet`.
+- The program registers the listener's `socket/connection` handler, obtains
+  the accepted peer source, registers both peer receive handlers, sends two
+  separate client writes, then half-closes the client write side.
+- The server echoes each received stream chunk, waits for EOF, and half-closes
+  its own write side. The client concatenates receive chunks and validates the
+  complete response at EOF; it does not assume TCP message framing.
+- Added the same source as
+  `docs/fleditor_site/examples/virtual_tcp_echo_half_close.fl` and registered
+  it in the FLEditor starter manifest and examples README.
+- Added plan 98 and updated plan 97, plans 90/91/96, roadmap and virtual
+  networking documentation.
+
+Validation: `flvm#148` PASS; the full relevant regression set, build, docs,
+FLEditor example smoke test and strict WASM source checks are recorded in the
+archive 482 handoff. The supplied workspace has no `.git` metadata. The user
+confirmed archive 479's full WASM rebuild before the TCP adapter existed; a
+fresh Emscripten rebuild and browser TCP example run are still required.
+Native TCP behavior is unchanged.
+
+
+## Networking checkpoint — archive 483: virtual TCP multi-client and lifecycle hardening
+
+- Extended `flvm#146`'s transport-core harness and added `flvm#149` to validate
+  24 simultaneous client connections, accept metadata, per-peer stream
+  isolation, interleaved request/reply traffic and embedded-NUL byte fidelity.
+- Verified that closing one client affects only its paired server peer, and
+  that stopping the listener rejects new connects while already accepted
+  connections continue to exchange data.
+- Fixed a listener lifecycle leak: `flat_virtual_net_tcp_stop()` now unlinks
+  and frees the stopped listener and decrements `tcp_handle_count`. The
+  previous implementation retained one listener object and one handle slot
+  per listener ever stopped, which could exhaust a long-running browser
+  simulator after repeated listen/stop cycles.
+- Added a fixed 64-ID stopped-listener history. Recent stopped IDs still report
+  state 2; pending-accept inspection returns zero and accept returns EMPTY.
+  Older IDs age out and become unknown. No unbounded tombstone objects remain.
+- Updated `doc_src/VIRTUAL_NETWORK.md`, plan 99, plans 90/96, roadmap and plan
+  index.
+
+Validation: `flvm#149` PASS; `flvm[15,141-149]` PASS (10/10); direct C11
+`-Wall -Wextra -Werror` build PASS; ASan+UBSan with leak detection PASS;
+`make -j2 all` PASS; `make docs` PASS (57 sections);
+`make fleditor-examples-smoke` PASS (32 files); JSON manifests PASS. The
+supplied archive has no `.git` metadata, so branch/commit status cannot be
+inspected. FLEditor Networking Settings are not yet implemented; they remain
+next, as explicitly requested, and will be added to the Settings UI rather
+than exposed only as compile-time options. Native TCP remains unchanged.
+
+
+## Current networking checkpoint — archive 484
+
+- FLEditor Settings now exposes a Networking section for simulator enable/disable, independent TCP/UDP switches, virtual endpoint capacity, UDP queue count/bytes, TCP per-peer/aggregate queue bytes, TCP listen backlog, and ephemeral port range.
+- Preferences persist under `flatl-fleditor-network-prefs`, are range-normalized, and reset with the global Settings reset.
+- Before each WASM run, the UI calls `flat_wasm_virtual_net_configure`; the WASM runtime replaces its idle shared virtual network and attaches only enabled adapters. Changes are not applied to active runs.
+- `FlatVirtualNetConfig.max_tcp_backlog` now caps listener backlog. A zero config field preserves the existing compatibility ceiling of 1024; FLEditor's default is 16.
+- `fleditor-theme-smoke`, virtual TCP core backlog coverage, native build, docs and relevant `flvm` regressions are the validation gates. A user-side Emscripten rebuild and interactive browser check remain required before marking the UI-to-WASM path fully validated.
+- Live resource counters, cross-tab networking and the optional remote tunnel remain pending.
+
+
+## Networking checkpoint — archive 485
+
+- `FlatVirtualNetStats` exposes active UDP endpoints, UDP queued datagrams/bytes, active TCP listeners, TCP peer handles, pending accepts, TCP queued bytes, configured limits and cumulative backpressure counters.
+- `flat_wasm_virtual_net_stats_json()` exports the module-lifetime WASM network snapshot.
+- Settings → Networking now displays these values and polls once per second while visible, with a manual refresh control.
+- Counters reset when the virtual network is recreated at a Run boundary. The UI distinguishes peer handles from deduplicated TCP connections.
+- Native socket backends remain unchanged. A real Emscripten rebuild and browser runtime check remain user-side validation.
+
+
+## Networking checkpoint — archive 486: remote tunnel operations documentation
+
+- Added `doc_src/REMOTE_TUNNEL_OPERATIONS.md`, covering Local Simulator versus Remote Tunnel, who starts/stops the FLEditor client and relay service, planned client settings, relay-side configuration and policy, HELLO/HELLO_ACK/AUTH connection sequence, graceful disconnect, relay shutdown, reconnect invalidation, TCP/UDP semantics over WebSocket, security and troubleshooting.
+- Added `plans/101_REMOTE_TUNNEL_OPERATIONS_AND_LIFECYCLE.md` with operational and documentation acceptance criteria. The exact relay executable, CLI flags and config schema are deliberately deferred until the relay is implemented; no guessed commands are shown.
+- Updated plans 90/92, the plan index, roadmap, `doc_src/index.json`, `doc_src/FLEDITOR.md` and `doc_src/TUNNEL_GATEWAY_PROTOCOL.md`.
+- Current implementation remains FLT1 codec plus FlatTunnelSession primitives (`flvm#141/#142`). No WebSocket tunnel client, relay executable, FLEditor Connect/Disconnect UI or runnable start/stop command exists yet. The local virtual simulator remains independent and works offline.
+
+Validation for this documentation-only checkpoint: `make docs`, JSON parsing and the existing tunnel primitive tests are the required gates. No runtime/tunnel behavior is claimed as newly implemented.
+
+
+## Networking checkpoint — archive 487: FLT1 operation payload schemas
+
+- Added `flat_tunnel_messages.h/.c` with encode/decode schemas for HELLO/AUTH,
+  auth results, PING/PONG, TCP open/listen/accept/data/half-close/close,
+  UDP bind/bound/datagram/close, WINDOW_UPDATE and ERROR.
+- Enforced exact payload lengths, channel-ID rules, ASCII/IDNA host bytes,
+  host/error limits, operation-specific port/backlog rules, nonempty TCP data,
+  zero-length UDP datagrams, maximum UDP payload and positive flow credit.
+- Decoded values borrow input frame memory; the codec allocates no payloads and
+  retains no tokens or application data.
+- Added `doc_src/TUNNEL_OPERATION_MESSAGES.md`, linked it from the protocol
+  guide and documentation index, and added plan 102.
+- Added `flvm#151` for binary round trips and invalid-input rejection.
+
+**Boundary:** this is a payload codec only. No WebSocket tunnel peer, native
+relay executable, destination authorization, forwarding, relay CLI/config,
+health endpoint or FLEditor Connect/Disconnect UI is implemented yet.
+
+
+## Networking checkpoint — archive 488: WebSocket/FLT1 client adapter
+
+- Added `FlatTunnelWsAdapter` as a transport-independent client state machine.
+  The host supplies complete binary WebSocket messages and a send callback.
+- Corrected the handshake contract to HELLO → HELLO_ACK → AUTH → AUTH_OK.
+  New FLT1 frame type 7 (`HELLO_ACK`) carries the selected v1 version as an
+  exact two-byte big-endian payload.
+- The adapter stores at most 256 token bytes temporarily while waiting for
+  HELLO_ACK, then clears them after AUTH send and on failure/close/destroy.
+- Added automatic FLT1 PING response, one outstanding client ping with strict
+  PONG nonce matching, operation dispatch only after authentication, and
+  terminal error/close handling.
+- Added `flvm#152`, API documentation and plan 103.
+
+Validation: `flvm#152`, tunnel codec/session regression tests, strict C11
+compile, sanitizer checks, full native build and docs are the archive gates.
+No actual WebSocket transport binding or relay executable is claimed.
+
+
+## Networking checkpoint — archive 489: paired FLT1 WebSocket adapters
+
+- Added `FlatTunnelWsGateway` as the server-side counterpart to the client
+  `FlatTunnelWsAdapter`. It owns a `FlatTunnelSession` per gateway peer.
+- Implemented HELLO validation, HELLO_ACK response, host-supplied AUTH
+  verification, AUTH_OK/AUTH_ERROR, authenticated operation dispatch and
+  automatic FLT1 PING/PONG. The gateway closes the peer after a rejected AUTH.
+- Added `flvm#153`: bounded in-memory queue interoperability test for successful
+  and rejected authentication, heartbeat, client-to-gateway and
+  gateway-to-client operations, and terminal lifecycle.
+- Added `doc_src/TUNNEL_WEBSOCKET_GATEWAY.md` and plan 104; updated protocol,
+  operations and adapter docs. Native and WASM source lists include the new
+  gateway module.
+
+**Not yet implemented:** actual binding to `flat_ws_transport`,
+`flat_ws_event_client_browser` or accepted native WebSocket peers; real loopback
+WebSocket test; relay executable/CLI/configuration; TCP/UDP forwarding;
+`WINDOW_UPDATE` credit accounting; destination authorization; heartbeat
+timers/reconnect; FLEditor Connect/Disconnect controls. The local virtual
+network simulator and its settings are unchanged.
+
+
+## Remote tunnel checkpoint — archive 490: native WebSocket bindings
+
+- Added `FlatTunnelWsNativeClient`, which owns `flat_ws_transport` connection
+  lifecycle, starts the FLT1 client adapter, drives received frames from a
+  serialized poll loop, handles WebSocket PING/PONG/CLOSE separately from FLT1
+  heartbeat messages, and forwards authenticated sends.
+- Added `FlatTunnelWsNativePeer`, which takes ownership of an already-upgraded
+  native server peer descriptor and binds it to `FlatTunnelWsGateway`.
+- Both wrappers preserve the caller's callback context and enforce the
+  configured maximum message size on receive.
+- Added `flvm#154`, a native loopback test that uses a real WebSocket listener,
+  client connection, HTTP Upgrade, FLT1 authentication and bidirectional TCP
+  operation messages when libcurl has `ws`/`wss` protocol support.
+- Native wrapper source is in `HTTP_SRC` and deliberately excluded from the
+  WASM source list.
+
+Validation note: the current workspace's libcurl 8.10.1 build does not advertise
+`ws`/`wss`, so the libcurl-backed native client portion reports an explicit
+runtime skip. The native gateway peer nevertheless passes a real loopback
+WebSocket handshake, authentication and TCP operation exchange using a small
+masked-frame test client. The libcurl-backed client path still requires
+execution on a WebSocket-enabled libcurl build.
+
+**Still pending:** browser event-client binding, relay listener/peer manager,
+destination authorization, TCP/UDP forwarding, WINDOW_UPDATE credit
+accounting, reconnect/heartbeat scheduling, relay executable/CLI/configuration
+and FLEditor Connect/Disconnect controls. Local Simulator remains independent.

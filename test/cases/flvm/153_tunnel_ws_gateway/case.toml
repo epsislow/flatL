@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 153
+desc = "FLT1 client and gateway adapters interoperate through the complete HELLO/HELLO_ACK/AUTH/AUTH_OK handshake and authenticated operations"
+kind = "exec"
+cmd = "make -s test-tunnel-ws-gateway TEST_BIN={tmp}/tunnel_ws_gateway_test && {tmp}/tunnel_ws_gateway_test"
+expect_exit = 0
+stdout_contains = "tunnel-ws-gateway-ok"

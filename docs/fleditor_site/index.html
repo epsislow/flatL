@@ -467,6 +467,7 @@
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="editor">Editor</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="terminal">Terminal</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="http">HTTP</button>
+        <button type="button" class="fleditor-settings-nav-btn" data-settings-section="networking">Networking</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="env">Env</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="path">Path</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="about">About</button>
@@ -555,6 +556,78 @@
                 <label for="settingsHttpAllowCrossOrigin">Cross-origin requests</label>
                 <input type="checkbox" id="settingsHttpAllowCrossOrigin" />
               </div>
+            </div>
+          </div>
+          <div id="settingsSectionNetworking" class="fleditor-settings-section" data-settings-section="networking" hidden>
+            <p class="fleditor-settings-hint">
+              Browser-local virtual network shared by FlatL runs in this FLEditor tab. It works offline and
+              does not expose operating-system sockets or accept connections from other tabs/devices.
+              Changes are saved immediately and applied before the next Run; active runs are not reconfigured.
+            </p>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetSimulatorEnabled">Virtual network simulator</label>
+              <input type="checkbox" id="settingsNetSimulatorEnabled" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetTcpEnabled">TCP transport</label>
+              <input type="checkbox" id="settingsNetTcpEnabled" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetUdpEnabled">UDP transport</label>
+              <input type="checkbox" id="settingsNetUdpEnabled" />
+            </div>
+            <p class="fleditor-settings-hint">Resource limits (bytes unless noted). A setting of 1 or more is required.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetMaxEndpoints">Maximum endpoints per transport</label>
+              <input type="number" id="settingsNetMaxEndpoints" min="1" max="65536" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetUdpMaxDatagrams">UDP datagrams per endpoint</label>
+              <input type="number" id="settingsNetUdpMaxDatagrams" min="1" max="1048576" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetUdpMaxBytes">UDP queued bytes per endpoint</label>
+              <input type="number" id="settingsNetUdpMaxBytes" min="1" max="67108864" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetTcpMaxPeerBytes">TCP queued bytes per peer</label>
+              <input type="number" id="settingsNetTcpMaxPeerBytes" min="1" max="67108864" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetTcpMaxTotalBytes">TCP total queued bytes</label>
+              <input type="number" id="settingsNetTcpMaxTotalBytes" min="1" max="268435456" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetTcpMaxBacklog">TCP maximum listen backlog</label>
+              <input type="number" id="settingsNetTcpMaxBacklog" min="1" max="1024" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetEphemeralPortFirst">Ephemeral port first</label>
+              <input type="number" id="settingsNetEphemeralPortFirst" min="1024" max="65535" step="1" />
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsNetEphemeralPortLast">Ephemeral port last</label>
+              <input type="number" id="settingsNetEphemeralPortLast" min="1024" max="65535" step="1" />
+            </div>
+            <p id="settingsNetStatus" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
+            <div class="fleditor-network-live" aria-live="polite">
+              <div class="fleditor-network-live-head">
+                <strong>Live simulator status</strong>
+                <button type="button" id="settingsNetRefresh" class="fleditor-io-btn">Refresh</button>
+              </div>
+              <p id="settingsNetLiveSummary" class="fleditor-settings-hint">Load the WASM module to view runtime statistics.</p>
+              <div class="fleditor-network-live-grid">
+                <div><span>TCP listeners</span><strong id="settingsNetStatTcpListeners">—</strong></div>
+                <div><span>TCP peer handles</span><strong id="settingsNetStatTcpPeers">—</strong></div>
+                <div><span>TCP pending accepts</span><strong id="settingsNetStatTcpPending">—</strong></div>
+                <div><span>TCP queued bytes</span><strong id="settingsNetStatTcpBytes">—</strong></div>
+                <div><span>TCP backpressure</span><strong id="settingsNetStatTcpBackpressure">—</strong></div>
+                <div><span>UDP endpoints</span><strong id="settingsNetStatUdpEndpoints">—</strong></div>
+                <div><span>UDP queued datagrams</span><strong id="settingsNetStatUdpDatagrams">—</strong></div>
+                <div><span>UDP queued bytes</span><strong id="settingsNetStatUdpBytes">—</strong></div>
+                <div><span>UDP backpressure</span><strong id="settingsNetStatUdpBackpressure">—</strong></div>
+              </div>
+              <p class="fleditor-settings-hint">Backpressure values are cumulative since the current virtual network was created. Statistics refresh while this Settings section is open.</p>
             </div>
           </div>
           <div id="settingsSectionEnv" class="fleditor-settings-section" data-settings-section="env" hidden>

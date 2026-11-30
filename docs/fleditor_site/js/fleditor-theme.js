@@ -6,6 +6,7 @@
   const EDITOR_PREFS_KEY = 'flatl-fleditor-editor-prefs';
   const TERMINAL_PREFS_KEY = 'flatl-fleditor-terminal-prefs';
   const HTTP_PREFS_KEY = 'flatl-fleditor-http-prefs';
+  const NETWORK_PREFS_KEY = 'flatl-fleditor-network-prefs';
   const ENV_PREFS_KEY = 'flatl-fleditor-env-prefs';
   const PATH_PREFS_KEY = 'flatl-fleditor-path-prefs';
 
@@ -242,6 +243,20 @@
   const DEFAULT_HTTP_PREFS = {
     /** When false, WASM Fetch refuses cross-origin URLs before fetch (does not bypass CORS). */
     allowCrossOrigin: true,
+  };
+
+  const DEFAULT_NETWORK_PREFS = {
+    simulatorEnabled: true,
+    tcpEnabled: true,
+    udpEnabled: true,
+    maxEndpoints: 1024,
+    udpMaxDatagrams: 256,
+    udpMaxBytes: 1048576,
+    tcpMaxPeerBytes: 1048576,
+    tcpMaxTotalBytes: 16777216,
+    tcpMaxBacklog: 16,
+    ephemeralPortFirst: 49152,
+    ephemeralPortLast: 65535,
   };
 
   const DEFAULT_ENV_PREFS = {
@@ -547,6 +562,7 @@
     store.removeItem(EDITOR_PREFS_KEY);
     store.removeItem(TERMINAL_PREFS_KEY);
     store.removeItem(HTTP_PREFS_KEY);
+    store.removeItem(NETWORK_PREFS_KEY);
     store.removeItem(ENV_PREFS_KEY);
     store.removeItem(PATH_PREFS_KEY);
     return {
@@ -554,6 +570,7 @@
       editorPrefs: Object.assign({}, DEFAULT_EDITOR_PREFS),
       terminalPrefs: Object.assign({}, DEFAULT_TERMINAL_PREFS),
       httpPrefs: Object.assign({}, DEFAULT_HTTP_PREFS),
+      networkPrefs: Object.assign({}, DEFAULT_NETWORK_PREFS),
       envPrefs: Object.assign({}, DEFAULT_ENV_PREFS, { entries: [] }),
       pathPrefs: Object.assign({}, DEFAULT_PATH_PREFS),
     };
@@ -640,6 +657,41 @@
     Object.assign(merged, prefs);
     store.setItem(HTTP_PREFS_KEY, JSON.stringify(merged));
     return merged;
+  }
+
+  function loadNetworkPrefs(storage) {
+    const store = storage || global.localStorage;
+    try {
+      const raw = store.getItem(NETWORK_PREFS_KEY);
+      if (!raw) return Object.assign({}, DEFAULT_NETWORK_PREFS);
+      const p = JSON.parse(raw);
+      const first = clampNum(p.ephemeralPortFirst, 1024, 65535, DEFAULT_NETWORK_PREFS.ephemeralPortFirst);
+      let last = clampNum(p.ephemeralPortLast, 1024, 65535, DEFAULT_NETWORK_PREFS.ephemeralPortLast);
+      if (last < first) last = DEFAULT_NETWORK_PREFS.ephemeralPortLast;
+      return {
+        simulatorEnabled: typeof p.simulatorEnabled === 'boolean' ? p.simulatorEnabled : DEFAULT_NETWORK_PREFS.simulatorEnabled,
+        tcpEnabled: typeof p.tcpEnabled === 'boolean' ? p.tcpEnabled : DEFAULT_NETWORK_PREFS.tcpEnabled,
+        udpEnabled: typeof p.udpEnabled === 'boolean' ? p.udpEnabled : DEFAULT_NETWORK_PREFS.udpEnabled,
+        maxEndpoints: clampNum(p.maxEndpoints, 1, 65536, DEFAULT_NETWORK_PREFS.maxEndpoints),
+        udpMaxDatagrams: clampNum(p.udpMaxDatagrams, 1, 1048576, DEFAULT_NETWORK_PREFS.udpMaxDatagrams),
+        udpMaxBytes: clampNum(p.udpMaxBytes, 1, 67108864, DEFAULT_NETWORK_PREFS.udpMaxBytes),
+        tcpMaxPeerBytes: clampNum(p.tcpMaxPeerBytes, 1, 67108864, DEFAULT_NETWORK_PREFS.tcpMaxPeerBytes),
+        tcpMaxTotalBytes: clampNum(p.tcpMaxTotalBytes, 1, 268435456, DEFAULT_NETWORK_PREFS.tcpMaxTotalBytes),
+        tcpMaxBacklog: clampNum(p.tcpMaxBacklog, 1, 1024, DEFAULT_NETWORK_PREFS.tcpMaxBacklog),
+        ephemeralPortFirst: first,
+        ephemeralPortLast: last,
+      };
+    } catch (_e) {
+      return Object.assign({}, DEFAULT_NETWORK_PREFS);
+    }
+  }
+
+  function saveNetworkPrefs(storage, prefs) {
+    const store = storage || global.localStorage;
+    const merged = loadNetworkPrefs(store);
+    Object.assign(merged, prefs);
+    store.setItem(NETWORK_PREFS_KEY, JSON.stringify(merged));
+    return loadNetworkPrefs(store);
   }
 
   function normalizeEnvEntries(raw) {
@@ -754,6 +806,7 @@
     EDITOR_PREFS_KEY,
     TERMINAL_PREFS_KEY,
     HTTP_PREFS_KEY,
+    NETWORK_PREFS_KEY,
     ENV_PREFS_KEY,
     PATH_PREFS_KEY,
     TOKEN_KEYS,
@@ -765,6 +818,7 @@
     DEFAULT_EDITOR_PREFS,
     DEFAULT_TERMINAL_PREFS,
     DEFAULT_HTTP_PREFS,
+    DEFAULT_NETWORK_PREFS,
     DEFAULT_ENV_PREFS,
     DEFAULT_PATH_PREFS,
     isBuiltInPresetId,
@@ -792,6 +846,8 @@
     saveTerminalPrefs,
     loadHttpPrefs,
     saveHttpPrefs,
+    loadNetworkPrefs,
+    saveNetworkPrefs,
     loadEnvPrefs,
     saveEnvPrefs,
     loadPathPrefs,

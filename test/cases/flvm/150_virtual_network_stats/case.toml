@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 150
+desc = "Virtual network live resource snapshots, configured limits and cumulative backpressure counters"
+kind = "exec"
+cmd = "make -s test-virtual-network-stats TEST_BIN={tmp}/virtual_network_stats_test && {tmp}/virtual_network_stats_test"
+expect_exit = 0
+stdout_contains = "virtual-network-stats-ok"

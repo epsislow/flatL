@@ -2,6 +2,7 @@
 #define FLAT_RUNTIME_H
 
 #include "flat_host_config.h"
+#include "flat_virtual_net.h"
 #include "vm.h"
 #include <stddef.h>
 
@@ -55,6 +56,16 @@ int flat_runtime_run(FlatRuntime *runtime, const FlatBytecode *bc,
  * is created and destroyed internally. out_result may be NULL. */
 int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts,
                                FlatVmResult *out_result);
+
+#ifdef FLAT_WASM_BUILD
+/* Configure the browser-local virtual network. Called by FLEditor before each
+ * run; changes replace the idle network and never mutate active connections. */
+int flat_runtime_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,
+                                            const FlatVirtualNetConfig *config);
+int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
+                                            int *out_enabled, int *out_tcp_enabled,
+                                            int *out_udp_enabled);
+#endif
 
 /* Stop admitting new task submissions. DRAIN lets started tasks finish and
  * leaves CREATED tasks untouched. CANCEL escalates DRAIN and requests cleanup

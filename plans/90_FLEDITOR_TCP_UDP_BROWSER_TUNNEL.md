@@ -88,7 +88,7 @@ leak into FlatL as OS descriptors.
 - Confirm WASM currently has no raw TCP/UDP implementation.
 - Preserve source API and event semantics.
 
-### Phase 1 — virtual network core (in progress)
+### Phase 1 — virtual network core and UDP runtime integration (complete)
 
 - [x] Add a portable in-memory UDP endpoint/packet-routing primitive.
 - [x] Bound endpoint count, datagram count and queued bytes.
@@ -109,9 +109,12 @@ leak into FlatL as OS descriptors.
 - [x] Implement ordered byte-stream queues, partial reads, all-or-nothing send backpressure and EOF (archive 480).
 - [x] Implement independent write-half shutdown, abortive close and readiness callbacks (archive 480).
 - [x] Add transport-core tests for connect/listen/accept, ring wraparound, backlog, backpressure, half-close and teardown (`flvm#146`).
-- [ ] Add the FlatRuntime virtual TCP adapter and runtime-owned socket source IDs.
-- [ ] Route the existing TCP `FlatTaskNativeBridge` callbacks through the virtual adapter in WASM.
-- [ ] Add multi-runtime FlatL connect/listen/echo and lifecycle stress tests.
+- [x] Add the FlatRuntime virtual TCP adapter and runtime-owned socket source IDs (archive 481).
+- [x] Route existing TCP `FlatTaskNativeBridge` callbacks through the virtual adapter in WASM (archive 481).
+- [x] Add multi-runtime runtime/event-broker tests for connect, accept, stream delivery, half-close and queue backpressure (`flvm#147`).
+- [x] Add FlatL TCP echo E2E and FLEditor example (`flvm#148`, archive 482).
+- [x] Harden multi-client isolation, accepted-peer survival after listener stop
+      and repeated listener lifecycle (`flvm#149`, archive 483).
 
 ### Phase 3 — WASM backend integration
 
@@ -119,30 +122,44 @@ leak into FlatL as OS descriptors.
 - [x] Preserve the established UDP receive event payload and automatic event-consumed backpressure recovery.
 - [x] Attach a default local virtual network to FLEditor's one-shot WASM runtime.
 - [x] Add the virtual UDP sources to the Emscripten-specific `Makefile.wasm`; user confirmed the full Termux rebuild including WASM succeeds.
-- [ ] Integrate the virtual TCP core into FlatRuntime and enable TCP task-bridge callbacks in WASM.
+- [x] Integrate the virtual TCP core into FlatRuntime and enable TCP task-bridge callbacks in WASM (archive 481; actual Emscripten link/browser validation pending).
 - [ ] Verify identical FlatL examples on native and FLEditor WASM.
 
 ### Phase 4 — optional remote tunnel
 
-- [ ] Define remote peer/relay roles and endpoint addressing.
+Operational workflow is now specified in `doc_src/REMOTE_TUNNEL_OPERATIONS.md`
+and plan 101. The guide explicitly states that no runnable relay/client or
+start/stop CLI exists yet; exact commands and configuration examples are an
+acceptance requirement after those interfaces are implemented.
+
+- [ ] Define remote peer/relay roles, endpoint addressing and hosted/self-hosted deployment contract.
 - [ ] Reuse or revise the `FLT1` framing primitive for virtual packet/stream
       messages; local simulation must not depend on the relay handshake.
 - [ ] Add WebSocket transport with bounded outbound buffering and reconnect
       semantics that close stale logical channels rather than resurrecting them.
 - [ ] Test two browser/WASM runtimes through a relay and browser-to-native peer.
-- [ ] Document optional relay deployment without requiring users to install it.
+- [ ] Implement relay service CLI/config/health interface, then document exact install, configure, start, stop, restart and troubleshooting procedures.
+- [ ] Add FLEditor Connect/Disconnect controls and document client-side setup; local simulator remains independent.
 
 ### Phase 5 — FLEditor Settings and examples
 
-- [ ] Add Networking settings: simulator enable, TCP enable, UDP enable,
-      local/shared virtual network, optional tunnel enable and endpoint URL.
-- [ ] Add packet/queue limits and connection timeout controls.
-- [ ] Show local simulator/tunnel status and capability diagnostics.
-- [ ] Add FLEditor examples for UDP request/reply, TCP echo and two-runtime
-      virtual networking.
+- [ ] Add a Networking section directly to FLEditor Settings: simulator enable,
+      TCP enable and UDP enable as independent controls.
+- [ ] Add configurable TCP per-peer and aggregate stream queue limits, listen
+      backlog, UDP datagram/byte queue limits and endpoint capacity.
+- [ ] Show simulator state, active TCP listeners/connections, UDP endpoints,
+      queue usage and backpressure diagnostics.
+- [ ] Persist settings in the existing FLEditor settings store and apply them
+      safely to new runs/endpoints; do not mutate live queues underneath active
+      sockets.
+- [x] Add FLEditor examples for UDP request/reply and TCP echo.
+- [ ] Add an optional tunnel toggle/endpoint only after local simulator
+      settings and behavior are complete; local simulation remains offline.
 
 ### Phase 6 — hardening
 
+- [x] Validate multi-client stream isolation and repeated listener lifecycle
+      (`flvm#149`, archive 483).
 - [ ] Validate endpoint/channel ownership, stale callbacks and runtime teardown.
 - [ ] Stress bounded queues, zero-length UDP, maximum datagrams and stream
       backpressure.
@@ -173,11 +190,21 @@ registered `flvm` tests pass. The native OS UDP implementation remains
 unchanged. Archives 472–473 retain FLT1 framing/session primitives as optional
 remote-relay groundwork only; the local simulator does not depend on them.
 
-Archive 480 adds the transport-only virtual TCP listener/peer core to the same
-`FlatVirtualNet` object. TCP is not yet attached to FlatRuntime or the FlatL task
-bridge. The next step is runtime event/source integration; native OS TCP
-remains unchanged.
+Archive 480 adds the transport-only virtual TCP listener/peer core. Archive 481
+adds the FlatRuntime adapter, runtime-owned source IDs, standard TCP event
+publication, automatic WAIT-backpressure recovery, TCP task-bridge selection
+and automatic attachment to FLEditor's shared WASM network. Native OS TCP
+remains unchanged. The next step is FlatL TCP echo E2E plus a fresh Termux
+Emscripten rebuild and browser validation.
 
+
+## Archive 481 boundary — runtime virtual TCP adapter
+
+The adapter is integrated into the existing TCP task bridge and the shared
+WASM virtual network. The workspace passes `flvm[15,141-147]` and `make -j2
+all`. `Makefile.wasm` includes the adapter source, but this archive has not yet
+been rebuilt with Emscripten in Termux. A FlatL-level TCP echo example and
+browser validation remain open. See plan 97.
 
 ## Archive 480 boundary — virtual TCP core
 
@@ -188,3 +215,8 @@ model and adds `flvm#146`. It does not yet expose TCP through FlatRuntime or the
 FlatL task bridge. Native TCP is unchanged. The next step is a runtime adapter
 that publishes the existing `connection`, `open`, `receive`, `error` and `close`
 event contracts without invoking VM handlers from network callbacks.
+
+
+### Archive 482 follow-up
+
+The FlatL-level virtual TCP echo/half-close test `flvm#148` now validates the existing `sockets.tcp*` API through `FlatRuntimeVirtualTcp`. The same runnable program is available in FLEditor starter examples. The native TCP backend remains unchanged. The fresh Termux Emscripten build and actual browser execution for TCP are still pending user validation.
