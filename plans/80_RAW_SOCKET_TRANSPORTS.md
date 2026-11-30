@@ -1,6 +1,6 @@
 # Raw TCP/UDP socket transports
 
-**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 runtime/native/event integration implemented; outbound queues, async DNS, request/reply examples, send-error handling, close-race coverage, socket/resolver stress and deterministic queued-send, resolver-job and pending-receive allocation-fault recovery implemented through 80.4.13; Windows/Winsock validation and full-suite validation remain  
+**Status:** 80.1 contract defined; 80.2 TCP foundation implemented; 80.3 TCP server/client integration implemented through async DNS, common connect deadlines, bounded multi-address fallback, 16-client concurrency, resolver saturation, queued and active-job cancellation, and resolver teardown; 80.4.1 UDP low-level nonblocking foundation implemented; 80.4.2 runtime/native/event integration implemented; outbound queues, async DNS, request/reply examples, send-error handling, close-race coverage, socket/resolver stress and deterministic queued-send, resolver-job, pending-receive and receive/error event allocation-fault recovery implemented through 80.4.14; Windows/Winsock validation and full-suite validation remain  
 **Scope:** general native sockets that are not WebSocket
 
 ## Current state

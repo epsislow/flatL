@@ -2540,6 +2540,14 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 
 ## Networking checkpoint — archive 456
 
-- Routed the UDP pending-receive retention buffer allocation through the existing `FLAT_RUNTIME_TESTING` allocation-failure hook; production behavior and public API are unchanged.
+- Routed the UDP pending-receive retention buffer allocation through the existing `FLAT_RUNTIME_TESTING` allocation-failure hook; production behavior and public API are unchanged. After archive 457 added three event-construction fault points ahead of pending retention, `flvm#131` now selects allocation boundary 4 so it continues to target the pending buffer specifically.
 - Added `flvm#131`: while the receive event queue is full, inject failure for the first pending-buffer allocation, then send another datagram and verify that it is retained and delivered byte-exactly after queue drain. This confirms socket recovery and WAIT resumption; it does not claim that a datagram already consumed from the OS can be recovered after allocation failure.
 - Current-host focused test passed. Termux validation, ASan/UBSan and Windows/Winsock validation remain open.
+
+
+## Networking checkpoint — archive 457
+
+- Added `FLAT_RUNTIME_TESTING`-only allocation failure points for UDP receive-event collection creation, string-pool creation and binary payload copying, plus error-event collection and string-pool creation. Production builds continue to use the normal allocation functions and expose no new public API.
+- Added `flvm#132` to verify receive event construction failures clean up partial ownership and publish a receive error; error event construction failures are also injected while forcing a send error, after which the same socket successfully sends a datagram.
+- The test does not claim recovery of an inbound datagram already consumed from the OS. Allocations internal to object building/event broker remain outside this injection boundary.
+- Termux validation, ASan/UBSan and Windows/Winsock validation remain open.

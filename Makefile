@@ -1475,3 +1475,8 @@ test-runtime-udp-resolver-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
 .PHONY: test-runtime-udp-pending-alloc-faults
 test-runtime-udp-pending-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/131_runtime_udp_pending_alloc_faults/runtime_udp_pending_alloc_faults_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
+# Deterministic UDP receive/error event payload allocation failure coverage.
+.PHONY: test-runtime-udp-event-alloc-faults
+test-runtime-udp-event-alloc-faults: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/132_runtime_udp_event_alloc_faults/runtime_udp_event_alloc_faults_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

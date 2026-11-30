@@ -1927,8 +1927,17 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 
 
 ### Archive 456 — UDP pending-receive allocation fault recovery
-- [x] Route the pending datagram retention allocation through the test-only allocation-failure hook.
+- [x] Route the pending datagram retention allocation through the test-only allocation-failure hook (the focused test selects boundary 4 after the three event-construction boundaries were added in archive 457).
 - [x] Add `flvm#131` for allocation failure under event-queue `WAIT`, subsequent datagram retention, queue drain and byte-exact resumed delivery.
 - [ ] Run the focused suite on Termux and UDP stress under ASan/UBSan; validate Winsock behavior on Windows.
 
 **Archive 456 boundary:** deterministic fault coverage for pending receive-buffer allocation only. No public API change. A datagram already consumed from the OS cannot be restored after allocation failure; the test verifies that the socket remains usable for later datagrams.
+
+
+### Archive 457 — UDP receive/error event payload allocation failures
+- [x] Route receive-event collection, string-pool and binary-payload-copy boundaries through the existing `FLAT_RUNTIME_TESTING` one-shot fault hook.
+- [x] Route error-event collection and string-pool construction through the same test-only hook.
+- [x] Add `flvm#132` to verify receive construction failures publish a receive error without leaking partial ownership, and error construction failures do not poison the socket or prevent a later send.
+- [ ] Run the focused UDP suite on Termux and UDP stress under ASan/UBSan; validate Winsock behavior on Windows.
+
+**Archive 457 boundary:** deterministic fault injection covers the externally-owned collection/string-pool/payload-copy boundaries in UDP receive and error event construction. Allocations internal to `flat_obj_build()` and the event broker are not individually fault-injected. A receive datagram already consumed from the OS cannot be restored after event construction failure.

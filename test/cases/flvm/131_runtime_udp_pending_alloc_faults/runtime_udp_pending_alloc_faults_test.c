@@ -61,7 +61,7 @@ int main(void) {
         CHECK(flat_runtime_event_publish(rt, source_id, "socket", "receive", &filler, coll, pool, NULL) == 1); }
     {
       const unsigned char retry_payload[] = {0x31, 0x00, 0xf2, 0x7a};
-      flat_runtime_udp_test_fail_alloc(rt, 1);
+      flat_runtime_udp_test_fail_alloc(rt, 4);
       CHECK(flat_udp_socket_send_to(sender, &destination, payload, sizeof payload) == (long)sizeof payload);
       pause_ms(100); /* The pending-buffer allocation fails once. */
       CHECK(flat_udp_socket_send_to(sender, &destination, retry_payload, sizeof retry_payload) == (long)sizeof retry_payload);

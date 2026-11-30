@@ -103,6 +103,17 @@ static void *udp_owned_malloc(FlatRuntimeUdp *u, size_t size) {
 static void *udp_owned_calloc(FlatRuntimeUdp *u, size_t count, size_t size) {
     return udp_test_should_fail_alloc(u) ? NULL : calloc(count, size);
 }
+/* Keep event-container allocation boundaries injectable in native tests. */
+static FlatCollectionPool *udp_event_coll_create(FlatRuntimeUdp *u) {
+    return udp_test_should_fail_alloc(u) ? NULL : flat_coll_create();
+}
+static FlatStringPool *udp_event_pool_create(FlatRuntimeUdp *u) {
+    return udp_test_should_fail_alloc(u) ? NULL : flat_pool_create();
+}
+static int udp_event_pool_copy(FlatRuntimeUdp *u, FlatStringPool *pool,
+                               const void *data, size_t length, uint32_t *out_id) {
+    return udp_test_should_fail_alloc(u) ? -1 : flat_pool_alloc_copy(pool, data, length, out_id);
+}
 
 static UdpSocket *udp_find(FlatRuntimeUdp *u, uint64_t id) {
     UdpSocket *s; for (s = u ? u->sockets : NULL; s; s = s->next) if (s->id == id) return s; return NULL;
@@ -120,8 +131,8 @@ static int udp_publish_receive(FlatRuntimeUdp *u, UdpSocket *s, const void *data
     static const char *names[] = {"transport", "data", "remoteAddress", "remotePort", "localAddress", "localPort"};
     char remote_text[64] = "", local_text[64] = "";
     FlatValue values[6], payload;
-    FlatCollectionPool *coll = flat_coll_create();
-    FlatStringPool *pool = flat_pool_create();
+    FlatCollectionPool *coll = udp_event_coll_create(u);
+    FlatStringPool *pool = udp_event_pool_create(u);
     uint32_t object_id = 0, data_id = 0;
     int i, rc = -1;
     memset(values, 0, sizeof values); memset(&payload, 0, sizeof payload);
@@ -130,7 +141,7 @@ static int udp_publish_receive(FlatRuntimeUdp *u, UdpSocket *s, const void *data
     if (udp_address_text(remote, remote_text, sizeof remote_text) != 0 ||
         udp_address_text(&s->local, local_text, sizeof local_text) != 0 ||
         flat_value_set_str_inline(&values[0], "udp", 3) != 0 ||
-        (length && flat_pool_alloc_copy(pool, data, length, &data_id) != 0) ||
+        (length && udp_event_pool_copy(u, pool, data, length, &data_id) != 0) ||
         (length ? flat_value_set_str_ref(&values[1], data_id) : flat_value_set_str_inline(&values[1], "", 0)) != 0 ||
         flat_value_set_str_inline(&values[2], remote_text, strlen(remote_text)) != 0 ||
         flat_value_set_number(&values[3], remote->port) != 0 ||
@@ -152,8 +163,8 @@ static int udp_publish_error(FlatRuntimeUdp *u, uint64_t source_id,
                              const char *message) {
     char keys[4][FLAT_OBJ_KEY_MAX + 1] = {{0}};
     static const char *names[] = {"transport", "operation", "category", "message"};
-    FlatValue values[4]; FlatCollectionPool *coll = flat_coll_create();
-    FlatStringPool *pool = flat_pool_create(); uint32_t object_id = 0;
+    FlatValue values[4]; FlatCollectionPool *coll = udp_event_coll_create(u);
+    FlatStringPool *pool = udp_event_pool_create(u); uint32_t object_id = 0;
     int i, rc = -1; memset(values, 0, sizeof values);
     if (!coll || !pool) goto done;
     for (i = 0; i < 4; ++i) memcpy(keys[i], names[i], strlen(names[i]) + 1);

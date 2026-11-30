@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 132
+desc = "UDP receive and error event payload allocation failures release partial ownership and preserve socket operation"
+kind = "exec"
+cmd = "make -s test-runtime-udp-event-alloc-faults TEST_BIN={tmp}/runtime_udp_event_alloc_faults_test && {tmp}/runtime_udp_event_alloc_faults_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-event-alloc-faults-ok"
