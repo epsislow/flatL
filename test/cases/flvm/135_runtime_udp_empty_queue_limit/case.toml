@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 135
+desc = "zero-length UDP datagrams consume bounded queue slots and preserve socket recovery"
+kind = "exec"
+cmd = "make -s test-runtime-udp-empty-queue-limit TEST_BIN={tmp}/runtime_udp_empty_queue_limit_test && {tmp}/runtime_udp_empty_queue_limit_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-empty-queue-limit-ok"

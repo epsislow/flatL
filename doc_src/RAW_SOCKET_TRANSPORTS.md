@@ -396,3 +396,14 @@ verifies that a later loopback candidate delivers the exact binary datagram
 without a transient error event. This changes only test determinism: normal UDP
 hostname resolution still uses `getaddrinfo()` and tries the returned
 candidates in their native order.
+
+### Zero-length UDP queue limits
+
+A zero-length UDP datagram is still a distinct queued operation. It consumes a
+send-queue item slot even though it consumes zero bytes of the queue byte
+budget. The per-socket and runtime item-count limits therefore remain effective
+for empty datagrams; exceeding the item limit is rejected without poisoning
+the socket. Once backpressure clears and the queued datagrams drain, the socket
+can accept new sends normally. `flvm#135` covers this behavior with 128 queued
+empty datagrams, rejection of the next item, FIFO delivery, and post-drain
+recovery.

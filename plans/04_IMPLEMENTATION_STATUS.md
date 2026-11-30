@@ -2613,3 +2613,11 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 ## Cross-platform confirmation — archive 462 regression
 
 The user ran `bin/run_tests 'flvm[129-133]' -e -v` on Termux and reported 5/5 passing. This closes the Termux validation item for the archive-462 resolver fallback regression. Windows/Winsock execution remains unverified.
+
+## Networking checkpoint — archive 464: zero-length UDP queue bounds
+
+- Added `flvm#135` to prove that zero-length datagrams consume queue item slots even though their payload byte count is zero.
+- With forced `WOULD_BLOCK`, the test fills the per-socket queue with 128 empty datagrams, verifies that the next enqueue is rejected, then drains all 128 as distinct packets and confirms the same socket accepts another send.
+- Documented why queue item-count limits are required in addition to byte limits.
+- POSIX validation: native harness PASS; repeated `flvm#135` PASS; `flvm[129-135]` PASS; `make -j2 all` PASS; `make docs` PASS.
+- Termux validation of `flvm#135` and real Windows/Winsock execution remain open.

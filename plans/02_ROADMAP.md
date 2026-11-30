@@ -1999,3 +1999,12 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Validate `flvm#134` on Termux and Windows/Winsock.
 
 **Archive 463 boundary:** regression coverage and documentation only; no UDP runtime implementation or public API changes.
+
+### Archive 464 — zero-length UDP queue item bounds
+- [x] Verify empty datagrams consume queue item-count capacity even though they consume zero byte-budget capacity.
+- [x] Fill the per-socket queue with 128 empty datagrams under forced `WOULD_BLOCK` and verify the next item is rejected.
+- [x] Drain all queued empty datagrams individually and verify the socket accepts another send afterward.
+- [x] Document the independent byte and item queue bounds.
+- [ ] Validate `flvm#135` on Termux and Windows/Winsock.
+
+**Archive 464 boundary:** runtime regression coverage and documentation only. No queue-limit, runtime implementation, public API, or language syntax changes.
