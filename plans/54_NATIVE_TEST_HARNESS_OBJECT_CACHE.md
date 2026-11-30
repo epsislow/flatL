@@ -62,3 +62,18 @@ runtime source or feature behavior is changed. The first run after this
 Makefile change is expected to populate a new cache directory because the
 Makefile checksum is part of the cache key; subsequent harnesses and warm test
 runs reuse those objects. `make clean` continues to remove the cache.
+
+## TCP/UDP demonstration host cache completion (archive 453)
+
+The standalone native demonstration hosts used by `flvm#119` and `flvm#125`
+were the remaining POSIX targets that compiled the complete `FB_SRC + VM_SRC +
+PORT_SRC` source lists directly into each executable. They now depend on and
+link `FLVM_TEST_COMMON_OBJ`, just like the native integration harnesses.
+
+Each host executable still compiles its own small `examples/native_host/*.c`
+translation unit and remains an explicit opt-in Make target. The test cases
+continue to build the host on demand and execute the same separate-process
+FlatL TCP echo / UDP request-reply flows. The ordinary configuration-keyed
+cache is shared with the other native harnesses; changing the Makefile changes
+the checksum and therefore naturally creates a fresh cache directory. No
+runtime behavior, test assertions, or demo protocol was changed.

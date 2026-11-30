@@ -404,9 +404,9 @@ help:
 ifneq ($(OS),Windows_NT)
 RAW_TCP_DEMO_TARGET = $(BINDIR)/raw_tcp_echo_demo$(EXEEXT)
 raw-tcp-echo-demo: $(RAW_TCP_DEMO_TARGET)
-$(BINDIR)/raw_tcp_echo_demo$(EXEEXT): examples/native_host/raw_tcp_echo_demo_host.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) | $(BINDIR)
+$(BINDIR)/raw_tcp_echo_demo$(EXEEXT): examples/native_host/raw_tcp_echo_demo_host.c $(FLVM_TEST_COMMON_OBJ) | $(BINDIR)
 	@$(call step_begin,raw-tcp-echo-demo)
-	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 else
 RAW_TCP_DEMO_TARGET =
@@ -418,9 +418,9 @@ endif
 ifneq ($(OS),Windows_NT)
 RAW_UDP_DEMO_TARGET = $(BINDIR)/raw_udp_request_reply_demo$(EXEEXT)
 raw-udp-request-reply-demo: $(RAW_UDP_DEMO_TARGET)
-$(BINDIR)/raw_udp_request_reply_demo$(EXEEXT): examples/native_host/raw_udp_request_reply_demo_host.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) | $(BINDIR)
+$(BINDIR)/raw_udp_request_reply_demo$(EXEEXT): examples/native_host/raw_udp_request_reply_demo_host.c $(FLVM_TEST_COMMON_OBJ) | $(BINDIR)
 	@$(call step_begin,raw-udp-request-reply-demo)
-	$(CC) $(CFLAGS) -Iinclude -o $@ $< $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 else
 RAW_UDP_DEMO_TARGET =

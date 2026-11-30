@@ -1899,3 +1899,10 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Keep non-POSIX behavior explicit: examples still compile and the native-host portion reports SKIPPED.
 
 **Archive 452 boundary:** build orchestration and regression-test integration only; no TCP/UDP runtime behavior or public native API changes.
+
+### Archive 453 — reuse the native harness object cache for socket demo hosts
+- [x] Change `raw-tcp-echo-demo` and `raw-udp-request-reply-demo` to depend on and link `FLVM_TEST_COMMON_OBJ` instead of recompiling `FB_SRC + VM_SRC + PORT_SRC` for each host.
+- [x] Keep each host's own C source compiled into its own executable; preserve the explicit standalone targets and the on-demand build from `flvm#119` / `flvm#125`.
+- [x] Document the cache completion and its configuration-key invalidation behavior in `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`.
+
+**Archive 453 boundary:** Makefile build optimization only. TCP/UDP runtime behavior, host protocol, test assertions and test coverage are unchanged.

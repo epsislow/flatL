@@ -2498,3 +2498,19 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Kept the explicit `raw-tcp-echo-demo` and `raw-udp-request-reply-demo` targets for developers who want to build and run them manually.
 - Changed `flvm#119` and `flvm#125` to build the corresponding supervisor on demand before running the real separate-process FlatL client/server exchange. Non-POSIX builds retain a clearly reported skip after compiling the FlatL examples.
 - Updated raw socket and native sockets documentation.
+
+## Archive 453 — socket demonstration hosts use the shared native object cache
+
+- Updated `raw-tcp-echo-demo` and `raw-udp-request-reply-demo` to link the
+  configuration-keyed `FLVM_TEST_COMMON_OBJ` cache rather than compiling the
+  complete runtime/VM/platform source list again for each demo executable.
+- Each host-specific C source is still compiled separately, and the explicit
+  Make targets plus the on-demand execution from `flvm#119` / `flvm#125` remain
+  unchanged.
+- Documented this final cache coverage step in
+  `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md` and the roadmap.
+- Validation in archive 453: both explicit demo targets built successfully;
+  `bin/run_tests 'flvm[119,125]' -e -v` passed 2/2; `make docs` generated
+  the 55-section documentation site. The shared cache contains 96 common
+  object files for the active configuration. The user confirmed that archive
+  452's `flvm[115-150]` selection passed 14/14.
