@@ -307,7 +307,7 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Expose `udpBind`, `udpSource`, `udpBoundPort`, `udpSendTo`, `udpClose`, and `udpState` FlatL natives.
 - [x] Add runtime tests for event backpressure, deterministic outbound queue saturation, FIFO drain, close and runtime teardown.
   - [x] Add concurrent-sender stress, independent socket queue isolation and close-with-pending lifecycle coverage (`flvm#122`).
-  - [ ] Broader send-error fault injection remains open.
+  - [x] Add deterministic immediate and queued hard-send-error injection; publish `socket/error` and verify one socket failure does not block another socket.
   - [x] `flvm#121` covers binary-safe receive events, one pending datagram under WAIT backpressure, resume after consumption, deterministic outbound queue saturation, FIFO drain, close and runtime teardown. Concurrent senders and broader send-error cases remain.
 
 ### 80.5 — Cross-platform and documentation
@@ -443,3 +443,13 @@ HTTP upgrade state, close-frame semantics, and different queue accounting.
 - [x] Add `flvm#124` compile coverage and `flvm#125` live runtime integration coverage.
 - [x] Add FLEditor source references while explicitly excluding native UDP examples from the browser WASM runnable manifest.
 - [ ] Windows/Winsock live demo validation remains open; the supervisor is POSIX-only.
+
+
+### Archive 449 — UDP send errors and socket isolation
+
+- [x] Publish `socket/error` with `operation: "send"`, `category: "io"` for immediate hard OS send failures.
+- [x] Publish the same error asynchronously when a queued datagram fails during writable-event draining.
+- [x] Discard the failed datagram atomically and release per-socket/runtime queue accounting.
+- [x] Continue draining unrelated sockets after one socket's send failure.
+- [x] Add a native-test-only one-shot send-failure hook and `flvm#126` covering queued and immediate failure paths.
+- [ ] Windows/Winsock fault-injection execution remains open.

@@ -1437,6 +1437,11 @@ test-tcp-native-echo-spawn-for: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-udp-concurrency: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/122_runtime_udp_concurrency/runtime_udp_concurrency_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# UDP send error injection, event reporting and cross-socket isolation.
+.PHONY: test-runtime-udp-send-errors
+test-runtime-udp-send-errors: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/126_runtime_udp_send_errors/runtime_udp_send_errors_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Deterministic UDP resolver saturation, cancellation and teardown lifecycle.
 .PHONY: test-runtime-udp-resolver-lifecycle
 test-runtime-udp-resolver-lifecycle: $(FLVM_TEST_COMMON_OBJ)

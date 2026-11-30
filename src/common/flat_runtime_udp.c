@@ -77,6 +77,7 @@ struct FlatRuntimeUdp {
     uint64_t next_id;
     size_t queued_bytes, queued_count;
     int destroying, service_started, test_force_would_block;
+    uint64_t test_fail_send_socket_id;
     int test_resolver_hold;
     unsigned test_resolver_active;
 };
@@ -178,8 +179,12 @@ static void udp_io_callback(void *context, const FlatIoEvent *event) {
         unsigned sent;
         for (sent = 0; sent < UDP_BATCH_MAX && s->send_head; ++sent) {
             UdpDatagram *d = s->send_head;
-            long n = u->test_force_would_block ? FLAT_UDP_IO_WOULD_BLOCK :
-                     flat_udp_socket_send_to(s->descriptor, &d->destination, d->data, d->length);
+            long n;
+            if (u->test_force_would_block) n = FLAT_UDP_IO_WOULD_BLOCK;
+            else if (u->test_fail_send_socket_id == s->id) {
+                u->test_fail_send_socket_id = 0;
+                n = FLAT_UDP_IO_ERROR;
+            } else n = flat_udp_socket_send_to(s->descriptor, &d->destination, d->data, d->length);
             if (n == FLAT_UDP_IO_WOULD_BLOCK) break;
             s->send_head = d->next; if (!s->send_head) s->send_tail = NULL;
             if (s->send_bytes >= d->length) s->send_bytes -= d->length; else s->send_bytes = 0;
@@ -410,10 +415,18 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t id, const char *host
     flat_mutex_lock(&u->mutex); s = udp_find(u, id);
     if (!s || s->closed || u->destroying) { flat_mutex_unlock(&u->mutex); return -1; }
     if (!s->send_head) {
-        n = u->test_force_would_block ? FLAT_UDP_IO_WOULD_BLOCK :
-            flat_udp_socket_send_to(s->descriptor, &destination, data, length);
+        if (u->test_force_would_block) n = FLAT_UDP_IO_WOULD_BLOCK;
+        else if (u->test_fail_send_socket_id == s->id) {
+            u->test_fail_send_socket_id = 0;
+            n = FLAT_UDP_IO_ERROR;
+        } else n = flat_udp_socket_send_to(s->descriptor, &destination, data, length);
         if (n == (long)length) { flat_mutex_unlock(&u->mutex); return 0; }
-        if (n != FLAT_UDP_IO_WOULD_BLOCK) { flat_mutex_unlock(&u->mutex); return -1; }
+        if (n != FLAT_UDP_IO_WOULD_BLOCK) {
+            uint64_t source = s->source_id;
+            flat_mutex_unlock(&u->mutex);
+            (void)udp_publish_error(u, source, "send", "io", "UDP datagram send failed");
+            return -1;
+        }
     }
     if (s->send_count >= UDP_SEND_QUEUE_COUNT_MAX ||
         u->queued_count >= UDP_RUNTIME_QUEUE_COUNT_MAX ||
@@ -477,6 +490,14 @@ void flat_runtime_udp_test_force_would_block(FlatRuntime *runtime, int enabled) 
     FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
     if (!u) return;
     flat_mutex_lock(&u->mutex); u->test_force_would_block = enabled ? 1 : 0;
+    flat_mutex_unlock(&u->mutex);
+}
+
+void flat_runtime_udp_test_fail_next_send(FlatRuntime *runtime, uint64_t socket_id) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    if (!u) return;
+    flat_mutex_lock(&u->mutex);
+    u->test_fail_send_socket_id = socket_id;
     flat_mutex_unlock(&u->mutex);
 }
 

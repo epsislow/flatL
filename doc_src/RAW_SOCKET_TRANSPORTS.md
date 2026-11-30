@@ -287,11 +287,15 @@ discarded and reported as `error` events; partial bytes are never exposed.
 When a WAIT-policy receive subscription is full, the adapter retains one
 pending datagram and removes the socket from read readiness until a consumed
 event frees capacity. UDP cannot backpressure remote senders, so additional
-datagrams may be lost by the OS while reads are paused. `udpSendTo()` currently
-uses the nonblocking OS send operation directly and returns false on
-`WOULD_BLOCK`; a runtime-owned outbound datagram queue remains a follow-up.
-The initial runtime regression is `flvm#121`, which covers binary payloads,
-source delivery, WAIT backpressure recovery, close and runtime teardown.
+datagrams may be lost by the OS while reads are paused. `udpSendTo()` sends immediately when possible and otherwise queues the complete
+datagram in bounded per-socket and runtime-wide FIFO queues. A full queue rejects
+the entire datagram. Hard OS send failures publish a `socket/error` event with
+`operation: "send"` and `category: "io"`; an immediate hard failure also makes
+the native call fail, while a failure discovered later during queued draining is
+reported asynchronously. A failure on one socket does not stop another socket's
+queue from draining. `flvm#121` covers receive/backpressure and outbound queue
+behavior; `flvm#126` injects immediate and queued send failures and verifies
+per-socket error delivery and isolation.
 
 
 ## Running the UDP request/reply examples
@@ -321,3 +325,18 @@ Expected final output includes `RAW UDP REQUEST/REPLY DEMO: PASS`. The superviso
 ```sh
 bin/run_tests 'flvm[124-125]' -e -v
 ```
+
+
+### Archive 449 — UDP send-error reporting and fault injection
+
+`udpSendTo()` now publishes a `socket/error` event when the OS rejects a send
+with a hard error. If the error occurs on the immediate send path, the native
+call also fails; if it occurs later while draining a queued datagram, the error
+is asynchronous. The failed datagram is discarded atomically, accounting is
+released, and the I/O callback continues processing other sockets.
+
+Added the native-test-only `flat_runtime_udp_test_fail_next_send()` hook and
+`flvm#126`. The test injects a failure into one socket's queued datagram while
+a second socket drains successfully, then verifies an immediate failure also
+publishes an error and does not send payload bytes. No production FlatL native
+was added for fault injection. Windows/Winsock execution remains outstanding.

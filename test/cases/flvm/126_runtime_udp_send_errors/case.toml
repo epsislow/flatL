@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 126
+desc = "UDP hard send failures publish socket error events and remain isolated between sockets"
+kind = "exec"
+cmd = "make -s test-runtime-udp-send-errors TEST_BIN={tmp}/runtime_udp_send_errors_test && {tmp}/runtime_udp_send_errors_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-send-errors-ok"
