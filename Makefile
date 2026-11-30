@@ -249,7 +249,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_sockets.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_scheduler_sync.c src/common/flat_runtime.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_scheduler_sync.c src/common/flat_runtime.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -1527,3 +1527,21 @@ test-http-transport:
 .PHONY: test-tunnel-protocol-codec
 test-tunnel-protocol-codec:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/141_tunnel_protocol_codec/tunnel_protocol_codec_test.c src/tunnel/flat_tunnel_protocol.c $(LDFLAGS)
+
+# FlatL Tunnel Gateway session handshake, authentication and channel lifecycle.
+.PHONY: test-tunnel-session-state
+test-tunnel-session-state:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/142_tunnel_session_state/tunnel_session_state_test.c src/tunnel/flat_tunnel_session.c $(LDFLAGS)
+
+# In-process virtual UDP network core: logical endpoint routing, datagram queues,
+# wildcard binds, ephemeral ports, zero-length packets and bounded backpressure.
+.PHONY: test-virtual-udp-network
+test-virtual-udp-network:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/143_virtual_udp_network/virtual_udp_network_test.c src/net/flat_virtual_net.c $(LDFLAGS)
+
+# Runtime bridge test: two independent runtimes share one in-memory virtual LAN.
+.PHONY: test-runtime-virtual-udp-bridge
+test-runtime-virtual-udp-bridge: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/144_runtime_virtual_udp_bridge/runtime_virtual_udp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

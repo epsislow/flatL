@@ -13,3 +13,5 @@
 **GitHub Pages:** publish folder **`docs/`** on branch `main` (see FLEDITOR.md).
 
 - [Runtime WebSocket registry](RUNTIME_WEBSOCKET_REGISTRY.md)
+
+- [Tunnel Gateway Protocol](TUNNEL_GATEWAY_PROTOCOL.md)

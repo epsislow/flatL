@@ -227,6 +227,11 @@
       "file": "RAW_SOCKET_TRANSPORTS.md"
     },
     {
+      "id": "virtual-network",
+      "label": "Virtual network (WASM simulator)",
+      "file": "VIRTUAL_NETWORK.md"
+    },
+    {
       "id": "tunnel-gateway-protocol",
       "label": "Tunnel Gateway protocol",
       "file": "TUNNEL_GATEWAY_PROTOCOL.md"

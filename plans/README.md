@@ -2,7 +2,7 @@
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
 
-**Ultima arhivă de networking:** `flatL-main-472-tunnel-protocol-v1-framing.zip`. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
+**Ultima arhivă de networking:** `flatL-main-473-tunnel-session-channel-lifecycle.zip`. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
 
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
 
@@ -73,7 +73,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 **Baseline inițial:** `flatL-main-251-task-runtime-foundation.zip`, derivată din `flatL-main(57).zip`.
 
-**Ultima arhivă de networking:** `flatL-main-472-tunnel-protocol-v1-framing.zip`.
+**Ultima arhivă de networking:** `flatL-main-473-tunnel-session-channel-lifecycle.zip`.
 
 **Ultimul checkpoint validat integral de utilizator:** arhiva 398 trece `make test` în Termux (1204/1204). Arhiva 399 adaugă motorul incremental HTTP Upgrade; așteaptă validarea utilizatorului pe Termux înainte de integrarea următoarei etape.
 
@@ -180,11 +180,20 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 ## Networking — latest checkpoints and next initiative
 
 - [89 — I/O Reactor Readiness-Batch Fairness](89_IO_REACTOR_READINESS_BATCH_FAIRNESS.md): descriptor-identity round-robin scanning when more registrations are ready than one event batch can return.
-- [90 — FLEditor TCP/UDP Browser Tunnel](90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md): phased browser transport through an independent native gateway; FLEditor remains static/browser-only. Covers TCP client/reverse-listener, UDP datagram/bind relay, security, Settings and implementation phases.
-- [91 — FlatRuntime Socket Backend Contract](91_SOCKET_BACKEND_CONTRACT.md): Phase 0 audit of native TCP/UDP registries, task bridge, browser-WASM capability boundary, event payloads, identity mapping, backend responsibilities and lifecycle rules.
+- [90 — FLEditor WASM Virtual Sockets and Optional Tunnel](90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md): browser-only in-memory TCP/UDP simulator first; optional remote WebSocket tunnel later. No standalone gateway is required for FLEditor use.
+- [91 — FlatRuntime Socket Backend Contract](91_SOCKET_BACKEND_CONTRACT.md): stable FlatL socket API, native backend, WASM virtual backend, event ownership and optional remote tunnel boundary.
+- [92 — Optional Remote Tunnel Session and Channel Lifecycle](92_TUNNEL_SESSION_AND_CHANNEL_LIFECYCLE.md): retained FLT1/HELLO/AUTH groundwork for optional remote relay only; not needed by the local simulator.
+- [93 — WASM Virtual Network Core](93_WASM_VIRTUAL_NETWORK_CORE.md): in-memory virtual UDP endpoint routing, bounded datagram queues, wildcard/ephemeral binds, backpressure and C tests.
+- [94 — Runtime Virtual UDP Adapter](94_RUNTIME_VIRTUAL_UDP_ADAPTER.md): runtime-owned source IDs and standard receive-event publication for multiple runtimes sharing one virtual network.
 - [Tunnel Gateway Protocol](../doc_src/TUNNEL_GATEWAY_PROTOCOL.md): version-1 `FLT1` binary frame layout, assigned frame IDs, strict codec boundary and security/session work still pending.
 
 **Archive 469:** `flvm#140` exercises 70 simultaneously readable runtime UDP sockets across the I/O service's 64-event batch boundary. `flvm[134-140]` passes on the current POSIX workspace. Termux and Windows/Winsock validation remain open.
 
 
-**Archive 472:** introduces the C-only `FLT1` protocol frame codec and `flvm#141`. This is framing foundation only; authentication, channel state machines, standalone gateway process and TCP/UDP forwarding remain unimplemented.
+**Archive 472:** introduces the C-only `FLT1` protocol frame codec and `flvm#141`. It is retained as optional remote-relay groundwork; it is not needed by the offline simulator.
+
+
+**Architecture correction (archive 474):** the original standalone-gateway-first plan is superseded. FLEditor users must be able to run virtual sockets with only a browser. The in-memory virtual network is the primary WASM backend; a remote WebSocket relay is optional. See plans 90–93.
+
+
+**Archive 475:** adds an additive FlatRuntime virtual UDP adapter and `flvm#144`, verifying event delivery between two runtimes sharing one in-memory network. Existing native UDP and WASM bridge selection are unchanged.

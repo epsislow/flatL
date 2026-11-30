@@ -1,3 +1,8 @@
+> **Architecture note:** this protocol is retained for an optional remote relay.
+> It is not required by the local WASM virtual-network simulator, and FLEditor
+> users do not need to install or run a standalone gateway. See
+> [Virtual Network](VIRTUAL_NETWORK.md) and `plans/90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md`.
+
 # FlatL Tunnel Gateway protocol — version 1 framing
 
 This document describes the first implemented protocol primitive. It is not a
@@ -95,3 +100,61 @@ following before enabling forwarding:
 The next implementation slice defines operation-specific payload schemas,
 authentication/version negotiation and the session/channel state machine, then
 uses the existing native WebSocket server transport for the standalone gateway.
+
+## Session handshake and authentication payloads
+
+The version-1 server-side session state machine accepts the following sequence
+on control channel `0`:
+
+1. Client `HELLO`: exactly four payload bytes: `min_version:u16` and
+   `max_version:u16`, both big-endian. The range must include version 1.
+2. Server selects version 1. The negotiated version is retained in the
+   session; an unsupported or malformed range is rejected without advancing
+   state. (The WebSocket adapter is responsible for sending the response
+   `HELLO` containing the selected version as a two-byte big-endian value.)
+3. Client `AUTH`: `token_length:u16` followed by exactly that many token bytes.
+   Token length is 1–256 bytes. No trailing bytes are permitted.
+4. The gateway-provided verifier validates the borrowed token bytes. On
+   success the session becomes authenticated; on failure it remains in the
+   negotiated state and counts the failed attempt. The third failed attempt
+   moves the session to CLOSING. The session layer never stores or logs token
+   bytes. The gateway verifier must use
+   `flat_tunnel_constant_time_equal()` when comparing a configured credential.
+5. Server `AUTH_OK` has an empty payload. `AUTH_ERROR` is reserved for a
+   gateway response; its structured error payload is not yet implemented.
+
+All handshake frames must use protocol version 1, channel ID 0 and zero flags.
+AUTH before successful HELLO, duplicate HELLO, and any channel operation before
+authentication are rejected by the session layer. The caller owns response
+serialization and WebSocket writes; these session functions do not send frames.
+
+## Session and channel lifecycle primitive
+
+`FlatTunnelSession` is per WebSocket connection and is driven by one serialized
+event loop. Its API is deliberately not internally synchronized. Session
+states are `NEW`, `VERSION_NEGOTIATED`, `AUTHENTICATED`, `CLOSING` and `CLOSED`.
+A session close prevents new channels, marks all existing channels closing,
+then finalizes all channels as closed before the session reaches CLOSED.
+
+The current implementation bounds a session to 256 active channels. Channel
+IDs are nonzero, strictly increasing for the session lifetime and never reused;
+closed registry slots may be reused internally, but an old channel ID cannot
+be rebound. Exhausting the 32-bit channel ID space requires a new session.
+Channel kinds are TCP peer, TCP listener and UDP socket. Their common states
+are OPENING, OPEN, HALF_CLOSED_LOCAL, HALF_CLOSED_REMOTE, CLOSING and CLOSED.
+TCP peer write shutdown and remote EOF are tracked independently; after both
+halves close the channel enters CLOSING. UDP sockets and TCP listeners do not
+support TCP half-close. Closed channel records remain queryable until their
+registry slot is reused.
+
+The state primitive does not yet interpret TCP_OPEN/UDP_BIND/etc. frame
+payloads, create OS sockets, perform WebSocket I/O, implement heartbeat or
+serialize ERROR frames. Those responsibilities remain in subsequent gateway
+slices. The caller must reject data frames unless their channel exists and is
+in an operation-appropriate open state.
+
+`flvm#142` covers version-range negotiation, malformed handshake payloads,
+authentication success/failure and three-attempt lockout, constant-time
+credential comparison contract, TCP half-close transitions, UDP/listener close,
+unknown/stale channel IDs, active-channel capacity, monotonic channel IDs and
+session-wide teardown.

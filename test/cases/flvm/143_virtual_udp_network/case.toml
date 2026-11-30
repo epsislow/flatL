@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 143
+desc = "Virtual UDP network routes bounded datagrams between logical endpoints without OS sockets"
+kind = "exec"
+cmd = "make -s test-virtual-udp-network TEST_BIN={tmp}/virtual_udp_network_test && {tmp}/virtual_udp_network_test"
+expect_exit = 0
+stdout_contains = "virtual-udp-network-ok"

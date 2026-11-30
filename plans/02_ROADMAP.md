@@ -2068,18 +2068,27 @@ Termux confirmation: the user reported that the archive-465 tests passed. Window
 
 **Archive 470 boundary:** documentation/design audit only. No C implementation, FlatL API, native transport behavior, FLEditor UI or gateway code changed. The backend vtable is intentionally deferred until the first real tunnel transport integration.
 
-### Next networking initiative — FlatL TCP/UDP Browser Tunnel
-- [x] Phase 0: audit and define the socket backend/event contract.
+### Networking architecture correction — WASM Virtual Sockets
 
-- [ ] Phase 1: standalone authenticated gateway and versioned multiplexed WebSocket protocol.
-- [ ] Phase 2–3: TCP outbound client and inbound reverse-listener support.
-- [ ] Phase 4–5: UDP outbound datagrams and inbound gateway-side bind/reply support.
-- [ ] Phase 6: FLEditor Networking Settings and diagnostics.
-- [ ] Phase 7: security, lifecycle, sanitizer and cross-platform hardening.
+The standalone-gateway-first proposal is superseded. FLEditor users with only a
+browser must be able to run TCP/UDP-style programs locally without installing
+or operating a server. The primary implementation is an in-memory virtual
+network backend in WASM. A remote WebSocket relay is optional and comes later.
 
-FLEditor remains a static browser/WASM application. The gateway is a separate
-native service, not a FLEditor server component. See plan 90 for semantics,
-security requirements, settings proposal and phase exit criteria.
+- [x] Phase 0: audit the existing socket API, native registries and runtime event contract.
+- [x] Phase 1 foundation: implement a portable in-memory UDP endpoint/packet-routing core (`flvm#143`).
+- [x] Phase 1 adapter: add a FlatRuntime virtual UDP adapter with runtime source IDs, standard receive events and shared-network two-runtime coverage (`flvm#144`).
+- [ ] Phase 1 integration: select the adapter behind the existing `flat_runtime_udp_*` facade, attach/detach it through runtime lifecycle and automatically resume delivery after event consumption.
+- [ ] Enable WASM UDP task-bridge callbacks and add an Emscripten/FLEditor runtime test.
+- [ ] Phase 2: implement virtual TCP listener/accept, peer streams, partial sends, half-close and lifecycle.
+- [ ] Phase 3: introduce/select the runtime backend and enable existing TCP/UDP bridge callbacks in WASM without changing FlatL source.
+- [ ] Phase 4: optional WebSocket tunnel between virtual peers or to an optional relay/native adapter.
+- [ ] Phase 5: FLEditor Networking Settings and simulator/tunnel examples.
+- [ ] Phase 6: security, bounded-resource, sanitizer and cross-platform hardening.
+
+The local simulator requires no gateway, server process, OS socket or internet.
+Cross-tab and external-network communication are separate capabilities and
+require an optional bridge. See plans 90–93.
 
 
 ### Archive 471 — test tooling language policy
@@ -2099,3 +2108,65 @@ security requirements, settings proposal and phase exit criteria.
 - [ ] Implement Phase 1B authentication, payload schemas, channel state machine and standalone gateway process.
 
 **Archive 472 boundary:** protocol framing primitive only. No WebSocket gateway listener, authentication, TCP/UDP forwarding, browser adapter or FLEditor Settings yet.
+
+
+## Networking checkpoint — archive 473: tunnel session and channel lifecycle
+
+- Added `include/flat_tunnel_session.h` and `src/tunnel/flat_tunnel_session.c`.
+- Added version-1 HELLO negotiation (client min/max range) and AUTH token
+  payload validation. The gateway supplies the credential verifier; the session
+  never retains credentials. Three failed attempts move the session to CLOSING.
+- Added a constant-time byte-string comparison helper for credential verifiers.
+- Added a bounded 256-active-channel registry with strictly increasing channel
+  IDs, TCP peer/listener and UDP socket kinds, TCP half-close state, close
+  transitions and session-wide invalidation.
+- Added `flvm#142` for handshake validation, auth success/rejection/lockout,
+  token comparison, channel capacity, stale IDs, half-close and teardown.
+- Added `plans/92_TUNNEL_SESSION_AND_CHANNEL_LIFECYCLE.md`; updated plan 90 and
+  the plan index. No WebSocket gateway, OS socket forwarding, browser WASM or
+  FLEditor UI was introduced.
+
+Validation: `flvm[141-142]` PASS (2/2); `flvm[76-88]` WebSocket regressions PASS
+(13/13); direct `flvm#142` harness PASS (20/20); UBSan session harness PASS;
+`make -j2 all` PASS; `make docs` PASS (56 sections). Two-client WebSocket
+integration and user Termux validation remain outstanding.
+
+
+## Networking checkpoint — archive 474: virtual UDP simulator core
+
+- Corrected the browser networking architecture: the in-memory WASM virtual
+  network is the primary FLEditor experience; the standalone-gateway-first
+  proposal is superseded. Remote WebSocket relay remains optional.
+- Added `FlatVirtualNet`, a transport-only in-process UDP routing core with
+  logical host/port endpoints, wildcard binds, ephemeral ports, monotonic IDs,
+  FIFO datagram queues, zero-length datagrams, bounded queue backpressure,
+  no-route errors and truncation recovery.
+- Added `flvm#143` using a C harness in the existing `bin/run_tests` framework.
+- Added plan 93 and updated plans 90–92, the plan index and virtual-network
+  documentation. The new core is not yet wired into FlatRuntime or WASM.
+
+**Archive 474 boundary:** standalone virtual UDP primitive and architecture
+correction only. Native runtime sockets are unchanged; FlatL task bridge and
+FLEditor WASM callbacks are not yet enabled.
+
+
+### Archive 475 — FlatRuntime virtual UDP adapter
+
+- Added `FlatRuntimeVirtualUdp`, an additive runtime adapter attached to an externally owned `FlatVirtualNet`; independent runtimes can share one network.
+- Runtime socket source IDs are allocated by each FlatRuntime, not leaked from virtual endpoint IDs.
+- Receive events use the established socket event payload, including remote/local host and port metadata.
+- Added non-consuming datagram peek + explicit consume so event broker WAIT backpressure does not lose queued packets.
+- Added `flvm#144`: two runtimes exchange UDP data and a zero-length datagram through one shared virtual network; the test also fills the 256-entry event queue and verifies queued-datagram recovery after consumption.
+
+**Archive 475 boundary:** the adapter is not yet selected behind `flat_runtime_udp_*`, does not yet auto-resume from `flat_runtime_event_next`, and is not yet connected to the WASM task bridge or Emscripten build. Native UDP behavior is unchanged.
+
+
+### Archive 476 — runtime virtual UDP task-bridge integration
+- [x] Add explicit `FlatRuntime` attachment to an externally owned shared `FlatVirtualNet`.
+- [x] Route `FlatTaskNativeBridge` UDP callbacks through the virtual adapter when attached; preserve native OS UDP as the default native path.
+- [x] Resume queued virtual datagrams automatically after `flat_runtime_event_next()` consumes a socket receive event.
+- [x] Extend `flvm#144` to validate runtime-owned adapter lifecycle and automatic backpressure recovery.
+- [x] Attach a module-lifetime default virtual network to FLEditor's one-shot WASM runtime; per-run endpoint teardown is retained.
+- [ ] Update/verify the Emscripten-specific `Makefile.wasm` source graph and run a real WASM UDP E2E test.
+
+**Archive 476 boundary:** the runtime bridge understands virtual UDP, and FLEditor's one-shot WASM runner automatically attaches a module-lifetime local virtual network. The changed sources pass compile-only `FLAT_WASM_BUILD` checks with Emscripten API stubs. `Makefile.wasm` was not present in the supplied archive and `emcc` is unavailable here, so the actual WASM link/E2E remains open. Virtual TCP and the optional remote tunnel remain future phases.

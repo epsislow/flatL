@@ -4,6 +4,7 @@
 #include "flat_runtime_socket.h"
 #include "flat_runtime_tcp.h"
 #include "flat_runtime_udp.h"
+#include "flat_runtime_virtual_udp.h"
 #include "flat_native_mods.h"
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_WS_SERVER
@@ -165,6 +166,18 @@ typedef struct FlatTaskRecord {
     struct FlatTaskRecord *next;
 } FlatTaskRecord;
 
+#ifdef FLAT_WASM_BUILD
+/* FLEditor's one-shot runs share one in-memory LAN for the lifetime of the
+ * loaded WASM module. Each run still owns and closes its own UDP endpoints. */
+static FlatVirtualNet *runtime_wasm_virtual_net;
+
+static FlatVirtualNet *runtime_wasm_virtual_net_get(void) {
+    if (!runtime_wasm_virtual_net)
+        runtime_wasm_virtual_net = flat_virtual_net_create(NULL);
+    return runtime_wasm_virtual_net;
+}
+#endif
+
 struct FlatRuntime {
     FlatHostConfig host;
     FlatMutex scheduler_mutex;
@@ -177,6 +190,7 @@ struct FlatRuntime {
     uint64_t next_socket_source_id;
     FlatRuntimeTcp *tcp;
     FlatRuntimeUdp *udp;
+    FlatRuntimeVirtualUdp *virtual_udp;
 #if FLAT_WITH_WS_SERVER
     FlatIoService *io_service;
     FlatWsServerRegistry *ws_server_registry;
@@ -482,13 +496,13 @@ static int runtime_task_native_tcp_shutdown_write(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_close(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id);
+#endif
 static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound);
 static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source);
 static int runtime_task_native_udp_bound_port(void *user, uint64_t id, uint16_t *port);
 static int runtime_task_native_udp_send_to(void *user, uint64_t id, const char *host, uint16_t port, const void *data, size_t length);
 static int runtime_task_native_udp_close(void *user, uint64_t id);
 static int runtime_task_native_udp_state(void *user, uint64_t id);
-#endif
 static FlatChannel *runtime_channel_acquire(FlatRuntime *runtime, FlatChannelId id);
 static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, FlatChannelId id,
                                                        FlatTaskId owner_id);
@@ -527,6 +541,31 @@ int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_i
     runtime_unlock(runtime);
     *out_id = id;
     return 0;
+}
+
+int flat_runtime_virtual_udp_attach(FlatRuntime *runtime, FlatVirtualNet *network) {
+    FlatRuntimeVirtualUdp *adapter;
+    if (!runtime || !network) return -1;
+    adapter = flat_runtime_virtual_udp_create(runtime, network);
+    if (!adapter) return -1;
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING || runtime->virtual_udp) {
+        runtime_unlock(runtime);
+        (void)flat_runtime_virtual_udp_destroy(adapter);
+        return -1;
+    }
+    runtime->virtual_udp = adapter;
+    runtime_unlock(runtime);
+    return 0;
+}
+
+FlatRuntimeVirtualUdp *flat_runtime_virtual_udp_get(FlatRuntime *runtime) {
+    FlatRuntimeVirtualUdp *adapter;
+    if (!runtime) return NULL;
+    runtime_lock(runtime);
+    adapter = runtime->virtual_udp;
+    runtime_unlock(runtime);
+    return adapter;
 }
 
 FlatRuntimeUdp *flat_runtime_udp_get(FlatRuntime *runtime) {
@@ -1948,8 +1987,11 @@ int flat_runtime_event_next(FlatRuntime *runtime,
                             FlatValue *out_value) {
     FlatRuntimeEventSubscription *sub;
     FlatRuntimeEventNode *node;
+#ifndef FLAT_WASM_BUILD
     FlatRuntimeTcp *tcp = NULL;
     FlatRuntimeUdp *udp = NULL;
+#endif
+    FlatRuntimeVirtualUdp *virtual_udp = NULL;
     uint64_t source_id = 0;
     int resume_tcp = 0;
     int rc;
@@ -1974,6 +2016,7 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     tcp = runtime->tcp;
     udp = runtime->udp;
 #endif
+    virtual_udp = runtime->virtual_udp;
     rc = flat_value_deep_copy_between(&node->value, out_value, node->coll, node->pool, NULL,
                                       destination_coll, destination_pool, destination_files);
     if (rc != 0) {
@@ -1991,9 +2034,9 @@ int flat_runtime_event_next(FlatRuntime *runtime,
 #ifndef FLAT_WASM_BUILD
     if (resume_tcp && tcp) flat_runtime_tcp_event_consumed(tcp, source_id);
     if (resume_tcp && udp) flat_runtime_udp_event_consumed(udp, source_id);
-#else
-    (void)resume_tcp; (void)tcp; (void)udp; (void)source_id;
 #endif
+    if (resume_tcp && virtual_udp)
+        flat_runtime_virtual_udp_event_consumed(virtual_udp, source_id);
     return 1;
 }
 
@@ -2298,13 +2341,13 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.tcp_close = runtime_task_native_tcp_close;
     bridge.tcp_peer_state = runtime_task_native_tcp_peer_state;
     bridge.tcp_listener_state = runtime_task_native_tcp_listener_state;
+#endif
     bridge.udp_bind = runtime_task_native_udp_bind;
     bridge.udp_source = runtime_task_native_udp_source;
     bridge.udp_bound_port = runtime_task_native_udp_bound_port;
     bridge.udp_send_to = runtime_task_native_udp_send_to;
     bridge.udp_close = runtime_task_native_udp_close;
     bridge.udp_state = runtime_task_native_udp_state;
-#endif
     if (flat_vm_set_task_bridge(task->vm, &bridge) != 0) {
         flat_vm_destroy(task->vm);
         free(task);
@@ -3962,16 +4005,68 @@ static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id) {
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id) {
     return flat_runtime_tcp_listener_state((FlatRuntime *)user, listener_id);
 }
-static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound) {
-    return flat_runtime_udp_bind((FlatRuntime *)user, host, port, id, source, bound);
-}
-static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source) { return flat_runtime_udp_source((FlatRuntime *)user, id, source); }
-static int runtime_task_native_udp_bound_port(void *user, uint64_t id, uint16_t *port) { return flat_runtime_udp_bound_port((FlatRuntime *)user, id, port); }
-static int runtime_task_native_udp_send_to(void *user, uint64_t id, const char *host, uint16_t port, const void *data, size_t length) { return flat_runtime_udp_send_to((FlatRuntime *)user, id, host, port, data, length); }
-static int runtime_task_native_udp_close(void *user, uint64_t id) { return flat_runtime_udp_close((FlatRuntime *)user, id); }
-static int runtime_task_native_udp_state(void *user, uint64_t id) { return flat_runtime_udp_state((FlatRuntime *)user, id); }
-
 #endif
+static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp)
+        return flat_runtime_virtual_udp_bind(runtime->virtual_udp, host, port, id, source, bound);
+#ifdef FLAT_WASM_BUILD
+    return -1;
+#else
+    return flat_runtime_udp_bind(runtime, host, port, id, source, bound);
+#endif
+}
+static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp) return flat_runtime_virtual_udp_source(runtime->virtual_udp, id, source);
+#ifdef FLAT_WASM_BUILD
+    return -1;
+#else
+    return flat_runtime_udp_source(runtime, id, source);
+#endif
+}
+static int runtime_task_native_udp_bound_port(void *user, uint64_t id, uint16_t *port) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp) return flat_runtime_virtual_udp_bound_port(runtime->virtual_udp, id, port);
+#ifdef FLAT_WASM_BUILD
+    return -1;
+#else
+    return flat_runtime_udp_bound_port(runtime, id, port);
+#endif
+}
+static int runtime_task_native_udp_send_to(void *user, uint64_t id, const char *host, uint16_t port, const void *data, size_t length) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp) return flat_runtime_virtual_udp_send_to(runtime->virtual_udp, id, host, port, data, length);
+#ifdef FLAT_WASM_BUILD
+    return -1;
+#else
+    return flat_runtime_udp_send_to(runtime, id, host, port, data, length);
+#endif
+}
+static int runtime_task_native_udp_close(void *user, uint64_t id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp) return flat_runtime_virtual_udp_close(runtime->virtual_udp, id);
+#ifdef FLAT_WASM_BUILD
+    return -1;
+#else
+    return flat_runtime_udp_close(runtime, id);
+#endif
+}
+static int runtime_task_native_udp_state(void *user, uint64_t id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    if (runtime->virtual_udp) return flat_runtime_virtual_udp_state(runtime->virtual_udp, id);
+#ifdef FLAT_WASM_BUILD
+    return 0;
+#else
+    return flat_runtime_udp_state(runtime, id);
+#endif
+}
 
 #if FLAT_WITH_WEBSOCKET
 int flat_runtime_ws_supported(void) { return flat_ws_supported(); }
@@ -4685,6 +4780,11 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime_unlock(runtime);
     if (busy) return -1;
 
+    if (runtime->virtual_udp) {
+        if (flat_runtime_virtual_udp_destroy(runtime->virtual_udp) != 0) return -1;
+        runtime->virtual_udp = NULL;
+    }
+
 #if !defined(FLAT_WASM_BUILD) && !defined(FLAT_RUNTIME_DISABLE_UDP)
     if (runtime->udp) {
         if (flat_runtime_udp_destroy(runtime->udp) != 0) return -1;
@@ -4859,6 +4959,16 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
                  "runtime initialization failed");
         goto done;
     }
+#ifdef FLAT_WASM_BUILD
+    {
+        FlatVirtualNet *network = runtime_wasm_virtual_net_get();
+        if (!network || flat_runtime_virtual_udp_attach(runtime, network) != 0) {
+            snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                     "virtual UDP network initialization failed");
+            goto cleanup;
+        }
+    }
+#endif
     if (flat_runtime_task_create(runtime, bc, opts, &root_id) != 0) {
         snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
                  "root task initialization failed");

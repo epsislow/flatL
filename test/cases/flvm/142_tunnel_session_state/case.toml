@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 142
+desc = "Tunnel session negotiates protocol version, authenticates and enforces bounded channel lifecycle"
+kind = "exec"
+cmd = "make -s test-tunnel-session-state TEST_BIN={tmp}/tunnel_session_state_test && {tmp}/tunnel_session_state_test"
+expect_exit = 0
+stdout_contains = "tunnel-session-state-ok"

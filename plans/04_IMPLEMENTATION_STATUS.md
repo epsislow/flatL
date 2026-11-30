@@ -10,7 +10,7 @@
 
 **Ultima actualizare:** 2026-11-29  
 **Arhivă de referință:** `flatL-main-423-websocket-allocation-fault-recovery-and-raw-sockets-roadmap.zip`
-**Arhivă curentă:** `flatL-main-442-udp-transport-foundation.zip`  
+**Arhivă curentă:** `flatL-main-476-runtime-virtual-udp-bridge.zip`  
 **Baseline de proiect:** `flatL-main(57).zip`
 
 ## Networking checkpoint — archive 438 (2026-11-29)
@@ -2695,3 +2695,54 @@ The next networking initiative is plan 90: define the backend/event contract, im
 - Added `flvm#141` for binary-safe round trips, zero-length payloads, malformed magic, unsupported versions/types, reserved flags, truncated/trailing bytes, oversized declarations and output-capacity failures.
 - Added `doc_src/TUNNEL_GATEWAY_PROTOCOL.md` and updated plans 90/91 to distinguish completed framing from outstanding authentication, channel state, gateway listener and forwarding.
 - No native socket, WebSocket server, browser WASM or FLEditor behavior changed.
+
+
+## Networking checkpoint — archive 473: tunnel session/channel primitive
+
+- Implemented `FlatTunnelSession`: `NEW`, `VERSION_NEGOTIATED`,
+  `AUTHENTICATED`, `CLOSING`, `CLOSED`. Client HELLO carries a big-endian
+  minimum/maximum version range; AUTH carries a 1–256 byte token prefixed by
+  its big-endian length. Authentication is delegated to a gateway callback;
+  the session does not retain credentials and closes after three failed tries.
+- Added `flat_tunnel_constant_time_equal()` for credential verification.
+- Added a 256-active-channel bounded registry. IDs are nonzero, strictly
+  increasing and never reused during a session. TCP peer channels track local
+  write shutdown and remote EOF independently; listeners and UDP sockets use
+  ordinary close lifecycle. Session teardown closes all channels.
+- Added `flvm#142`; `flvm[141-142]` passes.
+- Added `plans/92_TUNNEL_SESSION_AND_CHANNEL_LIFECYCLE.md`; Phase 1B in plan 90
+  now distinguishes completed session primitives from outstanding WebSocket
+  response serialization, heartbeat, operation schemas and gateway executable.
+- No native socket, WebSocket, WASM or FLEditor integration changed.
+
+
+## Networking checkpoint — archive 474: WASM virtual UDP foundation
+
+- Reframed the FLEditor networking initiative around a browser-only in-memory
+  virtual network. Users do not need to install or run a standalone gateway
+  for local simulator operation; remote WebSocket relay is optional.
+- Added `FlatVirtualNet` (`include/flat_virtual_net.h`,
+  `src/net/flat_virtual_net.c`) as a transport-only UDP routing primitive. It
+  supports logical endpoint binds, wildcard destination routing, ephemeral
+  ports, FIFO datagrams (including empty datagrams), per-endpoint queue bounds,
+  explicit backpressure/no-route results, close and truncation recovery.
+- Added `flvm#143` with C tests for route metadata, FIFO, empty datagrams,
+  wildcard bind, ephemeral allocation, conflicts, queue backpressure, close and
+  truncation recovery.
+- Added `doc_src/VIRTUAL_NETWORK.md` and plan 93; revised plans 90–92 and the
+  roadmap to make the local simulator primary and the relay optional.
+- The primitive is not yet connected to FlatRuntime, FlatTaskNativeBridge or
+  FLEditor WASM. Runtime event publication and two-runtime sharing are the
+  next integration step. Native POSIX/Winsock behavior is unchanged.
+
+
+## Networking checkpoint — archive 476: runtime UDP bridge selection
+
+- Added `flat_runtime_virtual_udp_attach(runtime, network)` and a runtime-owned adapter pointer. The `FlatVirtualNet` remains externally owned and must outlive every attached runtime. Attach before task execution; the simulator remains serialized-event-loop owned.
+- Under `FLAT_WASM_BUILD`, `flat_runtime_run_scheduled()` now lazily creates and attaches one module-lifetime shared virtual network before creating the root task. Each one-shot runtime destroys its adapter/endpoints, while the in-memory network remains available for later runs in the same loaded WASM module.
+- Configured the UDP callbacks in `FlatTaskNativeBridge` for WASM as well as native builds. When a virtual network is attached, bind/source/bound-port/send/close/state use the virtual adapter; native builds without one continue through the existing OS UDP implementation.
+- Wired `flat_runtime_event_next()` to resume virtual UDP delivery after consuming a `socket/receive` event, so a full subscriber queue no longer requires a caller-side manual resume.
+- Updated `flvm#144` to attach both runtimes through the runtime API and verify that draining 257 queued datagrams delivers the final packet automatically after the 256-event queue fills.
+- Added `flat_runtime_virtual_udp.c` and `flat_virtual_net.c` to the common `Makefile` VM source graph; updated the virtual network docs and plans 90/93.
+
+Validation: `make -j2 all` PASS; `bin/run_tests 'flvm[141-144]' -v -e` PASS (4/4); direct `test-runtime-virtual-udp-bridge` PASS; strict compile-only `FLAT_WASM_BUILD` checks of `flat_runtime.c`, `flat_runtime_virtual_udp.c` and `flat_virtual_net.c` PASS using Emscripten API stubs. Actual Emscripten validation was not run: `emcc` is unavailable, and `Makefile.wasm` is absent from the supplied archive, so the Emscripten source graph could not be reconciled or linked. The native OS UDP implementation was not replaced.

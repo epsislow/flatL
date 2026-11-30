@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 144
+desc = "Two FlatRuntime instances share a virtual network and exchange UDP receive events"
+kind = "exec"
+cmd = "make -s test-runtime-virtual-udp-bridge TEST_BIN={tmp}/runtime_virtual_udp_bridge_test && {tmp}/runtime_virtual_udp_bridge_test"
+expect_exit = 0
+stdout_contains = "runtime-virtual-udp-bridge-ok"
