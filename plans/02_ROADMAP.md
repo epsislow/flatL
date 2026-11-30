@@ -2170,3 +2170,12 @@ FLEditor WASM callbacks are not yet enabled.
 - [ ] Update/verify the Emscripten-specific `Makefile.wasm` source graph and run a real WASM UDP E2E test.
 
 **Archive 476 boundary:** the runtime bridge understands virtual UDP, and FLEditor's one-shot WASM runner automatically attaches a module-lifetime local virtual network. The changed sources pass compile-only `FLAT_WASM_BUILD` checks with Emscripten API stubs. `Makefile.wasm` was not present in the supplied archive and `emcc` is unavailable here, so the actual WASM link/E2E remains open. Virtual TCP and the optional remote tunnel remain future phases.
+
+
+### Archive 477 — FlatL virtual UDP request/reply end-to-end
+- [x] Add `flvm#145`: compile a FlatL program that binds virtual UDP client/server endpoints, registers receive handlers with `task.spawnFor`, exchanges `ping` / `pong:ping`, and validates the reply through Channel.
+- [x] Add the same runnable program to the FLEditor starter examples and manifest.
+- [x] Update virtual-network docs and implementation plans to distinguish native-host E2E validation from the still-unverified Emscripten browser build.
+- [ ] Reconcile the real `Makefile.wasm` source list and run the FLEditor WASM/browser UDP example.
+
+**Archive 477 boundary:** FlatL API/task-bridge behavior is validated against an explicitly attached in-memory network in the native runtime harness. This does not claim that Emscripten links or the browser UI has been tested.

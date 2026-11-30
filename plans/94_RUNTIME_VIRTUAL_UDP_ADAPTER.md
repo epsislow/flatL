@@ -2,11 +2,12 @@
 
 ## Scope
 
-Archive 475 adds the first FlatRuntime-facing adapter over `FlatVirtualNet`.
-It is deliberately an additive adapter API, not yet a replacement for the
-existing native `flat_runtime_udp_*` API and not yet selected by the WASM task
-bridge. This isolates event payload and multi-runtime ownership behavior before
-changing the established backend facade.
+The adapter introduced in archive 475 is now attached to `FlatRuntime` and
+selected by the UDP callbacks in `FlatTaskNativeBridge` whenever a virtual
+network is attached (archive 476). Native builds without an attached virtual
+network continue to use the existing OS UDP implementation. Archive 477 adds
+a FlatL-level request/reply test that exercises this bridge through the task
+scheduler.
 
 ## API and ownership
 
@@ -29,24 +30,22 @@ are allocated by the owning runtime and are distinct from private virtual
 endpoint IDs.
 
 The adapter uses non-consuming `peek` followed by explicit `consume`, so an
-event broker WAIT/backpressure result leaves the datagram queued. The host calls
-`flat_runtime_virtual_udp_event_consumed()` after freeing a receive-event slot
-to resume delivery. Automatic wiring of this hook into `flat_runtime_event_next`
-is intentionally deferred until backend selection is integrated.
+event broker WAIT/backpressure result leaves the datagram queued. The runtime calls
+`flat_runtime_virtual_udp_event_consumed()` automatically from
+`flat_runtime_event_next()` after freeing a receive-event slot, resuming queued
+delivery without a caller-side hook.
 
 ## Tests
 
 `flvm#144` creates two independent FlatRuntime instances, attaches both to one
 FlatVirtualNet, binds separate endpoints, subscribes to the receiver's socket
-receive event, and verifies the data, transport and remote endpoint metadata. It also verifies
-that an empty datagram is delivered as an empty string and that the 257th event
-is retained in the virtual endpoint while the default 256-entry event queue is
-full, then delivered after event consumption resumes the adapter.
+receive event, and verifies the data, transport and remote endpoint metadata. It
+also verifies empty datagrams and automatic recovery after the default 256-entry
+event queue fills. `flvm#145` compiles and executes a FlatL request/reply program
+through `sockets.udp*`, `task.spawnFor` and Channel, with the virtual network
+attached to its runtime.
 
 ## Not yet done
 
-- Replace or select the existing `flat_runtime_udp_*` facade for WASM.
-- Wire UDP callbacks into `FlatTaskNativeBridge` under `FLAT_WASM_BUILD`.
-- Automatically resume virtual delivery from `flat_runtime_event_next`.
-- Add a real Emscripten build and FLEditor WASM E2E case.
+- Reconcile the actual Emscripten-specific `Makefile.wasm` source graph and run a real browser/WASM UDP E2E test.
 - Add the TCP virtual backend.

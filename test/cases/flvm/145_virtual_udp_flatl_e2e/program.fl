@@ -1,0 +1,60 @@
+-- End-to-end FlatL UDP request/reply over the in-memory virtual network.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  server = sockets.udpBind('node-server', 9001)
+  client = sockets.udpBind('node-client', 0)
+  serverSource = sockets.udpSource(server)
+  clientSource = sockets.udpSource(client)
+  state = channel.create()
+  channel.set(state, 'response', '')
+  serverSub = task.spawnFor(serverSource, 'socket', 'receive', #onRequest, server)
+  clientSub = task.spawnFor(clientSource, 'socket', 'receive', #onReply, state)
+  sent = sockets.udpSendTo(client, 'node-server', 9001, 'ping')
+  sent == 1 #.request_sent
+  jump #failed
+
+#or.#main.request_sent
+  ticks = 0
+  jump #wait_reply
+
+#wait_reply
+  response = channel.var(state, 'response')
+  response == 'pong:ping' #.reply_received
+  math.calc('ticks + 1') -> ticks
+  ticks < 100 #.wait_more
+  jump #failed
+
+#or.#wait_reply.reply_received
+  io.outln('virtual UDP FlatL request/reply: PASS')
+  ? task.stopFor(serverSub)
+  ? task.stopFor(clientSub)
+  ? sockets.udpClose(server)
+  ? sockets.udpClose(client)
+  ? channel.destroy(state)
+  OK
+
+#or.#wait_reply.wait_more
+  task.sleep(1)
+  jump #wait_reply
+
+#failed
+  io.outln('virtual UDP FlatL request/reply: FAIL')
+  ? task.stopFor(serverSub)
+  ? task.stopFor(clientSub)
+  ? sockets.udpClose(server)
+  ? sockets.udpClose(client)
+  ? channel.destroy(state)
+  FAIL
+
+#onRequest(event, socketId)
+  response = str.concat('pong:', event.data)
+  sent = sockets.udpSendTo(socketId, event.remoteAddress, event.remotePort, response)
+  OK
+
+#onReply(event, state)
+  channel.set(state, 'response', event.data)
+  OK

@@ -185,6 +185,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [92 — Optional Remote Tunnel Session and Channel Lifecycle](92_TUNNEL_SESSION_AND_CHANNEL_LIFECYCLE.md): retained FLT1/HELLO/AUTH groundwork for optional remote relay only; not needed by the local simulator.
 - [93 — WASM Virtual Network Core](93_WASM_VIRTUAL_NETWORK_CORE.md): in-memory virtual UDP endpoint routing, bounded datagram queues, wildcard/ephemeral binds, backpressure and C tests.
 - [94 — Runtime Virtual UDP Adapter](94_RUNTIME_VIRTUAL_UDP_ADAPTER.md): runtime-owned source IDs and standard receive-event publication for multiple runtimes sharing one virtual network.
+- [95 — FlatL Virtual UDP End-to-End](95_FLATL_VIRTUAL_UDP_E2E.md): real FlatL request/reply using the virtual runtime UDP bridge, `task.spawnFor` and Channel.
 - [Tunnel Gateway Protocol](../doc_src/TUNNEL_GATEWAY_PROTOCOL.md): version-1 `FLT1` binary frame layout, assigned frame IDs, strict codec boundary and security/session work still pending.
 
 **Archive 469:** `flvm#140` exercises 70 simultaneously readable runtime UDP sockets across the I/O service's 64-event batch boundary. `flvm[134-140]` passes on the current POSIX workspace. Termux and Windows/Winsock validation remain open.

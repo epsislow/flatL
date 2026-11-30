@@ -52,6 +52,19 @@ recovery. No Python test or runner is used.
   shared virtual network under `FLAT_WASM_BUILD`; each run's adapter closes its
   endpoints on runtime teardown, while the in-memory LAN survives between runs.
 
+## FlatL end-to-end validation — archive 477
+
+- Added `flvm#145`, which compiles and executes a real FlatL program against a
+  runtime attached to `FlatVirtualNet`. The program binds client and server
+  endpoints, subscribes with `task.spawnFor`, sends `ping`, replies with
+  `pong:ping`, and validates the response through a Channel.
+- Added the same program to `docs/fleditor_site/examples/` and registered it in
+  the FLEditor examples manifest.
+- Validation: `flvm[134-145]` PASS (12/12); `make -j2 all` PASS; `make docs`
+  PASS (57 sections). The test exercises the FlatL task bridge and scheduler,
+  but it is a native-host test with an explicitly attached virtual network,
+  not an Emscripten browser run.
+
 ## Not yet implemented
 
 - Reconciliation of the Emscripten-specific `Makefile.wasm` source graph; that
@@ -62,5 +75,6 @@ recovery. No Python test or runner is used.
 
 ## Next step
 
-Reconcile the actual `Makefile.wasm` source graph, then add a FlatL-level UDP
-request/reply test that exercises the installed task bridge end to end.
+Reconcile the actual `Makefile.wasm` source graph and run the FLEditor browser
+example under a real Emscripten build. The FlatL-level native-host request/reply
+test now exists as `flvm#145`.

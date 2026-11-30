@@ -2746,3 +2746,12 @@ The next networking initiative is plan 90: define the backend/event contract, im
 - Added `flat_runtime_virtual_udp.c` and `flat_virtual_net.c` to the common `Makefile` VM source graph; updated the virtual network docs and plans 90/93.
 
 Validation: `make -j2 all` PASS; `bin/run_tests 'flvm[141-144]' -v -e` PASS (4/4); direct `test-runtime-virtual-udp-bridge` PASS; strict compile-only `FLAT_WASM_BUILD` checks of `flat_runtime.c`, `flat_runtime_virtual_udp.c` and `flat_virtual_net.c` PASS using Emscripten API stubs. Actual Emscripten validation was not run: `emcc` is unavailable, and `Makefile.wasm` is absent from the supplied archive, so the Emscripten source graph could not be reconciled or linked. The native OS UDP implementation was not replaced.
+
+
+## Networking checkpoint — archive 477: FlatL virtual UDP E2E
+
+- Added `test/cases/flvm/145_virtual_udp_flatl_e2e/program.fl` and its C runtime harness. The test compiles a real FlatL program, attaches a `FlatVirtualNet` to the runtime, and drives the cooperative scheduler. FlatL binds virtual client/server sockets, registers `socket/receive` handlers through `task.spawnFor`, sends `ping`, replies with `pong:ping`, and verifies the reply through Channel.
+- Added the same program to `docs/fleditor_site/examples/virtual_udp_request_reply.fl` and registered it in the FLEditor examples manifest.
+- Updated `doc_src/VIRTUAL_NETWORK.md`, plans 93/94/95, plan index and roadmap.
+
+Validation: `bin/run_tests 'flvm[134-145]' -v -e` PASS (12/12); `make -j2 all` PASS; `make docs` PASS (57 sections); the test compiles the `.fl` source with `flc` and executes it through the runtime bridge. This is a native-host E2E test with an explicitly attached virtual network, not an actual browser/WASM run. `Makefile.wasm` remains absent from the supplied source tree and `emcc` is unavailable, so Emscripten link and FLEditor browser validation remain open.

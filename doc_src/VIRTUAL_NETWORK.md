@@ -68,3 +68,20 @@ check using Emscripten API stubs, but the actual Emscripten source graph, link
 and FLEditor browser E2E remain unverified. The next step is to add the new
 sources to the real `Makefile.wasm` and run the UDP E2E test.
 
+
+
+## FlatL-level request/reply example — archive 477
+
+`docs/fleditor_site/examples/virtual_udp_request_reply.fl` is included in the
+FLEditor starter examples manifest. It uses only the existing FlatL APIs:
+`sockets.udpBind`, `sockets.udpSource`, `sockets.udpSendTo`,
+`task.spawnFor`, and `channel`. A server-side receive handler replies with the
+application payload `pong:ping`; the client validates that exact response.
+There is no protocol-specific ACK behavior. In FLEditor WASM the one-shot
+runtime attaches the in-memory virtual network automatically. This example
+requires the virtual backend; it is not intended to resolve its logical host
+names through a native OS UDP network.
+
+`flvm#145` compiles this same FlatL program with `flc`, attaches a virtual
+network to a runtime, executes the bytecode through the cooperative scheduler,
+and checks the successful request/reply output.
