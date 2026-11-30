@@ -2998,14 +2998,56 @@ network simulator and its settings are unchanged.
 - Native wrapper source is in `HTTP_SRC` and deliberately excluded from the
   WASM source list.
 
-Validation note: the current workspace's libcurl 8.10.1 build does not advertise
-`ws`/`wss`, so the libcurl-backed native client portion reports an explicit
-runtime skip. The native gateway peer nevertheless passes a real loopback
-WebSocket handshake, authentication and TCP operation exchange using a small
-masked-frame test client. The libcurl-backed client path still requires
-execution on a WebSocket-enabled libcurl build.
+Validation note: the user confirmed that all 154 FLVM tests in archive 490
+pass (`Passed: 154 Failed: 0 Total: 154`). In the assistant workspace, the
+libcurl 8.10.1 build did not advertise `ws`/`wss`, so the libcurl-backed native
+client portion reported an explicit runtime skip; the native gateway peer
+nevertheless passed a real loopback WebSocket handshake, authentication and
+TCP operation exchange using a small masked-frame test client.
 
 **Still pending:** browser event-client binding, relay listener/peer manager,
 destination authorization, TCP/UDP forwarding, WINDOW_UPDATE credit
 accounting, reconnect/heartbeat scheduling, relay executable/CLI/configuration
 and FLEditor Connect/Disconnect controls. Local Simulator remains independent.
+
+
+## Remote tunnel checkpoint — archive 491: browser WebSocket binding
+
+- Added `FlatTunnelWsBrowserClient` in `flat_tunnel_ws_browser.h/.c`. It owns
+  the existing browser `FlatWsEventClient`, its runtime event subscriptions
+  and the event-copy pools, while keeping the `FlatRuntime` caller-owned.
+- Subscribes to socket `open`, `receive`, `close` and `error` events. Browser
+  callbacks still publish into the runtime event broker; the FLT1 adapter is
+  driven only by the explicit serialized `poll()` call.
+- On open, sends HELLO and securely clears the bounded token copy after the
+  adapter accepts it. Binary receive events feed the adapter; text events are
+  rejected. Authenticated operation sends and FLT1 PING/PONG use the same
+  adapter API as the native client.
+- Added `flvm#155` with a deterministic fake browser transport covering
+  HELLO/HELLO_ACK/AUTH/AUTH_OK, operation-independent heartbeat, close and
+  resource teardown.
+- Added browser binding documentation and plan 106. The source is included
+  only in `Makefile.wasm` with `http=1`; native `HTTP_SRC` is unchanged.
+
+Validation: `flvm#155` and the tunnel adapter/gateway/native/browser binding
+regression subset pass in this workspace. The real Emscripten build and
+actual browser WebSocket run remain pending because `emcc` is unavailable in
+this environment. The user-confirmed archive 490 baseline is 154/154 FLVM.
+
+**Still pending:** relay listener/peer manager, destination authorization,
+TCP/UDP forwarding, WINDOW_UPDATE credit accounting, reconnect/heartbeat
+scheduling, relay executable/CLI/configuration and FLEditor Connect/Disconnect
+controls. Local Simulator remains independent.
+
+
+## Remote tunnel checkpoint — archive 492: native relay peer manager
+
+- Added `FlatTunnelWsRelay` in `flat_tunnel_ws_relay.h/.c`. It owns the native WebSocket listener and bounded peer slots, uses the transport's incremental HTTP Upgrade API, and creates one `FlatTunnelWsNativePeer`/`FlatTunnelWsGateway` per upgraded connection.
+- Added configurable backlog, active-peer limit, pending-upgrade limit and maximum frame size (bounded by the FLT1 protocol maximum). Defaults are 32 backlog, 64 active peers, 16 pending upgrades and 1 MiB frame capacity.
+- Assigned monotonic nonzero peer IDs and routed AUTH verification, operation messages, errors and close notifications through callbacks carrying the peer ID. Added send, close, stats, stop and destroy APIs.
+- `poll()` accepts at most one connection, advances all pending upgrades, and uses `FlatWsServerFrameReader` to preserve partial RFC 6455 headers, masks, payloads and fragmented messages across polls. It processes at most eight events per peer per call. Incomplete HTTP upgrades do not block other peers.
+- The loopback test also sends a single WebSocket binary frame across multiple TCP writes with a relay poll between each segment, proving that packet boundaries do not become message boundaries.
+- Added `flvm#156`: two simultaneous real loopback WebSocket clients authenticate and remain isolated, operation messages are dispatched with peer identity, an over-capacity connection is rejected, and close/stop release all peer slots.
+- Added `doc_src/TUNNEL_WEBSOCKET_RELAY.md` and plan 107; updated native binding docs, documentation index, roadmap and implementation status. Relay source is native-only and remains outside `Makefile.wasm`.
+
+**Validation boundary:** this is a native in-process relay host component, not yet a standalone service. It has no destination authorization policy, TCP/UDP forwarding, flow-credit accounting, bounded application outbound queues, reconnect scheduler, CLI/configuration or FLEditor Connect/Disconnect controls. Native peer sends are synchronous; production relay backpressure handling is a required next step. The local simulator remains independent.

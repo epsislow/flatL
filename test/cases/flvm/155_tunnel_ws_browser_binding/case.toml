@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 155
+desc = "Browser WebSocket event bridge drives the FLT1 client adapter through open, HELLO/AUTH, heartbeat and close"
+kind = "exec"
+cmd = "make -s test-tunnel-ws-browser TEST_BIN={tmp}/tunnel_ws_browser_test && {tmp}/tunnel_ws_browser_test"
+expect_exit = 0
+stdout_contains = "tunnel-ws-browser-binding-validated"

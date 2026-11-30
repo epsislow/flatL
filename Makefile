@@ -206,7 +206,7 @@ HTTP_CFLAGS =
 HTTP_LIBS =
 ENSURE_LIBZ_1 =
 else
-HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c
+HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c
 HTTP_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
 HTTP_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 # MSYS2 UCRT64: libcurl PE imports libz-1.dll; mingw zlib package ships zlib1.dll.
@@ -1613,3 +1613,14 @@ test-tunnel-ws-gateway:
 test-tunnel-ws-native:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -o $(TEST_BIN) test/cases/flvm/154_tunnel_ws_native_transport/tunnel_ws_native_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/http/flat_ws_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS)
+
+
+# Browser WebSocket event-bridge binding for the FLT1 client adapter.
+.PHONY: test-tunnel-ws-browser
+test-tunnel-ws-browser:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/155_tunnel_ws_browser_binding/tunnel_ws_browser_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_browser.c $(LDFLAGS)
+
+.PHONY: test-tunnel-ws-relay
+test-tunnel-ws-relay:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -o $(TEST_BIN) test/cases/flvm/156_tunnel_ws_relay_manager/tunnel_ws_relay_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/http/flat_ws_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS)

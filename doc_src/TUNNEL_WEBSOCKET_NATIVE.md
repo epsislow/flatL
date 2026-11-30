@@ -48,9 +48,10 @@ existing native WebSocket peer receive/send functions and the
 and error callbacks; the callback context is passed through unchanged. Destroy
 the wrapper to destroy its gateway and close the owned peer descriptor.
 
-The gateway wrapper is per-peer. A listener/accept loop, peer table, admission
-limits, destination policy and service lifecycle remain responsibilities of
-the eventual relay host. Do not share one wrapper between connections.
+The gateway wrapper is per-peer. Archive 492 adds `FlatTunnelWsRelay`, which
+owns a listener, a bounded peer table and incremental HTTP Upgrade states.
+Do not share one native peer wrapper between connections. See
+[Native Tunnel Relay Peer Manager](TUNNEL_WEBSOCKET_RELAY.md).
 
 ## Build and tests
 
@@ -64,11 +65,17 @@ exercises `FlatTunnelWsNativeClient` against that listener. Otherwise it reports
 that the native client portion was skipped; the gateway peer loopback is still
 fully exercised.
 
-## Current boundary after archive 490
+## Current boundary after archive 492
 
-The native client and upgraded native gateway-peer wrappers now connect the
-existing protocol adapters to real transport APIs. The browser WebSocket client
-is not yet bound to `FlatTunnelWsAdapter`; there is no relay executable,
-listener/peer manager, TCP/UDP destination forwarding, flow-credit accounting,
-reconnect/heartbeat scheduler, CLI/configuration or FLEditor Connect/Disconnect
-UI. The local virtual network simulator remains independent and offline.
+The native client and upgraded native gateway-peer wrappers connect the
+protocol adapters to native transport APIs. The browser client binding now
+connects `flat_ws_event_client_browser` to `FlatTunnelWsAdapter` through the
+runtime event broker and a serialized `poll()` call; see
+[Browser Tunnel WebSocket Binding](TUNNEL_WEBSOCKET_BROWSER.md). The host-side
+binding test is present, but a real Emscripten build and browser run remain
+required. There is still no relay executable, TCP/UDP destination forwarding, flow-credit
+accounting, reconnect/heartbeat scheduler, CLI/configuration or FLEditor
+Connect/Disconnect UI. The peer manager uses synchronous native peer sends;
+application-level bounded outbound queues and a readiness-driven shared reactor
+remain follow-up work. The local virtual network
+simulator remains independent and offline.

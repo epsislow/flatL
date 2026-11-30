@@ -311,6 +311,16 @@
       "id": "tunnel-websocket-native",
       "label": "Native tunnel WebSocket binding",
       "file": "TUNNEL_WEBSOCKET_NATIVE.md"
+    },
+    {
+      "id": "tunnel-websocket-relay",
+      "label": "Native tunnel relay peer manager",
+      "file": "TUNNEL_WEBSOCKET_RELAY.md"
+    },
+    {
+      "id": "tunnel-websocket-browser",
+      "label": "Browser tunnel WebSocket binding",
+      "file": "TUNNEL_WEBSOCKET_BROWSER.md"
     }
   ]
 }

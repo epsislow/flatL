@@ -123,8 +123,8 @@ close idempotence and terminal state transitions.
 - binding this adapter to the browser WebSocket event client or native
   `flat_ws_transport`;
 - binding the paired gateway adapter to accepted native WebSocket peers;
-- binding the client adapter to native and browser WebSocket transports;
-- real loopback WebSocket client/gateway interoperability;
+- a relay listener/peer manager around the native gateway binding;
+- a real browser Emscripten/WebSocket integration run (the host-side event-bridge test is present);
 - TCP/UDP channel forwarding and `WINDOW_UPDATE` credit accounting;
 - destination authorization, listener/bind policy and DNS/IP filtering;
 - heartbeat timers, reconnect/backoff and FLEditor Connect/Disconnect UI;
@@ -138,4 +138,4 @@ relay and CLI exist and their integration tests pass.
 
 ## Native transport binding
 
-Archive 490 adds `FlatTunnelWsNativeClient`, which opens a native WebSocket connection and drives this adapter through a serialized polling API. The browser event-client binding remains future work. See [Native Tunnel WebSocket Binding](TUNNEL_WEBSOCKET_NATIVE.md).
+Archive 490 adds `FlatTunnelWsNativeClient`, which opens a native WebSocket connection and drives this adapter through a serialized polling API. Archive 491 adds `FlatTunnelWsBrowserClient`, which consumes the FLEditor browser WebSocket event broker through a serialized `poll()` API. See [Native Tunnel WebSocket Binding](TUNNEL_WEBSOCKET_NATIVE.md) and [Browser Tunnel WebSocket Binding](TUNNEL_WEBSOCKET_BROWSER.md).

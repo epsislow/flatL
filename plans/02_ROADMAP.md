@@ -2334,3 +2334,32 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - `FlatTunnelWsNativePeer` owns one upgraded server peer descriptor and drives `FlatTunnelWsGateway` through the native server transport.
 - Added `flvm#154` for a real loopback handshake, authentication and TCP_OPEN/TCP_OPENED exchange when libcurl advertises `ws` and `wss`.
 - Browser binding, relay listener/peer management, forwarding, flow control, CLI/config and FLEditor Connect/Disconnect remain future work.
+
+
+### Archive 491 — browser FLT1 WebSocket binding
+
+- [106 — Remote Tunnel Browser WebSocket Binding](106_REMOTE_TUNNEL_BROWSER_WEBSOCKET_BINDING.md): bind the FLEditor browser WebSocket event client to the FLT1 client adapter.
+- Added `FlatTunnelWsBrowserClient`, which subscribes to the existing runtime socket `open`, `receive`, `close` and `error` events and drives the adapter only from an explicit serialized `poll()` call.
+- On browser `open`, the binding sends HELLO; it then handles HELLO_ACK/AUTH/AUTH_OK and passes authenticated operations and FLT1 heartbeat through the adapter.
+- Browser binary sends use the existing `flat_ws_event_client_send()` API. WebSocket control frames remain owned by the browser WebSocket implementation.
+- Added `flvm#155` with a deterministic fake browser transport to verify event-broker integration, HELLO/AUTH handshake, heartbeat and close lifecycle.
+- Added `doc_src/TUNNEL_WEBSOCKET_BROWSER.md`; the new binding source is included only in `Makefile.wasm` when `http=1`. Native HTTP sources and native socket backends remain unchanged.
+
+**Validation boundary:** the host-side binding test validates the C event/adapter integration. A real Emscripten build and browser run remain required; they are not claimed in this archive. Relay peer management, authorization policy, TCP/UDP forwarding, WINDOW_UPDATE credit accounting, reconnect timers and FLEditor Connect/Disconnect controls remain future work. Local Simulator remains independent.
+
+
+### Remote Tunnel — relay host foundation
+
+- [x] Add native `FlatTunnelWsRelay` listener/peer manager with bounded active-peer and pending-upgrade capacities.
+- [x] Drive incremental HTTP Upgrade without blocking on incomplete handshakes.
+- [x] Parse active WebSocket frames incrementally across TCP read boundaries and process a bounded event batch per peer.
+- [x] Assign monotonic peer IDs; route authentication and operation/error/close callbacks with peer identity.
+- [x] Expose send, close, stats, stop and destroy APIs.
+- [x] Add `flvm#156` multi-client loopback coverage for handshake, auth, operation dispatch, admission rejection and shutdown.
+- [ ] Add bounded per-peer and aggregate outbound queues with write readiness integration.
+- [ ] Add destination authorization policy and TCP forwarding.
+- [ ] Add UDP forwarding and document WebSocket-over-TCP semantics.
+- [ ] Add WINDOW_UPDATE credit accounting and resource quotas.
+- [ ] Add relay executable, config validation, CLI, health/status and FLEditor Connect/Disconnect.
+
+**Archive 492 boundary:** the native relay peer manager accepts and authenticates multiple WebSocket peers, but it does not yet open destination sockets or forward TCP/UDP. Native gateway sends remain synchronous; slow peers can block a host callback. The local virtual network remains independent and offline.

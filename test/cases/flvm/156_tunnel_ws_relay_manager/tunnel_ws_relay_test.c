@@ -1,0 +1,58 @@
+#include "flat_tunnel_ws_relay.h"
+#include "flat_tunnel_messages.h"
+#include "flat_tunnel_protocol.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#endif
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x); return 1; } } while (0)
+#ifndef _WIN32
+static int opened_count, closed_count, message_count, error_count;
+static uint64_t opened_ids[8];
+static int verify_auth(const unsigned char *token,size_t n,void *ctx){(void)ctx;return n==6&&memcmp(token,"secret",6)==0;}
+static void on_open(void *ctx,uint64_t id){(void)ctx;if(opened_count<8)opened_ids[opened_count]=id;opened_count++;}
+static void on_close(void *ctx,uint64_t id){(void)ctx;(void)id;closed_count++;}
+static void on_message(void *ctx,uint64_t id,const FlatTunnelMessage *m){(void)ctx;(void)id;if(m->type==FLAT_TUNNEL_TCP_OPEN)message_count++;}
+static void on_error(void *ctx,uint64_t id,int code,const char *msg){(void)ctx;(void)id;(void)code;(void)msg;error_count++;}
+static int send_all(int fd,const unsigned char *p,size_t n){while(n){ssize_t k=send(fd,p,n,MSG_NOSIGNAL);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
+static int recv_all(int fd,unsigned char *p,size_t n){while(n){ssize_t k=recv(fd,p,n,0);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
+static int connect_tcp(uint16_t port){int fd;struct sockaddr_in a;struct timeval tv={2,0};fd=socket(AF_INET,SOCK_STREAM,0);if(fd<0)return -1;setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);memset(&a,0,sizeof a);a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);if(connect(fd,(struct sockaddr*)&a,sizeof a)!=0){close(fd);return -1;}return fd;}
+static int send_upgrade(int fd,uint16_t port){char req[512];int n=snprintf(req,sizeof req,"GET /tunnel HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",(unsigned)port);return n>0&&(size_t)n<sizeof req?send_all(fd,(unsigned char*)req,(size_t)n):-1;}
+static int connect_ws(uint16_t port){int fd=connect_tcp(port);if(fd<0)return -1;if(send_upgrade(fd,port)!=0){close(fd);return -1;}return fd;}
+static int read_upgrade(int fd){char b[1024];size_t n=0;while(n+1<sizeof b){if(recv_all(fd,(unsigned char*)b+n,1)!=0)return -1;n++;if(n>=4&&!memcmp(b+n-4,"\r\n\r\n",4))break;}b[n]=0;return strstr(b,"101 Switching Protocols")?0:-1;}
+static int send_ws_binary(int fd,const unsigned char *p,size_t n){unsigned char *b,mask[4]={0x21,0x43,0x65,0x87};size_t i;if(n>=126)return -1;b=(unsigned char*)malloc(n+6);if(!b)return -1;b[0]=0x82;b[1]=(unsigned char)(0x80|n);memcpy(b+2,mask,4);for(i=0;i<n;i++)b[6+i]=p[i]^mask[i&3];i=(size_t)(send_all(fd,b,n+6)==0);free(b);return i?0:-1;}
+static int send_tunnel(int fd,const FlatTunnelMessage *m){unsigned char frame[2048];size_t n=0;if(flat_tunnel_message_encode(m,frame,sizeof frame,&n)!=0)return -1;return send_ws_binary(fd,frame,n);}
+static int send_tunnel_split(int fd,const FlatTunnelMessage *m,FlatTunnelWsRelay *relay){unsigned char payload[2048],frame[2054],mask[4]={0x21,0x43,0x65,0x87};size_t n=0,i;char error[128];if(flat_tunnel_message_encode(m,payload,sizeof payload,&n)!=0||n>=126)return -1;frame[0]=0x82;frame[1]=(unsigned char)(0x80|n);memcpy(frame+2,mask,4);for(i=0;i<n;i++)frame[6+i]=payload[i]^mask[i&3];if(send_all(fd,frame,1)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+1,2)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+3,3)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+6,n/2?n/2:1)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+6+(n/2?n/2:1),n-(n/2?n/2:1))!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;return 0;}
+static int recv_tunnel(int fd,FlatTunnelMessage *m,unsigned char *storage,size_t cap){unsigned char h[2],ext[2];size_t n;FlatTunnelFrame f;if(recv_all(fd,h,2)!=0||(h[0]&15)!=2||(h[1]&128))return -1;n=h[1]&127;if(n==126){if(recv_all(fd,ext,2)!=0)return -1;n=((size_t)ext[0]<<8)|ext[1];}else if(n==127)return -1;if(n>cap||recv_all(fd,storage,n)!=0)return -1;if(flat_tunnel_frame_decode(storage,n,&f)!=0||flat_tunnel_message_decode(&f,m)!=0)return -1;return 0;}
+static int handshake(FlatTunnelWsRelay *relay,int fd){FlatTunnelMessage m,r;unsigned char storage[2048];char err[256];memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_HELLO;m.min_version=1;m.max_version=1;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_HELLO_ACK)return -1;memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_AUTH;m.data=(const unsigned char*)"secret";m.data_length=6;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_AUTH_OK)return -1;return 0;}
+static int close_ws(int fd){unsigned char f[8]={0x88,0x82,1,2,3,4,0};f[6]=0x03^0x01;f[7]=0xe8^0x02;return send_all(fd,f,sizeof f);}
+#endif
+int main(void){
+#ifdef _WIN32
+    puts("tunnel-ws-relay-manager-skipped-platform");return 0;
+#else
+    FlatTunnelWsRelayConfig cfg;FlatTunnelWsRelay *relay=NULL;FlatTunnelWsRelayStats stats;uint16_t port=0;char error[256]={0};int a=-1,b=-1,c=-1,slow=-1;FlatTunnelMessage op;size_t i;
+    memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;
+    CHECK(flat_tunnel_ws_relay_start("127.0.0.1",0,&cfg,&relay,&port,error,sizeof error)==0&&relay&&port!=0);
+    slow=connect_tcp(port);CHECK(slow>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.pending_upgrades==1);
+    a=connect_ws(port);CHECK(a>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(a)==0);CHECK(handshake(relay,a)==0);
+    b=connect_ws(port);CHECK(b>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(b)==0);CHECK(handshake(relay,b)==0);
+    flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==2&&stats.pending_upgrades==1&&opened_count==2&&opened_ids[0]!=opened_ids[1]);
+    memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=9;op.host=(const unsigned char*)"localhost";op.host_length=9;op.port=8080;
+    CHECK(send_tunnel_split(a,&op,relay)==0);for(i=0;i<100&&message_count==0;i++){usleep(1000);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);}CHECK(message_count==1);
+    c=connect_ws(port);CHECK(c>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==2&&stats.rejected_connections>=1);
+    CHECK(close_ws(a)==0);for(i=0;i<100&&closed_count==0;i++){usleep(1000);(void)flat_tunnel_ws_relay_poll(relay,0,error,sizeof error);}if(closed_count!=1){flat_tunnel_ws_relay_get_stats(relay,&stats);fprintf(stderr,"close debug closed=%d active=%zu err=%d last=%s\n",closed_count,stats.active_peers,error_count,error);return 1;}
+    flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==1);
+    flat_tunnel_ws_relay_stop(relay);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==0&&stats.pending_upgrades==0&&closed_count==2);
+    flat_tunnel_ws_relay_destroy(relay);relay=NULL;close(a);close(b);close(c);close(slow);
+    puts("tunnel-ws-relay-manager-validated");return 0;
+#endif
+}

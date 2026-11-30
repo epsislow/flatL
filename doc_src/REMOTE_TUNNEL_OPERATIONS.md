@@ -234,39 +234,41 @@ client-visible effect as an unexpected network loss.
 
 ## 8. Current implementation boundary
 
-Available in the repository as of archive 490:
+Available in the repository as of archive 492:
 
 - `FLT1` v1 binary frame codec and strict control/TCP/UDP operation payload schemas;
 - `FlatTunnelSession` HELLO/version negotiation, AUTH verifier callback,
   bounded channel lifecycle and authentication lockout;
-- `FlatTunnelWsAdapter` client state machine over complete binary WebSocket
-  messages and `FlatTunnelWsGateway` server-side handshake/operation state machine;
-- `FlatTunnelWsNativeClient`, which binds the client adapter to the native
-  libcurl WebSocket transport through a serialized polling API;
-- `FlatTunnelWsNativePeer`, which binds one already-upgraded native server peer
-  to the gateway adapter and owns that peer descriptor;
-- C tests `flvm#141`–`#154` for codec/session/adapter/gateway/native binding
-  behavior. The native live loopback test runs only when libcurl advertises
-  `ws` and `wss`; otherwise it reports an explicit skip.
+- `FlatTunnelWsAdapter` client state machine and `FlatTunnelWsGateway` server
+  handshake/operation state machine;
+- native and browser client bindings, plus the native upgraded-peer binding;
+- `FlatTunnelWsRelay`, an in-process native listener/peer manager with bounded
+  active peers and pending HTTP upgrades, incremental WebSocket frame parsing,
+  peer IDs, per-peer AUTH verification and lifecycle callbacks;
+- C tests `flvm#141`–`#156`, including two real loopback clients, a deliberately
+  incomplete HTTP Upgrade, split TCP writes within one WebSocket frame,
+  authentication and peer-limit/shutdown coverage. The libcurl-backed native
+  client portion of `flvm#154` may be skipped if libcurl lacks `ws`/`wss`.
 
 Not available yet:
 
-- binding `FlatTunnelWsAdapter` to `flat_ws_event_client_browser` and the
-  FLEditor/WASM runtime;
-- relay listener/peer manager, executable/service, CLI, configuration schema,
-  health endpoint or operational start/stop commands;
-- actual TCP/UDP destination forwarding and destination authorization;
-- WINDOW_UPDATE send/receive credit accounting and bounded forwarding queues;
+- standalone relay executable/service, CLI, configuration schema, health/status
+  endpoint or tested operational start/stop commands;
+- destination authorization policy and actual TCP/UDP destination forwarding;
+- WINDOW_UPDATE send/receive credit accounting and bounded per-peer/aggregate
+  outbound queues with write-readiness scheduling;
 - heartbeat/reconnect timers and relay metrics;
 - FLEditor Remote Tunnel settings and Connect/Disconnect controls.
 
-The next implementation steps are browser event-client binding and a relay
-listener/peer manager, followed by destination authorization, bounded TCP/UDP
-forwarding and flow-credit accounting. Only after those components exist should
-we add the relay executable/configuration and FLEditor connection controls.
-The start/stop guide must use exact tested commands and a real configuration
-example. The Local Simulator remains the primary offline network and must not
-depend on the optional tunnel.
+The native relay peer manager is an in-process host component, not yet a
+production service. Its native peer sends are synchronous and can block on a
+slow peer; bounded outbound queue/backpressure handling is a prerequisite for
+production use. The next implementation step is outbound queueing and
+readiness-driven writes, then destination authorization and TCP forwarding,
+followed by UDP forwarding and flow-credit accounting. Only after those
+components exist should we add the relay executable/configuration and FLEditor
+connection controls. The Local Simulator remains the primary offline network
+and must not depend on the optional tunnel.
 
 ## 9. Native WebSocket binding — archive 490
 
