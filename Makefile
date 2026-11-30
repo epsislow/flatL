@@ -1522,3 +1522,8 @@ test-runtime-udp-reactor-fairness: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-http-transport
 test-http-transport:
 	bin/run_tests 'http[33]' -v
+
+# FlatL Tunnel Gateway protocol v1 bounded binary frame codec.
+.PHONY: test-tunnel-protocol-codec
+test-tunnel-protocol-codec:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/141_tunnel_protocol_codec/tunnel_protocol_codec_test.c src/tunnel/flat_tunnel_protocol.c $(LDFLAGS)

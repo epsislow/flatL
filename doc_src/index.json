@@ -227,6 +227,11 @@
       "file": "RAW_SOCKET_TRANSPORTS.md"
     },
     {
+      "id": "tunnel-gateway-protocol",
+      "label": "Tunnel Gateway protocol",
+      "file": "TUNNEL_GATEWAY_PROTOCOL.md"
+    },
+    {
       "id": "sockets-native",
       "label": "Native sockets",
       "file": "natives/sockets.md"

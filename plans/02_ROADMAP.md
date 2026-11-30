@@ -2080,3 +2080,22 @@ Termux confirmation: the user reported that the archive-465 tests passed. Window
 FLEditor remains a static browser/WASM application. The gateway is a separate
 native service, not a FLEditor server component. See plan 90 for semantics,
 security requirements, settings proposal and phase exit criteria.
+
+
+### Archive 471 — test tooling language policy
+- [x] Replace Python SCHM mutation helpers for `types#73-75` with a shared C helper.
+- [x] Replace the Python HTTP transport test runner with a Node.js runner.
+- [x] Remove the Python test runner and update test documentation/Makefile entry.
+- [x] Keep `scripts/gen_date_tests.py` as a generator only; it is not a test case or runner.
+- [x] Record user confirmation that all tests pass.
+
+**Archive 471 boundary:** test tooling only; no FlatL runtime semantics changed. Test cases/runners use C/C++ or Node.js, integrated into `bin/run_tests` where applicable.
+
+### Archive 472 — tunnel protocol v1 framing foundation
+- [x] Add `FLT1` fixed 16-byte version-1 binary frame header and assigned initial frame type IDs.
+- [x] Implement allocation-free C encoder/decoder with exact-length validation and a 1 MiB hard payload ceiling.
+- [x] Add `flvm#141` malformed-frame, bounds, zero-payload and binary round-trip coverage.
+- [x] Document implemented framing separately from not-yet-implemented auth/session/payload schemas.
+- [ ] Implement Phase 1B authentication, payload schemas, channel state machine and standalone gateway process.
+
+**Archive 472 boundary:** protocol framing primitive only. No WebSocket gateway listener, authentication, TCP/UDP forwarding, browser adapter or FLEditor Settings yet.

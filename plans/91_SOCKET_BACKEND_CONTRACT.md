@@ -239,3 +239,20 @@ versioned binary WebSocket protocol, session authentication, channel state
 machine, bounded framing and standalone build/run lifecycle. Keep the backend
 vtable implementation staged with the first transport integration so it is
 validated by real TCP/UDP paths rather than introducing an unused abstraction.
+
+
+## Protocol framing checkpoint — archive 472
+
+The first tunnel wire-format primitive is now implemented in C:
+`include/flat_tunnel_protocol.h` and `src/tunnel/flat_tunnel_protocol.c`. The
+version-1 frame has a 16-byte `FLT1` header, big-endian integer fields, zero
+reserved flags, a session/channel ID and an exact payload length. Each frame is
+one WebSocket binary message. The codec rejects unknown versions/types,
+nonzero flags, truncated/trailing data and payloads above 1 MiB before copying
+any payload. See `doc_src/TUNNEL_GATEWAY_PROTOCOL.md` for the assigned frame IDs
+and the security/state-machine work still outstanding.
+
+This codec deliberately does not implement authentication, payload schemas,
+channel state, or socket forwarding. Those remain Phase 1B/transport work; the
+codec must not be treated as an authenticated gateway or a complete protocol
+implementation. `flvm#141` covers the codec's strict framing boundary.

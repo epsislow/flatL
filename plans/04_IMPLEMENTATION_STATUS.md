@@ -2677,3 +2677,21 @@ The next networking initiative is plan 90: define the backend/event contract, im
 - No C/runtime behavior changed. `make docs` is the documentation validation for this checkpoint; Windows/Winsock validation remains open.
 
 **Next:** Phase 1 — standalone FlatL Tunnel Gateway protocol/session design and implementation. FLEditor remains static/browser-only; the gateway is a separate native process.
+
+
+## Networking checkpoint — archive 471: test tooling policy
+
+- Replaced the three Python SCHM bytecode mutators in `types#73-75` with a shared C helper under `test/tools/`.
+- Replaced the Python HTTP transport test runner with a Node.js runner; registered the test in the existing `bin/run_tests` framework and updated the Makefile/docs.
+- Kept `scripts/gen_date_tests.py` because it is a generator, not a test or test runner.
+- User confirmed all tests pass on their environment.
+- Project test policy: C/C++ or Node.js test cases/runners; no Python test cases or standalone Python test runners.
+
+## Networking checkpoint — archive 472: tunnel protocol v1 framing
+
+- Added `include/flat_tunnel_protocol.h` and `src/tunnel/flat_tunnel_protocol.c` with an allocation-free C codec for the 16-byte `FLT1` frame header.
+- Version 1 uses big-endian fields, zero reserved flags, an explicit channel ID and exact payload length. Each protocol frame maps to one WebSocket binary message.
+- Added initial frame type IDs for handshake/control, TCP, UDP, flow-control and structured errors. This assigns IDs only; operation payload schemas and session semantics are not yet implemented.
+- Added `flvm#141` for binary-safe round trips, zero-length payloads, malformed magic, unsupported versions/types, reserved flags, truncated/trailing bytes, oversized declarations and output-capacity failures.
+- Added `doc_src/TUNNEL_GATEWAY_PROTOCOL.md` and updated plans 90/91 to distinguish completed framing from outstanding authentication, channel state, gateway listener and forwarding.
+- No native socket, WebSocket server, browser WASM or FLEditor behavior changed.

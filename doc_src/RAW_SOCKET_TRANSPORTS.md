@@ -25,7 +25,7 @@ The tunnel's internal WebSocket is separate from application-level
 `sockets.wsConnect()` connections. UDP tunneled through WebSocket preserves
 datagram boundaries but cannot reproduce native UDP loss, reordering or
 head-of-line behavior. See [the tunnel roadmap](../plans/90_FLEDITOR_TCP_UDP_BROWSER_TUNNEL.md)
-and [the socket backend contract](../plans/91_SOCKET_BACKEND_CONTRACT.md).
+and [the socket backend contract](../plans/91_SOCKET_BACKEND_CONTRACT.md). The initial version-1 frame codec is documented in [Tunnel Gateway protocol](TUNNEL_GATEWAY_PROTOCOL.md); authentication, session state and forwarding are still under implementation.
 
 ## TCP foundation (80.2)
 

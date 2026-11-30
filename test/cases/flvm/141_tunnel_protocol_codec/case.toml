@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 141
+desc = "Tunnel protocol v1 codec validates bounded binary frames and rejects malformed headers and lengths"
+kind = "exec"
+cmd = "make -s test-tunnel-protocol-codec TEST_BIN={tmp}/tunnel_protocol_codec_test && {tmp}/tunnel_protocol_codec_test"
+expect_exit = 0
+stdout_contains = "tunnel-protocol-codec-ok"

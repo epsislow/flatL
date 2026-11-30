@@ -217,16 +217,32 @@ with the first gateway transport integration.
 
 ### Phase 1 — gateway skeleton and protocol
 
-- [ ] Add a standalone gateway target/process with configuration file and clean
-  shutdown; keep it out of the default FLEditor static deployment.
-- [ ] Implement authenticated WebSocket session, version negotiation, framing,
-  channel registry, heartbeat and structured errors.
-- [ ] Add protocol parser tests for malformed frames, oversized lengths, unknown
-  types/versions, stale channels and session cleanup.
+#### Phase 1A — versioned frame codec (archive 472)
+
+- [x] Define the fixed 16-byte `FLT1` header, network byte order, version/type,
+  reserved flags, channel ID and exact payload length.
+- [x] Assign initial control, TCP, UDP, flow-control and error frame type IDs.
+- [x] Implement allocation-free C encode/decode with a 1 MiB absolute frame
+  payload ceiling and strict rejection of malformed/unknown frames.
+- [x] Add `flvm#141` for binary-safe round trips, empty payloads, invalid headers,
+  unsupported versions/types, reserved flags, length mismatches and oversize.
+- [x] Document the implemented wire header and explicitly mark operation payload
+  schemas/authentication/session logic as not yet implemented.
+
+#### Phase 1B — gateway session and standalone process (next)
+
+- [ ] Define operation-specific payload schemas and version negotiation.
+- [ ] Implement authentication before any channel operation, with constant-time
+  credential comparison and loopback-only plaintext development mode.
+- [ ] Implement session and per-channel state machines, stale-channel rejection,
+  heartbeat, structured errors and deterministic session teardown.
+- [ ] Add a standalone gateway executable/configuration and clean shutdown using
+  the existing native WebSocket server transport primitives.
+- [ ] Add two independent client sessions and lifecycle/security tests.
 - [ ] Add local-only development mode and safe default allowlists.
 
-**Exit:** two independent test clients can establish sessions, exchange control
-frames and close cleanly; no TCP/UDP forwarding yet.
+**Exit:** two independent test clients can establish authenticated sessions,
+exchange control frames and close cleanly; no TCP/UDP forwarding yet.
 
 ### Phase 2 — TCP outbound client tunnel
 
