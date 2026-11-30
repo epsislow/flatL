@@ -1551,3 +1551,9 @@ test-runtime-virtual-udp-bridge: $(FLVM_TEST_COMMON_OBJ)
 test-virtual-udp-flatl-e2e: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/145_virtual_udp_flatl_e2e/virtual_udp_flatl_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# In-memory virtual TCP stream/listener core; independent of OS socket backends.
+.PHONY: test-virtual-tcp-network
+test-virtual-tcp-network:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/146_virtual_tcp_network/virtual_tcp_network_test.c src/net/flat_virtual_net.c $(LDFLAGS)

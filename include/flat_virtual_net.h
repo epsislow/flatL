@@ -13,9 +13,12 @@ extern "C" {
 #define FLAT_VIRTUAL_NET_DEFAULT_MAX_ENDPOINTS 1024u
 #define FLAT_VIRTUAL_NET_DEFAULT_QUEUE_DATAGRAMS 256u
 #define FLAT_VIRTUAL_NET_DEFAULT_QUEUE_BYTES (1024u * 1024u)
+#define FLAT_VIRTUAL_NET_DEFAULT_TCP_BACKLOG 16u
+#define FLAT_VIRTUAL_NET_DEFAULT_TCP_QUEUE_BYTES_TOTAL (16u * 1024u * 1024u)
 
 typedef struct FlatVirtualNet FlatVirtualNet;
 typedef void (*FlatVirtualNetUdpNotify)(void *user, uint64_t socket_id);
+typedef void (*FlatVirtualNetTcpNotify)(void *user, uint64_t handle_id);
 
 typedef struct FlatVirtualNetConfig {
     size_t max_endpoints;
@@ -23,6 +26,8 @@ typedef struct FlatVirtualNetConfig {
     size_t max_queued_bytes_per_endpoint;
     uint16_t ephemeral_port_first;
     uint16_t ephemeral_port_last;
+    size_t max_tcp_queued_bytes_per_peer; /* default 1 MiB */
+    size_t max_tcp_queued_bytes_total;    /* default 16 MiB */
 } FlatVirtualNetConfig;
 
 typedef enum FlatVirtualNetResult {
@@ -34,7 +39,9 @@ typedef enum FlatVirtualNetResult {
     FLAT_VIRTUAL_NET_ADDRESS_IN_USE = -3,
     FLAT_VIRTUAL_NET_NO_ROUTE = -4,
     FLAT_VIRTUAL_NET_TRUNCATED = -5,
-    FLAT_VIRTUAL_NET_CAPACITY = -6
+    FLAT_VIRTUAL_NET_CAPACITY = -6,
+    FLAT_VIRTUAL_NET_EOF = 3,
+    FLAT_VIRTUAL_NET_CLOSED = 4
 } FlatVirtualNetResult;
 
 /* A virtual network is owned by one serialized event loop. It is intentionally
@@ -83,6 +90,63 @@ int flat_virtual_net_udp_close(FlatVirtualNet *network, uint64_t socket_id);
 int flat_virtual_net_udp_pending(const FlatVirtualNet *network,
                                  uint64_t socket_id, size_t *out_datagrams,
                                  size_t *out_bytes);
+
+
+/* Virtual TCP is a byte stream. Listener and peer handles are private to the
+ * shared FlatVirtualNet. A successful send accepts the entire byte range;
+ * BACKPRESSURE accepts none of it. All operations/callbacks run on the same
+ * serialized event loop as virtual UDP.
+ *
+ * tcp_peek returns OK with up to capacity bytes, EMPTY when no bytes are
+ * available yet, EOF after the peer half-closes its write side and all queued
+ * bytes have been consumed, or CLOSED after an abortive peer close. The caller
+ * must call tcp_consume only after downstream delivery accepts the peeked bytes.
+ * tcp_shutdown_write preserves already queued bytes and signals EOF after them.
+ * tcp_close is abortive and discards unread bytes at the remote peer. Stopping
+ * a listener rejects new connects and closes pending, not-yet-accepted peers;
+ * already accepted peers remain alive.
+ */
+int flat_virtual_net_tcp_listen(FlatVirtualNet *network, const char *host,
+                                uint16_t port, size_t backlog,
+                                uint64_t *out_listener_id,
+                                uint16_t *out_bound_port);
+int flat_virtual_net_tcp_listener_set_notify(FlatVirtualNet *network,
+                                             uint64_t listener_id,
+                                             FlatVirtualNetTcpNotify notify,
+                                             void *user);
+int flat_virtual_net_tcp_connect(FlatVirtualNet *network, const char *client_host,
+                                 const char *remote_host, uint16_t remote_port,
+                                 uint64_t *out_peer_id, uint16_t *out_local_port);
+int flat_virtual_net_tcp_accept(FlatVirtualNet *network, uint64_t listener_id,
+                                uint64_t *out_peer_id,
+                                char *local_host, size_t local_host_capacity,
+                                uint16_t *out_local_port,
+                                char *remote_host, size_t remote_host_capacity,
+                                uint16_t *out_remote_port);
+int flat_virtual_net_tcp_peer_set_notify(FlatVirtualNet *network,
+                                         uint64_t peer_id,
+                                         FlatVirtualNetTcpNotify notify,
+                                         void *user);
+int flat_virtual_net_tcp_send(FlatVirtualNet *network, uint64_t peer_id,
+                              const void *data, size_t length);
+int flat_virtual_net_tcp_peek(FlatVirtualNet *network, uint64_t peer_id,
+                              void *buffer, size_t capacity,
+                              size_t *out_length);
+int flat_virtual_net_tcp_consume(FlatVirtualNet *network, uint64_t peer_id,
+                                 size_t length);
+int flat_virtual_net_tcp_shutdown_write(FlatVirtualNet *network, uint64_t peer_id);
+int flat_virtual_net_tcp_close(FlatVirtualNet *network, uint64_t peer_id);
+int flat_virtual_net_tcp_stop(FlatVirtualNet *network, uint64_t listener_id);
+/* listener state: 0=unknown, 1=listening, 2=stopped.
+ * peer state: 0=unknown, 1=open, 2=read-EOF, 3=write-shutdown,
+ * 4=peer-closed. */
+int flat_virtual_net_tcp_listener_state(const FlatVirtualNet *network,
+                                        uint64_t listener_id);
+int flat_virtual_net_tcp_peer_state(const FlatVirtualNet *network,
+                                    uint64_t peer_id);
+int flat_virtual_net_tcp_pending_accepts(const FlatVirtualNet *network,
+                                         uint64_t listener_id,
+                                         size_t *out_pending);
 
 #ifdef __cplusplus
 }

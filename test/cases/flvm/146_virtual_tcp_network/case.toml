@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 146
+desc = "Virtual TCP listener, accept, ordered stream, bounded backpressure, half-close and teardown"
+kind = "exec"
+cmd = "make -s test-virtual-tcp-network TEST_BIN={tmp}/virtual_tcp_network_test && {tmp}/virtual_tcp_network_test"
+expect_exit = 0
+stdout_contains = "virtual-tcp-network-ok"

@@ -35,8 +35,10 @@ runner is introduced.
 The same `.fl` source is included in
 `docs/fleditor_site/examples/virtual_udp_request_reply.fl` and the FLEditor
 examples manifest. Under `FLAT_WASM_BUILD`, `flat_runtime_run_scheduled()`
-automatically attaches the module-lifetime virtual network. The browser example
-still requires a real Emscripten build and browser execution to be validated.
+automatically attaches the module-lifetime virtual network. The user confirmed
+that the full Termux rebuild including the Emscripten/WASM build succeeds after
+archive 479. This confirms the build/link path; browser-level execution of this
+specific example is tracked separately from the native-host `flvm#145` test.
 
 ## Validation — archive 477
 
@@ -44,8 +46,8 @@ still requires a real Emscripten build and browser execution to be validated.
 - `make -j2 all`: PASS.
 - `make docs`: PASS (57 sections).
 - Native-host runtime/task bridge E2E: PASS.
-- Emscripten build and browser run: NOT RUN (`emcc` unavailable; supplied
-  source tree has no `Makefile.wasm`).
+- Emscripten build: not available in the archive 477 workspace; subsequently
+  confirmed successful by the user after archive 479.
 
 ## Emscripten build integration — archive 479
 
@@ -69,12 +71,12 @@ Validation for archive 479:
   sources present; native TCP/UDP transport sources absent.
 - `flvm[15,141-145]`: PASS (6/6).
 - `make -j2 all`: PASS; `make docs`: PASS (57 sections).
-- Actual Emscripten link and browser execution remain unverified in this
-  environment because `emcc` is unavailable. The user should run
-  `make fleditor-wasm` in the Termux environment that has Emscripten.
+- The user subsequently reported that the complete Termux `rebuild`, including
+  the actual Emscripten/WASM build, succeeds and all 145 then-registered `flvm`
+  tests pass.
 
 ## Next
 
-Run the actual Emscripten build and execute
-`virtual_udp_request_reply.fl` in FLEditor WASM. After UDP is proven in-browser,
-implement the virtual TCP stream/listener model separately.
+Virtual UDP's source integration and actual WASM build are now confirmed. The
+next networking milestone is virtual TCP transport/runtime integration; the
+transport-only core is introduced in archive 480 and documented in plan 96.

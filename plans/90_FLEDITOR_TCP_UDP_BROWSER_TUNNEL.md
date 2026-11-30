@@ -100,22 +100,26 @@ leak into FlatL as OS descriptors.
 - [x] Automatically resume virtual UDP delivery from `flat_runtime_event_next()` after a receive event is consumed.
 - [x] Add a two-runtime shared-network C integration test, including empty datagrams and automatic backpressure recovery (`flvm#144`).
 - [x] Attach a module-lifetime default virtual network to FLEditor's one-shot WASM runtime; each run closes its own endpoints.
-- [ ] Reconcile the Emscripten-specific `Makefile.wasm` source graph and run the FLEditor WASM E2E test.
+- [x] Reconcile the Emscripten-specific `Makefile.wasm` source graph; user confirmed the full Termux rebuild including WASM succeeds.
+- [x] User confirmed all 145 then-registered `flvm` tests pass after archive 479.
 
 ### Phase 2 — virtual TCP
 
-- [ ] Implement virtual listener, pending accept queue and peer pairs.
-- [ ] Implement ordered byte-stream queues, partial send/backpressure and EOF.
-- [ ] Implement independent half-close and deterministic close/error events.
-- [ ] Add multi-runtime connect/listen/echo and lifecycle stress tests.
+- [x] Implement virtual listener, bounded pending-accept queue and paired peers in `FlatVirtualNet` (archive 480).
+- [x] Implement ordered byte-stream queues, partial reads, all-or-nothing send backpressure and EOF (archive 480).
+- [x] Implement independent write-half shutdown, abortive close and readiness callbacks (archive 480).
+- [x] Add transport-core tests for connect/listen/accept, ring wraparound, backlog, backpressure, half-close and teardown (`flvm#146`).
+- [ ] Add the FlatRuntime virtual TCP adapter and runtime-owned socket source IDs.
+- [ ] Route the existing TCP `FlatTaskNativeBridge` callbacks through the virtual adapter in WASM.
+- [ ] Add multi-runtime FlatL connect/listen/echo and lifecycle stress tests.
 
 ### Phase 3 — WASM backend integration
 
 - [x] Enable UDP task-bridge callbacks in the runtime source; they select the attached virtual adapter under WASM and preserve native UDP fallback outside WASM.
 - [x] Preserve the established UDP receive event payload and automatic event-consumed backpressure recovery.
 - [x] Attach a default local virtual network to FLEditor's one-shot WASM runtime.
-- [ ] Add the new virtual UDP sources to the Emscripten-specific `Makefile.wasm` and verify the link.
-- [ ] Implement the virtual TCP backend and enable TCP task-bridge callbacks in WASM.
+- [x] Add the virtual UDP sources to the Emscripten-specific `Makefile.wasm`; user confirmed the full Termux rebuild including WASM succeeds.
+- [ ] Integrate the virtual TCP core into FlatRuntime and enable TCP task-bridge callbacks in WASM.
 - [ ] Verify identical FlatL examples on native and FLEditor WASM.
 
 ### Phase 4 — optional remote tunnel
@@ -161,12 +165,26 @@ leak into FlatL as OS descriptors.
 
 ## Current boundary
 
-Archive 474 adds the standalone virtual UDP routing primitive. Archive 475
-adds the runtime adapter. Archive 476 attaches that adapter to FlatRuntime,
-selects it from the UDP task-bridge callbacks when attached, wires
-event-consumed backpressure recovery, and automatically attaches a
-module-lifetime virtual network in FLEditor's one-shot WASM runner. The native
-OS UDP implementation remains unchanged. The supplied archive does not contain
-`Makefile.wasm`, and this environment has no `emcc`, so actual WASM link/E2E
-validation remains open. The `src/tunnel/` FLT1 framing/session
-primitives from archives 472–473 remain optional remote-relay groundwork.
+Archives 474–479 implement the virtual UDP path from the in-memory transport
+core through FlatRuntime, `FlatTaskNativeBridge`, FLEditor's module-lifetime
+network and the real Emscripten source graph. The user confirmed that archive
+479's complete Termux rebuild, including WASM, succeeds and that all 145 then
+registered `flvm` tests pass. The native OS UDP implementation remains
+unchanged. Archives 472–473 retain FLT1 framing/session primitives as optional
+remote-relay groundwork only; the local simulator does not depend on them.
+
+Archive 480 adds the transport-only virtual TCP listener/peer core to the same
+`FlatVirtualNet` object. TCP is not yet attached to FlatRuntime or the FlatL task
+bridge. The next step is runtime event/source integration; native OS TCP
+remains unchanged.
+
+
+## Archive 480 boundary — virtual TCP core
+
+The user confirmed that archive 479 rebuilt successfully in Termux, including the
+full Emscripten/WASM build, and that `flvm` passed 145/145 tests. Archive 480
+extends the existing `FlatVirtualNet` with a transport-only TCP listener/peer
+model and adds `flvm#146`. It does not yet expose TCP through FlatRuntime or the
+FlatL task bridge. Native TCP is unchanged. The next step is a runtime adapter
+that publishes the existing `connection`, `open`, `receive`, `error` and `close`
+event contracts without invoking VM handlers from network callbacks.

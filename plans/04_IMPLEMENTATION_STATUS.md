@@ -2764,3 +2764,43 @@ Validation: `bin/run_tests 'flvm[134-145]' -v -e` PASS (12/12); `make -j2 all` P
 - Strict compile-only check of the two new WASM sources passed; source-list expansion checks passed for both HTTP configurations.
 
 Validation: `flvm[15,141-145]` PASS (6/6); `make -j2 all` PASS; `make docs` PASS (57 sections); `doc_src/index.json` validated by the documentation build. Actual `emcc` link and browser E2E were not run because Emscripten is unavailable in this environment. Next: user runs `make fleditor-wasm` in Termux, then `virtual_udp_request_reply.fl` in FLEditor.
+
+
+## Networking checkpoint — archive 480: virtual TCP transport core
+
+- Extended the existing `FlatVirtualNet` object with TCP listener and peer
+  registries. TCP and UDP share the same in-memory network object but keep
+  protocol-specific port namespaces and private handle state.
+- Added fixed/ephemeral TCP listener binds, wildcard listeners, bounded pending
+  accept backlog, synchronous connect/accept pairs and local/remote metadata.
+- Added ordered byte-stream queues with partial reads and lazy capacity growth;
+  each peer is bounded by `max_tcp_queued_bytes_per_peer` (default 1 MiB) and
+  the network is bounded by `max_tcp_queued_bytes_total` (default 16 MiB).
+  `tcp_send` is all-or-nothing and returns explicit BACKPRESSURE without
+  accepting a prefix.
+- Added non-consuming `tcp_peek` + explicit `tcp_consume`, independent
+  `tcp_shutdown_write` with EOF after buffered bytes drain, abortive close and
+  listener-stop behavior that rejects new connects and closes pending
+  unaccepted peers while preserving already accepted peers.
+- Added readiness notifications for pending accepts and peer data/EOF/close.
+  The transport core remains serialized-event-loop owned; callbacks are
+  synchronous and must only bridge to event publication, never run FlatL VM
+  handlers directly.
+- Added `flvm#146` covering connect/listen/accept, late notification replay,
+  byte-exact stream delivery, partial reads, ring wraparound, bounded
+  backpressure, half-close, reverse-direction traffic, abortive close, backlog
+  saturation and listener stop cleanup.
+- Added plan 96 and updated plans 90/91, roadmap, plan index and
+  `doc_src/VIRTUAL_NETWORK.md`.
+- User validation from archive 479: full Termux rebuild including WASM passed;
+  all 145 then-registered `flvm` tests passed.
+
+Validation in archive 480 workspace: `flvm[15,141-146]` PASS (7/7);
+`flvm#45` also passes in isolation; `make -j2 all` PASS; `make docs` PASS (57
+sections); `-DFLAT_WASM_BUILD` strict syntax check of `flat_virtual_net.c`
+PASS; direct ASan+UBSan `flvm#146` harness PASS with leak detection. A full
+`bin/run_tests flvm -v -e` attempt reached the 10-minute tool execution limit
+while processing #45, but #45 passed when run alone and no assertion failure
+was reported. The user had already confirmed all 145 tests passed on Termux
+before this archive. The native TCP backend and FlatL TCP task bridge are
+unchanged. Runtime virtual TCP integration is the next step.

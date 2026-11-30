@@ -2194,6 +2194,21 @@ FLEditor WASM callbacks are not yet enabled.
 - [x] Add `src/common/flat_runtime_virtual_udp.c` and `src/net/flat_virtual_net.c` to `VM_SRC`, which feeds `WASM_SRC`.
 - [x] Keep native POSIX/Winsock TCP/UDP transport sources excluded from the browser build.
 - [x] Verify both `http=0` and `http=1` expanded source lists contain the virtual backend sources.
-- [ ] Run the actual Emscripten link and FLEditor browser UDP E2E in the Termux environment with `emcc`.
+- [x] User ran the complete Termux rebuild including `fleditor-wasm`; build succeeded.
+- [x] User confirmed the complete then-current `flvm` suite passed (145/145).
 
-**Archive 479 boundary:** the missing virtual UDP symbols from the reported WASM linker failure are now represented in the Emscripten source graph. C syntax and source-list checks pass, but the actual Emscripten link/browser run has not yet been performed in this environment.
+**Archive 479 boundary:** the virtual UDP adapter/network sources are included in the real Emscripten source graph. The user confirmed the full WASM rebuild succeeds. Browser-level execution of the UDP example is still a separate validation if not already covered by the user's rebuild workflow.
+
+
+### Archive 480 — virtual TCP transport core
+
+- [x] Extend `FlatVirtualNet` with protocol-specific TCP listeners and paired peer handles, sharing the same network object as UDP.
+- [x] Add fixed/ephemeral listener ports, wildcard listeners, bounded pending-accept backlog and connect/accept metadata.
+- [x] Add FIFO byte-stream buffering with partial reads, lazy bounded storage, all-or-nothing send backpressure and ring wraparound.
+- [x] Add independent write-half shutdown, EOF after queued bytes drain, abortive close and listener-stop cleanup.
+- [x] Add synchronous readiness callbacks for listener accept queues and peer receive/EOF/close state.
+- [x] Add `flvm#146` for transport-core behavior and sanitizer validation.
+- [ ] Add the FlatRuntime virtual TCP adapter, source-ID ownership and existing socket event publication.
+- [ ] Enable the existing TCP task-bridge callbacks in WASM and add a FlatL TCP echo E2E example/test.
+
+**Archive 480 boundary:** this is a transport-only TCP core. It does not yet replace or modify the native TCP backend and does not yet make `sockets.tcp*` available in WASM. The next step is runtime/event-broker integration.

@@ -36,8 +36,9 @@ rewrite before a backend is actually integrated.
   that are intentionally connected to the same virtual network.
 - Virtual UDP preserves one datagram per receive, including empty datagrams,
   remote endpoint metadata, FIFO order and explicit bounded backpressure.
-- Virtual TCP will model listener/accept, ordered byte streams, partial send,
-  half-close and close without pretending that browser OS sockets exist.
+- Virtual TCP transport core now models listener/accept, paired peers, ordered
+  byte streams, partial reads, bounded all-or-nothing send backpressure,
+  half-close and abortive close. Runtime event/source integration remains next.
 - Virtual network APIs are serialized/event-loop owned unless a later explicit
   synchronization contract is added.
 - A runtime's logical handles and event source IDs remain independent of
@@ -71,10 +72,13 @@ TCP and UDP events retain the contracts documented in
 
 ## Integration sequence
 
-1. Implement/test the virtual network core independently.
-2. Integrate UDP into FlatRuntime and WASM event publication.
-3. Implement virtual TCP peer/listener lifecycle.
-4. Enable existing TCP/UDP bridge callbacks in WASM.
+1. Implement/test the virtual network core independently (UDP and initial TCP
+   transport core are implemented).
+2. Integrate UDP into FlatRuntime and WASM event publication (implemented and
+   user-validated with the full Termux WASM rebuild).
+3. Integrate virtual TCP peer/listener lifecycle into FlatRuntime and its event
+   broker; transport-only core is implemented.
+4. Enable existing TCP bridge callbacks in WASM and add FlatL-level E2E tests.
 5. Add optional WebSocket tunnel adapter.
 
 This ordering ensures local simulation is useful before remote networking exists.

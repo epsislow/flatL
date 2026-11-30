@@ -66,11 +66,11 @@ actual `Makefile.wasm`. Its `VM_SRC` explicitly includes
 `src/common/flat_runtime_virtual_udp.c` and `src/net/flat_virtual_net.c`, while
 keeping native POSIX/Winsock TCP/UDP transport sources out of the browser
 build. Both virtual sources remain included with either `http=0` or `http=1`.
-The two files pass strict compile-only validation with `-DFLAT_WASM_BUILD`, and
-the expanded WASM source list contains the expected virtual sources. The actual
-Emscripten link and FLEditor browser E2E remain unverified here because `emcc`
-is unavailable in this environment; run `make fleditor-wasm` in the Termux
-Emscripten environment before declaring browser validation complete.
+The source graph and strict `-DFLAT_WASM_BUILD` compile checks passed in the
+archive workspace. The user subsequently confirmed that the complete Termux
+`rebuild` including the WASM build succeeded and that all 145 then-registered
+`flvm` tests passed. This is the first confirmed real Emscripten build for the
+virtual UDP integration.
 
 
 
@@ -89,3 +89,45 @@ names through a native OS UDP network.
 `flvm#145` compiles this same FlatL program with `flc`, attaches a virtual
 network to a runtime, executes the bytecode through the cooperative scheduler,
 and checks the successful request/reply output.
+
+
+## Virtual TCP transport core — archive 480
+
+`FlatVirtualNet` now also contains a transport-only TCP model. It uses the same
+shared network object as UDP, but TCP listener/peer handles and port namespace
+are protocol-specific. The current core exposes:
+
+- `flat_virtual_net_tcp_listen()` with fixed or ephemeral ports and bounded
+  pending-accept backlog;
+- `flat_virtual_net_tcp_connect()` and `flat_virtual_net_tcp_accept()` to
+  create a paired client/server peer inside the virtual network;
+- `flat_virtual_net_tcp_send()` with ordered byte-stream delivery and
+  all-or-nothing bounded backpressure;
+- `flat_virtual_net_tcp_peek()` / `flat_virtual_net_tcp_consume()` so a future
+  runtime adapter can preserve stream bytes when its event queue is full;
+- `flat_virtual_net_tcp_shutdown_write()` for independent write-half closure;
+- `flat_virtual_net_tcp_close()` for abortive close, and listener stop semantics
+  that reject new connects and close pending peers while preserving accepted
+  connections;
+- readiness callbacks for pending accepts and peer data/EOF/close conditions.
+
+Each peer has a configurable maximum inbound byte queue (default 1 MiB), and
+the network has a configurable aggregate queued-byte budget (default 16 MiB).
+Storage is allocated lazily and grows only as bytes arrive, rather than
+reserving the full queue for every idle peer. A receive reads any available
+prefix of the byte stream; it never implies application message framing. After
+a half-close, queued bytes are read before EOF is reported. An abortive close
+discards unread remote bytes and reports CLOSED. The network remains
+single-event-loop owned; callbacks run synchronously and must not call FlatL VM
+handlers directly.
+
+`flvm#146` validates listener/connect/accept, late readiness registration,
+byte-exact ordered delivery, partial reads, per-peer and aggregate all-or-nothing
+send backpressure, ring-buffer wraparound, independent half-close,
+reverse-direction traffic after half-close, abortive close, listener backlog and
+pending-connect cleanup on listener stop.
+
+This is the transport core only. It is not yet connected to
+`FlatRuntimeVirtualTcp`, the existing `sockets.tcp*` task bridge, or the FLEditor
+WASM runtime. That is the next integration phase; the native TCP implementation
+remains unchanged.

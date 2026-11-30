@@ -186,6 +186,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [93 — WASM Virtual Network Core](93_WASM_VIRTUAL_NETWORK_CORE.md): in-memory virtual UDP endpoint routing, bounded datagram queues, wildcard/ephemeral binds, backpressure and C tests.
 - [94 — Runtime Virtual UDP Adapter](94_RUNTIME_VIRTUAL_UDP_ADAPTER.md): runtime-owned source IDs and standard receive-event publication for multiple runtimes sharing one virtual network.
 - [95 — FlatL Virtual UDP End-to-End](95_FLATL_VIRTUAL_UDP_E2E.md): real FlatL request/reply using the virtual runtime UDP bridge, `task.spawnFor` and Channel.
+- [96 — Virtual TCP Transport Core](96_VIRTUAL_TCP_TRANSPORT_CORE.md): in-memory TCP listeners, paired peers, ordered stream buffers, backpressure, half-close and core tests.
 - [Tunnel Gateway Protocol](../doc_src/TUNNEL_GATEWAY_PROTOCOL.md): version-1 `FLT1` binary frame layout, assigned frame IDs, strict codec boundary and security/session work still pending.
 
 **Archive 469:** `flvm#140` exercises 70 simultaneously readable runtime UDP sockets across the I/O service's 64-event batch boundary. `flvm[134-140]` passes on the current POSIX workspace. Termux and Windows/Winsock validation remain open.
@@ -201,4 +202,6 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 
 **Archive 478:** adds the `FLAT_RUNTIME_DISABLE_UDP` guard around virtual UDP teardown, fixing the minimal runtime test link without changing enabled UDP behavior.
 
-**Archive 479:** uses the complete supplied branch snapshot and adds the virtual UDP adapter/network sources to the real `Makefile.wasm` source graph. Native POSIX/Winsock transport sources remain excluded. Source-list and strict C syntax checks pass; actual Emscripten linking/browser execution remain to be confirmed in Termux.
+**Archive 479:** uses the complete supplied branch snapshot and adds the virtual UDP adapter/network sources to the real `Makefile.wasm` source graph. The user confirmed the full Termux rebuild, including WASM, succeeds and all 145 registered `flvm` tests pass.
+
+**Archive 480:** adds the transport-only virtual TCP listener/peer model to `FlatVirtualNet`, including ordered byte streams, bounded queues, partial reads, write-half shutdown, EOF, abortive close and readiness callbacks. `flvm#146` covers core semantics. Runtime TCP adapter and FlatL/WASM bridge integration remain next.
