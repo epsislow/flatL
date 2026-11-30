@@ -1986,6 +1986,16 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [x] Exercise the normal UDP resolver candidate-attempt loop: injected first-candidate send failure, second-candidate successful delivery, exact binary payload and no transient error event.
 - [x] Preserve normal `getaddrinfo()` behavior and system candidate ordering when no native-test override is configured.
 - [x] Run `flvm[115-119]`, `flvm[120-124]`, `flvm[125-128]`, and `flvm[129-133]` separately; repeat `flvm#133` five additional times.
-- [ ] Validate the new deterministic regression on Termux and Windows/Winsock.
+- [x] Validate `flvm[129-133]` on Termux (user-reported 5/5 PASS in archive 463 handoff).
+- [ ] Validate Windows/Winsock execution.
 
 **Archive 462 boundary:** test determinism only; production resolver ordering and FlatL socket API behavior are unchanged. The native test hook overrides the next resolver result list only for explicit harness use.
+
+
+### Archive 463 — zero-length UDP datagram semantics
+- [x] Add runtime-level coverage proving an inbound zero-length datagram is delivered as a receive event with an empty string, not confused with `WOULD_BLOCK`.
+- [x] Verify queued zero-length sends retain FIFO ordering ahead of a non-empty datagram while byte counters remain zero for the empty payload.
+- [x] Document zero-length datagram behavior alongside UDP runtime/event integration.
+- [ ] Validate `flvm#134` on Termux and Windows/Winsock.
+
+**Archive 463 boundary:** regression coverage and documentation only; no UDP runtime implementation or public API changes.

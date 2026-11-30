@@ -40,6 +40,6 @@ DNS resolution remains covered by the other UDP hostname tests.
 - `make -j2 all` — PASS.
 - `make docs` — PASS; 55 sections generated.
 
-Termux validation of archive 462 and real Windows/Winsock execution remain
-pending. The candidate injection is test infrastructure, not a change to
+Termux validation subsequently reported by the user: `flvm[129-133]` PASS
+(5/5). Real Windows/Winsock execution remains pending. The candidate injection is test infrastructure, not a change to
 production resolver ordering or public FlatL language behavior.

@@ -2600,3 +2600,16 @@ starting with native nonblocking TCP transport primitives and loopback tests.
 - Normal resolver behavior is unchanged: absent the native-test override, the worker still calls `getaddrinfo()` and tries candidates in system-returned order.
 - Validation in the available POSIX workspace: `flvm[115-119]` 5/5; `flvm[120-124]` 5/5; `flvm[125-128]` 4/4; `flvm[129-133]` 5/5; five additional `flvm#133` runs PASS; `make -j2 all` PASS; `make docs` PASS (55 sections).
 - Termux validation of archive 462 and real Windows/Winsock execution remain open.
+
+
+## Networking checkpoint — archive 463: zero-length UDP datagrams
+
+- Added `flvm#134` for zero-length datagrams at the runtime boundary. An inbound empty datagram must produce a `socket/receive` event whose `data` value is an empty inline string.
+- Verified that an empty outbound datagram queued under forced `WOULD_BLOCK` is retained as a distinct FIFO node and delivered before a following binary payload. This covers the important distinction between queue byte accounting and queue item accounting.
+- Updated `doc_src/RAW_SOCKET_TRANSPORTS.md`.
+- Current POSIX validation: focused native harness and `flvm[129-134]` PASS (6/6). Termux validation of archive 463 and Windows/Winsock execution remain open.
+
+
+## Cross-platform confirmation — archive 462 regression
+
+The user ran `bin/run_tests 'flvm[129-133]' -e -v` on Termux and reported 5/5 passing. This closes the Termux validation item for the archive-462 resolver fallback regression. Windows/Winsock execution remains unverified.

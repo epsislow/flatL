@@ -298,6 +298,13 @@ behavior; `flvm#126` injects immediate and queued send failures and verifies
 per-socket error delivery and isolation.
 
 
+Zero-length datagrams are valid UDP messages, not an indication that the socket
+has no data. Runtime receive events expose their `data` field as an empty string,
+and zero-length outbound datagrams retain their own FIFO queue entry even though
+they add zero bytes to queue byte accounting. `flvm#134` verifies both directions,
+including a queued empty datagram followed by a non-empty payload.
+
+
 ## Running the UDP request/reply examples
 
 The repository includes a paired native UDP example:

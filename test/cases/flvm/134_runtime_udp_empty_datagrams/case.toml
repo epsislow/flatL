@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 134
+desc = "UDP runtime preserves zero-length datagrams through receive events and queued sends"
+kind = "exec"
+cmd = "make -s test-runtime-udp-empty-datagrams TEST_BIN={tmp}/runtime_udp_empty_datagrams_test && {tmp}/runtime_udp_empty_datagrams_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-empty-datagrams-ok"
