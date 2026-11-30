@@ -1456,6 +1456,11 @@ test-runtime-udp-empty-datagrams: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-udp-empty-queue-limit: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/135_runtime_udp_empty_queue_limit/runtime_udp_empty_queue_limit_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# Maximum portable IPv4 UDP payload boundary and post-rejection socket recovery.
+.PHONY: test-runtime-udp-payload-limit
+test-runtime-udp-payload-limit: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/136_runtime_udp_payload_limit/runtime_udp_payload_limit_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 .PHONY: test-runtime-udp-resolver-fallback
 test-runtime-udp-resolver-fallback: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/133_runtime_udp_resolver_fallback/runtime_udp_resolver_fallback_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

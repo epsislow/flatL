@@ -23,7 +23,7 @@
 #endif
 
 #define UDP_ID_MAX UINT64_C(9007199254740991)
-#define UDP_DATAGRAM_MAX 65527u
+#define UDP_DATAGRAM_MAX 65507u /* Portable IPv4 UDP payload maximum. */
 #define UDP_BATCH_MAX 16u
 #define UDP_SEND_QUEUE_BYTES_MAX (256u * 1024u)
 #define UDP_RUNTIME_QUEUE_BYTES_MAX (4u * 1024u * 1024u)

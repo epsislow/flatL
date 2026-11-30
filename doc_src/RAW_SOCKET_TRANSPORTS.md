@@ -407,3 +407,16 @@ the socket. Once backpressure clears and the queued datagrams drain, the socket
 can accept new sends normally. `flvm#135` covers this behavior with 128 queued
 empty datagrams, rejection of the next item, FIFO delivery, and post-drain
 recovery.
+
+
+### UDP payload size boundary
+
+The runtime accepts UDP payloads up to 65,507 bytes, the maximum payload that
+fits in a non-jumbogram IPv4 packet after the IPv4 and UDP headers. This
+portable ceiling is applied consistently to IPv4 and IPv6 destinations. A
+send larger than the limit is rejected before native socket I/O; it is not
+partially queued or sent. Receive storage uses the same ceiling, and a
+datagram that cannot fit is discarded and reported as truncated rather than
+exposed as a complete payload. `flvm#136` checks exact maximum-size inbound
+and outbound payloads, rejection of a 65,508-byte send, and successful use of
+the same socket after that rejection.

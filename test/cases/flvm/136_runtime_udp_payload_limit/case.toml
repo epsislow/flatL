@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 136
+desc = "UDP accepts the maximum portable payload, rejects oversize sends and recovers"
+kind = "exec"
+cmd = "make -s test-runtime-udp-payload-limit TEST_BIN={tmp}/runtime_udp_payload_limit_test && {tmp}/runtime_udp_payload_limit_test"
+expect_exit = 0
+stdout_contains = "runtime-udp-payload-limit-ok"

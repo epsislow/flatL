@@ -2621,3 +2621,10 @@ The user ran `bin/run_tests 'flvm[129-133]' -e -v` on Termux and reported 5/5 pa
 - Documented why queue item-count limits are required in addition to byte limits.
 - POSIX validation: native harness PASS; repeated `flvm#135` PASS; `flvm[129-135]` PASS; `make -j2 all` PASS; `make docs` PASS.
 - Termux validation of `flvm#135` and real Windows/Winsock execution remain open.
+
+
+## Networking checkpoint — archive 465: portable UDP payload boundary
+
+- Standardized the runtime maximum UDP payload to 65,507 bytes, the maximum IPv4 UDP payload after IPv4 and UDP headers. This avoids accepting a 65,508–65,527-byte range that cannot be sent as a normal IPv4 UDP datagram, while retaining a portable limit for both address families.
+- Added `flvm#136`: an inbound maximum-size datagram is delivered byte-exactly as one event; an outbound maximum-size datagram is delivered byte-exactly; a 65,508-byte send is rejected before native I/O; and a subsequent small send succeeds on the same socket.
+- Focused native harness passed in the current POSIX workspace. Termux and Windows/Winsock validation remain open.

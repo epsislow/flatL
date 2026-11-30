@@ -2008,3 +2008,12 @@ transport-specific framing, buffering, and lifecycle contracts separate.
 - [ ] Validate `flvm#135` on Termux and Windows/Winsock.
 
 **Archive 464 boundary:** runtime regression coverage and documentation only. No queue-limit, runtime implementation, public API, or language syntax changes.
+
+
+### Archive 465 — portable UDP payload size boundary
+- [x] Set the runtime UDP payload ceiling to 65,507 bytes, the maximum IPv4 UDP payload, so the same documented limit works consistently for IPv4 and IPv6 destinations.
+- [x] Add `flvm#136` for exact maximum-size inbound and outbound datagrams, rejection of a 65,508-byte send, and successful follow-up send on the same socket.
+- [x] Document that oversized sends are rejected before native socket I/O and are never partially queued.
+- [ ] Validate `flvm#136` on Termux and Windows/Winsock.
+
+**Archive 465 boundary:** runtime payload ceiling and focused boundary regression only. No public API shape or language syntax changes.
