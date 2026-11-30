@@ -1,6 +1,7 @@
 #include "flat_tunnel_ws_relay.h"
 #include "flat_ws_server_transport.h"
 #include "flat_tunnel_protocol.h"
+#include "../http/flat_ws_server_frames_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,20 @@
 #define RELAY_DEFAULT_PEERS 64
 #define RELAY_DEFAULT_PENDING 16
 #define RELAY_DEFAULT_FRAME (1024u * 1024u)
+#define RELAY_DEFAULT_PEER_QUEUE_BYTES (2u * 1024u * 1024u)
+#define RELAY_DEFAULT_PEER_QUEUE_FRAMES 128u
+#define RELAY_DEFAULT_TOTAL_QUEUE_BYTES (16u * 1024u * 1024u)
+#define RELAY_MAX_QUEUE_BYTES (1024u * 1024u * 1024u)
+#define RELAY_MAX_QUEUE_FRAMES 65536u
+#define RELAY_WRITE_BUDGET (256u * 1024u)
+#define RELAY_WRITE_FRAME_BUDGET 16u
+
+typedef struct RelayOutboundFrame {
+    struct RelayOutboundFrame *next;
+    unsigned char *data;
+    size_t length;
+    size_t offset;
+} RelayOutboundFrame;
 
 typedef struct RelayPeerSlot {
     FlatTunnelWsRelay *relay;
@@ -21,6 +36,11 @@ typedef struct RelayPeerSlot {
     unsigned char rx_buffer[16384];
     size_t rx_offset;
     size_t rx_length;
+    RelayOutboundFrame *out_head;
+    RelayOutboundFrame *out_tail;
+    size_t out_bytes;
+    size_t out_frames;
+    int close_after_flush;
     int used;
     int pending_upgrade;
 } RelayPeerSlot;
@@ -32,6 +52,12 @@ struct FlatTunnelWsRelay {
     size_t max_peers;
     size_t max_pending;
     size_t max_frame;
+    size_t max_peer_queue_bytes;
+    size_t max_peer_queue_frames;
+    size_t max_total_queue_bytes;
+    size_t queued_bytes;
+    size_t queued_frames;
+    uint64_t backpressure_events;
     size_t active;
     size_t pending;
     size_t rejected;
@@ -60,18 +86,90 @@ static RelayPeerSlot *free_slot(FlatTunnelWsRelay *relay) {
     return NULL;
 }
 
-static int relay_peer_send_binary(void *context, const unsigned char *data, size_t length) {
-    RelayPeerSlot *slot = (RelayPeerSlot *)context;
-    char error[192];
-    int rc;
+static int relay_enqueue_frame(RelayPeerSlot *slot, FlatWsServerOpcode opcode,
+                               const unsigned char *data, size_t length) {
+    FlatTunnelWsRelay *relay;
+    RelayOutboundFrame *frame;
+    unsigned char *encoded = NULL;
+    size_t encoded_length = 0;
     if (!slot || !slot->used || slot->descriptor < 0 || (!data && length)) return -1;
-    /* The current native send primitive is synchronous. Temporarily restore
-     * blocking mode for its complete write, then return to incremental reads. */
-    if (flat_ws_server_peer_set_nonblocking(slot->descriptor, 0) != 0) return -1;
-    rc = flat_ws_server_peer_send(slot->descriptor, FLAT_WS_SERVER_BINARY,
-                                  data, (unsigned long)length, error, sizeof error);
-    if (flat_ws_server_peer_set_nonblocking(slot->descriptor, 1) != 0) return -1;
-    return rc;
+    relay = slot->relay;
+    if (flat_ws_server_frame_encode(opcode, data, (unsigned long)length,
+            &encoded, &encoded_length, NULL, 0) != 0) return -1;
+    if (encoded_length > relay->max_peer_queue_bytes ||
+        slot->out_bytes > relay->max_peer_queue_bytes - encoded_length ||
+        slot->out_frames >= relay->max_peer_queue_frames ||
+        encoded_length > relay->max_total_queue_bytes ||
+        relay->queued_bytes > relay->max_total_queue_bytes - encoded_length) {
+        free(encoded);
+        relay->backpressure_events++;
+        return FLAT_TUNNEL_WS_SEND_BACKPRESSURE;
+    }
+    frame = (RelayOutboundFrame *)calloc(1, sizeof *frame);
+    if (!frame) { free(encoded); return -1; }
+    frame->data = encoded;
+    frame->length = encoded_length;
+    if (slot->out_tail) slot->out_tail->next = frame;
+    else slot->out_head = frame;
+    slot->out_tail = frame;
+    slot->out_bytes += encoded_length;
+    slot->out_frames++;
+    relay->queued_bytes += encoded_length;
+    relay->queued_frames++;
+    return 0;
+}
+
+static void relay_clear_outbound(RelayPeerSlot *slot) {
+    RelayOutboundFrame *frame;
+    FlatTunnelWsRelay *relay;
+    if (!slot) return;
+    relay = slot->relay;
+    frame = slot->out_head;
+    while (frame) {
+        RelayOutboundFrame *next = frame->next;
+        if (relay) {
+            if (relay->queued_bytes >= frame->length) relay->queued_bytes -= frame->length;
+            if (relay->queued_frames) relay->queued_frames--;
+        }
+        free(frame->data);
+        free(frame);
+        frame = next;
+    }
+    slot->out_head = slot->out_tail = NULL;
+    slot->out_bytes = slot->out_frames = 0;
+}
+
+static int relay_flush_outbound(RelayPeerSlot *slot) {
+    size_t written_budget = 0, frame_budget = 0;
+    if (!slot || !slot->used || slot->descriptor < 0) return -1;
+    while (slot->out_head && written_budget < RELAY_WRITE_BUDGET &&
+           frame_budget < RELAY_WRITE_FRAME_BUDGET) {
+        RelayOutboundFrame *frame = slot->out_head;
+        size_t sent = 0;
+        int rc = flat_ws_server_peer_send_bytes_nonblocking(slot->descriptor,
+            frame->data + frame->offset, frame->length - frame->offset, &sent);
+        if (rc == 1) break;
+        if (rc < 0 || sent == 0) return -1;
+        frame->offset += sent;
+        written_budget += sent;
+        if (frame->offset == frame->length) {
+            slot->out_head = frame->next;
+            if (!slot->out_head) slot->out_tail = NULL;
+            slot->out_bytes -= frame->length;
+            slot->out_frames--;
+            slot->relay->queued_bytes -= frame->length;
+            slot->relay->queued_frames--;
+            free(frame->data);
+            free(frame);
+            frame_budget++;
+        }
+    }
+    return slot->close_after_flush && !slot->out_head ? 2 : 0;
+}
+
+static int relay_peer_send_binary(void *context, const unsigned char *data, size_t length) {
+    return relay_enqueue_frame((RelayPeerSlot *)context, FLAT_WS_SERVER_BINARY,
+                               data, length);
 }
 
 static void relay_peer_close_transport(void *context) {
@@ -86,6 +184,24 @@ static void relay_peer_message(void *context, const FlatTunnelMessage *message) 
     /* Slot IDs are immutable while a callback is executing. */
     if (slot && slot->used && slot->gateway) {
         FlatTunnelWsRelay *relay = slot->relay;
+        if (message->type == FLAT_TUNNEL_TCP_OPEN &&
+            relay->callbacks.authorize_tcp_open &&
+            relay->callbacks.authorize_tcp_open(relay->callback_context, slot->id,
+                message->host, message->host_length, message->port) != 0) {
+            static const unsigned char denied[] = "destination denied by relay policy";
+            FlatTunnelMessage response;
+            memset(&response, 0, sizeof response);
+            response.type = FLAT_TUNNEL_TCP_OPENED;
+            response.channel_id = message->channel_id;
+            response.status = 1;
+            response.error = denied;
+            response.error_length = (uint16_t)(sizeof denied - 1u);
+            if (flat_tunnel_ws_gateway_send(slot->gateway, &response) != 0)
+                if (relay->callbacks.on_peer_error)
+                    relay->callbacks.on_peer_error(relay->callback_context, slot->id, -4,
+                        "unable to queue destination-denied response");
+            return;
+        }
         if (relay->callbacks.on_peer_message)
             relay->callbacks.on_peer_message(relay->callback_context, slot->id, message);
     }
@@ -131,6 +247,7 @@ static void slot_release(FlatTunnelWsRelay *relay, RelayPeerSlot *slot, int noti
         flat_ws_server_frame_reader_destroy(slot->reader);
         slot->reader = NULL;
     }
+    relay_clear_outbound(slot);
     if (slot->descriptor >= 0) flat_ws_server_peer_close(slot->descriptor);
     if (slot->pending_upgrade && relay->pending) relay->pending--;
     memset(slot, 0, sizeof *slot);
@@ -239,7 +356,12 @@ static int poll_peer_slot(RelayPeerSlot *slot,
                           char *error, size_t error_capacity) {
     unsigned events = 0;
     int work = 0;
+    int flush_rc;
     if (!slot->used || !slot->gateway || slot->descriptor < 0) return 0;
+    flush_rc = relay_flush_outbound(slot);
+    if (flush_rc < 0) return -1;
+    if (flush_rc == 2) return 2;
+    if (slot->close_after_flush) return 0;
     while (events < 8) {
         FlatWsServerFrameEvent event;
         size_t consumed = 0;
@@ -279,24 +401,21 @@ static int poll_peer_slot(RelayPeerSlot *slot,
         work = 1;
         events++;
         if (event.opcode == FLAT_WS_SERVER_PING) {
-            char send_error[192];
-            if (flat_ws_server_peer_set_nonblocking(slot->descriptor, 0) != 0 ||
-                flat_ws_server_peer_send(slot->descriptor, FLAT_WS_SERVER_PONG,
-                    event.data, event.length, send_error, sizeof send_error) != 0 ||
-                flat_ws_server_peer_set_nonblocking(slot->descriptor, 1) != 0) {
+            int queue_rc = relay_enqueue_frame(slot, FLAT_WS_SERVER_PONG,
+                                               event.data, event.length);
+            if (queue_rc != 0) {
                 flat_ws_server_frame_event_free(&event);
-                relay_error(error, error_capacity, "unable to send WebSocket PONG");
-                relay_notify_peer_error(slot, -3, error && error_capacity ? error : "unable to send WebSocket PONG");
+                relay_error(error, error_capacity, "unable to queue WebSocket PONG");
+                relay_notify_peer_error(slot, -3, error && error_capacity ? error : "unable to queue WebSocket PONG");
                 return -1;
             }
         } else if (event.opcode == FLAT_WS_SERVER_CLOSE) {
-            char send_error[192];
-            (void)flat_ws_server_peer_set_nonblocking(slot->descriptor, 0);
-            (void)flat_ws_server_peer_send(slot->descriptor, FLAT_WS_SERVER_CLOSE,
-                event.data, event.length, send_error, sizeof send_error);
-            (void)flat_ws_server_peer_set_nonblocking(slot->descriptor, 1);
+            int queue_rc = relay_enqueue_frame(slot, FLAT_WS_SERVER_CLOSE,
+                                               event.data, event.length);
             flat_ws_server_frame_event_free(&event);
-            return 2;
+            if (queue_rc != 0) return -1;
+            slot->close_after_flush = 1;
+            break;
         } else if (event.opcode == FLAT_WS_SERVER_BINARY || event.opcode == FLAT_WS_SERVER_TEXT) {
             int gateway_rc = flat_tunnel_ws_gateway_receive(slot->gateway,
                 (int)event.opcode, event.data, event.length);
@@ -307,7 +426,10 @@ static int poll_peer_slot(RelayPeerSlot *slot,
         flat_ws_server_frame_event_free(&event);
         /* PONG is intentionally ignored by the gateway host. */
     }
-    return work;
+    flush_rc = relay_flush_outbound(slot);
+    if (flush_rc < 0) return -1;
+    if (flush_rc == 2) return 2;
+    return work || (slot->out_head != NULL) ? 1 : 0;
 }
 
 int flat_tunnel_ws_relay_start(const char *host, uint16_t port,
@@ -330,10 +452,16 @@ int flat_tunnel_ws_relay_start(const char *host, uint16_t port,
     relay->max_peers = config->max_peers ? config->max_peers : RELAY_DEFAULT_PEERS;
     relay->max_pending = config->max_pending_upgrades ? config->max_pending_upgrades : RELAY_DEFAULT_PENDING;
     relay->max_frame = config->max_frame_bytes ? config->max_frame_bytes : RELAY_DEFAULT_FRAME;
+    relay->max_peer_queue_bytes = config->max_peer_queue_bytes ? config->max_peer_queue_bytes : RELAY_DEFAULT_PEER_QUEUE_BYTES;
+    relay->max_peer_queue_frames = config->max_peer_queue_frames ? config->max_peer_queue_frames : RELAY_DEFAULT_PEER_QUEUE_FRAMES;
+    relay->max_total_queue_bytes = config->max_total_queue_bytes ? config->max_total_queue_bytes : RELAY_DEFAULT_TOTAL_QUEUE_BYTES;
     if (relay->max_peers > 4096 || relay->max_pending > 4096 ||
         relay->max_peers > SIZE_MAX - relay->max_pending ||
         relay->max_frame < FLAT_TUNNEL_HEADER_SIZE ||
-        relay->max_frame > FLAT_TUNNEL_HEADER_SIZE + FLAT_TUNNEL_MAX_PAYLOAD) {
+        relay->max_frame > FLAT_TUNNEL_HEADER_SIZE + FLAT_TUNNEL_MAX_PAYLOAD ||
+        !relay->max_peer_queue_bytes || relay->max_peer_queue_bytes > RELAY_MAX_QUEUE_BYTES ||
+        !relay->max_peer_queue_frames || relay->max_peer_queue_frames > RELAY_MAX_QUEUE_FRAMES ||
+        !relay->max_total_queue_bytes || relay->max_total_queue_bytes > RELAY_MAX_QUEUE_BYTES) {
         free(relay); relay_error(error, error_capacity, "relay peer limits exceed supported bounds"); return -1;
     }
     relay->capacity = relay->max_peers + relay->max_pending;
@@ -410,6 +538,9 @@ void flat_tunnel_ws_relay_get_stats(const FlatTunnelWsRelay *relay,
     out_stats->pending_upgrades = relay->pending;
     out_stats->rejected_connections = relay->rejected;
     out_stats->next_peer_id = relay->next_id;
+    out_stats->queued_bytes = relay->queued_bytes;
+    out_stats->queued_frames = relay->queued_frames;
+    out_stats->backpressure_events = relay->backpressure_events;
 }
 
 void flat_tunnel_ws_relay_stop(FlatTunnelWsRelay *relay) {

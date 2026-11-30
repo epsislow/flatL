@@ -10,6 +10,10 @@ extern "C" {
 
 typedef struct FlatTunnelWsGateway FlatTunnelWsGateway;
 
+/* send_binary callback may return this value when its bounded output queue is
+ * full. The gateway preserves its authenticated state so the host can retry. */
+#define FLAT_TUNNEL_WS_SEND_BACKPRESSURE (-2)
+
 typedef enum FlatTunnelWsGatewayState {
     FLAT_TUNNEL_WS_GATEWAY_NEW = 0,
     FLAT_TUNNEL_WS_GATEWAY_VERSION_NEGOTIATED = 1,

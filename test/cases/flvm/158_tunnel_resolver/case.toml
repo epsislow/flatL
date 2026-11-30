@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 158
+desc = "Bounded asynchronous tunnel DNS resolver validates every returned address against destination policy and delivers completions on poll thread"
+kind = "exec"
+cmd = "make -s test-tunnel-resolver TEST_BIN={tmp}/tunnel_resolver_test && {tmp}/tunnel_resolver_test"
+expect_exit = 0
+stdout_contains = "tunnel-resolver-validated"

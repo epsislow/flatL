@@ -1,0 +1,46 @@
+use native sockets
+use native task
+use native channel
+-- TCP server half of the paired FLEditor example.
+-- This uses the in-memory virtual network, not an operating-system listener.
+#start(state)
+  listener = sockets.tcpListen('fleditor-demo-server', 9010, 4)
+  channel.set(state, 'listener', listener)
+  listenerSource = sockets.tcpSource(listener)
+  subscription = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection, state)
+  channel.set(state, 'serverConnectionSub', subscription)
+  OK
+
+#onConnection(connection, state)
+  peer = connection.socketId
+  channel.set(state, 'serverPeer', peer)
+  peerSource = sockets.tcpPeerSource(peer)
+  subscription = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, peer, state)
+  channel.set(state, 'serverReceiveSub', subscription)
+  channel.set(state, 'serverReady', true)
+  OK
+
+#onReceive(event, peer, state)
+  event.eof == false #.data
+  sent = sockets.tcpSend(peer, event.data)
+  sent == true #.send_failed
+  OK
+
+#or.#onReceive.send_failed
+  channel.set(state, 'serverError', 'server echo queue rejected data')
+  OK
+
+#or.#onReceive.data
+  ? sockets.tcpShutdownWrite(peer)
+  OK
+
+#stop(state)
+  receiveSub = channel.var(state, 'serverReceiveSub')
+  connectionSub = channel.var(state, 'serverConnectionSub')
+  listener = channel.var(state, 'listener')
+  peer = channel.var(state, 'serverPeer')
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(connectionSub)
+  ? sockets.tcpClose(peer)
+  ? sockets.tcpStop(listener)
+  OK

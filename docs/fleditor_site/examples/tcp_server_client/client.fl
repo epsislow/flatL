@@ -1,0 +1,48 @@
+use native sockets
+use native task
+use native channel
+-- TCP client half of the paired FLEditor example.
+-- It connects to the server through the same in-memory virtual network.
+#start(state)
+  socket = sockets.tcpConnect('fleditor-demo-server', 9010, 5000)
+  channel.set(state, 'clientSocket', socket)
+  source = sockets.tcpPeerSource(socket)
+  openSub = task.spawnFor(source, 'socket', 'open', #onOpen, socket, state)
+  receiveSub = task.spawnFor(source, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(source, 'socket', 'error', #onError, state)
+  channel.set(state, 'clientOpenSub', openSub)
+  channel.set(state, 'clientReceiveSub', receiveSub)
+  channel.set(state, 'clientErrorSub', errorSub)
+  OK
+
+#onOpen(event, socket, state)
+  sent = sockets.tcpSend(socket, 'hello from FLEditor client')
+  sent == true #.send_failed
+  OK
+
+#or.#onOpen.send_failed
+  channel.set(state, 'clientError', 'client send queue rejected data')
+  OK
+
+#onReceive(event, state)
+  event.eof == false #.data
+  channel.set(state, 'response', event.data)
+  OK
+
+#or.#onReceive.data
+  OK
+
+#onError(event, state)
+  channel.set(state, 'clientError', event.message)
+  OK
+
+#stop(state)
+  openSub = channel.var(state, 'clientOpenSub')
+  receiveSub = channel.var(state, 'clientReceiveSub')
+  errorSub = channel.var(state, 'clientErrorSub')
+  socket = channel.var(state, 'clientSocket')
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? sockets.tcpClose(socket)
+  OK

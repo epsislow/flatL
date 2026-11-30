@@ -303,3 +303,28 @@ also does not provide a relay executable, TCP/UDP forwarding, flow-credit
 accounting, executable start/stop commands, or Connect/Disconnect UI. The
 operator workflow remains a design contract until those components and real
 transport integration tests exist.
+
+### Destination authorization boundary (archive 494)
+
+Client authentication and destination authorization are independent. The
+native relay exposes `authorize_tcp_open`, called after AUTH and before the
+host receives a TCP_OPEN operation. Configure a deny-by-default exact hostname
+and port allowlist. Private, loopback and link-local destinations are denied
+unless separately enabled. The host must authorize resolved numeric IP
+addresses and connect to the exact checked address; resolving the hostname a
+second time after authorization would reintroduce DNS-rebinding risk. Current
+archive 494 provides the policy helper and relay gate, not DNS resolution or
+TCP forwarding yet.
+
+
+### Asynchronous DNS resolver boundary (archive 495)
+
+The native `FlatTunnelResolver` now performs bounded DNS work off the relay poll
+thread, checks the hostname/port before enqueue, validates every returned
+numeric IPv4/IPv6 address and delivers completions through caller-thread polling.
+A mixed public/private DNS answer is rejected in full. The returned numeric
+address is the one a future connector must use directly. The resolver is not
+yet wired into relay `TCP_OPEN` and does not open sockets. OS `getaddrinfo()`
+cannot be interrupted; cancellation discards its result and shutdown joins the
+worker. The paired FLEditor TCP server/client sample is a local virtual-network
+demo, not a Remote Tunnel connection.

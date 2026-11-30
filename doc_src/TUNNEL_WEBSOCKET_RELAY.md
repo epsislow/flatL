@@ -18,6 +18,9 @@ set:
 | Active WebSocket peers | 64 | 4096 |
 | Pending HTTP upgrades | 16 | 4096 |
 | Maximum WebSocket message | 1 MiB | FLT1 header + 1 MiB payload |
+| Outbound bytes per peer | 2 MiB | 1 GiB |
+| Outbound frames per peer | 128 | 65,536 |
+| Aggregate outbound bytes | 16 MiB | 1 GiB |
 
 A slot is reserved for each accepted TCP peer while its RFC 6455 HTTP Upgrade
 is incomplete. The manager uses the incremental, nonblocking upgrade API, so
@@ -42,9 +45,26 @@ exist, a positive timeout (or -1) may wait for a new connection; with
 active/pending peers, polling is nonblocking so existing peers continue to be
 serviced. A host should call poll repeatedly from one serialized event loop.
 
-Use `flat_tunnel_ws_relay_send()` to send an authenticated FLT1 operation to a
-peer, `flat_tunnel_ws_relay_close_peer()` to remove one peer, and
-`flat_tunnel_ws_relay_get_stats()` for active/pending/rejected counts.
+Use `flat_tunnel_ws_relay_send()` to enqueue an authenticated FLT1 operation
+to a peer, `flat_tunnel_ws_relay_close_peer()` to remove one peer, and
+`flat_tunnel_ws_relay_get_stats()` for active/pending/rejected counts and
+aggregate queued bytes/frames/backpressure events. `send()` returns 0 when the
+frame is accepted into the bounded queue, -2 when queue capacity is exhausted,
+and -1 for an invalid peer/message or transport/encoding failure. A -2 result
+does not disconnect the peer; the host can retry after subsequent `poll()`
+calls drain queued data. Queue limits apply both per peer (bytes and frame
+count) and across the relay (bytes).
+
+Outbound WebSocket frames are encoded into owned queue entries. The relay flushes
+partial writes through the nonblocking raw-send primitive, retaining each frame
+and byte offset until complete. Each peer receives a bounded write budget per
+poll so one continuously writable peer cannot monopolize the relay loop. A
+would-block result leaves the frame queued for a later poll; no socket is switched
+back to blocking mode. WebSocket PONG and CLOSE replies use the same queue. A
+received CLOSE is echoed and the peer is released after the close frame drains.
+Queue memory and counters are reclaimed on peer close, send failure, stop and
+destroy.
+
 `stop()` closes the listener and every peer; `destroy()` also frees the manager.
 The relay owns all accepted peer descriptors after their slot is created.
 
@@ -55,12 +75,13 @@ relay, or re-enter the gateway from callbacks; queue such actions for the host
 event loop. The callback context is supplied by the host and is not owned by
 the relay. Peer message data is borrowed for the duration of the callback.
 
-The manager currently uses synchronous native WebSocket sends through the
-existing peer wrapper. The peer table and inbound message sizes are bounded,
-but there are not yet application-level per-peer/aggregate outbound queues or
-write-readiness scheduling. A slow destination/peer can therefore block a
-send callback. Do not expose this first manager as a production public relay
-service until the outbound queue/backpressure phase is complete.
+The manager uses bounded per-peer and aggregate outbound queues with
+nonblocking incremental writes. A peer that cannot accept more data produces
+an explicit backpressure result (`-2`) rather than blocking the host event loop.
+The host must continue driving `poll()` to make progress. This is still an
+in-process relay manager, not a production public relay service: destination
+authorization, forwarding, rate limits, reconnect policy, and WINDOW_UPDATE
+credit accounting remain future work.
 
 ## Security and forwarding boundary
 
@@ -91,10 +112,22 @@ active limit, and exercises client close and relay shutdown cleanup.
 
 ## Next steps
 
-1. Add bounded per-peer and aggregate outbound queues with write readiness.
-2. Add destination authorization and TCP connect/listen forwarding.
-3. Add UDP bind/datagram forwarding and explicit UDP-over-WebSocket semantics.
-4. Add WINDOW_UPDATE credit accounting and quotas.
-5. Add relay executable, configuration, CLI, health/status and FLEditor controls.
+1. Add destination authorization and TCP connect/listen forwarding.
+2. Add UDP bind/datagram forwarding and explicit UDP-over-WebSocket semantics.
+3. Add WINDOW_UPDATE credit accounting and quotas.
+4. Add relay executable, configuration, CLI, health/status and FLEditor controls.
 
 The offline Local Simulator remains independent and does not require this relay.
+
+## Destination authorization gate
+
+Archive 494 adds an optional `authorize_tcp_open` callback to relay configuration.
+It is invoked only after successful FLT1 AUTH and before `on_peer_message`.
+A nonzero result prevents host dispatch and queues a `TCP_OPENED` failure for
+the requested channel. See `TUNNEL_DESTINATION_POLICY.md` for the exact host,
+port and IP-range policy helper.
+
+The callback is optional for API compatibility. A production relay must wire a
+deny-by-default policy. After DNS resolution, the host must authorize every
+candidate numeric address and connect to the exact checked address; the policy
+helper itself does not perform DNS or TCP forwarding.

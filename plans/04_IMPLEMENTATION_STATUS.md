@@ -3050,4 +3050,39 @@ controls. Local Simulator remains independent.
 - Added `flvm#156`: two simultaneous real loopback WebSocket clients authenticate and remain isolated, operation messages are dispatched with peer identity, an over-capacity connection is rejected, and close/stop release all peer slots.
 - Added `doc_src/TUNNEL_WEBSOCKET_RELAY.md` and plan 107; updated native binding docs, documentation index, roadmap and implementation status. Relay source is native-only and remains outside `Makefile.wasm`.
 
-**Validation boundary:** this is a native in-process relay host component, not yet a standalone service. It has no destination authorization policy, TCP/UDP forwarding, flow-credit accounting, bounded application outbound queues, reconnect scheduler, CLI/configuration or FLEditor Connect/Disconnect controls. Native peer sends are synchronous; production relay backpressure handling is a required next step. The local simulator remains independent.
+**Validation boundary:** this is a native in-process relay host component, not yet a standalone service. It has no destination authorization policy, TCP/UDP forwarding, flow-credit accounting, reconnect scheduler, CLI/configuration or FLEditor Connect/Disconnect controls. Archive 493 adds bounded nonblocking application outbound queues and retryable backpressure. The local simulator remains independent.
+
+
+## Remote Tunnel relay outbound queues — archive 493
+
+- Added configurable per-peer byte/frame limits and an aggregate relay byte limit.
+- Added FIFO WebSocket frame queues with owned buffers and partial-write offsets.
+- Relay flushes through the existing nonblocking raw-send primitive; descriptors are never switched to blocking mode.
+- Per-peer write budget is 256 KiB and at most 16 completed frames per poll.
+- `flat_tunnel_ws_relay_send()` returns `-2` on bounded-queue saturation and preserves peer authentication for retry.
+- WebSocket PONG/CLOSE replies share the outbound queue; CLOSE teardown waits for flush.
+- Stats expose queued bytes, queued frames and backpressure events.
+- `flvm#156` now verifies aggregate/per-peer queue saturation, retry after drain and zeroed queue accounting.
+
+## Remote Tunnel checkpoint — archive 494: destination authorization
+
+- Added `FlatTunnelDestinationPolicy` with owned exact hostname rules, inclusive port ranges and explicit private/loopback/link-local exceptions.
+- Hostname matching is case-insensitive, strips one trailing dot and does not support wildcard/suffix matching. Empty allowlists deny by default.
+- Added IPv4/IPv6 classification for public, RFC1918, ULA, loopback, link-local, unspecified, multicast, documentation/reserved and IPv4-mapped IPv6 addresses.
+- Added `authorize_tcp_open` to the native relay callbacks. It runs after FLT1 AUTH and before host operation dispatch; denied opens receive a `TCP_OPENED` error response.
+- Added `flvm#157`; extended `flvm#156` with an authenticated peer denial test while preserving normal dispatch on another peer.
+
+**Security boundary:** the policy module does not resolve DNS or open sockets. The host must check every DNS result and connect to the exact checked numeric address to prevent DNS rebinding. Async DNS, pinned nonblocking TCP connect and stream forwarding remain next. The optional callback preserves API compatibility, but production relay configuration must install a deny-by-default gate. Local Simulator remains independent.
+
+
+## Remote Tunnel checkpoint — archive 495: bounded asynchronous DNS resolver
+
+- Added `FlatTunnelResolver` (`flat_tunnel_resolver.h/.c`) with 1–4 native workers, a bounded queue and a cap over queued, active and completed-but-unpolled requests.
+- `submit()` checks hostname and port policy before queueing. DNS uses `getaddrinfo(AF_UNSPEC, SOCK_STREAM, IPPROTO_TCP)` on workers, not on the relay poll caller.
+- IPv4/IPv6 answers are normalized and deduplicated. Every returned address is checked; if any answer is disallowed, the entire answer is rejected to avoid accepting mixed public/private DNS responses.
+- Completions are delivered only from caller-thread `poll()`. Request IDs are monotonic; cancellation is best effort; deadlines are reported after resolver completion. Native `getaddrinfo()` is not interruptible, so destroy joins workers and can wait for the OS resolver.
+- Added `flvm#158` for localhost DNS, pre-queue policy denial, returned numeric-address validation and cancellation.
+- Added FLEditor paired TCP server/client project `docs/fleditor_site/examples/tcp_server_client/{main,server,client}.fl`. The example is browser-runnable against the in-memory virtual network; it is not an OS listener or Remote Tunnel client/relay. Updated manifest and examples README.
+- Added `doc_src/TUNNEL_DNS_RESOLVER.md` and plan 110. Resolver is native-only and excluded from WASM.
+
+**Still pending:** wire resolver completions into relay TCP_OPEN handling, connect to the exact checked numeric address with nonblocking TCP, implement bidirectional TCP forwarding/half-close/quotas, UDP forwarding, WINDOW_UPDATE, relay executable/config/CLI and FLEditor Remote Tunnel Connect/Disconnect. Local Simulator remains independent.

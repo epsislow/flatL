@@ -35,6 +35,7 @@ static int gateway_send_frame(FlatTunnelWsGateway *gateway,
     rc = gateway->callbacks.send_binary(gateway->context, wire, wire_length);
     memset(wire, 0, gateway->max_frame_bytes);
     free(wire);
+    if (rc == FLAT_TUNNEL_WS_SEND_BACKPRESSURE) return rc;
     if (rc != 0) {
         gateway->state = FLAT_TUNNEL_WS_GATEWAY_FAILED;
         gateway_error(gateway, -1, "WebSocket binary send failed");

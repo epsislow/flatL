@@ -1,0 +1,57 @@
+-- Runnable paired TCP server/client example for FLEditor.
+-- Both endpoints use the in-memory virtual network; no external host is needed.
+use native sockets
+use native task
+use native channel
+use native math
+use "server.fl" as #srv_
+use "client.fl" as #cli_
+
+#main
+  state = channel.create()
+  channel.set(state, 'serverReady', false)
+  channel.set(state, 'serverPeer', 0)
+  channel.set(state, 'response', '')
+  channel.set(state, 'clientError', '')
+  channel.set(state, 'serverError', '')
+  call #srv_start(state)
+  call #cli_start(state)
+  ticks = 0
+  jump #wait_result
+
+#wait_result
+  response = channel.var(state, 'response')
+  response == 'hello from FLEditor client' #.success
+  clientError = channel.var(state, 'clientError')
+  clientError != '' #.client_failed
+  serverError = channel.var(state, 'serverError')
+  serverError != '' #.server_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.wait_more
+  jump #failed
+
+#or.#wait_result.success
+  io.outln('FLEditor TCP server/client example: PASS')
+  call #cli_stop(state)
+  call #srv_stop(state)
+  ? channel.destroy(state)
+  OK
+
+#or.#wait_result.client_failed
+  jump #failed
+
+#or.#wait_result.server_failed
+  jump #failed
+
+#or.#wait_result.wait_more
+  task.sleep(10)
+  jump #wait_result
+
+#failed
+  io.outln('FLEditor TCP server/client example: FAIL')
+  io.outln(channel.var(state, 'clientError'))
+  io.outln(channel.var(state, 'serverError'))
+  call #cli_stop(state)
+  call #srv_stop(state)
+  ? channel.destroy(state)
+  FAIL

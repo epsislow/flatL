@@ -22,6 +22,7 @@ static void on_open(void *ctx,uint64_t id){(void)ctx;if(opened_count<8)opened_id
 static void on_close(void *ctx,uint64_t id){(void)ctx;(void)id;closed_count++;}
 static void on_message(void *ctx,uint64_t id,const FlatTunnelMessage *m){(void)ctx;(void)id;if(m->type==FLAT_TUNNEL_TCP_OPEN)message_count++;}
 static void on_error(void *ctx,uint64_t id,int code,const char *msg){(void)ctx;(void)id;(void)code;(void)msg;error_count++;}
+static int authorize_tcp_open(void *ctx,uint64_t id,const unsigned char *host,uint16_t n,uint16_t port){(void)ctx;(void)id;(void)port;return n==15&&memcmp(host,"blocked.example",15)==0?-1:0;}
 static int send_all(int fd,const unsigned char *p,size_t n){while(n){ssize_t k=send(fd,p,n,MSG_NOSIGNAL);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
 static int recv_all(int fd,unsigned char *p,size_t n){while(n){ssize_t k=recv(fd,p,n,0);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
 static int connect_tcp(uint16_t port){int fd;struct sockaddr_in a;struct timeval tv={2,0};fd=socket(AF_INET,SOCK_STREAM,0);if(fd<0)return -1;setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);memset(&a,0,sizeof a);a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);if(connect(fd,(struct sockaddr*)&a,sizeof a)!=0){close(fd);return -1;}return fd;}
@@ -40,17 +41,50 @@ int main(void){
     puts("tunnel-ws-relay-manager-skipped-platform");return 0;
 #else
     FlatTunnelWsRelayConfig cfg;FlatTunnelWsRelay *relay=NULL;FlatTunnelWsRelayStats stats;uint16_t port=0;char error[256]={0};int a=-1,b=-1,c=-1,slow=-1;FlatTunnelMessage op;size_t i;
-    memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;
+    memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.max_peer_queue_bytes=4096;cfg.max_peer_queue_frames=4;cfg.max_total_queue_bytes=4096;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;cfg.callbacks.authorize_tcp_open=authorize_tcp_open;
     CHECK(flat_tunnel_ws_relay_start("127.0.0.1",0,&cfg,&relay,&port,error,sizeof error)==0&&relay&&port!=0);
     slow=connect_tcp(port);CHECK(slow>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.pending_upgrades==1);
     a=connect_ws(port);CHECK(a>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(a)==0);CHECK(handshake(relay,a)==0);
     b=connect_ws(port);CHECK(b>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(b)==0);CHECK(handshake(relay,b)==0);
     flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==2&&stats.pending_upgrades==1&&opened_count==2&&opened_ids[0]!=opened_ids[1]);
+    memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=10;op.host=(const unsigned char*)"blocked.example";op.host_length=15;op.port=443;
+    CHECK(send_tunnel(b,&op)==0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
+    { FlatTunnelMessage denied; unsigned char denied_storage[512];
+      CHECK(recv_tunnel(b,&denied,denied_storage,sizeof denied_storage)==0);
+      CHECK(denied.type==FLAT_TUNNEL_TCP_OPENED&&denied.channel_id==10&&denied.status==1&&denied.error_length>0); }
     memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=9;op.host=(const unsigned char*)"localhost";op.host_length=9;op.port=8080;
     CHECK(send_tunnel_split(a,&op,relay)==0);for(i=0;i<100&&message_count==0;i++){usleep(1000);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);}CHECK(message_count==1);
+    /* Outbound sends enqueue without blocking. Aggregate and per-peer limits
+     * return backpressure while preserving the authenticated peer for retry. */
+    {
+        unsigned char payload[2500];
+        FlatTunnelMessage outbound, received;
+        unsigned char storage[4096];
+        FlatTunnelWsRelayStats qstats;
+        memset(payload,0x5a,sizeof payload);
+        memset(&outbound,0,sizeof outbound);
+        outbound.type=FLAT_TUNNEL_TCP_DATA;outbound.channel_id=9;
+        outbound.data=payload;outbound.data_length=(uint32_t)sizeof payload;
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[1],&outbound)==-2);
+        flat_tunnel_ws_relay_get_stats(relay,&qstats);
+        CHECK(qstats.queued_frames==1&&qstats.queued_bytes>2500&&qstats.backpressure_events==1);
+        CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
+        CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0);
+        CHECK(received.type==FLAT_TUNNEL_TCP_DATA&&received.data_length==sizeof payload);
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==-2);
+        flat_tunnel_ws_relay_get_stats(relay,&qstats);
+        CHECK(qstats.queued_frames==1&&qstats.backpressure_events==2);
+        CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
+        CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0);
+        flat_tunnel_ws_relay_get_stats(relay,&qstats);
+        CHECK(qstats.queued_bytes==0&&qstats.queued_frames==0);
+    }
     c=connect_ws(port);CHECK(c>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==2&&stats.rejected_connections>=1);
     CHECK(close_ws(a)==0);for(i=0;i<100&&closed_count==0;i++){usleep(1000);(void)flat_tunnel_ws_relay_poll(relay,0,error,sizeof error);}if(closed_count!=1){flat_tunnel_ws_relay_get_stats(relay,&stats);fprintf(stderr,"close debug closed=%d active=%zu err=%d last=%s\n",closed_count,stats.active_peers,error_count,error);return 1;}
-    flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==1);
+    { unsigned char close_echo[4]; CHECK(recv_all(a,close_echo,sizeof close_echo)==0); CHECK(close_echo[0]==0x88&&close_echo[1]==2&&close_echo[2]==0x03&&close_echo[3]==0xe8); }
+    flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==1&&stats.queued_bytes==0&&stats.queued_frames==0);
     flat_tunnel_ws_relay_stop(relay);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==0&&stats.pending_upgrades==0&&closed_count==2);
     flat_tunnel_ws_relay_destroy(relay);relay=NULL;close(a);close(b);close(c);close(slow);
     puts("tunnel-ws-relay-manager-validated");return 0;

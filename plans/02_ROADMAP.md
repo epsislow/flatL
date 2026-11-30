@@ -2356,10 +2356,52 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [x] Assign monotonic peer IDs; route authentication and operation/error/close callbacks with peer identity.
 - [x] Expose send, close, stats, stop and destroy APIs.
 - [x] Add `flvm#156` multi-client loopback coverage for handshake, auth, operation dispatch, admission rejection and shutdown.
-- [ ] Add bounded per-peer and aggregate outbound queues with write readiness integration.
+- [x] Add bounded per-peer and aggregate outbound queues with nonblocking partial writes and retryable backpressure.
 - [ ] Add destination authorization policy and TCP forwarding.
 - [ ] Add UDP forwarding and document WebSocket-over-TCP semantics.
 - [ ] Add WINDOW_UPDATE credit accounting and resource quotas.
 - [ ] Add relay executable, config validation, CLI, health/status and FLEditor Connect/Disconnect.
 
-**Archive 492 boundary:** the native relay peer manager accepts and authenticates multiple WebSocket peers, but it does not yet open destination sockets or forward TCP/UDP. Native gateway sends remain synchronous; slow peers can block a host callback. The local virtual network remains independent and offline.
+**Archive 492 boundary:** the native relay peer manager accepts and authenticates multiple WebSocket peers, but it does not yet open destination sockets or forward TCP/UDP. Archive 493 adds bounded nonblocking outbound queues; destination authorization, forwarding and flow control remain future work. The local virtual network remains independent and offline.
+
+
+## Remote Tunnel — relay outbound backpressure (archive 493)
+
+- [x] Add bounded per-peer outbound WebSocket frame queues and aggregate relay byte cap.
+- [x] Flush partial frames using nonblocking writes; preserve offsets across polls.
+- [x] Bound per-peer write work for event-loop fairness.
+- [x] Return retryable `-2` backpressure from host-originated `relay_send` without disconnecting the peer.
+- [x] Queue PONG/CLOSE control replies and defer peer release until CLOSE flush completes.
+- [x] Expose queue byte/frame/backpressure statistics and clean counters on every teardown path.
+- [x] Extend `flvm#156` with aggregate/per-peer saturation, retry and queue-drain checks.
+
+**Archive 493:** removes synchronous blocking writes from the native relay peer manager. This is still not destination forwarding or a production public relay: authorization policy, TCP/UDP forwarding, rate limits and WINDOW_UPDATE remain subsequent work.
+
+## Remote Tunnel — destination authorization (archive 494)
+
+- [x] Add exact DNS hostname allowlist and inclusive port-range policy.
+- [x] Normalize DNS names case-insensitively and ignore one trailing dot; no wildcard/suffix matching.
+- [x] Deny private, loopback, link-local, unspecified, multicast, documentation and reserved IP ranges by default, with separate explicit private/loopback/link-local switches.
+- [x] Apply IPv4 policy to IPv4-mapped IPv6 addresses.
+- [x] Gate authenticated relay `TCP_OPEN` before host dispatch and return a protocol-level failure for denied destinations.
+- [x] Add `flvm#157` policy coverage and relay denial integration in `flvm#156`.
+- [ ] Add bounded asynchronous DNS resolution and authorize every returned numeric address.
+- [ ] Connect to the exact checked address using nonblocking TCP; never perform a second DNS lookup after authorization.
+- [ ] Add bidirectional TCP forwarding, half-close, channel cleanup and per-channel quotas.
+
+**Archive 494 boundary:** authorization primitives and the relay pre-dispatch gate are implemented. DNS resolution and TCP forwarding are not implemented yet. Production relay hosts must configure a deny-by-default `authorize_tcp_open` callback and must check resolved IPs before connecting. Local Simulator remains independent.
+
+
+## Remote Tunnel — asynchronous DNS resolution (archive 495)
+
+- [x] Add a bounded native resolver queue with 1–4 workers and a configurable pending-request cap.
+- [x] Validate requested hostname/port against the destination policy before DNS enqueue.
+- [x] Resolve AF_UNSPEC TCP candidates off the relay event loop and normalize/deduplicate numeric IPv4/IPv6 addresses.
+- [x] Reject the entire answer if any returned address fails destination policy; do not silently filter mixed public/private DNS answers.
+- [x] Deliver completions only through caller-thread `flat_tunnel_resolver_poll()`.
+- [x] Add monotonic request IDs, bounded address results, best-effort cancellation and deadline reporting.
+- [x] Add `flvm#158` and FLEditor paired `tcp_server_client/{main,server,client}.fl` example.
+- [ ] Connect to the exact returned numeric address with nonblocking TCP; never resolve the hostname again.
+- [ ] Add bidirectional TCP forwarding, half-close, channel cleanup and per-channel quotas.
+
+**Archive 495 boundary:** asynchronous DNS and policy checking are implemented as a standalone native helper, but the relay does not yet invoke it and no destination TCP connection is opened. `getaddrinfo()` cannot be forcibly interrupted; cancellation discards its result and destroy joins workers. The FLEditor server/client example uses the in-memory virtual network only and is not a Remote Tunnel relay. Local Simulator remains independent.

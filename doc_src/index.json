@@ -321,6 +321,16 @@
       "id": "tunnel-websocket-browser",
       "label": "Browser tunnel WebSocket binding",
       "file": "TUNNEL_WEBSOCKET_BROWSER.md"
+    },
+    {
+      "id": "tunnel-destination-policy",
+      "label": "Remote Tunnel destination authorization",
+      "file": "TUNNEL_DESTINATION_POLICY.md"
+    },
+    {
+      "id": "tunnel-dns-resolver",
+      "label": "Remote Tunnel asynchronous DNS resolver",
+      "file": "TUNNEL_DNS_RESOLVER.md"
     }
   ]
 }

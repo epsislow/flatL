@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 157
+desc = "Remote tunnel destination policy enforces exact host and port allowlists and blocks non-public IP ranges by default"
+kind = "exec"
+cmd = "make -s test-tunnel-destination-policy TEST_BIN={tmp}/tunnel_destination_policy_test && {tmp}/tunnel_destination_policy_test"
+expect_exit = 0
+stdout_contains = "tunnel-destination-policy-validated"

@@ -14,6 +14,13 @@ typedef struct FlatTunnelWsRelayCallbacks {
     void (*on_peer_open)(void *context, uint64_t peer_id);
     void (*on_peer_message)(void *context, uint64_t peer_id,
                             const FlatTunnelMessage *message);
+    /* Optional destination gate for TCP_OPEN. Return 0 to allow; nonzero
+     * rejects the request with TCP_OPENED status=1. This runs after FLT1 AUTH
+     * and before on_peer_message. DNS-resolved IPs must be checked separately
+     * by the host before opening the numeric address. */
+    int (*authorize_tcp_open)(void *context, uint64_t peer_id,
+                              const unsigned char *host, uint16_t host_length,
+                              uint16_t port);
     void (*on_peer_close)(void *context, uint64_t peer_id);
     void (*on_peer_error)(void *context, uint64_t peer_id, int code,
                           const char *message);
@@ -24,6 +31,9 @@ typedef struct FlatTunnelWsRelayConfig {
     size_t max_peers;
     size_t max_pending_upgrades;
     size_t max_frame_bytes;
+    size_t max_peer_queue_bytes;
+    size_t max_peer_queue_frames;
+    size_t max_total_queue_bytes;
     FlatTunnelWsRelayCallbacks callbacks;
     void *callback_context;
 } FlatTunnelWsRelayConfig;
@@ -33,6 +43,9 @@ typedef struct FlatTunnelWsRelayStats {
     size_t pending_upgrades;
     size_t rejected_connections;
     uint64_t next_peer_id;
+    size_t queued_bytes;
+    size_t queued_frames;
+    uint64_t backpressure_events;
 } FlatTunnelWsRelayStats;
 
 /* Starts a native WebSocket listener. A port of zero asks the OS for an
@@ -49,6 +62,9 @@ int flat_tunnel_ws_relay_start(const char *host, uint16_t port,
  * call processes a bounded amount of work and returns 0=work, 1=idle, -1=fatal. */
 int flat_tunnel_ws_relay_poll(FlatTunnelWsRelay *relay, long timeout_ms,
                               char *error, size_t error_capacity);
+/* Queues one operation for incremental nonblocking transmission. Returns 0
+ * when queued, -2 when bounded queue capacity is exhausted, and -1 on error.
+ * Queue saturation does not disconnect the peer; the caller may retry later. */
 int flat_tunnel_ws_relay_send(FlatTunnelWsRelay *relay, uint64_t peer_id,
                               const FlatTunnelMessage *message);
 int flat_tunnel_ws_relay_close_peer(FlatTunnelWsRelay *relay, uint64_t peer_id);
