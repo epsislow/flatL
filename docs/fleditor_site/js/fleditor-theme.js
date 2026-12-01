@@ -7,6 +7,7 @@
   const TERMINAL_PREFS_KEY = 'flatl-fleditor-terminal-prefs';
   const HTTP_PREFS_KEY = 'flatl-fleditor-http-prefs';
   const NETWORK_PREFS_KEY = 'flatl-fleditor-network-prefs';
+  const REMOTE_TUNNEL_PREFS_KEY = 'flatl-fleditor-remote-tunnel-prefs';
   const ENV_PREFS_KEY = 'flatl-fleditor-env-prefs';
   const PATH_PREFS_KEY = 'flatl-fleditor-path-prefs';
 
@@ -243,6 +244,14 @@
   const DEFAULT_HTTP_PREFS = {
     /** When false, WASM Fetch refuses cross-origin URLs before fetch (does not bypass CORS). */
     allowCrossOrigin: true,
+  };
+
+  const DEFAULT_REMOTE_TUNNEL_PREFS = {
+    protocol: 'ws',
+    host: '127.0.0.1',
+    port: 8080,
+    connectTimeoutMs: 10000,
+    maxFrameBytes: 1048576,
   };
 
   const DEFAULT_NETWORK_PREFS = {
@@ -563,6 +572,7 @@
     store.removeItem(TERMINAL_PREFS_KEY);
     store.removeItem(HTTP_PREFS_KEY);
     store.removeItem(NETWORK_PREFS_KEY);
+    store.removeItem(REMOTE_TUNNEL_PREFS_KEY);
     store.removeItem(ENV_PREFS_KEY);
     store.removeItem(PATH_PREFS_KEY);
     return {
@@ -571,6 +581,7 @@
       terminalPrefs: Object.assign({}, DEFAULT_TERMINAL_PREFS),
       httpPrefs: Object.assign({}, DEFAULT_HTTP_PREFS),
       networkPrefs: Object.assign({}, DEFAULT_NETWORK_PREFS),
+      remoteTunnelPrefs: Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS),
       envPrefs: Object.assign({}, DEFAULT_ENV_PREFS, { entries: [] }),
       pathPrefs: Object.assign({}, DEFAULT_PATH_PREFS),
     };
@@ -694,6 +705,60 @@
     return loadNetworkPrefs(store);
   }
 
+  function loadRemoteTunnelPrefs(storage) {
+    const store = storage || global.localStorage;
+    try {
+      const raw = store.getItem(REMOTE_TUNNEL_PREFS_KEY);
+      const p = raw ? JSON.parse(raw) : {};
+      return {
+        protocol: p.protocol === 'wss' ? 'wss' : 'ws',
+        host: typeof p.host === 'string' ? p.host.trim() : DEFAULT_REMOTE_TUNNEL_PREFS.host,
+        port: clampNum(p.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port),
+        connectTimeoutMs: clampNum(p.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs),
+        maxFrameBytes: clampNum(p.maxFrameBytes, 1024, 16777216, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes),
+      };
+    } catch (_e) {
+      return Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS);
+    }
+  }
+
+  function saveRemoteTunnelPrefs(storage, prefs) {
+    const store = storage || global.localStorage;
+    const merged = loadRemoteTunnelPrefs(store);
+    Object.assign(merged, prefs || {});
+    merged.protocol = merged.protocol === 'wss' ? 'wss' : 'ws';
+    merged.host = typeof merged.host === 'string' ? merged.host.trim() : '';
+    merged.port = clampNum(merged.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port);
+    merged.connectTimeoutMs = clampNum(merged.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs);
+    merged.maxFrameBytes = clampNum(merged.maxFrameBytes, 1024, 16777216, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes);
+    store.setItem(REMOTE_TUNNEL_PREFS_KEY, JSON.stringify(merged));
+    return loadRemoteTunnelPrefs(store);
+  }
+
+  function buildRemoteTunnelUrl(prefs) {
+    const p = Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS, prefs || {});
+    let host = String(p.host || '').trim();
+    if (!host || /[\s\/@?#]/.test(host) || /^[a-z][a-z0-9+.-]*:\/\//i.test(host)) {
+      throw new Error('Enter a hostname or IP address without a scheme, port or path.');
+    }
+    if (host.charAt(0) === '[' && host.charAt(host.length - 1) === ']') {
+      host = host.slice(1, -1);
+    }
+    const isIpv6 = host.indexOf(':') >= 0;
+    const authorityHost = isIpv6 ? '[' + host + ']' : host;
+    const port = Number(p.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('Port must be an integer from 1 to 65535.');
+    }
+    let parsed;
+    try { parsed = new URL((p.protocol === 'wss' ? 'wss' : 'ws') + '://' + authorityHost + ':' + port + '/'); }
+    catch (_e) { throw new Error('Enter a valid hostname, IPv4 address or IPv6 address.'); }
+    if (!parsed.hostname || parsed.username || parsed.password || parsed.pathname !== '/') {
+      throw new Error('Invalid Remote Tunnel host.');
+    }
+    return parsed.protocol + '//' + parsed.host;
+  }
+
   function normalizeEnvEntries(raw) {
     if (!Array.isArray(raw)) {
       return [];
@@ -807,6 +872,7 @@
     TERMINAL_PREFS_KEY,
     HTTP_PREFS_KEY,
     NETWORK_PREFS_KEY,
+    REMOTE_TUNNEL_PREFS_KEY,
     ENV_PREFS_KEY,
     PATH_PREFS_KEY,
     TOKEN_KEYS,
@@ -819,6 +885,7 @@
     DEFAULT_TERMINAL_PREFS,
     DEFAULT_HTTP_PREFS,
     DEFAULT_NETWORK_PREFS,
+    DEFAULT_REMOTE_TUNNEL_PREFS,
     DEFAULT_ENV_PREFS,
     DEFAULT_PATH_PREFS,
     isBuiltInPresetId,
@@ -848,6 +915,9 @@
     saveHttpPrefs,
     loadNetworkPrefs,
     saveNetworkPrefs,
+    loadRemoteTunnelPrefs,
+    saveRemoteTunnelPrefs,
+    buildRemoteTunnelUrl,
     loadEnvPrefs,
     saveEnvPrefs,
     loadPathPrefs,

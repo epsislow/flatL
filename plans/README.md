@@ -2,7 +2,7 @@
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
 
-**Ultima etapă de networking:** arhiva 514 adaugă reload SIGHUP pentru rotația/revocarea token-urilor și actualizarea politicilor tenant, cu deconectarea sigură a peer-ilor existenți și audit events; arhiva 513 adaugă autentificare statică multi-tenant pentru serviciul standalone Remote Tunnel, identitate legată de peer și reguli exacte host/port izolate per tenant; arhiva 512 adaugă executabilul POSIX `flat-tunnel-relay`, configurare strictă și lifecycle foreground; arhiva 511 adaugă DNS asincron pentru UDP și destination pinning; arhiva 510 adaugă forwarding UDP nativ bidirecțional peste Remote Tunnel, cu `UDP_BIND`/`UDP_BOUND`/`UDP_DATAGRAM`/`UDP_CLOSE`, autorizare deny-by-default pentru bind, verificarea politicii pentru destinații numerice, limite per peer/global și retry pentru o datagramă păstrată per socket la backpressure; arhiva 509 adaugă TCP listener/accept, canale relay-assigned și forwarding prin TCP bridge; arhiva 508 adaugă flow control TCP agregat per sesiune peste ferestrele per canal din arhiva 507, folosind `WINDOW_UPDATE` cu `channel_id=0`; arhiva 507 adaugă flow control TCP bidirecțional per canal; arhiva 506 adaugă inbound backpressure lossless în WebSocket relay; arhiva 505 rezervă capacitate outbound pentru control; arhiva 504 integrează bridge-ul TCP în WebSocket relay; arhiva 502 adaugă forwarding TCP bidirecțional bounded; arhiva 501 adaugă orchestration TCP_OPEN; arhiva 496 adaugă connector TCP nonblocking pinned; arhiva 495 adaugă resolver DNS asincron bounded. Remote Tunnel are acum și un executabil standalone POSIX cu configurare strictă și autentificare statică multi-tenant; rămân pași separați rate limiting per tenant, Origin policy internă, health/metrics, TLS integrat și UI Connect/Disconnect în FLEditor. Simulatorul local din FLEditor rămâne independent și offline-capabil. Utilizatorul a confirmat anterior rebuild-ul WASM complet pentru UDP; integrarea nouă a setărilor trebuie verificată printr-un nou rebuild și test în browser. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
+**Ultima etapă de networking:** arhiva 515 adaugă listener HTTP administrativ separat, legat exclusiv la `127.0.0.1`, cu `/health`, `/ready`, `/metrics` Prometheus, statistici relay și peer counts per tenant; arhiva 514 adaugă reload SIGHUP pentru rotația/revocarea token-urilor și actualizarea politicilor tenant, cu deconectarea sigură a peer-ilor existenți și audit events; arhiva 513 adaugă autentificare statică multi-tenant pentru serviciul standalone Remote Tunnel, identitate legată de peer și reguli exacte host/port izolate per tenant; arhiva 512 adaugă executabilul POSIX `flat-tunnel-relay`, configurare strictă și lifecycle foreground; arhiva 511 adaugă DNS asincron pentru UDP și destination pinning; arhiva 510 adaugă forwarding UDP nativ bidirecțional peste Remote Tunnel, cu `UDP_BIND`/`UDP_BOUND`/`UDP_DATAGRAM`/`UDP_CLOSE`, autorizare deny-by-default pentru bind, verificarea politicii pentru destinații numerice, limite per peer/global și retry pentru o datagramă păstrată per socket la backpressure; arhiva 509 adaugă TCP listener/accept, canale relay-assigned și forwarding prin TCP bridge; arhiva 508 adaugă flow control TCP agregat per sesiune peste ferestrele per canal din arhiva 507, folosind `WINDOW_UPDATE` cu `channel_id=0`; arhiva 507 adaugă flow control TCP bidirecțional per canal; arhiva 506 adaugă inbound backpressure lossless în WebSocket relay; arhiva 505 rezervă capacitate outbound pentru control; arhiva 504 integrează bridge-ul TCP în WebSocket relay; arhiva 502 adaugă forwarding TCP bidirecțional bounded; arhiva 501 adaugă orchestration TCP_OPEN; arhiva 496 adaugă connector TCP nonblocking pinned; arhiva 495 adaugă resolver DNS asincron bounded. Remote Tunnel are acum și un executabil standalone POSIX cu configurare strictă și autentificare statică multi-tenant; rămân pași separați rate limiting per tenant, Origin policy internă, TLS integrat și UI Connect/Disconnect în FLEditor. Simulatorul local din FLEditor rămâne independent și offline-capabil. Utilizatorul a confirmat anterior rebuild-ul WASM complet pentru UDP; integrarea nouă a setărilor trebuie verificată printr-un nou rebuild și test în browser. Arhiva 351 Task/Channel WASM este validată de utilizator atât prin `make fleditor-wasm-test` în Termux, cât și prin rularea manuală a celor trei exemple în browser. Arhiva 352 implementează `#panic.#target.any`, inclusiv caller-chain și child-task VM. Lucrul se oprește după etapa B; UI Runtime și validarea worker pool pe Windows rămân pentru o etapă viitoare.
 
 - [104 — Remote Tunnel Gateway Session Adapter](104_REMOTE_TUNNEL_GATEWAY_SESSION_ADAPTER.md): server-side HELLO/HELLO_ACK/AUTH boundary and paired adapter interoperability.
 - [111 — Remote Tunnel Pinned Nonblocking TCP Connector](111_REMOTE_TUNNEL_PINNED_CONNECTOR.md): pinned numeric-address connection, failover, deadline and descriptor ownership.
@@ -266,3 +266,29 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [123 — Remote Tunnel tenant authentication and destination isolation](123_REMOTE_TUNNEL_TENANT_ISOLATION.md): identity-aware peer authentication, distinct tenant tokens, exact host/port-pair authorization and bounded per-tenant peer admission.
 
 - [124 — Remote Tunnel Runtime Security Management](124_REMOTE_TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md): validated SIGHUP security-policy reload, token/tenant rule rotation and revocation, forced peer reauthentication, and sanitized audit events.
+
+- [125 — Remote Tunnel Relay Health, Metrics & Operations](125_REMOTE_TUNNEL_RELAY_HEALTH_METRICS.md): optional loopback-only admin listener, health/readiness and Prometheus metrics, with explicit metric and shutdown boundaries.
+
+
+## Archive 516 — FLEditor Remote Tunnel endpoint profile
+
+Archive 516 adds the Remote Tunnel endpoint profile to Settings → Networking.
+The profile is distinct from the existing browser-local Virtual Network
+Simulator and supports `ws`/`wss`, a separate host/IP field (DNS, IPv4 and
+IPv6), a separate port, connection timeout, maximum frame size, URL preview
+and Copy URL. The authentication token is held in `sessionStorage` for the
+current browser tab and is not written into the persisted endpoint profile.
+
+This archive deliberately does not report a connected state or expose a fake
+Connect button. Inspection showed that `FlatTunnelWsBrowserClient` requires a
+`FlatRuntime` that outlives the client, while FLEditor currently creates and
+destroys a runtime for each one-shot `flat_runtime_run_scheduled()` call. The
+next step must define a module-lifetime runtime/client owner (or an equivalent
+explicit runtime service), then wire Connect/Disconnect, HELLO/AUTH, event
+polling, status and reconnect behavior. Local simulator TCP/UDP remains
+independent and must continue to work when the remote profile is empty or the
+relay is offline.
+
+Validation in this archive: `make fleditor-networking-smoke` and
+`make fleditor-theme-smoke` pass; host/IP URL tests cover `127.0.0.1`, DNS,
+`::1`, bracketed IPv6 and invalid endpoint inputs.

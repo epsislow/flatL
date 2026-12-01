@@ -668,3 +668,34 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+
+.fleditor-network-remote {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--fl-border);
+}
+
+.fleditor-network-remote h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.95rem;
+}
+
+.fleditor-network-remote input[type='password'],
+.fleditor-network-remote input[type='url'],
+.fleditor-network-remote input[type='text'],
+.fleditor-network-remote input[type='number'],
+.fleditor-network-remote select {
+  min-width: min(18rem, 100%);
+}
+
+.fleditor-network-url {
+  margin: 0.35rem 0 0.65rem;
+  padding: 0.5rem 0.65rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--fl-border);
+  border-radius: 4px;
+  background: var(--fl-bg);
+  color: var(--fl-text);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}

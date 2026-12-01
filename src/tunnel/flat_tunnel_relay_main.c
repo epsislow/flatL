@@ -13,6 +13,12 @@
 #ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
 #endif
 
 #define RELAY_CONFIG_HOSTS 64u
@@ -39,6 +45,7 @@ typedef struct RelayTenantConfig {
 typedef struct RelayServiceConfig {
     char listen_host[256];
     uint16_t listen_port;
+    uint16_t admin_port; /* loopback-only; zero disables HTTP administration */
     char auth_token[FLAT_TUNNEL_AUTH_TOKEN_MAX + 1u];
     RelayTenantConfig tenants[RELAY_MAX_TENANTS];
     size_t tenant_count;
@@ -92,7 +99,7 @@ static int parse_bool(const char *s, int *out) {
     return -1;
 }
 static int config_load(const char *path, RelayServiceConfig *c, char *err, size_t cap) {
-    FILE *f; char line[RELAY_LINE_MAX]; unsigned line_no=0; int have_host=0, have_port=0, have_token=0;
+    FILE *f; char line[RELAY_LINE_MAX]; unsigned line_no=0; int have_host=0, have_port=0, have_admin_port=0, have_token=0;
 #ifndef _WIN32
     struct stat st;
     if (stat(path,&st)!=0) { snprintf(err,cap,"cannot stat config: %s",strerror(errno)); return -1; }
@@ -116,6 +123,7 @@ static int config_load(const char *path, RelayServiceConfig *c, char *err, size_
         if (!*key || !*value) { snprintf(err,cap,"line %u: empty key/value",line_no);fclose(f);return -1; }
         if (!strcmp(key,"listen_host")) { if(strlen(value)>=sizeof c->listen_host || have_host++){goto invalid;} strcpy(c->listen_host,value); continue; }
         else if (!strcmp(key,"listen_port")) { if(have_port++ || parse_u64(value,65535,&n))goto invalid; c->listen_port=(uint16_t)n; continue; }
+        else if (!strcmp(key,"admin_port")) { if(have_admin_port++ || parse_u64(value,65535,&n) || n==0)goto invalid; c->admin_port=(uint16_t)n; continue; }
         else if (!strcmp(key,"auth_token")) { if(have_token++ || strlen(value)<16 || strlen(value)>FLAT_TUNNEL_AUTH_TOKEN_MAX)goto invalid; strcpy(c->auth_token,value); continue; }
         else if (!strcmp(key,"tenant")) {
             char item[RELAY_LINE_MAX], *parts[4], *q, *sep; size_t k, ti; unsigned a,bv; char tail;
@@ -123,7 +131,7 @@ static int config_load(const char *path, RelayServiceConfig *c, char *err, size_
             strcpy(item,value); q=item;
             for(k=0;k<4;k++){parts[k]=q;sep=strchr(q,'|');if(k<3){if(!sep)goto invalid;*sep='\0';q=sep+1;}else if(sep)goto invalid;}
             for(k=0;k<4;k++)parts[k]=trim(parts[k]);
-            if(!*parts[0] || strlen(parts[0])>=sizeof c->tenants[0].id || strlen(parts[1])<16 || strlen(parts[1])>FLAT_TUNNEL_AUTH_TOKEN_MAX || !*parts[2] || strlen(parts[2])>=sizeof c->tenants[0].hosts[0] || sscanf(parts[3],"%u-%u%c",&a,&bv,&tail)!=2 || !a || a>bv || bv>65535)goto invalid;
+            if(!*parts[0] || strlen(parts[0])>=sizeof c->tenants[0].id || strspn(parts[0],"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")!=strlen(parts[0]) || strlen(parts[1])<16 || strlen(parts[1])>FLAT_TUNNEL_AUTH_TOKEN_MAX || !*parts[2] || strlen(parts[2])>=sizeof c->tenants[0].hosts[0] || sscanf(parts[3],"%u-%u%c",&a,&bv,&tail)!=2 || !a || a>bv || bv>65535)goto invalid;
             for(ti=0;ti<c->tenant_count;ti++)if(!strcmp(c->tenants[ti].id,parts[0]))break;
             if(ti==c->tenant_count){size_t u;if(c->tenant_count>=RELAY_MAX_TENANTS)goto invalid;for(u=0;u<c->tenant_count;u++)if(!strcmp(c->tenants[u].token,parts[1]))goto invalid;strcpy(c->tenants[ti].id,parts[0]);strcpy(c->tenants[ti].token,parts[1]);c->tenant_count++;}
             else if(strcmp(c->tenants[ti].token,parts[1])!=0)goto invalid;
@@ -259,7 +267,8 @@ static int reload_transport_compatible(const RelayServiceConfig *a,
         a->udp_max_sockets_per_peer == b->udp_max_sockets_per_peer &&
         a->udp_max_datagram_bytes == b->udp_max_datagram_bytes &&
         a->dns_workers == b->dns_workers && a->enable_tcp_listen == b->enable_tcp_listen &&
-        a->enable_udp == b->enable_udp && a->enable_udp_dns == b->enable_udp_dns;
+        a->enable_udp == b->enable_udp && a->enable_udp_dns == b->enable_udp_dns &&
+        a->admin_port == b->admin_port;
 }
 
 static int reload_security_config(RelayRuntime *runtime, const char *path,
@@ -334,15 +343,125 @@ static int auth_host(RelayRuntime*r,uint64_t peer,const unsigned char*h,uint16_t
 static int authorize_open(void*ctx,uint64_t peer,const unsigned char*h,uint16_t hn,uint16_t port){return auth_host((RelayRuntime*)ctx,peer,h,hn,port);}
 static int authorize_listen(void*ctx,uint64_t peer,const unsigned char*h,uint16_t hn,uint16_t port){RelayRuntime*r=(RelayRuntime*)ctx;return r->cfg.enable_tcp_listen?auth_host(r,peer,h,hn,port):-1;}
 static int authorize_udp(void*ctx,uint64_t peer,const unsigned char*h,uint16_t hn,uint16_t port){RelayRuntime*r=(RelayRuntime*)ctx;return r->cfg.enable_udp?auth_host(r,peer,h,hn,port):-1;}
+#ifndef _WIN32
+static int admin_listener_start(uint16_t port, uint16_t *bound_port) {
+    int fd, flags, one = 1;
+    struct sockaddr_in addr;
+    socklen_t len = (socklen_t)sizeof addr;
+    if (!port) { if (bound_port) *bound_port = 0; return -1; }
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(fd, 16) != 0) {
+        close(fd); return -1;
+    }
+    flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) { close(fd); return -1; }
+    if (bound_port && getsockname(fd, (struct sockaddr *)&addr, &len) == 0)
+        *bound_port = ntohs(addr.sin_port);
+    return fd;
+}
+
+static void admin_write_response(int fd, const char *status, const char *type,
+                                 const char *body, size_t body_len) {
+    char header[256]; int n;
+#ifdef MSG_NOSIGNAL
+    const int send_flags = MSG_NOSIGNAL;
+#else
+    const int send_flags = 0;
+#endif
+    n = snprintf(header, sizeof header,
+        "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+        status, type, body_len);
+    if (n > 0 && (size_t)n < sizeof header) {
+        { size_t off = 0; ssize_t sent;
+          while (off < (size_t)n) { sent = send(fd, header + off, (size_t)n - off, send_flags); if (sent <= 0) break; off += (size_t)sent; }
+          off = 0;
+          while (off < body_len) { sent = send(fd, body + off, body_len - off, send_flags); if (sent <= 0) break; off += (size_t)sent; }
+        }
+    }
+}
+
+static void admin_handle_one(int listener, RelayRuntime *r) {
+    int fd; struct sockaddr_in remote; socklen_t remote_len = (socklen_t)sizeof remote;
+    char request[1024], body[8192]; ssize_t got; size_t used = 0; int n;
+    struct timeval io_timeout; FlatTunnelWsRelayStats st;
+    fd = accept(listener, (struct sockaddr *)&remote, &remote_len);
+    if (fd < 0) return;
+    /* The listener is bound to 127.0.0.1. Also reject any non-loopback peer
+     * defensively in case the socket setup is changed in a future revision. */
+    if (remote.sin_family != AF_INET || ntohl(remote.sin_addr.s_addr) != INADDR_LOOPBACK) {
+        close(fd); return;
+    }
+    io_timeout.tv_sec = 0; io_timeout.tv_usec = 200000;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof io_timeout);
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof io_timeout);
+    while (used < sizeof request - 1u) {
+        got = recv(fd, request + used, sizeof request - 1u - used, 0);
+        if (got > 0) { used += (size_t)got; request[used] = '\0';
+            if (strstr(request, "\r\n\r\n")) break;
+        } else break;
+    }
+    if (!used) { close(fd); return; }
+    request[used] = '\0';
+    if (!strncmp(request, "GET /health ", 12)) {
+        static const char health[] = "{\"status\":\"ok\"}\n";
+        admin_write_response(fd, "200 OK", "application/json", health, sizeof health - 1u);
+    } else if (!strncmp(request, "GET /ready ", 11)) {
+        static const char ready[] = "{\"status\":\"ready\"}\n";
+        admin_write_response(fd, "200 OK", "application/json", ready, sizeof ready - 1u);
+    } else if (!strncmp(request, "GET /metrics ", 13)) {
+        size_t i, tenant_peers;
+        flat_tunnel_ws_relay_get_stats(r->relay, &st);
+        n = snprintf(body, sizeof body,
+            "# HELP flat_tunnel_up Relay process readiness.\n# TYPE flat_tunnel_up gauge\nflat_tunnel_up 1\n"
+            "# HELP flat_tunnel_peers_active Authenticated active peers.\n# TYPE flat_tunnel_peers_active gauge\nflat_tunnel_peers_active %zu\n"
+            "flat_tunnel_pending_upgrades %zu\nflat_tunnel_rejected_connections_total %zu\n"
+            "flat_tunnel_tcp_channels %zu\nflat_tunnel_tcp_buffered_bytes %zu\n"
+            "flat_tunnel_udp_sockets %zu\nflat_tunnel_udp_pending_bytes %zu\n"
+            "flat_tunnel_queued_bytes %zu\nflat_tunnel_queued_frames %zu\n"
+            "flat_tunnel_queued_control_bytes %zu\nflat_tunnel_queued_control_frames %zu\n"
+            "flat_tunnel_backpressure_events_total %llu\n",
+            st.active_peers, st.pending_upgrades, st.rejected_connections,
+            st.tcp_channels, st.tcp_buffered_bytes, st.udp_sockets, st.udp_pending_bytes,
+            st.queued_bytes, st.queued_frames, st.queued_control_bytes,
+            st.queued_control_frames, (unsigned long long)st.backpressure_events);
+        if (n < 0 || (size_t)n >= sizeof body) n = 0;
+        for (i = 0; n > 0 && i < r->cfg.tenant_count; ++i) {
+            size_t j; tenant_peers = 0;
+            for (j = 0; j < RELAY_PEER_MAP_SIZE; ++j)
+                if (r->peers[j].used && r->peers[j].tenant_index == i) tenant_peers++;
+            if ((size_t)n < sizeof body)
+                n += snprintf(body + n, sizeof body - (size_t)n,
+                    "flat_tunnel_tenant_peers_active{tenant=\"%s\"} %zu\n",
+                    r->cfg.tenants[i].id, tenant_peers);
+        }
+        if (n < 0 || (size_t)n >= sizeof body) n = 0;
+        admin_write_response(fd, "200 OK", "text/plain; version=0.0.4; charset=utf-8", body, (size_t)n);
+    } else {
+        static const char not_found[] = "not found\n";
+        admin_write_response(fd, "404 Not Found", "text/plain", not_found, sizeof not_found - 1u);
+    }
+    close(fd);
+}
+#else
+static int admin_listener_start(uint16_t port, uint16_t *bound_port) { (void)port; if(bound_port)*bound_port=0; return -1; }
+static void admin_handle_one(int listener, RelayRuntime *r) { (void)listener; (void)r; }
+#endif
+
 static void print_stats(RelayRuntime*r){FlatTunnelWsRelayStats s;flat_tunnel_ws_relay_get_stats(r->relay,&s);fprintf(stderr,"status=ready peers=%zu pending=%zu rejected=%zu tcp_channels=%zu tcp_buffered=%zu udp_sockets=%zu udp_pending=%zu queued_bytes=%zu queued_frames=%zu backpressure=%llu\n",s.active_peers,s.pending_upgrades,s.rejected_connections,s.tcp_channels,s.tcp_buffered_bytes,s.udp_sockets,s.udp_pending_bytes,s.queued_bytes,s.queued_frames,(unsigned long long)s.backpressure_events);}
 static void usage(const char*argv0){printf("FlatL Remote Tunnel Relay\nUsage: %s --config FILE [--check-config]\n       %s --version\n       %s --help\n",argv0,argv0,argv0);}
 int main(int argc,char**argv){
-    RelayServiceConfig cfg; RelayRuntime runtime; FlatTunnelTcpBridgeConfig bc; FlatTunnelTcpBridgeCallbacks bcb; FlatTunnelWsRelayConfig rc; FlatTunnelWsRelayCallbacks rcb; FlatTunnelTcpBridge*bridge=NULL; char error[256]; const char*config_path=NULL; int check=0,i,exit_code=1; uint16_t bound=0;
+    RelayServiceConfig cfg; RelayRuntime runtime; FlatTunnelTcpBridgeConfig bc; FlatTunnelTcpBridgeCallbacks bcb; FlatTunnelWsRelayConfig rc; FlatTunnelWsRelayCallbacks rcb; FlatTunnelTcpBridge*bridge=NULL; char error[256]; const char*config_path=NULL; int check=0,i,exit_code=1,admin_fd=-1; uint16_t bound=0,admin_bound=0;
     memset(&runtime,0,sizeof runtime);
     for(i=1;i<argc;i++){if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")){usage(argv[0]);return 0;}else if(!strcmp(argv[i],"--version")){puts("flat-tunnel-relay 1.0 (FLT1)");return 0;}else if(!strcmp(argv[i],"--check-config")){check=1;}else if(!strcmp(argv[i],"--config")&&i+1<argc){config_path=argv[++i];}else{usage(argv[0]);return 2;}}
     if(!config_path){usage(argv[0]);return 2;}
     if(config_load(config_path,&cfg,error,sizeof error)!=0){fprintf(stderr,"config error: %s\n",error);return 2;}
-    if(check){printf("configuration valid: listen=%s:%u peers=%zu tcp_listen=%s udp=%s dns_workers=%u allow_hosts=%zu allow_port_ranges=%zu\n",cfg.listen_host,cfg.listen_port,cfg.max_peers,cfg.enable_tcp_listen?"enabled":"disabled",cfg.enable_udp?"enabled":"disabled",cfg.dns_workers,cfg.host_count,cfg.port_count);if(cfg.tenant_count)printf("tenants=%zu per_tenant_peer_limit=%u\n",cfg.tenant_count,RELAY_TENANT_MAX_PEERS);return 0;}
+    if(check){printf("configuration valid: listen=%s:%u admin_port=%u peers=%zu tcp_listen=%s udp=%s dns_workers=%u allow_hosts=%zu allow_port_ranges=%zu\n",cfg.listen_host,cfg.listen_port,cfg.admin_port,cfg.max_peers,cfg.enable_tcp_listen?"enabled":"disabled",cfg.enable_udp?"enabled":"disabled",cfg.dns_workers,cfg.host_count,cfg.port_count);if(cfg.tenant_count)printf("tenants=%zu per_tenant_peer_limit=%u\n",cfg.tenant_count,RELAY_TENANT_MAX_PEERS);return 0;}
     runtime.cfg=cfg;
     if(build_policies(&cfg,&runtime.policy,runtime.tenant_policy,error,sizeof error)!=0){fprintf(stderr,"policy error: %s\n",error);goto done;}
     memset(&bc,0,sizeof bc);bc.open.resolver_workers=2;bc.open.max_pending=128;bc.open.max_channels=cfg.tcp_max_channels;bc.open.timeout_ms=10000;
@@ -355,6 +474,7 @@ int main(int argc,char**argv){
     memset(&rc,0,sizeof rc);memset(&rcb,0,sizeof rcb);rcb.verify_auth_peer=verify_auth_peer;rcb.on_peer_close=peer_closed;rcb.authorize_tcp_open=authorize_open;rcb.authorize_tcp_listen=authorize_listen;rcb.authorize_udp_bind=authorize_udp;rc.callbacks=rcb;rc.callback_context=&runtime;rc.backlog=64;rc.max_peers=cfg.max_peers;rc.max_pending_upgrades=cfg.max_peers/2+1;rc.max_frame_bytes=cfg.max_frame_bytes;rc.max_peer_queue_bytes=cfg.peer_queue_bytes;rc.max_peer_queue_frames=cfg.peer_queue_frames;rc.max_total_queue_bytes=cfg.total_queue_bytes;
     if(flat_tunnel_ws_relay_start(cfg.listen_host,cfg.listen_port,&rc,&runtime.relay,&bound,error,sizeof error)!=0){fprintf(stderr,"relay start failed: %s\n",error);goto done;}
     if(flat_tunnel_ws_relay_attach_tcp_bridge(runtime.relay,bridge)!=0){fprintf(stderr,"unable to attach bridge\n");goto done;}
+    if (cfg.admin_port) { admin_fd=admin_listener_start(cfg.admin_port,&admin_bound); if(admin_fd<0){fprintf(stderr,"admin listener start failed on 127.0.0.1:%u\n",cfg.admin_port);goto done;} }
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);
 #ifdef SIGHUP
     signal(SIGHUP,on_signal);
@@ -363,13 +483,18 @@ int main(int argc,char**argv){
     signal(SIGUSR1,on_signal);
 #endif
     fprintf(stderr,"flat-tunnel-relay listening on %s:%u (TLS must be terminated by a trusted reverse proxy; token authentication enabled)\n",cfg.listen_host,bound);
+    if (admin_fd >= 0) fprintf(stderr,"admin HTTP listening on 127.0.0.1:%u (/health /ready /metrics)\n",admin_bound);
     while(!g_stop){int pr=flat_tunnel_ws_relay_poll(runtime.relay,100,error,sizeof error);if(pr<0){fprintf(stderr,"relay poll failed: %s\n",error);goto done;}
 #ifdef SIGHUP
         if(g_reload){g_reload=0;if(reload_security_config(&runtime,config_path,error,sizeof error)!=0)fprintf(stderr,"security config reload rejected: %s\n",error);else fprintf(stderr,"security config reload complete\n");}
 #endif
-        if(g_stats){g_stats=0;print_stats(&runtime);}}
+        if(g_stats){g_stats=0;print_stats(&runtime);}
+        if(admin_fd>=0)admin_handle_one(admin_fd,&runtime);}
     fprintf(stderr,"stopping: closing listeners, peers and channels\n");exit_code=0;
 done:
+#ifndef _WIN32
+    if(admin_fd>=0)close(admin_fd);
+#endif
     if(runtime.relay){flat_tunnel_ws_relay_detach_tcp_bridge(runtime.relay);flat_tunnel_ws_relay_destroy(runtime.relay);runtime.relay=NULL;}
     flat_tunnel_tcp_bridge_destroy(bridge);destroy_policies(runtime.policy,runtime.tenant_policy,runtime.cfg.tenant_count);
     return exit_code;

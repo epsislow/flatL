@@ -1,9 +1,13 @@
 # Remote Tunnel — Operations, Configuration and Lifecycle
 
-The native FLT1 relay is now available as a standalone POSIX executable. The
-FLEditor browser-side Remote Tunnel settings and Connect/Disconnect workflow
-are still a separate implementation item. The Local Simulator remains the
-default offline in-memory network and does not require the relay.
+The native FLT1 relay is available as a standalone POSIX executable. FLEditor
+now exposes a separate Remote Tunnel endpoint profile in Settings → Networking:
+protocol (`ws`/`wss`), hostname or IP address, port, connection timeout, maximum
+frame size and a session-only authentication-token field. The profile validates
+and previews the WebSocket URL. The browser Connect/Disconnect lifecycle and
+live relay integration are still a separate runtime integration item. The
+Local Simulator remains the default offline in-memory network and does not
+require the relay.
 
 ## 1. Two separate networking modes
 
@@ -99,10 +103,21 @@ explicitly enabled. No unrestricted open-proxy mode is provided.
 
 ## 5. Client lifecycle and Local Simulator
 
-The native relay can be started independently of FLEditor. The browser-side
-Remote Tunnel settings, session-only token entry, Connect/Disconnect actions,
-status display and bounded reconnect policy are not yet implemented. Do not
-assume that configuring the relay automatically connects FLEditor.
+The native relay can be started independently of FLEditor. The browser-side endpoint profile is available in Settings → Networking.
+Host accepts DNS names, IPv4 literals (for example `127.0.0.1`) and IPv6
+literals (for example `::1`, serialized in the URL as `[::1]`). Enter only the
+host value: do not include a scheme, port or path. The port is a separate
+integer field from 1 through 65535. The profile saves endpoint settings in
+local storage; the bearer token is kept only in the current browser tab's
+session storage and is not included in exported settings.
+
+The profile's URL preview and Copy WebSocket URL action do not establish a
+connection. Connect/Disconnect, HELLO/AUTH handshake, relay status, runtime
+statistics and bounded reconnect policy are not yet wired to FLEditor. Do not
+assume that configuring the relay automatically connects FLEditor. The
+remaining integration must give the tunnel client a well-defined runtime
+lifetime independent of one-shot FlatL runs, and must poll its event adapter
+on the browser/main thread before exposing a real Connected state.
 
 When the client integration is implemented, HELLO/version negotiation and
 AUTH must complete before channel operations. Disconnect or WebSocket loss
@@ -125,7 +140,7 @@ The Local Simulator remains available regardless of relay availability.
 - Queues, peers, channels, listeners, accepted sockets and UDP sockets are
   bounded. Destination policy is checked before operations and after DNS.
 
-## 7. Current implementation boundary — archive 512
+## 7. Current implementation boundary — archive 516
 
 Available:
 
@@ -140,7 +155,12 @@ Available:
   shared-token authentication, exact destination/port policy, optional TCP
   listener and UDP/DNS configuration, foreground operation, graceful signal
   shutdown and sanitized SIGUSR1 statistics;
-- loopback and configuration/service coverage in `flvm#141`–`flvm#166`.
+- loopback and configuration/service coverage in `flvm#141`–`flvm#169`;
+- FLEditor Local Simulator settings and live statistics, independent of the
+  remote profile;
+- FLEditor Remote Tunnel endpoint profile with host/IP validation, IPv6 URL
+  formatting, separate port, `ws`/`wss`, timeout/frame limits and session-only
+  token entry.
 
 Not yet available:
 
@@ -148,8 +168,8 @@ Not yet available:
   rotation;
 - HTTP health/readiness endpoint and daemonization;
 - Windows service executable/integration;
-- FLEditor Remote Tunnel settings, browser client Connect/Disconnect UI and
-  end-to-end browser-to-standalone-relay workflow.
+- FLEditor browser client Connect/Disconnect, HELLO/AUTH lifecycle, live
+  relay status/metrics, reconnect policy and end-to-end browser-to-relay flow.
 
 See [Standalone Remote Tunnel relay service](REMOTE_TUNNEL_RELAY_SERVICE.md)
 for the exact current CLI, configuration schema, security boundary and tests.

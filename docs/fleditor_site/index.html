@@ -629,6 +629,48 @@
               </div>
               <p class="fleditor-settings-hint">Backpressure values are cumulative since the current virtual network was created. Statistics refresh while this Settings section is open.</p>
             </div>
+            <section class="fleditor-network-remote" aria-labelledby="settingsRemoteTunnelTitle">
+              <h3 id="settingsRemoteTunnelTitle">Remote Tunnel</h3>
+              <p class="fleditor-settings-hint">
+                Optional relay endpoint profile. This is separate from the browser-local simulator above;
+                changing or disabling the remote profile never disables local TCP/UDP simulation.
+              </p>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelProtocol">Protocol</label>
+                <select id="settingsRemoteTunnelProtocol" class="fleditor-settings-select">
+                  <option value="ws">ws://</option>
+                  <option value="wss">wss://</option>
+                </select>
+              </div>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelHost">Host / IP</label>
+                <input type="text" id="settingsRemoteTunnelHost" inputmode="url" autocomplete="off" spellcheck="false" placeholder="127.0.0.1" />
+              </div>
+              <p class="fleditor-settings-hint">Enter only the hostname or IP address, without protocol, port or path. IPv4, IPv6 and DNS names are supported (for example 127.0.0.1, ::1 or relay.example.com). Use wss:// for remote deployments; ws:// is intended for local development.</p>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelPort">Port</label>
+                <input type="number" id="settingsRemoteTunnelPort" min="1" max="65535" step="1" />
+              </div>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelToken">Auth token</label>
+                <input type="password" id="settingsRemoteTunnelToken" minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false" placeholder="Enter relay token" />
+              </div>
+              <p class="fleditor-settings-hint">The token is kept in this browser tab's session storage and is not included in exported settings or the saved endpoint profile.</p>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelTimeout">Connect timeout (ms)</label>
+                <input type="number" id="settingsRemoteTunnelTimeout" min="1000" max="120000" step="1000" />
+              </div>
+              <div class="fleditor-settings-field">
+                <label for="settingsRemoteTunnelMaxFrame">Maximum frame bytes</label>
+                <input type="number" id="settingsRemoteTunnelMaxFrame" min="1024" max="16777216" step="1024" />
+              </div>
+              <div class="fleditor-settings-actions">
+                <button type="button" id="settingsRemoteTunnelCopyUrl" class="fleditor-io-btn">Copy WebSocket URL</button>
+              </div>
+              <p id="settingsRemoteTunnelUrl" class="fleditor-network-url" aria-live="polite"></p>
+              <p id="settingsRemoteTunnelStatus" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
+              <p class="fleditor-settings-hint">The endpoint profile and URL validation are available here. The persistent WASM tunnel connection lifecycle (Connect/Disconnect, handshake and live relay status) is not exposed to FLEditor yet and will be added as a separate runtime integration step.</p>
+            </section>
           </div>
           <div id="settingsSectionEnv" class="fleditor-settings-section" data-settings-section="env" hidden>
             <p id="settingsEnvNoModule" class="fleditor-settings-hint" hidden>

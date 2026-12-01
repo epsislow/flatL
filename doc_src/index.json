@@ -401,6 +401,11 @@
       "id": "tunnel-runtime-security-management",
       "label": "Remote Tunnel runtime security management",
       "file": "TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md"
+    },
+    {
+      "id": "remote-tunnel-relay-operations",
+      "label": "Remote Tunnel relay health, metrics and operations",
+      "file": "REMOTE_TUNNEL_RELAY_OPERATIONS.md"
     }
   ]
 }

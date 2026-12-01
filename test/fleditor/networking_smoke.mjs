@@ -34,6 +34,36 @@ if (normalized.ephemeralPortLast < normalized.ephemeralPortFirst) {
   throw new Error('ephemeral port range should normalize to a valid range');
 }
 
+const remoteDefaults = T.loadRemoteTunnelPrefs(storage);
+if (remoteDefaults.protocol !== 'ws' || remoteDefaults.host !== '127.0.0.1' || remoteDefaults.port !== 8080) {
+  throw new Error('remote tunnel defaults should target localhost');
+}
+T.saveRemoteTunnelPrefs(storage, { protocol: 'ws', host: '127.0.0.1', port: 8080 });
+if (T.buildRemoteTunnelUrl(T.loadRemoteTunnelPrefs(storage)) !== 'ws://127.0.0.1:8080') {
+  throw new Error('IPv4 localhost URL should be constructed correctly');
+}
+if (T.buildRemoteTunnelUrl({ protocol: 'wss', host: 'relay.example.com', port: 443 }) !== 'wss://relay.example.com') {
+  throw new Error('DNS hostname URL should be constructed correctly');
+}
+if (T.buildRemoteTunnelUrl({ protocol: 'ws', host: '::1', port: 8080 }) !== 'ws://[::1]:8080') {
+  throw new Error('IPv6 URL should be bracketed correctly');
+}
+if (T.buildRemoteTunnelUrl({ protocol: 'ws', host: '[::1]', port: 8080 }) !== 'ws://[::1]:8080') {
+  throw new Error('bracketed IPv6 input should be accepted');
+}
+for (const host of ['', 'http://127.0.0.1', '127.0.0.1/path', 'bad host', 'user@host']) {
+  let rejected = false;
+  try { T.buildRemoteTunnelUrl({ host, port: 8080 }); } catch (_e) { rejected = true; }
+  if (!rejected) throw new Error(`invalid Remote Tunnel host was accepted: ${host}`);
+}
+let badPortRejected = false;
+try { T.buildRemoteTunnelUrl({ host: '127.0.0.1', port: 65536 }); } catch (_e) { badPortRejected = true; }
+if (!badPortRejected) throw new Error('out-of-range Remote Tunnel port was accepted');
+T.resetAllSettings(storage);
+if (T.loadRemoteTunnelPrefs(storage).host !== '127.0.0.1' || storage.getItem(T.REMOTE_TUNNEL_PREFS_KEY) != null) {
+  throw new Error('resetAllSettings should clear the Remote Tunnel endpoint profile');
+}
+
 const html = fs.readFileSync(path.join(repo, 'docs/fleditor_site/index.html'), 'utf8');
 const settings = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor-settings.js'), 'utf8');
 const wasm = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
@@ -45,6 +75,12 @@ for (const id of [
   'settingsNetStatUdpBytes', 'settingsNetStatUdpBackpressure', 'settingsNetRefresh',
 ]) {
   if (!html.includes(`id="${id}"`)) throw new Error(`missing live stats UI element: ${id}`);
+}
+for (const id of ['settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort', 'settingsRemoteTunnelToken', 'settingsRemoteTunnelCopyUrl', 'settingsRemoteTunnelStatus']) {
+  if (!html.includes(`id="${id}"`)) throw new Error(`missing Remote Tunnel settings UI element: ${id}`);
+}
+if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl')) {
+  throw new Error('Remote Tunnel settings controller is missing profile persistence or URL validation');
 }
 if (!settings.includes("flat_wasm_virtual_net_stats_json") ||
     !settings.includes('networkingStatsTimer')) {

@@ -15,6 +15,8 @@
   let httpPrefs = T.loadHttpPrefs();
   /** @type {ReturnType<typeof T.loadNetworkPrefs>} */
   let networkPrefs = T.loadNetworkPrefs();
+  let remoteTunnelPrefs = T.loadRemoteTunnelPrefs();
+  const REMOTE_TUNNEL_TOKEN_SESSION_KEY = 'flatl-fleditor-remote-tunnel-token';
   /** @type {ReturnType<typeof T.loadEnvPrefs>} */
   let envPrefs = T.loadEnvPrefs();
   let editingEnvKey = null;
@@ -277,6 +279,7 @@
     if (sectionId === 'networking') {
       refreshNetworkingPanel();
       refreshNetworkingStats();
+      refreshRemoteTunnelPanel();
     }
     if (sectionId === 'env') {
       refreshEnvPanel();
@@ -370,6 +373,81 @@
           '. Saved preferences are applied before the next Run.'
         : 'Disabled. Socket APIs are unavailable in the WASM run until the simulator is enabled.';
     }
+  }
+
+  function getRemoteTunnelToken() {
+    try { return global.sessionStorage ? global.sessionStorage.getItem(REMOTE_TUNNEL_TOKEN_SESSION_KEY) || '' : ''; }
+    catch (_e) { return ''; }
+  }
+
+  function setRemoteTunnelToken(value) {
+    try {
+      if (!global.sessionStorage) return false;
+      if (value) global.sessionStorage.setItem(REMOTE_TUNNEL_TOKEN_SESSION_KEY, value);
+      else global.sessionStorage.removeItem(REMOTE_TUNNEL_TOKEN_SESSION_KEY);
+      return true;
+    } catch (_e) { return false; }
+  }
+
+  function refreshRemoteTunnelPanel() {
+    remoteTunnelPrefs = T.loadRemoteTunnelPrefs();
+    const protocol = document.getElementById('settingsRemoteTunnelProtocol');
+    const host = document.getElementById('settingsRemoteTunnelHost');
+    const port = document.getElementById('settingsRemoteTunnelPort');
+    const token = document.getElementById('settingsRemoteTunnelToken');
+    const timeout = document.getElementById('settingsRemoteTunnelTimeout');
+    const maxFrame = document.getElementById('settingsRemoteTunnelMaxFrame');
+    if (protocol) protocol.value = remoteTunnelPrefs.protocol;
+    if (host) host.value = remoteTunnelPrefs.host;
+    if (port) port.value = String(remoteTunnelPrefs.port);
+    if (token) token.value = getRemoteTunnelToken();
+    if (timeout) timeout.value = String(remoteTunnelPrefs.connectTimeoutMs);
+    if (maxFrame) maxFrame.value = String(remoteTunnelPrefs.maxFrameBytes);
+    updateRemoteTunnelUrlPreview();
+  }
+
+  function updateRemoteTunnelUrlPreview() {
+    const preview = document.getElementById('settingsRemoteTunnelUrl');
+    const status = document.getElementById('settingsRemoteTunnelStatus');
+    const copy = document.getElementById('settingsRemoteTunnelCopyUrl');
+    if (!preview) return;
+    try {
+      const url = T.buildRemoteTunnelUrl({
+        protocol: (document.getElementById('settingsRemoteTunnelProtocol') || {}).value || remoteTunnelPrefs.protocol,
+        host: (document.getElementById('settingsRemoteTunnelHost') || {}).value || '',
+        port: Number((document.getElementById('settingsRemoteTunnelPort') || {}).value),
+      });
+      preview.textContent = url;
+      preview.dataset.url = url;
+      if (copy) copy.disabled = false;
+      if (status) status.textContent = 'Endpoint format is valid. Profile changes are saved automatically.';
+    } catch (error) {
+      preview.textContent = 'Invalid endpoint';
+      delete preview.dataset.url;
+      if (copy) copy.disabled = true;
+      if (status) status.textContent = error && error.message ? error.message : 'Invalid Remote Tunnel endpoint.';
+    }
+  }
+
+  function saveRemoteTunnelFromForm() {
+    const value = function (id) {
+      const el = document.getElementById(id);
+      return el ? el.value : '';
+    };
+    remoteTunnelPrefs = T.saveRemoteTunnelPrefs(null, {
+      protocol: value('settingsRemoteTunnelProtocol'),
+      host: value('settingsRemoteTunnelHost'),
+      port: Number(value('settingsRemoteTunnelPort')),
+      connectTimeoutMs: Number(value('settingsRemoteTunnelTimeout')),
+      maxFrameBytes: Number(value('settingsRemoteTunnelMaxFrame')),
+    });
+    const tokenValue = value('settingsRemoteTunnelToken');
+    const tokenValid = tokenValue.length === 0 || (tokenValue.length >= 16 && tokenValue.length <= 256);
+    const tokenSaved = tokenValid ? setRemoteTunnelToken(tokenValue) : false;
+    updateRemoteTunnelUrlPreview();
+    const status = document.getElementById('settingsRemoteTunnelStatus');
+    if (status && !tokenValid) status.textContent = 'Relay tokens must contain 16 to 256 characters.';
+    else if (status && !tokenSaved) status.textContent += ' Browser session storage is unavailable; the token was not retained.';
   }
 
   function formatNetworkBytes(value) {
@@ -835,6 +913,8 @@
         terminalPrefs = defaults.terminalPrefs;
         httpPrefs = defaults.httpPrefs || Object.assign({}, T.DEFAULT_HTTP_PREFS);
         networkPrefs = defaults.networkPrefs || Object.assign({}, T.DEFAULT_NETWORK_PREFS);
+        remoteTunnelPrefs = defaults.remoteTunnelPrefs || Object.assign({}, T.DEFAULT_REMOTE_TUNNEL_PREFS);
+        setRemoteTunnelToken('');
         envPrefs =
           defaults.envPrefs ||
           Object.assign({}, T.DEFAULT_ENV_PREFS, { entries: [] });
@@ -848,6 +928,7 @@
         applyHttpPrefs();
         refreshHttpPanel();
         refreshNetworkingPanel();
+        refreshRemoteTunnelPanel();
         refreshEnvPanel();
         refreshPathPanel();
         if (showAlertFn) {
@@ -1043,6 +1124,36 @@
       el.addEventListener('change', saveNetworkingFromForm);
     });
 
+    [
+      'settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort',
+      'settingsRemoteTunnelTimeout', 'settingsRemoteTunnelMaxFrame',
+    ].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', saveRemoteTunnelFromForm);
+      el.addEventListener('input', updateRemoteTunnelUrlPreview);
+    });
+    const remoteToken = document.getElementById('settingsRemoteTunnelToken');
+    if (remoteToken) remoteToken.addEventListener('change', saveRemoteTunnelFromForm);
+    const remoteCopy = document.getElementById('settingsRemoteTunnelCopyUrl');
+    if (remoteCopy) {
+      remoteCopy.addEventListener('click', function () {
+        const preview = document.getElementById('settingsRemoteTunnelUrl');
+        const url = preview && preview.dataset.url;
+        if (!url) return;
+        const status = document.getElementById('settingsRemoteTunnelStatus');
+        if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+          global.navigator.clipboard.writeText(url).then(function () {
+            if (status) status.textContent = 'WebSocket URL copied.';
+          }).catch(function () {
+            if (status) status.textContent = 'Clipboard access was denied.';
+          });
+        } else if (status) {
+          status.textContent = 'Clipboard API is unavailable in this browser context.';
+        }
+      });
+    }
+
     const envArgs = document.getElementById('settingsEnvProgramArgs');
     if (envArgs) {
       envArgs.addEventListener('change', function () {
@@ -1156,6 +1267,7 @@
     terminalPrefs = T.loadTerminalPrefs();
     httpPrefs = T.loadHttpPrefs();
     networkPrefs = T.loadNetworkPrefs();
+    remoteTunnelPrefs = T.loadRemoteTunnelPrefs();
     envPrefs = T.loadEnvPrefs();
     pathPrefs = T.loadPathPrefs();
     applyHttpPrefs();

@@ -1,0 +1,6 @@
+suite = "flvm"
+id = 169
+desc = "Standalone relay exposes loopback-only health, readiness and Prometheus metrics endpoints with bounded HTTP responses"
+kind = "exec"
+cmd = "set -e; make -s flat-tunnel-relay; cc -std=c99 -Wall -Wextra -Werror -o {tmp}/admin_probe test/cases/flvm/169_tunnel_admin_http/admin_probe.c; d={tmp}/admin-http; mkdir -p $d; sed -e 's/listen_port = 8765/listen_port = 0/' -e '/listen_port/a admin_port = 18765' test/cases/flvm/167_tunnel_tenant_auth/tenant-valid.conf > $d/relay.conf; chmod 600 $d/relay.conf; bin/flat-tunnel-relay --config $d/relay.conf >$d/out 2>$d/log & pid=$!; trap 'kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true' EXIT; i=0; until grep -q 'admin HTTP listening on 127.0.0.1:18765' $d/log; do i=$((i+1)); test $i -lt 50; sleep 0.1; done; {tmp}/admin_probe 18765; kill -TERM $pid; wait $pid; trap - EXIT"
+expect_exit = 0
