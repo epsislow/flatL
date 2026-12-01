@@ -2529,3 +2529,24 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Add UDP datagram flow control, TCP listener/accept channels, standalone relay configuration/CLI and FLEditor Remote Tunnel Connect/Disconnect.
 
 **Archive 508 boundary:** TCP flow control now has both per-channel and per-peer-session byte windows. `WINDOW_UPDATE` uses `channel_id=0` for the session aggregate and nonzero channel IDs for individual channels. UDP flow control and listener/accept are not included.
+
+
+## Remote Tunnel checkpoint — archive 509: TCP listener / accepted channels
+
+- [x] Add bounded native TCP listeners with explicit deny-by-default relay authorization.
+- [x] Accept connections nonblocking and assign relay-owned high-bit channel IDs.
+- [x] Forward accepted sockets through the existing TCP forwarder and its per-channel/session flow control.
+- [x] Bound listener, accepted socket, peer-ledger and per-poll accept quotas; preserve accepted channels after listener stop.
+- [x] Validate loopback listener/accept, WebSocket authorization and cleanup in `flvm#163` and `flvm#156`.
+
+## Remote Tunnel checkpoint — archive 510: UDP bind / datagram forwarding
+
+- [x] Add bounded native UDP sockets behind the attached relay bridge, using the existing FLT1 UDP operation schema.
+- [x] Implement bidirectional UDP_DATAGRAM forwarding with exact datagram boundaries, including empty datagrams.
+- [x] Add global/per-peer socket quotas, datagram-size limits and per-poll receive budgets.
+- [x] Require explicit relay `authorize_udp_bind`; validate numeric outbound destinations against the destination policy.
+- [x] Retain one complete received datagram per socket across outbound relay backpressure; return inbound `sendto` WOULD_BLOCK through gateway retry.
+- [x] Classify UDP_DATAGRAM as bulk outbound traffic so it cannot consume the reserved control queue.
+- [x] Add `flvm#164` real UDP loopback tests and extend `flvm#156` with authenticated WebSocket UDP round-trip and bind authorization.
+
+**Archive 510 boundary:** UDP destination DNS resolution and UDP WINDOW_UPDATE-style credit are not included. UDP remains best-effort; a successful `sendto` confirms local OS acceptance only. Oversized received datagrams are explicitly dropped rather than forwarding truncated bytes. Standalone relay configuration/CLI, rate limiting and FLEditor Remote Tunnel controls remain future stages.

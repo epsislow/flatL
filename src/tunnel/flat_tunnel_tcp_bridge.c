@@ -6,6 +6,7 @@ struct FlatTunnelTcpBridge {
     FlatTunnelTcpOpenManager *open;
     FlatTunnelTcpForwarder *forward;
     FlatTunnelTcpListenerManager *listener;
+    FlatTunnelUdpBridge *udp;
     FlatTunnelTcpBridgeCallbacks callbacks;
     void *context;
     int closing_forward;
@@ -176,6 +177,18 @@ static void open_channel_close(void *context, uint64_t peer, uint32_t channel) {
     }
 }
 
+static int udp_send_message(void *context, uint64_t peer, const FlatTunnelMessage *message) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    int rc = b->callbacks.send_message(b->context, peer, message);
+    return (rc == -2 || rc == 1) ? -2 : rc;
+}
+static void udp_channel_event(void *context, uint64_t peer, uint32_t channel,
+                              const char *event, const char *error) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    if (b && b->callbacks.on_channel_event)
+        b->callbacks.on_channel_event(b->context, peer, channel, event, error);
+}
+
 FlatTunnelTcpBridge *flat_tunnel_tcp_bridge_create(
     const FlatTunnelDestinationPolicy *policy,
     const FlatTunnelTcpBridgeConfig *config,
@@ -204,7 +217,16 @@ FlatTunnelTcpBridge *flat_tunnel_tcp_bridge_create(
         lc.on_listener_stopped = listener_stopped;
         b->listener = flat_tunnel_tcp_listener_create(&config->listener, &lc, b);
     }
-    if (!b->forward || !b->open || (config->listener.max_listeners && !b->listener)) {
+    if (config->udp.max_sockets) {
+        FlatTunnelUdpBridgeCallbacks uc;
+        memset(&uc, 0, sizeof uc);
+        uc.send_message = udp_send_message;
+        uc.on_channel_event = udp_channel_event;
+        b->udp = flat_tunnel_udp_bridge_create(policy, &config->udp, &uc, b);
+    }
+    if (!b->forward || !b->open || (config->listener.max_listeners && !b->listener) ||
+        (config->udp.max_sockets && !b->udp)) {
+        flat_tunnel_udp_bridge_destroy(b->udp);
         flat_tunnel_tcp_listener_destroy(b->listener);
         flat_tunnel_tcp_forward_destroy(b->forward);
         flat_tunnel_tcp_open_destroy(b->open);
@@ -218,6 +240,10 @@ int flat_tunnel_tcp_bridge_message(FlatTunnelTcpBridge *b, uint64_t peer,
     int rc;
     if (!b || !peer || !m) return -1;
     switch (m->type) {
+        case FLAT_TUNNEL_UDP_BIND:
+        case FLAT_TUNNEL_UDP_DATAGRAM:
+        case FLAT_TUNNEL_UDP_CLOSE:
+            return b->udp ? flat_tunnel_udp_bridge_message(b->udp, peer, m) : -1;
         case FLAT_TUNNEL_TCP_LISTEN:
         case FLAT_TUNNEL_TCP_STOP_LISTENER:
             return b->listener ? flat_tunnel_tcp_listener_message(b->listener, peer, m) : -1;
@@ -251,6 +277,7 @@ size_t flat_tunnel_tcp_bridge_poll(FlatTunnelTcpBridge *b) {
     if (!b) return 0;
     n = flat_tunnel_tcp_open_poll(b->open, 0);
     if (b->listener) n += flat_tunnel_tcp_listener_poll(b->listener);
+    if (b->udp) n += flat_tunnel_udp_bridge_poll(b->udp);
     n += flat_tunnel_tcp_forward_poll(b->forward);
     return n;
 }
@@ -258,6 +285,7 @@ void flat_tunnel_tcp_bridge_peer_closed(FlatTunnelTcpBridge *b, uint64_t peer) {
     if (!b || !peer) return;
     b->suppress_all_peer_close = peer;
     if (b->listener) flat_tunnel_tcp_listener_peer_closed(b->listener, peer);
+    if (b->udp) flat_tunnel_udp_bridge_peer_closed(b->udp, peer);
     flat_tunnel_tcp_open_peer_closed(b->open, peer);
     flat_tunnel_tcp_forward_peer_closed(b->forward, peer);
     b->suppress_all_peer_close = 0;
@@ -269,8 +297,15 @@ size_t flat_tunnel_tcp_bridge_channels(const FlatTunnelTcpBridge *b) {
 size_t flat_tunnel_tcp_bridge_buffered(const FlatTunnelTcpBridge *b) {
     return b ? flat_tunnel_tcp_forward_buffered(b->forward) : 0;
 }
+size_t flat_tunnel_tcp_bridge_udp_sockets(const FlatTunnelTcpBridge *b) {
+    return b ? flat_tunnel_udp_bridge_sockets(b->udp) : 0;
+}
+size_t flat_tunnel_tcp_bridge_udp_pending_bytes(const FlatTunnelTcpBridge *b) {
+    return b ? flat_tunnel_udp_bridge_pending_bytes(b->udp) : 0;
+}
 void flat_tunnel_tcp_bridge_destroy(FlatTunnelTcpBridge *b) {
     if (!b) return;
+    flat_tunnel_udp_bridge_destroy(b->udp);
     flat_tunnel_tcp_listener_destroy(b->listener);
     flat_tunnel_tcp_open_destroy(b->open);
     flat_tunnel_tcp_forward_destroy(b->forward);

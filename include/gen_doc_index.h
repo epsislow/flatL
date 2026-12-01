@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 
-#define GEN_DOC_MAX_SECTIONS 64
+#define GEN_DOC_MAX_SECTIONS 128
 #define GEN_DOC_ID_MAX 64
 #define GEN_DOC_LABEL_MAX 128
 #define GEN_DOC_FILE_MAX 256

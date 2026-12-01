@@ -17,10 +17,16 @@ typedef enum FlatTunnelResolveStatus {
     FLAT_TUNNEL_RESOLVE_CANCELLED = 4
 } FlatTunnelResolveStatus;
 
+typedef enum FlatTunnelResolverSocketType {
+    FLAT_TUNNEL_RESOLVER_STREAM = 0,
+    FLAT_TUNNEL_RESOLVER_DATAGRAM = 1
+} FlatTunnelResolverSocketType;
+
 typedef struct FlatTunnelResolverConfig {
     unsigned worker_count;       /* 1..4 */
     size_t max_pending;          /* queued + active requests, 1..1024 */
     size_t max_addresses;        /* accepted unique addresses, 1..16 */
+    FlatTunnelResolverSocketType socket_type; /* zero/default=stream; datagram for UDP */
     const FlatTunnelDestinationPolicy *policy; /* borrowed; must outlive resolver */
 } FlatTunnelResolverConfig;
 

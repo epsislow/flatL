@@ -118,12 +118,13 @@ static int relay_enqueue_frame(RelayPeerSlot *slot, FlatWsServerOpcode opcode,
         size_t total_byte_limit = relay->max_total_queue_bytes;
         size_t peer_frame_limit = relay->max_peer_queue_frames;
         size_t total_frame_limit = RELAY_MAX_QUEUE_FRAMES;
-        /* TCP_DATA is the bulk class. All other FLT1 operations use the
-         * reserved control budget. Invalid/non-FLT1 binary payloads are not
-         * silently classified as bulk; the gateway normally rejects them. */
+        /* Stream and datagram payloads are bulk. All other FLT1 operations
+         * use the reserved control budget. Invalid/non-FLT1 binary payloads
+         * are not silently classified as bulk; the gateway rejects them. */
         if (opcode == FLAT_WS_SERVER_BINARY &&
             flat_tunnel_frame_decode(data, length, &tunnel_frame) == 0 &&
-            tunnel_frame.type == FLAT_TUNNEL_TCP_DATA)
+            (tunnel_frame.type == FLAT_TUNNEL_TCP_DATA ||
+             tunnel_frame.type == FLAT_TUNNEL_UDP_DATAGRAM))
             is_control = 0;
         if (!is_control) {
             peer_byte_limit -= relay->control_reserve_bytes;
@@ -275,8 +276,26 @@ static int relay_peer_message(void *context, const FlatTunnelMessage *message) {
             (void)flat_tunnel_ws_gateway_send(slot->gateway, &response);
             return 0;
         }
+        if (message->type == FLAT_TUNNEL_UDP_BIND &&
+            (!relay->callbacks.authorize_udp_bind ||
+             relay->callbacks.authorize_udp_bind(relay->callback_context, slot->id,
+                 message->host, message->host_length, message->port) != 0)) {
+            static const char denied[] = "UDP bind denied by relay policy";
+            FlatTunnelMessage response;
+            memset(&response, 0, sizeof response);
+            response.type = FLAT_TUNNEL_UDP_BOUND;
+            response.channel_id = message->channel_id;
+            response.status = 1;
+            response.error = (const unsigned char *)denied;
+            response.error_length = (uint16_t)(sizeof denied - 1u);
+            (void)flat_tunnel_ws_gateway_send(slot->gateway, &response);
+            return 0;
+        }
         if (relay->tcp_bridge &&
-            (message->type == FLAT_TUNNEL_TCP_OPEN ||
+            (message->type == FLAT_TUNNEL_UDP_BIND ||
+             message->type == FLAT_TUNNEL_UDP_DATAGRAM ||
+             message->type == FLAT_TUNNEL_UDP_CLOSE ||
+             message->type == FLAT_TUNNEL_TCP_OPEN ||
              message->type == FLAT_TUNNEL_TCP_DATA ||
              message->type == FLAT_TUNNEL_TCP_SHUTDOWN_WRITE ||
              message->type == FLAT_TUNNEL_TCP_CLOSE ||
@@ -291,14 +310,16 @@ static int relay_peer_message(void *context, const FlatTunnelMessage *message) {
             if (bridge_rc < 0) {
                 FlatTunnelMessage close_message;
                 memset(&close_message, 0, sizeof close_message);
-                close_message.type = FLAT_TUNNEL_TCP_CLOSE;
+                close_message.type = (message->type == FLAT_TUNNEL_UDP_BIND ||
+                    message->type == FLAT_TUNNEL_UDP_DATAGRAM ||
+                    message->type == FLAT_TUNNEL_UDP_CLOSE) ? FLAT_TUNNEL_UDP_CLOSE : FLAT_TUNNEL_TCP_CLOSE;
                 close_message.channel_id = message->channel_id;
                 (void)flat_tunnel_tcp_bridge_message(relay->tcp_bridge,
                                                      slot->id, &close_message);
                 (void)flat_tunnel_ws_gateway_send(slot->gateway, &close_message);
                 if (relay->callbacks.on_peer_error)
                     relay->callbacks.on_peer_error(relay->callback_context,
-                        slot->id, -5, "invalid TCP bridge channel operation");
+                        slot->id, -5, "invalid tunnel bridge channel operation");
                 return 0;
             }
         }
@@ -714,6 +735,8 @@ void flat_tunnel_ws_relay_get_stats(const FlatTunnelWsRelay *relay,
     if (relay->tcp_bridge) {
         out_stats->tcp_channels = flat_tunnel_tcp_bridge_channels(relay->tcp_bridge);
         out_stats->tcp_buffered_bytes = flat_tunnel_tcp_bridge_buffered(relay->tcp_bridge);
+        out_stats->udp_sockets = flat_tunnel_tcp_bridge_udp_sockets(relay->tcp_bridge);
+        out_stats->udp_pending_bytes = flat_tunnel_tcp_bridge_udp_pending_bytes(relay->tcp_bridge);
     }
 }
 

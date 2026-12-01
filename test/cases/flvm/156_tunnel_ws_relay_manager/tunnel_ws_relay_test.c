@@ -19,14 +19,18 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x); return 1; } } while (0)
 #ifndef _WIN32
 static int opened_count, closed_count, message_count, error_count, window_update_count;
+static int udp_bound_event_count, udp_closed_event_count, bridge_event_context_error;
+static FlatTunnelWsRelay *bridge_event_relay;
 static uint64_t opened_ids[8];
 static int verify_auth(const unsigned char *token,size_t n,void *ctx){(void)ctx;return n==6&&memcmp(token,"secret",6)==0;}
 static void on_open(void *ctx,uint64_t id){(void)ctx;if(opened_count<8)opened_ids[opened_count]=id;opened_count++;}
 static void on_close(void *ctx,uint64_t id){(void)ctx;(void)id;closed_count++;}
 static void on_message(void *ctx,uint64_t id,const FlatTunnelMessage *m){(void)ctx;(void)id;if(m->type==FLAT_TUNNEL_TCP_OPEN)message_count++;else if(m->type==FLAT_TUNNEL_WINDOW_UPDATE)window_update_count++;}
 static void on_error(void *ctx,uint64_t id,int code,const char *msg){(void)ctx;(void)id;(void)code;(void)msg;error_count++;}
+static void on_bridge_channel_event(void *ctx,uint64_t id,uint32_t channel,const char *event,const char *error){(void)id;(void)channel;(void)error;if(ctx!=bridge_event_relay){bridge_event_context_error++;return;}if(event&&strcmp(event,"bound")==0&&channel==302)udp_bound_event_count++;if(event&&strcmp(event,"closed")==0&&channel==302)udp_closed_event_count++;}
 static int authorize_tcp_open(void *ctx,uint64_t id,const unsigned char *host,uint16_t n,uint16_t port){(void)ctx;(void)id;(void)port;return n==15&&memcmp(host,"blocked.example",15)==0?-1:0;}
 static int authorize_tcp_listen(void *ctx,uint64_t id,const unsigned char *host,uint16_t n,uint16_t port){(void)ctx;(void)id;return n==9&&memcmp(host,"127.0.0.1",9)==0&&port==0?0:-1;}
+static int authorize_udp_bind(void *ctx,uint64_t id,const unsigned char *host,uint16_t n,uint16_t port){(void)ctx;(void)id;return n==9&&memcmp(host,"127.0.0.1",9)==0&&port==0?0:-1;}
 static int send_all(int fd,const unsigned char *p,size_t n){while(n){ssize_t k=send(fd,p,n,MSG_NOSIGNAL);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
 static int recv_all(int fd,unsigned char *p,size_t n){while(n){ssize_t k=recv(fd,p,n,0);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=(size_t)k;}return 0;}
 static int connect_tcp(uint16_t port){int fd;struct sockaddr_in a;struct timeval tv={2,0};fd=socket(AF_INET,SOCK_STREAM,0);if(fd<0)return -1;setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);memset(&a,0,sizeof a);a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);if(connect(fd,(struct sockaddr*)&a,sizeof a)!=0){close(fd);return -1;}return fd;}
@@ -46,12 +50,13 @@ int main(void){
     puts("tunnel-ws-relay-manager-skipped-platform");return 0;
 #else
     FlatTunnelWsRelayConfig cfg;FlatTunnelWsRelay *relay=NULL;FlatTunnelWsRelayStats stats;uint16_t port=0;char error[256]={0};int a=-1,b=-1,c=-1,slow=-1;FlatTunnelMessage op;size_t i;
-    int target_listener=-1,target_peer=-1,accepted_client=-1;uint16_t remote_listener_port=0;struct sockaddr_in target_addr;socklen_t target_addr_len=sizeof target_addr;uint16_t target_port=0;
-    FlatTunnelDestinationPolicyConfig policy_cfg;FlatTunnelPortRange allowed_port;FlatTunnelDestinationPolicy *policy=NULL;
+    int target_listener=-1,target_peer=-1,accepted_client=-1,udp_fd=-1;uint16_t remote_listener_port=0;struct sockaddr_in target_addr,udp_local;socklen_t target_addr_len=sizeof target_addr,udp_len=sizeof udp_local;uint16_t target_port=0;
+    FlatTunnelDestinationPolicyConfig policy_cfg;FlatTunnelPortRange allowed_ports[2];FlatTunnelDestinationPolicy *policy=NULL;
     FlatTunnelTcpBridgeConfig bridge_cfg;FlatTunnelTcpBridgeCallbacks bridge_callbacks;FlatTunnelTcpBridge *bridge=NULL;
     target_listener=socket(AF_INET,SOCK_STREAM,0);CHECK(target_listener>=0);memset(&target_addr,0,sizeof target_addr);target_addr.sin_family=AF_INET;target_addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);target_addr.sin_port=0;CHECK(bind(target_listener,(struct sockaddr*)&target_addr,sizeof target_addr)==0);CHECK(listen(target_listener,4)==0);CHECK(getsockname(target_listener,(struct sockaddr*)&target_addr,&target_addr_len)==0);target_port=ntohs(target_addr.sin_port);
-    memset(&policy_cfg,0,sizeof policy_cfg);allowed_port.first=target_port;allowed_port.last=target_port;policy_cfg.allowed_hosts=(const char *const[]) {"localhost"};policy_cfg.allowed_host_count=1;policy_cfg.allowed_ports=&allowed_port;policy_cfg.allowed_port_count=1;policy_cfg.allow_loopback_addresses=1;policy=flat_tunnel_destination_policy_create(&policy_cfg,NULL,0);CHECK(policy!=NULL);CHECK(flat_tunnel_destination_policy_check_host(policy,(const unsigned char*)"localhost",9,target_port));
-    memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.max_peer_queue_bytes=4096;cfg.max_peer_queue_frames=4;cfg.max_total_queue_bytes=4096;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;cfg.callbacks.authorize_tcp_open=authorize_tcp_open;cfg.callbacks.authorize_tcp_listen=authorize_tcp_listen;
+    udp_fd=socket(AF_INET,SOCK_DGRAM,0);CHECK(udp_fd>=0);memset(&udp_local,0,sizeof udp_local);udp_local.sin_family=AF_INET;udp_local.sin_addr.s_addr=htonl(INADDR_LOOPBACK);udp_local.sin_port=0;CHECK(bind(udp_fd,(struct sockaddr*)&udp_local,sizeof udp_local)==0);CHECK(getsockname(udp_fd,(struct sockaddr*)&udp_local,&udp_len)==0);
+    memset(&policy_cfg,0,sizeof policy_cfg);allowed_ports[0].first=target_port;allowed_ports[0].last=target_port;allowed_ports[1].first=ntohs(udp_local.sin_port);allowed_ports[1].last=ntohs(udp_local.sin_port);policy_cfg.allowed_hosts=(const char *const[]) {"localhost"};policy_cfg.allowed_host_count=1;policy_cfg.allowed_ports=allowed_ports;policy_cfg.allowed_port_count=2;policy_cfg.allow_loopback_addresses=1;policy_cfg.allow_ip_literals=1;policy=flat_tunnel_destination_policy_create(&policy_cfg,NULL,0);CHECK(policy!=NULL);CHECK(flat_tunnel_destination_policy_check_host(policy,(const unsigned char*)"localhost",9,target_port));
+    memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.max_peer_queue_bytes=4096;cfg.max_peer_queue_frames=4;cfg.max_total_queue_bytes=4096;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;cfg.callbacks.authorize_tcp_open=authorize_tcp_open;cfg.callbacks.authorize_tcp_listen=authorize_tcp_listen;cfg.callbacks.authorize_udp_bind=authorize_udp_bind;
     CHECK(flat_tunnel_ws_relay_start("127.0.0.1",0,&cfg,&relay,&port,error,sizeof error)==0&&relay&&port!=0);
     slow=connect_tcp(port);CHECK(slow>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.pending_upgrades==1);
     a=connect_ws(port);CHECK(a>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(a)==0);CHECK(handshake(relay,a)==0);
@@ -66,8 +71,9 @@ int main(void){
     CHECK(send_tunnel_split(a,&op,relay)==0);for(i=0;i<100&&message_count==0;i++){usleep(1000);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);}CHECK(message_count==1);
     /* Attach the bridge and prove authenticated WebSocket TCP_OPEN reaches a
      * real destination socket, with data flowing in both directions. */
-    memset(&bridge_cfg,0,sizeof bridge_cfg);bridge_cfg.open.resolver_workers=1;bridge_cfg.open.max_pending=4;bridge_cfg.open.max_channels=4;bridge_cfg.open.timeout_ms=10000;bridge_cfg.forward.max_channels=8;bridge_cfg.forward.per_channel_buffer_bytes=4096;bridge_cfg.forward.total_buffer_bytes=32768;bridge_cfg.forward.io_budget_bytes=4096;bridge_cfg.listener.max_listeners=4;bridge_cfg.listener.max_peers=2;bridge_cfg.listener.max_accepted_sockets=4;bridge_cfg.listener.max_accepts_per_poll=4;bridge_cfg.listener.default_backlog=8;
+    memset(&bridge_cfg,0,sizeof bridge_cfg);bridge_cfg.open.resolver_workers=1;bridge_cfg.open.max_pending=4;bridge_cfg.open.max_channels=4;bridge_cfg.open.timeout_ms=10000;bridge_cfg.forward.max_channels=8;bridge_cfg.forward.per_channel_buffer_bytes=4096;bridge_cfg.forward.total_buffer_bytes=32768;bridge_cfg.forward.io_budget_bytes=4096;bridge_cfg.listener.max_listeners=4;bridge_cfg.listener.max_peers=2;bridge_cfg.listener.max_accepted_sockets=4;bridge_cfg.listener.max_accepts_per_poll=4;bridge_cfg.listener.default_backlog=8;bridge_cfg.udp.max_sockets=8;bridge_cfg.udp.max_sockets_per_peer=4;bridge_cfg.udp.max_datagrams_per_poll=8;bridge_cfg.udp.max_datagram_bytes=2048;
     memset(&bridge_callbacks,0,sizeof bridge_callbacks);bridge_callbacks.send_message=flat_tunnel_ws_relay_tcp_bridge_send;
+    bridge_event_relay=relay;bridge_callbacks.on_channel_event=on_bridge_channel_event;
     bridge=flat_tunnel_tcp_bridge_create(policy,&bridge_cfg,&bridge_callbacks,relay);CHECK(bridge!=NULL);CHECK(flat_tunnel_ws_relay_attach_tcp_bridge(relay,bridge)==0);
     { struct timeval short_timeout={0,20000};CHECK(setsockopt(a,SOL_SOCKET,SO_RCVTIMEO,&short_timeout,sizeof short_timeout)==0); }
     memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=77;op.host=(const unsigned char*)"localhost";op.host_length=9;op.port=target_port;CHECK(send_tunnel(a,&op)==0);
@@ -142,7 +148,60 @@ int main(void){
         CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0);
         flat_tunnel_ws_relay_get_stats(relay,&qstats);
         CHECK(qstats.queued_bytes==0&&qstats.queued_frames==0);
+        /* UDP_DATAGRAM is also bulk traffic and must not consume the control reserve. */
+        memset(&outbound,0,sizeof outbound);outbound.type=FLAT_TUNNEL_UDP_DATAGRAM;
+        outbound.channel_id=10;outbound.host=(const unsigned char*)"127.0.0.1";
+        outbound.host_length=9;outbound.port=1234;outbound.data=payload;
+        outbound.data_length=(uint32_t)sizeof payload;
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==-2);
+        memset(&outbound,0,sizeof outbound);outbound.type=FLAT_TUNNEL_TCP_CLOSE;outbound.channel_id=10;
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
+        flat_tunnel_ws_relay_get_stats(relay,&qstats);
+        CHECK(qstats.queued_control_frames==1&&qstats.queued_frames==2);
+        CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
+        CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0&&received.type==FLAT_TUNNEL_UDP_DATAGRAM&&received.data_length==sizeof payload);
+        CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0&&received.type==FLAT_TUNNEL_TCP_CLOSE);
     }
+    /* UDP bind is deny-by-default and forwards datagrams in both directions
+     * through the authenticated WebSocket relay without changing datagram boundaries. */
+    {
+        struct sockaddr_in udp_remote;
+        struct timeval udp_timeout = {2, 0};
+        FlatTunnelMessage response;
+        unsigned char udp_storage[2048], udp_payload[64];
+        int got = 0;
+        CHECK(udp_fd >= 0);
+        CHECK(setsockopt(udp_fd, SOL_SOCKET, SO_RCVTIMEO, &udp_timeout, sizeof udp_timeout) == 0);
+        memset(&op, 0, sizeof op); op.type = FLAT_TUNNEL_UDP_BIND; op.channel_id = 301;
+        op.host = (const unsigned char *)"0.0.0.0"; op.host_length = 7; op.port = 0;
+        CHECK(send_tunnel(a, &op) == 0);
+        for (i=0;i<1000&&!got;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);if(recv_tunnel(a,&response,udp_storage,sizeof udp_storage)==0)got=1;else usleep(1000);}
+        CHECK(got&&response.type==FLAT_TUNNEL_UDP_BOUND&&response.channel_id==301&&response.status==1);
+        got=0; memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_UDP_BIND;op.channel_id=302;
+        op.host=(const unsigned char*)"127.0.0.1";op.host_length=9;op.port=0;
+        CHECK(send_tunnel(a,&op)==0);
+        for(i=0;i<1000&&!got;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);if(recv_tunnel(a,&response,udp_storage,sizeof udp_storage)==0)got=1;else usleep(1000);}
+        CHECK(got&&response.type==FLAT_TUNNEL_UDP_BOUND&&response.channel_id==302&&response.status==0&&response.port!=0);
+        CHECK(udp_bound_event_count==1&&bridge_event_context_error==0);
+        memset(&udp_remote,0,sizeof udp_remote);udp_remote.sin_family=AF_INET;udp_remote.sin_addr.s_addr=htonl(INADDR_LOOPBACK);udp_remote.sin_port=htons(response.port);
+        CHECK(sendto(udp_fd,"udp-in",6,0,(struct sockaddr*)&udp_remote,sizeof udp_remote)==6);
+        got=0;
+        for(i=0;i<1000&&!got;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);if(recv_tunnel(a,&response,udp_storage,sizeof udp_storage)==0)got=1;else usleep(1000);}
+        CHECK(got&&response.type==FLAT_TUNNEL_UDP_DATAGRAM&&response.channel_id==302&&response.data_length==6&&memcmp(response.data,"udp-in",6)==0);
+        memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_UDP_DATAGRAM;op.channel_id=302;
+        op.host=(const unsigned char*)"127.0.0.1";op.host_length=9;op.port=ntohs(udp_local.sin_port);
+        op.data=(const unsigned char*)"udp-out";op.data_length=7;
+        CHECK(send_tunnel(a,&op)==0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.udp_sockets==1&&error_count==0);
+        { ssize_t got_n=recvfrom(udp_fd,udp_payload,sizeof udp_payload,0,NULL,NULL);CHECK(got_n==7&&memcmp(udp_payload,"udp-out",7)==0); }
+        memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_UDP_CLOSE;op.channel_id=302;
+        CHECK(send_tunnel(a,&op)==0);
+        for(i=0;i<1000;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);if(stats.udp_sockets==0)break;usleep(1000);}
+        CHECK(stats.udp_sockets==0&&stats.udp_pending_bytes==0);
+        CHECK(udp_closed_event_count==1&&bridge_event_context_error==0);
+        close(udp_fd);
+    }
+
     /* Bind authorization rejects wildcard exposure even for authenticated peers. */
     memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_LISTEN;op.channel_id=89;
     op.host=(const unsigned char*)"0.0.0.0";op.host_length=7;op.port=0;op.backlog=8;

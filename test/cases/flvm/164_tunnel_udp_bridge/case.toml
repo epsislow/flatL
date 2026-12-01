@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 164
+desc = "Remote Tunnel UDP bridge binds bounded nonblocking sockets, forwards complete datagrams in both directions, retains one datagram across relay backpressure, enforces numeric destination policy, and cleans up peer channels"
+kind = "exec"
+cmd = "make -s test-tunnel-udp-bridge TEST_BIN={tmp}/tunnel_udp_bridge_test && {tmp}/tunnel_udp_bridge_test"
+expect_exit = 0
+stdout_contains = "tunnel-udp-bridge-validated"

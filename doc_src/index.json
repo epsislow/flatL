@@ -376,6 +376,16 @@
       "id": "tunnel-tcp-listener",
       "label": "Remote Tunnel TCP listener and accepted channels",
       "file": "TUNNEL_TCP_LISTENER.md"
+    },
+    {
+      "id": "tunnel-udp-bridge",
+      "label": "Remote Tunnel UDP bridge",
+      "file": "TUNNEL_UDP_BRIDGE.md"
+    },
+    {
+      "id": "tunnel-udp-dns",
+      "label": "Remote Tunnel UDP DNS resolution and destination pinning",
+      "file": "TUNNEL_UDP_DNS.md"
     }
   ]
 }

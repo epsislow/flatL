@@ -15,3 +15,5 @@
 - [Runtime WebSocket registry](RUNTIME_WEBSOCKET_REGISTRY.md)
 
 - [Tunnel Gateway Protocol](TUNNEL_GATEWAY_PROTOCOL.md)
+
+- [Remote Tunnel UDP bridge](TUNNEL_UDP_BRIDGE.md) — bounded UDP_BIND/UDP_DATAGRAM forwarding, policy, datagram boundaries and backpressure.

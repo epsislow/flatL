@@ -241,3 +241,18 @@ The callback must enforce the deployment's address/port policy; do not authorize
 public wildcard binds unless that exposure is intentional. Accepted channels
 are relay-assigned from the high-bit channel ID range and are forwarded through
 the attached TCP bridge.
+
+
+## UDP forwarding (archive 510)
+
+The attached bridge now routes authenticated `UDP_BIND`, `UDP_DATAGRAM`, and
+`UDP_CLOSE` operations to its bounded native UDP manager. `UDP_BIND` is
+deny-by-default at the relay and requires `authorize_udp_bind`. Datagram
+destinations are checked against the destination policy and must be numeric
+IPv4/IPv6 addresses in this stage. UDP receive backpressure retains one complete
+datagram per socket and retries it before reading another datagram. See
+`TUNNEL_UDP_BRIDGE.md` for limits, semantics and test coverage.
+
+The bounded outbound queue classifies both `TCP_DATA` and `UDP_DATAGRAM` as
+bulk traffic. Both consume the non-reserved budget, leaving capacity for control
+operations such as `TCP_CLOSE`, `TCP_LISTENED` and `UDP_BOUND`.

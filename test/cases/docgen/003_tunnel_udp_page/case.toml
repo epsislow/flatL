@@ -1,0 +1,7 @@
+suite = "docgen"
+id = 3
+desc = "gen_doc_site includes the Remote Tunnel UDP bridge page beyond the former 64-section limit"
+kind = "exec"
+cmd = "{root}/bin/gen_doc_site --root {root} && grep -q 'Remote Tunnel UDP bridge' {root}/docs/doc_site/js/doc-data.js && grep -q 'datagram-dropped' {root}/docs/doc_site/js/doc-data.js"
+expect_exit = 0
+stdout_contains = "Wrote docs/doc_site"

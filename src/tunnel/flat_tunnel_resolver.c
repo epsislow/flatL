@@ -39,6 +39,7 @@ struct FlatTunnelResolver {
     unsigned worker_count;
     size_t max_pending;
     size_t max_addresses;
+    FlatTunnelResolverSocketType socket_type;
     size_t pending;
     uint64_t next_id;
     int stopping;
@@ -124,8 +125,8 @@ static void *resolver_worker(void *opaque) {
         } else {
             memset(&hints, 0, sizeof hints);
             hints.ai_family = AF_UNSPEC;
-            hints.ai_socktype = SOCK_STREAM;
-            hints.ai_protocol = IPPROTO_TCP;
+            hints.ai_socktype = r->socket_type == FLAT_TUNNEL_RESOLVER_DATAGRAM ? SOCK_DGRAM : SOCK_STREAM;
+            hints.ai_protocol = r->socket_type == FLAT_TUNNEL_RESOLVER_DATAGRAM ? IPPROTO_UDP : IPPROTO_TCP;
             (void)snprintf(service, sizeof service, "%u", (unsigned)job->port);
             gai = getaddrinfo(job->host, service, &hints, &list);
             if (gai != 0 || !list) {
@@ -180,7 +181,9 @@ FlatTunnelResolver *flat_tunnel_resolver_create(const FlatTunnelResolverConfig *
     unsigned i;
     if (!cfg || !cfg->policy || cfg->worker_count < 1 || cfg->worker_count > 4 ||
         !cfg->max_pending || cfg->max_pending > 1024 ||
-        !cfg->max_addresses || cfg->max_addresses > 16) {
+        !cfg->max_addresses || cfg->max_addresses > 16 ||
+        (cfg->socket_type != FLAT_TUNNEL_RESOLVER_STREAM &&
+         cfg->socket_type != FLAT_TUNNEL_RESOLVER_DATAGRAM)) {
         resolver_error(error, error_capacity, "invalid resolver configuration");
         return NULL;
     }
@@ -196,6 +199,7 @@ FlatTunnelResolver *flat_tunnel_resolver_create(const FlatTunnelResolverConfig *
     r->worker_count = cfg->worker_count;
     r->max_pending = cfg->max_pending;
     r->max_addresses = cfg->max_addresses;
+    r->socket_type = cfg->socket_type;
     r->policy = cfg->policy;
     r->next_id = 1;
     for (i = 0; i < r->worker_count; ++i) {

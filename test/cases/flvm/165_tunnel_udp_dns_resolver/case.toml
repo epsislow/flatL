@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 165
+desc = "Remote Tunnel UDP resolver performs bounded asynchronous datagram DNS resolution, enforces hostname and every numeric-address policy, and returns policy-approved numeric candidates for bridge pinning"
+kind = "exec"
+cmd = "make -s test-tunnel-udp-dns TEST_BIN={tmp}/tunnel_udp_dns_test && {tmp}/tunnel_udp_dns_test"
+expect_exit = 0
+stdout_contains = "tunnel-udp-dns-resolver-validated"
