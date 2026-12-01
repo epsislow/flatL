@@ -3150,3 +3150,13 @@ controls. Local Simulator remains independent.
 - Added `flvm#161` loopback integration harness.
 
 **Not yet integrated:** the relay host still needs to route protocol messages and callbacks to this forwarder. No WINDOW_UPDATE/credit protocol or UDP forwarding in this stage.
+
+## Remote Tunnel checkpoint — archive 503: TCP bridge composition
+
+- Added `FlatTunnelTcpBridge` as the event-loop adapter composing `FlatTunnelTcpOpenManager` and `FlatTunnelTcpForwarder`.
+- Routes authenticated TCP_OPEN, TCP_DATA, TCP_SHUTDOWN_WRITE, TCP_CLOSE and peer-close events; owns connected destination sockets after successful attach.
+- Emits protocol-valid TCP_OPENED responses (success includes the numeric destination port; failures have nonzero status and zero port).
+- Preserves bounded backpressure: inbound `TCP_DATA` returns `-2` when the bridge cannot accept it; outbound data remains queued when the host callback returns `1`.
+- Added `flvm#162` loopback integration coverage for DNS/open, bidirectional payloads, half-close and cleanup.
+
+**Remaining integration:** the concrete `FlatTunnelWsRelay` host must instantiate the bridge and route its callbacks. The bridge is a tested composition layer, not yet a complete production relay. Listener/accept, WINDOW_UPDATE, UDP and executable/config/CLI remain future work.

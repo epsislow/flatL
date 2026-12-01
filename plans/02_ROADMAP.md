@@ -2461,3 +2461,16 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - Added `flvm#161` with a real loopback socket pair, bidirectional payloads, callback backpressure retry, both half-close directions and cleanup/accounting checks.
 
 **Integration boundary:** this primitive is not yet automatically wired into `FlatTunnelWsRelay` or `FlatTunnelTcpOpenManager`. The host must route `TCP_DATA`, `TCP_SHUTDOWN_WRITE`, `TCP_CLOSE` and peer-close events, and drive the forwarder poll. `WINDOW_UPDATE`, UDP forwarding and relay executable/config/CLI remain future stages.
+
+
+## Remote Tunnel TCP bridge (archive 503)
+
+- [x] Compose `FlatTunnelTcpOpenManager` and `FlatTunnelTcpForwarder` behind `FlatTunnelTcpBridge`.
+- [x] Route authenticated TCP_OPEN, TCP_DATA, TCP_SHUTDOWN_WRITE, TCP_CLOSE and peer disconnect events.
+- [x] Emit TCP_OPENED success/failure with protocol-valid status/port fields and transfer connected socket ownership into the forwarder.
+- [x] Preserve bounded inbound/outbound backpressure semantics and owner-thread polling.
+- [x] Add `flvm#162` end-to-end loopback bridge coverage.
+- [ ] Wire the bridge callbacks into the concrete `FlatTunnelWsRelay` host and add an actual WebSocket peer-to-destination integration test.
+- [ ] Add TCP listener/accept channels, WINDOW_UPDATE credit accounting and UDP forwarding.
+
+**Archive 503 boundary:** the composition adapter is implemented and tested, but the existing WebSocket relay host still has to instantiate it and route callbacks. It is not yet a turnkey network relay.

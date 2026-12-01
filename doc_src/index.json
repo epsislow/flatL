@@ -351,6 +351,11 @@
       "id": "tunnel-tcp-forwarder",
       "label": "Remote Tunnel TCP forwarder",
       "file": "TUNNEL_TCP_FORWARDER.md"
+    },
+    {
+      "id": "tunnel-tcp-bridge",
+      "label": "Remote Tunnel TCP bridge",
+      "file": "TUNNEL_TCP_BRIDGE.md"
     }
   ]
 }

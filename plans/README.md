@@ -246,3 +246,5 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [112 — Remote Tunnel TCP_OPEN Orchestration](112_REMOTE_TUNNEL_TCP_OPEN_ORCHESTRATION.md): connects authenticated TCP_OPEN requests to bounded async DNS and pinned nonblocking connect, retaining per-peer/channel lifecycle through close.
 
 - [113 — Remote Tunnel TCP Forwarder](113_REMOTE_TUNNEL_TCP_FORWARDER.md): bounded bidirectional TCP stream queues, partial writes, callback backpressure and half-close lifecycle.
+
+- [114 — Remote Tunnel TCP bridge](114_REMOTE_TUNNEL_TCP_BRIDGE.md): composes TCP_OPEN orchestration and bounded bidirectional forwarding behind one relay-loop adapter.

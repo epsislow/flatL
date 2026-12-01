@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 162
+desc = "Remote Tunnel TCP bridge integrates authenticated open, destination forwarding, peer data and half-close"
+kind = "exec"
+cmd = "make -s test-tunnel-tcp-bridge TEST_BIN={tmp}/tunnel_tcp_bridge_test && {tmp}/tunnel_tcp_bridge_test"
+expect_exit = 0
+stdout_contains = "tunnel-tcp-bridge-validated"
