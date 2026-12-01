@@ -1,0 +1,19 @@
+# Multi-tenant example. Replace every placeholder with a unique random token.
+# Store the resulting file with POSIX permissions 0600 or stricter.
+# TLS is not terminated by this process; use a trusted TLS reverse proxy.
+listen_host = 127.0.0.1
+listen_port = 8765
+
+tenant = alpha|replace-alpha-token-with-32-random-bytes|api.alpha.example|8000-8005
+tenant = alpha|replace-alpha-token-with-32-random-bytes|db.alpha.example|9000-9005
+tenant = beta|replace-beta-token-with-32-random-bytes|api.beta.example|8000-8005
+
+# Shared address-class restrictions apply to all tenants.
+allow_private_addresses = false
+allow_loopback_addresses = false
+allow_link_local_addresses = false
+allow_ip_literals = true
+
+enable_tcp_listen = false
+enable_udp = true
+enable_udp_dns = true

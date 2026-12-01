@@ -341,6 +341,9 @@ static void relay_peer_error(void *context, int code, const char *message) {
 static int relay_verify_auth(const unsigned char *token, size_t length, void *context) {
     RelayPeerSlot *slot = (RelayPeerSlot *)context;
     FlatTunnelWsRelay *relay = slot->relay;
+    if (relay->callbacks.verify_auth_peer)
+        return relay->callbacks.verify_auth_peer(relay->callback_context, slot->id,
+                                                  token, length);
     return relay->callbacks.verify_auth(token, length, relay->callback_context);
 }
 
@@ -599,7 +602,7 @@ int flat_tunnel_ws_relay_start(const char *host, uint16_t port,
     if (out_relay) *out_relay = NULL;
     if (out_bound_port) *out_bound_port = 0;
     if (!host || !config || !out_relay || !out_bound_port ||
-        !config->callbacks.verify_auth) {
+        (!config->callbacks.verify_auth && !config->callbacks.verify_auth_peer)) {
         relay_error(error, error_capacity, "invalid tunnel relay arguments");
         return -1;
     }

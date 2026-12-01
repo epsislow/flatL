@@ -1,0 +1,38 @@
+# Copy to /etc/flatl/relay.conf and chmod 600.
+# TLS is not terminated by this process. Expose it only behind a trusted
+# TLS reverse proxy, or bind to loopback for local development.
+listen_host = 127.0.0.1
+listen_port = 8765
+auth_token = replace-with-a-random-secret-at-least-16-chars
+
+# Exact hostnames/IP literals and port ranges only. No wildcard hosts.
+allow_host = 127.0.0.1
+allow_host = localhost
+allow_port = 8000-8100
+
+allow_private_addresses = true
+allow_loopback_addresses = true
+allow_link_local_addresses = false
+allow_ip_literals = true
+
+enable_tcp_listen = true
+enable_udp = true
+enable_udp_dns = true
+
+tcp_max_channels = 256
+tcp_channel_buffer = 262144
+tcp_total_buffer = 16777216
+tcp_window_bytes = 65536
+tcp_session_window_bytes = 4194304
+max_listeners = 16
+max_accepted_sockets = 256
+udp_max_sockets = 128
+udp_max_sockets_per_peer = 16
+udp_max_datagram_bytes = 65507
+dns_workers = 2
+
+max_peers = 64
+max_frame_bytes = 1048576
+peer_queue_bytes = 2097152
+peer_queue_frames = 128
+total_queue_bytes = 16777216

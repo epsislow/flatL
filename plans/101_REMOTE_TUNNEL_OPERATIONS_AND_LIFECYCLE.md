@@ -110,3 +110,22 @@ workflow from currently available functionality.
 6. Replace provisional operational guidance with exact tested commands and
    full hosted/self-hosted deployment examples.
 7. Validate browser-to-browser and browser-to-native TCP/UDP use.
+
+
+## Status update — archive 512
+
+The native standalone relay is now implemented as `bin/flat-tunnel-relay`
+on POSIX. Build with `make flat-tunnel-relay`; validate with
+`bin/flat-tunnel-relay --config FILE --check-config`; run in the foreground
+with `bin/flat-tunnel-relay --config FILE`. The current config schema and
+security boundary are documented in
+`doc_src/REMOTE_TUNNEL_RELAY_SERVICE.md`. The service composes the existing
+WebSocket relay, TCP bridge and destination policy, supports optional TCP
+listeners and UDP/DNS, uses a shared constant-time-checked token, and shuts
+down on SIGINT/SIGTERM. SIGUSR1 prints sanitized resource statistics.
+
+Remaining: built-in TLS, tenant-aware auth/provider and token rotation, HTTP
+health endpoint, Windows service integration, and FLEditor Remote Tunnel
+settings/Connect/Disconnect. The service is plain WebSocket and must remain
+behind a trusted TLS-terminating reverse proxy outside loopback development.
+The Local Simulator remains independent. See Plan 122.

@@ -330,6 +330,7 @@ help:
 	@echo "  make fbdump       bytecode disassembler only"
 	@echo "  make flvm         rebuild VM only"
 	@echo "  make flc          rebuild compiler only"
+	@echo "  make flat-tunnel-relay  build standalone native FLT1 WebSocket relay service (POSIX)"
 	@echo "  make raw-tcp-echo-demo  build POSIX two-process TCP echo demonstration host"
 	@echo "  make flatl        rebuild driver (compile/run/crun) only"
 	@echo "  make mkfb         rebuild fixture helper only"
@@ -1680,3 +1681,35 @@ test-tunnel-udp-bridge:
 test-tunnel-udp-dns:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/165_tunnel_udp_dns_resolver/tunnel_udp_dns_test.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_destination_policy.c src/net/flat_tcp_transport.c src/common/flat_time.c $(LDFLAGS) -pthread $(if $(filter Windows_NT,$(OS)),-lws2_32,)
+
+# Standalone native FLT1 WebSocket relay service (TLS is terminated by a trusted proxy).
+ifneq ($(OS),Windows_NT)
+.PHONY: flat-tunnel-relay
+flat-tunnel-relay: $(BINDIR)/flat-tunnel-relay$(EXEEXT)
+$(BINDIR)/flat-tunnel-relay$(EXEEXT): src/tunnel/flat_tunnel_relay_main.c \
+        src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c \
+        src/tunnel/flat_tunnel_session.c \
+        src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_tcp_bridge.c \
+        src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_tcp_forward.c \
+        src/tunnel/flat_tunnel_tcp_listener.c src/tunnel/flat_tunnel_udp_bridge.c \
+        src/net/flat_udp_transport.c src/tunnel/flat_tunnel_connector.c \
+        src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_destination_policy.c \
+        src/net/flat_tcp_transport.c src/common/flat_io_reactor.c src/common/flat_time.c \
+        src/http/flat_ws_server_transport.c \
+        src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c \
+        src/common/flat_hash.c external/hash/WjCryptLib_Md5.c \
+        external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c \
+        external/hash/WjCryptLib_Sha512.c | $(BINDIR)
+	@$(call step_begin,flat-tunnel-relay)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -Isrc/http -o $@ $^ $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS)
+	@$(call step_end)
+else
+.PHONY: flat-tunnel-relay
+flat-tunnel-relay:
+	@echo "flat-tunnel-relay is currently supported on POSIX hosts only"
+endif
+
+# The standalone relay is a native deliverable and is built by the default POSIX all target.
+ifneq ($(OS),Windows_NT)
+all: $(BINDIR)/flat-tunnel-relay$(EXEEXT)
+endif

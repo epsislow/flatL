@@ -386,6 +386,21 @@
       "id": "tunnel-udp-dns",
       "label": "Remote Tunnel UDP DNS resolution and destination pinning",
       "file": "TUNNEL_UDP_DNS.md"
+    },
+    {
+      "id": "remote-tunnel-relay-service",
+      "label": "Standalone Remote Tunnel relay service",
+      "file": "REMOTE_TUNNEL_RELAY_SERVICE.md"
+    },
+    {
+      "id": "tunnel-tenant-isolation",
+      "label": "Remote Tunnel tenant authentication and isolation",
+      "file": "TUNNEL_TENANT_ISOLATION.md"
+    },
+    {
+      "id": "tunnel-runtime-security-management",
+      "label": "Remote Tunnel runtime security management",
+      "file": "TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md"
     }
   ]
 }

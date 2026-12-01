@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 167
+desc = "Standalone relay supports distinct tenant bearer tokens, exact per-tenant host/port rules, rejects duplicate credentials and forbids mixing tenant and legacy authentication"
+kind = "exec"
+cmd = "make -s flat-tunnel-relay && chmod 600 test/cases/flvm/167_tunnel_tenant_auth/tenant-valid.conf && bin/flat-tunnel-relay --config test/cases/flvm/167_tunnel_tenant_auth/tenant-valid.conf --check-config | grep -q 'tenants=2 per_tenant_peer_limit=16' && chmod 600 test/cases/flvm/167_tunnel_tenant_auth/tenant-duplicate-token.conf && ! bin/flat-tunnel-relay --config test/cases/flvm/167_tunnel_tenant_auth/tenant-duplicate-token.conf --check-config && chmod 600 test/cases/flvm/167_tunnel_tenant_auth/tenant-mixed-legacy.conf && ! bin/flat-tunnel-relay --config test/cases/flvm/167_tunnel_tenant_auth/tenant-mixed-legacy.conf --check-config"
+expect_exit = 0
+stdout_contains = ""

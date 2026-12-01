@@ -12,6 +12,11 @@ typedef struct FlatTunnelTcpBridge FlatTunnelTcpBridge;
 
 typedef struct FlatTunnelWsRelayCallbacks {
     FlatTunnelAuthVerify verify_auth;
+    /* Optional identity-aware verifier. It supersedes verify_auth when set and
+     * receives the stable peer id so hosts can bind an authenticated tenant
+     * identity to that peer before authorization callbacks run. */
+    int (*verify_auth_peer)(void *context, uint64_t peer_id,
+                            const unsigned char *token, size_t token_length);
     void (*on_peer_open)(void *context, uint64_t peer_id);
     void (*on_peer_message)(void *context, uint64_t peer_id,
                             const FlatTunnelMessage *message);

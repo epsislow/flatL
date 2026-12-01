@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 168
+desc = "Standalone relay rejects an invalid SIGHUP security reload without stopping, then accepts a valid replacement while keeping the listener running"
+kind = "exec"
+cmd = "set -e; make -s flat-tunnel-relay; d=$(mktemp -d); sed 's/listen_port = 8765/listen_port = 0/' test/cases/flvm/167_tunnel_tenant_auth/tenant-valid.conf > \"$d/relay.conf\"; cp \"$d/relay.conf\" \"$d/valid.conf\"; sed 's/alpha-token-secret-0001/alpha-token-rotated-0001/g' \"$d/valid.conf\" > \"$d/rotated.conf\"; cp \"$d/valid.conf\" \"$d/transport.conf\"; echo max_peers = 65 >> \"$d/transport.conf\"; chmod 600 \"$d/relay.conf\"; bin/flat-tunnel-relay --config \"$d/relay.conf\" >\"$d/out\" 2>\"$d/log\" & pid=$!; trap 'kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf \"$d\"' EXIT; sleep 1; echo invalid_setting = true >> \"$d/relay.conf\"; kill -HUP $pid; sleep 1; grep -q 'security config reload rejected' \"$d/log\"; cp \"$d/transport.conf\" \"$d/relay.conf\"; kill -HUP $pid; sleep 1; grep -q 'transport settings require restart' \"$d/log\"; cp \"$d/rotated.conf\" \"$d/relay.conf\"; kill -HUP $pid; sleep 1; grep -q 'security config reload complete' \"$d/log\"; kill -TERM $pid; wait $pid"
+expect_exit = 0
+stdout_contains = ""

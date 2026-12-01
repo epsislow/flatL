@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 166
+desc = "Standalone Remote Tunnel relay executable validates strict bounded configuration, enforces secret-safe permissions, starts a loopback WebSocket listener, shuts down gracefully, and rejects invalid settings"
+kind = "exec"
+cmd = "make -s flat-tunnel-relay && bin/flat-tunnel-relay --version && bin/flat-tunnel-relay --config examples/remote_tunnel/relay.conf.example --check-config && tmp={tmp}/relay-invalid.conf && cp examples/remote_tunnel/relay.conf.example $tmp && chmod 600 $tmp && printf '\\nunknown_setting = true\\n' >> $tmp && ! bin/flat-tunnel-relay --config $tmp --check-config && cp examples/remote_tunnel/relay.conf.example $tmp && sed 's/tcp_total_buffer = 16777216/tcp_total_buffer = 100000/' $tmp > {tmp}/relay-bounds.conf && chmod 600 {tmp}/relay-bounds.conf && ! bin/flat-tunnel-relay --config {tmp}/relay-bounds.conf --check-config && chmod 644 $tmp && ! bin/flat-tunnel-relay --config $tmp --check-config && sed 's/listen_port = 8765/listen_port = 0/' examples/remote_tunnel/relay.conf.example > {tmp}/relay-runtime.conf && chmod 600 {tmp}/relay-runtime.conf && (bin/flat-tunnel-relay --config {tmp}/relay-runtime.conf > {tmp}/relay.log 2>&1 & pid=$!; sleep 1; kill -TERM $pid; wait $pid; grep -q 'listening on 127.0.0.1:' {tmp}/relay.log)"
+expect_exit = 0
+stdout_contains = "configuration valid:"
