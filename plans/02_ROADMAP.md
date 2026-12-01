@@ -2515,3 +2515,17 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Add session-aggregate credit, UDP datagram flow control, TCP listener/accept channels, standalone relay configuration/CLI and FLEditor Remote Tunnel Connect/Disconnect.
 
 **Archive 507 boundary:** channel-scoped TCP flow control is implemented; session-aggregate and UDP credit are not. The relay is still an in-process native component rather than a standalone production service.
+
+
+## Remote Tunnel checkpoint — archive 508: session-aggregate TCP flow control
+
+- [x] Add bounded `session_window_bytes` configuration alongside per-channel `window_bytes`.
+- [x] Track aggregate receive/send credit per authenticated peer session, shared across channels.
+- [x] Define `WINDOW_UPDATE channel_id=0` as session-scoped credit without changing the payload schema.
+- [x] Require both session and channel send credit before reading/staging destination TCP bytes.
+- [x] Consume session and channel send credit only after outbound callback acceptance.
+- [x] Consume session and channel receive credit on inbound TCP_DATA; replenish after successful destination writes.
+- [x] Return discarded queued receive bytes to the session window when a channel closes while sibling channels remain.
+- [ ] Add UDP datagram flow control, TCP listener/accept channels, standalone relay configuration/CLI and FLEditor Remote Tunnel Connect/Disconnect.
+
+**Archive 508 boundary:** TCP flow control now has both per-channel and per-peer-session byte windows. `WINDOW_UPDATE` uses `channel_id=0` for the session aggregate and nonzero channel IDs for individual channels. UDP flow control and listener/accept are not included.

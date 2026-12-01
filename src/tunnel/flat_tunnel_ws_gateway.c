@@ -137,6 +137,13 @@ int flat_tunnel_ws_gateway_receive(FlatTunnelWsGateway *gateway,
     if (gateway->state != FLAT_TUNNEL_WS_GATEWAY_AUTHENTICATED)
         return gateway_fail(gateway, -2, "unexpected FLT1 gateway state");
 
+    /* Client-created channels occupy the low half of the ID space. The high
+     * half is reserved for relay-assigned TCP_ACCEPTED peer channels. */
+    if ((message.type == FLAT_TUNNEL_TCP_OPEN ||
+         message.type == FLAT_TUNNEL_TCP_LISTEN ||
+         message.type == FLAT_TUNNEL_UDP_BIND) &&
+        (message.channel_id & 0x80000000u))
+        return gateway_fail(gateway, -2, "client channel ID uses relay-reserved range");
     if (message.type == FLAT_TUNNEL_PING) {
         response = message;
         response.type = FLAT_TUNNEL_PONG;

@@ -3191,3 +3191,27 @@ controls. Local Simulator remains independent.
 - Validation: `make -j2 all`; `flvm[141-162]` 22/22; all `flvm` 162/162 was attempted but the grouped runner exceeded the 300-second execution limit at test #57; focused forwarder and bridge ASan+UBSan+leak checks passed; `make docs`; `make fleditor-smoke`; `make fleditor-examples-smoke` (35 examples).
 
 **Boundary:** per-channel TCP byte credit is implemented. Session-aggregate credit, UDP flow control, TCP listener/accept channels, standalone relay service/config/CLI and FLEditor Remote Tunnel Connect/Disconnect remain separate work.
+
+
+## Remote Tunnel checkpoint — archive 508: session-aggregate TCP flow control
+
+- Added `session_window_bytes` to `FlatTunnelTcpForwardConfig`; zero disables aggregate accounting, while a positive value enables one bounded credit ledger per peer session.
+- `WINDOW_UPDATE` with `channel_id=0` now grants aggregate session credit; nonzero IDs continue to grant per-channel credit.
+- Destination reads require both channel and session credit, and accepted outbound bytes consume both.
+- Peer-to-destination data consumes both receive ledgers; successful destination writes replenish both. Queued bytes discarded on channel close are returned to a still-active peer session when possible.
+- The bridge advertises session credit once after the first successful `TCP_OPENED`, then advertises each channel window. The WebSocket relay now dispatches authenticated `WINDOW_UPDATE` frames into the attached bridge, including `channel_id=0`.
+- Validation is recorded in Plan 118 and tests `flvm#161`/`flvm#162`.
+
+
+## Remote Tunnel checkpoint — archive 509: TCP listener / accepted channels
+
+- Added bounded native `FlatTunnelTcpListenerManager` for authenticated `TCP_LISTEN` / `TCP_STOP_LISTENER`, ephemeral port reporting, nonblocking accept polling, peer teardown and accepted-channel quotas.
+- Integrated listener operations into `FlatTunnelTcpBridge`. Accepted sockets attach to the same TCP forwarder as outbound `TCP_OPEN` channels, inheriting bounded bidirectional queues and the existing per-channel/session flow-control implementation.
+- Added relay `authorize_tcp_listen`, deny-by-default. The relay rejects listener requests unless the host explicitly authorizes the bind address and port.
+- Reserved high-bit channel IDs (`0x80000000..0xfffffffe`) for relay-assigned accepted channels; client-created TCP_OPEN/TCP_LISTEN/UDP_BIND requests using this range are rejected by the gateway.
+- Added `flvm#163` for a real loopback listener/accept lifecycle and extended `flvm#156` to exercise authorization and TCP_ACCEPTED over a real authenticated WebSocket relay.
+- Added plan 119 and TCP listener documentation.
+
+**Validation:** `make -j2 all`; `bin/run_tests 'flvm[141-163]' -v -e` (23/23 PASS).
+
+**Boundary:** native TCP listener/accept is now integrated into the relay bridge, but a standalone relay executable/config/CLI, UDP forwarding, and FLEditor Remote Tunnel Connect/Disconnect controls remain future work. Remote listener exposure requires a host-supplied strict `authorize_tcp_listen` callback.

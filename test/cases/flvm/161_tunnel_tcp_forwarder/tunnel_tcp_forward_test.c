@@ -16,10 +16,10 @@ int main(void){
  CHECK(flat_tcp_platform_init()==0);CHECK(flat_tcp_address_parse("127.0.0.1",0,&a)==0);CHECK(flat_tcp_socket_listen(&a,8,&listener,&bound)==0);
  CHECK(flat_tcp_socket_create_for_address(&bound,&client)==0);cr=flat_tcp_socket_connect(client,&bound);CHECK(cr==0||cr==1);
  for(i=0;i<1000&&accepted==FLAT_TCP_INVALID_DESCRIPTOR;i++){(void)flat_tcp_socket_accept(listener,&accepted,NULL);if(accepted==FLAT_TCP_INVALID_DESCRIPTOR)pause_ms(1);}CHECK(accepted!=FLAT_TCP_INVALID_DESCRIPTOR);
- memset(&cfg,0,sizeof cfg);cfg.max_channels=4;cfg.per_channel_buffer_bytes=64;cfg.total_buffer_bytes=128;cfg.io_budget_bytes=32;cfg.window_bytes=64;
+ memset(&cfg,0,sizeof cfg);cfg.max_channels=4;cfg.per_channel_buffer_bytes=64;cfg.total_buffer_bytes=128;cfg.io_budget_bytes=32;cfg.window_bytes=64;cfg.session_window_bytes=96;
  memset(&cb,0,sizeof cb);cb.send_data=send_data;cb.send_shutdown_write=send_shutdown;cb.send_window_update=send_window;cb.on_event=on_event;memset(&st,0,sizeof st);
- f=flat_tunnel_tcp_forward_create(&cfg,&cb,&st);CHECK(f!=NULL);CHECK(flat_tunnel_tcp_forward_attach(f,7,11,accepted)==0);accepted=FLAT_TCP_INVALID_DESCRIPTOR;
- CHECK(flat_tunnel_tcp_forward_attach(f,7,11,client)==1);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,11,64)==0);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,11,1)==-1);
+ f=flat_tunnel_tcp_forward_create(&cfg,&cb,&st);CHECK(f!=NULL);CHECK(flat_tunnel_tcp_forward_attach(f,7,11,accepted)==0);accepted=FLAT_TCP_INVALID_DESCRIPTOR;CHECK(flat_tunnel_tcp_forward_advertise_session_window(f,7)==0);CHECK(flat_tunnel_tcp_forward_advertise_session_window(f,7)==0);
+ CHECK(flat_tunnel_tcp_forward_attach(f,7,11,client)==1);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,11,64)==0);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,11,1)==-1);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,0,96)==0);CHECK(flat_tunnel_tcp_forward_add_peer_credit(f,7,0,1)==-1);
  memset(fill,'q',sizeof fill);CHECK(flat_tunnel_tcp_forward_peer_data(f,7,11,fill,sizeof fill)==0);
  CHECK(flat_tunnel_tcp_forward_peer_data(f,7,11,(const unsigned char*)"x",1)==-1);
  CHECK(flat_tunnel_tcp_forward_buffered(f)==sizeof fill);

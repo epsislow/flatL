@@ -371,6 +371,11 @@
       "id": "tunnel-relay-inbound-backpressure",
       "label": "Remote Tunnel relay inbound backpressure",
       "file": "TUNNEL_RELAY_INBOUND_BACKPRESSURE.md"
+    },
+    {
+      "id": "tunnel-tcp-listener",
+      "label": "Remote Tunnel TCP listener and accepted channels",
+      "file": "TUNNEL_TCP_LISTENER.md"
     }
   ]
 }

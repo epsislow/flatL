@@ -1,6 +1,6 @@
 suite = "flvm"
 id = 156
-desc = "Native tunnel relay manages authenticated WebSocket peers and drives an attached TCP bridge through real destination forwarding"
+desc = "Native tunnel relay manages authenticated WebSocket peers and drives an attached TCP bridge through real destination forwarding and routes WINDOW_UPDATE into the bridge and enforces authorized TCP_LISTEN/ACCEPT over WebSocket"
 kind = "exec"
 cmd = "make -s test-tunnel-ws-relay TEST_BIN={tmp}/tunnel_ws_relay_test && {tmp}/tunnel_ws_relay_test"
 expect_exit = 0

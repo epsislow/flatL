@@ -22,7 +22,8 @@ typedef struct FlatTunnelTcpForwardConfig {
     size_t per_channel_buffer_bytes; /* each direction, 1..16 MiB */
     size_t total_buffer_bytes;       /* aggregate queued bytes, 1..256 MiB */
     size_t io_budget_bytes;          /* per channel per poll, 1..1 MiB */
-    size_t window_bytes;             /* 0=legacy unlimited; otherwise 1..16 MiB */
+    size_t window_bytes;             /* 0=legacy unlimited; otherwise 1..16 MiB per channel */
+    size_t session_window_bytes;    /* 0=disabled; otherwise 1..256 MiB aggregate per peer */
 } FlatTunnelTcpForwardConfig;
 
 typedef struct FlatTunnelTcpForwardCallbacks {
@@ -53,8 +54,11 @@ int flat_tunnel_tcp_forward_attach(FlatTunnelTcpForwarder *forwarder,
 int flat_tunnel_tcp_forward_peer_data(FlatTunnelTcpForwarder *forwarder,
                                       uint64_t peer_id, uint32_t channel_id,
                                       const unsigned char *data, size_t length);
-/* Add credit granted by the peer for destination->peer TCP_DATA. Rejects
- * zero/overflow/credit above the configured window. */
+/* Advertise the session receive window once per peer (WINDOW_UPDATE channel 0). */
+int flat_tunnel_tcp_forward_advertise_session_window(FlatTunnelTcpForwarder *forwarder,
+                                                       uint64_t peer_id);
+/* Add channel credit (nonzero channel) or session credit (channel 0) granted
+ * by the peer for destination->peer TCP_DATA. Rejects zero/overflow. */
 int flat_tunnel_tcp_forward_add_peer_credit(FlatTunnelTcpForwarder *forwarder,
                                              uint64_t peer_id, uint32_t channel_id,
                                              uint32_t credit);

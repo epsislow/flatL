@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 163
+desc = "Remote Tunnel TCP_LISTEN creates bounded native listeners, accepts connections with relay-assigned channel IDs, and pauses at accepted quota, resumes after release, and cleans up listener and accepted quotas"
+kind = "exec"
+cmd = "make -s test-tunnel-tcp-listener TEST_BIN={tmp}/tunnel_tcp_listener_test && {tmp}/tunnel_tcp_listener_test"
+expect_exit = 0
+stdout_contains = "tunnel-tcp-listener-validated"

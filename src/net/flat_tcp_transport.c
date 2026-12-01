@@ -342,6 +342,19 @@ int flat_tcp_socket_get_local_address(FlatTcpDescriptor descriptor, FlatTcpAddre
 int flat_tcp_socket_get_remote_address(FlatTcpDescriptor descriptor, FlatTcpAddress *out) {
     return tcp_get_address(descriptor, out, 1);
 }
+int flat_tcp_address_format(const FlatTcpAddress *address, char *output, size_t capacity) {
+    const void *source;
+    int family;
+    if (!address || !output || !capacity) return -1;
+    if (address->family == 4) { family = AF_INET; source = address->address; }
+    else if (address->family == 6) { family = AF_INET6; source = address->address; }
+    else return -1;
+    #ifdef _WIN32
+    return inet_ntop(family, source, output, capacity) ? 0 : -1;
+#else
+    return inet_ntop(family, source, output, (socklen_t)capacity) ? 0 : -1;
+#endif
+}
 int flat_tcp_socket_close(FlatTcpDescriptor descriptor) {
     if (descriptor == FLAT_TCP_INVALID_DESCRIPTOR) return -1;
     return tcp_close(tcp_native(descriptor)) == 0 ? 0 : -1;

@@ -176,6 +176,19 @@ static int run_pair(const char *token, const char *expected, int should_auth) {
     CHECK(flat_tunnel_ws_gateway_send(gateway, &message) == 0);
     CHECK(pump(&link, client, gateway) == 0);
     CHECK(link.client_messages == 1);
+
+    /* Relay-assigned accepted-channel IDs are not valid for client-created
+     * listener/open operations. */
+    memset(&message, 0, sizeof message);
+    message.type = FLAT_TUNNEL_TCP_LISTEN;
+    message.channel_id = 0x80000000u;
+    message.host = (const unsigned char *)"127.0.0.1";
+    message.host_length = 9;
+    message.port = 0;
+    message.backlog = 8;
+    CHECK(flat_tunnel_ws_adapter_send(client, &message) == FLAT_TUNNEL_WS_ADAPTER_OK);
+    CHECK(pump(&link, client, gateway) == 0);
+    CHECK(flat_tunnel_ws_gateway_state(gateway) == FLAT_TUNNEL_WS_GATEWAY_FAILED);
     flat_tunnel_ws_gateway_transport_closed(gateway);
     flat_tunnel_ws_adapter_transport_closed(client);
     CHECK(flat_tunnel_ws_gateway_state(gateway) == FLAT_TUNNEL_WS_GATEWAY_CLOSED);

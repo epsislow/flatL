@@ -22,6 +22,11 @@ typedef struct FlatTunnelWsRelayCallbacks {
     int (*authorize_tcp_open)(void *context, uint64_t peer_id,
                               const unsigned char *host, uint16_t host_length,
                               uint16_t port);
+    /* TCP_LISTEN is deny-by-default; explicitly authorize the requested bind
+     * address/port before a native listener can be created. */
+    int (*authorize_tcp_listen)(void *context, uint64_t peer_id,
+                                const unsigned char *host, uint16_t host_length,
+                                uint16_t port);
     void (*on_peer_close)(void *context, uint64_t peer_id);
     void (*on_peer_error)(void *context, uint64_t peer_id, int code,
                           const char *message);

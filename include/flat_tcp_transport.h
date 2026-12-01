@@ -35,6 +35,8 @@ int flat_tcp_platform_cleanup(void);
  * runtime resolver queue, never synchronously by this transport layer. A NULL
  * host or "*" selects the IPv4 wildcard address. */
 int flat_tcp_address_parse(const char *host, uint16_t port, FlatTcpAddress *out);
+/* Format a numeric peer address without its port. */
+int flat_tcp_address_format(const FlatTcpAddress *address, char *output, size_t capacity);
 
 /* Nonblocking TCP operations. connect returns 0 when connected immediately,
  * 1 when the handshake is in progress, and -1 on failure. */

@@ -1,14 +1,6 @@
 # Remote Tunnel — Operations, Configuration and Lifecycle
 
-> **Implementation status in archive 485:** the remote tunnel is not yet a
-> runnable feature. The repository currently contains the `FLT1` frame codec
-> and the `FlatTunnelSession` / channel-lifecycle primitives only. There is no
-> WebSocket tunnel client, relay listener/forwarder, FLEditor Connect/Disconnect
-> control, relay configuration parser, or relay executable. Consequently,
-> there is no real command or setting that can start or stop a remote tunnel
-> today. This document defines the operator workflow and safety contract that
-> the implementation must satisfy; it must not be read as instructions for a
-> currently available command.
+> **Implementation status in archive 509:** native authenticated WebSocket relay peers, TCP_OPEN forwarding, per-channel/session flow control, and authorized TCP_LISTEN/ACCEPT channels are implemented as library components. The repository still does not provide a standalone relay executable/config/CLI or FLEditor Remote Tunnel Connect/Disconnect controls. This remains an implementation and deployment guide, not a claim that a turnkey remote tunnel can already be started from FLEditor.
 
 This document is deliberately operational: it describes who starts which
 component, where connection settings belong, what stop means, how credentials
@@ -242,7 +234,7 @@ Available in the repository:
 - native in-process WebSocket relay peer management with bounded per-peer/aggregate outbound queues, control-capacity reservation, incremental frame parsing and authenticated dispatch;
 - destination authorization, bounded asynchronous DNS resolution, pinned nonblocking TCP connect and the TCP open/forwarding bridge;
 - lossless inbound WebSocket pause/retry for complete messages when the TCP bridge reports bounded backpressure;
-- optional per-channel TCP `WINDOW_UPDATE` accounting in both directions, configured with `FlatTunnelTcpForwardConfig.window_bytes`;
+- optional per-channel TCP `WINDOW_UPDATE` accounting in both directions, configured with `FlatTunnelTcpForwardConfig.window_bytes`, plus an optional peer-session aggregate window using `session_window_bytes` and `channel_id=0`;
 - loopback integration coverage in `flvm#141`–`flvm#162`.
 
 Still not available as a complete product/service:

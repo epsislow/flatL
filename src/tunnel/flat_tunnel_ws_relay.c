@@ -260,11 +260,29 @@ static int relay_peer_message(void *context, const FlatTunnelMessage *message) {
                         "unable to queue destination-denied response");
             return 0;
         }
+        if (message->type == FLAT_TUNNEL_TCP_LISTEN &&
+            (!relay->callbacks.authorize_tcp_listen ||
+             relay->callbacks.authorize_tcp_listen(relay->callback_context, slot->id,
+                 message->host, message->host_length, message->port) != 0)) {
+            static const char denied[] = "TCP listener denied by relay policy";
+            FlatTunnelMessage response;
+            memset(&response, 0, sizeof response);
+            response.type = FLAT_TUNNEL_TCP_LISTENED;
+            response.channel_id = message->channel_id;
+            response.status = 1;
+            response.error = (const unsigned char *)denied;
+            response.error_length = (uint16_t)(sizeof denied - 1u);
+            (void)flat_tunnel_ws_gateway_send(slot->gateway, &response);
+            return 0;
+        }
         if (relay->tcp_bridge &&
             (message->type == FLAT_TUNNEL_TCP_OPEN ||
              message->type == FLAT_TUNNEL_TCP_DATA ||
              message->type == FLAT_TUNNEL_TCP_SHUTDOWN_WRITE ||
-             message->type == FLAT_TUNNEL_TCP_CLOSE)) {
+             message->type == FLAT_TUNNEL_TCP_CLOSE ||
+             message->type == FLAT_TUNNEL_TCP_LISTEN ||
+             message->type == FLAT_TUNNEL_TCP_STOP_LISTENER ||
+             message->type == FLAT_TUNNEL_WINDOW_UPDATE)) {
             int bridge_rc = flat_tunnel_tcp_bridge_message(relay->tcp_bridge,
                                                             slot->id, message);
             if (bridge_rc == -2)

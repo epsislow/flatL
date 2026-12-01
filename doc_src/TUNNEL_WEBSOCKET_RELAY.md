@@ -218,3 +218,26 @@ inbound full-message pause/retry mechanism remain independent safeguards.
 This implementation is per TCP channel. Session-aggregate credit, UDP flow
 control, listener/accept channels and a standalone production relay remain
 future work. See `TUNNEL_TCP_FORWARDER.md`, `TUNNEL_TCP_BRIDGE.md` and Plan 117.
+
+
+## Session-aggregate TCP flow control (archive 508)
+
+When `session_window_bytes` is configured on the attached TCP bridge, the
+relay uses `WINDOW_UPDATE` with `channel_id=0` for the aggregate credit shared
+by all TCP channels of one authenticated peer. The attached relay bridge dispatches authenticated `WINDOW_UPDATE` frames, including `channel_id=0`, rather than passing them to the generic peer callback. Each channel retains its own
+nonzero-channel window as well. A sender must have both credits before sending
+or staging TCP stream bytes; both are consumed on accepted delivery and
+replenished as the destination consumes inbound bytes. Session state is
+released after the peer's last TCP channel closes. This does not change the
+`WINDOW_UPDATE` payload (`credit:u32`) and does not add UDP flow control.
+
+
+## TCP listener authorization and accepted channels (archive 509)
+
+The relay routes `TCP_LISTEN` and `TCP_STOP_LISTENER` to an attached TCP bridge.
+A `TCP_LISTEN` request is denied unless `FlatTunnelWsRelayCallbacks.authorize_tcp_listen`
+is present and explicitly returns allow for the requested bind address and port.
+The callback must enforce the deployment's address/port policy; do not authorize
+public wildcard binds unless that exposure is intentional. Accepted channels
+are relay-assigned from the high-bit channel ID range and are forwarded through
+the attached TCP bridge.

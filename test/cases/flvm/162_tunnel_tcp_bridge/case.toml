@@ -1,6 +1,6 @@
 suite = "flvm"
 id = 162
-desc = "Remote Tunnel TCP bridge grants initial receive credit and routes peer WINDOW_UPDATE into bidirectional forwarding"
+desc = "Remote Tunnel TCP bridge grants initial channel and session receive credit and routes channel/session WINDOW_UPDATE into bidirectional forwarding"
 kind = "exec"
 cmd = "make -s test-tunnel-tcp-bridge TEST_BIN={tmp}/tunnel_tcp_bridge_test && {tmp}/tunnel_tcp_bridge_test"
 expect_exit = 0

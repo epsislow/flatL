@@ -5,6 +5,7 @@
 struct FlatTunnelTcpBridge {
     FlatTunnelTcpOpenManager *open;
     FlatTunnelTcpForwarder *forward;
+    FlatTunnelTcpListenerManager *listener;
     FlatTunnelTcpBridgeCallbacks callbacks;
     void *context;
     int closing_forward;
@@ -67,6 +68,7 @@ static void forward_event(void *context, uint64_t peer, uint32_t channel,
     if (b->callbacks.on_channel_event)
         b->callbacks.on_channel_event(b->context, peer, channel, name, error);
     if (event == FLAT_TUNNEL_TCP_FORWARD_CLOSED || event == FLAT_TUNNEL_TCP_FORWARD_ERROR) {
+        if (b->listener) flat_tunnel_tcp_listener_accepted_closed(b->listener, peer, channel);
         b->closing_forward = 1;
         if (b->suppress_all_peer_close != peer &&
             !(b->suppress_close_peer == peer && b->suppress_close_channel == channel))
@@ -74,6 +76,51 @@ static void forward_event(void *context, uint64_t peer, uint32_t channel,
         flat_tunnel_tcp_open_close_channel(b->open, peer, channel);
         b->closing_forward = 0;
     }
+}
+
+static int listener_accepted(void *context, uint64_t peer, uint32_t listener_channel,
+                             uint32_t peer_channel, FlatTcpDescriptor socket,
+                             const FlatTcpAddress *remote) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    FlatTunnelMessage m;
+    char host[64];
+    int rc;
+    if (!b || !remote || flat_tcp_address_format(remote, host, sizeof host) != 0) return -1;
+    memset(&m, 0, sizeof m);
+    m.type = FLAT_TUNNEL_TCP_ACCEPTED; m.channel_id = listener_channel;
+    m.related_channel_id = peer_channel; m.host = (const unsigned char *)host;
+    m.host_length = (uint16_t)strlen(host); m.port = remote->port;
+    rc = b->callbacks.send_message(b->context, peer, &m);
+    if (rc != 0) return -1;
+    if (flat_tunnel_tcp_forward_attach(b->forward, peer, peer_channel, socket) != 0) {
+        memset(&m, 0, sizeof m); m.type = FLAT_TUNNEL_TCP_CLOSE; m.channel_id = peer_channel;
+        (void)b->callbacks.send_message(b->context, peer, &m);
+        return -1;
+    }
+    if (b->forward_window_bytes) {
+        uint32_t window = (uint32_t)b->forward_window_bytes;
+        if (flat_tunnel_tcp_forward_advertise_session_window(b->forward, peer) != 0 ||
+            forward_send_window_update(b, peer, peer_channel, window) != 0) {
+            flat_tunnel_tcp_forward_close(b->forward, peer, peer_channel);
+            return 0;
+        }
+    }
+    if (b->callbacks.on_channel_event)
+        b->callbacks.on_channel_event(b->context, peer, peer_channel, "accepted", NULL);
+    return 0;
+}
+
+static void listener_result(void *context, uint64_t peer, uint32_t channel,
+                            int status, uint16_t port, const char *error) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    (void)send_control(b, peer, channel, FLAT_TUNNEL_TCP_LISTENED,
+                       status ? 1u : 0u, port, error);
+}
+
+static void listener_stopped(void *context, uint64_t peer, uint32_t channel) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    if (b->callbacks.on_channel_event)
+        b->callbacks.on_channel_event(b->context, peer, channel, "listener-stopped", NULL);
 }
 
 static void open_result(void *context, uint64_t peer, uint32_t channel,
@@ -90,6 +137,11 @@ static void open_result(void *context, uint64_t peer, uint32_t channel,
                 /* Advertise the bounded peer->destination receive window only
                  * after TCP_OPENED has been queued. */
                 uint32_t window = (uint32_t)b->forward_window_bytes;
+                if (b->forward_window_bytes &&
+                    flat_tunnel_tcp_forward_advertise_session_window(b->forward, peer) != 0) {
+                    flat_tunnel_tcp_forward_close(b->forward, peer, channel);
+                    return;
+                }
                 if (window && forward_send_window_update(b, peer, channel, window) != 0) {
                     flat_tunnel_tcp_forward_close(b->forward, peer, channel);
                     return;
@@ -144,7 +196,16 @@ FlatTunnelTcpBridge *flat_tunnel_tcp_bridge_create(
     memset(&oc, 0, sizeof oc);
     oc.on_result = open_result; oc.on_channel_close = open_channel_close;
     b->open = flat_tunnel_tcp_open_create(policy, &config->open, &oc, b);
-    if (!b->forward || !b->open) {
+    if (config->listener.max_listeners) {
+        FlatTunnelTcpListenerCallbacks lc;
+        memset(&lc, 0, sizeof lc);
+        lc.on_accepted = listener_accepted;
+        lc.on_listen_result = listener_result;
+        lc.on_listener_stopped = listener_stopped;
+        b->listener = flat_tunnel_tcp_listener_create(&config->listener, &lc, b);
+    }
+    if (!b->forward || !b->open || (config->listener.max_listeners && !b->listener)) {
+        flat_tunnel_tcp_listener_destroy(b->listener);
         flat_tunnel_tcp_forward_destroy(b->forward);
         flat_tunnel_tcp_open_destroy(b->open);
         free(b); return NULL;
@@ -157,6 +218,9 @@ int flat_tunnel_tcp_bridge_message(FlatTunnelTcpBridge *b, uint64_t peer,
     int rc;
     if (!b || !peer || !m) return -1;
     switch (m->type) {
+        case FLAT_TUNNEL_TCP_LISTEN:
+        case FLAT_TUNNEL_TCP_STOP_LISTENER:
+            return b->listener ? flat_tunnel_tcp_listener_message(b->listener, peer, m) : -1;
         case FLAT_TUNNEL_TCP_OPEN:
             rc = flat_tunnel_tcp_open_submit(b->open, peer, m);
             if (rc == 0) return 0;
@@ -171,7 +235,6 @@ int flat_tunnel_tcp_bridge_message(FlatTunnelTcpBridge *b, uint64_t peer,
         case FLAT_TUNNEL_TCP_SHUTDOWN_WRITE:
             return flat_tunnel_tcp_forward_peer_shutdown_write(b->forward, peer, m->channel_id);
         case FLAT_TUNNEL_WINDOW_UPDATE:
-            if (!m->channel_id) return -1;
             return flat_tunnel_tcp_forward_add_peer_credit(b->forward, peer, m->channel_id, m->credit);
         case FLAT_TUNNEL_TCP_CLOSE:
             b->suppress_close_peer = peer; b->suppress_close_channel = m->channel_id;
@@ -187,24 +250,28 @@ size_t flat_tunnel_tcp_bridge_poll(FlatTunnelTcpBridge *b) {
     size_t n;
     if (!b) return 0;
     n = flat_tunnel_tcp_open_poll(b->open, 0);
+    if (b->listener) n += flat_tunnel_tcp_listener_poll(b->listener);
     n += flat_tunnel_tcp_forward_poll(b->forward);
     return n;
 }
 void flat_tunnel_tcp_bridge_peer_closed(FlatTunnelTcpBridge *b, uint64_t peer) {
     if (!b || !peer) return;
     b->suppress_all_peer_close = peer;
+    if (b->listener) flat_tunnel_tcp_listener_peer_closed(b->listener, peer);
     flat_tunnel_tcp_open_peer_closed(b->open, peer);
     flat_tunnel_tcp_forward_peer_closed(b->forward, peer);
     b->suppress_all_peer_close = 0;
 }
 size_t flat_tunnel_tcp_bridge_channels(const FlatTunnelTcpBridge *b) {
-    return b ? flat_tunnel_tcp_open_channels(b->open) : 0;
+    return b ? flat_tunnel_tcp_open_channels(b->open) +
+        flat_tunnel_tcp_listener_accepted_count(b->listener) : 0;
 }
 size_t flat_tunnel_tcp_bridge_buffered(const FlatTunnelTcpBridge *b) {
     return b ? flat_tunnel_tcp_forward_buffered(b->forward) : 0;
 }
 void flat_tunnel_tcp_bridge_destroy(FlatTunnelTcpBridge *b) {
     if (!b) return;
+    flat_tunnel_tcp_listener_destroy(b->listener);
     flat_tunnel_tcp_open_destroy(b->open);
     flat_tunnel_tcp_forward_destroy(b->forward);
     free(b);

@@ -113,3 +113,12 @@ configuration/CLI, TLS termination, or FLEditor Connect/Disconnect controls.
 
 The client-side WebSocket framing/session adapter and its HELLO_ACK handling
 are documented separately in `TUNNEL_WEBSOCKET_ADAPTER.md`.
+
+## Relay-assigned TCP_ACCEPTED channel IDs (archive 509)
+
+Client-created channel IDs occupy `1..0x7fffffff`. The high-bit range
+`0x80000000..0xfffffffe` is reserved for relay-assigned accepted TCP channels.
+The relay rejects client-originated `TCP_OPEN`, `TCP_LISTEN`, and `UDP_BIND`
+requests using the reserved range. Once a client receives `TCP_ACCEPTED`, it
+uses the related channel ID for that accepted stream's `TCP_DATA`,
+`TCP_SHUTDOWN_WRITE`, `TCP_CLOSE`, and channel-scoped `WINDOW_UPDATE` messages.

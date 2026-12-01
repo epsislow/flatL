@@ -3,6 +3,7 @@
 
 #include "flat_tunnel_tcp_open.h"
 #include "flat_tunnel_tcp_forward.h"
+#include "flat_tunnel_tcp_listener.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,6 +14,8 @@ typedef struct FlatTunnelTcpBridge FlatTunnelTcpBridge;
 typedef struct FlatTunnelTcpBridgeConfig {
     FlatTunnelTcpOpenConfig open;
     FlatTunnelTcpForwardConfig forward;
+    /* Zero max_listeners disables remote TCP_LISTEN support. */
+    FlatTunnelTcpListenerConfig listener;
 } FlatTunnelTcpBridgeConfig;
 
 typedef struct FlatTunnelTcpBridgeCallbacks {

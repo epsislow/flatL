@@ -18,9 +18,20 @@ Set `window_bytes` to a nonzero value (no larger than the per-channel queue) to 
 
 The opposite direction starts with `window_bytes` of local receive credit. Incoming `TCP_DATA` beyond that credit is rejected as a protocol/state error, while local queue saturation within valid credit remains retryable backpressure. Once bytes have actually been written to the destination socket, the forwarder emits a channel-scoped `WINDOW_UPDATE` for exactly those bytes. Credit is bounded by the configured window; zero, unknown-channel and overflowing grants are rejected. The callback used for `WINDOW_UPDATE` must synchronously queue control messages. A zero `window_bytes` retains legacy unlimited-credit behavior for callers migrating incrementally.
 
+Set `session_window_bytes` to a nonzero value to add a second, peer-session-wide
+credit ledger shared by all channels belonging to that peer. It requires
+`window_bytes` to be enabled and is bounded to 256 MiB. The bridge advertises
+this window once per peer with `WINDOW_UPDATE` and `channel_id=0`; repeated
+channel opens do not re-advertise or reset it. Destination-to-peer reads require
+both channel and session credit, with bytes staged in all sibling channel queues
+counted against the shared budget. Peer-to-destination `TCP_DATA` consumes both
+receive windows, and successful destination writes replenish both. Closing one
+channel returns any still-queued inbound bytes to the session window when the
+peer has other channels; closing the final channel releases the session ledger.
+
 ## Integration boundary
 
-The forwarder owns attached socket descriptors. The relay host routes incoming `TCP_DATA`, `TCP_SHUTDOWN_WRITE`, `WINDOW_UPDATE` and `TCP_CLOSE` messages to the matching methods, enqueues outgoing `TCP_DATA`, `TCP_SHUTDOWN_WRITE` and `WINDOW_UPDATE` from callbacks, and calls `flat_tunnel_tcp_forward_poll()` regularly. This does not change the FLEditor in-memory virtual network.
+The forwarder owns attached socket descriptors. The relay host routes incoming `TCP_DATA`, `TCP_SHUTDOWN_WRITE`, `WINDOW_UPDATE` (channel 0 for the peer session, nonzero for a channel) and `TCP_CLOSE` messages to the matching methods, enqueues outgoing `TCP_DATA`, `TCP_SHUTDOWN_WRITE` and `WINDOW_UPDATE` from callbacks, and calls `flat_tunnel_tcp_forward_poll()` regularly. This does not change the FLEditor in-memory virtual network.
 
 ## Validation
 
