@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 171
+desc = "Authenticated FLT1 TCP client bridge maps runtime virtual peers to channels with bounded receive retry and bidirectional flow control"
+kind = "exec"
+cmd = "make -s test-tunnel-runtime-tcp-client TEST_BIN={tmp}/tunnel_runtime_tcp_client_test && {tmp}/tunnel_runtime_tcp_client_test"
+expect_exit = 0
+stdout_contains = "tunnel-runtime-tcp-client-ok"

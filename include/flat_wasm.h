@@ -57,6 +57,12 @@ int flat_wasm_tunnel_connect(const char *url, const unsigned char *token,
                              size_t max_frame_bytes);
 int flat_wasm_tunnel_poll(unsigned max_events);
 int flat_wasm_tunnel_disconnect(void);
+/* TCP routing policy is copied into bounded WASM-owned storage before a run. */
+int flat_wasm_tunnel_tcp_routing_configure(int remote_enabled, int remote_tcp_enabled,
+        int local_enabled, int local_tcp_enabled, int default_remote, int fallback);
+int flat_wasm_tunnel_tcp_routing_clear(void);
+int flat_wasm_tunnel_tcp_routing_add(const char *host, unsigned port_start,
+        unsigned port_end, int remote_transport);
 const char *flat_wasm_tunnel_status_json(void);
 
 /* Env/argv for native env.* — overrides only (no host process env in WASM). Call before run. */

@@ -158,7 +158,7 @@ The Local Simulator remains available regardless of relay availability.
 - Queues, peers, channels, listeners, accepted sockets and UDP sockets are
   bounded. Destination policy is checked before operations and after DNS.
 
-## 7. Current implementation boundary — archive 516
+## 7. Current implementation boundary — archive 521
 
 Available:
 
@@ -181,7 +181,11 @@ Available:
   token entry;
 - FLEditor independent Local/Remote transport availability, TCP/UDP-specific
   exact routing rules with Local/Remote action, configurable default transport
-  and Strict/Local/Remote connection-establishment fallback (archive 519).
+  and Strict/Local/Remote connection-establishment fallback (archive 519);
+- reusable runtime-to-FLT1 TCP client bridge core: TCP_OPEN/OPENED, ordered
+  DATA, per-channel/session send credit, receive-window replenishment,
+  bounded inbound FIFO, event-consumption backpressure, half-close and close
+  (archive 521; native tests `flvm#170` and `flvm#171`).
 
 Not yet available:
 
@@ -189,10 +193,15 @@ Not yet available:
   rotation;
 - HTTP health/readiness endpoint and daemonization;
 - Windows service executable/integration;
-- FLEditor TCP/UDP socket-to-FLT1 channel forwarding, channel lifecycle and
-  enforcement of the configured transport policy;
-- FLEditor browser client Connect/Disconnect, HELLO/AUTH lifecycle, live
-  relay status/metrics, reconnect policy and end-to-end browser-to-relay flow.
+- wiring the archive-521 TCP client bridge into the FLEditor browser client's
+  `on_message` callback and active one-shot WASM runtime;
+- transfer of persisted Host/Port rules, default transport and fallback
+  policy into the runtime TCP route callback;
+- browser-to-relay-to-destination TCP end-to-end verification (native bridge
+  unit/integration coverage exists, but this is not yet a browser E2E);
+- FLEditor UDP socket-to-FLT1 channel forwarding and enforcement of the
+  configured UDP transport policy;
+- automatic reconnect policy and end-to-end browser-to-relay flow validation.
 
 See [Standalone Remote Tunnel relay service](REMOTE_TUNNEL_RELAY_SERVICE.md)
 for the exact current CLI, configuration schema, security boundary and tests.

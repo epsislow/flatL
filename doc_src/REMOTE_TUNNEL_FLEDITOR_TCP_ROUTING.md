@@ -26,3 +26,31 @@ incoming `TCP_DATA`, and propagate close/half-close. Persisted Host/Port routing
 rules and strict/fallback policy must be applied before choosing the transport.
 UDP forwarding is separate. Disconnecting Remote Tunnel must not disable or
 mutate the local simulator.
+
+
+## Runtime integration (archive 522)
+
+The FLEditor browser FLT1 client now dispatches authenticated application
+messages into a per-program `FlatTunnelRuntimeTcpClient`. The per-run bridge
+uses the persistent WebSocket client for outbound FLT1 frames and is detached
+before the program runtime is destroyed. Relay channel IDs are closed when the
+program ends, while the authenticated WebSocket session remains available for
+subsequent runs.
+
+Before each run, FLEditor copies its persisted TCP routing configuration into
+bounded native route state: exact Host rules, inclusive port ranges, default
+transport, local/remote availability and the selected open-time fallback.
+The runtime checks this policy when each new TCP connection is created. The
+local simulator can be disabled while Remote Tunnel TCP remains usable; in
+that mode local routes are rejected unless a configured fallback selects an
+available remote transport. Conversely, disabling or disconnecting Remote
+Tunnel does not disable local TCP simulation.
+
+A tunnel loss fails active remote peers and publishes socket error/close
+events. A program stop closes its relay channels but does not disconnect the
+module-lifetime WebSocket client. UDP routing remains separate and is not
+implemented by this TCP integration stage.
+
+The native bridge and settings synchronization tests pass. A full Emscripten
+link and browser-to-real-relay test still require an Emscripten toolchain and a
+live relay/destination; they are not claimed here.

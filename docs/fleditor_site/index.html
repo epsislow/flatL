@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="ext/xterm.css">
   <link rel="stylesheet" href="css/fleditor.css?v=29">
   <link rel="stylesheet" href="css/fleditor-cm.css">
-  <link rel="stylesheet" href="css/fleditor-settings.css?v=network-routing-policy-1">
+  <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-tcp-bridge-1">
 </head>
 <body>
   <div class="fleditor-app">
@@ -677,7 +677,7 @@
               </section>
               <section class="fleditor-network-remote-routes" aria-labelledby="settingsRemoteTunnelRoutesTitle">
                 <h4 id="settingsRemoteTunnelRoutesTitle">Outbound TCP routing rules</h4>
-                <p class="fleditor-settings-hint">Define exact destination hosts and port ranges that should use Remote Tunnel. Other destinations remain on the local simulator. Wildcards and suffix matching are not supported. These rules are saved now; socket routing is activated by the next transport-integration stage.</p>
+                <p class="fleditor-settings-hint">Define exact destination hosts and port ranges that should use Remote Tunnel. Other destinations remain on the local simulator. Wildcards and suffix matching are not supported. These rules are applied to new TCP connections at the start of each program run. UDP routing remains a separate integration step.</p>
                 <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelRoutingEnabled">
                   <input type="checkbox" id="settingsRemoteTunnelRoutingEnabled" />
                   <span>Enable selected TCP routing</span>
@@ -861,8 +861,8 @@
   <script src="js/fleditor-project-archive.js?v=1"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
-  <script src="js/fleditor-theme.js?v=network-routing-policy-1"></script>
-  <script src="js/fleditor-settings.js?v=network-routing-policy-1"></script>
+  <script src="js/fleditor-theme.js?v=remote-tcp-bridge-1"></script>
+  <script src="js/fleditor-settings.js?v=remote-tcp-bridge-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor.js?v=85"></script>

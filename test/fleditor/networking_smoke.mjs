@@ -174,10 +174,10 @@ if (!settings.includes('normalizeRemoteTcpRoutes') || !settings.includes('addRem
     !settings.includes('settingsRemoteTunnelRoutingEnabled') || !settings.includes('remoteTunnelPrefs.tcpRoutes') || !settings.includes('remoteTunnelPrefs.udpRoutes') || !settings.includes('addRemoteTunnelUdpRoute')) {
   throw new Error('Remote Tunnel TCP route rule editor is missing persistence or event wiring');
 }
-if (!html.includes('exact destination hosts') || !html.includes('socket routing is activated by the next transport-integration stage') || !html.includes('Strict — fail connection') || !html.includes('Local simulator')) {
+if (!html.includes('exact destination hosts') || !html.includes('applied to new TCP connections at the start of each program run') || !html.includes('Strict — fail connection') || !html.includes('Local simulator')) {
   throw new Error('TCP route UI must clearly describe exact-match rules and current transport boundary');
 }
-if (!html.includes('fleditor-settings.js?v=network-routing-policy-1') || !html.includes('fleditor-theme.js?v=network-routing-policy-1') || !html.includes('fleditor-settings.css?v=network-routing-policy-1') || !appJs.includes('wasm/flatl.js?v=remote-tunnel-1')) {
+if (!html.includes('fleditor-settings.js?v=remote-tcp-bridge-1') || !html.includes('fleditor-theme.js?v=remote-tcp-bridge-1') || !html.includes('fleditor-settings.css?v=remote-tcp-bridge-1') || !appJs.includes('wasm/flatl.js?v=remote-tcp-bridge-1')) {
   throw new Error('Remote Tunnel UI/WASM cache versions were not bumped');
 }
 if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl') ||
@@ -194,6 +194,12 @@ if (!wasm.includes('flat_wasm_tunnel_connect') || !wasm.includes('flat_wasm_tunn
 }
 if (wasm.includes('flat_wasm_run_scheduled') && !wasm.includes('g_fleditor_tunnel_runtime')) {
   throw new Error('Remote Tunnel must own a runtime separate from the one-shot program runtime');
+}
+if (!settings.includes('flat_wasm_tunnel_tcp_routing_configure') || !settings.includes('flat_wasm_tunnel_tcp_routing_add') || !settings.includes('normalizeRemoteTcpRoutes')) {
+  throw new Error('TCP route preferences are not synchronized into the native runtime');
+}
+if (!wasm.includes('flat_tunnel_runtime_tcp_client_message') || !wasm.includes('fleditor_tunnel_run_tcp_attach') || !wasm.includes('flat_runtime_wasm_set_tcp_remote_hooks') || !wasm.includes('flat_tunnel_runtime_tcp_client_transport_failed') || !wasmMake.includes('_flat_wasm_tunnel_tcp_routing_configure')) {
+  throw new Error('Remote TCP bridge is not attached to program runtime or FLT1 message dispatch');
 }
 if (!settings.includes("flat_wasm_virtual_net_stats_json") ||
     !settings.includes('networkingStatsTimer')) {

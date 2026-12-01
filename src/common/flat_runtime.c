@@ -179,6 +179,18 @@ static FlatVirtualNetConfig runtime_wasm_virtual_net_config;
 static int runtime_wasm_virtual_net_enabled = 1;
 static int runtime_wasm_tcp_enabled = 1;
 static int runtime_wasm_udp_enabled = 1;
+static FlatRuntimeWasmTcpRemoteAttach runtime_wasm_tcp_remote_attach;
+static FlatRuntimeWasmTcpRemoteDetach runtime_wasm_tcp_remote_detach;
+static void *runtime_wasm_tcp_remote_context;
+
+int flat_runtime_wasm_set_tcp_remote_hooks(
+        FlatRuntimeWasmTcpRemoteAttach attach,
+        FlatRuntimeWasmTcpRemoteDetach detach, void *context) {
+    runtime_wasm_tcp_remote_attach = attach;
+    runtime_wasm_tcp_remote_detach = detach;
+    runtime_wasm_tcp_remote_context = context;
+    return 0;
+}
 
 int flat_runtime_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,
                                             const FlatVirtualNetConfig *config) {
@@ -214,7 +226,11 @@ int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
 }
 
 static FlatVirtualNet *runtime_wasm_virtual_net_get(void) {
-    if (!runtime_wasm_virtual_net_enabled) return NULL;
+    /* A remote-only TCP runtime still needs the virtual TCP adapter object.
+     * Its route callback rejects local destinations when the local simulator
+     * is disabled; the backing LAN is retained only as the adapter's local
+     * backend and is never selected by that policy. */
+    if (!runtime_wasm_virtual_net_enabled && !runtime_wasm_tcp_remote_attach) return NULL;
     if (!runtime_wasm_virtual_net)
         runtime_wasm_virtual_net = flat_virtual_net_create(&runtime_wasm_virtual_net_config);
     return runtime_wasm_virtual_net;
@@ -5132,6 +5148,10 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
     int cleanup_rc = 0;
     int rc = 1;
     int have_root_result = 0;
+#ifdef FLAT_WASM_BUILD
+    FlatRuntimeVirtualTcp *wasm_remote_tcp = NULL;
+    int wasm_remote_attached = 0;
+#endif
 
     memset(&root_result, 0, sizeof root_result);
     root_result.exit_code = 1;
@@ -5149,14 +5169,28 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
         goto done;
     }
 #ifdef FLAT_WASM_BUILD
-    if (runtime_wasm_virtual_net_enabled) {
+    if (runtime_wasm_virtual_net_enabled || runtime_wasm_tcp_remote_attach) {
         FlatVirtualNet *network = runtime_wasm_virtual_net_get();
         if (!network ||
-            (runtime_wasm_udp_enabled && flat_runtime_virtual_udp_attach(runtime, network) != 0) ||
-            (runtime_wasm_tcp_enabled && flat_runtime_virtual_tcp_attach(runtime, network) != 0)) {
+            (runtime_wasm_virtual_net_enabled && runtime_wasm_udp_enabled &&
+             flat_runtime_virtual_udp_attach(runtime, network) != 0) ||
+            (((runtime_wasm_virtual_net_enabled && runtime_wasm_tcp_enabled) ||
+              runtime_wasm_tcp_remote_attach) &&
+             flat_runtime_virtual_tcp_attach(runtime, network) != 0)) {
             snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
                      "virtual socket network initialization failed");
             goto cleanup;
+        }
+        if (runtime_wasm_tcp_remote_attach) {
+            wasm_remote_tcp = flat_runtime_virtual_tcp_get(runtime);
+            if (!wasm_remote_tcp ||
+                runtime_wasm_tcp_remote_attach(runtime, wasm_remote_tcp,
+                    runtime_wasm_tcp_remote_context) != 0) {
+                snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                         "Remote Tunnel TCP bridge initialization failed");
+                goto cleanup;
+            }
+            wasm_remote_attached = 1;
         }
     }
 #endif
@@ -5264,6 +5298,13 @@ cleanup:
             break;
         }
     }
+#ifdef FLAT_WASM_BUILD
+    if (wasm_remote_attached && runtime_wasm_tcp_remote_detach) {
+        runtime_wasm_tcp_remote_detach(runtime, wasm_remote_tcp,
+                                       runtime_wasm_tcp_remote_context);
+        wasm_remote_attached = 0;
+    }
+#endif
     if (flat_runtime_destroy(runtime) != 0) {
         cleanup_rc = -1;
     }

@@ -11,6 +11,13 @@ extern "C" {
 #endif
 
 typedef struct FlatRuntime FlatRuntime;
+#ifdef FLAT_WASM_BUILD
+typedef struct FlatRuntimeVirtualTcp FlatRuntimeVirtualTcp;
+typedef int (*FlatRuntimeWasmTcpRemoteAttach)(FlatRuntime *runtime,
+        FlatRuntimeVirtualTcp *tcp, void *context);
+typedef void (*FlatRuntimeWasmTcpRemoteDetach)(FlatRuntime *runtime,
+        FlatRuntimeVirtualTcp *tcp, void *context);
+#endif
 
 /* Runtime admission/shutdown lifecycle. */
 typedef enum FlatRuntimeShutdownMode {
@@ -62,6 +69,9 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
  * run; changes replace the idle network and never mutate active connections. */
 int flat_runtime_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,
                                             const FlatVirtualNetConfig *config);
+int flat_runtime_wasm_set_tcp_remote_hooks(
+        FlatRuntimeWasmTcpRemoteAttach attach,
+        FlatRuntimeWasmTcpRemoteDetach detach, void *context);
 int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
                                             int *out_enabled, int *out_tcp_enabled,
                                             int *out_udp_enabled);

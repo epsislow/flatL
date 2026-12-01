@@ -834,7 +834,32 @@
           networkPrefs.tcpMaxBacklog, networkPrefs.ephemeralPortFirst,
           networkPrefs.ephemeralPortLast]
       );
-      return rc === 0;
+      if (rc !== 0) return false;
+
+      /* Keep the native runtime's TCP route decision in sync with the same
+       * persisted preferences used by the Settings preview. */
+      if (typeof Module._flat_wasm_tunnel_tcp_routing_configure === 'function' &&
+          typeof Module._flat_wasm_tunnel_tcp_routing_clear === 'function' &&
+          typeof Module._flat_wasm_tunnel_tcp_routing_add === 'function') {
+        const remote = T.loadRemoteTunnelPrefs();
+        const fallback = remote.fallback === 'local' ? 1 : (remote.fallback === 'remote' ? 2 : 0);
+        const routeRc = Module.ccall('flat_wasm_tunnel_tcp_routing_configure', 'number',
+          ['number', 'number', 'number', 'number', 'number', 'number'],
+          [remote.enabled ? 1 : 0, remote.tcpEnabled ? 1 : 0,
+            networkPrefs.simulatorEnabled ? 1 : 0, networkPrefs.tcpEnabled ? 1 : 0,
+            remote.defaultTransport === 'remote' ? 1 : 0, fallback]);
+        if (routeRc !== 0) return false;
+        Module.ccall('flat_wasm_tunnel_tcp_routing_clear', 'number', [], []);
+        if (remote.tcpRoutingEnabled) {
+          T.normalizeRemoteTcpRoutes(remote.tcpRoutes).forEach(function (route) {
+            const addRc = Module.ccall('flat_wasm_tunnel_tcp_routing_add', 'number',
+              ['string', 'number', 'number', 'number'],
+              [route.host, route.portStart, route.portEnd, route.transport === 'remote' ? 1 : 0]);
+            if (addRc !== 0) throw new Error('Invalid TCP route rule: ' + route.host);
+          });
+        }
+      }
+      return true;
     } catch (_e) {
       return false;
     }

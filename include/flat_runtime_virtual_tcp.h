@@ -26,6 +26,9 @@ typedef struct FlatRuntimeVirtualTcpRemoteOps {
     int (*close)(void *context, uint64_t socket_id);
     /* Called after a previously backpressured receive event is consumed. */
     void (*resume)(void *context, uint64_t socket_id);
+    /* Called after every remote receive event is consumed; use for stream
+     * flow-control credit. This is separate from backpressure retry. */
+    void (*event_consumed)(void *context, uint64_t socket_id);
 } FlatRuntimeVirtualTcpRemoteOps;
 
 /* Runtime adapter for in-memory TCP. The FlatVirtualNet is externally owned
@@ -40,6 +43,7 @@ int flat_runtime_virtual_tcp_set_remote_ops(FlatRuntimeVirtualTcp *tcp,
 int flat_runtime_virtual_tcp_remote_open(FlatRuntimeVirtualTcp *tcp, uint64_t socket_id);
 int flat_runtime_virtual_tcp_remote_receive(FlatRuntimeVirtualTcp *tcp,
         uint64_t socket_id, const void *data, size_t length, int eof);
+int flat_runtime_virtual_tcp_remote_close(FlatRuntimeVirtualTcp *tcp, uint64_t socket_id);
 int flat_runtime_virtual_tcp_remote_fail(FlatRuntimeVirtualTcp *tcp,
         uint64_t socket_id, const char *operation, const char *category,
         const char *message);

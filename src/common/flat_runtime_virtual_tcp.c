@@ -318,6 +318,15 @@ int flat_runtime_virtual_tcp_remote_receive(FlatRuntimeVirtualTcp *tcp,
     return 0;
 }
 
+int flat_runtime_virtual_tcp_remote_close(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
+    VirtualTcpPeer *peer;
+    uint64_t source;
+    if (!tcp || !(peer = vtcp_find_peer(tcp, id)) || !peer->remote) return -1;
+    source = peer->source_id;
+    peer->closing = 1;
+    vtcp_remove_peer(tcp, peer);
+    return vtcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE);
+}
 int flat_runtime_virtual_tcp_remote_fail(FlatRuntimeVirtualTcp *tcp,
         uint64_t id, const char *operation, const char *category,
         const char *message) {
@@ -519,12 +528,21 @@ void flat_runtime_virtual_tcp_event_consumed(FlatRuntimeVirtualTcp *tcp, uint64_
     if (!tcp || !source_id || tcp->destroying) return;
     for (peer = tcp->peers; peer; peer = peer->next) {
         if (peer->source_id != source_id) continue;
-        if (!peer->paused) return;
-        peer->paused = 0;
         if (peer->remote) {
-            if (tcp->remote_ops.resume)
-                tcp->remote_ops.resume(tcp->remote_context, peer->id);
-        } else {
+            uint64_t peer_id = peer->id;
+            int was_paused = peer->paused;
+            /* event_consumed may finish a pending remote close and remove the
+             * peer. Re-find it before touching peer storage again. */
+            if (tcp->remote_ops.event_consumed)
+                tcp->remote_ops.event_consumed(tcp->remote_context, peer_id);
+            peer = vtcp_find_peer(tcp, peer_id);
+            if (peer && was_paused && peer->paused) {
+                peer->paused = 0;
+                if (tcp->remote_ops.resume)
+                    tcp->remote_ops.resume(tcp->remote_context, peer_id);
+            }
+        } else if (peer->paused) {
+            peer->paused = 0;
             vtcp_peer_notify(tcp, peer->id);
         }
         return;
