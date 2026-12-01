@@ -5,11 +5,14 @@ use native channel
 -- This uses the in-memory virtual network, not an operating-system listener.
 #start(state)
   listener = sockets.tcpListen('fleditor-demo-server', 9010, 4)
+  io.outln('TCP server: listener created')
   channel.set(state, 'listener', listener)
   listenerSource = sockets.tcpSource(listener)
+  io.outln('TCP server: event source created')
   subscription = task.spawnFor(listenerSource, 'socket', 'connection', #srv_onConnection, state)
+  io.outln('TCP server: connection subscription registered')
   channel.set(state, 'serverConnectionSub', subscription)
-  OK
+  return
 
 #onConnection(connection, state)
   peer = connection.socketId
@@ -43,4 +46,4 @@ use native channel
   ? task.stopFor(connectionSub)
   ? sockets.tcpClose(peer)
   ? sockets.tcpStop(listener)
-  OK
+  return

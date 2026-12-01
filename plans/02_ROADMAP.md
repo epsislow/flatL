@@ -2439,3 +2439,12 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [x] Add source-level regression checks for UI wiring, WASM export and scheduler observation.
 
 **Archive 499 boundary:** cancellation is cooperative and can be observed while the scheduler yields to the browser. It cannot forcibly interrupt a synchronous native/WASM call that never yields to the event loop. Browser execution still needs an Emscripten build and interactive browser validation; `emcc` is unavailable in this environment.
+
+
+## FLEditor WASM task/Stop correction (archive 500)
+
+- [x] Document that WASM `task.spawnFor` is cooperative event subscription, not OS thread creation.
+- [x] Release idle event subscriptions during scheduled-run teardown after handler tasks drain/cancel.
+- [x] Correct imported TCP example subroutines to use `return` rather than task-terminating `OK`.
+- [x] Order example cleanup to drain handlers and stop the server before closing the client.
+- [ ] Validate browser WASM Run/Stop after an Emscripten build.

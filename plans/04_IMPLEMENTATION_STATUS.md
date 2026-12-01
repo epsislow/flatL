@@ -3118,3 +3118,13 @@ controls. Local Simulator remains independent.
 - Validation: `bin/run_tests flvm[38-46]` 9/9; `make -j2 all`; `make docs`; `make fleditor-smoke`; `make fleditor-examples-smoke`; `node --check docs/fleditor_site/js/fleditor.js`.
 
 **Limitation:** cooperative Stop cannot preempt a synchronous native/WASM function that does not yield to the browser. Emscripten build and live browser testing were not available (`emcc` absent).
+
+
+## FLEditor WASM tasks and Stop follow-up — archive 500
+
+- Confirmed `task.spawnFor` is cooperative event subscription/handler scheduling in the browser WASM runtime; no pthreads are created by this API.
+- Added scheduled-run teardown of idle event subscriptions after handler tasks have drained or been cancelled. A non-idle subscription now produces a specific cleanup diagnostic.
+- Fixed `tcp_server_client` imported `#start` and `#stop` blocks to `return` to their caller; `OK` had prematurely terminated the root task and left the editor waiting on event subscriptions.
+- Added progress markers, cleanup defaults/order and FLEditor smoke assertions.
+- Exact imported TCP project compiled and passed through the native runtime with the in-memory virtual TCP bridge, including successful runtime teardown.
+- Browser WASM build and interactive Stop validation remain unverified because `emcc` is unavailable.

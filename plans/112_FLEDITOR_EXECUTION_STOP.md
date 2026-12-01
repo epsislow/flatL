@@ -22,3 +22,10 @@ This is cooperative cancellation. It works while the browser can regain control 
 - FLEditor source regression checks: `make fleditor-examples-smoke`.
 - Native build/docs/editor smoke checks.
 - A real Emscripten build and interactive browser test remain required when `emcc` is available.
+
+
+## Follow-up audit (archive 500)
+
+- WASM uses the cooperative scheduler on the browser thread; `task.spawnFor` is event subscription/handler scheduling, not pthread creation.
+- A stopped scheduled run must release idle event subscriptions after handler tasks are terminal. Otherwise `flat_runtime_destroy` rejects teardown because the subscription registry is still non-empty.
+- The paired TCP sample's imported `#start` / `#stop` blocks are subroutines invoked with `call`; they must use `return`, not `OK` (which terminates the task).

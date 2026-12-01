@@ -15,7 +15,7 @@ use native channel
   -- Registering an open subscription after tcpConnect() would miss that event.
   sent = sockets.tcpSend(socket, 'hello from FLEditor client')
   sent == true #.send_failed
-  OK
+  return
 
 #or.#start.send_failed
   channel.set(state, 'clientError', 'client send queue rejected data')
@@ -40,4 +40,4 @@ use native channel
   ? task.stopFor(receiveSub)
   ? task.stopFor(errorSub)
   ? sockets.tcpClose(socket)
-  OK
+  return

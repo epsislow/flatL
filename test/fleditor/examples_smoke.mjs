@@ -79,6 +79,26 @@ try {
   if (!(clientSource.indexOf("'receive', #cli_onReceive") < clientSource.indexOf("sockets.tcpSend(socket"))) {
     throw new Error('TCP client must subscribe to receive before sending its request');
   }
+  const serverSource = fs.readFileSync(path.join(examplesDir, 'tcp_server_client/server.fl'), 'utf8');
+  for (const [file, source] of [['server.fl', serverSource], ['client.fl', clientSource]]) {
+    for (const block of ['#start(state)', '#stop(state)']) {
+      const start = source.indexOf(block);
+      if (start < 0) throw new Error(file + ' is missing ' + block);
+      const next = source.indexOf('\n#', start + block.length);
+      const body = source.slice(start, next < 0 ? source.length : next);
+      if (!/\n  return\s*$/.test(body)) {
+        throw new Error(file + ' ' + block + ' must return to its caller (OK terminates the task)');
+      }
+    }
+  }
+  const mainSource = fs.readFileSync(project, 'utf8');
+  if (!(mainSource.indexOf('task.sleep(10)') < mainSource.indexOf('call #srv_stop(state)') &&
+        mainSource.indexOf('call #srv_stop(state)') < mainSource.indexOf('call #cli_stop(state)'))) {
+    throw new Error('TCP sample must let receive handlers drain and stop the server before closing the client');
+  }
+  if (!runtimeSource.includes('runtime_event_unsubscribe_all_idle')) {
+    throw new Error('scheduled runtime cleanup must release idle event subscriptions after cancellation');
+  }
 } catch (error) {
   console.error('examples_smoke: TCP imported-module handler regression:', error.message);
   process.exitCode = 1;

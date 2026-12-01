@@ -14,6 +14,12 @@ use "client.fl" as #cli_
   channel.set(state, 'response', '')
   channel.set(state, 'clientError', '')
   channel.set(state, 'serverError', '')
+  channel.set(state, 'listener', 0)
+  channel.set(state, 'serverConnectionSub', 0)
+  channel.set(state, 'serverReceiveSub', 0)
+  channel.set(state, 'clientSocket', 0)
+  channel.set(state, 'clientReceiveSub', 0)
+  channel.set(state, 'clientErrorSub', 0)
   call #srv_start(state)
   io.outln('TCP demo: server listening')
   call #cli_start(state)
@@ -34,8 +40,10 @@ use "client.fl" as #cli_
 
 #or.#wait_result.success
   io.outln('FLEditor TCP server/client example: PASS')
-  call #cli_stop(state)
+  -- Let the final receive callbacks finish before unsubscribing and closing peers.
+  task.sleep(10)
   call #srv_stop(state)
+  call #cli_stop(state)
   ? channel.destroy(state)
   OK
 
@@ -53,7 +61,8 @@ use "client.fl" as #cli_
   io.outln('FLEditor TCP server/client example: FAIL (timeout or endpoint error)')
   io.outln(channel.var(state, 'clientError'))
   io.outln(channel.var(state, 'serverError'))
-  call #cli_stop(state)
+  task.sleep(10)
   call #srv_stop(state)
+  call #cli_stop(state)
   ? channel.destroy(state)
   FAIL

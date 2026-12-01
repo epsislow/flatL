@@ -1680,6 +1680,32 @@ static void runtime_event_subscription_destroy(FlatRuntimeEventSubscription *sub
     free(sub);
 }
 
+/* A scheduled run owns every event subscription it created. On final teardown
+ * (including user cancellation), discard subscriptions only after the
+ * scheduler has drained/cancelled their handler tasks. Keeping these entries
+ * alive makes flat_runtime_destroy() correctly reject teardown, but there is
+ * no caller left that could unsubscribe them once the root VM has stopped. */
+static int runtime_event_unsubscribe_all_idle(FlatRuntime *runtime) {
+    if (!runtime) return -1;
+    for (;;) {
+        FlatRuntimeEventSubscription *sub;
+        runtime_lock(runtime);
+        sub = runtime->event_subscriptions;
+        if (!sub) {
+            runtime_unlock(runtime);
+            return 0;
+        }
+        if (sub->dispatching || sub->handler_dispatching || sub->active_handlers != 0) {
+            runtime_unlock(runtime);
+            return -1;
+        }
+        runtime->event_subscriptions = sub->next;
+        if (runtime->event_subscription_count > 0) runtime->event_subscription_count--;
+        runtime_unlock(runtime);
+        runtime_event_subscription_destroy(sub);
+    }
+}
+
 static int runtime_event_name_valid(const char *s, size_t max_len) {
     size_t n;
     if (!s || !s[0]) return 0;
@@ -5213,6 +5239,15 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
     }
 
 cleanup:
+    /* The run is ending, so no script remains that could call task.stopFor().
+     * Remove idle subscriptions after cancellation has drained their handlers;
+     * otherwise event_subscription_count makes runtime_destroy fail even when
+     * every task and Channel has already been released. */
+    if (runtime_event_unsubscribe_all_idle(runtime) != 0) {
+        cleanup_rc = -1;
+        snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                 "runtime event subscription cleanup failed");
+    }
     /* At this point all tasks should be terminal. Destroy them before Channels
      * so task-held Channel references and uncommitted transactions are released. */
     while (runtime->tasks) {
@@ -5237,8 +5272,9 @@ cleanup:
         root_result.exit_code = 1;
         root_result.termination = FLAT_TERM_ERROR;
         root_result.state = FLAT_VM_FAILED;
-        snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
-                 "runtime task cleanup failed");
+        if (root_result.diagnostic[0] == '\0')
+            snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                     "runtime task/channel cleanup failed");
     }
 
 done:
