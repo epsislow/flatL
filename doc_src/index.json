@@ -346,6 +346,11 @@
       "id": "tunnel-tcp-open-manager",
       "label": "Remote Tunnel TCP_OPEN orchestration",
       "file": "TUNNEL_TCP_OPEN_MANAGER.md"
+    },
+    {
+      "id": "tunnel-tcp-forwarder",
+      "label": "Remote Tunnel TCP forwarder",
+      "file": "TUNNEL_TCP_FORWARDER.md"
     }
   ]
 }

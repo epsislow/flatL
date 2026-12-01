@@ -3139,3 +3139,14 @@ controls. Local Simulator remains independent.
 - Validation: `bin/run_tests 'flvm[157-160]' -v -e` 4/4; strict ASan+UBSan+leak harness for #160; `make -j2 all` passed.
 
 **Integration boundary:** this is the reusable orchestration seam for the relay host; the existing `FlatTunnelWsRelay` API is not yet automatically wrapped by it. The host must wire TCP_OPEN, TCP_CLOSE, peer-close and result callbacks as documented in `TUNNEL_TCP_OPEN_MANAGER.md`. TCP_DATA forwarding, partial writes, half-close and quotas remain next. Native-only; local FLEditor virtual sockets are unaffected.
+
+
+## Remote Tunnel checkpoint — archive 502: TCP forwarding primitive
+
+- Implemented native-only `FlatTunnelTcpForwarder` with bounded per-direction queues, aggregate byte accounting, per-poll I/O budgets and nonblocking partial socket writes.
+- Added callback backpressure semantics: peer transport callback return `1` retains bytes for retry; return `0` consumes the chunk; negative is fatal.
+- Implemented peer-write half-close propagation after drain and remote EOF propagation after peer queue drain; normal close requires both directions shut down and queues empty.
+- Explicit channel close and peer disconnect release both queues and the owned destination descriptor.
+- Added `flvm#161` loopback integration harness.
+
+**Not yet integrated:** the relay host still needs to route protocol messages and callbacks to this forwarder. No WINDOW_UPDATE/credit protocol or UDP forwarding in this stage.

@@ -2450,3 +2450,14 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Validate browser WASM Run/Stop after an Emscripten build.
 
 **Archive 501:** adds `FlatTunnelTcpOpenManager` to orchestrate authenticated TCP_OPEN requests across destination policy, asynchronous DNS and pinned nonblocking TCP connect. It retains peer/channel identity after socket ownership transfers to the host, rejects duplicate channel opens, applies one DNS+connect deadline and cleans up on TCP_CLOSE or peer disconnect. `flvm#160` validates localhost resolution, real loopback connect, duplicate handling, descriptor transfer and late resolver completion suppression. Bidirectional TCP_DATA forwarding, partial writes, half-close and quotas remain next.
+
+
+## Remote Tunnel checkpoint — archive 502: bounded TCP stream forwarder
+
+- Added `FlatTunnelTcpForwarder` (`flat_tunnel_tcp_forward.h/.c`) for established `(peer_id, channel_id)` sockets. The forwarder owns attached descriptors and maintains bounded queues in both directions.
+- Peer `TCP_DATA` is buffered and flushed to the destination with nonblocking partial writes. Destination reads are buffered and passed to a host callback that can accept, apply backpressure (retaining bytes), or fail.
+- Peer `TCP_SHUTDOWN_WRITE` is propagated after queued peer bytes drain. Destination EOF is propagated as peer `TCP_SHUTDOWN_WRITE` after queued destination bytes are accepted. Normal close waits for both half-closes and empty queues; explicit close/peer disconnect cleans up immediately.
+- Limits include max channels, per-direction per-channel buffer capacity, aggregate queued bytes and per-channel I/O budget.
+- Added `flvm#161` with a real loopback socket pair, bidirectional payloads, callback backpressure retry, both half-close directions and cleanup/accounting checks.
+
+**Integration boundary:** this primitive is not yet automatically wired into `FlatTunnelWsRelay` or `FlatTunnelTcpOpenManager`. The host must route `TCP_DATA`, `TCP_SHUTDOWN_WRITE`, `TCP_CLOSE` and peer-close events, and drive the forwarder poll. `WINDOW_UPDATE`, UDP forwarding and relay executable/config/CLI remain future stages.
