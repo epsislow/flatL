@@ -200,3 +200,21 @@ result leaves the authenticated session alive. `flvm#156` exercises the real
 WebSocket relay and TCP bridge with a saturated one-frame bridge buffer, then
 verifies the complete ordered byte stream reaches the loopback destination and
 the channel remains open.
+
+
+## TCP flow control update (archive 507)
+
+The TCP bridge now supports the existing FLT1 channel-scoped `WINDOW_UPDATE`
+operation when `FlatTunnelTcpForwardConfig.window_bytes` is nonzero. After a
+successful `TCP_OPENED`, it sends the initial receive credit to the peer.
+Incoming `WINDOW_UPDATE` grants destination-to-peer send credit; the forwarder
+limits destination reads to the available credit and consumes it only after
+its outbound callback accepts the bytes. For peer-to-destination traffic,
+`TCP_DATA` consumes receive credit and the bridge replenishes exactly the
+number of bytes written to the destination socket. Over-window grants and
+`TCP_DATA` beyond granted credit are rejected. Local queue bounds and the
+inbound full-message pause/retry mechanism remain independent safeguards.
+
+This implementation is per TCP channel. Session-aggregate credit, UDP flow
+control, listener/accept channels and a standalone production relay remain
+future work. See `TUNNEL_TCP_FORWARDER.md`, `TUNNEL_TCP_BRIDGE.md` and Plan 117.

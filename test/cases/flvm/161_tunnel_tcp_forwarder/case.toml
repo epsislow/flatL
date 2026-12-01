@@ -1,6 +1,6 @@
 suite = "flvm"
 id = 161
-desc = "Remote Tunnel TCP forwarder bounds queues, forwards both directions with partial writes and propagates half-close"
+desc = "Remote Tunnel TCP forwarder enforces per-channel WINDOW_UPDATE credit, bounded queues, bidirectional partial writes, retry and half-close"
 kind = "exec"
 cmd = "make -s test-tunnel-tcp-forward TEST_BIN={tmp}/tunnel_tcp_forward_test && {tmp}/tunnel_tcp_forward_test"
 expect_exit = 0

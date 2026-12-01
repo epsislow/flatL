@@ -19,6 +19,8 @@ typedef struct ForwardSlot {
     int remote_read_closed;
     int socket_write_shutdown;
     int peer_shutdown_notified;
+    uint64_t peer_send_credit;
+    uint64_t local_receive_credit;
     int used;
 } ForwardSlot;
 
@@ -28,6 +30,7 @@ struct FlatTunnelTcpForwarder {
     size_t per_channel_capacity;
     size_t total_capacity;
     size_t io_budget;
+    size_t window_bytes;
     size_t buffered;
     size_t used;
     FlatTunnelTcpForwardCallbacks callbacks;
@@ -92,7 +95,10 @@ FlatTunnelTcpForwarder *flat_tunnel_tcp_forward_create(
         !config->per_channel_buffer_bytes || config->per_channel_buffer_bytes > FORWARD_MAX_CHANNEL_BUFFER ||
         !config->total_buffer_bytes || config->total_buffer_bytes > FORWARD_MAX_TOTAL_BUFFER ||
         config->total_buffer_bytes < config->per_channel_buffer_bytes ||
-        !config->io_budget_bytes || config->io_budget_bytes > FORWARD_MAX_IO_BUDGET) return NULL;
+        config->window_bytes > FORWARD_MAX_CHANNEL_BUFFER ||
+        (config->window_bytes && config->window_bytes > config->per_channel_buffer_bytes) ||
+        !config->io_budget_bytes || config->io_budget_bytes > FORWARD_MAX_IO_BUDGET ||
+        (config->window_bytes && !callbacks->send_window_update)) return NULL;
     f = (FlatTunnelTcpForwarder *)calloc(1, sizeof *f);
     if (!f) return NULL;
     f->slots = (ForwardSlot *)calloc(config->max_channels, sizeof *f->slots);
@@ -101,6 +107,7 @@ FlatTunnelTcpForwarder *flat_tunnel_tcp_forward_create(
     f->per_channel_capacity = config->per_channel_buffer_bytes;
     f->total_capacity = config->total_buffer_bytes;
     f->io_budget = config->io_budget_bytes;
+    f->window_bytes = config->window_bytes;
     f->callbacks = *callbacks;
     f->callback_context = callback_context;
     return f;
@@ -119,7 +126,9 @@ int flat_tunnel_tcp_forward_attach(FlatTunnelTcpForwarder *f, uint64_t peer,
     if (!s->to_socket || !s->to_peer) {
         flat_tcp_buffer_destroy(s->to_socket); flat_tcp_buffer_destroy(s->to_peer); return -1;
     }
-    s->peer_id = peer; s->channel_id = channel; s->socket = socket; s->used = 1; f->used++;
+    s->peer_id = peer; s->channel_id = channel; s->socket = socket; s->used = 1;
+    if (f->window_bytes) s->local_receive_credit = f->window_bytes;
+    f->used++;
     return 0;
 }
 
@@ -127,8 +136,22 @@ int flat_tunnel_tcp_forward_peer_data(FlatTunnelTcpForwarder *f, uint64_t peer,
                                       uint32_t channel, const unsigned char *data, size_t length) {
     ForwardSlot *s = find_slot(f, peer, channel);
     if (!s || (!data && length) || s->peer_write_closed || length > f->per_channel_capacity) return -1;
-    return reserve_append(f, s, s->to_socket, data, length);
+    if (f->window_bytes && (uint64_t)length > s->local_receive_credit) return -1;
+    { int rc = reserve_append(f, s, s->to_socket, data, length);
+      if (rc == 0 && f->window_bytes) s->local_receive_credit -= (uint64_t)length;
+      return rc; }
 }
+int flat_tunnel_tcp_forward_add_peer_credit(FlatTunnelTcpForwarder *f,
+                                             uint64_t peer, uint32_t channel,
+                                             uint32_t credit) {
+    ForwardSlot *s = find_slot(f, peer, channel);
+    if (!s || !credit) return -1;
+    if (!f->window_bytes) return 0;
+    if ((uint64_t)credit > (uint64_t)f->window_bytes - s->peer_send_credit) return -1;
+    s->peer_send_credit += credit;
+    return 0;
+}
+
 int flat_tunnel_tcp_forward_peer_shutdown_write(FlatTunnelTcpForwarder *f,
                                                 uint64_t peer, uint32_t channel) {
     ForwardSlot *s = find_slot(f, peer, channel);
@@ -154,6 +177,16 @@ size_t flat_tunnel_tcp_forward_poll(FlatTunnelTcpForwarder *f) {
             if (wr == FLAT_TCP_IO_WOULD_BLOCK) break;
             if (wr <= 0) { slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "destination TCP write failed"); work++; break; }
             consume(f, s, s->to_socket, (size_t)wr); budget -= (size_t)wr; work++;
+            if (f->window_bytes) {
+                int urc;
+                if ((uint64_t)wr > (uint64_t)f->window_bytes - s->local_receive_credit) {
+                    slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "receive window accounting overflow"); work++; break;
+                }
+                urc = f->callbacks.send_window_update ?
+                    f->callbacks.send_window_update(f->callback_context, s->peer_id, s->channel_id, (uint32_t)wr) : -1;
+                if (urc != 0) { slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "unable to queue WINDOW_UPDATE"); work++; break; }
+                s->local_receive_credit += (uint64_t)wr;
+            }
         }
         if (!s->used) continue;
         if (s->peer_write_closed && !s->socket_write_shutdown && flat_tcp_buffer_size(s->to_socket) == 0) {
@@ -166,10 +199,12 @@ size_t flat_tunnel_tcp_forward_poll(FlatTunnelTcpForwarder *f) {
         while (budget && flat_tcp_buffer_size(s->to_peer)) {
             size_t n = flat_tcp_buffer_peek(s->to_peer, scratch,
                 budget < sizeof scratch ? budget : sizeof scratch);
+            if (f->window_bytes && (uint64_t)n > s->peer_send_credit) n = (size_t)s->peer_send_credit;
+            if (!n) break;
             int rc = f->callbacks.send_data(f->callback_context, s->peer_id, s->channel_id, scratch, n);
             if (rc == 1) break;
             if (rc < 0) { slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "unable to queue TCP_DATA to peer"); work++; break; }
-            consume(f, s, s->to_peer, n); budget -= n; work++;
+            consume(f, s, s->to_peer, n); budget -= n; if (f->window_bytes) s->peer_send_credit -= (uint64_t)n; work++;
         }
         if (!s->used) continue;
         if (s->remote_read_closed && flat_tcp_buffer_size(s->to_peer) == 0 && !s->peer_shutdown_notified) {
@@ -179,7 +214,7 @@ size_t flat_tunnel_tcp_forward_poll(FlatTunnelTcpForwarder *f) {
         }
         if (!s->used) continue;
         /* Read destination only when the bounded peer queue has room. */
-        if (!s->remote_read_closed && budget && flat_tcp_buffer_size(s->to_peer) < f->per_channel_capacity &&
+        if (!s->remote_read_closed && budget && (!f->window_bytes || s->peer_send_credit > flat_tcp_buffer_size(s->to_peer)) && flat_tcp_buffer_size(s->to_peer) < f->per_channel_capacity &&
             f->buffered < f->total_capacity) {
             size_t room = f->per_channel_capacity - flat_tcp_buffer_size(s->to_peer);
             size_t global_room = f->total_capacity - f->buffered;
@@ -188,14 +223,17 @@ size_t flat_tunnel_tcp_forward_poll(FlatTunnelTcpForwarder *f) {
             if (n > sizeof scratch) n = sizeof scratch;
             if (n > room) n = room;
             if (n > global_room) n = global_room;
-            rd = flat_tcp_socket_read(s->socket, scratch, n);
-            if (rd > 0) {
-                if (reserve_append(f, s, s->to_peer, scratch, (size_t)rd) != 0) {
-                    slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "TCP forwarding buffer accounting failed"); work++; continue;
-                }
-                work++;
-            } else if (rd == FLAT_TCP_IO_EOF) { s->remote_read_closed = 1; work++; }
-            else if (rd == FLAT_TCP_IO_ERROR) { slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "destination TCP read failed"); work++; continue; }
+            if (f->window_bytes) { size_t credit_room = s->peer_send_credit > flat_tcp_buffer_size(s->to_peer) ? (size_t)(s->peer_send_credit - flat_tcp_buffer_size(s->to_peer)) : 0; if (n > credit_room) n = credit_room; }
+            if (n) {
+                rd = flat_tcp_socket_read(s->socket, scratch, n);
+                if (rd > 0) {
+                    if (reserve_append(f, s, s->to_peer, scratch, (size_t)rd) != 0) {
+                        slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "TCP forwarding buffer accounting failed"); work++; continue;
+                    }
+                    work++;
+                } else if (rd == FLAT_TCP_IO_EOF) { s->remote_read_closed = 1; work++; }
+                else if (rd == FLAT_TCP_IO_ERROR) { slot_release(f, s, FLAT_TUNNEL_TCP_FORWARD_ERROR, "destination TCP read failed"); work++; continue; }
+            }
         }
         if (s->used && s->peer_write_closed && s->remote_read_closed &&
             flat_tcp_buffer_size(s->to_socket) == 0 && flat_tcp_buffer_size(s->to_peer) == 0 &&

@@ -232,43 +232,27 @@ client-visible effect as an unexpected network loss.
 | Reconnect succeeds but old socket is closed | Expected behavior: reconnect creates a new session; recreate the FlatL socket explicitly |
 | Local examples stop working after tunnel disconnect | Confirm Local Simulator is enabled; tunnel disconnect must not disable local mode |
 
-## 8. Current implementation boundary
+## 8. Current implementation boundary (archive 507)
 
-Available in the repository as of archive 492:
+Available in the repository:
 
-- `FLT1` v1 binary frame codec and strict control/TCP/UDP operation payload schemas;
-- `FlatTunnelSession` HELLO/version negotiation, AUTH verifier callback,
-  bounded channel lifecycle and authentication lockout;
-- `FlatTunnelWsAdapter` client state machine and `FlatTunnelWsGateway` server
-  handshake/operation state machine;
-- native and browser client bindings, plus the native upgraded-peer binding;
-- `FlatTunnelWsRelay`, an in-process native listener/peer manager with bounded
-  active peers and pending HTTP upgrades, incremental WebSocket frame parsing,
-  peer IDs, per-peer AUTH verification and lifecycle callbacks;
-- C tests `flvm#141`–`#156`, including two real loopback clients, a deliberately
-  incomplete HTTP Upgrade, split TCP writes within one WebSocket frame,
-  authentication and peer-limit/shutdown coverage. The libcurl-backed native
-  client portion of `flvm#154` may be skipped if libcurl lacks `ws`/`wss`.
+- `FLT1` v1 binary frame codec and strict control/TCP/UDP operation payload schemas, including the existing `WINDOW_UPDATE` byte-credit payload;
+- HELLO/version negotiation, AUTH verifier callbacks, bounded channel lifecycle and authentication lockout;
+- transport-independent client/gateway adapters, native and browser client bindings, and the native upgraded-peer binding;
+- native in-process WebSocket relay peer management with bounded per-peer/aggregate outbound queues, control-capacity reservation, incremental frame parsing and authenticated dispatch;
+- destination authorization, bounded asynchronous DNS resolution, pinned nonblocking TCP connect and the TCP open/forwarding bridge;
+- lossless inbound WebSocket pause/retry for complete messages when the TCP bridge reports bounded backpressure;
+- optional per-channel TCP `WINDOW_UPDATE` accounting in both directions, configured with `FlatTunnelTcpForwardConfig.window_bytes`;
+- loopback integration coverage in `flvm#141`–`flvm#162`.
 
-Not available yet:
+Still not available as a complete product/service:
 
-- standalone relay executable/service, CLI, configuration schema, health/status
-  endpoint or tested operational start/stop commands;
-- destination authorization policy and actual TCP/UDP destination forwarding;
-- WINDOW_UPDATE send/receive credit accounting and bounded per-peer/aggregate
-  outbound queues with write-readiness scheduling;
-- heartbeat/reconnect timers and relay metrics;
-- FLEditor Remote Tunnel settings and Connect/Disconnect controls.
+- standalone relay executable/service, CLI, production configuration schema, health/status endpoint and deployment/start/stop tooling;
+- TCP listener/accept channels and UDP bind/datagram forwarding;
+- session-aggregate (`channel_id=0`) credit accounting and UDP flow control;
+- reconnect policy/timers, production rate limits and FLEditor Remote Tunnel Connect/Disconnect controls.
 
-The native relay peer manager is an in-process host component, not yet a
-production service. Its native peer sends are synchronous and can block on a
-slow peer; bounded outbound queue/backpressure handling is a prerequisite for
-production use. The next implementation step is outbound queueing and
-readiness-driven writes, then destination authorization and TCP forwarding,
-followed by UDP forwarding and flow-credit accounting. Only after those
-components exist should we add the relay executable/configuration and FLEditor
-connection controls. The Local Simulator remains the primary offline network
-and must not depend on the optional tunnel.
+The native relay remains an in-process host component, not a production service. The bridge and relay must be composed by the host with a deny-by-default destination policy, bounded queues and a serialized event loop. The FLEditor Local Simulator remains independent of this optional remote transport.
 
 ## 9. Native WebSocket binding — archive 490
 

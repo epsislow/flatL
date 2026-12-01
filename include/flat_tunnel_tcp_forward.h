@@ -22,6 +22,7 @@ typedef struct FlatTunnelTcpForwardConfig {
     size_t per_channel_buffer_bytes; /* each direction, 1..16 MiB */
     size_t total_buffer_bytes;       /* aggregate queued bytes, 1..256 MiB */
     size_t io_budget_bytes;          /* per channel per poll, 1..1 MiB */
+    size_t window_bytes;             /* 0=legacy unlimited; otherwise 1..16 MiB */
 } FlatTunnelTcpForwardConfig;
 
 typedef struct FlatTunnelTcpForwardCallbacks {
@@ -31,6 +32,10 @@ typedef struct FlatTunnelTcpForwardCallbacks {
                      const unsigned char *data, size_t length);
     /* Notify peer that destination has closed its write direction. */
     int (*send_shutdown_write)(void *context, uint64_t peer_id, uint32_t channel_id);
+    /* Grant more peer->destination receive credit after queued bytes are
+     * written to the destination. Control messages must be accepted. */
+    int (*send_window_update)(void *context, uint64_t peer_id, uint32_t channel_id,
+                              uint32_t credit);
     /* Called once after both directions are half-closed and buffers drained,
      * or with ERROR/CLOSED when the channel must be torn down. */
     void (*on_event)(void *context, uint64_t peer_id, uint32_t channel_id,
@@ -48,6 +53,11 @@ int flat_tunnel_tcp_forward_attach(FlatTunnelTcpForwarder *forwarder,
 int flat_tunnel_tcp_forward_peer_data(FlatTunnelTcpForwarder *forwarder,
                                       uint64_t peer_id, uint32_t channel_id,
                                       const unsigned char *data, size_t length);
+/* Add credit granted by the peer for destination->peer TCP_DATA. Rejects
+ * zero/overflow/credit above the configured window. */
+int flat_tunnel_tcp_forward_add_peer_credit(FlatTunnelTcpForwarder *forwarder,
+                                             uint64_t peer_id, uint32_t channel_id,
+                                             uint32_t credit);
 /* Peer sent TCP_SHUTDOWN_WRITE; destination write is shut down after queued data. */
 int flat_tunnel_tcp_forward_peer_shutdown_write(FlatTunnelTcpForwarder *forwarder,
                                                 uint64_t peer_id, uint32_t channel_id);

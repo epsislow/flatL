@@ -3178,3 +3178,16 @@ controls. Local Simulator remains independent.
 - [x] Expose control queue occupancy and configurable reserve limits.
 - [ ] Add gateway-level inbound pause/resume or replay contract; current full-frame receive callback cannot safely defer a consumed TCP_DATA frame.
 - [ ] Add WINDOW_UPDATE protocol flow control after inbound backpressure semantics are implemented.
+
+
+## Remote Tunnel checkpoint — archive 507: TCP WINDOW_UPDATE flow control
+
+- Added `window_bytes` to `FlatTunnelTcpForwardConfig`; zero preserves legacy unlimited-credit behavior, while a positive per-channel window is bounded by the channel queue capacity.
+- Enforced destination-to-peer send credit: destination reads account for already queued bytes, and credit is consumed only after the relay callback accepts TCP_DATA. Retryable outbound backpressure retains both data and credit.
+- Enforced peer-to-destination receive credit: incoming TCP_DATA beyond the granted window is rejected; the bridge sends initial credit after TCP_OPENED and replenishes it only after bytes have been written to the destination socket.
+- Added `flat_tunnel_tcp_forward_add_peer_credit()` and required `send_window_update` callback when flow control is enabled. Rejects zero, unknown-channel and over-window grants.
+- Updated `flvm#161` and `flvm#162` to cover credit exhaustion, overflow, replenishment, callback retry and initial bridge credit.
+- Updated TCP forwarder/bridge/relay docs, remote tunnel operations guide, plan 117, roadmap index and generated documentation.
+- Validation: `make -j2 all`; `flvm[141-162]` 22/22; all `flvm` 162/162 was attempted but the grouped runner exceeded the 300-second execution limit at test #57; focused forwarder and bridge ASan+UBSan+leak checks passed; `make docs`; `make fleditor-smoke`; `make fleditor-examples-smoke` (35 examples).
+
+**Boundary:** per-channel TCP byte credit is implemented. Session-aggregate credit, UDP flow control, TCP listener/accept channels, standalone relay service/config/CLI and FLEditor Remote Tunnel Connect/Disconnect remain separate work.

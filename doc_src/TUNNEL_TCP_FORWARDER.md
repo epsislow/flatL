@@ -10,13 +10,17 @@
 - Peer `TCP_SHUTDOWN_WRITE` is propagated to the destination only after all peer-to-destination bytes have been written.
 - The channel closes cleanly only after both write halves are shut down, destination EOF is observed, peer shutdown notification is accepted and both queues are empty. Explicit `TCP_CLOSE` and peer disconnect discard queues and close the destination socket.
 
-## Resource limits
+## Resource limits and flow control
 
 Configuration bounds channel count, each directional per-channel queue, aggregate queued bytes and per-channel bytes processed per poll. Reads stop when either per-channel or global queue capacity is exhausted. No unbounded buffering or blocking socket operation is used. A peer callback must copy the supplied bytes synchronously if it returns success.
 
+Set `window_bytes` to a nonzero value (no larger than the per-channel queue) to enable per-channel FLT1 byte-credit enforcement. The forwarder starts with no destination-to-peer send credit; the peer grants it with `WINDOW_UPDATE`. It never reads more destination bytes than the remaining credit after accounting for bytes already queued to the peer. Credit is consumed only when `send_data` accepts the bytes, so callback backpressure does not burn credit.
+
+The opposite direction starts with `window_bytes` of local receive credit. Incoming `TCP_DATA` beyond that credit is rejected as a protocol/state error, while local queue saturation within valid credit remains retryable backpressure. Once bytes have actually been written to the destination socket, the forwarder emits a channel-scoped `WINDOW_UPDATE` for exactly those bytes. Credit is bounded by the configured window; zero, unknown-channel and overflowing grants are rejected. The callback used for `WINDOW_UPDATE` must synchronously queue control messages. A zero `window_bytes` retains legacy unlimited-credit behavior for callers migrating incrementally.
+
 ## Integration boundary
 
-The forwarder owns attached socket descriptors. The relay host must route incoming `TCP_DATA`, `TCP_SHUTDOWN_WRITE` and `TCP_CLOSE` messages to the matching methods, enqueue outgoing `TCP_DATA` and `TCP_SHUTDOWN_WRITE` from callbacks, and call `flat_tunnel_tcp_forward_poll()` regularly. This milestone does not automatically wire the forwarder into `FlatTunnelWsRelay`, does not implement `WINDOW_UPDATE`, and does not change the FLEditor in-memory virtual network.
+The forwarder owns attached socket descriptors. The relay host routes incoming `TCP_DATA`, `TCP_SHUTDOWN_WRITE`, `WINDOW_UPDATE` and `TCP_CLOSE` messages to the matching methods, enqueues outgoing `TCP_DATA`, `TCP_SHUTDOWN_WRITE` and `WINDOW_UPDATE` from callbacks, and calls `flat_tunnel_tcp_forward_poll()` regularly. This does not change the FLEditor in-memory virtual network.
 
 ## Validation
 

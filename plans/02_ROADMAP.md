@@ -2496,3 +2496,22 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - Added `control_reserve_bytes` and `control_reserve_frames` to `FlatTunnelWsRelayConfig`, plus live control queue occupancy in relay stats. FIFO ordering is preserved; this is reserved capacity, not priority reordering.
 - Inbound gateway backpressure remains explicitly unresolved: the current gateway consumes complete WebSocket frames and cannot pause/replay them. On bridge saturation the relay still closes that channel rather than silently dropping data.
 - Focused validation: `make -j2 all`; `flvm[141-162]` (22/22); docs and FLEditor smoke checks.
+
+## Remote Tunnel checkpoint — archive 506: inbound WebSocket backpressure
+
+- [x] Add a result-bearing gateway callback so application backpressure does not fail or de-authenticate the session.
+- [x] Retain one complete inbound WebSocket message per peer and pause processing subsequent frames until the bridge accepts the exact message.
+- [x] Retry after bridge polling, preserve FIFO ordering and release retained storage on peer teardown.
+- [x] Validate gateway retry and real WebSocket-to-loopback-TCP saturation/recovery in `flvm#153` and `flvm#156`.
+
+## Remote Tunnel checkpoint — archive 507: per-channel TCP WINDOW_UPDATE
+
+- [x] Add bounded `window_bytes` configuration to the TCP forwarder; preserve zero as the legacy no-credit mode.
+- [x] Enforce peer-granted credit before destination-to-peer reads and consume credit only after outbound callback acceptance.
+- [x] Enforce peer-to-destination receive credit and replenish only after successful destination socket writes.
+- [x] Send initial channel receive credit after `TCP_OPENED`; route incoming channel-scoped `WINDOW_UPDATE` to the forwarder.
+- [x] Reject zero/unknown-channel/over-window grants and TCP_DATA that exceeds granted credit; retain local queue backpressure as a separate safeguard.
+- [x] Extend `flvm#161` and `flvm#162`; validate focused networking, ASan/UBSan and FLEditor smoke checks.
+- [ ] Add session-aggregate credit, UDP datagram flow control, TCP listener/accept channels, standalone relay configuration/CLI and FLEditor Remote Tunnel Connect/Disconnect.
+
+**Archive 507 boundary:** channel-scoped TCP flow control is implemented; session-aggregate and UDP credit are not. The relay is still an in-process native component rather than a standalone production service.

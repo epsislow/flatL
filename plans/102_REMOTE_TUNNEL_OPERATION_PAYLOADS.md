@@ -25,8 +25,9 @@ operation before implementing a relay or browser tunnel client.
 
 - Numeric error codes are not yet a stable registry. A production relay must
   define and document them before compatibility is promised.
-- `WINDOW_UPDATE` has a byte-credit schema, but sender/receiver credit accounting
-  and enforcement are not implemented yet.
+- `WINDOW_UPDATE` has a byte-credit schema. TCP bridge per-channel send/receive
+  credit accounting and enforcement are now implemented in plan 117; session-
+  aggregate credit and UDP datagram flow control remain unimplemented.
 - The codec does not open sockets, authorize destinations, perform DNS policy,
   manage WebSockets, or forward traffic.
 - The relay CLI/configuration schema and FLEditor Connect/Disconnect controls

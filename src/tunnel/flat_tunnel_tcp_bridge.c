@@ -8,6 +8,7 @@ struct FlatTunnelTcpBridge {
     FlatTunnelTcpBridgeCallbacks callbacks;
     void *context;
     int closing_forward;
+    size_t forward_window_bytes;
     uint64_t suppress_close_peer;
     uint32_t suppress_close_channel;
     uint64_t suppress_all_peer_close;
@@ -37,6 +38,15 @@ static int forward_send_data(void *context, uint64_t peer, uint32_t channel,
     /* Relay's bounded queue uses -2; the forwarder contract uses 1 for
      * retryable backpressure and retains the unsent bytes in that case. */
     return rc == -2 ? 1 : rc;
+}
+
+static int forward_send_window_update(void *context, uint64_t peer, uint32_t channel,
+                                      uint32_t credit) {
+    FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
+    FlatTunnelMessage m;
+    memset(&m, 0, sizeof m);
+    m.type = FLAT_TUNNEL_WINDOW_UPDATE; m.channel_id = channel; m.credit = credit;
+    return b->callbacks.send_message(b->context, peer, &m);
 }
 
 static int forward_send_shutdown(void *context, uint64_t peer, uint32_t channel) {
@@ -76,6 +86,15 @@ static void open_result(void *context, uint64_t peer, uint32_t channel,
         rc = flat_tunnel_tcp_forward_attach(b->forward, peer, channel, socket);
         if (rc == 0) {
             rc = send_control(b, peer, channel, FLAT_TUNNEL_TCP_OPENED, 0, remote ? remote->port : 0, NULL);
+            if (rc == 0 && b->forward) {
+                /* Advertise the bounded peer->destination receive window only
+                 * after TCP_OPENED has been queued. */
+                uint32_t window = (uint32_t)b->forward_window_bytes;
+                if (window && forward_send_window_update(b, peer, channel, window) != 0) {
+                    flat_tunnel_tcp_forward_close(b->forward, peer, channel);
+                    return;
+                }
+            }
             if (rc == 0) {
                 if (b->callbacks.on_channel_event)
                     b->callbacks.on_channel_event(b->context, peer, channel, "opened", NULL);
@@ -116,8 +135,10 @@ FlatTunnelTcpBridge *flat_tunnel_tcp_bridge_create(
     b = (FlatTunnelTcpBridge *)calloc(1, sizeof *b);
     if (!b) return NULL;
     b->callbacks = *callbacks; b->context = callback_context;
+    b->forward_window_bytes = config->forward.window_bytes;
     memset(&fc, 0, sizeof fc);
     fc.send_data = forward_send_data; fc.send_shutdown_write = forward_send_shutdown;
+    fc.send_window_update = forward_send_window_update;
     fc.on_event = forward_event;
     b->forward = flat_tunnel_tcp_forward_create(&config->forward, &fc, b);
     memset(&oc, 0, sizeof oc);
@@ -149,6 +170,9 @@ int flat_tunnel_tcp_bridge_message(FlatTunnelTcpBridge *b, uint64_t peer,
             return rc == 1 ? -2 : rc;
         case FLAT_TUNNEL_TCP_SHUTDOWN_WRITE:
             return flat_tunnel_tcp_forward_peer_shutdown_write(b->forward, peer, m->channel_id);
+        case FLAT_TUNNEL_WINDOW_UPDATE:
+            if (!m->channel_id) return -1;
+            return flat_tunnel_tcp_forward_add_peer_credit(b->forward, peer, m->channel_id, m->credit);
         case FLAT_TUNNEL_TCP_CLOSE:
             b->suppress_close_peer = peer; b->suppress_close_channel = m->channel_id;
             flat_tunnel_tcp_open_close_channel(b->open, peer, m->channel_id);
