@@ -403,6 +403,16 @@
       "file": "TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md"
     },
     {
+      "id": "fleditor-remote-tcp-routing",
+      "label": "FLEditor Remote TCP routing rules",
+      "file": "FLEDITOR_REMOTE_TCP_ROUTING.md"
+    },
+    {
+      "id": "fleditor-remote-tcp-runtime",
+      "label": "FLEditor Remote TCP runtime peers",
+      "file": "REMOTE_TUNNEL_FLEDITOR_TCP_ROUTING.md"
+    },
+    {
       "id": "remote-tunnel-relay-operations",
       "label": "Remote Tunnel relay health, metrics and operations",
       "file": "REMOTE_TUNNEL_RELAY_OPERATIONS.md"

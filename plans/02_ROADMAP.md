@@ -2564,3 +2564,28 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Map local virtual TCP/UDP endpoints to remote FLT1 channels and test end-to-end forwarding.
 
 **Archive 517 boundary:** FLEditor can establish and authenticate a persistent FLT1 control connection. It does not yet forward local virtual TCP/UDP traffic through the relay. The browser WASM build and live browser-to-relay test remain pending because `emcc` is unavailable in this environment. See [Plan 126](126_FLEDITOR_PERSISTENT_REMOTE_TUNNEL_CLIENT.md).
+
+
+## Remote Tunnel checkpoint — archive 518: FLEditor TCP destination route rules
+
+- [x] Add a persisted enable/disable switch for selected outbound TCP routing.
+- [x] Add exact hostname/IP + inclusive port-range rules, bounded to 64 entries.
+- [x] Normalize case/trailing-dot DNS names and bracketed IPv6; reject malformed/wildcard rules and invalid ranges.
+- [x] Add Settings UI to add/remove rules and display current policy.
+- [x] Add deterministic matching tests for exact host, port range, disabled mode, duplicate and invalid rules.
+- [ ] Apply the rules in the FlatL program runtime TCP connect path and map selected sockets to FLT1 TCP_OPEN/TCP_DATA channels.
+
+**Archive 518 boundary:** the rule table is persisted and its matching contract is tested, but traffic steering is not active yet. Existing program TCP sockets still use the local simulator. Next stage must implement the runtime bridge and preserve local behavior for unmatched destinations. See [Plan 127](127_FLEDITOR_REMOTE_TCP_ROUTE_RULES.md).
+
+## FLEditor external TCP runtime peers (archive 520)
+
+- [x] Add an optional external transport contract to runtime virtual TCP peers.
+- [x] Keep local VirtualNet as the unchanged default when no external route is selected.
+- [x] Support asynchronous remote connect completion, send, receive, EOF, half-close and close through the normal socket API.
+- [x] Preserve WAIT subscriber backpressure by retaining/retrying the exact incoming remote frame after receive-event consumption.
+- [x] Add deterministic `flvm#170` coverage and preserve local TCP regression tests.
+- [ ] Bind the external peer callbacks to the persistent browser FLT1 client and its TCP channel IDs.
+- [ ] Apply FLEditor's persisted exact Host/Port and default/fallback policy to each runtime `tcpConnect`.
+- [ ] Complete live browser-to-relay-to-destination TCP end-to-end testing; then implement UDP routing separately.
+
+**Archive 520 boundary:** runtime external peers are implemented and tested with a deterministic transport double. FLEditor's persisted routing policy is not yet active in the runtime and the browser FLT1 client is not yet wired to these peer callbacks. See [Plan 128](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md).

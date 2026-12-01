@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="ext/xterm.css">
   <link rel="stylesheet" href="css/fleditor.css?v=29">
   <link rel="stylesheet" href="css/fleditor-cm.css">
-  <link rel="stylesheet" href="css/fleditor-settings.css?v=2">
+  <link rel="stylesheet" href="css/fleditor-settings.css?v=network-routing-policy-1">
 </head>
 <body>
   <div class="fleditor-app">
@@ -655,6 +655,68 @@
                 <label for="settingsRemoteTunnelToken">Auth token</label>
                 <input type="password" id="settingsRemoteTunnelToken" minlength="16" maxlength="256" autocomplete="new-password" spellcheck="false" placeholder="Enter relay token" />
               </div>
+              <section class="fleditor-network-remote-routes" aria-labelledby="settingsRemoteTunnelPolicyTitle">
+                <h4 id="settingsRemoteTunnelPolicyTitle">Transport availability and routing policy</h4>
+                <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelEnabled">
+                  <input type="checkbox" id="settingsRemoteTunnelEnabled" />
+                  <span>Enable Remote Tunnel as a transport</span>
+                </label>
+                <div class="fleditor-settings-grid">
+                  <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelTcpEnabled"><input type="checkbox" id="settingsRemoteTunnelTcpEnabled" checked /><span>Remote TCP enabled</span></label>
+                  <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelUdpEnabled"><input type="checkbox" id="settingsRemoteTunnelUdpEnabled" checked /><span>Remote UDP enabled</span></label>
+                </div>
+                <div class="fleditor-settings-field">
+                  <label for="settingsNetworkDefaultTransport">Default transport when no rule matches</label>
+                  <select id="settingsNetworkDefaultTransport" class="fleditor-settings-select"><option value="local">Local simulator</option><option value="remote">Remote Tunnel</option></select>
+                </div>
+                <div class="fleditor-settings-field">
+                  <label for="settingsNetworkFallback">Fallback if selected transport is unavailable</label>
+                  <select id="settingsNetworkFallback" class="fleditor-settings-select"><option value="strict">Strict — fail connection</option><option value="local">Try local simulator</option><option value="remote">Try Remote Tunnel</option></select>
+                </div>
+                <p class="fleditor-settings-hint">Local simulator and Remote Tunnel remain independent. Fallback applies only while opening a new connection; an established connection is never moved to another transport.</p>
+              </section>
+              <section class="fleditor-network-remote-routes" aria-labelledby="settingsRemoteTunnelRoutesTitle">
+                <h4 id="settingsRemoteTunnelRoutesTitle">Outbound TCP routing rules</h4>
+                <p class="fleditor-settings-hint">Define exact destination hosts and port ranges that should use Remote Tunnel. Other destinations remain on the local simulator. Wildcards and suffix matching are not supported. These rules are saved now; socket routing is activated by the next transport-integration stage.</p>
+                <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelRoutingEnabled">
+                  <input type="checkbox" id="settingsRemoteTunnelRoutingEnabled" />
+                  <span>Enable selected TCP routing</span>
+                </label>
+                <div class="fleditor-settings-field">
+                  <label for="settingsRemoteTunnelRouteTransport">Use transport</label>
+                  <select id="settingsRemoteTunnelRouteTransport" class="fleditor-settings-select"><option value="remote">Remote Tunnel</option><option value="local">Local simulator</option></select>
+                </div>
+                <div class="fleditor-settings-field">
+                  <label for="settingsRemoteTunnelRouteHost">Destination host / IP</label>
+                  <input type="text" id="settingsRemoteTunnelRouteHost" autocomplete="off" spellcheck="false" placeholder="api.example.com or 192.168.1.20" />
+                </div>
+                <div class="fleditor-settings-grid">
+                  <div class="fleditor-settings-field">
+                    <label for="settingsRemoteTunnelRoutePortStart">Port from</label>
+                    <input type="number" id="settingsRemoteTunnelRoutePortStart" min="1" max="65535" step="1" value="443" />
+                  </div>
+                  <div class="fleditor-settings-field">
+                    <label for="settingsRemoteTunnelRoutePortEnd">Port to</label>
+                    <input type="number" id="settingsRemoteTunnelRoutePortEnd" min="1" max="65535" step="1" value="443" />
+                  </div>
+                </div>
+                <div class="fleditor-settings-actions">
+                  <button type="button" id="settingsRemoteTunnelRouteAdd" class="fleditor-io-btn">Add TCP route</button>
+                </div>
+                <ul id="settingsRemoteTunnelRouteList" class="fleditor-network-route-list" aria-live="polite"></ul>
+                <p id="settingsRemoteTunnelRouteStatus" class="fleditor-settings-hint" role="status" aria-live="polite">No TCP routing rules configured.</p>
+              </section>
+              <section class="fleditor-network-remote-routes" aria-labelledby="settingsRemoteTunnelUdpRoutesTitle">
+                <h4 id="settingsRemoteTunnelUdpRoutesTitle">Outbound UDP routing rules</h4>
+                <p class="fleditor-settings-hint">UDP destinations use their own rules and can independently select Local or Remote Tunnel.</p>
+                <label class="fleditor-settings-checkbox" for="settingsRemoteTunnelUdpRoutingEnabled"><input type="checkbox" id="settingsRemoteTunnelUdpRoutingEnabled" /><span>Enable selected UDP routing</span></label>
+                <div class="fleditor-settings-field"><label for="settingsRemoteTunnelUdpRouteTransport">Use transport</label><select id="settingsRemoteTunnelUdpRouteTransport" class="fleditor-settings-select"><option value="remote">Remote Tunnel</option><option value="local">Local simulator</option></select></div>
+                <div class="fleditor-settings-field"><label for="settingsRemoteTunnelUdpRouteHost">Destination host / IP</label><input type="text" id="settingsRemoteTunnelUdpRouteHost" autocomplete="off" spellcheck="false" placeholder="dns.example.com or 192.168.1.20" /></div>
+                <div class="fleditor-settings-grid"><div class="fleditor-settings-field"><label for="settingsRemoteTunnelUdpRoutePortStart">Port from</label><input type="number" id="settingsRemoteTunnelUdpRoutePortStart" min="1" max="65535" step="1" value="53" /></div><div class="fleditor-settings-field"><label for="settingsRemoteTunnelUdpRoutePortEnd">Port to</label><input type="number" id="settingsRemoteTunnelUdpRoutePortEnd" min="1" max="65535" step="1" value="53" /></div></div>
+                <div class="fleditor-settings-actions"><button type="button" id="settingsRemoteTunnelUdpRouteAdd" class="fleditor-io-btn">Add UDP route</button></div>
+                <ul id="settingsRemoteTunnelUdpRouteList" class="fleditor-network-route-list" aria-live="polite"></ul>
+                <p id="settingsRemoteTunnelUdpRouteStatus" class="fleditor-settings-hint" role="status" aria-live="polite">No UDP routing rules configured.</p>
+              </section>
               <p class="fleditor-settings-hint">The token is kept in this browser tab's session storage and is not included in exported settings or the saved endpoint profile.</p>
               <div class="fleditor-settings-field">
                 <label for="settingsRemoteTunnelTimeout">Connect timeout (ms)</label>
@@ -799,8 +861,8 @@
   <script src="js/fleditor-project-archive.js?v=1"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
-  <script src="js/fleditor-theme.js"></script>
-  <script src="js/fleditor-settings.js?v=2"></script>
+  <script src="js/fleditor-theme.js?v=network-routing-policy-1"></script>
+  <script src="js/fleditor-settings.js?v=network-routing-policy-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor.js?v=85"></script>

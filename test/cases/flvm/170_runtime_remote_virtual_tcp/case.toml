@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 170
+desc = "Runtime virtual TCP adapter supports asynchronous external peers with ordered send, receive, half-close and backpressure"
+kind = "exec"
+cmd = "make -s test-runtime-remote-virtual-tcp TEST_BIN={tmp}/runtime_remote_virtual_tcp_test && {tmp}/runtime_remote_virtual_tcp_test"
+expect_exit = 0
+stdout_contains = "runtime-remote-virtual-tcp-ok"

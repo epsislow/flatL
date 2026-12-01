@@ -405,6 +405,22 @@
     if (token) token.value = getRemoteTunnelToken();
     if (timeout) timeout.value = String(remoteTunnelPrefs.connectTimeoutMs);
     if (maxFrame) maxFrame.value = String(remoteTunnelPrefs.maxFrameBytes);
+    const routingEnabled = document.getElementById('settingsRemoteTunnelRoutingEnabled');
+    if (routingEnabled) routingEnabled.checked = !!remoteTunnelPrefs.tcpRoutingEnabled;
+    const remoteEnabled = document.getElementById('settingsRemoteTunnelEnabled');
+    const remoteTcpEnabled = document.getElementById('settingsRemoteTunnelTcpEnabled');
+    const remoteUdpEnabled = document.getElementById('settingsRemoteTunnelUdpEnabled');
+    const defaultTransport = document.getElementById('settingsNetworkDefaultTransport');
+    const fallback = document.getElementById('settingsNetworkFallback');
+    const udpRoutingEnabled = document.getElementById('settingsRemoteTunnelUdpRoutingEnabled');
+    if (remoteEnabled) remoteEnabled.checked = !!remoteTunnelPrefs.enabled;
+    if (remoteTcpEnabled) remoteTcpEnabled.checked = remoteTunnelPrefs.tcpEnabled !== false;
+    if (remoteUdpEnabled) remoteUdpEnabled.checked = remoteTunnelPrefs.udpEnabled !== false;
+    if (defaultTransport) defaultTransport.value = remoteTunnelPrefs.defaultTransport || 'local';
+    if (fallback) fallback.value = remoteTunnelPrefs.fallback || 'strict';
+    if (udpRoutingEnabled) udpRoutingEnabled.checked = !!remoteTunnelPrefs.udpRoutingEnabled;
+    renderRemoteTunnelRoutes();
+    renderRemoteTunnelUdpRoutes();
     updateRemoteTunnelUrlPreview();
     refreshRemoteTunnelStatus();
   }
@@ -443,6 +459,15 @@
       port: Number(value('settingsRemoteTunnelPort')),
       connectTimeoutMs: Number(value('settingsRemoteTunnelTimeout')),
       maxFrameBytes: Number(value('settingsRemoteTunnelMaxFrame')),
+      enabled: !!(document.getElementById('settingsRemoteTunnelEnabled') || {}).checked,
+      tcpEnabled: !!(document.getElementById('settingsRemoteTunnelTcpEnabled') || {}).checked,
+      udpEnabled: !!(document.getElementById('settingsRemoteTunnelUdpEnabled') || {}).checked,
+      defaultTransport: (document.getElementById('settingsNetworkDefaultTransport') || {}).value || 'local',
+      fallback: (document.getElementById('settingsNetworkFallback') || {}).value || 'strict',
+      tcpRoutingEnabled: !!(document.getElementById('settingsRemoteTunnelRoutingEnabled') || {}).checked,
+      udpRoutingEnabled: !!(document.getElementById('settingsRemoteTunnelUdpRoutingEnabled') || {}).checked,
+      tcpRoutes: remoteTunnelPrefs.tcpRoutes || [],
+      udpRoutes: remoteTunnelPrefs.udpRoutes || [],
     });
     const tokenValue = value('settingsRemoteTunnelToken');
     const tokenValid = tokenValue.length === 0 || (tokenValue.length >= 16 && tokenValue.length <= 256);
@@ -451,6 +476,110 @@
     const status = document.getElementById('settingsRemoteTunnelStatus');
     if (status && !tokenValid) status.textContent = 'Relay tokens must contain 16 to 256 characters.';
     else if (status && !tokenSaved) status.textContent += ' Browser session storage is unavailable; the token was not retained.';
+  }
+
+  function renderRemoteTunnelRoutes() {
+    const list = document.getElementById('settingsRemoteTunnelRouteList');
+    const status = document.getElementById('settingsRemoteTunnelRouteStatus');
+    if (!list) return;
+    list.textContent = '';
+    remoteTunnelPrefs.tcpRoutes = T.normalizeRemoteTcpRoutes(remoteTunnelPrefs.tcpRoutes);
+    remoteTunnelPrefs.tcpRoutes.forEach(function (route, index) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      const remove = document.createElement('button');
+      label.textContent = route.host + ':' + (route.portStart === route.portEnd
+        ? route.portStart : route.portStart + '-' + route.portEnd) + ' → ' + (route.transport === 'remote' ? 'Remote Tunnel' : 'Local simulator');
+      remove.type = 'button';
+      remove.className = 'fleditor-io-btn';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove route ' + label.textContent);
+      remove.addEventListener('click', function () {
+        const routes = remoteTunnelPrefs.tcpRoutes.slice();
+        routes.splice(index, 1);
+        remoteTunnelPrefs = T.saveRemoteTunnelPrefs(null, { tcpRoutes: routes });
+        renderRemoteTunnelRoutes();
+      });
+      item.appendChild(label);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+    if (status) {
+      status.textContent = remoteTunnelPrefs.tcpRoutes.length
+        ? remoteTunnelPrefs.tcpRoutes.length + ' exact TCP route rule(s) saved. ' +
+          (remoteTunnelPrefs.tcpRoutingEnabled ? 'TCP rule matching is enabled.' : 'TCP rule matching is disabled.')
+        : 'No TCP routing rules configured.';
+    }
+  }
+
+  function addRemoteTunnelRoute() {
+    const hostEl = document.getElementById('settingsRemoteTunnelRouteHost');
+    const firstEl = document.getElementById('settingsRemoteTunnelRoutePortStart');
+    const lastEl = document.getElementById('settingsRemoteTunnelRoutePortEnd');
+    const status = document.getElementById('settingsRemoteTunnelRouteStatus');
+    const host = hostEl ? hostEl.value.trim() : '';
+    const portStart = Number(firstEl && firstEl.value);
+    const portEnd = Number(lastEl && lastEl.value);
+    const transport = (document.getElementById('settingsRemoteTunnelRouteTransport') || {}).value || 'remote';
+    const route = T.normalizeRemoteTcpRoutes([{ host: host, portStart: portStart, portEnd: portEnd, transport: transport }]);
+    if (!route.length) {
+      if (status) status.textContent = 'Enter a valid exact hostname/IP and a port range from 1 to 65535.';
+      return;
+    }
+    const routes = (remoteTunnelPrefs.tcpRoutes || []).concat(route);
+    const normalized = T.normalizeRemoteTcpRoutes(routes);
+    if (normalized.length === (remoteTunnelPrefs.tcpRoutes || []).length) {
+      if (status) status.textContent = 'That exact host/port rule already exists or the 64-rule limit was reached.';
+      return;
+    }
+    remoteTunnelPrefs = T.saveRemoteTunnelPrefs(null, { tcpRoutes: normalized });
+    if (hostEl) hostEl.value = '';
+    renderRemoteTunnelRoutes();
+  }
+
+  function renderRemoteTunnelUdpRoutes() {
+    const list = document.getElementById('settingsRemoteTunnelUdpRouteList');
+    const status = document.getElementById('settingsRemoteTunnelUdpRouteStatus');
+    if (!list) return;
+    list.textContent = '';
+    remoteTunnelPrefs.udpRoutes = T.normalizeRemoteUdpRoutes(remoteTunnelPrefs.udpRoutes);
+    remoteTunnelPrefs.udpRoutes.forEach(function (route, index) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      const remove = document.createElement('button');
+      label.textContent = route.host + ':' + (route.portStart === route.portEnd ? route.portStart : route.portStart + '-' + route.portEnd) + ' → ' + (route.transport === 'remote' ? 'Remote Tunnel' : 'Local simulator');
+      remove.type = 'button'; remove.className = 'fleditor-io-btn'; remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove UDP route ' + label.textContent);
+      remove.addEventListener('click', function () {
+        const routes = remoteTunnelPrefs.udpRoutes.slice(); routes.splice(index, 1);
+        remoteTunnelPrefs = T.saveRemoteTunnelPrefs(null, { udpRoutes: routes });
+        renderRemoteTunnelUdpRoutes();
+      });
+      item.appendChild(label); item.appendChild(remove); list.appendChild(item);
+    });
+    if (status) status.textContent = remoteTunnelPrefs.udpRoutes.length
+      ? remoteTunnelPrefs.udpRoutes.length + ' exact UDP route rule(s) saved. ' + (remoteTunnelPrefs.udpRoutingEnabled ? 'UDP rule matching is enabled.' : 'UDP rule matching is disabled.')
+      : 'No UDP routing rules configured.';
+  }
+
+  function addRemoteTunnelUdpRoute() {
+    const hostEl = document.getElementById('settingsRemoteTunnelUdpRouteHost');
+    const firstEl = document.getElementById('settingsRemoteTunnelUdpRoutePortStart');
+    const lastEl = document.getElementById('settingsRemoteTunnelUdpRoutePortEnd');
+    const status = document.getElementById('settingsRemoteTunnelUdpRouteStatus');
+    const route = T.normalizeRemoteUdpRoutes([{
+      host: hostEl ? hostEl.value.trim() : '',
+      portStart: Number(firstEl && firstEl.value),
+      portEnd: Number(lastEl && lastEl.value),
+      transport: (document.getElementById('settingsRemoteTunnelUdpRouteTransport') || {}).value || 'remote',
+    }]);
+    if (!route.length) { if (status) status.textContent = 'Enter a valid exact hostname/IP and UDP port range from 1 to 65535.'; return; }
+    const previous = remoteTunnelPrefs.udpRoutes || [];
+    const normalized = T.normalizeRemoteUdpRoutes(previous.concat(route));
+    if (normalized.length === previous.length) { if (status) status.textContent = 'That exact UDP host/port/transport rule already exists or the 64-rule limit was reached.'; return; }
+    remoteTunnelPrefs = T.saveRemoteTunnelPrefs(null, { udpRoutes: normalized });
+    if (hostEl) hostEl.value = '';
+    renderRemoteTunnelUdpRoutes();
   }
 
   function remoteTunnelStateLabel(status) {
@@ -1277,6 +1406,16 @@
       el.addEventListener('change', saveRemoteTunnelFromForm);
       el.addEventListener('input', updateRemoteTunnelUrlPreview);
     });
+    ['settingsRemoteTunnelEnabled', 'settingsRemoteTunnelTcpEnabled', 'settingsRemoteTunnelUdpEnabled',
+      'settingsNetworkDefaultTransport', 'settingsNetworkFallback', 'settingsRemoteTunnelRoutingEnabled',
+      'settingsRemoteTunnelUdpRoutingEnabled'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', saveRemoteTunnelFromForm);
+    });
+    const remoteRouteAdd = document.getElementById('settingsRemoteTunnelRouteAdd');
+    if (remoteRouteAdd) remoteRouteAdd.addEventListener('click', addRemoteTunnelRoute);
+    const remoteUdpRouteAdd = document.getElementById('settingsRemoteTunnelUdpRouteAdd');
+    if (remoteUdpRouteAdd) remoteUdpRouteAdd.addEventListener('click', addRemoteTunnelUdpRoute);
     const remoteToken = document.getElementById('settingsRemoteTunnelToken');
     if (remoteToken) remoteToken.addEventListener('change', saveRemoteTunnelFromForm);
     const remoteConnect = document.getElementById('settingsRemoteTunnelConnect');

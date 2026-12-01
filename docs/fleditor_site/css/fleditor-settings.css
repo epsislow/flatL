@@ -699,3 +699,49 @@
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 0.8rem;
 }
+
+.fleditor-network-remote-routes {
+  margin: 1rem 0;
+  padding: .85rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 6px;
+}
+.fleditor-network-remote-routes h4 {
+  margin: 0 0 .55rem;
+  font-size: .9rem;
+}
+.fleditor-settings-checkbox {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin: .6rem 0 .85rem;
+  color: var(--fl-text);
+}
+.fleditor-settings-checkbox input { margin: 0; }
+.fleditor-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.fleditor-network-route-list {
+  display: grid;
+  gap: .4rem;
+  margin: .5rem 0 .75rem;
+  padding: 0;
+  list-style: none;
+}
+.fleditor-network-route-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .45rem .55rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 4px;
+  background: var(--fl-bg);
+  font: .8rem ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .fleditor-settings-grid { grid-template-columns: 1fr; gap: 0; }
+}

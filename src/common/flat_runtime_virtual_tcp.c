@@ -18,6 +18,7 @@ typedef struct VirtualTcpListener {
 typedef struct VirtualTcpPeer {
     uint64_t id, source_id;
     int paused, eof_published, closing;
+    int remote, connecting;
     struct VirtualTcpPeer *next;
 } VirtualTcpPeer;
 
@@ -27,6 +28,9 @@ struct FlatRuntimeVirtualTcp {
     VirtualTcpListener *listeners;
     VirtualTcpPeer *peers;
     int destroying;
+    uint64_t next_remote_id;
+    FlatRuntimeVirtualTcpRemoteOps remote_ops;
+    void *remote_context;
 };
 
 static VirtualTcpListener *vtcp_find_listener(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
@@ -274,7 +278,60 @@ FlatRuntimeVirtualTcp *flat_runtime_virtual_tcp_create(FlatRuntime *runtime,
     tcp = (FlatRuntimeVirtualTcp *)calloc(1, sizeof *tcp);
     if (!tcp) return NULL;
     tcp->runtime = runtime; tcp->network = network;
+    tcp->next_remote_id = UINT64_C(0x40000000);
     return tcp;
+}
+int flat_runtime_virtual_tcp_set_remote_ops(FlatRuntimeVirtualTcp *tcp,
+        const FlatRuntimeVirtualTcpRemoteOps *ops, void *context) {
+    if (!tcp || tcp->destroying) return -1;
+    if (ops) tcp->remote_ops = *ops;
+    else memset(&tcp->remote_ops, 0, sizeof tcp->remote_ops);
+    tcp->remote_context = context;
+    return 0;
+}
+
+int flat_runtime_virtual_tcp_remote_open(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
+    VirtualTcpPeer *peer;
+    if (!tcp || !(peer = vtcp_find_peer(tcp, id)) || !peer->remote ||
+        !peer->connecting || peer->closing) return -1;
+    peer->connecting = 0;
+    if (vtcp_publish_simple(tcp, peer->source_id, FLAT_SOCKET_EVENT_OPEN) < 0) {
+        (void)flat_runtime_virtual_tcp_remote_fail(tcp, id, "connect", "overflow",
+                "remote TCP open event could not be queued");
+        return -1;
+    }
+    return 0;
+}
+
+int flat_runtime_virtual_tcp_remote_receive(FlatRuntimeVirtualTcp *tcp,
+        uint64_t id, const void *data, size_t length, int eof) {
+    VirtualTcpPeer *peer;
+    int rc;
+    if (!tcp || (!data && length) || !(peer = vtcp_find_peer(tcp, id)) ||
+        !peer->remote || peer->connecting || peer->closing || peer->eof_published)
+        return -1;
+    if (peer->paused) return -2;
+    rc = vtcp_publish_receive(tcp, peer->source_id, data, length, eof ? 1 : 0);
+    if (rc == -2) { peer->paused = 1; return -2; }
+    if (rc < 0) return -1;
+    if (eof) peer->eof_published = 1;
+    return 0;
+}
+
+int flat_runtime_virtual_tcp_remote_fail(FlatRuntimeVirtualTcp *tcp,
+        uint64_t id, const char *operation, const char *category,
+        const char *message) {
+    VirtualTcpPeer *peer;
+    uint64_t source;
+    if (!tcp || !(peer = vtcp_find_peer(tcp, id)) || !peer->remote) return -1;
+    source = peer->source_id;
+    peer->closing = 1;
+    if (tcp->remote_ops.close) (void)tcp->remote_ops.close(tcp->remote_context, id);
+    vtcp_remove_peer(tcp, peer);
+    (void)vtcp_publish_error(tcp, source, operation ? operation : "connect",
+            category ? category : "remote", message ? message : "remote TCP connection failed");
+    (void)vtcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE);
+    return 0;
 }
 int flat_runtime_virtual_tcp_destroy(FlatRuntimeVirtualTcp *tcp) {
     VirtualTcpListener *listener;
@@ -287,8 +344,13 @@ int flat_runtime_virtual_tcp_destroy(FlatRuntimeVirtualTcp *tcp) {
             (void)flat_virtual_net_tcp_stop(tcp->network, listener->id);
     }
     for (peer = tcp->peers; peer; peer = peer->next) {
-        (void)flat_virtual_net_tcp_peer_set_notify(tcp->network, peer->id, NULL, NULL);
-        (void)flat_virtual_net_tcp_close(tcp->network, peer->id);
+        if (peer->remote) {
+            if (tcp->remote_ops.close)
+                (void)tcp->remote_ops.close(tcp->remote_context, peer->id);
+        } else {
+            (void)flat_virtual_net_tcp_peer_set_notify(tcp->network, peer->id, NULL, NULL);
+            (void)flat_virtual_net_tcp_close(tcp->network, peer->id);
+        }
     }
     listener = tcp->listeners;
     while (listener) { VirtualTcpListener *next = listener->next; free(listener); listener = next; }
@@ -343,6 +405,26 @@ int flat_runtime_virtual_tcp_connect(FlatRuntimeVirtualTcp *tcp, const char *hos
         timeout_ms < 1u || timeout_ms > 300000u) return -1;
     peer = (VirtualTcpPeer *)calloc(1, sizeof *peer);
     if (!peer) return -1;
+    if (tcp->remote_ops.route) {
+        int route = tcp->remote_ops.route(tcp->remote_context, host, port);
+        if (route < 0) { free(peer); return -1; }
+        if (route > 0) {
+            if (!tcp->remote_ops.open || tcp->next_remote_id == UINT64_MAX ||
+                flat_runtime_allocate_socket_source_id(tcp->runtime, &source) != 0) {
+                free(peer); return -1;
+            }
+            id = tcp->next_remote_id++;
+            peer->id = id; peer->source_id = source;
+            peer->remote = 1; peer->connecting = 1;
+            peer->next = tcp->peers; tcp->peers = peer;
+            if (tcp->remote_ops.open(tcp->remote_context, id, host, port, timeout_ms) != 0) {
+                vtcp_remove_peer(tcp, peer);
+                return -1;
+            }
+            *out_id = id; *out_source = source;
+            return 0;
+        }
+    }
     rc = flat_virtual_net_tcp_connect(tcp->network, "127.0.0.1", host, port, &id, &local_port);
     if (rc != FLAT_VIRTUAL_NET_OK || flat_runtime_allocate_socket_source_id(tcp->runtime, &source) != 0) {
         if (rc == FLAT_VIRTUAL_NET_OK) (void)flat_virtual_net_tcp_close(tcp->network, id);
@@ -387,12 +469,21 @@ int flat_runtime_virtual_tcp_stop(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
 }
 int flat_runtime_virtual_tcp_send(FlatRuntimeVirtualTcp *tcp, uint64_t id,
                                   const void *data, size_t length) {
-    if (!tcp || tcp->destroying || !vtcp_find_peer(tcp, id)) return -1;
+    VirtualTcpPeer *peer;
+    if (!tcp || tcp->destroying || (!data && length) || !(peer = vtcp_find_peer(tcp, id))) return -1;
+    if (peer->remote) {
+        if (peer->connecting || peer->closing || !tcp->remote_ops.send) return -1;
+        return tcp->remote_ops.send(tcp->remote_context, id, data, length);
+    }
     { int rc = flat_virtual_net_tcp_send(tcp->network, id, data, length);
       return rc == FLAT_VIRTUAL_NET_OK ? 0 : rc == FLAT_VIRTUAL_NET_BACKPRESSURE ? 1 : -1; }
 }
 int flat_runtime_virtual_tcp_shutdown_write(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
-    if (!tcp || !vtcp_find_peer(tcp, id)) return -1;
+    VirtualTcpPeer *peer;
+    if (!tcp || !(peer = vtcp_find_peer(tcp, id))) return -1;
+    if (peer->remote)
+        return !peer->connecting && !peer->closing && tcp->remote_ops.shutdown_write
+            ? tcp->remote_ops.shutdown_write(tcp->remote_context, id) : -1;
     return flat_virtual_net_tcp_shutdown_write(tcp->network, id) == FLAT_VIRTUAL_NET_OK ? 0 : -1;
 }
 int flat_runtime_virtual_tcp_close(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
@@ -401,15 +492,21 @@ int flat_runtime_virtual_tcp_close(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
     int rc;
     if (!tcp || !(peer = vtcp_find_peer(tcp, id))) return -1;
     peer->closing = 1; source = peer->source_id;
-    (void)flat_virtual_net_tcp_peer_set_notify(tcp->network, id, NULL, NULL);
-    rc = flat_virtual_net_tcp_close(tcp->network, id);
+    if (peer->remote) {
+        rc = tcp->remote_ops.close ? tcp->remote_ops.close(tcp->remote_context, id) : -1;
+    } else {
+        (void)flat_virtual_net_tcp_peer_set_notify(tcp->network, id, NULL, NULL);
+        rc = flat_virtual_net_tcp_close(tcp->network, id) == FLAT_VIRTUAL_NET_OK ? 0 : -1;
+    }
     vtcp_remove_peer(tcp, peer);
     (void)vtcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE);
     return rc == FLAT_VIRTUAL_NET_OK ? 0 : -1;
 }
 int flat_runtime_virtual_tcp_peer_state(FlatRuntimeVirtualTcp *tcp, uint64_t id) {
     int state;
-    if (!tcp || !vtcp_find_peer(tcp, id)) return 0;
+    VirtualTcpPeer *peer;
+    if (!tcp || !(peer = vtcp_find_peer(tcp, id))) return 0;
+    if (peer->remote) return peer->connecting ? 3 : peer->eof_published ? 2 : 1;
     state = flat_virtual_net_tcp_peer_state(tcp->network, id);
     return state == 2 || state == 4 ? 2 : state == 3 || state == 1 ? 1 : 0;
 }
@@ -424,7 +521,12 @@ void flat_runtime_virtual_tcp_event_consumed(FlatRuntimeVirtualTcp *tcp, uint64_
         if (peer->source_id != source_id) continue;
         if (!peer->paused) return;
         peer->paused = 0;
-        vtcp_peer_notify(tcp, peer->id);
+        if (peer->remote) {
+            if (tcp->remote_ops.resume)
+                tcp->remote_ops.resume(tcp->remote_context, peer->id);
+        } else {
+            vtcp_peer_notify(tcp, peer->id);
+        }
         return;
     }
 }

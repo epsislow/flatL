@@ -1,3 +1,11 @@
+## Networking checkpoint — archive 518 (2026-12-01)
+
+- Added FLEditor Remote Tunnel selected outbound TCP route configuration: a separate enable switch and up to 64 exact host/IP + inclusive port-range rules. DNS names are case-insensitive and ignore one trailing dot; bracketed IPv6 is normalized; invalid/wildcard/suffix entries, reversed port ranges and duplicates are rejected or normalized.
+- Added Settings → Networking UI for adding/removing rules and displaying the saved route policy. The rules are stored in the Remote Tunnel profile and do not alter local simulator settings.
+- Added deterministic browser-side policy tests for exact DNS/IP/IPv6 matching, port ranges, disabled routing, invalid entries, duplicate entries and the 64-rule bound.
+- Validation: `make fleditor-networking-smoke` PASS; `make fleditor-theme-smoke` PASS; `make fleditor-smoke` PASS; `make fleditor-examples-smoke` PASS (35 examples); `bin/run_tests 'flvm[157-169]' -v -e` PASS (13/13); `make -j2 all` PASS; `bin/gen_doc_site` PASS (82 sections). The `make docs` wrapper itself could not execute its `chmod` step in this extracted container (`Operation not permitted`), so the already-built documentation generator was run directly and completed successfully.
+- Explicit boundary: this archive persists and tests route selection policy, but it does not yet steer program TCP sockets through FLT1. Existing TCP connects continue to use the local simulator. Plan 127 records the next transport bridge work. The archive has no `.git` metadata, so branch/commit/uncommitted-change checks were unavailable.
+
 ## Archive 439 — native sockets TCP documentation and paired examples
 
 - Expanded `doc_src/natives/sockets.md` with the full registered TCP native inventory and individual API reference for all 11 `tcp*` functions.
@@ -3228,3 +3236,17 @@ controls. Local Simulator remains independent.
 - Validation: `make fleditor-networking-smoke`; `make fleditor-theme-smoke`; `make fleditor-smoke`; `make fleditor-examples-smoke` (35 examples); `bin/run_tests 'flvm[155]' -v -e` (1/1); `bin/run_tests 'flvm[157-169]' -v -e` (13/13); `make -j2 all`; `make docs` (81 sections); C syntax-only compile of `src/fleditor_wasm/flat_wasm.c` with WASM/WebSocket feature macros. The combined #155–169 selection also attempted #156, but its source file `test/cases/flvm/156_tunnel_ws_relay_manager/tunnel_ws_relay_test.c` is absent from the input archive; #156 was not counted as passed.
 
 **Unverified:** Emscripten WASM build and browser-to-live-relay integration could not run because `emcc` is not installed. This stage establishes/authenticates the FLT1 control connection only; local virtual TCP/UDP forwarding through tunnel channels, automatic reconnect and heartbeat scheduling remain future work.
+
+## Archive 520 — FLEditor Remote TCP runtime peer contract
+
+The runtime virtual TCP adapter now supports optional external peers without
+changing the FlatL socket API. A route callback can select local VirtualNet,
+external transport, or rejection. External connects are asynchronous and
+publish the usual `open` event only after completion. Send, half-close, close,
+receive/EOF and receive-queue backpressure have explicit provider callbacks.
+`flvm#170` validates the contract with a deterministic transport double,
+including exact-frame retry after a WAIT subscriber consumes queued data.
+
+The actual FLEditor browser FLT1 mapping and runtime application of persisted
+Host/Port/default/fallback rules remain the next stage. Local Virtual Network
+behavior remains unchanged when no external provider is installed.

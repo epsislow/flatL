@@ -12,10 +12,37 @@ extern "C" {
 
 typedef struct FlatRuntimeVirtualTcp FlatRuntimeVirtualTcp;
 
+/* Optional event-loop-owned external TCP transport. route() returns 1 for the
+ * external transport, 0 for the local virtual network, and -1 to reject.
+ * open() starts an asynchronous connect; completion is reported with the
+ * remote_* methods below. send() returns 0=queued, 1=backpressure, -1=fatal. */
+typedef struct FlatRuntimeVirtualTcpRemoteOps {
+    int (*route)(void *context, const char *host, uint16_t port);
+    int (*open)(void *context, uint64_t socket_id, const char *host,
+                uint16_t port, uint32_t timeout_ms);
+    int (*send)(void *context, uint64_t socket_id,
+                const void *data, size_t length);
+    int (*shutdown_write)(void *context, uint64_t socket_id);
+    int (*close)(void *context, uint64_t socket_id);
+    /* Called after a previously backpressured receive event is consumed. */
+    void (*resume)(void *context, uint64_t socket_id);
+} FlatRuntimeVirtualTcpRemoteOps;
+
 /* Runtime adapter for in-memory TCP. The FlatVirtualNet is externally owned
  * and may be shared by multiple runtimes. All operations run on its serialized
  * event loop, just like the virtual UDP adapter. */
 int flat_runtime_virtual_tcp_attach(FlatRuntime *runtime, FlatVirtualNet *network);
+int flat_runtime_virtual_tcp_set_remote_ops(FlatRuntimeVirtualTcp *tcp,
+        const FlatRuntimeVirtualTcpRemoteOps *ops, void *context);
+/* Complete an asynchronous external connect and deliver its stream events.
+ * remote_receive() returns -2 when the FlatL event queue applies backpressure;
+ * the caller must retain and retry that frame. */
+int flat_runtime_virtual_tcp_remote_open(FlatRuntimeVirtualTcp *tcp, uint64_t socket_id);
+int flat_runtime_virtual_tcp_remote_receive(FlatRuntimeVirtualTcp *tcp,
+        uint64_t socket_id, const void *data, size_t length, int eof);
+int flat_runtime_virtual_tcp_remote_fail(FlatRuntimeVirtualTcp *tcp,
+        uint64_t socket_id, const char *operation, const char *category,
+        const char *message);
 FlatRuntimeVirtualTcp *flat_runtime_virtual_tcp_get(FlatRuntime *runtime);
 FlatRuntimeVirtualTcp *flat_runtime_virtual_tcp_create(FlatRuntime *runtime,
                                                        FlatVirtualNet *network);

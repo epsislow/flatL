@@ -252,6 +252,15 @@
     port: 8080,
     connectTimeoutMs: 10000,
     maxFrameBytes: 1048576,
+    enabled: false,
+    tcpEnabled: true,
+    udpEnabled: true,
+    defaultTransport: 'local',
+    fallback: 'strict',
+    tcpRoutingEnabled: false,
+    udpRoutingEnabled: false,
+    tcpRoutes: [],
+    udpRoutes: [],
   };
 
   const DEFAULT_NETWORK_PREFS = {
@@ -705,6 +714,97 @@
     return loadNetworkPrefs(store);
   }
 
+  function normalizeRemoteRoutes(raw) {
+    if (!Array.isArray(raw)) return [];
+    const routes = [];
+    const seen = new Set();
+    raw.slice(0, 64).forEach(function (item) {
+      if (!item || typeof item.host !== 'string') return;
+      let host = item.host.trim().toLowerCase();
+      if (host.charAt(0) === '[' && host.charAt(host.length - 1) === ']') host = host.slice(1, -1);
+      host = host.replace(/\.$/, '');
+      if (!host || /[\s\/@?#*]/.test(host) || /^[a-z][a-z0-9+.-]*:\/\//i.test(host)) return;
+      const authority = host.indexOf(':') >= 0 ? '[' + host + ']' : host;
+      try {
+        const parsed = new URL('http://' + authority + '/');
+        if (!parsed.hostname || parsed.username || parsed.password || parsed.pathname !== '/') return;
+        host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      } catch (_e) { return; }
+      const portStart = Number(item.portStart);
+      const portEnd = Number(item.portEnd == null ? item.portStart : item.portEnd);
+      const transport = item.transport === 'remote' ? 'remote' : 'local';
+      if (!Number.isInteger(portStart) || !Number.isInteger(portEnd) ||
+          portStart < 1 || portEnd > 65535 || portEnd < portStart) return;
+      const key = host + ':' + portStart + '-' + portEnd;
+      if (seen.has(key)) return;
+      seen.add(key);
+      routes.push({ host: host, portStart: portStart, portEnd: portEnd, transport: transport });
+    });
+    return routes;
+  }
+
+  function normalizeRemoteTcpRoutes(raw) {
+    return normalizeRemoteRoutes((Array.isArray(raw) ? raw : []).map(function (item) {
+      /* Existing TCP rules predate explicit transport selection and meant Remote. */
+      return Object.assign({ transport: 'remote' }, item || {});
+    }));
+  }
+
+  function normalizeRemoteUdpRoutes(raw) {
+    return normalizeRemoteRoutes((Array.isArray(raw) ? raw : []).map(function (item) {
+      return Object.assign({ transport: 'remote' }, item || {});
+    }));
+  }
+
+  function remoteRouteMatches(routes, enabled, host, port) {
+    if (!enabled) return null;
+    let candidate = String(host == null ? '' : host).trim().toLowerCase();
+    if (candidate.charAt(0) === '[' && candidate.charAt(candidate.length - 1) === ']') candidate = candidate.slice(1, -1);
+    candidate = candidate.replace(/\.$/, '');
+    const targetPort = Number(port);
+    if (!candidate || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) return null;
+    return routes.find(function (route) {
+      return route.host === candidate && targetPort >= route.portStart && targetPort <= route.portEnd;
+    }) || null;
+  }
+
+  function remoteTcpRouteMatches(prefs, host, port) {
+    const rule = prefs && remoteRouteMatches(normalizeRemoteTcpRoutes(prefs.tcpRoutes),
+      prefs.tcpRoutingEnabled === true, host, port);
+    return !!(rule && rule.transport === 'remote');
+  }
+
+  function remoteUdpRouteMatches(prefs, host, port) {
+    const rule = prefs && remoteRouteMatches(normalizeRemoteUdpRoutes(prefs.udpRoutes),
+      prefs.udpRoutingEnabled === true, host, port);
+    return !!(rule && rule.transport === 'remote');
+  }
+
+  /* Pure routing decision used by the runtime bridge and the Settings preview.
+   * A fallback is considered only while establishing a new connection. */
+  function resolveNetworkRoute(remotePrefs, localPrefs, protocol, host, port, remoteConnected) {
+    const remote = remotePrefs || DEFAULT_REMOTE_TUNNEL_PREFS;
+    const local = localPrefs || DEFAULT_NETWORK_PREFS;
+    const isTcp = String(protocol).toLowerCase() === 'tcp';
+    const isUdp = String(protocol).toLowerCase() === 'udp';
+    if (!isTcp && !isUdp) return { transport: 'unavailable', reason: 'unsupported-protocol', fallbackApplied: false };
+    const enabled = isTcp ? remote.tcpRoutingEnabled : remote.udpRoutingEnabled;
+    const rules = isTcp ? normalizeRemoteTcpRoutes(remote.tcpRoutes) : normalizeRemoteUdpRoutes(remote.udpRoutes);
+    const rule = remoteRouteMatches(rules, enabled === true, host, port);
+    const desired = rule ? rule.transport : (remote.defaultTransport === 'remote' ? 'remote' : 'local');
+    const localAvailable = local.simulatorEnabled !== false &&
+      (isTcp ? local.tcpEnabled !== false : local.udpEnabled !== false);
+    const remoteAvailable = remote.enabled === true &&
+      (isTcp ? remote.tcpEnabled !== false : remote.udpEnabled !== false) && remoteConnected === true;
+    const available = desired === 'remote' ? remoteAvailable : localAvailable;
+    if (available) return { transport: desired, reason: rule ? 'matched-rule' : 'default', matchedRule: rule, fallbackApplied: false };
+    const fallback = remote.fallback || 'strict';
+    if (fallback === 'local' && desired !== 'local' && localAvailable)
+      return { transport: 'local', reason: 'fallback-local', matchedRule: rule, fallbackApplied: true };
+    if (fallback === 'remote' && desired !== 'remote' && remoteAvailable)
+      return { transport: 'remote', reason: 'fallback-remote', matchedRule: rule, fallbackApplied: true };
+    return { transport: 'unavailable', reason: desired === 'remote' ? 'remote-unavailable' : 'local-unavailable', matchedRule: rule, fallbackApplied: false };
+  }
   function loadRemoteTunnelPrefs(storage) {
     const store = storage || global.localStorage;
     try {
@@ -716,9 +816,18 @@
         port: clampNum(p.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port),
         connectTimeoutMs: clampNum(p.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs),
         maxFrameBytes: clampNum(p.maxFrameBytes, 1024, 1048592, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes),
+        enabled: p.enabled === true,
+        tcpEnabled: p.tcpEnabled !== false,
+        udpEnabled: p.udpEnabled !== false,
+        defaultTransport: p.defaultTransport === 'remote' ? 'remote' : 'local',
+        fallback: ['strict', 'local', 'remote'].indexOf(p.fallback) >= 0 ? p.fallback : 'strict',
+        tcpRoutingEnabled: p.tcpRoutingEnabled === true,
+        udpRoutingEnabled: p.udpRoutingEnabled === true,
+        tcpRoutes: normalizeRemoteTcpRoutes(p.tcpRoutes),
+        udpRoutes: normalizeRemoteUdpRoutes(p.udpRoutes),
       };
     } catch (_e) {
-      return Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS);
+      return Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS, { tcpRoutes: [] });
     }
   }
 
@@ -731,6 +840,15 @@
     merged.port = clampNum(merged.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port);
     merged.connectTimeoutMs = clampNum(merged.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs);
     merged.maxFrameBytes = clampNum(merged.maxFrameBytes, 1024, 1048592, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes);
+    merged.enabled = merged.enabled === true;
+    merged.tcpEnabled = merged.tcpEnabled !== false;
+    merged.udpEnabled = merged.udpEnabled !== false;
+    merged.defaultTransport = merged.defaultTransport === 'remote' ? 'remote' : 'local';
+    merged.fallback = ['strict', 'local', 'remote'].indexOf(merged.fallback) >= 0 ? merged.fallback : 'strict';
+    merged.tcpRoutingEnabled = merged.tcpRoutingEnabled === true;
+    merged.udpRoutingEnabled = merged.udpRoutingEnabled === true;
+    merged.tcpRoutes = normalizeRemoteTcpRoutes(merged.tcpRoutes);
+    merged.udpRoutes = normalizeRemoteUdpRoutes(merged.udpRoutes);
     store.setItem(REMOTE_TUNNEL_PREFS_KEY, JSON.stringify(merged));
     return loadRemoteTunnelPrefs(store);
   }
@@ -917,6 +1035,12 @@
     saveNetworkPrefs,
     loadRemoteTunnelPrefs,
     saveRemoteTunnelPrefs,
+    normalizeRemoteRoutes,
+    normalizeRemoteTcpRoutes,
+    normalizeRemoteUdpRoutes,
+    remoteTcpRouteMatches,
+    remoteUdpRouteMatches,
+    resolveNetworkRoute,
     buildRemoteTunnelUrl,
     loadEnvPrefs,
     saveEnvPrefs,

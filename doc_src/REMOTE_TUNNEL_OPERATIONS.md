@@ -10,9 +10,18 @@ handshake status. This runtime is separate from the short-lived runtime used
 for each FlatL program execution and from the browser-local simulator.
 
 The current FLEditor integration establishes and authenticates the relay
-control connection; it does not yet map local virtual TCP/UDP endpoints to
-remote tunnel channels. The Local Simulator remains the default offline
-in-memory network and does not require the relay.
+control connection. Settings also persist a unified transport policy: Remote
+Tunnel can be enabled independently, TCP and UDP can be enabled separately,
+and each protocol has its own exact host/IP plus port-range rules. A rule can
+select either Local Simulator or Remote Tunnel. Unmatched destinations use a
+configurable default transport. If that transport is unavailable, the
+fallback can be Strict, Local or Remote. Fallback is evaluated only while
+opening a connection; an established stream or socket is never migrated.
+
+The settings and pure routing decision helper are implemented, but actual
+mapping of program TCP/UDP sockets to FLT1 channels is still pending. The Local
+Simulator remains an independent offline in-memory network and does not
+require the relay.
 
 ## 1. Two separate networking modes
 
@@ -169,7 +178,10 @@ Available:
   remote profile;
 - FLEditor Remote Tunnel endpoint profile with host/IP validation, IPv6 URL
   formatting, separate port, `ws`/`wss`, timeout/frame limits and session-only
-  token entry.
+  token entry;
+- FLEditor independent Local/Remote transport availability, TCP/UDP-specific
+  exact routing rules with Local/Remote action, configurable default transport
+  and Strict/Local/Remote connection-establishment fallback (archive 519).
 
 Not yet available:
 
@@ -177,6 +189,8 @@ Not yet available:
   rotation;
 - HTTP health/readiness endpoint and daemonization;
 - Windows service executable/integration;
+- FLEditor TCP/UDP socket-to-FLT1 channel forwarding, channel lifecycle and
+  enforcement of the configured transport policy;
 - FLEditor browser client Connect/Disconnect, HELLO/AUTH lifecycle, live
   relay status/metrics, reconnect policy and end-to-end browser-to-relay flow.
 

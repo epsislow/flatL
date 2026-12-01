@@ -55,6 +55,92 @@ if (T.buildRemoteTunnelUrl({ protocol: 'ws', host: '::1', port: 8080 }) !== 'ws:
 if (T.buildRemoteTunnelUrl({ protocol: 'ws', host: '[::1]', port: 8080 }) !== 'ws://[::1]:8080') {
   throw new Error('bracketed IPv6 input should be accepted');
 }
+const routePrefs = T.saveRemoteTunnelPrefs(storage, {
+  tcpRoutingEnabled: true,
+  tcpRoutes: [
+    { host: 'API.Example.com.', portStart: 443, portEnd: 443 },
+    { host: '[2001:db8::1]', portStart: 8000, portEnd: 8010 },
+    { host: 'api.example.com', portStart: 443, portEnd: 443 },
+    { host: 'bad host', portStart: 1, portEnd: 2 },
+    { host: '*.example.com', portStart: 443, portEnd: 443 },
+    { host: 'api.example.com', portStart: 9000, portEnd: 8000 },
+  ],
+});
+if (routePrefs.tcpRoutes.length !== 2) {
+  throw new Error('TCP route rules should normalize, reject invalid entries and deduplicate');
+}
+if (!T.remoteTcpRouteMatches(routePrefs, 'api.example.com', 443) ||
+    !T.remoteTcpRouteMatches(routePrefs, 'API.EXAMPLE.COM.', 443) ||
+    !T.remoteTcpRouteMatches(routePrefs, '2001:db8::1', 8005)) {
+  throw new Error('exact host/port TCP route matching failed');
+}
+if (T.remoteTcpRouteMatches(routePrefs, 'sub.api.example.com', 443) ||
+    T.remoteTcpRouteMatches(routePrefs, 'api.example.com', 444) ||
+    T.remoteTcpRouteMatches(Object.assign({}, routePrefs, { tcpRoutingEnabled: false }), 'api.example.com', 443)) {
+  throw new Error('TCP routing must require enabled exact host and matching port');
+}
+const policyBase = Object.assign({}, T.DEFAULT_REMOTE_TUNNEL_PREFS, {
+  enabled: true, tcpEnabled: true, udpEnabled: true,
+  defaultTransport: 'local', fallback: 'strict',
+  tcpRoutingEnabled: true, udpRoutingEnabled: true,
+  tcpRoutes: [{ host: 'api.example.com', portStart: 443, portEnd: 443, transport: 'remote' }],
+  udpRoutes: [{ host: 'dns.example.com', portStart: 53, portEnd: 53, transport: 'remote' }],
+});
+const localPolicy = Object.assign({}, T.DEFAULT_NETWORK_PREFS);
+let decision = T.resolveNetworkRoute(policyBase, localPolicy, 'tcp', 'api.example.com', 443, true);
+if (decision.transport !== 'remote' || decision.reason !== 'matched-rule') {
+  throw new Error('TCP remote route policy should select the configured remote transport');
+}
+decision = T.resolveNetworkRoute(policyBase, localPolicy, 'tcp', 'api.example.com', 443, false);
+if (decision.transport !== 'unavailable' || decision.reason !== 'remote-unavailable') {
+  throw new Error('strict policy must not silently move a remote route to the local simulator');
+}
+decision = T.resolveNetworkRoute(Object.assign({}, policyBase, { fallback: 'local' }), localPolicy, 'tcp', 'api.example.com', 443, false);
+if (decision.transport !== 'local' || !decision.fallbackApplied) {
+  throw new Error('local fallback should apply only when opening a new unavailable remote connection');
+}
+decision = T.resolveNetworkRoute(policyBase, localPolicy, 'udp', 'dns.example.com', 53, true);
+if (decision.transport !== 'remote' || decision.reason !== 'matched-rule') {
+  throw new Error('UDP route policy should be independent and select Remote Tunnel');
+}
+decision = T.resolveNetworkRoute(policyBase, localPolicy, 'udp', '8.8.8.8', 53, false);
+if (decision.transport !== 'local' || decision.reason !== 'default') {
+  throw new Error('unmatched UDP destinations should use the configured local default');
+}
+decision = T.resolveNetworkRoute(Object.assign({}, policyBase, { defaultTransport: 'remote', fallback: 'remote' }), localPolicy, 'tcp', 'unmatched.example', 80, true);
+if (decision.transport !== 'remote' || decision.reason !== 'default') {
+  throw new Error('default remote transport should be selectable independently of route rules');
+}
+if (!T.remoteUdpRouteMatches(policyBase, 'DNS.EXAMPLE.COM.', 53) ||
+    T.remoteUdpRouteMatches(policyBase, 'dns.example.com', 54)) {
+  throw new Error('UDP rule matching should use exact host and inclusive port range');
+}
+const localActionPrefs = Object.assign({}, policyBase, {
+  tcpRoutes: [{ host: 'intranet.example', portStart: 8080, portEnd: 8080, transport: 'local' }],
+});
+decision = T.resolveNetworkRoute(localActionPrefs, localPolicy, 'tcp', 'intranet.example', 8080, false);
+if (decision.transport !== 'local' || decision.reason !== 'matched-rule' ||
+    T.remoteTcpRouteMatches(localActionPrefs, 'intranet.example', 8080)) {
+  throw new Error('explicit Local route rules must override the default and must not be reported as Remote routes');
+}
+const remoteFallbackPrefs = Object.assign({}, policyBase, {
+  defaultTransport: 'local', fallback: 'remote', tcpRoutingEnabled: false,
+});
+decision = T.resolveNetworkRoute(remoteFallbackPrefs, Object.assign({}, localPolicy, { simulatorEnabled: false }), 'tcp', 'unmatched.example', 80, true);
+if (decision.transport !== 'remote' || !decision.fallbackApplied || decision.reason !== 'fallback-remote') {
+  throw new Error('remote fallback should be selected only when the remote transport is available');
+}
+const duplicateActionRules = T.normalizeRemoteTcpRoutes([
+  { host: 'same.example', portStart: 80, portEnd: 80, transport: 'remote' },
+  { host: 'same.example', portStart: 80, portEnd: 80, transport: 'local' },
+]);
+if (duplicateActionRules.length !== 1) throw new Error('conflicting duplicate destination rules must be rejected');
+T.saveRemoteTunnelPrefs(storage, { tcpRoutes: Array.from({ length: 70 }, (_, i) => ({
+  host: 'host' + i + '.example', portStart: 443, portEnd: 443,
+})) });
+if (T.loadRemoteTunnelPrefs(storage).tcpRoutes.length !== 64) {
+  throw new Error('TCP route table must be bounded to 64 entries');
+}
 for (const host of ['', 'http://127.0.0.1', '127.0.0.1/path', 'bad host', 'user@host']) {
   let rejected = false;
   try { T.buildRemoteTunnelUrl({ host, port: 8080 }); } catch (_e) { rejected = true; }
@@ -81,10 +167,17 @@ for (const id of [
 ]) {
   if (!html.includes(`id="${id}"`)) throw new Error(`missing live stats UI element: ${id}`);
 }
-for (const id of ['settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort', 'settingsRemoteTunnelToken', 'settingsRemoteTunnelCopyUrl', 'settingsRemoteTunnelStatus', 'settingsRemoteTunnelConnect', 'settingsRemoteTunnelDisconnect', 'settingsRemoteTunnelState', 'settingsRemoteTunnelAuthenticated', 'settingsRemoteTunnelMessages', 'settingsRemoteTunnelPongs']) {
+for (const id of ['settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort', 'settingsRemoteTunnelToken', 'settingsRemoteTunnelCopyUrl', 'settingsRemoteTunnelStatus', 'settingsRemoteTunnelConnect', 'settingsRemoteTunnelDisconnect', 'settingsRemoteTunnelState', 'settingsRemoteTunnelAuthenticated', 'settingsRemoteTunnelMessages', 'settingsRemoteTunnelPongs', 'settingsRemoteTunnelRoutingEnabled', 'settingsRemoteTunnelEnabled', 'settingsRemoteTunnelTcpEnabled', 'settingsRemoteTunnelUdpEnabled', 'settingsNetworkDefaultTransport', 'settingsNetworkFallback', 'settingsRemoteTunnelUdpRoutingEnabled', 'settingsRemoteTunnelUdpRouteHost', 'settingsRemoteTunnelUdpRoutePortStart', 'settingsRemoteTunnelUdpRoutePortEnd', 'settingsRemoteTunnelUdpRouteAdd', 'settingsRemoteTunnelUdpRouteList', 'settingsRemoteTunnelRouteHost', 'settingsRemoteTunnelRoutePortStart', 'settingsRemoteTunnelRoutePortEnd', 'settingsRemoteTunnelRouteAdd', 'settingsRemoteTunnelRouteList', 'settingsRemoteTunnelRouteStatus']) {
   if (!html.includes(`id="${id}"`)) throw new Error(`missing Remote Tunnel settings UI element: ${id}`);
 }
-if (!html.includes('fleditor-settings.js?v=2') || !appJs.includes('wasm/flatl.js?v=remote-tunnel-1')) {
+if (!settings.includes('normalizeRemoteTcpRoutes') || !settings.includes('addRemoteTunnelRoute') ||
+    !settings.includes('settingsRemoteTunnelRoutingEnabled') || !settings.includes('remoteTunnelPrefs.tcpRoutes') || !settings.includes('remoteTunnelPrefs.udpRoutes') || !settings.includes('addRemoteTunnelUdpRoute')) {
+  throw new Error('Remote Tunnel TCP route rule editor is missing persistence or event wiring');
+}
+if (!html.includes('exact destination hosts') || !html.includes('socket routing is activated by the next transport-integration stage') || !html.includes('Strict — fail connection') || !html.includes('Local simulator')) {
+  throw new Error('TCP route UI must clearly describe exact-match rules and current transport boundary');
+}
+if (!html.includes('fleditor-settings.js?v=network-routing-policy-1') || !html.includes('fleditor-theme.js?v=network-routing-policy-1') || !html.includes('fleditor-settings.css?v=network-routing-policy-1') || !appJs.includes('wasm/flatl.js?v=remote-tunnel-1')) {
   throw new Error('Remote Tunnel UI/WASM cache versions were not bumped');
 }
 if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl') ||

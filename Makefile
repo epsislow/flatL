@@ -1583,6 +1583,13 @@ test-runtime-virtual-tcp-bridge: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/147_runtime_virtual_tcp_bridge/runtime_virtual_tcp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+# Runtime adapter test: asynchronous external TCP peers, send backpressure,
+# receive delivery, EOF and close using a deterministic transport double.
+.PHONY: test-runtime-remote-virtual-tcp
+test-runtime-remote-virtual-tcp: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/170_runtime_remote_virtual_tcp/runtime_remote_virtual_tcp_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # FlatL-level TCP echo and bidirectional half-close over the in-memory virtual network.
 .PHONY: test-virtual-tcp-flatl-e2e
 test-virtual-tcp-flatl-e2e: $(FLVM_TEST_COMMON_OBJ)

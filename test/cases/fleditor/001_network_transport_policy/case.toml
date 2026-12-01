@@ -1,0 +1,7 @@
+suite = "fleditor"
+id = 1
+desc = "FLEditor persists independent local/remote TCP/UDP transport policy, exact per-protocol routes, defaults and open-time fallback"
+kind = "exec"
+cmd = "node test/fleditor/networking_smoke.mjs"
+expect_exit = 0
+stdout_contains = "fleditor-networking-smoke: OK"
