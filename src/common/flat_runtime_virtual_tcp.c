@@ -481,7 +481,13 @@ int flat_runtime_virtual_tcp_send(FlatRuntimeVirtualTcp *tcp, uint64_t id,
     VirtualTcpPeer *peer;
     if (!tcp || tcp->destroying || (!data && length) || !(peer = vtcp_find_peer(tcp, id))) return -1;
     if (peer->remote) {
-        if (peer->connecting || peer->closing || !tcp->remote_ops.send) return -1;
+        /* A remote connect is asynchronous. A send attempted while the
+         * TCP_OPEN is still pending is ordinary backpressure, not a fatal
+         * socket error. This matches the public send contract (0 queued,
+         * 1 temporarily unavailable, -1 fatal) and lets callers retry after
+         * the socket 'open' event without triggering sockets.tcpSend.failed. */
+        if (peer->connecting) return 1;
+        if (peer->closing || !tcp->remote_ops.send) return -1;
         return tcp->remote_ops.send(tcp->remote_context, id, data, length);
     }
     { int rc = flat_virtual_net_tcp_send(tcp->network, id, data, length);
