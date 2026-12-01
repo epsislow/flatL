@@ -206,7 +206,7 @@ HTTP_CFLAGS =
 HTTP_LIBS =
 ENSURE_LIBZ_1 =
 else
-HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_destination_policy.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_connector.c
+HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_destination_policy.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_tcp_open.c
 HTTP_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
 HTTP_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 # MSYS2 UCRT64: libcurl PE imports libz-1.dll; mingw zlib package ships zlib1.dll.
@@ -1640,3 +1640,10 @@ test-tunnel-resolver:
 test-tunnel-connector:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/159_tunnel_pinned_connector/tunnel_connector_test.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_destination_policy.c src/net/flat_tcp_transport.c src/common/flat_io_reactor.c src/common/flat_time.c $(LDFLAGS) $(if $(filter Windows_NT,$(OS)),-lws2_32,)
+
+
+# Remote Tunnel authenticated TCP_OPEN orchestration: async DNS -> pinned connect.
+.PHONY: test-tunnel-tcp-open
+test-tunnel-tcp-open:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/160_tunnel_tcp_open_manager/tunnel_tcp_open_test.c src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_destination_policy.c src/net/flat_tcp_transport.c src/common/flat_io_reactor.c src/common/flat_time.c $(LDFLAGS) -pthread $(if $(filter Windows_NT,$(OS)),-lws2_32,)

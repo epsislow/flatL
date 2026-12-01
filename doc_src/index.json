@@ -341,6 +341,11 @@
       "id": "fleditor-execution-stop",
       "label": "FLEditor execution Stop",
       "file": "FLEDITOR_EXECUTION_STOP.md"
+    },
+    {
+      "id": "tunnel-tcp-open-manager",
+      "label": "Remote Tunnel TCP_OPEN orchestration",
+      "file": "TUNNEL_TCP_OPEN_MANAGER.md"
     }
   ]
 }

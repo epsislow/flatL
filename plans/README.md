@@ -243,3 +243,4 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [112 — FLEditor Cooperative Execution Stop](112_FLEDITOR_EXECUTION_STOP.md): Run/Stop UI, guarded WASM cancellation request and scheduler-owned task cleanup.
 
 - [113 — FLEditor WASM Tasks and Cancellation Cleanup](113_FLEDITOR_WASM_TASKS_AND_CANCEL_CLEANUP.md): cooperative event subscriptions, Stop cleanup and imported subroutine return semantics.
+- [112 — Remote Tunnel TCP_OPEN Orchestration](112_REMOTE_TUNNEL_TCP_OPEN_ORCHESTRATION.md): connects authenticated TCP_OPEN requests to bounded async DNS and pinned nonblocking connect, retaining per-peer/channel lifecycle through close.

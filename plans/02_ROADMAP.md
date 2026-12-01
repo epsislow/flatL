@@ -2448,3 +2448,5 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [x] Correct imported TCP example subroutines to use `return` rather than task-terminating `OK`.
 - [x] Order example cleanup to drain handlers and stop the server before closing the client.
 - [ ] Validate browser WASM Run/Stop after an Emscripten build.
+
+**Archive 501:** adds `FlatTunnelTcpOpenManager` to orchestrate authenticated TCP_OPEN requests across destination policy, asynchronous DNS and pinned nonblocking TCP connect. It retains peer/channel identity after socket ownership transfers to the host, rejects duplicate channel opens, applies one DNS+connect deadline and cleans up on TCP_CLOSE or peer disconnect. `flvm#160` validates localhost resolution, real loopback connect, duplicate handling, descriptor transfer and late resolver completion suppression. Bidirectional TCP_DATA forwarding, partial writes, half-close and quotas remain next.

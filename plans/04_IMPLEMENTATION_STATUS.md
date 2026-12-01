@@ -3128,3 +3128,14 @@ controls. Local Simulator remains independent.
 - Added progress markers, cleanup defaults/order and FLEditor smoke assertions.
 - Exact imported TCP project compiled and passed through the native runtime with the in-memory virtual TCP bridge, including successful runtime teardown.
 - Browser WASM build and interactive Stop validation remain unverified because `emcc` is unavailable.
+
+## Remote Tunnel checkpoint — archive 501: TCP_OPEN orchestration
+
+- Added `FlatTunnelTcpOpenManager` (`flat_tunnel_tcp_open.h/.c`) as the orchestration layer between authenticated relay TCP_OPEN callbacks, bounded asynchronous DNS and the pinned nonblocking connector.
+- Checks hostname/port policy before submission; resolver completion and result callbacks run on the caller/event-loop thread. Connector receives only numeric results and the remaining portion of the original end-to-end DNS+connect deadline.
+- Maintains a bounded `(peer_id, channel_id)` registry, rejects duplicate pending/open channel IDs, suppresses late DNS completion after cancellation and supports explicit channel close, peer disconnect and manager teardown.
+- Successful socket descriptor ownership transfers to the host callback; the manager retains channel identity and calls `on_channel_close` so the host can close its descriptor during teardown.
+- Added `flvm#160` using `localhost` and a real loopback listener; validates asynchronous resolve/connect, duplicate rejection, socket transfer, channel cleanup and peer-close cancellation.
+- Validation: `bin/run_tests 'flvm[157-160]' -v -e` 4/4; strict ASan+UBSan+leak harness for #160; `make -j2 all` passed.
+
+**Integration boundary:** this is the reusable orchestration seam for the relay host; the existing `FlatTunnelWsRelay` API is not yet automatically wrapped by it. The host must wire TCP_OPEN, TCP_CLOSE, peer-close and result callbacks as documented in `TUNNEL_TCP_OPEN_MANAGER.md`. TCP_DATA forwarding, partial writes, half-close and quotas remain next. Native-only; local FLEditor virtual sockets are unaffected.

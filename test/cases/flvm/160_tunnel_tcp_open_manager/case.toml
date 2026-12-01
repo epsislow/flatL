@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 160
+desc = "Authenticated TCP_OPEN orchestration resolves asynchronously, pins numeric candidates, connects and cleans peer channels"
+kind = "exec"
+cmd = "make -s test-tunnel-tcp-open TEST_BIN={tmp}/tunnel_tcp_open_test && {tmp}/tunnel_tcp_open_test"
+expect_exit = 0
+stdout_contains = "tunnel-tcp-open-manager-validated"
