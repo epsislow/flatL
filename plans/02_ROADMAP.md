@@ -2550,3 +2550,17 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [x] Add `flvm#164` real UDP loopback tests and extend `flvm#156` with authenticated WebSocket UDP round-trip and bind authorization.
 
 **Archive 510 boundary:** UDP destination DNS resolution and UDP WINDOW_UPDATE-style credit are not included. UDP remains best-effort; a successful `sendto` confirms local OS acceptance only. Oversized received datagrams are explicitly dropped rather than forwarding truncated bytes. Standalone relay configuration/CLI, rate limiting and FLEditor Remote Tunnel controls remain future stages.
+
+
+## FLEditor persistent Remote Tunnel client (archive 517)
+
+- [x] Add a dedicated module-lifetime WASM `FlatRuntime` for Remote Tunnel, independent of one-shot program runs and the local Virtual Network Simulator.
+- [x] Expose connect, bounded poll, disconnect and status exports; reuse the existing browser WebSocket and FLT1 adapter.
+- [x] Wire Connect/Disconnect and Connecting → HELLO handshake → AUTH → Connected status into Settings → Networking.
+- [x] Keep the bearer token session-only and clear temporary/copy buffers after handoff.
+- [x] Add live authenticated state and received-message/PONG counters.
+- [ ] Build WASM with Emscripten and validate against a running relay in a browser.
+- [ ] Add automatic reconnect and configurable heartbeat.
+- [ ] Map local virtual TCP/UDP endpoints to remote FLT1 channels and test end-to-end forwarding.
+
+**Archive 517 boundary:** FLEditor can establish and authenticate a persistent FLT1 control connection. It does not yet forward local virtual TCP/UDP traffic through the relay. The browser WASM build and live browser-to-relay test remain pending because `emcc` is unavailable in this environment. See [Plan 126](126_FLEDITOR_PERSISTENT_REMOTE_TUNNEL_CLIENT.md).

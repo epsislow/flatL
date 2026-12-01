@@ -1,13 +1,18 @@
 # Remote Tunnel — Operations, Configuration and Lifecycle
 
 The native FLT1 relay is available as a standalone POSIX executable. FLEditor
-now exposes a separate Remote Tunnel endpoint profile in Settings → Networking:
-protocol (`ws`/`wss`), hostname or IP address, port, connection timeout, maximum
-frame size and a session-only authentication-token field. The profile validates
-and previews the WebSocket URL. The browser Connect/Disconnect lifecycle and
-live relay integration are still a separate runtime integration item. The
-Local Simulator remains the default offline in-memory network and does not
-require the relay.
+exposes a separate Remote Tunnel endpoint profile and Connect/Disconnect
+controls in Settings → Networking: protocol (`ws`/`wss`), hostname or IP
+address, port, connection timeout, maximum frame size and a session-only
+authentication-token field. The browser client owns a dedicated persistent
+runtime, performs FLT1 HELLO/AUTH negotiation, and reports connection and
+handshake status. This runtime is separate from the short-lived runtime used
+for each FlatL program execution and from the browser-local simulator.
+
+The current FLEditor integration establishes and authenticates the relay
+control connection; it does not yet map local virtual TCP/UDP endpoints to
+remote tunnel channels. The Local Simulator remains the default offline
+in-memory network and does not require the relay.
 
 ## 1. Two separate networking modes
 
@@ -111,13 +116,17 @@ integer field from 1 through 65535. The profile saves endpoint settings in
 local storage; the bearer token is kept only in the current browser tab's
 session storage and is not included in exported settings.
 
-The profile's URL preview and Copy WebSocket URL action do not establish a
-connection. Connect/Disconnect, HELLO/AUTH handshake, relay status, runtime
-statistics and bounded reconnect policy are not yet wired to FLEditor. Do not
-assume that configuring the relay automatically connects FLEditor. The
-remaining integration must give the tunnel client a well-defined runtime
-lifetime independent of one-shot FlatL runs, and must poll its event adapter
-on the browser/main thread before exposing a real Connected state.
+The URL preview and Copy WebSocket URL action do not establish a connection;
+Connect does. Connect requires a 16..256 byte token and a valid endpoint. The
+WASM module creates a dedicated runtime, allocates a socket event source, starts
+the browser WebSocket transport, and polls the FLT1 adapter on the browser
+thread. The UI distinguishes Connecting, Handshaking, Authenticating,
+Connected, Disconnecting and Error. Connected is shown only after a valid
+AUTH_OK response. Disconnect destroys the client and its dedicated runtime.
+The current UI reports received application-message and PONG counts; it does
+not yet expose TCP/UDP channel operations, automatic reconnect, periodic
+heartbeat scheduling or relay admin/health metrics. A browser page reload also
+ends the connection.
 
 When the client integration is implemented, HELLO/version negotiation and
 AUTH must complete before channel operations. Disconnect or WebSocket loss

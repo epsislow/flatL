@@ -42,6 +42,7 @@
   let getWasmMods = null;
   let getWasmModule = null;
   let networkingStatsTimer = null;
+  let remoteTunnelPollTimer = null;
 
   let dialog = null;
   let themeSelect = null;
@@ -278,6 +279,7 @@
     }
     if (sectionId === 'networking') {
       refreshNetworkingPanel();
+      refreshRemoteTunnelStatus();
       refreshNetworkingStats();
       refreshRemoteTunnelPanel();
     }
@@ -404,6 +406,7 @@
     if (timeout) timeout.value = String(remoteTunnelPrefs.connectTimeoutMs);
     if (maxFrame) maxFrame.value = String(remoteTunnelPrefs.maxFrameBytes);
     updateRemoteTunnelUrlPreview();
+    refreshRemoteTunnelStatus();
   }
 
   function updateRemoteTunnelUrlPreview() {
@@ -448,6 +451,146 @@
     const status = document.getElementById('settingsRemoteTunnelStatus');
     if (status && !tokenValid) status.textContent = 'Relay tokens must contain 16 to 256 characters.';
     else if (status && !tokenSaved) status.textContent += ' Browser session storage is unavailable; the token was not retained.';
+  }
+
+  function remoteTunnelStateLabel(status) {
+    const labels = {
+      disconnected: 'Disconnected',
+      connecting: 'Connecting to relay',
+      handshaking: 'WebSocket connected · FLT1 handshake',
+      authenticating: 'Authenticating with relay',
+      connected: 'Authenticated · Connected',
+      disconnecting: 'Disconnecting',
+      error: 'Connection error',
+    };
+    return labels[status] || 'Disconnected';
+  }
+
+  function refreshRemoteTunnelStatus() {
+    const Module = getWasmModule ? getWasmModule() : null;
+    const statusEl = document.getElementById('settingsRemoteTunnelStatus');
+    const stateEl = document.getElementById('settingsRemoteTunnelState');
+    const authEl = document.getElementById('settingsRemoteTunnelAuthenticated');
+    const messagesEl = document.getElementById('settingsRemoteTunnelMessages');
+    const pongsEl = document.getElementById('settingsRemoteTunnelPongs');
+    const connectBtn = document.getElementById('settingsRemoteTunnelConnect');
+    const disconnectBtn = document.getElementById('settingsRemoteTunnelDisconnect');
+    let status;
+    if (!Module || typeof Module.ccall !== 'function' ||
+        typeof Module._flat_wasm_tunnel_status_json !== 'function') {
+      if (stateEl) stateEl.textContent = 'WASM unavailable';
+      if (statusEl && !remoteTunnelPollTimer) statusEl.textContent = 'Build or reload the FLEditor WASM module to enable Remote Tunnel.';
+      if (connectBtn) connectBtn.disabled = true;
+      if (disconnectBtn) disconnectBtn.disabled = true;
+      return;
+    }
+    try {
+      status = JSON.parse(Module.ccall('flat_wasm_tunnel_status_json', 'string', [], []));
+    } catch (_e) {
+      if (statusEl) statusEl.textContent = 'Could not read Remote Tunnel status.';
+      return;
+    }
+    if (stateEl) stateEl.textContent = remoteTunnelStateLabel(status.status);
+    if (authEl) authEl.textContent = status.authenticated ? 'Yes' : 'No';
+    if (messagesEl) messagesEl.textContent = String(status.messages || 0);
+    if (pongsEl) pongsEl.textContent = String(status.pongs || 0);
+    if (statusEl) {
+      statusEl.textContent = status.error || (status.authenticated
+        ? 'Connected and authenticated with the Remote Tunnel relay.'
+        : remoteTunnelStateLabel(status.status) + '.');
+    }
+    if (connectBtn) connectBtn.disabled = !!status.active;
+    if (disconnectBtn) disconnectBtn.disabled = !status.active;
+    if (status.status === 'error' || status.status === 'disconnected') {
+      if (remoteTunnelPollTimer) {
+        global.clearInterval(remoteTunnelPollTimer);
+        remoteTunnelPollTimer = null;
+      }
+    }
+  }
+
+  function pollRemoteTunnel() {
+    const Module = getWasmModule ? getWasmModule() : null;
+    if (!Module || typeof Module._flat_wasm_tunnel_poll !== 'function') {
+      if (remoteTunnelPollTimer) global.clearInterval(remoteTunnelPollTimer);
+      remoteTunnelPollTimer = null;
+      refreshRemoteTunnelStatus();
+      return;
+    }
+    try {
+      Module.ccall('flat_wasm_tunnel_poll', 'number', ['number'], [32]);
+    } catch (_e) {
+      if (remoteTunnelPollTimer) global.clearInterval(remoteTunnelPollTimer);
+      remoteTunnelPollTimer = null;
+    }
+    refreshRemoteTunnelStatus();
+  }
+
+  function connectRemoteTunnel() {
+    saveRemoteTunnelFromForm();
+    const statusEl = document.getElementById('settingsRemoteTunnelStatus');
+    const token = getRemoteTunnelToken();
+    const Module = getWasmModule ? getWasmModule() : null;
+    if (!Module || typeof Module.ccall !== 'function' ||
+        typeof Module._flat_wasm_tunnel_connect !== 'function') {
+      if (statusEl) statusEl.textContent = 'Remote Tunnel support is missing from this WASM build. Rebuild FLEditor WASM.';
+      return;
+    }
+    if (token.length < 16 || token.length > 256) {
+      if (statusEl) statusEl.textContent = 'Enter a relay token containing 16 to 256 characters.';
+      return;
+    }
+    let url;
+    try {
+      url = T.buildRemoteTunnelUrl({
+        protocol: (document.getElementById('settingsRemoteTunnelProtocol') || {}).value,
+        host: (document.getElementById('settingsRemoteTunnelHost') || {}).value,
+        port: Number((document.getElementById('settingsRemoteTunnelPort') || {}).value),
+      });
+    } catch (error) {
+      if (statusEl) statusEl.textContent = error.message || 'Invalid Remote Tunnel endpoint.';
+      return;
+    }
+    const bytes = new TextEncoder().encode(token);
+    const ptr = Module._malloc(bytes.length);
+    if (!ptr) {
+      if (statusEl) statusEl.textContent = 'Unable to allocate temporary token memory.';
+      return;
+    }
+    Module.HEAPU8.set(bytes, ptr);
+    try {
+      const rc = Module.ccall('flat_wasm_tunnel_connect', 'number',
+        ['string', 'number', 'number', 'number', 'number'],
+        [url, ptr, bytes.length, remoteTunnelPrefs.connectTimeoutMs, remoteTunnelPrefs.maxFrameBytes]);
+      if (rc !== 0) {
+        if (statusEl) statusEl.textContent = rc === -2
+          ? 'A Remote Tunnel connection is already active.'
+          : 'Could not start Remote Tunnel connection. Check browser WebSocket support and settings.';
+        refreshRemoteTunnelStatus();
+        return;
+      }
+      if (statusEl) statusEl.textContent = 'Connecting to ' + url + '…';
+      if (remoteTunnelPollTimer) global.clearInterval(remoteTunnelPollTimer);
+      remoteTunnelPollTimer = global.setInterval(pollRemoteTunnel, 50);
+      pollRemoteTunnel();
+    } catch (error) {
+      if (statusEl) statusEl.textContent = error && error.message ? error.message : 'Remote Tunnel connection failed.';
+    } finally {
+      Module.HEAPU8.fill(0, ptr, ptr + bytes.length);
+      Module._free(ptr);
+    }
+  }
+
+  function disconnectRemoteTunnel() {
+    const Module = getWasmModule ? getWasmModule() : null;
+    if (remoteTunnelPollTimer) global.clearInterval(remoteTunnelPollTimer);
+    remoteTunnelPollTimer = null;
+    if (Module && typeof Module.ccall === 'function' &&
+        typeof Module._flat_wasm_tunnel_disconnect === 'function') {
+      try { Module.ccall('flat_wasm_tunnel_disconnect', 'number', [], []); }
+      catch (_e) { /* status refresh reports the resulting state */ }
+    }
+    refreshRemoteTunnelStatus();
   }
 
   function formatNetworkBytes(value) {
@@ -907,6 +1050,7 @@
         ) {
           return;
         }
+        disconnectRemoteTunnel();
         const defaults = T.resetAllSettings(null);
         themeState = defaults.theme;
         editorPrefs = defaults.editorPrefs;
@@ -1135,6 +1279,10 @@
     });
     const remoteToken = document.getElementById('settingsRemoteTunnelToken');
     if (remoteToken) remoteToken.addEventListener('change', saveRemoteTunnelFromForm);
+    const remoteConnect = document.getElementById('settingsRemoteTunnelConnect');
+    if (remoteConnect) remoteConnect.addEventListener('click', connectRemoteTunnel);
+    const remoteDisconnect = document.getElementById('settingsRemoteTunnelDisconnect');
+    if (remoteDisconnect) remoteDisconnect.addEventListener('click', disconnectRemoteTunnel);
     const remoteCopy = document.getElementById('settingsRemoteTunnelCopyUrl');
     if (remoteCopy) {
       remoteCopy.addEventListener('click', function () {

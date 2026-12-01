@@ -28,6 +28,10 @@ const saved = T.loadNetworkPrefs(storage);
 if (saved.tcpEnabled !== false || saved.udpMaxBytes !== 4096) {
   throw new Error('network preferences did not persist');
 }
+T.saveRemoteTunnelPrefs(storage, { maxFrameBytes: 16777216 });
+if (T.loadRemoteTunnelPrefs(storage).maxFrameBytes !== 1048592) {
+  throw new Error('Remote Tunnel frame preference should clamp to FLT1 header plus 1 MiB payload');
+}
 T.saveNetworkPrefs(storage, { ephemeralPortFirst: 65000, ephemeralPortLast: 64000 });
 const normalized = T.loadNetworkPrefs(storage);
 if (normalized.ephemeralPortLast < normalized.ephemeralPortFirst) {
@@ -68,6 +72,7 @@ const html = fs.readFileSync(path.join(repo, 'docs/fleditor_site/index.html'), '
 const settings = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor-settings.js'), 'utf8');
 const wasm = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
 const wasmMake = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
+const appJs = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor.js'), 'utf8');
 for (const id of [
   'settingsNetLiveSummary', 'settingsNetStatTcpListeners', 'settingsNetStatTcpPeers',
   'settingsNetStatTcpPending', 'settingsNetStatTcpBytes', 'settingsNetStatTcpBackpressure',
@@ -76,11 +81,26 @@ for (const id of [
 ]) {
   if (!html.includes(`id="${id}"`)) throw new Error(`missing live stats UI element: ${id}`);
 }
-for (const id of ['settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort', 'settingsRemoteTunnelToken', 'settingsRemoteTunnelCopyUrl', 'settingsRemoteTunnelStatus']) {
+for (const id of ['settingsRemoteTunnelProtocol', 'settingsRemoteTunnelHost', 'settingsRemoteTunnelPort', 'settingsRemoteTunnelToken', 'settingsRemoteTunnelCopyUrl', 'settingsRemoteTunnelStatus', 'settingsRemoteTunnelConnect', 'settingsRemoteTunnelDisconnect', 'settingsRemoteTunnelState', 'settingsRemoteTunnelAuthenticated', 'settingsRemoteTunnelMessages', 'settingsRemoteTunnelPongs']) {
   if (!html.includes(`id="${id}"`)) throw new Error(`missing Remote Tunnel settings UI element: ${id}`);
 }
-if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl')) {
-  throw new Error('Remote Tunnel settings controller is missing profile persistence or URL validation');
+if (!html.includes('fleditor-settings.js?v=2') || !appJs.includes('wasm/flatl.js?v=remote-tunnel-1')) {
+  throw new Error('Remote Tunnel UI/WASM cache versions were not bumped');
+}
+if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl') ||
+    !settings.includes('connectRemoteTunnel') || !settings.includes('disconnectRemoteTunnel') ||
+    !settings.includes('status.authenticated') || !settings.includes('flat_wasm_tunnel_status_json') ||
+    !settings.includes('flat_wasm_tunnel_poll')) {
+  throw new Error('Remote Tunnel settings controller is missing profile persistence, URL validation or lifecycle controls');
+}
+if (!wasm.includes('flat_wasm_tunnel_connect') || !wasm.includes('flat_wasm_tunnel_disconnect') ||
+    !wasm.includes('flat_wasm_tunnel_status_json') || !wasm.includes('g_fleditor_tunnel_runtime') ||
+    !wasm.includes('g_fleditor_tunnel_client ? \"connecting\" : \"disconnected\"') || !wasmMake.includes('_flat_wasm_tunnel_connect') ||
+    !wasmMake.includes('_flat_wasm_tunnel_poll')) {
+  throw new Error('Persistent Remote Tunnel WASM lifecycle exports are missing');
+}
+if (wasm.includes('flat_wasm_run_scheduled') && !wasm.includes('g_fleditor_tunnel_runtime')) {
+  throw new Error('Remote Tunnel must own a runtime separate from the one-shot program runtime');
 }
 if (!settings.includes("flat_wasm_virtual_net_stats_json") ||
     !settings.includes('networkingStatsTimer')) {

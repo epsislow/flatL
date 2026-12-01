@@ -715,7 +715,7 @@
         host: typeof p.host === 'string' ? p.host.trim() : DEFAULT_REMOTE_TUNNEL_PREFS.host,
         port: clampNum(p.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port),
         connectTimeoutMs: clampNum(p.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs),
-        maxFrameBytes: clampNum(p.maxFrameBytes, 1024, 16777216, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes),
+        maxFrameBytes: clampNum(p.maxFrameBytes, 1024, 1048592, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes),
       };
     } catch (_e) {
       return Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS);
@@ -730,7 +730,7 @@
     merged.host = typeof merged.host === 'string' ? merged.host.trim() : '';
     merged.port = clampNum(merged.port, 1, 65535, DEFAULT_REMOTE_TUNNEL_PREFS.port);
     merged.connectTimeoutMs = clampNum(merged.connectTimeoutMs, 1000, 120000, DEFAULT_REMOTE_TUNNEL_PREFS.connectTimeoutMs);
-    merged.maxFrameBytes = clampNum(merged.maxFrameBytes, 1024, 16777216, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes);
+    merged.maxFrameBytes = clampNum(merged.maxFrameBytes, 1024, 1048592, DEFAULT_REMOTE_TUNNEL_PREFS.maxFrameBytes);
     store.setItem(REMOTE_TUNNEL_PREFS_KEY, JSON.stringify(merged));
     return loadRemoteTunnelPrefs(store);
   }

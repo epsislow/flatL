@@ -661,15 +661,23 @@
                 <input type="number" id="settingsRemoteTunnelTimeout" min="1000" max="120000" step="1000" />
               </div>
               <div class="fleditor-settings-field">
-                <label for="settingsRemoteTunnelMaxFrame">Maximum frame bytes</label>
-                <input type="number" id="settingsRemoteTunnelMaxFrame" min="1024" max="16777216" step="1024" />
+                <label for="settingsRemoteTunnelMaxFrame">Maximum frame bytes (up to 1 MiB payload)</label>
+                <input type="number" id="settingsRemoteTunnelMaxFrame" min="1024" max="1048592" step="1024" />
               </div>
               <div class="fleditor-settings-actions">
+                <button type="button" id="settingsRemoteTunnelConnect" class="fleditor-io-btn">Connect</button>
+                <button type="button" id="settingsRemoteTunnelDisconnect" class="fleditor-io-btn" disabled>Disconnect</button>
                 <button type="button" id="settingsRemoteTunnelCopyUrl" class="fleditor-io-btn">Copy WebSocket URL</button>
               </div>
               <p id="settingsRemoteTunnelUrl" class="fleditor-network-url" aria-live="polite"></p>
-              <p id="settingsRemoteTunnelStatus" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
-              <p class="fleditor-settings-hint">The endpoint profile and URL validation are available here. The persistent WASM tunnel connection lifecycle (Connect/Disconnect, handshake and live relay status) is not exposed to FLEditor yet and will be added as a separate runtime integration step.</p>
+              <p id="settingsRemoteTunnelStatus" class="fleditor-settings-hint" role="status" aria-live="polite">Disconnected.</p>
+              <div class="fleditor-network-live-grid" aria-live="polite">
+                <div><span>Connection state</span><strong id="settingsRemoteTunnelState">Disconnected</strong></div>
+                <div><span>Authenticated</span><strong id="settingsRemoteTunnelAuthenticated">No</strong></div>
+                <div><span>Relay messages</span><strong id="settingsRemoteTunnelMessages">0</strong></div>
+                <div><span>Heartbeat replies</span><strong id="settingsRemoteTunnelPongs">0</strong></div>
+              </div>
+              <p class="fleditor-settings-hint">The Remote Tunnel uses a dedicated persistent runtime. It does not share or interrupt the runtime used to execute your FlatL program or the local TCP/UDP simulator.</p>
             </section>
           </div>
           <div id="settingsSectionEnv" class="fleditor-settings-section" data-settings-section="env" hidden>
@@ -792,7 +800,7 @@
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js"></script>
-  <script src="js/fleditor-settings.js"></script>
+  <script src="js/fleditor-settings.js?v=2"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor.js?v=85"></script>

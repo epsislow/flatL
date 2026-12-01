@@ -3215,3 +3215,16 @@ controls. Local Simulator remains independent.
 **Validation:** `make -j2 all`; `bin/run_tests 'flvm[141-163]' -v -e` (23/23 PASS).
 
 **Boundary:** native TCP listener/accept is now integrated into the relay bridge, but a standalone relay executable/config/CLI, UDP forwarding, and FLEditor Remote Tunnel Connect/Disconnect controls remain future work. Remote listener exposure requires a host-supplied strict `authorize_tcp_listen` callback.
+
+
+## FLEditor persistent Remote Tunnel client — archive 517
+
+- Added a dedicated persistent `FlatRuntime` owner for the FLEditor Remote Tunnel client. It is not the one-shot runtime used for FlatL program execution and does not share lifecycle ownership with the local virtual network simulator.
+- Added WASM exports `flat_wasm_tunnel_connect`, `flat_wasm_tunnel_poll`, `flat_wasm_tunnel_disconnect` and `flat_wasm_tunnel_status_json`. The host allocates a socket source ID, starts `FlatTunnelWsBrowserClient`, polls bounded browser socket events, and destroys the client before its runtime.
+- Connected Settings → Networking buttons to the native FLT1 adapter. UI state advances through connecting, handshaking, authenticating and connected; Connected requires a valid AUTH_OK. Disconnect tears down the dedicated runtime.
+- Added live state, authenticated flag, received application-message count and PONG count. Bearer token remains in tab session storage and temporary WASM bytes are zeroed/freed after handoff.
+- Limited the frame-size preference to the FLT1 protocol maximum (16-byte header + 1 MiB payload).
+- Updated Remote Tunnel operations documentation and added Plan 126.
+- Validation: `make fleditor-networking-smoke`; `make fleditor-theme-smoke`; `make fleditor-smoke`; `make fleditor-examples-smoke` (35 examples); `bin/run_tests 'flvm[155]' -v -e` (1/1); `bin/run_tests 'flvm[157-169]' -v -e` (13/13); `make -j2 all`; `make docs` (81 sections); C syntax-only compile of `src/fleditor_wasm/flat_wasm.c` with WASM/WebSocket feature macros. The combined #155–169 selection also attempted #156, but its source file `test/cases/flvm/156_tunnel_ws_relay_manager/tunnel_ws_relay_test.c` is absent from the input archive; #156 was not counted as passed.
+
+**Unverified:** Emscripten WASM build and browser-to-live-relay integration could not run because `emcc` is not installed. This stage establishes/authenticates the FLT1 control connection only; local virtual TCP/UDP forwarding through tunnel channels, automatic reconnect and heartbeat scheduling remain future work.

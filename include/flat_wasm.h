@@ -51,6 +51,13 @@ int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enable
                                     unsigned tcp_max_total_bytes, unsigned tcp_max_backlog,
                                     unsigned ephemeral_port_first, unsigned ephemeral_port_last);
 const char *flat_wasm_virtual_net_stats_json(void);
+/* FLEditor Remote Tunnel owns a persistent runtime separate from program runs. */
+int flat_wasm_tunnel_connect(const char *url, const unsigned char *token,
+                             size_t token_length, long connect_timeout_ms,
+                             size_t max_frame_bytes);
+int flat_wasm_tunnel_poll(unsigned max_events);
+int flat_wasm_tunnel_disconnect(void);
+const char *flat_wasm_tunnel_status_json(void);
 
 /* Env/argv for native env.* — overrides only (no host process env in WASM). Call before run. */
 void flat_wasm_env_clear(void);

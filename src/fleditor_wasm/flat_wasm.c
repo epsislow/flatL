@@ -9,6 +9,9 @@
 #include "fgir.h"
 #include "vm.h"
 #include "flat_runtime.h"
+#include "flat_runtime_tcp.h"
+#include "flat_tunnel_ws_browser.h"
+#include "flat_tunnel_session.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +25,149 @@
 #define FLAT_WASM_FB_PATH "/fleditor_out.fb"
 
 static int g_last_termination;
+
+/* FLEditor owns a separate long-lived runtime for its optional Remote Tunnel
+ * connection. It is intentionally independent from the short-lived runtime
+ * created for each FlatL program execution and from the local virtual LAN. */
+static FlatRuntime *g_fleditor_tunnel_runtime;
+static FlatTunnelWsBrowserClient *g_fleditor_tunnel_client;
+static uint64_t g_fleditor_tunnel_socket_id;
+static char g_fleditor_tunnel_error[512];
+static unsigned long long g_fleditor_tunnel_messages;
+static unsigned long long g_fleditor_tunnel_pongs;
+
+static void fleditor_tunnel_on_ready(void *context) {
+    (void)context;
+    g_fleditor_tunnel_error[0] = '\0';
+}
+static void fleditor_tunnel_on_message(void *context, const FlatTunnelMessage *message) {
+    (void)context;
+    (void)message;
+    g_fleditor_tunnel_messages++;
+}
+static void fleditor_tunnel_on_error(void *context, int code, const char *message) {
+    (void)context;
+    snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
+             "%s (code %d)", message ? message : "Remote Tunnel error", code);
+}
+static void fleditor_tunnel_on_closed(void *context) {
+    (void)context;
+}
+static void fleditor_tunnel_on_pong(void *context, uint64_t nonce) {
+    (void)context;
+    (void)nonce;
+    g_fleditor_tunnel_pongs++;
+}
+
+static void fleditor_tunnel_cleanup(void) {
+    if (g_fleditor_tunnel_client) {
+        flat_tunnel_ws_browser_client_destroy(g_fleditor_tunnel_client);
+        g_fleditor_tunnel_client = NULL;
+    }
+    if (g_fleditor_tunnel_runtime) {
+        (void)flat_runtime_destroy(g_fleditor_tunnel_runtime);
+        g_fleditor_tunnel_runtime = NULL;
+    }
+    g_fleditor_tunnel_socket_id = 0;
+}
+
+int flat_wasm_tunnel_connect(const char *url, const unsigned char *token,
+                             size_t token_length, long connect_timeout_ms,
+                             size_t max_frame_bytes) {
+    FlatTunnelWsAdapterCallbacks callbacks;
+    char error[512];
+    error[0] = '\0';
+    if (g_fleditor_tunnel_runtime || g_fleditor_tunnel_client) return -2;
+    if (!url || !token || token_length < 16 ||
+        token_length > FLAT_TUNNEL_AUTH_TOKEN_MAX || connect_timeout_ms <= 0 ||
+        max_frame_bytes < 64 || max_frame_bytes > (FLAT_TUNNEL_HEADER_SIZE + FLAT_TUNNEL_MAX_PAYLOAD)) return -1;
+    memset(&callbacks, 0, sizeof callbacks);
+    callbacks.on_ready = fleditor_tunnel_on_ready;
+    callbacks.on_message = fleditor_tunnel_on_message;
+    callbacks.on_error = fleditor_tunnel_on_error;
+    callbacks.on_closed = fleditor_tunnel_on_closed;
+    callbacks.on_pong = fleditor_tunnel_on_pong;
+    g_fleditor_tunnel_error[0] = '\0';
+    g_fleditor_tunnel_messages = 0;
+    g_fleditor_tunnel_pongs = 0;
+    g_fleditor_tunnel_runtime = flat_runtime_create(NULL);
+    if (!g_fleditor_tunnel_runtime) {
+        snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
+                 "unable to create persistent tunnel runtime");
+        return -1;
+    }
+    if (flat_runtime_allocate_socket_source_id(g_fleditor_tunnel_runtime,
+                                               &g_fleditor_tunnel_socket_id) != 0 ||
+        flat_tunnel_ws_browser_client_connect(g_fleditor_tunnel_runtime,
+            g_fleditor_tunnel_socket_id, url, token, token_length,
+            connect_timeout_ms, max_frame_bytes, &callbacks, NULL,
+            &g_fleditor_tunnel_client, error, sizeof error) != 0) {
+        snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error, "%s",
+                 error[0] ? error : "unable to start browser Remote Tunnel client");
+        fleditor_tunnel_cleanup();
+        return -1;
+    }
+    return 0;
+}
+
+int flat_wasm_tunnel_poll(unsigned max_events) {
+    int rc;
+    if (!g_fleditor_tunnel_client) return -1;
+    rc = flat_tunnel_ws_browser_client_poll(g_fleditor_tunnel_client,
+                                            max_events ? max_events : 16u);
+    if (rc < 0 && !g_fleditor_tunnel_error[0])
+        snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
+                 "Remote Tunnel transport or FLT1 protocol failed");
+    return rc;
+}
+
+int flat_wasm_tunnel_disconnect(void) {
+    if (!g_fleditor_tunnel_runtime && !g_fleditor_tunnel_client) return 0;
+    fleditor_tunnel_cleanup();
+    g_fleditor_tunnel_error[0] = '\0';
+    return 0;
+}
+
+static void fleditor_tunnel_json_string(char *dst, size_t capacity, const char *src) {
+    size_t used = 0;
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    if (!capacity) return;
+    while (*p && used + 2 < capacity) {
+        unsigned char c = *p++;
+        if (c == '"' || c == '\\') {
+            dst[used++] = '\\';
+            dst[used++] = (char)c;
+        } else if (c >= 0x20) {
+            dst[used++] = (char)c;
+        }
+    }
+    dst[used] = '\0';
+}
+
+const char *flat_wasm_tunnel_status_json(void) {
+    static char json[1024];
+    char safe_error[600];
+    int state = g_fleditor_tunnel_client ?
+        (int)flat_tunnel_ws_browser_client_state(g_fleditor_tunnel_client) : 0;
+    const char *label = g_fleditor_tunnel_client ? "connecting" : "disconnected";
+    switch (state) {
+        case FLAT_TUNNEL_WS_ADAPTER_HELLO_SENT: label = "handshaking"; break;
+        case FLAT_TUNNEL_WS_ADAPTER_AUTH_SENT: label = "authenticating"; break;
+        case FLAT_TUNNEL_WS_ADAPTER_AUTHENTICATED: label = "connected"; break;
+        case FLAT_TUNNEL_WS_ADAPTER_CLOSING: label = "disconnecting"; break;
+        case FLAT_TUNNEL_WS_ADAPTER_CLOSED: label = "disconnected"; break;
+        case FLAT_TUNNEL_WS_ADAPTER_FAILED: label = "error"; break;
+        default: break;
+    }
+    fleditor_tunnel_json_string(safe_error, sizeof safe_error, g_fleditor_tunnel_error);
+    (void)snprintf(json, sizeof json,
+        "{\"state\":%d,\"status\":\"%s\",\"active\":%s,\"authenticated\":%s,"
+        "\"messages\":%llu,\"pongs\":%llu,\"error\":\"%s\"}",
+        state, label, g_fleditor_tunnel_client ? "true" : "false",
+        state == FLAT_TUNNEL_WS_ADAPTER_AUTHENTICATED ? "true" : "false",
+        g_fleditor_tunnel_messages, g_fleditor_tunnel_pongs, safe_error);
+    return json;
+}
 static char g_last_panic_msg[256];
 /* Browser Stop is observed by the cooperative scheduler between quanta. */
 static volatile int g_run_cancel_requested;
