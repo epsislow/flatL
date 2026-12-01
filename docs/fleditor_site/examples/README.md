@@ -21,6 +21,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/task_sleep.fl` | monotonic `task.sleep()` timers, zero-duration yield and cooperative task interleaving |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
 | `virtual_tcp_echo_half_close.fl` | in-memory TCP echo using `sockets.tcp*`, `task.spawnFor`, stream accumulation and bidirectional half-close; works in FLEditor WASM without a gateway |
+| `remote_tcp_echo_tunnel.fl` | real TCP echo through the FLT1 Remote Tunnel; Android/WASM diagnostic reproduction for the 522 `tcpSend` panic after peer open (requires relay, route and reachable echo server; not yet a passing sample) |
 | `tcp_server_client/main.fl` + `server.fl` + `client.fl` | paired TCP server and client modules; `main.fl` orchestrates both over the FLEditor in-memory virtual network, with request send ordered after synchronous virtual connect |
 | `virtual_udp_request_reply.fl` | in-memory UDP request/reply using `sockets.udp*` and Channel; works in FLEditor WASM without a gateway |
 | `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |

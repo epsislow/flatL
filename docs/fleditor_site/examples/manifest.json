@@ -32,6 +32,7 @@
     "websocket_client_request_ack.fl",
     "virtual_udp_request_reply.fl",
     "virtual_tcp_echo_half_close.fl",
+    "remote_tcp_echo_tunnel.fl",
     "tcp_server_client/main.fl",
     "tcp_server_client/server.fl",
     "tcp_server_client/client.fl"

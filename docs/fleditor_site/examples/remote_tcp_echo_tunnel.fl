@@ -1,0 +1,133 @@
+-- Remote TCP echo test through FLT1.
+-- Diagnostic reproduction from Android FLEditor testing.
+-- Requires a connected Remote Tunnel and an outbound TCP route for
+-- 127.0.0.1:8000. A TCP echo server must be reachable from the relay host.
+-- On the 522 baseline this reproduces a panic at sockets.tcpSend after
+-- the peer open event; it is retained as a regression/reproduction case,
+-- not advertised as a passing example until the bridge issue is fixed.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  socketId = sockets.tcpConnect('127.0.0.1', 8000, 5000)
+  peerSource = sockets.tcpPeerSource(socketId)
+
+  state = channel.create()
+  channel.set(state, 'opened', false)
+  channel.set(state, 'response', '')
+  channel.set(state, 'error', '')
+
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, state)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError, state)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose, state)
+
+  ticks = 0
+  jump #wait_open
+
+#wait_open
+  opened = channel.var(state, 'opened')
+  opened == true #.ready
+
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.open_failed
+
+  math.calc('ticks + 1') -> ticks
+  ticks < 500 #.open_wait_more
+  jump #connection_failed
+
+#or.#wait_open.ready
+  jump #send_payload
+
+#or.#wait_open.open_failed
+  jump #connection_failed
+
+#or.#wait_open.open_wait_more
+  task.sleep(10)
+  jump #wait_open
+
+#send_payload
+  payload = 'hello from FlatL TCP client'
+  sent = sockets.tcpSend(socketId, payload)
+  sent == true #.queued
+  jump #send_failed
+
+#or.#send_payload.queued
+  jump #wait_echo
+
+#wait_echo
+  response = channel.var(state, 'response')
+  response == 'hello from FlatL TCP client' #.received
+
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.echo_failed
+
+  math.calc('ticks + 1') -> ticks
+  ticks < 500 #.echo_wait_more
+  jump #echo_timeout
+
+#or.#wait_echo.received
+  jump #echo_success
+
+#or.#wait_echo.echo_failed
+  jump #connection_failed
+
+#or.#wait_echo.echo_wait_more
+  task.sleep(10)
+  jump #wait_echo
+
+#echo_success
+  io.outln('Remote TCP echo received and verified: PASS')
+  jump #cleanup
+
+#echo_timeout
+  io.outln('Remote TCP echo timed out')
+  jump #cleanup_failed
+
+#connection_failed
+  io.outln('Remote TCP connection failed:')
+  io.outln(channel.var(state, 'error'))
+  jump #cleanup_failed
+
+#send_failed
+  io.outln('Remote TCP send failed')
+  jump #cleanup_failed
+
+#cleanup
+  task.sleep(10)
+  ? sockets.tcpClose(socketId)
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state)
+  OK
+
+#cleanup_failed
+  task.sleep(10)
+  ? sockets.tcpClose(socketId)
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state)
+  FAIL
+
+#onOpen(event, state)
+  channel.set(state, 'opened', true)
+  OK
+
+#onReceive(event, state)
+  data = channel.var(state, 'response')
+  data = str.concat(data, event.data)
+  channel.set(state, 'response', data)
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event.message)
+  OK
+
+#onClose(event, state)
+  OK
