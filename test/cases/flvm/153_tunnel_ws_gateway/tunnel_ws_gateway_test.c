@@ -16,6 +16,8 @@ typedef struct Link {
     int client_ready, client_closed, client_errors;
     int gateway_closed, gateway_messages, gateway_errors;
     int client_messages;
+    int gateway_message_attempts;
+    int force_message_backpressure;
     int pong_count;
     uint8_t last_type;
     const char *expected_token;
@@ -54,8 +56,15 @@ static void gateway_error(void *ctx, int code, const char *message) {
 static void client_pong(void *ctx, uint64_t nonce) {
     Link *l = (Link *)ctx; if (nonce == 991) l->pong_count++;
 }
-static void gateway_message(void *ctx, const FlatTunnelMessage *message) {
-    Link *l = (Link *)ctx; l->gateway_messages++; l->last_type = message->type;
+static int gateway_message_result(void *ctx, const FlatTunnelMessage *message) {
+    Link *l = (Link *)ctx;
+    l->gateway_message_attempts++;
+    if (l->force_message_backpressure) {
+        l->force_message_backpressure = 0;
+        return FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE;
+    }
+    l->gateway_messages++; l->last_type = message->type;
+    return 0;
 }
 static int verify_auth(const unsigned char *token, size_t length, void *ctx) {
     Link *l = (Link *)ctx;
@@ -104,7 +113,7 @@ static int run_pair(const char *token, const char *expected, int should_auth) {
     cc.on_message = client_message;
     memset(&gc, 0, sizeof gc);
     gc.send_binary = gateway_send; gc.close_transport = gateway_close;
-    gc.verify_auth = verify_auth; gc.on_message = gateway_message; gc.on_error = gateway_error;
+    gc.verify_auth = verify_auth; gc.on_message_result = gateway_message_result; gc.on_error = gateway_error;
     client = flat_tunnel_ws_adapter_create(&cc, &link, FRAME_CAP);
     gateway = flat_tunnel_ws_gateway_create(&gc, &link, FRAME_CAP);
     CHECK(client && gateway);
@@ -142,7 +151,22 @@ static int run_pair(const char *token, const char *expected, int should_auth) {
     message.host_length = 12;
     message.port = 443;
     CHECK(flat_tunnel_ws_adapter_send(client, &message) == FLAT_TUNNEL_WS_ADAPTER_OK);
-    CHECK(pump(&link, client, gateway) == 0);
+    CHECK(link.gateway_count == 1);
+    link.force_message_backpressure = 1;
+    {
+        Packet *pending = &link.to_gateway[link.gateway_head];
+        CHECK(flat_tunnel_ws_gateway_receive(gateway, 2, pending->data,
+                                             pending->length) ==
+              FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE);
+        CHECK(flat_tunnel_ws_gateway_state(gateway) == FLAT_TUNNEL_WS_GATEWAY_AUTHENTICATED);
+        CHECK(link.gateway_message_attempts == 1 && link.gateway_messages == 0);
+        /* The host retains and retries the same complete WebSocket message. */
+        CHECK(flat_tunnel_ws_gateway_receive(gateway, 2, pending->data,
+                                             pending->length) == 0);
+        CHECK(link.gateway_message_attempts == 2 && link.gateway_messages == 1);
+        link.gateway_head = (link.gateway_head + 1) % QUEUE_CAP;
+        --link.gateway_count;
+    }
     CHECK(link.gateway_messages == 1 && link.last_type == FLAT_TUNNEL_TCP_OPEN);
 
     memset(&message, 0, sizeof message);

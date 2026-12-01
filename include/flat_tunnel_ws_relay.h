@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 typedef struct FlatTunnelWsRelay FlatTunnelWsRelay;
+typedef struct FlatTunnelTcpBridge FlatTunnelTcpBridge;
 
 typedef struct FlatTunnelWsRelayCallbacks {
     FlatTunnelAuthVerify verify_auth;
@@ -34,6 +35,10 @@ typedef struct FlatTunnelWsRelayConfig {
     size_t max_peer_queue_bytes;
     size_t max_peer_queue_frames;
     size_t max_total_queue_bytes;
+    /* Capacity reserved for FLT1 control frames so bulk TCP_DATA cannot
+     * starve OPENED/CLOSE/SHUTDOWN/ERROR delivery. Zero selects defaults. */
+    size_t control_reserve_bytes;
+    size_t control_reserve_frames;
     FlatTunnelWsRelayCallbacks callbacks;
     void *callback_context;
 } FlatTunnelWsRelayConfig;
@@ -46,6 +51,10 @@ typedef struct FlatTunnelWsRelayStats {
     size_t queued_bytes;
     size_t queued_frames;
     uint64_t backpressure_events;
+    size_t queued_control_bytes;
+    size_t queued_control_frames;
+    size_t tcp_channels;
+    size_t tcp_buffered_bytes;
 } FlatTunnelWsRelayStats;
 
 /* Starts a native WebSocket listener. A port of zero asks the OS for an
@@ -68,6 +77,16 @@ int flat_tunnel_ws_relay_poll(FlatTunnelWsRelay *relay, long timeout_ms,
 int flat_tunnel_ws_relay_send(FlatTunnelWsRelay *relay, uint64_t peer_id,
                               const FlatTunnelMessage *message);
 int flat_tunnel_ws_relay_close_peer(FlatTunnelWsRelay *relay, uint64_t peer_id);
+/* Attach a borrowed TCP bridge. The relay routes authenticated TCP operations
+ * to it, drives its poll from relay_poll(), and notifies it before peer teardown.
+ * The bridge must outlive the attachment. Detach before destroying it. */
+int flat_tunnel_ws_relay_attach_tcp_bridge(FlatTunnelWsRelay *relay,
+                                           FlatTunnelTcpBridge *bridge);
+void flat_tunnel_ws_relay_detach_tcp_bridge(FlatTunnelWsRelay *relay);
+/* Ready-to-use FlatTunnelTcpBridgeCallbacks.send_message adapter. Pass the
+ * relay as callback_context when creating the bridge. */
+int flat_tunnel_ws_relay_tcp_bridge_send(void *context, uint64_t peer_id,
+                                         const FlatTunnelMessage *message);
 void flat_tunnel_ws_relay_get_stats(const FlatTunnelWsRelay *relay,
                                     FlatTunnelWsRelayStats *out_stats);
 void flat_tunnel_ws_relay_stop(FlatTunnelWsRelay *relay);

@@ -110,6 +110,51 @@ dispatch and a WebSocket frame split across several TCP writes, checks
 active/pending/rejected counters, rejects an additional peer at the configured
 active limit, and exercises client close and relay shutdown cleanup.
 
+## Integrated TCP bridge (archive 504)
+
+The relay can now drive a borrowed `FlatTunnelTcpBridge` directly. Create the
+bridge after starting the relay so its `send_message` callback can use
+`flat_tunnel_ws_relay_tcp_bridge_send` with the relay as callback context, then
+attach it with `flat_tunnel_ws_relay_attach_tcp_bridge()`. The bridge and its
+destination policy must outlive the attachment. Call
+`flat_tunnel_ws_relay_detach_tcp_bridge()` before destroying the bridge; detach
+closes all channels owned by currently active peers. The relay does not own or
+destroy the bridge.
+
+When attached, authenticated `TCP_OPEN`, `TCP_DATA`, `TCP_SHUTDOWN_WRITE` and
+`TCP_CLOSE` messages are consumed by the bridge instead of the generic
+`on_peer_message` callback. Other operations continue to reach the host
+callback. The existing `authorize_tcp_open` callback remains an earlier gate;
+the bridge independently applies its hostname/port and resolved-address
+policy. The relay invokes `flat_tunnel_tcp_bridge_poll()` on every relay poll
+and calls `flat_tunnel_tcp_bridge_peer_closed()` before releasing an
+authenticated WebSocket peer. Relay stats include `tcp_channels` and
+`tcp_buffered_bytes` while the bridge is attached.
+
+The adapter `flat_tunnel_ws_relay_tcp_bridge_send()` queues FLT1 messages in
+the peer's bounded WebSocket outbound queue. Relay queue saturation (`-2`) is
+translated to the forwarder's retryable backpressure result for TCP_DATA and
+TCP_SHUTDOWN_WRITE, preserving unsent destination bytes for a later relay
+poll. Control messages such as TCP_OPENED and TCP_CLOSE must fit in the
+configured outbound queue; hosts should reserve sufficient queue capacity for
+control traffic. An inbound TCP_DATA frame that exceeds the bridge's bounded
+input capacity cannot be replayed by the current gateway callback contract;
+the relay closes that channel explicitly instead of silently dropping data.
+
+`flvm#156` now additionally attaches the bridge to the native WebSocket relay,
+performs HELLO/AUTH, sends a wire-decoded TCP_OPEN with a length-delimited
+(non-NUL-terminated) hostname, receives TCP_OPENED, transfers `ping` to a real
+loopback TCP listener, receives `pong` back as TCP_DATA, and verifies channel
+and buffer counters return to zero after TCP_CLOSE. This validates the
+WebSocket → gateway → relay → bridge → DNS/connect → forwarder → destination
+path rather than only testing the bridge in isolation.
+
+The relay remains a native in-process host. It is not yet a standalone
+production service: listener/accept channels, WINDOW_UPDATE credit accounting,
+UDP forwarding, rate limiting, configuration/CLI and deployment hardening
+remain separate stages. The offline FLEditor Local Simulator remains
+independent.
+
 ## Next steps
 
 1. Add destination authorization and TCP connect/listen forwarding.
@@ -131,3 +176,27 @@ The callback is optional for API compatibility. A production relay must wire a
 deny-by-default policy. After DNS resolution, the host must authorize every
 candidate numeric address and connect to the exact checked address; the policy
 helper itself does not perform DNS or TCP forwarding.
+
+
+## Inbound backpressure (archive 506)
+
+The gateway callback contract now has an optional result-bearing callback
+(`on_message_result`). Returning
+`FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE` (`-2`) does not fail or de-authenticate
+the gateway session. The caller must retain and retry the same complete
+WebSocket message. The legacy void `on_message` callback remains supported.
+
+The relay uses the result-bearing callback for bridge dispatch. When the TCP
+bridge reports bounded input backpressure, the relay copies the complete
+WebSocket payload into per-peer pending storage, records its opcode and length,
+and stops consuming any later frames. Each subsequent relay poll drains the
+bridge first, retries the retained message, and only resumes parsing buffered
+WebSocket bytes after the retry succeeds. Peer teardown frees pending storage.
+This preserves FIFO ordering and byte-exact delivery without growing an
+unbounded queue: at most one complete inbound message is retained per peer.
+
+`flvm#153` verifies gateway-level retry semantics and that a backpressure
+result leaves the authenticated session alive. `flvm#156` exercises the real
+WebSocket relay and TCP bridge with a saturated one-frame bridge buffer, then
+verifies the complete ordered byte stream reaches the loopback destination and
+the channel remains open.

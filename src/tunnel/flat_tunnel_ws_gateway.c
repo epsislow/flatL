@@ -150,8 +150,16 @@ int flat_tunnel_ws_gateway_receive(FlatTunnelWsGateway *gateway,
         message.type == FLAT_TUNNEL_PONG)
         return gateway_fail(gateway, -2,
                             "unexpected FLT1 control message after authentication");
-    if (gateway->callbacks.on_message)
+    if (gateway->callbacks.on_message_result) {
+        int callback_rc = gateway->callbacks.on_message_result(
+            gateway->context, &message);
+        if (callback_rc == FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE)
+            return FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE;
+        if (callback_rc != 0)
+            return gateway_fail(gateway, -3, "application rejected FLT1 message");
+    } else if (gateway->callbacks.on_message) {
         gateway->callbacks.on_message(gateway->context, &message);
+    }
     return 0;
 }
 

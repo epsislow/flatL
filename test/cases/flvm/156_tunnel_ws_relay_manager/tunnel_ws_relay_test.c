@@ -1,6 +1,9 @@
 #include "flat_tunnel_ws_relay.h"
 #include "flat_tunnel_messages.h"
 #include "flat_tunnel_protocol.h"
+#include "flat_tunnel_tcp_bridge.h"
+#include "flat_tunnel_destination_policy.h"
+#include "flat_tcp_transport.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +34,7 @@ static int connect_ws(uint16_t port){int fd=connect_tcp(port);if(fd<0)return -1;
 static int read_upgrade(int fd){char b[1024];size_t n=0;while(n+1<sizeof b){if(recv_all(fd,(unsigned char*)b+n,1)!=0)return -1;n++;if(n>=4&&!memcmp(b+n-4,"\r\n\r\n",4))break;}b[n]=0;return strstr(b,"101 Switching Protocols")?0:-1;}
 static int send_ws_binary(int fd,const unsigned char *p,size_t n){unsigned char *b,mask[4]={0x21,0x43,0x65,0x87};size_t i;if(n>=126)return -1;b=(unsigned char*)malloc(n+6);if(!b)return -1;b[0]=0x82;b[1]=(unsigned char)(0x80|n);memcpy(b+2,mask,4);for(i=0;i<n;i++)b[6+i]=p[i]^mask[i&3];i=(size_t)(send_all(fd,b,n+6)==0);free(b);return i?0:-1;}
 static int send_tunnel(int fd,const FlatTunnelMessage *m){unsigned char frame[2048];size_t n=0;if(flat_tunnel_message_encode(m,frame,sizeof frame,&n)!=0)return -1;return send_ws_binary(fd,frame,n);}
+static int send_tunnel_large(int fd,const FlatTunnelMessage *m){unsigned char *payload,*frame,mask[4]={0x21,0x43,0x65,0x87};size_t n=0,i;int rc=-1;payload=(unsigned char*)malloc(65536);if(!payload)return -1;if(flat_tunnel_message_encode(m,payload,65536,&n)!=0||n>65535)goto done;frame=(unsigned char*)malloc(n+8);if(!frame)goto done;frame[0]=0x82;frame[1]=0xfe;frame[2]=(unsigned char)(n>>8);frame[3]=(unsigned char)n;memcpy(frame+4,mask,4);for(i=0;i<n;i++)frame[8+i]=payload[i]^mask[i&3];rc=send_all(fd,frame,n+8);free(frame);done:free(payload);return rc;}
 static int send_tunnel_split(int fd,const FlatTunnelMessage *m,FlatTunnelWsRelay *relay){unsigned char payload[2048],frame[2054],mask[4]={0x21,0x43,0x65,0x87};size_t n=0,i;char error[128];if(flat_tunnel_message_encode(m,payload,sizeof payload,&n)!=0||n>=126)return -1;frame[0]=0x82;frame[1]=(unsigned char)(0x80|n);memcpy(frame+2,mask,4);for(i=0;i<n;i++)frame[6+i]=payload[i]^mask[i&3];if(send_all(fd,frame,1)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+1,2)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+3,3)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+6,n/2?n/2:1)!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;if(send_all(fd,frame+6+(n/2?n/2:1),n-(n/2?n/2:1))!=0||flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)<0)return -1;return 0;}
 static int recv_tunnel(int fd,FlatTunnelMessage *m,unsigned char *storage,size_t cap){unsigned char h[2],ext[2];size_t n;FlatTunnelFrame f;if(recv_all(fd,h,2)!=0||(h[0]&15)!=2||(h[1]&128))return -1;n=h[1]&127;if(n==126){if(recv_all(fd,ext,2)!=0)return -1;n=((size_t)ext[0]<<8)|ext[1];}else if(n==127)return -1;if(n>cap||recv_all(fd,storage,n)!=0)return -1;if(flat_tunnel_frame_decode(storage,n,&f)!=0||flat_tunnel_message_decode(&f,m)!=0)return -1;return 0;}
 static int handshake(FlatTunnelWsRelay *relay,int fd){FlatTunnelMessage m,r;unsigned char storage[2048];char err[256];memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_HELLO;m.min_version=1;m.max_version=1;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_HELLO_ACK)return -1;memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_AUTH;m.data=(const unsigned char*)"secret";m.data_length=6;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_AUTH_OK)return -1;return 0;}
@@ -41,6 +45,11 @@ int main(void){
     puts("tunnel-ws-relay-manager-skipped-platform");return 0;
 #else
     FlatTunnelWsRelayConfig cfg;FlatTunnelWsRelay *relay=NULL;FlatTunnelWsRelayStats stats;uint16_t port=0;char error[256]={0};int a=-1,b=-1,c=-1,slow=-1;FlatTunnelMessage op;size_t i;
+    int target_listener=-1,target_peer=-1;struct sockaddr_in target_addr;socklen_t target_addr_len=sizeof target_addr;uint16_t target_port=0;
+    FlatTunnelDestinationPolicyConfig policy_cfg;FlatTunnelPortRange allowed_port;FlatTunnelDestinationPolicy *policy=NULL;
+    FlatTunnelTcpBridgeConfig bridge_cfg;FlatTunnelTcpBridgeCallbacks bridge_callbacks;FlatTunnelTcpBridge *bridge=NULL;
+    target_listener=socket(AF_INET,SOCK_STREAM,0);CHECK(target_listener>=0);memset(&target_addr,0,sizeof target_addr);target_addr.sin_family=AF_INET;target_addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);target_addr.sin_port=0;CHECK(bind(target_listener,(struct sockaddr*)&target_addr,sizeof target_addr)==0);CHECK(listen(target_listener,4)==0);CHECK(getsockname(target_listener,(struct sockaddr*)&target_addr,&target_addr_len)==0);target_port=ntohs(target_addr.sin_port);
+    memset(&policy_cfg,0,sizeof policy_cfg);allowed_port.first=target_port;allowed_port.last=target_port;policy_cfg.allowed_hosts=(const char *const[]) {"localhost"};policy_cfg.allowed_host_count=1;policy_cfg.allowed_ports=&allowed_port;policy_cfg.allowed_port_count=1;policy_cfg.allow_loopback_addresses=1;policy=flat_tunnel_destination_policy_create(&policy_cfg,NULL,0);CHECK(policy!=NULL);CHECK(flat_tunnel_destination_policy_check_host(policy,(const unsigned char*)"localhost",9,target_port));
     memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.max_peer_queue_bytes=4096;cfg.max_peer_queue_frames=4;cfg.max_total_queue_bytes=4096;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;cfg.callbacks.authorize_tcp_open=authorize_tcp_open;
     CHECK(flat_tunnel_ws_relay_start("127.0.0.1",0,&cfg,&relay,&port,error,sizeof error)==0&&relay&&port!=0);
     slow=connect_tcp(port);CHECK(slow>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.pending_upgrades==1);
@@ -54,10 +63,49 @@ int main(void){
       CHECK(denied.type==FLAT_TUNNEL_TCP_OPENED&&denied.channel_id==10&&denied.status==1&&denied.error_length>0); }
     memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=9;op.host=(const unsigned char*)"localhost";op.host_length=9;op.port=8080;
     CHECK(send_tunnel_split(a,&op,relay)==0);for(i=0;i<100&&message_count==0;i++){usleep(1000);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);}CHECK(message_count==1);
+    /* Attach the bridge and prove authenticated WebSocket TCP_OPEN reaches a
+     * real destination socket, with data flowing in both directions. */
+    memset(&bridge_cfg,0,sizeof bridge_cfg);bridge_cfg.open.resolver_workers=1;bridge_cfg.open.max_pending=4;bridge_cfg.open.max_channels=4;bridge_cfg.open.timeout_ms=10000;bridge_cfg.forward.max_channels=4;bridge_cfg.forward.per_channel_buffer_bytes=4096;bridge_cfg.forward.total_buffer_bytes=16384;bridge_cfg.forward.io_budget_bytes=4096;
+    memset(&bridge_callbacks,0,sizeof bridge_callbacks);bridge_callbacks.send_message=flat_tunnel_ws_relay_tcp_bridge_send;
+    bridge=flat_tunnel_tcp_bridge_create(policy,&bridge_cfg,&bridge_callbacks,relay);CHECK(bridge!=NULL);CHECK(flat_tunnel_ws_relay_attach_tcp_bridge(relay,bridge)==0);
+    { struct timeval short_timeout={0,20000};CHECK(setsockopt(a,SOL_SOCKET,SO_RCVTIMEO,&short_timeout,sizeof short_timeout)==0); }
+    memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=77;op.host=(const unsigned char*)"localhost";op.host_length=9;op.port=target_port;CHECK(send_tunnel(a,&op)==0);
+    { FlatTunnelMessage opened;unsigned char opened_storage[512];int got=0;
+      for(i=0;i<2000&&!got;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);if(recv_tunnel(a,&opened,opened_storage,sizeof opened_storage)==0)got=1;else usleep(1000);}
+      CHECK(got&&opened.type==FLAT_TUNNEL_TCP_OPENED&&opened.channel_id==77&&opened.status==0&&opened.port==target_port); }
+    target_peer=accept(target_listener,NULL,NULL);CHECK(target_peer>=0);
+    memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_DATA;op.channel_id=77;op.data=(const unsigned char*)"ping";op.data_length=4;CHECK(send_tunnel(a,&op)==0);
+    for(i=0;i<1000;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);{char q[8];ssize_t qn=recv(target_peer,q,sizeof q,MSG_DONTWAIT);if(qn==4){CHECK(memcmp(q,"ping",4)==0);break;}}usleep(1000);}CHECK(i<1000);
+    CHECK(send_all(target_peer,(const unsigned char*)"pong",4)==0);
+    { FlatTunnelMessage data;unsigned char data_storage[512];int got=0;for(i=0;i<1000&&!got;i++){CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);if(recv_tunnel(a,&data,data_storage,sizeof data_storage)==0)got=1;else usleep(1000);}CHECK(got&&data.type==FLAT_TUNNEL_TCP_DATA&&data.channel_id==77&&data.data_length==4&&memcmp(data.data,"pong",4)==0); }
+    /* Inbound backpressure regression: with a one-frame bridge buffer, later
+     * WebSocket TCP_DATA frames must remain pending and resume byte-exactly. */
+    {
+        unsigned char chunks[3][4096], received[sizeof chunks];
+        size_t received_n=0;
+        for (i=0;i<sizeof chunks[0];i++) { chunks[0][i]=0x31; chunks[1][i]=0x32; chunks[2][i]=0x33; }
+        CHECK(setsockopt(target_peer,SOL_SOCKET,SO_RCVBUF,&(int){1024},sizeof(int))==0);
+        memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_DATA;op.channel_id=77;
+        for (i=0;i<3;i++) { op.data=chunks[i];op.data_length=sizeof chunks[i];CHECK(send_tunnel_large(a,&op)==0); }
+        for (i=0;i<4000 && received_n<sizeof received;i++) {
+            ssize_t n;
+            CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
+            do { n=recv(target_peer,received+received_n,sizeof received-received_n,MSG_DONTWAIT); if(n>0) received_n+=(size_t)n; } while(n>0 && received_n<sizeof received);
+            if (n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR) CHECK(0);
+            if (received_n<sizeof received) usleep(500);
+        }
+        CHECK(received_n==sizeof received);
+        CHECK(memcmp(received,chunks[0],sizeof chunks[0])==0);
+        CHECK(memcmp(received+sizeof chunks[0],chunks[1],sizeof chunks[1])==0);
+        CHECK(memcmp(received+2*sizeof chunks[0],chunks[2],sizeof chunks[2])==0);
+        flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.tcp_channels==1&&stats.active_peers==2);
+    }
+    memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_CLOSE;op.channel_id=77;CHECK(send_tunnel(a,&op)==0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.tcp_channels==0&&stats.tcp_buffered_bytes==0);
+    { struct timeval normal_timeout={2,0};CHECK(setsockopt(a,SOL_SOCKET,SO_RCVTIMEO,&normal_timeout,sizeof normal_timeout)==0); }
     /* Outbound sends enqueue without blocking. Aggregate and per-peer limits
      * return backpressure while preserving the authenticated peer for retry. */
     {
-        unsigned char payload[2500];
+        unsigned char payload[3500];
         FlatTunnelMessage outbound, received;
         unsigned char storage[4096];
         FlatTunnelWsRelayStats qstats;
@@ -68,10 +116,19 @@ int main(void){
         CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
         CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[1],&outbound)==-2);
         flat_tunnel_ws_relay_get_stats(relay,&qstats);
-        CHECK(qstats.queued_frames==1&&qstats.queued_bytes>2500&&qstats.backpressure_events==1);
+        CHECK(qstats.queued_frames==1&&qstats.queued_bytes>3400&&qstats.backpressure_events==1);
+        /* Bulk data is capped below the full queue by the reserve. A control
+         * frame must still fit after the data frame has consumed its budget. */
+        memset(&outbound,0,sizeof outbound);outbound.type=FLAT_TUNNEL_TCP_CLOSE;outbound.channel_id=9;
+        CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
+        flat_tunnel_ws_relay_get_stats(relay,&qstats);
+        CHECK(qstats.queued_control_frames==1&&qstats.queued_control_bytes>0&&qstats.queued_frames==2);
         CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
         CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0);
         CHECK(received.type==FLAT_TUNNEL_TCP_DATA&&received.data_length==sizeof payload);
+        CHECK(recv_tunnel(a,&received,storage,sizeof storage)==0&&received.type==FLAT_TUNNEL_TCP_CLOSE);
+        memset(&outbound,0,sizeof outbound);outbound.type=FLAT_TUNNEL_TCP_DATA;outbound.channel_id=9;
+        outbound.data=payload;outbound.data_length=(uint32_t)sizeof payload;
         CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==0);
         CHECK(flat_tunnel_ws_relay_send(relay,opened_ids[0],&outbound)==-2);
         flat_tunnel_ws_relay_get_stats(relay,&qstats);
@@ -86,7 +143,7 @@ int main(void){
     { unsigned char close_echo[4]; CHECK(recv_all(a,close_echo,sizeof close_echo)==0); CHECK(close_echo[0]==0x88&&close_echo[1]==2&&close_echo[2]==0x03&&close_echo[3]==0xe8); }
     flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==1&&stats.queued_bytes==0&&stats.queued_frames==0);
     flat_tunnel_ws_relay_stop(relay);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==0&&stats.pending_upgrades==0&&closed_count==2);
-    flat_tunnel_ws_relay_destroy(relay);relay=NULL;close(a);close(b);close(c);close(slow);
+    flat_tunnel_ws_relay_destroy(relay);relay=NULL;flat_tunnel_tcp_bridge_destroy(bridge);bridge=NULL;flat_tunnel_destination_policy_destroy(policy);policy=NULL;close(target_peer);close(target_listener);close(a);close(b);close(c);close(slow);
     puts("tunnel-ws-relay-manager-validated");return 0;
 #endif
 }

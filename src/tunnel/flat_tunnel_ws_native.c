@@ -20,6 +20,9 @@ struct FlatTunnelWsNativePeer {
     size_t max_frame_bytes;
     FlatTunnelWsGatewayCallbacks user_callbacks;
     void *user_context;
+    unsigned char *pending_message;
+    size_t pending_message_length;
+    int pending_message_opcode;
 };
 
 static void native_error(char *dst, size_t cap, const char *message) {
@@ -220,10 +223,13 @@ static int peer_verify_auth(const unsigned char *token, size_t token_length, voi
     FlatTunnelWsNativePeer *peer = (FlatTunnelWsNativePeer *)context;
     return peer->user_callbacks.verify_auth(token, token_length, peer->user_context);
 }
-static void peer_on_message(void *context, const FlatTunnelMessage *message) {
+static int peer_on_message_result(void *context, const FlatTunnelMessage *message) {
     FlatTunnelWsNativePeer *peer = (FlatTunnelWsNativePeer *)context;
+    if (peer->user_callbacks.on_message_result)
+        return peer->user_callbacks.on_message_result(peer->user_context, message);
     if (peer->user_callbacks.on_message)
         peer->user_callbacks.on_message(peer->user_context, message);
+    return 0;
 }
 static void peer_on_error(void *context, int code, const char *message) {
     FlatTunnelWsNativePeer *peer = (FlatTunnelWsNativePeer *)context;
@@ -264,7 +270,7 @@ FlatTunnelWsNativePeer *flat_tunnel_ws_native_peer_create(
     gateway_callbacks.send_binary = peer_send_binary;
     gateway_callbacks.close_transport = peer_close_transport;
     gateway_callbacks.verify_auth = peer_verify_auth;
-    gateway_callbacks.on_message = peer_on_message;
+    gateway_callbacks.on_message_result = peer_on_message_result;
     gateway_callbacks.on_error = peer_on_error;
     peer->gateway = flat_tunnel_ws_gateway_create(&gateway_callbacks, peer,
                                                   max_frame_bytes);
@@ -285,6 +291,18 @@ int flat_tunnel_ws_native_peer_poll(FlatTunnelWsNativePeer *peer,
         native_error(error, error_capacity, "invalid native tunnel peer poll");
         return -1;
     }
+    if (peer->pending_message) {
+        rc = flat_tunnel_ws_gateway_receive(peer->gateway,
+            peer->pending_message_opcode, peer->pending_message,
+            peer->pending_message_length);
+        if (rc == FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE) return 0;
+        if (rc != 0) return -1;
+        free(peer->pending_message);
+        peer->pending_message = NULL;
+        peer->pending_message_length = 0;
+        peer->pending_message_opcode = 0;
+        return 0;
+    }
     memset(&message, 0, sizeof message);
     rc = flat_ws_server_peer_receive(peer->descriptor, timeout_ms,
         (unsigned long)peer->max_frame_bytes, &message, error, (unsigned long)error_capacity);
@@ -302,6 +320,21 @@ int flat_tunnel_ws_native_peer_poll(FlatTunnelWsNativePeer *peer,
     }
     rc = flat_tunnel_ws_gateway_receive(peer->gateway, (int)message.opcode,
                                         message.data, (size_t)message.length);
+    if (rc == FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE) {
+        peer->pending_message = (unsigned char *)malloc(message.length ?
+            (size_t)message.length : 1u);
+        if (!peer->pending_message) {
+            flat_ws_server_message_free(&message);
+            native_error(error, error_capacity, "unable to retain backpressured WebSocket message");
+            return -1;
+        }
+        if (message.length)
+            memcpy(peer->pending_message, message.data, (size_t)message.length);
+        peer->pending_message_length = (size_t)message.length;
+        peer->pending_message_opcode = (int)message.opcode;
+        flat_ws_server_message_free(&message);
+        return 0;
+    }
     flat_ws_server_message_free(&message);
     if (rc != 0) {
         if (peer->descriptor < 0) return -1;
@@ -333,6 +366,8 @@ void flat_tunnel_ws_native_peer_destroy(FlatTunnelWsNativePeer *peer) {
     if (!peer) return;
     if (peer->gateway) flat_tunnel_ws_gateway_destroy(peer->gateway);
     peer->gateway = NULL;
+    free(peer->pending_message);
+    peer->pending_message = NULL;
     peer_close_transport(peer);
     free(peer);
 }

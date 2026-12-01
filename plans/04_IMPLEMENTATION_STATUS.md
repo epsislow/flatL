@@ -3160,3 +3160,21 @@ controls. Local Simulator remains independent.
 - Added `flvm#162` loopback integration coverage for DNS/open, bidirectional payloads, half-close and cleanup.
 
 **Remaining integration:** the concrete `FlatTunnelWsRelay` host must instantiate the bridge and route its callbacks. The bridge is a tested composition layer, not yet a complete production relay. Listener/accept, WINDOW_UPDATE, UDP and executable/config/CLI remain future work.
+
+
+## Remote Tunnel checkpoint — archive 504: WebSocket relay TCP bridge integration
+
+- `FlatTunnelWsRelay` now accepts a borrowed `FlatTunnelTcpBridge` via attach/detach APIs. It routes authenticated TCP operations, drives bridge polling, forwards peer-close cleanup and reports TCP channel/buffer stats.
+- Added `flat_tunnel_ws_relay_tcp_bridge_send()` as the bridge callback adapter. The bridge normalizes relay queue `-2` into forwarder retry code `1` for destination-to-peer data and shutdown notifications, preserving queued bytes on outbound backpressure.
+- Fixed a wire-boundary bug in `FlatTunnelTcpOpenManager`: FLT1 hostnames are length-delimited, not NUL-terminated; submit now copies the validated bounded host bytes into a local NUL-terminated buffer before asynchronous DNS resolution.
+- Extended `flvm#156` to authenticate a real WebSocket peer, open a localhost TCP channel through the attached bridge, transfer `ping` to a real loopback listener, return `pong` over TCP_DATA, and verify bridge counters return to zero after close.
+- Inbound TCP_DATA saturation cannot be replayed through the current void gateway callback. The relay explicitly closes the affected channel rather than silently dropping the frame. A reserved control queue and explicit inbound replay/credit mechanism remain future work.
+
+**Ownership:** the relay borrows the bridge. The host must detach before destroying the bridge; detach closes channels belonging to active peers. The bridge and destination policy must outlive the attachment.
+
+## Remote Tunnel checkpoint — archive 505
+
+- [x] Reserve bounded WebSocket outbound queue headroom for FLT1 control frames so bulk TCP_DATA cannot starve lifecycle operations.
+- [x] Expose control queue occupancy and configurable reserve limits.
+- [ ] Add gateway-level inbound pause/resume or replay contract; current full-frame receive callback cannot safely defer a consumed TCP_DATA frame.
+- [ ] Add WINDOW_UPDATE protocol flow control after inbound backpressure semantics are implemented.

@@ -163,9 +163,11 @@ int flat_tunnel_tcp_open_submit(FlatTunnelTcpOpenManager *m, uint64_t peer_id,
                                 const FlatTunnelMessage *message) {
     TcpOpenSlot *s;
     uint64_t request_id = 0;
+    char host[FLAT_TUNNEL_HOST_MAX + 1u];
     int rc;
     if (!m || !peer_id || !message || message->type != FLAT_TUNNEL_TCP_OPEN ||
-        !message->channel_id || !message->host || !message->host_length || !message->port)
+        !message->channel_id || !message->host || !message->host_length ||
+        message->host_length > FLAT_TUNNEL_HOST_MAX || !message->port)
         return -1;
     if (find_slot(m, peer_id, message->channel_id)) return 1;
     if (m->used_count >= m->capacity) return 2;
@@ -180,8 +182,12 @@ int flat_tunnel_tcp_open_submit(FlatTunnelTcpOpenManager *m, uint64_t peer_id,
     s->deadline_ms = flat_time_monotonic_ms() + (double)m->timeout_ms;
     m->pending++;
     m->used_count++;
-    rc = flat_tunnel_resolver_submit(m->resolver, (const char *)message->host,
-                                     message->port, m->timeout_ms, &request_id);
+    /* FLT1 carries a length-delimited hostname, not a NUL-terminated C
+     * string. Copy it into bounded local storage before calling getaddrinfo. */
+    memcpy(host, message->host, message->host_length);
+    host[message->host_length] = '\0';
+    rc = flat_tunnel_resolver_submit(m->resolver, host, message->port,
+                                     m->timeout_ms, &request_id);
     if (rc != 0) {
         memset(s, 0, sizeof *s);
         m->pending--;

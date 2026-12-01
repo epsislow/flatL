@@ -30,17 +30,23 @@ static int forward_send_data(void *context, uint64_t peer, uint32_t channel,
     FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
     FlatTunnelMessage m;
     memset(&m, 0, sizeof m);
+    int rc;
     m.type = FLAT_TUNNEL_TCP_DATA; m.channel_id = channel;
     m.data = data; m.data_length = (uint32_t)length;
-    return b->callbacks.send_message(b->context, peer, &m);
+    rc = b->callbacks.send_message(b->context, peer, &m);
+    /* Relay's bounded queue uses -2; the forwarder contract uses 1 for
+     * retryable backpressure and retains the unsent bytes in that case. */
+    return rc == -2 ? 1 : rc;
 }
 
 static int forward_send_shutdown(void *context, uint64_t peer, uint32_t channel) {
     FlatTunnelTcpBridge *b = (FlatTunnelTcpBridge *)context;
     FlatTunnelMessage m;
     memset(&m, 0, sizeof m);
+    int rc;
     m.type = FLAT_TUNNEL_TCP_SHUTDOWN_WRITE; m.channel_id = channel;
-    return b->callbacks.send_message(b->context, peer, &m);
+    rc = b->callbacks.send_message(b->context, peer, &m);
+    return rc == -2 ? 1 : rc;
 }
 
 static void forward_event(void *context, uint64_t peer, uint32_t channel,

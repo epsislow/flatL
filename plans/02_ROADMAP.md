@@ -2474,3 +2474,25 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Add TCP listener/accept channels, WINDOW_UPDATE credit accounting and UDP forwarding.
 
 **Archive 503 boundary:** the composition adapter is implemented and tested, but the existing WebSocket relay host still has to instantiate it and route callbacks. It is not yet a turnkey network relay.
+
+
+## Remote Tunnel WebSocket relay TCP integration (archive 504)
+
+- [x] Add a borrowed `FlatTunnelTcpBridge` attachment to `FlatTunnelWsRelay`, with explicit attach/detach ownership semantics.
+- [x] Route authenticated TCP_OPEN, TCP_DATA, TCP_SHUTDOWN_WRITE and TCP_CLOSE messages into the bridge; retain generic callback dispatch for other operations.
+- [x] Drive bridge DNS/connect/forwarder polling from the relay event loop.
+- [x] Notify bridge before authenticated peer teardown and expose active TCP channel/buffer counters in relay stats.
+- [x] Provide `flat_tunnel_ws_relay_tcp_bridge_send()` adapter and translate relay outbound queue saturation into forwarder retry semantics for TCP_DATA and TCP_SHUTDOWN_WRITE.
+- [x] Fix length-delimited FLT1 hostname handling by copying it into bounded NUL-terminated storage before DNS submission.
+- [x] Extend `flvm#156` to exercise authenticated WebSocket → relay → bridge → real loopback TCP destination and bidirectional payloads.
+- [ ] Add a reserved control-message queue budget and end-to-end retry for inbound TCP_DATA saturation; current bounded input overflow closes the affected channel explicitly.
+- [ ] Add listener/accept channels, WINDOW_UPDATE credit accounting, UDP forwarding and production relay configuration/CLI.
+
+**Archive 504 boundary:** TCP open and bidirectional forwarding are now connected to the concrete native WebSocket relay and covered by a real WebSocket-to-loopback TCP integration test. The bridge remains borrowed by the relay; the host creates it with the relay send adapter and detaches it before destroying it. This is not yet a standalone production relay service.
+
+## Remote Tunnel checkpoint — archive 505
+
+- Added bounded outbound control-capacity reservation to the native WebSocket relay. Bulk `TCP_DATA` cannot consume configured byte/frame headroom required by `TCP_OPENED`, `TCP_CLOSE`, `TCP_SHUTDOWN_WRITE`, and other FLT1 control operations.
+- Added `control_reserve_bytes` and `control_reserve_frames` to `FlatTunnelWsRelayConfig`, plus live control queue occupancy in relay stats. FIFO ordering is preserved; this is reserved capacity, not priority reordering.
+- Inbound gateway backpressure remains explicitly unresolved: the current gateway consumes complete WebSocket frames and cannot pause/replay them. On bridge saturation the relay still closes that channel rather than silently dropping data.
+- Focused validation: `make -j2 all`; `flvm[141-162]` (22/22); docs and FLEditor smoke checks.

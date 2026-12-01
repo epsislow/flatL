@@ -356,6 +356,21 @@
       "id": "tunnel-tcp-bridge",
       "label": "Remote Tunnel TCP bridge",
       "file": "TUNNEL_TCP_BRIDGE.md"
+    },
+    {
+      "id": "tunnel-websocket-relay-bridge",
+      "label": "Remote Tunnel WebSocket relay TCP bridge integration",
+      "file": "TUNNEL_WEBSOCKET_RELAY.md"
+    },
+    {
+      "id": "tunnel-relay-control-reservation",
+      "label": "Remote Tunnel relay control queue reservation",
+      "file": "TUNNEL_RELAY_CONTROL_RESERVATION.md"
+    },
+    {
+      "id": "tunnel-relay-inbound-backpressure",
+      "label": "Remote Tunnel relay inbound backpressure",
+      "file": "TUNNEL_RELAY_INBOUND_BACKPRESSURE.md"
     }
   ]
 }

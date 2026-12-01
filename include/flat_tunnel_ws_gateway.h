@@ -13,6 +13,10 @@ typedef struct FlatTunnelWsGateway FlatTunnelWsGateway;
 /* send_binary callback may return this value when its bounded output queue is
  * full. The gateway preserves its authenticated state so the host can retry. */
 #define FLAT_TUNNEL_WS_SEND_BACKPRESSURE (-2)
+/* receive() returns this without failing the authenticated session when the
+ * application callback cannot accept the complete message yet. The caller
+ * must retain the WebSocket message and retry it after downstream capacity frees. */
+#define FLAT_TUNNEL_WS_RECEIVE_BACKPRESSURE (-2)
 
 typedef enum FlatTunnelWsGatewayState {
     FLAT_TUNNEL_WS_GATEWAY_NEW = 0,
@@ -28,6 +32,8 @@ typedef int (*FlatTunnelGatewaySendBinary)(void *context,
 typedef void (*FlatTunnelGatewayCloseTransport)(void *context);
 typedef void (*FlatTunnelGatewayOnMessage)(void *context,
                                            const FlatTunnelMessage *message);
+typedef int (*FlatTunnelGatewayOnMessageResult)(void *context,
+                                                const FlatTunnelMessage *message);
 typedef void (*FlatTunnelGatewayOnError)(void *context, int code,
                                          const char *message);
 
@@ -36,6 +42,9 @@ typedef struct FlatTunnelWsGatewayCallbacks {
     FlatTunnelGatewayCloseTransport close_transport;
     FlatTunnelAuthVerify verify_auth;
     FlatTunnelGatewayOnMessage on_message;
+    /* Optional result-bearing variant. When set it takes precedence over
+     * on_message; return RECEIVE_BACKPRESSURE to request an exact retry. */
+    FlatTunnelGatewayOnMessageResult on_message_result;
     FlatTunnelGatewayOnError on_error;
 } FlatTunnelWsGatewayCallbacks;
 

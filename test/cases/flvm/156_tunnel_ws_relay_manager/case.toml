@@ -1,6 +1,6 @@
 suite = "flvm"
 id = 156
-desc = "Native tunnel relay manages bounded concurrent WebSocket peers, upgrades, authentication, dispatch and shutdown"
+desc = "Native tunnel relay manages authenticated WebSocket peers and drives an attached TCP bridge through real destination forwarding"
 kind = "exec"
 cmd = "make -s test-tunnel-ws-relay TEST_BIN={tmp}/tunnel_ws_relay_test && {tmp}/tunnel_ws_relay_test"
 expect_exit = 0
