@@ -412,3 +412,8 @@ int flat_native_sync_mx_recover(FlatNativeCtx *ctx);
 int flat_native_sync_nl_lock(FlatNativeCtx *ctx);
 int flat_native_sync_nl_try_lock(FlatNativeCtx *ctx);
 int flat_native_sync_nl_unlock(FlatNativeCtx *ctx);
+int flat_native_sync_rl_create(FlatNativeCtx *ctx);
+int flat_native_sync_rl_lock(FlatNativeCtx *ctx);
+int flat_native_sync_rl_try_lock(FlatNativeCtx *ctx);
+int flat_native_sync_rl_unlock(FlatNativeCtx *ctx);
+int flat_native_sync_rl_close(FlatNativeCtx *ctx);

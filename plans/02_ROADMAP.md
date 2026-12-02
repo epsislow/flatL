@@ -2607,3 +2607,17 @@ ownership errors, failure cleanup and wait-cycle detection. Next is Stage 543
 Resource Locks (`rl`) using namespace + keys and atomic all-or-nothing
 acquisition. WaitGroup, Once and Atomic follow. Read/Write Lock (`rw`) and
 Barrier (`br`) remain deferred to Phase II.
+
+
+## Sync implementation progress — Archive 544
+
+- [x] Stage 541 — `mx` Mutex (Archive 542; Plan 142).
+- [x] Stage 542 — `nl` Named Locks (Archive 543; Plan 143).
+- [x] Stage 543 — `rl` Resource Locks (Archive 544; Plan 144).
+- [ ] Stage 544 — `wg` WaitGroup, task-ID based (`wgAdd`, `wgClose`, `wgWait`).
+- [ ] Stage 545 — `oc` Once.
+- [ ] Stage 546 — `at` Atomic.
+- [ ] Stage 547 — cross-primitive lifecycle integration.
+- [ ] Stage 548 — stress, sanitizer and portability validation.
+- [ ] Phase II — `rw` Read/Write Lock and `br` Barrier, deferred until Phase I
+      is complete and validated.

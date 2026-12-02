@@ -10,6 +10,13 @@
 
 struct FlatFileTable;
 
+typedef struct FlatSyncKey {
+    int type; /* 1 = number, 2 = string */
+    double number;
+    const char *string;
+    size_t string_length;
+} FlatSyncKey;
+
 typedef struct FlatTaskNativeBridge {
     void *user;
     uint64_t task_id;
@@ -58,6 +65,16 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_nl_lock)(void *user, uint64_t task_id, const char *name);
     int (*sync_nl_try_lock)(void *user, uint64_t task_id, const char *name);
     int (*sync_nl_unlock)(void *user, uint64_t task_id, const char *name);
+    int (*sync_rl_create)(void *user, uint64_t task_id, uint64_t *out_lock_id);
+    /* rl_lock: 0=acquired, 2=waiting/retry, -1=error.
+     * rl_try_lock: 0=acquired, 1=busy, -1=error. */
+    int (*sync_rl_lock)(void *user, uint64_t task_id, uint64_t lock_id,
+                        const char *name_space, const FlatSyncKey *keys, size_t key_count);
+    int (*sync_rl_try_lock)(void *user, uint64_t task_id, uint64_t lock_id,
+                            const char *name_space, const FlatSyncKey *keys, size_t key_count);
+    int (*sync_rl_unlock)(void *user, uint64_t task_id, uint64_t lock_id,
+                          const char *name_space, const FlatSyncKey *keys, size_t key_count);
+    int (*sync_rl_close)(void *user, uint64_t task_id, uint64_t lock_id);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,
                           size_t max_frame_bytes, uint64_t *out_socket_id);

@@ -3388,3 +3388,33 @@ behavior remains unchanged when no external provider is installed.
   Locks do not poison after owner death because they cannot infer application
   data consistency.
 - Validation is recorded in Plan 143 and the Archive 543 roadmap checkpoint.
+
+
+## Archive 544 — Runtime-owned Resource Locks
+
+- Implemented `sync.rlCreate`, `sync.rlLock`, `sync.rlTryLock`,
+  `sync.rlUnlock` and `sync.rlClose` using runtime-owned numeric handles.
+  Resource identity is `(namespace, typed key)`; finite numeric keys and
+  non-empty string keys are supported, numeric/string identity is preserved,
+  and duplicate keys are rejected.
+- Multi-key acquisition and try-acquisition are all-or-nothing. Partial unlock
+  is supported, but every key in an unlock request must be owned by the caller
+  before any key is released.
+- Added conflict-aware FIFO: overlapping requests preserve FIFO/no-barging,
+  while disjoint requests may progress around a blocked waiter. Wait graph
+  dependencies include all current owners for a multi-key request.
+- Added runtime handle references, close validation, direct spawn argument
+  transfer, waiter/owner terminal cleanup, cancellation handoff and worker-pool
+  contention. Resource Locks do not poison after owner death.
+- Added `flvm#178`, `doc_src/natives/sync.md` Resource Locks documentation,
+  Plan 144 and the FLEditor example `task_channel/resource_lock.fl`.
+- Validation: `make -j2` PASS; `make docs` PASS (83 sections);
+  `flvm#178` PASS plus five consecutive reruns (5/5);
+  `flvm[176-178]` PASS; broader focused regression
+  `flvm[22-29,39-44,101,176-178]` PASS (18/18). `flvm#178`
+  covers cooperative/four-worker contention, all-or-nothing sets, namespace
+  and key-type isolation, partial unlock, duplicate rejection, non-owner
+  unlock, close/reference lifetime, deadlock, FAIL/CANCEL cleanup, one-shot
+  runtime cleanup and the FLEditor example.
+- ASan/UBSan and TSAN were not run. Actual Emscripten/WASM rebuild and browser
+  execution remain open because `emcc` is unavailable in this environment.

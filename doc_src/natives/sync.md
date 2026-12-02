@@ -147,3 +147,78 @@ or `nlClose`.
 The initial API has no timeout parameter. Timed acquisition can be considered
 later using scheduler-managed deadlines without changing the core name/ownership
 model. See [Plan 143](../../plans/143_SYNC_NAMED_LOCKS_IMPLEMENTATION.md).
+
+## Resource Locks (`rl`)
+
+Resource Locks reserve one or more logical resources identified by a namespace
+and a typed key. Unlike Named Locks, they use a runtime-owned numeric handle so
+multiple tasks can share one resource-lock registry explicitly. The key
+identity is the pair `(namespace, key)`: `('product', 101)` and
+`('order', 101)` are distinct resources, and numeric `101` differs from string
+`'101'`.
+
+```flat
+use native task
+use native sync
+
+#main
+  locks = sync.rlCreate()
+  first = task.spawn(#worker, locks, [101, 102])
+  second = task.spawn(#worker, locks, [102, 103])
+  task.wait(first)
+  task.wait(second)
+  sync.rlClose(locks)
+  OK
+
+#worker(locks, productIds)
+  sync.rlLock(locks, 'product', productIds)
+  -- The complete product ID set is reserved here.
+  sync.rlUnlock(locks, 'product', productIds)
+  OK
+```
+
+| Call | Arguments | Returns | Behavior |
+|---|---|---|---|
+| `sync.rlCreate()` | None | NUMBER — runtime-local Resource Lock ID | Creates an empty resource-lock registry handle |
+| `sync.rlLock(lockId, namespace, keys)` | Handle, non-empty namespace string, non-empty LIST of numeric/string keys | BOOL — `true` | Atomically acquires every requested resource; if any key conflicts, acquires none and suspends the task until the complete set can be handed off |
+| `sync.rlTryLock(lockId, namespace, keys)` | Same as `rlLock` | BOOL | Atomically acquires the complete set or returns `false` without waiting or reserving any subset |
+| `sync.rlUnlock(lockId, namespace, keys)` | Handle, namespace and a non-empty LIST of keys owned by the current task | BOOL — `true` | Atomically releases the requested subset; all listed keys must be owned by the caller |
+| `sync.rlClose(lockId)` | Handle | BOOL — `true` | Closes an empty registry handle with no waiters and no references held by other live tasks |
+
+Namespaces and string keys must be non-empty strings of at most 255 bytes and
+must not contain NUL bytes. Numeric keys must be finite numbers. Key type is
+preserved, so numeric `101` and string `'101'` are different. Duplicate keys in
+a single request are rejected. The order of keys does not affect set identity.
+
+Acquisition is all-or-nothing. For example, if Task A owns
+`product:101`, Task B requesting `[101, 102]` owns neither key while it waits;
+Task C may still acquire a disjoint key such as `product:200`. Fairness is FIFO
+among overlapping requests: a later request cannot barge onto a key reserved
+by an earlier queued request, but an unrelated disjoint request may proceed.
+`rlTryLock()` observes the same fairness rule and returns `false` if it would
+bypass an earlier conflicting waiter.
+
+A task may acquire disjoint keys incrementally under the same handle, but it
+cannot recursively acquire a key it already owns. `rlUnlock()` supports
+partial release. Validation is performed for the complete unlock list before
+any key is released, so a list containing a key not owned by the caller fails
+without partially unlocking the other keys.
+
+Ownership belongs to FlatL task IDs, not worker-thread IDs. A handle is
+runtime-owned and can be passed as a normal numeric `task.spawn()` argument.
+The runtime retains references for the creator and tasks that receive/use the
+handle; `rlClose()` is rejected while another live task retains a reference,
+while any key is owned, or while waiters remain. Task completion, FAIL, PANIC
+or cancellation removes its wait request and automatically releases every
+resource it owns. Resource Locks do not become POISONED because the runtime
+cannot infer the consistency of application data protected by a logical key.
+
+Contended acquisition suspends the FlatL task through the scheduler and never
+blocks a native worker thread. The wait graph tracks all current resource-owner
+dependencies for a multi-key request. Waiting while holding a Channel
+transaction is rejected, preserving the runtime's no-suspend-with-open-Channel-
+transaction invariant. The registry is local to one FlatRuntime; it is not a
+distributed lock service. The initial API has no timeout argument.
+
+See [Plan 144](../../plans/144_SYNC_RESOURCE_LOCKS_IMPLEMENTATION.md) for the
+implementation record and validation.

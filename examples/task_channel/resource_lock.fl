@@ -1,0 +1,39 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'total', 0)
+
+  locks = sync.rlCreate()
+
+  -- Both workers need product 102. Their complete key sets are acquired
+  -- atomically, so neither can hold only part of its requested list.
+  first = task.spawn(#process_products, locks, shared, [101, 102], 10)
+  second = task.spawn(#process_products, locks, shared, [102, 103], 20)
+
+  task.wait(first)
+  task.wait(second)
+
+  total = channel.var(shared, 'total')
+  io.outln(total)
+
+  sync.rlClose(locks)
+  channel.destroy(shared)
+  OK
+
+#process_products(locks, shared, productIds, amount)
+  sync.rlLock(locks, 'product', productIds)
+
+  -- The Resource Lock protects the logical product set. Channel still owns
+  -- the shared mutable value and provides its own transaction semantics.
+  channel.lock(shared)
+  total = channel.var(shared, 'total')
+  math.calc('total + amount') -> total
+  channel.set(shared, 'total', total)
+  channel.unlock(shared)
+
+  sync.rlUnlock(locks, 'product', productIds)
+  OK

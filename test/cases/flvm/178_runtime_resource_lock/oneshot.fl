@@ -1,0 +1,8 @@
+use native sync
+#main
+  locks = sync.rlCreate()
+  sync.rlLock(locks, 'one-shot', ['resource-a', 42])
+  sync.rlUnlock(locks, 'one-shot', [42])
+  sync.rlUnlock(locks, 'one-shot', ['resource-a'])
+  sync.rlClose(locks)
+  OK

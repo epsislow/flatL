@@ -3,8 +3,9 @@
 ## Status
 
 Stage 542 implementation checkpoint. `sync.nl*` is implemented and covered by
-`flvm#177`. Stage 543 Resource Locks (`rl`) is next. This plan records the
-implemented contract and validation for Archive 543.
+`flvm#177`. Stage 543 Resource Locks (`rl`) is implemented in Archive 544 and
+documented in Plan 144. Stage 544 WaitGroup (`wg`) is next. This plan records
+the implemented contract and validation for Archive 543.
 
 ## Public API
 

@@ -1,6 +1,6 @@
 # Task Runtime — persistent VM and cooperative task model
 
-**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers; archive 542 adds scheduler-aware runtime-owned Mutex handles through `sync.mx*`, FIFO handoff, wait-cycle detection and poison recovery; archive 543 adds runtime-wide named locks through `sync.nl*`, name-based lookup, FIFO handoff, wait-cycle detection and owner cleanup.
+**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers; archive 542 adds scheduler-aware runtime-owned Mutex handles through `sync.mx*`, FIFO handoff, wait-cycle detection and poison recovery; archive 543 adds runtime-wide named locks through `sync.nl*`, name-based lookup, FIFO handoff, wait-cycle detection and owner cleanup; archive 544 adds atomic namespace/key Resource Locks through `sync.rl*`, conflict-aware FIFO, partial unlock and multi-owner wait-graph dependencies.
 
 ## 1. Runtime, VM, and task are different objects
 
@@ -534,3 +534,36 @@ When a queue is full, `wait` returns a backpressure result to the publisher so i
 `task.sleep(milliseconds)` adds a timer wait to the existing task lifecycle. The native validates a whole millisecond duration from 0 through seven days, records a monotonic deadline in the current runtime-owned task, marks it WAITING, and yields after the native instruction completes. The scheduler wakes due tasks and resumes them at the next bytecode instruction. Zero milliseconds yields once. Sleeping while holding a Channel transaction is rejected. Cooperative scheduling and the native worker pool use the same runtime-owned timer state; no per-task thread is created.
 
 `flvm#101` validates interleaving of a parent and child with different timers, zero-duration yield, elapsed wall time, invalid negative duration, and the worker-pool path.
+
+
+## Archive 544 — Runtime-owned Resource Locks (`sync.rl*`)
+
+`sync.rlCreate()` creates a runtime-local numeric handle. Resource keys are
+identified by `(namespace, key)`: namespaces are strings and keys are finite
+numbers or strings. Numeric and string key types remain distinct; duplicate
+keys in one request are rejected. Handles may be transferred to child tasks
+through direct numeric `task.spawn()` arguments and retain runtime references
+while live tasks use them.
+
+`sync.rlLock(handle, namespace, keys)` atomically acquires the complete key
+set or none. A contended task is suspended by the scheduler; no worker OS
+thread is blocked. `rlTryLock` uses the same all-or-nothing rule but returns
+false instead of waiting. FIFO applies to overlapping requests, while disjoint
+requests may proceed around a blocked waiter. This avoids barging on contested
+keys without globally freezing unrelated resources. `rlUnlock` validates its
+complete subset before releasing anything, so partial unlock is supported
+but mixed owned/unowned requests do not partially succeed.
+
+The runtime tracks every current owner dependency for multi-key waits in the
+wait graph. Waiter cancellation removes the complete queued request. Task
+terminal cleanup releases all keys it owns and services newly satisfiable
+requests. Resource Locks do not poison after owner failure because the runtime
+cannot determine the consistency of application data protected by a key.
+`rlClose` requires no owned resources, no waiters and no other live handle
+references. The registry is runtime-local, not distributed.
+
+`flvm#178` covers cooperative and four-worker contention, all-or-nothing
+acquisition, disjoint progress, namespace and key-type isolation, partial
+unlock, try-lock, duplicate rejection, ownership checks, deadlock detection,
+FAIL/CANCEL cleanup, handle lifetime, one-shot cleanup and the FLEditor
+example. See Plan 144 for the full contract and validation record.

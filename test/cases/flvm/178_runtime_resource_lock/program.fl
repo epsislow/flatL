@@ -1,0 +1,201 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'overlap_acquired', false)
+  channel.set(shared, 'disjoint_ok', false)
+  channel.set(shared, 'namespace_ok', false)
+  channel.set(shared, 'string_key_ok', false)
+  channel.set(shared, 'queued_try_busy', true)
+  channel.set(shared, 'partial_ready', false)
+  channel.set(shared, 'partial_102_ok', false)
+  channel.set(shared, 'partial_103_busy', true)
+  channel.set(shared, 'atomic_try_busy', true)
+  channel.set(shared, 'atomic_second_free', false)
+  channel.set(shared, 'cleanup_released', false)
+  channel.set(shared, 'counter', 0)
+
+  locks = sync.rlCreate()
+
+  -- Hold two products. The overlapping worker must receive neither key yet.
+  sync.rlLock(locks, 'product', [101, 102])
+  overlap = task.spawn(#overlap_worker, locks, shared)
+  task.sleep(5)
+
+  -- A disjoint request and same numeric key in another namespace may proceed.
+  disjoint = task.spawn(#disjoint_worker, locks, shared)
+  namespace = task.spawn(#namespace_worker, locks, shared)
+  stringKey = task.spawn(#string_key_worker, locks, shared)
+  task.wait(disjoint)
+  task.wait(namespace)
+  task.wait(stringKey)
+
+  -- Release only 101. The waiter still needs 102 and must not acquire 103 early.
+  sync.rlUnlock(locks, 'product', [101])
+  task.sleep(5)
+  queuedTry = task.spawn(#queued_try_worker, locks, shared)
+  task.wait(queuedTry)
+
+  -- Releasing 102 allows the whole [102,103] request to be handed off.
+  sync.rlUnlock(locks, 'product', [102])
+  task.wait(overlap)
+
+  -- Partial unlock releases 301 while 302 remains owned by the main task.
+  sync.rlLock(locks, 'product', [301, 302])
+  sync.rlUnlock(locks, 'product', [301])
+  partialProbe = task.spawn(#partial_probe_worker, locks, shared)
+  task.wait(partialProbe)
+  sync.rlUnlock(locks, 'product', [302])
+
+  -- TryLock is all-or-nothing: a conflict on 201 must not reserve 202.
+  sync.rlLock(locks, 'product', [201])
+  atomicTry = task.spawn(#atomic_try_worker, locks, shared)
+  task.wait(atomicTry)
+  sync.rlUnlock(locks, 'product', [201])
+
+  -- A failed owner releases its resources automatically.
+  failed = task.spawn(#resource_fail_owner, locks)
+  task.wait(failed)
+  cleanup = task.spawn(#cleanup_waiter, locks, shared)
+  task.wait(cleanup)
+
+  -- A non-owner cannot release another task's resource.
+  sync.rlLock(locks, 'product', [500])
+  nonOwner = task.spawn(#non_owner_unlock, locks)
+  task.wait(nonOwner)
+  sync.rlUnlock(locks, 'product', [500])
+
+  -- Duplicate keys are rejected, and close is refused while another task
+  -- retains a handle reference.
+  duplicate = task.spawn(#duplicate_keys, locks)
+  task.wait(duplicate)
+  closeAttempt = task.spawn(#close_while_shared, locks)
+  task.wait(closeAttempt)
+
+  -- Two incremental acquisitions form a wait cycle; one is rejected.
+  cycleA = task.spawn(#cycle_a, locks)
+  cycleB = task.spawn(#cycle_b, locks)
+  task.wait(cycleA)
+  task.wait(cycleB)
+
+  -- Eight simultaneous workers serialize only on the shared product key.
+  w1 = task.spawn(#counter_worker, locks, shared)
+  w2 = task.spawn(#counter_worker, locks, shared)
+  w3 = task.spawn(#counter_worker, locks, shared)
+  w4 = task.spawn(#counter_worker, locks, shared)
+  w5 = task.spawn(#counter_worker, locks, shared)
+  w6 = task.spawn(#counter_worker, locks, shared)
+  w7 = task.spawn(#counter_worker, locks, shared)
+  w8 = task.spawn(#counter_worker, locks, shared)
+  task.wait(w1)
+  task.wait(w2)
+  task.wait(w3)
+  task.wait(w4)
+  task.wait(w5)
+  task.wait(w6)
+  task.wait(w7)
+  task.wait(w8)
+
+  sync.rlClose(locks)
+  OK
+
+#overlap_worker(locks, shared)
+  sync.rlLock(locks, 'product', [102, 103])
+  channel.set(shared, 'overlap_acquired', true)
+  sync.rlUnlock(locks, 'product', [102])
+  channel.set(shared, 'partial_ready', true)
+  task.sleep(1000)
+  channel.set(shared, 'partial_paused', true)
+  sync.rlUnlock(locks, 'product', [103])
+  OK
+
+#disjoint_worker(locks, shared)
+  got = sync.rlTryLock(locks, 'product', [104])
+  channel.set(shared, 'disjoint_ok', got)
+  sync.rlUnlock(locks, 'product', [104])
+  OK
+
+#namespace_worker(locks, shared)
+  got = sync.rlTryLock(locks, 'order', [101])
+  channel.set(shared, 'namespace_ok', got)
+  sync.rlUnlock(locks, 'order', [101])
+  OK
+
+#string_key_worker(locks, shared)
+  got = sync.rlTryLock(locks, 'product', ['101'])
+  channel.set(shared, 'string_key_ok', got)
+  sync.rlUnlock(locks, 'product', ['101'])
+  OK
+
+#queued_try_worker(locks, shared)
+  got = sync.rlTryLock(locks, 'product', [103])
+  channel.set(shared, 'queued_try_busy', got)
+  OK
+
+#partial_probe_worker(locks, shared)
+  gotFree = sync.rlTryLock(locks, 'product', [301])
+  channel.set(shared, 'partial_102_ok', gotFree)
+  sync.rlUnlock(locks, 'product', [301])
+  gotBusy = sync.rlTryLock(locks, 'product', [302])
+  channel.set(shared, 'partial_103_busy', gotBusy)
+  OK
+
+#atomic_try_worker(locks, shared)
+  gotBusy = sync.rlTryLock(locks, 'product', [201, 202])
+  channel.set(shared, 'atomic_try_busy', gotBusy)
+  gotFree = sync.rlTryLock(locks, 'product', [202])
+  channel.set(shared, 'atomic_second_free', gotFree)
+  sync.rlUnlock(locks, 'product', [202])
+  OK
+
+#resource_fail_owner(locks)
+  sync.rlLock(locks, 'product', [77])
+  FAIL
+
+#cleanup_waiter(locks, shared)
+  sync.rlLock(locks, 'product', [77])
+  channel.set(shared, 'cleanup_released', true)
+  sync.rlUnlock(locks, 'product', [77])
+  OK
+
+#non_owner_unlock(locks)
+  sync.rlUnlock(locks, 'product', [500])
+  OK
+
+#duplicate_keys(locks)
+  sync.rlTryLock(locks, 'product', [1, 1])
+  OK
+
+#close_while_shared(locks)
+  sync.rlClose(locks)
+  OK
+
+#cycle_a(locks)
+  sync.rlLock(locks, 'cycle', [1])
+  task.sleep(5)
+  sync.rlLock(locks, 'cycle', [2])
+  sync.rlUnlock(locks, 'cycle', [2])
+  sync.rlUnlock(locks, 'cycle', [1])
+  OK
+
+#cycle_b(locks)
+  sync.rlLock(locks, 'cycle', [2])
+  task.sleep(5)
+  sync.rlLock(locks, 'cycle', [1])
+  sync.rlUnlock(locks, 'cycle', [1])
+  sync.rlUnlock(locks, 'cycle', [2])
+  OK
+
+#counter_worker(locks, shared)
+  sync.rlLock(locks, 'counter', [1])
+  task.sleep(1)
+  channel.lock(shared)
+  counter = channel.var(shared, 'counter')
+  math.calc('counter + 1') -> counter
+  channel.set(shared, 'counter', counter)
+  channel.unlock(shared)
+  sync.rlUnlock(locks, 'counter', [1])
+  OK

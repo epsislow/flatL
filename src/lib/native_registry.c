@@ -433,6 +433,11 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sync", "nlLock", "sync.nlLock(name)"),
     META_SIG("sync", "nlTryLock", "sync.nlTryLock(name)"),
     META_SIG("sync", "nlUnlock", "sync.nlUnlock(name)"),
+    META_SIG("sync", "rlCreate", "sync.rlCreate()"),
+    META_SIG("sync", "rlLock", "sync.rlLock(resourceLockId, namespace, keys)"),
+    META_SIG("sync", "rlTryLock", "sync.rlTryLock(resourceLockId, namespace, keys)"),
+    META_SIG("sync", "rlUnlock", "sync.rlUnlock(resourceLockId, namespace, keys)"),
+    META_SIG("sync", "rlClose", "sync.rlClose(resourceLockId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -536,7 +541,7 @@ int flat_native_module_for_id(uint16_t id, char *mod_out, size_t mod_out_sz) {
 int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
-        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_NL_UNLOCK)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_RL_CLOSE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

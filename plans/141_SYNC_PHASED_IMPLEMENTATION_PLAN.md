@@ -11,8 +11,10 @@ scheduler, task/VM ownership and runtime-local handle model.
 
 Stage 541 (`mx`) is implemented in Archive 542 and documented in Plan 142.
 Stage 542 (`nl` Named Locks) is implemented in Archive 543 and documented in
-Plan 143. The next code stage is Stage 543 (`rl` Resource Locks). This plan
-remains the source of truth for the remaining Phase I and Phase II sequence.
+Plan 143. Stage 543 (`rl` Resource Locks) is implemented in Archive 544 and
+documented in Plan 144. The next code stage is Stage 544 (`wg` WaitGroup).
+This plan remains the source of truth for the remaining Phase I and Phase II
+sequence.
 
 ## 1. Goals and boundaries
 
@@ -169,8 +171,8 @@ Contract:
   any is owned by another task, none are acquired and the caller waits.
 - `rlTryLock` applies the same atomic all-or-nothing rule but never waits. On
   conflict, it acquires nothing.
-- Duplicate keys in one request are rejected or normalized deterministically;
-  the implementation must choose and test one policy before coding.
+- Duplicate keys in one request are rejected. Numeric and string keys remain
+  distinct, and input ordering does not affect set identity.
 - Keys are treated as a set for ownership. Input ordering must not change the
   identity of the requested set.
 - Ownership is task-based. A task may release only resources it owns.
@@ -180,10 +182,9 @@ Contract:
 - A task terminal path automatically releases all Resource Locks it owns.
 - `rlClose` is rejected while any resource is owned or any waiter references
   the handle. Close does not forcibly unlock resources owned by other tasks.
-- Acquisition fairness must prevent barging and starvation without allowing
-  an unrelated blocked request to unnecessarily freeze disjoint resources;
-  define and test the queue policy (FIFO among conflicting requests) before
-  implementation.
+- Acquisition fairness is FIFO among overlapping requests. Later disjoint
+  requests may proceed around an earlier blocked request; later overlapping
+  requests may not barge onto any key requested by an earlier waiter.
 - Registry scope is one FlatL runtime. It is not a distributed lock service.
 
 Tests cover disjoint keys, same key/different namespace, overlapping lists,

@@ -21,6 +21,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/task_sleep.fl` | monotonic `task.sleep()` timers, zero-duration yield and cooperative task interleaving |
 | `task_channel/mutex_counter.fl` | runtime-owned `sync.mx*` Mutex serializes updates to a shared Channel across child tasks |
 | `task_channel/named_lock.fl` | runtime-wide `sync.nl*` Named Lock coordinates child tasks by a string name, without passing a numeric handle |
+| `task_channel/resource_lock.fl` | `sync.rl*` atomically reserves a namespace and a list of typed resource keys across tasks |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
 | `virtual_tcp_echo_half_close.fl` | in-memory TCP echo using `sockets.tcp*`, `task.spawnFor`, stream accumulation and bidirectional half-close; works in FLEditor WASM without a gateway |
 | `remote_tcp_echo_tunnel.fl` | real TCP echo through the FLT1 Remote Tunnel (requires relay, route and reachable echo server) |

@@ -39,6 +39,7 @@
     "remote_udp_multiplex_tunnel.fl",
     "tcp_server_client/main.fl",
     "tcp_server_client/server.fl",
-    "tcp_server_client/client.fl"
+    "tcp_server_client/client.fl",
+    "task_channel/resource_lock.fl"
   ]
 }

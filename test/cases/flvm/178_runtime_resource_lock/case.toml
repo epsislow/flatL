@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 178
+desc = "Runtime-owned sync.rl resource locks provide atomic namespace/key set acquisition, conflict-aware FIFO, try-lock, partial unlock, typed keys, cleanup and native worker contention"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/runtime_resource_lock.fb {root}/test/cases/flvm/178_runtime_resource_lock/program.fl && {root}/bin/flc -o {tmp}/runtime_resource_lock_oneshot.fb {root}/test/cases/flvm/178_runtime_resource_lock/oneshot.fl && {root}/bin/flc -o {tmp}/resource_lock_example.fb {root}/docs/fleditor_site/examples/task_channel/resource_lock.fl && {root}/bin/flc -o {tmp}/runtime_resource_lock_owner_cancel.fb {root}/test/cases/flvm/178_runtime_resource_lock/owner_cancel.fl && {root}/bin/flc -o {tmp}/runtime_resource_lock_waiter_cancel.fb {root}/test/cases/flvm/178_runtime_resource_lock/waiter_cancel.fl && make -s test-runtime-resource-lock TEST_BIN={tmp}/runtime_resource_lock_test && {tmp}/runtime_resource_lock_test {tmp}/runtime_resource_lock.fb {tmp}/runtime_resource_lock_oneshot.fb {tmp}/resource_lock_example.fb && make -s test-runtime-resource-lock-cancel TEST_BIN={tmp}/runtime_resource_lock_cancel_test && {tmp}/runtime_resource_lock_cancel_test {tmp}/runtime_resource_lock_waiter_cancel.fb {tmp}/runtime_resource_lock_owner_cancel.fb"
+expect_exit = 0
+stdout_contains = "runtime-resource-lock-cancel-ok waiter=removed owner=release-handoff"
