@@ -163,7 +163,8 @@ int flat_tunnel_runtime_udp_client_message(FlatTunnelRuntimeUdpClient *c,const F
         if(!m->host||!m->host_length||m->host_length>FLAT_TUNNEL_HOST_MAX||m->data_length>UDP_CLIENT_MAX_DATAGRAM)return -1;
         memcpy(host,m->host,m->host_length);host[m->host_length]='\0';
         rc=flat_runtime_virtual_udp_remote_receive(c->udp,ch->socket_id,m->data,m->data_length,host,m->port);
-        if (rc == 0) return 0;
+        /* Runtime event publication returns a positive count on success. */
+        if (rc >= 0) return 0;
         if (rc != -2) return -1;
         if(c->pending_count>=c->config.max_pending_datagrams||m->data_length>c->config.max_pending_bytes-c->pending_bytes)return -2;
         in=(UdpIncoming *)calloc(1,sizeof *in);if(!in)return -1;

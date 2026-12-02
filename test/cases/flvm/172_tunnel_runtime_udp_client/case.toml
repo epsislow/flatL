@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 172
+desc = "Remote Tunnel UDP runtime client retains outbound datagrams across relay backpressure, preserves empty and burst datagram boundaries, queues inbound datagrams while runtime events are full, and cleans up channels after close or transport loss"
+kind = "exec"
+cmd = "make -s test-tunnel-runtime-udp-client TEST_BIN={tmp}/tunnel_runtime_udp_client_test && {tmp}/tunnel_runtime_udp_client_test"
+expect_exit = 0
+stdout_contains = "tunnel-runtime-udp-client-ok"

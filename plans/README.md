@@ -301,3 +301,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [130 — FLEditor Remote TCP WASM bridge integration](130_FLEDITOR_REMOTE_TCP_WASM_BRIDGE_INTEGRATION.md): attaches the FLT1 TCP client bridge to each program runtime, dispatches authenticated channel messages, and applies persisted Host/Port routing plus fallback policy while keeping the WebSocket session and local simulator independent.
 
 - [133 — FLEditor Remote UDP WASM bridge](133_FLEDITOR_REMOTE_UDP_WASM_BRIDGE.md)
+
+- [134 — Remote Tunnel WASM UDP client robustness](134_REMOTE_TUNNEL_WASM_UDP_CLIENT_ROBUSTNESS.md): validates positive event-publication success codes, outbound backpressure retry, empty/burst datagram boundaries, inbound event-queue saturation, close and transport-loss cleanup.

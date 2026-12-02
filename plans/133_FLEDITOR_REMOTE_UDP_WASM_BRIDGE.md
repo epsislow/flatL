@@ -17,6 +17,7 @@ Connect FlatL's existing per-run virtual UDP sockets to the persistent FLEditor 
 - Build with `make fleditor-wasm` (requires Emscripten).
 - Run `bin/run_tests remote_tunnel_wasm --categ=integ_nat -v -e` on Termux/Node 22+ and verify both TCP and UDP cases.
 - Repeat UDP E2E to check datagram delivery and cleanup stability.
+- Added `flvm#172` to validate the runtime UDP client receive-queue backpressure and lifecycle contract; see Plan 134.
 - Run `bin/run_tests --categ=integ_nat -v -e` and the complete suite.
 
 No browser UI automation is used; Node drives the actual WASM module and production bridge.
