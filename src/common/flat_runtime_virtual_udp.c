@@ -13,6 +13,7 @@ typedef struct FlatRuntimeVirtualUdpSocket {
     uint16_t port;
     char host[FLAT_VIRTUAL_NET_HOST_MAX + 1u];
     int paused;
+    int remote_used;
     struct FlatRuntimeVirtualUdpSocket *next;
 } FlatRuntimeVirtualUdpSocket;
 
@@ -21,6 +22,8 @@ struct FlatRuntimeVirtualUdp {
     FlatVirtualNet *network;
     FlatRuntimeVirtualUdpSocket *sockets;
     int destroying;
+    FlatRuntimeVirtualUdpRemoteOps remote_ops;
+    void *remote_context;
 };
 
 static FlatRuntimeVirtualUdpSocket *virtual_udp_find(FlatRuntimeVirtualUdp *udp,
@@ -118,6 +121,28 @@ static void virtual_udp_notify(void *user, uint64_t socket_id) {
     }
 }
 
+int flat_runtime_virtual_udp_set_remote_ops(FlatRuntimeVirtualUdp *udp,
+        const FlatRuntimeVirtualUdpRemoteOps *ops, void *context) {
+    if (!udp || udp->destroying) return -1;
+    if (ops) udp->remote_ops = *ops;
+    else memset(&udp->remote_ops, 0, sizeof udp->remote_ops);
+    udp->remote_context = context;
+    return 0;
+}
+
+int flat_runtime_virtual_udp_remote_receive(FlatRuntimeVirtualUdp *udp,
+        uint64_t id, const void *data, size_t length,
+        const char *remote_host, uint16_t remote_port) {
+    FlatRuntimeVirtualUdpSocket *socket;
+    int rc;
+    if (!udp || udp->destroying || (!data && length) || !remote_host ||
+        !remote_port || !(socket = virtual_udp_find(udp, id))) return -1;
+    if (socket->paused) return -2;
+    rc = virtual_udp_publish_receive(udp, socket, data, length, remote_host, remote_port);
+    if (rc == -2) socket->paused = 1;
+    return rc;
+}
+
 FlatRuntimeVirtualUdp *flat_runtime_virtual_udp_create(FlatRuntime *runtime,
                                                         FlatVirtualNet *network) {
     FlatRuntimeVirtualUdp *udp;
@@ -137,6 +162,8 @@ int flat_runtime_virtual_udp_destroy(FlatRuntimeVirtualUdp *udp) {
     while (socket) {
         FlatRuntimeVirtualUdpSocket *next = socket->next;
         (void)flat_virtual_net_udp_set_notify(udp->network, socket->id, NULL, NULL);
+        if (socket->remote_used && udp->remote_ops.close)
+            (void)udp->remote_ops.close(udp->remote_context, socket->id);
         (void)flat_virtual_net_udp_close(udp->network, socket->id);
         free(socket);
         socket = next;
@@ -207,7 +234,18 @@ int flat_runtime_virtual_udp_source(FlatRuntimeVirtualUdp *udp, uint64_t id,
 int flat_runtime_virtual_udp_send_to(FlatRuntimeVirtualUdp *udp, uint64_t id,
                                      const char *host, uint16_t port,
                                      const void *data, size_t length) {
-    if (!udp || udp->destroying || !virtual_udp_find(udp, id)) return -1;
+    FlatRuntimeVirtualUdpSocket *socket;
+    int route;
+    if (!udp || udp->destroying || !(socket = virtual_udp_find(udp, id)) ||
+        !host || !port || (length && !data)) return -1;
+    route = udp->remote_ops.route ?
+        udp->remote_ops.route(udp->remote_context, host, port) : 0;
+    if (route < 0) return -1;
+    if (route > 0) {
+        if (!udp->remote_ops.send_to) return -1;
+        socket->remote_used = 1;
+        return udp->remote_ops.send_to(udp->remote_context, id, host, port, data, length);
+    }
     return flat_virtual_net_udp_send_to(udp->network, id, host, port, data, length);
 }
 
@@ -223,6 +261,8 @@ int flat_runtime_virtual_udp_close(FlatRuntimeVirtualUdp *udp, uint64_t id) {
     if (!socket) return -1;
     *link = socket->next;
     (void)flat_virtual_net_udp_set_notify(udp->network, id, NULL, NULL);
+    if (socket->remote_used && udp->remote_ops.close)
+        (void)udp->remote_ops.close(udp->remote_context, id);
     rc = flat_virtual_net_udp_close(udp->network, id);
     coll = flat_coll_create();
     pool = flat_pool_create();
@@ -248,6 +288,8 @@ void flat_runtime_virtual_udp_event_consumed(FlatRuntimeVirtualUdp *udp,
     for (socket = udp->sockets; socket; socket = socket->next) {
         if (socket->source_id != source_id) continue;
         socket->paused = 0;
+        if (udp->remote_ops.event_consumed)
+            udp->remote_ops.event_consumed(udp->remote_context, socket->id);
         virtual_udp_notify(udp, socket->id);
         return;
     }

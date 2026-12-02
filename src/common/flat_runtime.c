@@ -182,6 +182,9 @@ static int runtime_wasm_udp_enabled = 1;
 static FlatRuntimeWasmTcpRemoteAttach runtime_wasm_tcp_remote_attach;
 static FlatRuntimeWasmTcpRemoteDetach runtime_wasm_tcp_remote_detach;
 static void *runtime_wasm_tcp_remote_context;
+static FlatRuntimeWasmUdpRemoteAttach runtime_wasm_udp_remote_attach;
+static FlatRuntimeWasmUdpRemoteDetach runtime_wasm_udp_remote_detach;
+static void *runtime_wasm_udp_remote_context;
 
 int flat_runtime_wasm_set_tcp_remote_hooks(
         FlatRuntimeWasmTcpRemoteAttach attach,
@@ -189,6 +192,15 @@ int flat_runtime_wasm_set_tcp_remote_hooks(
     runtime_wasm_tcp_remote_attach = attach;
     runtime_wasm_tcp_remote_detach = detach;
     runtime_wasm_tcp_remote_context = context;
+    return 0;
+}
+
+int flat_runtime_wasm_set_udp_remote_hooks(
+        FlatRuntimeWasmUdpRemoteAttach attach,
+        FlatRuntimeWasmUdpRemoteDetach detach, void *context) {
+    runtime_wasm_udp_remote_attach = attach;
+    runtime_wasm_udp_remote_detach = detach;
+    runtime_wasm_udp_remote_context = context;
     return 0;
 }
 
@@ -230,7 +242,8 @@ static FlatVirtualNet *runtime_wasm_virtual_net_get(void) {
      * Its route callback rejects local destinations when the local simulator
      * is disabled; the backing LAN is retained only as the adapter's local
      * backend and is never selected by that policy. */
-    if (!runtime_wasm_virtual_net_enabled && !runtime_wasm_tcp_remote_attach) return NULL;
+    if (!runtime_wasm_virtual_net_enabled && !runtime_wasm_tcp_remote_attach &&
+        !runtime_wasm_udp_remote_attach) return NULL;
     if (!runtime_wasm_virtual_net)
         runtime_wasm_virtual_net = flat_virtual_net_create(&runtime_wasm_virtual_net_config);
     return runtime_wasm_virtual_net;
@@ -5150,7 +5163,9 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
     int have_root_result = 0;
 #ifdef FLAT_WASM_BUILD
     FlatRuntimeVirtualTcp *wasm_remote_tcp = NULL;
+    FlatRuntimeVirtualUdp *wasm_remote_udp = NULL;
     int wasm_remote_attached = 0;
+    int wasm_remote_udp_attached = 0;
 #endif
 
     memset(&root_result, 0, sizeof root_result);
@@ -5169,11 +5184,13 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
         goto done;
     }
 #ifdef FLAT_WASM_BUILD
-    if (runtime_wasm_virtual_net_enabled || runtime_wasm_tcp_remote_attach) {
+    if (runtime_wasm_virtual_net_enabled || runtime_wasm_tcp_remote_attach ||
+        runtime_wasm_udp_remote_attach) {
         FlatVirtualNet *network = runtime_wasm_virtual_net_get();
         if (!network ||
-            (runtime_wasm_virtual_net_enabled && runtime_wasm_udp_enabled &&
-             flat_runtime_virtual_udp_attach(runtime, network) != 0) ||
+            ((runtime_wasm_virtual_net_enabled && runtime_wasm_udp_enabled) ||
+             runtime_wasm_udp_remote_attach ?
+             flat_runtime_virtual_udp_attach(runtime, network) != 0 : 0) ||
             (((runtime_wasm_virtual_net_enabled && runtime_wasm_tcp_enabled) ||
               runtime_wasm_tcp_remote_attach) &&
              flat_runtime_virtual_tcp_attach(runtime, network) != 0)) {
@@ -5191,6 +5208,16 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
                 goto cleanup;
             }
             wasm_remote_attached = 1;
+        }
+        if (runtime_wasm_udp_remote_attach) {
+            wasm_remote_udp = flat_runtime_virtual_udp_get(runtime);
+            if (!wasm_remote_udp || runtime_wasm_udp_remote_attach(runtime,
+                    wasm_remote_udp, runtime_wasm_udp_remote_context) != 0) {
+                snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                         "Remote Tunnel UDP bridge initialization failed");
+                goto cleanup;
+            }
+            wasm_remote_udp_attached = 1;
         }
     }
 #endif
@@ -5303,6 +5330,11 @@ cleanup:
         runtime_wasm_tcp_remote_detach(runtime, wasm_remote_tcp,
                                        runtime_wasm_tcp_remote_context);
         wasm_remote_attached = 0;
+    }
+    if (wasm_remote_udp_attached && runtime_wasm_udp_remote_detach) {
+        runtime_wasm_udp_remote_detach(runtime, wasm_remote_udp,
+                                       runtime_wasm_udp_remote_context);
+        wasm_remote_udp_attached = 0;
     }
 #endif
     if (flat_runtime_destroy(runtime) != 0) {

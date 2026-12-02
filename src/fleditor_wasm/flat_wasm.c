@@ -11,9 +11,11 @@
 #include "flat_runtime.h"
 #include "flat_runtime_tcp.h"
 #include "flat_runtime_virtual_tcp.h"
+#include "flat_runtime_virtual_udp.h"
 #include "flat_tunnel_ws_browser.h"
 #include "flat_tunnel_session.h"
 #include "flat_tunnel_runtime_tcp_client.h"
+#include "flat_tunnel_runtime_udp_client.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +42,7 @@ static unsigned long long g_fleditor_tunnel_pongs;
 static int g_fleditor_tunnel_authenticated;
 static int g_fleditor_tunnel_close_requested;
 static FlatTunnelRuntimeTcpClient *g_fleditor_run_tcp_client;
+static FlatTunnelRuntimeUdpClient *g_fleditor_run_udp_client;
 
 typedef struct FleditorTcpRouteRule {
     char host[FLAT_TUNNEL_HOST_MAX + 1u];
@@ -48,6 +51,14 @@ typedef struct FleditorTcpRouteRule {
 } FleditorTcpRouteRule;
 static FleditorTcpRouteRule g_fleditor_tcp_routes[64];
 static size_t g_fleditor_tcp_route_count;
+typedef struct FleditorUdpRouteRule {
+    char host[FLAT_TUNNEL_HOST_MAX + 1u];
+    uint16_t port_start, port_end;
+    int remote;
+} FleditorUdpRouteRule;
+static FleditorUdpRouteRule g_fleditor_udp_routes[64];
+static size_t g_fleditor_udp_route_count;
+static int g_fleditor_remote_udp_enabled, g_fleditor_local_udp_enabled;
 static int g_fleditor_remote_enabled, g_fleditor_remote_tcp_enabled;
 static int g_fleditor_local_enabled, g_fleditor_local_tcp_enabled;
 static int g_fleditor_default_remote, g_fleditor_fallback;
@@ -116,6 +127,65 @@ static int fleditor_tunnel_run_tcp_attach(FlatRuntime *runtime,
     }
     return 0;
 }
+static int fleditor_tunnel_route_udp(void *context, const char *host, uint16_t port) {
+    size_t i, n;
+    char normalized[FLAT_TUNNEL_HOST_MAX + 1u];
+    int desired, local_available, remote_available;
+    (void)context;
+    if (!host || !(n = strlen(host)) || n > FLAT_TUNNEL_HOST_MAX || !port) return -1;
+    if (host[0] == '[' && n >= 2 && host[n - 1] == ']') { host++; n -= 2; }
+    if (!n || n > FLAT_TUNNEL_HOST_MAX) return -1;
+    for (i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)host[i];
+        if (c <= 0x20 || c == '/' || c == '@' || c == '?' || c == '#' || c == '*') return -1;
+        normalized[i] = (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+    }
+    normalized[n] = '\0';
+    if (n && normalized[n - 1] == '.') normalized[n - 1] = '\0';
+    desired = g_fleditor_default_remote;
+    for (i = 0; i < g_fleditor_udp_route_count; ++i) {
+        const FleditorUdpRouteRule *r = &g_fleditor_udp_routes[i];
+        if (strcmp(normalized, r->host) == 0 && port >= r->port_start && port <= r->port_end) {
+            desired = r->remote; break;
+        }
+    }
+    local_available = g_fleditor_local_enabled && g_fleditor_local_udp_enabled;
+    remote_available = g_fleditor_remote_enabled && g_fleditor_remote_udp_enabled &&
+        g_fleditor_tunnel_authenticated && g_fleditor_tunnel_client != NULL;
+    if (desired ? remote_available : local_available) return desired ? 1 : 0;
+    if (g_fleditor_fallback == 1 && desired && local_available) return 0;
+    if (g_fleditor_fallback == 2 && !desired && remote_available) return 1;
+    return -1;
+}
+static int fleditor_tunnel_run_udp_attach(FlatRuntime *runtime,
+        FlatRuntimeVirtualUdp *udp, void *context) {
+    FlatTunnelRuntimeUdpClientConfig config;
+    FlatTunnelRuntimeUdpClientCallbacks callbacks;
+    (void)runtime; (void)context;
+    if (g_fleditor_run_udp_client) return -1;
+    memset(&config, 0, sizeof config);
+    config.max_channels = 128u;
+    config.max_pending_datagrams = 256u;
+    config.max_pending_bytes = 1024u * 1024u;
+    memset(&callbacks, 0, sizeof callbacks);
+    callbacks.send_message = fleditor_tunnel_send_message;
+    callbacks.route = fleditor_tunnel_route_udp;
+    g_fleditor_run_udp_client = flat_tunnel_runtime_udp_client_create(udp,
+        &config, &callbacks, NULL);
+    if (!g_fleditor_run_udp_client) return -1;
+    return flat_runtime_virtual_udp_set_remote_ops(udp,
+        flat_tunnel_runtime_udp_client_ops(), g_fleditor_run_udp_client);
+}
+static void fleditor_tunnel_run_udp_detach(FlatRuntime *runtime,
+        FlatRuntimeVirtualUdp *udp, void *context) {
+    (void)runtime; (void)udp; (void)context;
+    if (g_fleditor_run_udp_client) {
+        if (udp) (void)flat_runtime_virtual_udp_set_remote_ops(udp, NULL, NULL);
+        flat_tunnel_runtime_udp_client_destroy(g_fleditor_run_udp_client);
+        g_fleditor_run_udp_client = NULL;
+    }
+}
+
 static void fleditor_tunnel_run_tcp_detach(FlatRuntime *runtime,
         FlatRuntimeVirtualTcp *tcp, void *context) {
     (void)runtime; (void)tcp; (void)context;
@@ -138,6 +208,16 @@ static void fleditor_tunnel_on_message(void *context, const FlatTunnelMessage *m
     int rc = 0;
     (void)context;
     g_fleditor_tunnel_messages++;
+    if (g_fleditor_run_udp_client && g_fleditor_tunnel_authenticated &&
+        (message->type == FLAT_TUNNEL_UDP_BOUND || message->type == FLAT_TUNNEL_UDP_DATAGRAM)) {
+        rc = flat_tunnel_runtime_udp_client_message(g_fleditor_run_udp_client, message);
+        if (rc < 0) {
+            snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
+                     "Remote UDP channel protocol or receive queue error");
+            g_fleditor_tunnel_close_requested = 1;
+            g_fleditor_tunnel_authenticated = 0;
+        }
+    }
     if (g_fleditor_run_tcp_client && g_fleditor_tunnel_authenticated) {
         rc = flat_tunnel_runtime_tcp_client_message(g_fleditor_run_tcp_client, message);
         if (rc < 0) {
@@ -156,6 +236,7 @@ static void fleditor_tunnel_on_error(void *context, int code, const char *messag
     g_fleditor_tunnel_authenticated = 0;
     flat_tunnel_runtime_tcp_client_transport_failed(g_fleditor_run_tcp_client,
         message ? message : "Remote Tunnel transport error");
+    flat_tunnel_runtime_udp_client_transport_failed(g_fleditor_run_udp_client);
     snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
              "%s (code %d)", message ? message : "Remote Tunnel error", code);
 }
@@ -164,6 +245,7 @@ static void fleditor_tunnel_on_closed(void *context) {
     g_fleditor_tunnel_authenticated = 0;
     flat_tunnel_runtime_tcp_client_transport_failed(g_fleditor_run_tcp_client,
         "Remote Tunnel connection closed");
+    flat_tunnel_runtime_udp_client_transport_failed(g_fleditor_run_udp_client);
 }
 static void fleditor_tunnel_on_pong(void *context, uint64_t nonce) {
     (void)context;
@@ -197,6 +279,8 @@ int flat_wasm_tunnel_connect(const char *url, const unsigned char *token,
     memset(&callbacks, 0, sizeof callbacks);
     (void)flat_runtime_wasm_set_tcp_remote_hooks(fleditor_tunnel_run_tcp_attach,
         fleditor_tunnel_run_tcp_detach, NULL);
+    (void)flat_runtime_wasm_set_udp_remote_hooks(fleditor_tunnel_run_udp_attach,
+        fleditor_tunnel_run_udp_detach, NULL);
     callbacks.on_ready = fleditor_tunnel_on_ready;
     callbacks.on_message = fleditor_tunnel_on_message;
     callbacks.on_error = fleditor_tunnel_on_error;
@@ -231,6 +315,8 @@ int flat_wasm_tunnel_poll(unsigned max_events) {
     if (!g_fleditor_tunnel_client) return -1;
     rc = flat_tunnel_ws_browser_client_poll(g_fleditor_tunnel_client,
                                             max_events ? max_events : 16u);
+    if (g_fleditor_run_udp_client && g_fleditor_tunnel_authenticated)
+        (void)flat_tunnel_runtime_udp_client_poll(g_fleditor_run_udp_client, 64u);
     if (g_fleditor_tunnel_close_requested && g_fleditor_tunnel_client) {
         g_fleditor_tunnel_close_requested = 0;
         (void)flat_tunnel_ws_browser_client_close(g_fleditor_tunnel_client);
@@ -247,6 +333,7 @@ int flat_wasm_tunnel_disconnect(void) {
     g_fleditor_tunnel_close_requested = 0;
     flat_tunnel_runtime_tcp_client_transport_failed(g_fleditor_run_tcp_client,
         "Remote Tunnel disconnected by user");
+    flat_tunnel_runtime_udp_client_transport_failed(g_fleditor_run_udp_client);
     fleditor_tunnel_cleanup();
     g_fleditor_tunnel_error[0] = '\0';
     return 0;
@@ -298,6 +385,43 @@ int flat_wasm_tunnel_tcp_routing_add(const char *host, unsigned port_start,
     }
     g_fleditor_tcp_route_count++;
     return 0;
+}
+
+int flat_wasm_tunnel_udp_routing_configure(int remote_enabled, int remote_udp_enabled,
+        int local_enabled, int local_udp_enabled, int default_remote, int fallback) {
+    if (fallback < 0 || fallback > 2) return -1;
+    g_fleditor_remote_enabled = remote_enabled ? 1 : 0;
+    g_fleditor_remote_udp_enabled = remote_udp_enabled ? 1 : 0;
+    g_fleditor_local_enabled = local_enabled ? 1 : 0;
+    g_fleditor_local_udp_enabled = local_udp_enabled ? 1 : 0;
+    g_fleditor_default_remote = default_remote ? 1 : 0;
+    g_fleditor_fallback = fallback;
+    return 0;
+}
+int flat_wasm_tunnel_udp_routing_clear(void) {
+    memset(g_fleditor_udp_routes, 0, sizeof g_fleditor_udp_routes);
+    g_fleditor_udp_route_count = 0;
+    return 0;
+}
+int flat_wasm_tunnel_udp_routing_add(const char *host, unsigned port_start,
+        unsigned port_end, int remote_transport) {
+    size_t i, n; FleditorUdpRouteRule *r;
+    if (!host || !(n = strlen(host)) || n > FLAT_TUNNEL_HOST_MAX ||
+        port_start < 1 || port_end > 65535 || port_end < port_start ||
+        g_fleditor_udp_route_count >= 64) return -1;
+    if (host[0] == '[' && n >= 2 && host[n - 1] == ']') { host++; n -= 2; }
+    if (!n || n > FLAT_TUNNEL_HOST_MAX) return -1;
+    r = &g_fleditor_udp_routes[g_fleditor_udp_route_count];
+    for (i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)host[i];
+        if (c <= 0x20 || c == '/' || c == '@' || c == '?' || c == '#' || c == '*') return -1;
+        r->host[i] = (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+    }
+    r->host[n] = '\0'; if (n && r->host[n - 1] == '.') r->host[n - 1] = '\0';
+    r->port_start=(uint16_t)port_start;r->port_end=(uint16_t)port_end;r->remote=remote_transport?1:0;
+    for(i=0;i<g_fleditor_udp_route_count;++i){const FleditorUdpRouteRule*o=&g_fleditor_udp_routes[i];
+        if(strcmp(o->host,r->host)==0 && !(r->port_end<o->port_start||r->port_start>o->port_end))return -1;}
+    ++g_fleditor_udp_route_count;return 0;
 }
 
 static void fleditor_tunnel_json_string(char *dst, size_t capacity, const char *src) {
@@ -392,6 +516,8 @@ int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enable
          * disabled: the remote-only adapter still needs a route decision. */
         (void)flat_runtime_wasm_set_tcp_remote_hooks(fleditor_tunnel_run_tcp_attach,
             fleditor_tunnel_run_tcp_detach, NULL);
+        (void)flat_runtime_wasm_set_udp_remote_hooks(fleditor_tunnel_run_udp_attach,
+            fleditor_tunnel_run_udp_detach, NULL);
     }
     return rc;
 }

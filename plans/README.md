@@ -299,3 +299,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [128 — FLEditor Remote TCP runtime peers](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md): transport-neutral external TCP peer lifecycle, async open, event delivery and lossless receive backpressure handoff.
 
 - [130 — FLEditor Remote TCP WASM bridge integration](130_FLEDITOR_REMOTE_TCP_WASM_BRIDGE_INTEGRATION.md): attaches the FLT1 TCP client bridge to each program runtime, dispatches authenticated channel messages, and applies persisted Host/Port routing plus fallback policy while keeping the WebSocket session and local simulator independent.
+
+- [133 — FLEditor Remote UDP WASM bridge](133_FLEDITOR_REMOTE_UDP_WASM_BRIDGE.md)

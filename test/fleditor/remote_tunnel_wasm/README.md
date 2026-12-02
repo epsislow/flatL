@@ -28,3 +28,13 @@ The runner starts an isolated loopback relay and a real TCP echo server, then:
 
 The relay only permits loopback destinations on ports 8000-8100 in this fixture.
 `FLAT_TUNNEL_WASM_ECHO_PORT` can select another port in that range.
+
+## UDP E2E
+
+`udp_e2e_runner.mjs` starts the same loopback FLT1 relay fixture plus a real Node.js UDP echo server, loads the built FLEditor `flatl.js`/`flatl.wasm`, configures an exact UDP route, and runs `remote_udp_echo_tunnel.fl`. The test uses the production C UDP runtime adapter and the production browser WebSocket/FLT1 client. No browser UI, Playwright, Chromium, npm packages, or alternate FLT1 implementation is involved.
+
+Run with:
+
+```sh
+bin/run_tests remote_tunnel_wasm --categ=integ_nat -v -e
+```

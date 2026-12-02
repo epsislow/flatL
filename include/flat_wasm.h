@@ -63,6 +63,12 @@ int flat_wasm_tunnel_tcp_routing_configure(int remote_enabled, int remote_tcp_en
 int flat_wasm_tunnel_tcp_routing_clear(void);
 int flat_wasm_tunnel_tcp_routing_add(const char *host, unsigned port_start,
         unsigned port_end, int remote_transport);
+/* UDP route policy mirrors TCP but uses independent UDP preferences/rules. */
+int flat_wasm_tunnel_udp_routing_configure(int remote_enabled, int remote_udp_enabled,
+        int local_enabled, int local_udp_enabled, int default_remote, int fallback);
+int flat_wasm_tunnel_udp_routing_clear(void);
+int flat_wasm_tunnel_udp_routing_add(const char *host, unsigned port_start,
+        unsigned port_end, int remote_transport);
 const char *flat_wasm_tunnel_status_json(void);
 
 /* Env/argv for native env.* — overrides only (no host process env in WASM). Call before run. */

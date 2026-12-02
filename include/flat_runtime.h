@@ -13,10 +13,15 @@ extern "C" {
 typedef struct FlatRuntime FlatRuntime;
 #ifdef FLAT_WASM_BUILD
 typedef struct FlatRuntimeVirtualTcp FlatRuntimeVirtualTcp;
+typedef struct FlatRuntimeVirtualUdp FlatRuntimeVirtualUdp;
 typedef int (*FlatRuntimeWasmTcpRemoteAttach)(FlatRuntime *runtime,
         FlatRuntimeVirtualTcp *tcp, void *context);
 typedef void (*FlatRuntimeWasmTcpRemoteDetach)(FlatRuntime *runtime,
         FlatRuntimeVirtualTcp *tcp, void *context);
+typedef int (*FlatRuntimeWasmUdpRemoteAttach)(FlatRuntime *runtime,
+        FlatRuntimeVirtualUdp *udp, void *context);
+typedef void (*FlatRuntimeWasmUdpRemoteDetach)(FlatRuntime *runtime,
+        FlatRuntimeVirtualUdp *udp, void *context);
 #endif
 
 /* Runtime admission/shutdown lifecycle. */
@@ -72,6 +77,9 @@ int flat_runtime_wasm_virtual_net_configure(int enabled, int tcp_enabled, int ud
 int flat_runtime_wasm_set_tcp_remote_hooks(
         FlatRuntimeWasmTcpRemoteAttach attach,
         FlatRuntimeWasmTcpRemoteDetach detach, void *context);
+int flat_runtime_wasm_set_udp_remote_hooks(
+        FlatRuntimeWasmUdpRemoteAttach attach,
+        FlatRuntimeWasmUdpRemoteDetach detach, void *context);
 int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
                                             int *out_enabled, int *out_tcp_enabled,
                                             int *out_udp_enabled);

@@ -177,7 +177,7 @@ if (!settings.includes('normalizeRemoteTcpRoutes') || !settings.includes('addRem
 if (!html.includes('exact destination hosts') || !html.includes('applied to new TCP connections at the start of each program run') || !html.includes('Strict — fail connection') || !html.includes('Local simulator')) {
   throw new Error('TCP route UI must clearly describe exact-match rules and current transport boundary');
 }
-if (!html.includes('fleditor-settings.js?v=remote-tcp-diagnostic-1') || !html.includes('fleditor-theme.js?v=remote-tcp-diagnostic-1') || !html.includes('fleditor-settings.css?v=remote-tcp-diagnostic-1') || !appJs.includes('wasm/flatl.js?v=remote-tcp-diagnostic-1')) {
+if (!html.includes('fleditor-settings.js?v=remote-udp-tunnel-1') || !html.includes('fleditor-theme.js?v=remote-udp-tunnel-1') || !html.includes('fleditor-settings.css?v=remote-udp-tunnel-1') || !appJs.includes('wasm/flatl.js?v=remote-udp-tunnel-1')) {
   throw new Error('Remote Tunnel UI/WASM cache versions were not bumped');
 }
 if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl') ||
@@ -197,6 +197,12 @@ if (wasm.includes('flat_wasm_run_scheduled') && !wasm.includes('g_fleditor_tunne
 }
 if (!settings.includes('flat_wasm_tunnel_tcp_routing_configure') || !settings.includes('flat_wasm_tunnel_tcp_routing_add') || !settings.includes('normalizeRemoteTcpRoutes')) {
   throw new Error('TCP route preferences are not synchronized into the native runtime');
+}
+if (!settings.includes('flat_wasm_tunnel_udp_routing_configure') || !settings.includes('flat_wasm_tunnel_udp_routing_add') || !settings.includes('normalizeRemoteUdpRoutes')) {
+  throw new Error('UDP route preferences are not synchronized into the native runtime');
+}
+if (!wasm.includes('flat_tunnel_runtime_udp_client_message') || !wasm.includes('fleditor_tunnel_run_udp_attach') || !wasm.includes('flat_runtime_wasm_set_udp_remote_hooks') || !wasm.includes('flat_tunnel_runtime_udp_client_transport_failed') || !wasmMake.includes('_flat_wasm_tunnel_udp_routing_configure')) {
+  throw new Error('Remote UDP bridge is not attached to program runtime or FLT1 message dispatch');
 }
 if (!wasm.includes('flat_tunnel_runtime_tcp_client_message') || !wasm.includes('fleditor_tunnel_run_tcp_attach') || !wasm.includes('flat_runtime_wasm_set_tcp_remote_hooks') || !wasm.includes('flat_tunnel_runtime_tcp_client_transport_failed') || !wasmMake.includes('_flat_wasm_tunnel_tcp_routing_configure') || !wasm.includes('tcp_debug') || !settings.includes('TCP diagnostic:')) {
   throw new Error('Remote TCP bridge is not attached to program runtime or FLT1 message dispatch');

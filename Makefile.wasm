@@ -31,7 +31,7 @@ WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=0
 HTTP_SRC =
 else
 WASM_HTTP_CFLAGS = -DFLAT_WITH_WEBSOCKET=1 -DFLAT_WASM_BROWSER_WEBSOCKET=1
-HTTP_SRC = src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_fetch.c src/fleditor_wasm/flat_ws_event_client_browser.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_browser.c src/tunnel/flat_tunnel_runtime_tcp_client.c
+HTTP_SRC = src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_fetch.c src/fleditor_wasm/flat_ws_event_client_browser.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_browser.c src/tunnel/flat_tunnel_runtime_tcp_client.c src/tunnel/flat_tunnel_runtime_udp_client.c
 endif
 env ?= 1
 ifeq ($(env),0)
@@ -127,7 +127,7 @@ WASM_LDFLAGS = \
   -s ASYNCIFY=1 \
   -s ASYNCIFY_STACK_SIZE=1048576 \
   -s 'ASYNCIFY_IMPORTS=[emscripten_sleep,flat_http_fetch_sync_js]' \
-  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset,_flat_wasm_free,_malloc,_free]' \
+  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_tunnel_udp_routing_configure,_flat_wasm_tunnel_udp_routing_clear,_flat_wasm_tunnel_udp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset,_flat_wasm_free,_malloc,_free]' \
   -s 'EXPORTED_RUNTIME_METHODS=[ccall,cwrap,UTF8ToString,getValue,setValue,HEAPU8,Asyncify,FS]' \
   -lm
 

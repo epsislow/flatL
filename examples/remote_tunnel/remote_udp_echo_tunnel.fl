@@ -1,0 +1,48 @@
+-- Remote UDP request/reply through the FLEditor FLT1 tunnel.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  client = sockets.udpBind('remote-udp-client', 0)
+  source = sockets.udpSource(client)
+  state = channel.create()
+  channel.set(state, 'response', '')
+  sub = task.spawnFor(source, 'socket', 'receive', #onReply, state)
+  sent = sockets.udpSendTo(client, '127.0.0.1', 8053, 'ping')
+  sent == 1 #.request_sent
+  jump #failed
+
+#or.#main.request_sent
+  ticks = 0
+  jump #wait_reply
+
+#wait_reply
+  response = channel.var(state, 'response')
+  response == 'pong:ping' #.reply_received
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.wait_more
+  jump #failed
+
+#or.#wait_reply.reply_received
+  io.outln('Remote UDP echo received and verified: PASS')
+  ? task.stopFor(sub)
+  ? sockets.udpClose(client)
+  ? channel.destroy(state)
+  OK
+
+#or.#wait_reply.wait_more
+  task.sleep(1)
+  jump #wait_reply
+
+#failed
+  io.outln('Remote UDP echo received and verified: FAIL')
+  ? task.stopFor(sub)
+  ? sockets.udpClose(client)
+  ? channel.destroy(state)
+  FAIL
+
+#onReply(event, state)
+  channel.set(state, 'response', event.data)
+  OK
