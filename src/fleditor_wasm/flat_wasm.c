@@ -319,6 +319,8 @@ static void fleditor_tunnel_json_string(char *dst, size_t capacity, const char *
 const char *flat_wasm_tunnel_status_json(void) {
     static char json[1024];
     char safe_error[600];
+    char safe_tcp_debug[256];
+    const char *tcp_debug = flat_tunnel_runtime_tcp_client_send_debug(g_fleditor_run_tcp_client);
     int state = g_fleditor_tunnel_client ?
         (int)flat_tunnel_ws_browser_client_state(g_fleditor_tunnel_client) : 0;
     const char *label = g_fleditor_tunnel_client ? "connecting" : "disconnected";
@@ -332,12 +334,13 @@ const char *flat_wasm_tunnel_status_json(void) {
         default: break;
     }
     fleditor_tunnel_json_string(safe_error, sizeof safe_error, g_fleditor_tunnel_error);
+    fleditor_tunnel_json_string(safe_tcp_debug, sizeof safe_tcp_debug, tcp_debug);
     (void)snprintf(json, sizeof json,
         "{\"state\":%d,\"status\":\"%s\",\"active\":%s,\"authenticated\":%s,"
-        "\"messages\":%llu,\"pongs\":%llu,\"error\":\"%s\"}",
+        "\"messages\":%llu,\"pongs\":%llu,\"error\":\"%s\",\"tcp_debug\":\"%s\"}",
         state, label, g_fleditor_tunnel_client ? "true" : "false",
         state == FLAT_TUNNEL_WS_ADAPTER_AUTHENTICATED ? "true" : "false",
-        g_fleditor_tunnel_messages, g_fleditor_tunnel_pongs, safe_error);
+        g_fleditor_tunnel_messages, g_fleditor_tunnel_pongs, safe_error, safe_tcp_debug);
     return json;
 }
 static char g_last_panic_msg[256];

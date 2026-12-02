@@ -1,5 +1,6 @@
 #include "flat_tunnel_runtime_tcp_client.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define TCP_CLIENT_DEFAULT_WINDOW (64u * 1024u)
@@ -44,6 +45,8 @@ struct FlatTunnelRuntimeTcpClient {
     int session_receive_limited;
     int started;
     int transport_failed;
+    unsigned long send_attempts;
+    char send_debug[192];
 };
 
 static ClientChannel *find_channel(FlatTunnelRuntimeTcpClient *c, uint64_t id) {
@@ -106,16 +109,48 @@ static int client_send(void *ctx, uint64_t id, const void *data, size_t length) 
     ClientChannel *ch = find_channel(c, id);
     FlatTunnelMessage m;
     int rc;
-    if (!ch || ch->closed || (!data && length) || !length || length > UINT32_MAX) return -1;
+    if (c) c->send_attempts++;
+    if (!ch) {
+        if (c) (void)snprintf(c->send_debug, sizeof c->send_debug,
+            "tcpSend: channel missing socket=%llu channels=%lu attempt=%lu",
+            (unsigned long long)id, (unsigned long)c->channel_count, c->send_attempts);
+        return -1;
+    }
+    if (ch->closed || (!data && length) || !length || length > UINT32_MAX) {
+        (void)snprintf(c->send_debug, sizeof c->send_debug,
+            "tcpSend: invalid/closed channel=%u closed=%d data=%d length=%lu attempt=%lu",
+            ch->id, ch->closed, data != NULL, (unsigned long)length, c->send_attempts);
+        return -1;
+    }
     (void)flush_window_credit(c, ch);
-    if (ch->send_credit < length || c->session_send_credit < length) return 1;
+    if (ch->send_credit < length || c->session_send_credit < length) {
+        (void)snprintf(c->send_debug, sizeof c->send_debug,
+            "tcpSend: backpressure channel=%u channel_credit=%llu session_credit=%llu length=%lu attempt=%lu",
+            ch->id, (unsigned long long)ch->send_credit,
+            (unsigned long long)c->session_send_credit, (unsigned long)length, c->send_attempts);
+        return 1;
+    }
     memset(&m, 0, sizeof m);
     m.type = FLAT_TUNNEL_TCP_DATA; m.channel_id = ch->id;
     m.data = (const unsigned char *)data; m.data_length = (uint32_t)length;
     rc = c->callbacks.send_message(c->context, &m);
-    if (rc == -2) return 1;
-    if (rc != 0) return -1;
+    if (rc == -2) {
+        (void)snprintf(c->send_debug, sizeof c->send_debug,
+            "tcpSend: WebSocket queue backpressure channel=%u length=%lu attempt=%lu",
+            ch->id, (unsigned long)length, c->send_attempts);
+        return 1;
+    }
+    if (rc != 0) {
+        (void)snprintf(c->send_debug, sizeof c->send_debug,
+            "tcpSend: FLT1 send callback failed rc=%d channel=%u length=%lu attempt=%lu",
+            rc, ch->id, (unsigned long)length, c->send_attempts);
+        return -1;
+    }
     ch->send_credit -= length; c->session_send_credit -= length;
+    (void)snprintf(c->send_debug, sizeof c->send_debug,
+        "tcpSend: queued channel=%u channel_credit=%llu session_credit=%llu bytes=%lu attempt=%lu",
+        ch->id, (unsigned long long)ch->send_credit,
+        (unsigned long long)c->session_send_credit, (unsigned long)length, c->send_attempts);
     return 0;
 }
 static int client_shutdown(void *ctx, uint64_t id) {
@@ -379,6 +414,9 @@ int flat_tunnel_runtime_tcp_client_message(FlatTunnelRuntimeTcpClient *c,
 }
 size_t flat_tunnel_runtime_tcp_client_channels(const FlatTunnelRuntimeTcpClient *c) { return c ? c->channel_count : 0; }
 size_t flat_tunnel_runtime_tcp_client_pending_bytes(const FlatTunnelRuntimeTcpClient *c) { return c ? c->pending_bytes : 0; }
+const char *flat_tunnel_runtime_tcp_client_send_debug(const FlatTunnelRuntimeTcpClient *c) {
+    return c ? c->send_debug : "";
+}
 
 void flat_tunnel_runtime_tcp_client_transport_failed(FlatTunnelRuntimeTcpClient *c,
                                                        const char *message) {

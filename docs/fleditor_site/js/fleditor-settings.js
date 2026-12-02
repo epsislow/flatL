@@ -624,9 +624,13 @@
     if (messagesEl) messagesEl.textContent = String(status.messages || 0);
     if (pongsEl) pongsEl.textContent = String(status.pongs || 0);
     if (statusEl) {
-      statusEl.textContent = status.error || (status.authenticated
+      const summary = status.error || (status.authenticated
         ? 'Connected and authenticated with the Remote Tunnel relay.'
         : remoteTunnelStateLabel(status.status) + '.');
+      const tcpDebug = typeof status.tcp_debug === 'string' ? status.tcp_debug : '';
+      statusEl.textContent = tcpDebug
+        ? summary + ' | TCP diagnostic: ' + tcpDebug
+        : summary;
     }
     if (connectBtn) connectBtn.disabled = !!status.active;
     if (disconnectBtn) disconnectBtn.disabled = !status.active;

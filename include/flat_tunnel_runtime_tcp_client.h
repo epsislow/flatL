@@ -49,6 +49,8 @@ int flat_tunnel_runtime_tcp_client_start(FlatTunnelRuntimeTcpClient *client);
 int flat_tunnel_runtime_tcp_client_restart(FlatTunnelRuntimeTcpClient *client);
 size_t flat_tunnel_runtime_tcp_client_channels(const FlatTunnelRuntimeTcpClient *client);
 size_t flat_tunnel_runtime_tcp_client_pending_bytes(const FlatTunnelRuntimeTcpClient *client);
+/* Last outbound send diagnostic, intended for FLEditor support/status UI. */
+const char *flat_tunnel_runtime_tcp_client_send_debug(const FlatTunnelRuntimeTcpClient *client);
 /* Fail every active remote peer after its persistent WebSocket session is lost. */
 void flat_tunnel_runtime_tcp_client_transport_failed(FlatTunnelRuntimeTcpClient *client,
                                                        const char *message);
