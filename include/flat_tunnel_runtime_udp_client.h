@@ -34,6 +34,8 @@ int flat_tunnel_runtime_udp_client_message(FlatTunnelRuntimeUdpClient *client,
 size_t flat_tunnel_runtime_udp_client_poll(FlatTunnelRuntimeUdpClient *client,
         size_t max_datagrams);
 void flat_tunnel_runtime_udp_client_transport_failed(FlatTunnelRuntimeUdpClient *client);
+/* Re-enable an empty client after a new authenticated FLT1 transport is ready. */
+int flat_tunnel_runtime_udp_client_restart(FlatTunnelRuntimeUdpClient *client);
 size_t flat_tunnel_runtime_udp_client_channels(const FlatTunnelRuntimeUdpClient *client);
 size_t flat_tunnel_runtime_udp_client_pending_bytes(const FlatTunnelRuntimeUdpClient *client);
 

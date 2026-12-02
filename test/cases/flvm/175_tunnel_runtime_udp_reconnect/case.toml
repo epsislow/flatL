@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 175
+desc = "Remote Tunnel UDP client recovers after transport loss, rebinds surviving virtual sockets with fresh channels, and ignores stale-session datagrams"
+kind = "exec"
+cmd = "make -s test-tunnel-runtime-udp-reconnect TEST_BIN={tmp}/tunnel_runtime_udp_reconnect_test && {tmp}/tunnel_runtime_udp_reconnect_test"
+expect_exit = 0
+stdout_contains = "tunnel-runtime-udp-reconnect-ok"

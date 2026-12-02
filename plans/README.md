@@ -305,3 +305,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [134 — Remote Tunnel WASM UDP client robustness](134_REMOTE_TUNNEL_WASM_UDP_CLIENT_ROBUSTNESS.md): validates positive event-publication success codes, outbound backpressure retry, empty/burst datagram boundaries, inbound event-queue saturation, close and transport-loss cleanup.
 
 - [135 — Remote Tunnel UDP channel multiplexing and isolation](135_REMOTE_TUNNEL_UDP_CHANNEL_MULTIPLEXING.md): isolates simultaneous UDP socket channels, enforces channel limits, purges queued datagrams on per-socket close, ignores late closed-channel traffic, and adds a two-socket WASM E2E case.
+
+- [136 — Remote Tunnel UDP functional stress coverage](136_REMOTE_TUNNEL_UDP_FUNCTIONAL_STRESS.md): deterministic eight-socket, 512-datagram-per-direction functional stress with ordering, integrity, isolation and partial-close checks; performance benchmarks remain separate.
+
+- [137 — Remote Tunnel UDP reconnection and channel rebinding](137_REMOTE_TUNNEL_UDP_RECONNECTION.md): invalidates old channels on transport loss, keeps virtual UDP sockets alive, and lazily binds fresh FLT1 channels after re-authentication without replaying stale datagrams.

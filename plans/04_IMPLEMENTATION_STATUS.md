@@ -3273,3 +3273,20 @@ behavior remains unchanged when no external provider is installed.
 - **Not validated here:** actual WASM execution. This environment has no
   `emcc` and the archive does not contain generated `flatl.wasm`; the WASM
   suite intentionally fails with a build hint if that artifact is missing.
+
+
+## Archive 536 — Remote Tunnel UDP functional stress
+
+- Added `flvm#174` and `make test-tunnel-runtime-udp-stress`: eight simultaneous UDP sockets exchange 512 ordered datagrams per direction over distinct FLT1 channels. Payloads verify socket identity, sequence and integrity; receive queues are checked independently after an interleaved burst.
+- The test also closes alternating sockets under load, verifies the remaining sockets continue sending, and then closes all channels. It is deterministic and does not use timing or performance thresholds.
+- Added Plan 136. UDP throughput/latency benchmarks, soak testing and multi-channel transport reconnection remain separate follow-up work.
+- Validation: direct Make target PASS; `bin/run_tests 'flvm[174]' -v -e` PASS; the same test repeated 10 times PASS (10/10).
+
+
+## Archive 537 — Remote Tunnel UDP reconnection lifecycle
+
+- Added `flat_tunnel_runtime_udp_client_restart()`. A transport failure invalidates all current UDP channels and pending datagrams; restart is allowed only after cleanup is complete. Virtual UDP sockets remain available and lazily bind fresh, monotonically increasing FLT1 channel IDs after the next authenticated session.
+- FLEditor now restarts the UDP client from the authenticated `on_ready` callback, alongside the existing TCP session restart.
+- Added `flvm#175`: verifies fail-closed behavior while disconnected, fresh channel IDs after restart, stale old-session frame rejection, and continued use of surviving virtual sockets.
+- Added Plan 137. Full browser/WebSocket reconnect E2E and performance benchmarks remain follow-up work; this stage validates the native client lifecycle and the FLEditor reconnect hook, not relay reconnect timing end-to-end.
+- Validation: `make test-tunnel-runtime-udp-reconnect TEST_BIN=/tmp/udp_reconnect_test` PASS; `bin/run_tests flvm[175] -v -e` PASS.

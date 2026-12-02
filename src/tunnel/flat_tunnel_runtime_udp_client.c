@@ -289,5 +289,17 @@ void flat_tunnel_runtime_udp_client_transport_failed(FlatTunnelRuntimeUdpClient 
     c->pending_count = 0;
     c->pending_bytes = 0;
 }
+int flat_tunnel_runtime_udp_client_restart(FlatTunnelRuntimeUdpClient *c) {
+    if (!c) return -1;
+    if (!c->transport_failed) return 0;
+    /* A failed transport invalidates every FLT1 channel. Never resurrect old
+       channel IDs or queued datagrams; surviving virtual UDP sockets bind new
+       channels lazily on their next send after authentication. */
+    if (c->channels || c->channel_count || c->in_head || c->pending_count ||
+        c->pending_bytes) return -1;
+    c->in_tail = NULL;
+    c->transport_failed = 0;
+    return 0;
+}
 size_t flat_tunnel_runtime_udp_client_channels(const FlatTunnelRuntimeUdpClient*c){return c?c->channel_count:0;}
 size_t flat_tunnel_runtime_udp_client_pending_bytes(const FlatTunnelRuntimeUdpClient*c){return c?c->pending_bytes:0;}

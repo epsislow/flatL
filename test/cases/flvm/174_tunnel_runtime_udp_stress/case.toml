@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 174
+desc = "Remote Tunnel UDP functional stress: eight simultaneous isolated channels exchange 512 ordered datagrams and survive partial socket teardown"
+kind = "exec"
+cmd = "make -s test-tunnel-runtime-udp-stress TEST_BIN={tmp}/tunnel_runtime_udp_stress_test && {tmp}/tunnel_runtime_udp_stress_test"
+expect_exit = 0
+stdout_contains = "tunnel-runtime-udp-stress-ok"

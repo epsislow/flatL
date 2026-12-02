@@ -203,6 +203,11 @@ static void fleditor_tunnel_on_ready(void *context) {
         snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
                  "unable to initialize Remote TCP session flow control");
     }
+    if (g_fleditor_run_udp_client &&
+        flat_tunnel_runtime_udp_client_restart(g_fleditor_run_udp_client) != 0) {
+        snprintf(g_fleditor_tunnel_error, sizeof g_fleditor_tunnel_error,
+                 "unable to restart Remote UDP session after reconnect");
+    }
 }
 static void fleditor_tunnel_on_message(void *context, const FlatTunnelMessage *message) {
     int rc = 0;
