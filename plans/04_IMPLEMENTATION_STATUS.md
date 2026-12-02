@@ -3250,3 +3250,26 @@ including exact-frame retry after a WAIT subscriber consumes queued data.
 The actual FLEditor browser FLT1 mapping and runtime application of persisted
 Host/Port/default/fallback rules remain the next stage. Local Virtual Network
 behavior remains unchanged when no external provider is installed.
+
+## Archive 529 — Remote Tunnel native/WASM integration suite split
+
+- Standardized both integration suites on category `integ_nat` (native host
+  commands execute the integration test harness).
+- Kept `remote_tunnel` as the native relay/protocol/OS TCP integration suite;
+  its two cases now use `categ = "integ_nat"`.
+- Added `remote_tunnel_wasm` / `integ_nat`, which loads the actual FLEditor
+  Emscripten module in Node.js, configures the same exported TCP route APIs
+  used by FLEditor settings, connects through the compiled browser WebSocket
+  adapter, runs the existing FlatL Remote TCP echo example and verifies the
+  echoed payload through the real relay.
+- The WASM runner starts and cleans up an isolated loopback relay, TCP echo
+  server and temporary relay configuration. It does not use Playwright,
+  Chromium, npm packages or a duplicate JavaScript FLT1 implementation.
+- Added `make test-remote-tunnel-wasm`, updated `make test-remote-tunnel`,
+  setup documentation and plan 132.
+- Validation: `bin/run_tests remote_tunnel --categ=integ_nat -v -e` passed
+  2/2; `remote_tunnel_wasm` is discovered as one case; both runners pass
+  `node --check`; Makefile dry-run passes.
+- **Not validated here:** actual WASM execution. This environment has no
+  `emcc` and the archive does not contain generated `flatl.wasm`; the WASM
+  suite intentionally fails with a build hint if that artifact is missing.

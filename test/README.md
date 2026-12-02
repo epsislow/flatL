@@ -158,3 +158,24 @@ perfectly; interpret them alongside profiling and source inspection.
 Automated test cases and test runners use the existing `bin/run_tests` framework
 with C/C++ or Node.js helpers where native/browser integration requires them.
 Do not add Python test cases, Python mutation helpers, or Python test runners.
+
+## Remote Tunnel integration suite (`cases/remote_tunnel/`)
+
+A dedicated `remote_tunnel` suite exercises the real loopback FLT1 relay and
+TCP forwarding path. It is tagged `integration` and is intentionally excluded
+from the default test category:
+
+```sh
+bin/run_tests remote_tunnel --categ=integration -v -e
+bin/run_tests remote_tunnel[1] --categ=integration -v -e
+make test-remote-tunnel
+```
+
+The suite requires Node.js 22+ (built-in WebSocket client) and
+`bin/flat-tunnel-relay` (`make flat-tunnel-relay`). It starts and stops its own
+relay and TCP echo server, uses a temporary loopback-only config and dummy
+credential, and does not require the FLEditor browser UI. The current E2E case
+validates FLT1 negotiation/authentication, TCP open, session/channel flow
+control, TCP data forwarding, byte-exact echo, and cleanup. This is the
+protocol/relay E2E layer; browser/WASM execution remains a separate test layer.
+See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).

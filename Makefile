@@ -318,7 +318,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
+.PHONY: all help clean test test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -388,6 +388,9 @@ help:
 	@echo "  make fleditor-wasm-order-flow-smoke   WASM user def (order_flow; needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-websocket-smoke    browser WebSocket capability smoke (WASM + Node 22+)"
 	@echo "  make fleditor-wasm-websocket-e2e      FlatL program WebSocket E2E (WASM + Node 22+)"
+	@echo "  make fleditor-remote-tunnel-setup-smoke local relay/echo fixture validation (Node)"
+	@echo "  make test-remote-tunnel             run_tests remote_tunnel integ_nat suite (native relay + Node 22+)"
+	@echo "  make test-remote-tunnel-wasm       run_tests remote_tunnel_wasm integ_nat suite (WASM + Node 22+, relay binary)"
 	@echo ""
 	@echo "Note: if sources unchanged, make skips that compile step (no line)."
 	@echo "      Failed steps print FAIL (or the compiler error) — use V=1 for full cmds."
@@ -399,6 +402,8 @@ help:
 	@echo "  make test-perf    all + run_tests --each --categ=perf (informational performance baselines)"
 	@echo "  make test-flatl     all + run_tests --flatl --categ=default"
 	@echo "  bin/run_tests -h  filters, -v, -e, -t, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
+	@echo "  bin/run_tests remote_tunnel --categ=integ_nat -v -e"
+	@echo "  bin/run_tests remote_tunnel_wasm --categ=integ_nat -v -e"
 	@echo ""
 	@echo "Clean:"
 	@echo "  make clean        remove bin/ and generated min_ok.fb"
@@ -626,6 +631,16 @@ examples/min_ok.fb: $(BINDIR)/mkfb$(EXEEXT)
 	$(BINDIR)/mkfb$(EXEEXT) --min-ok -o $@
 	@$(call step_end)
 
+test-remote-tunnel: all
+	@$(call announce,test-remote-tunnel: suite=remote_tunnel categ=integ_nat)
+	./$(BINDIR)/run_tests$(EXEEXT) remote_tunnel --categ=integ_nat -v -e
+	@$(call done_msg,test-remote-tunnel)
+
+test-remote-tunnel-wasm: all fleditor-wasm
+	@$(call announce,test-remote-tunnel-wasm: suite=remote_tunnel_wasm categ=integ_nat)
+	./$(BINDIR)/run_tests$(EXEEXT) remote_tunnel_wasm --categ=integ_nat -v -e
+	@$(call done_msg,test-remote-tunnel-wasm)
+
 test: all
 	@$(call announce,test: categ=default)
 	./$(BINDIR)/run_tests$(EXEEXT) --categ=default
@@ -725,6 +740,10 @@ fleditor-theme-smoke:
 fleditor-networking-smoke:
 	@$(call step_begin,fleditor-networking-smoke)
 	$(NODE) test/fleditor/networking_smoke.mjs
+
+fleditor-remote-tunnel-setup-smoke:
+	@$(call step_begin,fleditor-remote-tunnel-setup-smoke)
+	$(NODE) test/fleditor/remote_tunnel_setup_smoke.mjs
 	@$(call step_end)
 
 fleditor-project-smoke:

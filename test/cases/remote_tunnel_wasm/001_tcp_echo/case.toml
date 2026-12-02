@@ -1,0 +1,8 @@
+suite = "remote_tunnel_wasm"
+id = 1
+desc = "FLEditor WASM Remote Tunnel routes a FlatL TCP client through the real FLT1 relay"
+kind = "exec"
+categ = "integ_nat"
+cmd = "node {root}/test/fleditor/remote_tunnel_wasm/e2e_runner.mjs {root}"
+expect_exit = 0
+stdout_contains = "remote-tunnel-wasm-e2e-ok: wasm-connect,auth,routed-tcp,echo,cleanup"

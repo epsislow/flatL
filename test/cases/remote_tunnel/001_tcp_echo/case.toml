@@ -1,0 +1,8 @@
+suite = "remote_tunnel"
+id = 1
+desc = "FLT1 relay authenticates and forwards a real TCP echo connection"
+kind = "exec"
+categ = "integ_nat"
+cmd = "node {root}/test/fleditor/remote_tunnel/e2e_runner.mjs {root}"
+expect_exit = 0
+stdout_contains = "remote-tunnel-e2e-ok: auth,tcp-open,tcp-data,echo,cleanup"

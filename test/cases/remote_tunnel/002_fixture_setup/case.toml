@@ -1,0 +1,8 @@
+suite = "remote_tunnel"
+id = 2
+desc = "Remote Tunnel loopback fixture and dummy credential are valid"
+kind = "exec"
+categ = "integ_nat"
+cmd = "node {root}/test/fleditor/remote_tunnel_setup_smoke.mjs"
+expect_exit = 0
+stdout_contains = "OK: FLEditor Remote Tunnel test setup"
