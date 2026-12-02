@@ -424,6 +424,15 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sockets", "udpClose", "sockets.udpClose(socketId)"),
     META_SIG("sockets", "udpState", "sockets.udpState(socketId)"),
     META_SIG("task", "sleep", "task.sleep(milliseconds)"),
+    META_SIG("sync", "mxCreate", "sync.mxCreate()"),
+    META_SIG("sync", "mxLock", "sync.mxLock(mutexId)"),
+    META_SIG("sync", "mxUnlock", "sync.mxUnlock(mutexId)"),
+    META_SIG("sync", "mxClose", "sync.mxClose(mutexId)"),
+    META_SIG("sync", "mxState", "sync.mxState(mutexId)"),
+    META_SIG("sync", "mxRecover", "sync.mxRecover(mutexId)"),
+    META_SIG("sync", "nlLock", "sync.nlLock(name)"),
+    META_SIG("sync", "nlTryLock", "sync.nlTryLock(name)"),
+    META_SIG("sync", "nlUnlock", "sync.nlUnlock(name)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -465,6 +474,7 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_CSV,
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,
+        FLAT_NATIVE_MODULE_SYNC,
         FLAT_NATIVE_MODULE_SOCKETS,
         NULL,
     };
@@ -525,7 +535,8 @@ int flat_native_module_for_id(uint16_t id, char *mod_out, size_t mod_out_sz) {
 
 int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
-        id == (uint16_t)FLAT_NATIVE_TASK_SLEEP) return 0;
+        id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
+        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_NL_UNLOCK)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

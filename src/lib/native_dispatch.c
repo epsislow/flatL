@@ -22,6 +22,15 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_CHANNEL_UNLOCK) return flat_native_channel_unlock(ctx);
     if (id == FLAT_NATIVE_CHANNEL_REVERT) return flat_native_channel_revert(ctx);
     if (id == FLAT_NATIVE_CHANNEL_DESTROY) return flat_native_channel_destroy(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_CREATE) return flat_native_sync_mx_create(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_LOCK) return flat_native_sync_mx_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_UNLOCK) return flat_native_sync_mx_unlock(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_CLOSE) return flat_native_sync_mx_close(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_STATE) return flat_native_sync_mx_state(ctx);
+    if (id == FLAT_NATIVE_SYNC_MX_RECOVER) return flat_native_sync_mx_recover(ctx);
+    if (id == FLAT_NATIVE_SYNC_NL_LOCK) return flat_native_sync_nl_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_NL_TRY_LOCK) return flat_native_sync_nl_try_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_NL_UNLOCK) return flat_native_sync_nl_unlock(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

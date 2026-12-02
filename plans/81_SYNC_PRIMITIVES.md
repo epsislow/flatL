@@ -14,6 +14,12 @@ The immediate implementation priority remains raw TCP, followed by UDP, in
 `plans/80_RAW_SOCKET_TRANSPORTS.md`. This public API track must not delay that
 work.
 
+> **Current authoritative plan:** the public API names, WaitGroup task-ID
+> registration model, Resource Lock semantics and phased implementation order
+> are updated in [Plan 141](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). This file
+> is retained as the original deferred-design note; where it differs from
+> Plan 141, Plan 141 takes precedence.
+
 ## Design principles
 
 - Synchronization is scheduler-aware. A FlatL task waiting for a primitive is

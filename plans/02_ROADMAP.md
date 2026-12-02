@@ -2589,3 +2589,21 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 - [ ] Complete live browser-to-relay-to-destination TCP end-to-end testing; then implement UDP routing separately.
 
 **Archive 520 boundary:** runtime external peers are implemented and tested with a deterministic transport double. FLEditor's persisted routing policy is not yet active in the runtime and the browser FLT1 client is not yet wired to these peer callbacks. See [Plan 128](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md).
+
+
+## Synchronization module — archive 542
+
+Phase I is now underway through the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Archive 542 implements Stage 541, the first public runtime-owned Mutex (`sync.mx*`), including scheduler-aware FIFO handoff, wait-graph edges, poison/recovery, handle lifetime and native worker contention. `flvm#176` passed 20 consecutive invocations, and the focused task/Channel/worker regression set passed 16/16. Next are Stage 542 Named Locks (`nl`), Stage 543 namespace+keys Resource Locks (`rl`), then WaitGroup, Once, Atomic and cross-primitive stress. Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II. ASan/UBSan, TSAN and actual Emscripten linking for this new primitive remain open.
+
+
+## Synchronization module — archive 543
+
+Archive 543 implements Stage 542, runtime-wide Named Locks (`sync.nlLock`,
+`sync.nlTryLock`, `sync.nlUnlock`). Names are case-sensitive strings, task-owned,
+FIFO and scheduler-aware; busy try-lock returns false, owner termination
+releases the name, and idle entries are reclaimed. `flvm#177` covers
+cooperative FIFO, worker-pool contention, try-lock, independent names,
+ownership errors, failure cleanup and wait-cycle detection. Next is Stage 543
+Resource Locks (`rl`) using namespace + keys and atomic all-or-nothing
+acquisition. WaitGroup, Once and Atomic follow. Read/Write Lock (`rw`) and
+Barrier (`br`) remain deferred to Phase II.

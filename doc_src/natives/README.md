@@ -37,7 +37,7 @@ Then use **`kit.push`**, **`kit.get`**, etc. If two modules expose the same func
 
 ## Reserved alias names
 
-The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`. Example: `use native list with math` → error.
+The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`. Example: `use native list with math` → error.
 
 ## Core vs optional
 
@@ -86,6 +86,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
+| `sync` | [sync.md](./sync.md) — scheduler-aware Mutex (`mx`) |
 
 ## WASM availability
 
@@ -120,6 +121,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `list` / `obj` | ✅ | ✅ | |
 | `vcx` / `executor` | ✅ | ✅ | |
 | `csv` | ✅ | ✅ | |
+| `sync` | ✅ | ✅ | runtime-owned Mutex; cooperative scheduler in WASM — [sync.md](./sync.md) |
 
 **Not shipped yet** (out of this matrix): `net` / `ws`, `ui.*`, pthread task workers — see [native-modules-roadmap](../../.cursor/plans/native-modules-roadmap.plan.md).
 

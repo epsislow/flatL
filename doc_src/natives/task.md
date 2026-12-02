@@ -110,7 +110,7 @@ It checks cooperative interleaving, zero-duration yield, invalid durations, reje
 
 Task natives are only available when the VM has a task bridge installed by a runtime-owned task. The FLEditor WASM adapter uses the single-threaded cooperative scheduler; it does not enable `flat_runtime_workers_start()` or browser Web Workers. Native runtime worker mode is a separate host capability and is subject to platform and native-module capability checks. Wait-cycle detection, Channel contention retry, cancellation, and worker-pool lifecycle are implemented and covered by the FLVM integration suite. Runtime Channels are available through `use native channel`; see [channel.md](./channel.md). A Channel ID can be passed as a normal numeric argument to `task.spawn()`.
 
-Runnable FLEditor examples are shipped under `docs/fleditor_site/examples/task_channel/`: `parallel_inventory.fl`, `transaction_rollback.fl`, and `task_results.fl`. The Node.js WASM smoke test executes all three through the same browser-facing run API.
+Runnable FLEditor examples are shipped under `docs/fleditor_site/examples/task_channel/`, including `parallel_inventory.fl`, `transaction_rollback.fl`, `task_results.fl`, `task_sleep.fl`, `mutex_counter.fl` and `named_lock.fl`. The task/channel samples use the same browser-facing cooperative runtime; the native test corpus separately validates worker-pool behavior.
 
 ## Runtime event-handler registration (C API)
 

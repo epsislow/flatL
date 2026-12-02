@@ -1,0 +1,365 @@
+# 141 — Sync Module: phased public API and implementation plan
+
+## Status
+
+Architecture and sequencing plan agreed for the next implementation track.
+
+This plan supersedes the earlier provisional public API spellings and WaitGroup
+counter model in Plans 81 and 140 wherever they conflict with the decisions
+below. Plan 140 remains the historical architecture checkpoint for the
+scheduler, task/VM ownership and runtime-local handle model.
+
+Stage 541 (`mx`) is implemented in Archive 542 and documented in Plan 142.
+Stage 542 (`nl` Named Locks) is implemented in Archive 543 and documented in
+Plan 143. The next code stage is Stage 543 (`rl` Resource Locks). This plan
+remains the source of truth for the remaining Phase I and Phase II sequence.
+
+## 1. Goals and boundaries
+
+The public `sync` native module provides scheduler-aware coordination between
+FlatL tasks. Its handles are runtime-owned, opaque numeric IDs. They are not
+VCX IDs, VM-local resource IDs, native pointers or OS mutex handles.
+
+The module must work with both existing execution modes:
+
+- Cooperative scheduling: waiting suspends the FlatL task and returns control
+  to the scheduler; it does not block the calling thread.
+- Native worker pool: different task VMs may execute on different OS worker
+  threads, but a contended sync operation still suspends the FlatL task rather
+  than blocking a worker thread.
+
+FLEditor WASM remains cooperative and single-threaded. It uses the same public
+semantics without starting pthreads or Web Workers.
+
+`sync` is separate from Channel transactions. `channel.lock/unlock/revert`
+continues to protect a Channel transaction with snapshot/commit/revert
+semantics. `sync.mx` protects a general critical section; `sync.nl` coordinates
+by a name; `sync.rl` reserves a set of named resources. None of these makes
+VM-local variables shared. Shared mutable application data still requires a
+runtime-owned shared resource such as Channel.
+
+The in-process task/message queue is a separate module/design track. It may
+use `sync` internally, but queue capacity, delivery, acknowledgement,
+backpressure and close semantics are not part of this plan.
+
+## 2. Naming convention
+
+Use short two-character primitive prefixes under `sync`:
+
+| Prefix | Primitive | Phase |
+|---|---|---|
+| `mx` | Mutex | I |
+| `nl` | Named Lock | I |
+| `rl` | Resource Lock (namespace + keys) | I |
+| `wg` | WaitGroup | I |
+| `oc` | Once | I |
+| `at` | Atomic numeric value | I |
+| `rw` | Read/Write Lock | II |
+| `br` | Barrier | II |
+
+Use action suffixes such as `Create`, `Lock`, `TryLock`, `Unlock`, `Wait`,
+`Add`, and `Close`. Keep the public spelling compact and consistent.
+
+## 3. Phase I — Core Synchronization
+
+### Stage 541 — Mutex (`mx`)
+
+Implementation checkpoint: Archive 542 adds the first public `sync.mx*` runtime primitive and `flvm#176`. The implementation includes `mxCreate`, `mxLock`, `mxUnlock`, `mxClose`, plus `mxState`/`mxRecover` for the required poison-recovery contract. See [Plan 142](142_SYNC_MUTEX_IMPLEMENTATION.md) for implementation and validation details.
+
+Public API:
+
+```text
+sync.mxCreate() -> mutexId
+sync.mxLock(mutexId)
+sync.mxUnlock(mutexId)
+sync.mxState(mutexId)
+sync.mxRecover(mutexId)
+sync.mxClose(mutexId)
+```
+
+`mxState` reports `UNLOCKED`, `LOCKED`, `POISONED`, or `RECOVERING`.
+`mxRecover` is required after acquiring a mutex whose previous owner
+terminated without unlocking; the caller repairs protected data before calling
+it, then unlocks to clear poison.
+
+Contract:
+
+- Non-reentrant and owned by one runtime task ID at a time.
+- A contended `mxLock` suspends the task using the scheduler wait graph and
+  ready queue. It never blocks an OS worker thread.
+- Waiters use FIFO ordering with direct, non-barging ownership handoff.
+- Recursive acquisition by the owner is a deterministic error.
+- Unlock by a non-owner is an error.
+- Close is rejected while the mutex has an owner or waiters.
+- If an owner terminates (`COMPLETED`, `FAILED`, `CANCELLED`, or PANIC path)
+  without unlocking, cleanup removes ownership and marks the mutex POISONED.
+  The next owner must not silently treat potentially inconsistent protected
+  data as healthy. A deliberate recovery path is required.
+- Runtime teardown releases the registry and all waiter references.
+
+Acceptance tests include uncontended lock/unlock, FIFO contention, non-owner
+unlock, recursive lock, close while owned/waited, owner failure/cancellation,
+poison recovery, cooperative scheduling and native worker contention.
+
+### Stage 542 — Named Locks (`nl`) — implemented in Archive 543
+
+Public API:
+
+```text
+sync.nlLock(name)
+sync.nlTryLock(name)
+sync.nlUnlock(name)
+```
+
+There is no explicit create or close operation. The name identifies a lock in
+a runtime-wide registry; the first acquisition creates the entry, and an idle
+entry is reclaimed after the final owner/waiter leaves.
+
+Implemented contract:
+
+- Names are non-empty strings of at most 255 bytes, compared exactly and
+  case-sensitively.
+- The registry is shared by all VM tasks and native workers in one
+  `FlatRuntime`, not across runtimes or processes.
+- Ownership belongs to a FlatL task ID, not an OS worker thread.
+- `nlLock` waits scheduler-aware when another task owns the name.
+- `nlTryLock` never waits; it returns `true` on acquisition and `false` when
+  another task owns the name.
+- `nlUnlock` is valid only for the owning task.
+- Named Locks are non-reentrant; recursive acquisition is an error.
+- Waiters use FIFO ordering and direct ownership handoff; cancellation removes
+  a waiter without disturbing the owner.
+- Owner completion, FAIL/PANIC or cancellation automatically releases the
+  name and wakes the next waiter. Named Locks do not poison because they are
+  advisory coordination and do not know the state of application data.
+- Waiting while holding a Channel transaction is rejected.
+- There is no timeout parameter in this initial API. Timed acquisition is a
+  possible later extension using scheduler-managed deadlines.
+
+`flvm#177` covers cooperative FIFO handoff, busy try-lock, independent names,
+non-owner unlock, recursive acquisition, owner failure cleanup, deadlock
+cycle detection, worker-pool contention and one-shot runtime teardown.
+
+### Stage 543 — Resource Locks (`rl`)
+
+Proposed public API:
+
+```text
+sync.rlCreate() -> resourceLockId
+sync.rlLock(resourceLockId, namespace, keys)
+sync.rlTryLock(resourceLockId, namespace, keys)
+sync.rlUnlock(resourceLockId, namespace, keys)
+sync.rlClose(resourceLockId)
+```
+
+A resource is identified by the pair `(namespace, key)`. For example,
+`('product', 101)` identifies `product:101`, while `('order', 101)` is a
+different resource. The namespace is a string. Keys are scalar identifiers
+(numbers or strings); key type is preserved, so numeric `101` and string
+`'101'` are distinct unless a later explicit canonicalization decision says
+otherwise. One call's key list must use a supported, deterministic shape.
+
+Contract:
+
+- The Resource Lock handle is runtime-owned and transferable to child tasks
+  as an opaque numeric ID using the existing `task.spawn()` argument-copy
+  behavior.
+- `rlLock` is all-or-nothing for the complete `(namespace, keys)` request.
+  If every requested resource is available, all are acquired atomically. If
+  any is owned by another task, none are acquired and the caller waits.
+- `rlTryLock` applies the same atomic all-or-nothing rule but never waits. On
+  conflict, it acquires nothing.
+- Duplicate keys in one request are rejected or normalized deterministically;
+  the implementation must choose and test one policy before coding.
+- Keys are treated as a set for ownership. Input ordering must not change the
+  identity of the requested set.
+- Ownership is task-based. A task may release only resources it owns.
+- `rlUnlock` may release a subset of the keys previously acquired by that
+  task, while retaining the remaining keys. It must reject keys not owned by
+  that task in the specified namespace.
+- A task terminal path automatically releases all Resource Locks it owns.
+- `rlClose` is rejected while any resource is owned or any waiter references
+  the handle. Close does not forcibly unlock resources owned by other tasks.
+- Acquisition fairness must prevent barging and starvation without allowing
+  an unrelated blocked request to unnecessarily freeze disjoint resources;
+  define and test the queue policy (FIFO among conflicting requests) before
+  implementation.
+- Registry scope is one FlatL runtime. It is not a distributed lock service.
+
+Tests cover disjoint keys, same key/different namespace, overlapping lists,
+all-or-nothing failure, try-lock failure, partial unlock, non-owner unlock,
+duplicate keys, cancellation/PANIC cleanup, fairness and parallel worker
+contention.
+
+### Stage 544 — WaitGroup (`wg`)
+
+Proposed public API:
+
+```text
+sync.wgCreate() -> waitGroupId
+sync.wgAdd(waitGroupId, taskIdsList)
+sync.wgClose(waitGroupId)
+sync.wgWait(waitGroupId)
+```
+
+This is task-ID based, not a manually maintained numeric counter. There is no
+public `wgDone()` in the initial API: the runtime observes terminal task
+states and completes registrations automatically.
+
+Contract:
+
+- `wgAdd` registers the supplied task IDs. Each ID must identify a task in
+  the same runtime. Duplicate registration in one group is rejected; a task
+  cannot be registered twice through separate Add calls.
+- A task already terminal when registered is recorded as already completed;
+  a live task is observed until its terminal state.
+- `wgClose` seals the group and rejects all later `wgAdd` calls.
+- `wgWait` is valid after close and suspends the caller until every registered
+  task reaches a terminal state. It waits for all tasks even if one fails,
+  panics or is cancelled; it must not return early and leave siblings running.
+- Completion includes `COMPLETED`, `FAILED`, `CANCELLED` and PANIC terminal
+  outcomes. The result/reporting shape for these outcomes must be specified
+  before implementation (for example, a summary object or a separate result
+  query); do not silently discard failure information.
+- Empty, closed groups complete immediately.
+- Close and Wait are one-shot lifecycle operations. Reopening/reuse/generations
+  are out of scope for Phase I.
+- The group retains task references only while needed. `wgClose` does not
+  cancel tasks. The group may be reclaimed after close, all tasks terminal,
+  and all waiters have returned; exact explicit-close/reclamation semantics
+  must be deterministic.
+
+Tests cover empty groups, multiple Add calls before Close, Add after Close,
+unknown/wrong-runtime IDs, already-terminal tasks, duplicate IDs, all terminal
+outcomes, Wait before/after Close, multiple waiters, and runtime teardown.
+
+### Stage 545 — Once (`oc`)
+
+Candidate public API:
+
+```text
+sync.ocCreate() -> onceId
+sync.ocRun(onceId, #initializer)
+sync.ocClose(onceId)
+```
+
+The final invocation syntax depends on FlatL's native-to-VM continuation and
+block return contract. Do not implement Once as a manual begin/done pair that
+can strand the state in RUNNING.
+
+Contract to implement:
+
+- State machine `UNSTARTED -> RUNNING -> DONE`.
+- Exactly one task executes the initializer at a time; concurrent callers
+  wait scheduler-aware.
+- Successful initializer completion publishes DONE; later callers return
+  without executing it again.
+- FAIL/PANIC returns the state to UNSTARTED so a later caller can retry.
+- External side effects performed before a failed initializer are not rolled
+  back.
+- Owner cancellation and runtime teardown have explicit cleanup behavior.
+
+Stage 545 begins only after the VM continuation contract is documented and
+covered by tests.
+
+### Stage 546 — Atomic (`at`)
+
+Candidate public API:
+
+```text
+sync.atCreate(initialValue) -> atomicId
+sync.atLoad(atomicId)
+sync.atStore(atomicId, value)
+sync.atAdd(atomicId, delta)
+sync.atExchange(atomicId, value)
+sync.atCompareExchange(atomicId, expected, desired)
+sync.atClose(atomicId)
+```
+
+Initial scope is numeric scalar values only. Before implementation, define
+integer width/range, signedness, overflow behavior, return values for
+compare-exchange, and a single strong memory-ordering contract. Do not expose
+architecture-specific memory-order flags in the initial API. LIST/OBJECT/VCX
+mutation and arbitrary shared objects are out of scope.
+
+### Stage 547 — Cross-primitive integration and lifecycle audit
+
+Validate consistent runtime ownership, opaque handle validation, task wait
+reasons, wait-graph edges, FIFO/non-barging rules, cancellation, terminal
+cleanup, runtime destruction and module capability admission across `mx`,
+`nl`, `rl`, `wg`, `oc` and `at`.
+
+Document the distinction between Channel transaction locks and public Sync
+locks. Ensure the public module does not expose internal `FlatMutex`,
+`FlatCond`, scheduler gates or OS handles.
+
+### Stage 548 — Stress, sanitizer and portability validation
+
+Use the existing `bin/run_tests` framework only. Add deterministic tests for
+cooperative mode and real native worker-pool contention. Run repeated stress
+and available ASan/TSan suites. Verify FLEditor WASM build and cooperative
+behavior without pthread dependencies. Do not claim native parallelism from
+cooperative-only tests.
+
+## 4. Phase II — Advanced Synchronization (deferred)
+
+Phase II starts only after Phase I APIs and lifecycle behavior are stable.
+
+### Read/Write Lock (`rw`)
+
+Candidate surface: `rwCreate`, `rwReadLock`, `rwReadUnlock`, `rwWriteLock`,
+`rwWriteUnlock`, `rwClose`.
+
+Required design decisions: writer fairness/preference, reader batching,
+upgrade/downgrade policy (initially likely unsupported), owner tracking,
+wait-graph integration, cancellation cleanup and close rules. Prevent
+indefinite writer starvation.
+
+### Barrier (`br`)
+
+Candidate surface: `brCreate(participantCount)`, `brWait`, `brClose`.
+
+A Barrier is not a WaitGroup. It coordinates a fixed cohort/generation at a
+rendezvous point. Define participant identity, repeated generations,
+participant cancellation/failure, broken-barrier behavior, timeout and
+recovery before implementation. Do not infer participant-loss behavior from
+WaitGroup semantics.
+
+No `rw` or `br` implementation is part of Phase I or Archives 541–548.
+
+## 5. Shared implementation requirements
+
+All Phase I primitives must:
+
+- Use runtime-owned registries and opaque runtime-local numeric handles where
+  applicable; Named Locks use names as lookup keys.
+- Associate ownership and waiting with task IDs, never worker-thread IDs.
+- Suspend FlatL tasks through the scheduler and never block an OS worker while
+  waiting for another FlatL task.
+- Publish wakeups through the existing ready queue; never execute another VM
+  inline from an unlock operation.
+- Integrate with wait-graph cycle detection where an owner/dependency exists.
+- Handle cancellation, FAIL, PANIC, task destruction and runtime teardown
+  without leaked owners, waiters or registry references.
+- Preserve the existing Channel snapshot/commit/revert contract unchanged.
+- Avoid lock-order inversions with scheduler, Channel and worker-pool locks.
+- Use existing `bin/run_tests` tests; do not introduce Python test runners.
+
+## 6. Out of scope
+
+- Cross-process or distributed named/resource locks.
+- Replacing Channel transactions with Mutex or Resource Locks.
+- Sharing VM-local VCX memory between tasks.
+- RabbitMQ protocol compatibility or broker networking.
+- Public RWLock and Barrier in Phase I.
+- OS-thread blocking waits in native module handlers.
+
+## 7. Definition of done
+
+Phase I is complete only when Stages 541–548 have implementation, focused
+regression tests, native worker-pool stress, cooperative/WASM validation,
+sanitizer coverage where supported, and updated user documentation. A
+successful documentation build alone is not implementation completion.
+
+Phase II (`rw`, `br`) remains explicitly deferred and receives its own plan
+and acceptance criteria when Phase I is complete.

@@ -1,0 +1,36 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  mutex = sync.mxCreate()
+  shared = channel.create()
+  channel.set(shared, 'counter', 0)
+
+  first = task.spawn(#increment, mutex, shared)
+  second = task.spawn(#increment, mutex, shared)
+  third = task.spawn(#increment, mutex, shared)
+
+  task.wait(first)
+  task.wait(second)
+  task.wait(third)
+
+  counter = channel.var(shared, 'counter')
+  io.outln(counter)
+
+  sync.mxClose(mutex)
+  channel.destroy(shared)
+  OK
+
+#increment(mutex, shared)
+  sync.mxLock(mutex)
+  channel.lock(shared)
+
+  counter = channel.var(shared, 'counter')
+  math.calc('counter + 1') -> counter
+  channel.set(shared, 'counter', counter)
+
+  channel.unlock(shared)
+  sync.mxUnlock(mutex)
+  OK

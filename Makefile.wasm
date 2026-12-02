@@ -143,7 +143,7 @@ WASM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_math_md
             src/lib/mod_vcx_dschema.c src/lib/mod_executor.c
 
 NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/native_util.c src/lib/native_parse_rhs.c \
-                src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c \
+                src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_sync.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
                 src/lib/mod_file.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \

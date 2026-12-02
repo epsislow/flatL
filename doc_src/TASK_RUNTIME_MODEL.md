@@ -1,6 +1,6 @@
 # Task Runtime — persistent VM and cooperative task model
 
-**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers.
+**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers; archive 542 adds scheduler-aware runtime-owned Mutex handles through `sync.mx*`, FIFO handoff, wait-cycle detection and poison recovery; archive 543 adds runtime-wide named locks through `sync.nl*`, name-based lookup, FIFO handoff, wait-cycle detection and owner cleanup.
 
 ## 1. Runtime, VM, and task are different objects
 
@@ -279,6 +279,59 @@ The task bridge now has a distinct `retry_requested` continuation flag. This is 
 `task.result(taskId)` is added as a FlatL native returning an OBJECT with numeric `state`, `exitCode`, and `termination` fields plus a `diagnostic` string. It is available only for terminal tasks. The diagnostic in this FlatL object is truncated to `FLAT_INLINE_STR_MAX`; the C API `flat_runtime_task_result()` continues to return the complete `FlatVmResult`. This object is execution metadata, not a user-defined block return value.
 
 `flvm[24]` now exercises `task.result()` for successful and failed children. `flvm[30]` stresses 48 cooperative tasks and 24 independent Channels with 288 stored/read values. These tests use the existing `bin/run_tests` framework. The scheduler remains single-threaded; these changes do not establish pthread worker safety or general runtime thread safety.
+
+
+## Archive 542 — Scheduler-aware Mutex (`sync.mx*`)
+
+The `sync` native module adds runtime-owned non-reentrant Mutex handles. A
+contended `sync.mxLock()` records a wait-graph dependency on the current owner,
+queues the task FIFO, and yields with retry semantics: the VM keeps the current
+`OP_NATIVE` instruction and retries it only after direct ownership handoff.
+The handoff is performed under `scheduler_mutex`, so a new caller cannot
+bypass existing waiters. Worker threads are never parked waiting for a FlatL
+Mutex; only the contending task becomes `WAITING`.
+
+Mutex ownership is a FlatL task ID rather than an OS thread ID. Wait-cycle
+detection therefore sees Mutex dependencies alongside existing task.wait and
+Channel transaction dependencies. A task may not suspend on a contended Mutex
+while holding a Channel transaction. Direct numeric Mutex IDs passed to
+`task.spawn()` are retained as child task references, and the first sync
+operation also registers its caller. `mxClose()` rejects a live owner, waiters,
+or references held by other tasks.
+
+If a task completes, fails/panics, or is cancelled while owning a Mutex, cleanup releases ownership and marks
+the Mutex `POISONED`; the oldest waiter receives ownership if present. The new
+owner must inspect `mxState()`, repair protected data, call `mxRecover()`, and
+then `mxUnlock()` to clear poison. `mxState()` reports `UNLOCKED`, `LOCKED`,
+`POISONED`, or `RECOVERING`. See [native sync](./natives/sync.md) and Plan 142.
+
+
+## Archive 543 — Runtime-wide Named Locks (`sync.nl*`)
+
+Named Locks are looked up by a non-empty string name (maximum 255 UTF-8
+bytes, exact case-sensitive byte comparison) in a registry owned by one
+`FlatRuntime`. No numeric handle, explicit create or close is required. The
+first acquisition creates the registry entry; an entry is reclaimed when it
+has no owner and no waiters. Different runtime instances do not share names.
+
+`sync.nlLock(name)` acquires immediately when free or records a wait-graph edge
+to the current owner, queues the task FIFO and yields with native-instruction
+retry semantics. Unlock performs direct ownership handoff under
+`scheduler_mutex`; the woken VM retries the original `nlLock` instruction and
+consumes a handoff marker. `sync.nlTryLock(name)` never waits and returns false
+when another task owns the name. `sync.nlUnlock(name)` rejects non-owners.
+Named Locks are non-reentrant.
+
+Ownership is a FlatL task ID, not a worker thread. Owner completion, failure,
+PANIC or cancellation releases all names held by that task and wakes the next
+waiter. Waiter cancellation removes its queue entry. A task may not suspend on
+a busy Named Lock while it owns a Channel transaction. Named Locks are
+advisory: unlike `mx`, they do not poison on owner death because the runtime
+cannot infer whether application data protected by the name is consistent.
+The application must make interrupted work safe to retry. The initial API has
+no timeout argument; timed acquisition remains a future extension.
+
+See [native sync](./natives/sync.md) and [Plan 143](../plans/143_SYNC_NAMED_LOCKS_IMPLEMENTATION.md).
 
 
 ## 15. Channel contention retry and wakeup contract (archives 283–284)

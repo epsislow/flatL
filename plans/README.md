@@ -313,3 +313,8 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [138 — Remote Tunnel UDP native adapter performance baseline](138_REMOTE_TUNNEL_UDP_PERFORMANCE_BASELINE.md): informational native throughput measurements across 1/2/4/8 sockets and 16/256/1200-byte payloads, with setup excluded and no machine-dependent thresholds.
 
 - [139 — Remote Tunnel UDP end-to-end performance](139_REMOTE_TUNNEL_UDP_E2E_PERFORMANCE.md): informational five-sample latency baseline for one- and two-socket FlatL UDP request/reply runs through the actual WASM bridge, WebSocket and FLT1 relay.
+
+- [140 — Sync Module Architecture](140_SYNC_MODULE_ARCHITECTURE.md): records the hybrid cooperative/native-worker execution model, task/VCX/Channel ownership, scheduler-aware synchronization contract, and staged Mutex/WaitGroup/Once/Atomic design before public primitive implementation.
+- [141 — Sync Module: phased public API and implementation plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md): Phase I API and stages for Mutex (`mx`), Named Locks (`nl`), Resource Locks (`rl`), task-ID WaitGroup (`wg`), Once (`oc`) and Atomic (`at`); Phase II defers Read/Write Lock (`rw`) and Barrier (`br`).
+- [142 — Scheduler-aware Mutex implementation](142_SYNC_MUTEX_IMPLEMENTATION.md): Stage 541 implementation details, runtime-owned handles, FIFO task handoff, poison recovery, task references and validation.
+- [143 — Runtime-wide Named Locks implementation](143_SYNC_NAMED_LOCKS_IMPLEMENTATION.md): Stage 542 implementation details for name-based runtime registry, FIFO handoff, try-lock, owner cleanup and validation.

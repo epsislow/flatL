@@ -29,6 +29,8 @@
     "task_channel/transaction_rollback.fl",
     "task_channel/task_results.fl",
     "task_channel/task_sleep.fl",
+    "task_channel/mutex_counter.fl",
+    "task_channel/named_lock.fl",
     "websocket_client_request_ack.fl",
     "virtual_udp_request_reply.fl",
     "virtual_tcp_echo_half_close.fl",

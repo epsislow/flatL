@@ -154,6 +154,35 @@ typedef struct FlatRuntimeEventSubscription {
     struct FlatRuntimeEventSubscription *next;
 } FlatRuntimeEventSubscription;
 
+typedef struct FlatRuntimeMutexWaiter {
+    FlatTaskId task_id;
+    struct FlatRuntimeMutexWaiter *next;
+} FlatRuntimeMutexWaiter;
+
+typedef struct FlatRuntimeMutexRef {
+    FlatTaskId task_id;
+    struct FlatRuntimeMutexRef *next;
+} FlatRuntimeMutexRef;
+
+typedef struct FlatRuntimeMutex {
+    uint64_t id;
+    FlatTaskId owner_id;
+    int poisoned;
+    int recovered;
+    FlatRuntimeMutexWaiter *waiters_head;
+    FlatRuntimeMutexWaiter *waiters_tail;
+    FlatRuntimeMutexRef *users;
+    struct FlatRuntimeMutex *next;
+} FlatRuntimeMutex;
+
+typedef struct FlatRuntimeNamedLock {
+    char *name;
+    FlatTaskId owner_id;
+    FlatRuntimeMutexWaiter *waiters_head;
+    FlatRuntimeMutexWaiter *waiters_tail;
+    struct FlatRuntimeNamedLock *next;
+} FlatRuntimeNamedLock;
+
 typedef struct FlatTaskRecord {
     FlatTaskId id;
     FlatTaskState state;
@@ -161,6 +190,10 @@ typedef struct FlatTaskRecord {
     FlatVmResult result;
     FlatTaskId waiting_on;
     FlatChannelId waiting_channel_id;
+    uint64_t waiting_mutex_id;
+    uint64_t mutex_handoff_id;
+    FlatRuntimeNamedLock *waiting_named_lock;
+    FlatRuntimeNamedLock *named_lock_handoff;
     uint64_t wake_at_ms;
     int timer_waiting;
     int cleanup_owned;
@@ -311,6 +344,11 @@ struct FlatRuntime {
     FlatChannel *channels;
     size_t channel_count;
     FlatChannelId next_channel_id;
+    FlatRuntimeMutex *mutexes;
+    size_t mutex_count;
+    uint64_t next_mutex_id;
+    FlatRuntimeNamedLock *named_locks;
+    size_t named_lock_count;
     FlatTaskRecord *tasks_tail;
     size_t task_count;
     FlatTaskId next_task_id;
@@ -1319,6 +1357,19 @@ static void runtime_dispatch_dequeue_locked(FlatRuntime *runtime, FlatTaskRecord
 
 static FlatTaskRecord *runtime_find_task(const FlatRuntime *runtime, FlatTaskId id);
 static int runtime_task_is_terminal(const FlatTaskRecord *task);
+static void runtime_mutex_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
+static void runtime_release_task_mutex_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
+static int runtime_register_task_mutex_refs(FlatRuntime *runtime, FlatTaskId task_id, const FlatValue *args, size_t arg_count);
+static int runtime_mutex_close_internal(FlatRuntime *runtime, FlatTaskId task_id, uint64_t mutex_id);
+static int runtime_task_native_sync_mx_create(void *user, uint64_t task_id, uint64_t *out_mutex_id);
+static int runtime_task_native_sync_mx_lock(void *user, uint64_t task_id, uint64_t mutex_id);
+static int runtime_task_native_sync_mx_unlock(void *user, uint64_t task_id, uint64_t mutex_id);
+static int runtime_task_native_sync_mx_close(void *user, uint64_t task_id, uint64_t mutex_id);
+static int runtime_task_native_sync_mx_state(void *user, uint64_t task_id, uint64_t mutex_id, int *out_state);
+static int runtime_task_native_sync_mx_recover(void *user, uint64_t task_id, uint64_t mutex_id);
+static int runtime_task_native_sync_nl_lock(void *user, uint64_t task_id, const char *name);
+static int runtime_task_native_sync_nl_try_lock(void *user, uint64_t task_id, const char *name);
+static int runtime_task_native_sync_nl_unlock(void *user, uint64_t task_id, const char *name);
 
 /* Caller holds scheduler_mutex. CREATED records are deliberately ignored by
  * DRAIN, but are included by CANCEL because CANCEL requests their cleanup. */
@@ -1360,9 +1411,11 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
     FlatTaskRecord *task;
     for (task = runtime->tasks; task; task = task->next) {
         if (!task->cleanup_owned && task->state == FLAT_TASK_WAITING &&
+            task->waiting_mutex_id == 0 && task->waiting_named_lock == NULL &&
             task->waiting_on == target_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
+            task->waiting_mutex_id = 0;
             task->state = FLAT_TASK_RUNNABLE;
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
@@ -1412,6 +1465,7 @@ static void runtime_wake_channel_waiters_locked(FlatRuntime *runtime, FlatChanne
             task->waiting_channel_id == channel_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
+            task->waiting_mutex_id = 0;
             task->state = FLAT_TASK_RUNNABLE;
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
@@ -2218,6 +2272,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     runtime->next_event_subscription_id = 1;
     runtime->lifecycle = FLAT_RUNTIME_RUNNING;
     runtime->next_channel_id = 1;
+    runtime->next_mutex_id = 1;
     runtime->next_socket_source_id = 1;
 
     if (config) {
@@ -2442,6 +2497,15 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.channel_unlock = runtime_task_native_channel_unlock;
     bridge.channel_revert = runtime_task_native_channel_revert;
     bridge.channel_destroy = runtime_task_native_channel_destroy;
+    bridge.sync_mx_create = runtime_task_native_sync_mx_create;
+    bridge.sync_mx_lock = runtime_task_native_sync_mx_lock;
+    bridge.sync_mx_unlock = runtime_task_native_sync_mx_unlock;
+    bridge.sync_mx_close = runtime_task_native_sync_mx_close;
+    bridge.sync_mx_state = runtime_task_native_sync_mx_state;
+    bridge.sync_mx_recover = runtime_task_native_sync_mx_recover;
+    bridge.sync_nl_lock = runtime_task_native_sync_nl_lock;
+    bridge.sync_nl_try_lock = runtime_task_native_sync_nl_try_lock;
+    bridge.sync_nl_unlock = runtime_task_native_sync_nl_unlock;
     bridge.socket_supported = runtime_task_native_socket_supported;
     bridge.socket_connect = runtime_task_native_socket_connect;
     bridge.socket_send = runtime_task_native_socket_send;
@@ -2500,6 +2564,12 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
                 }
             }
         }
+    }
+    if (args && arg_count && runtime_register_task_mutex_refs(runtime, id, args, arg_count) != 0) {
+        runtime_release_task_channel_refs(runtime, id);
+        flat_vm_destroy(task->vm);
+        free(task);
+        return -1;
     }
     runtime_lock(runtime);
     if (runtime->lifecycle != FLAT_RUNTIME_RUNNING || runtime->worker_starting) {
@@ -2749,6 +2819,7 @@ static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t tar
     }
     waiter->waiting_on = target_id;
     waiter->waiting_channel_id = 0;
+    waiter->waiting_mutex_id = 0;
     waiter->timer_waiting = 0;
     waiter->wake_at_ms = 0;
     waiter->state = FLAT_TASK_WAITING;
@@ -2773,6 +2844,7 @@ static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t dela
     }
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
     task->wake_at_ms = now + delay_ms;
     task->timer_waiting = 1;
     task->state = FLAT_TASK_WAITING;
@@ -2923,6 +2995,543 @@ static int runtime_task_native_channel_destroy(void *user, uint64_t task_id, uin
     return runtime_channel_destroy_owned(runtime, channel_id, task_id);
 }
 
+
+/* Public sync.mx handles are runtime-owned. All state transitions, waiter
+ * ordering and task references are protected by scheduler_mutex. */
+static FlatRuntimeMutex *runtime_find_mutex_locked(FlatRuntime *runtime, uint64_t id) {
+    FlatRuntimeMutex *mutex;
+    for (mutex = runtime ? runtime->mutexes : NULL; mutex; mutex = mutex->next)
+        if (mutex->id == id) return mutex;
+    return NULL;
+}
+
+static int runtime_mutex_add_user_locked(FlatRuntimeMutex *mutex, FlatTaskId task_id) {
+    FlatRuntimeMutexRef *ref;
+    if (!mutex || task_id == 0) return -1;
+    for (ref = mutex->users; ref; ref = ref->next)
+        if (ref->task_id == task_id) return 0;
+    ref = (FlatRuntimeMutexRef *)calloc(1, sizeof *ref);
+    if (!ref) return -1;
+    ref->task_id = task_id;
+    ref->next = mutex->users;
+    mutex->users = ref;
+    return 0;
+}
+
+static void runtime_release_task_mutex_refs_locked(FlatRuntime *runtime, FlatTaskId task_id) {
+    FlatRuntimeMutex *mutex;
+    if (!runtime || task_id == 0) return;
+    for (mutex = runtime->mutexes; mutex; mutex = mutex->next) {
+        FlatRuntimeMutexRef **link = &mutex->users;
+        while (*link) {
+            FlatRuntimeMutexRef *ref = *link;
+            if (ref->task_id == task_id) {
+                *link = ref->next;
+                free(ref);
+            } else link = &ref->next;
+        }
+    }
+}
+
+static int runtime_register_task_mutex_refs(FlatRuntime *runtime, FlatTaskId task_id,
+                                            const FlatValue *args, size_t arg_count) {
+    size_t i;
+    int rc = 0;
+    if (!runtime || task_id == 0 || (!args && arg_count)) return -1;
+    runtime_lock(runtime);
+    for (i = 0; i < arg_count; ++i) {
+        if (args[i].tag == VAL_NUMBER) {
+            double number = flat_number_as_f64(&args[i]);
+            if (isfinite(number) && number >= 1.0 && number <= 9007199254740991.0 &&
+                floor(number) == number) {
+                FlatRuntimeMutex *mutex = runtime_find_mutex_locked(runtime, (uint64_t)number);
+                if (mutex && runtime_mutex_add_user_locked(mutex, task_id) != 0) {
+                    rc = -1;
+                    break;
+                }
+            }
+        }
+    }
+    if (rc != 0) runtime_release_task_mutex_refs_locked(runtime, task_id);
+    runtime_unlock(runtime);
+    return rc;
+}
+
+static int runtime_mutex_waiter_remove_locked(FlatRuntimeMutex *mutex, FlatTaskId task_id) {
+    FlatRuntimeMutexWaiter **link;
+    FlatRuntimeMutexWaiter *previous = NULL;
+    if (!mutex || task_id == 0) return 0;
+    for (link = &mutex->waiters_head; *link; ) {
+        FlatRuntimeMutexWaiter *waiter = *link;
+        if (waiter->task_id == task_id) {
+            *link = waiter->next;
+            if (mutex->waiters_tail == waiter) mutex->waiters_tail = previous;
+            free(waiter);
+            return 1;
+        }
+        previous = *link;
+        link = &waiter->next;
+    }
+    return 0;
+}
+
+/* Caller holds scheduler_mutex. Direct handoff prevents barging. */
+static int runtime_mutex_wake_next_locked(FlatRuntime *runtime, FlatRuntimeMutex *mutex) {
+    if (!runtime || !mutex || mutex->owner_id != 0) return -1;
+    while (mutex->waiters_head) {
+        FlatRuntimeMutexWaiter *waiter = mutex->waiters_head;
+        FlatTaskRecord *task = runtime_find_task(runtime, waiter->task_id);
+        mutex->waiters_head = waiter->next;
+        if (!mutex->waiters_head) mutex->waiters_tail = NULL;
+        free(waiter);
+        if (!task || task->cleanup_owned || task->cancel_requested ||
+            task->state != FLAT_TASK_WAITING || task->waiting_mutex_id != mutex->id) {
+            if (task && task->waiting_mutex_id == mutex->id) {
+                task->waiting_mutex_id = 0;
+                task->waiting_on = 0;
+            }
+            continue;
+        }
+        mutex->owner_id = task->id;
+        task->waiting_mutex_id = 0;
+        task->waiting_on = 0;
+        task->waiting_channel_id = 0;
+        task->mutex_handoff_id = mutex->id;
+        task->state = FLAT_TASK_RUNNABLE;
+        (void)runtime_dispatch_wake_locked(runtime, task);
+        return 1;
+    }
+    return 0;
+}
+
+static FlatRuntimeNamedLock *runtime_find_named_lock_locked(FlatRuntime *runtime,
+                                                               const char *name) {
+    FlatRuntimeNamedLock *lock;
+    for (lock = runtime ? runtime->named_locks : NULL; lock; lock = lock->next)
+        if (strcmp(lock->name, name) == 0) return lock;
+    return NULL;
+}
+
+static void runtime_named_lock_free(FlatRuntimeNamedLock *lock) {
+    if (!lock) return;
+    while (lock->waiters_head) {
+        FlatRuntimeMutexWaiter *waiter = lock->waiters_head;
+        lock->waiters_head = waiter->next;
+        free(waiter);
+    }
+    free(lock->name);
+    free(lock);
+}
+
+static void runtime_named_lock_remove_if_idle_locked(FlatRuntime *runtime,
+                                                      FlatRuntimeNamedLock *lock) {
+    FlatRuntimeNamedLock **link;
+    if (!runtime || !lock || lock->owner_id != 0 || lock->waiters_head) return;
+    for (link = &runtime->named_locks; *link && *link != lock; link = &(*link)->next) { }
+    if (*link == lock) {
+        *link = lock->next;
+        if (runtime->named_lock_count) runtime->named_lock_count--;
+        runtime_named_lock_free(lock);
+    }
+}
+
+static int runtime_named_lock_waiter_remove_locked(FlatRuntimeNamedLock *lock,
+                                                   FlatTaskId task_id) {
+    FlatRuntimeMutexWaiter **link;
+    FlatRuntimeMutexWaiter *previous = NULL;
+    if (!lock || task_id == 0) return 0;
+    for (link = &lock->waiters_head; *link; ) {
+        FlatRuntimeMutexWaiter *waiter = *link;
+        if (waiter->task_id == task_id) {
+            *link = waiter->next;
+            if (lock->waiters_tail == waiter) lock->waiters_tail = previous;
+            free(waiter);
+            return 1;
+        }
+        previous = waiter;
+        link = &waiter->next;
+    }
+    return 0;
+}
+
+/* Caller holds scheduler_mutex. Ownership is handed directly to the oldest
+ * valid waiter; the registry entry remains alive while the new owner holds it. */
+static int runtime_named_lock_wake_next_locked(FlatRuntime *runtime,
+                                               FlatRuntimeNamedLock *lock) {
+    if (!runtime || !lock || lock->owner_id != 0) return -1;
+    while (lock->waiters_head) {
+        FlatRuntimeMutexWaiter *waiter = lock->waiters_head;
+        FlatTaskRecord *task = runtime_find_task(runtime, waiter->task_id);
+        lock->waiters_head = waiter->next;
+        if (!lock->waiters_head) lock->waiters_tail = NULL;
+        free(waiter);
+        if (!task || task->cleanup_owned || task->cancel_requested ||
+            task->state != FLAT_TASK_WAITING || task->waiting_named_lock != lock) {
+            if (task && task->waiting_named_lock == lock) {
+                task->waiting_named_lock = NULL;
+                task->waiting_on = 0;
+            }
+            continue;
+        }
+        lock->owner_id = task->id;
+        task->waiting_named_lock = NULL;
+        task->waiting_on = 0;
+        task->waiting_channel_id = 0;
+        task->waiting_mutex_id = 0;
+        task->named_lock_handoff = lock;
+        task->state = FLAT_TASK_RUNNABLE;
+        (void)runtime_dispatch_wake_locked(runtime, task);
+        return 1;
+    }
+    return 0;
+}
+
+static void runtime_named_lock_task_cleanup_locked(FlatRuntime *runtime,
+                                                   FlatTaskRecord *task) {
+    FlatRuntimeNamedLock *lock, *next;
+    if (!runtime || !task) return;
+    if (task->waiting_named_lock) {
+        FlatRuntimeNamedLock *waiting = task->waiting_named_lock;
+        (void)runtime_named_lock_waiter_remove_locked(waiting, task->id);
+        task->waiting_named_lock = NULL;
+        task->waiting_on = 0;
+        runtime_named_lock_remove_if_idle_locked(runtime, waiting);
+    }
+    task->named_lock_handoff = NULL;
+    for (lock = runtime->named_locks; lock; lock = next) {
+        int woke;
+        next = lock->next;
+        if (lock->owner_id != task->id) continue;
+        lock->owner_id = 0;
+        woke = runtime_named_lock_wake_next_locked(runtime, lock);
+        if (woke == 0) runtime_named_lock_remove_if_idle_locked(runtime, lock);
+    }
+}
+
+static int runtime_named_lock_acquire(FlatRuntime *runtime, FlatTaskId task_id,
+                                      const char *name, int try_only) {
+    FlatRuntimeNamedLock *lock, *created = NULL;
+    FlatTaskRecord *task;
+    FlatRuntimeMutexWaiter *waiter;
+    size_t name_len;
+    int rc = -1;
+    if (!runtime || task_id == 0 || !name || !name[0]) return -1;
+    name_len = strlen(name);
+    if (name_len > 255) return -1;
+    created = (FlatRuntimeNamedLock *)calloc(1, sizeof *created);
+    if (!created) return -1;
+    created->name = (char *)malloc(name_len + 1);
+    if (!created->name) { free(created); return -1; }
+    memcpy(created->name, name, name_len + 1);
+
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->cancel_requested ||
+        task->state != FLAT_TASK_RUNNING || task->waiting_named_lock) {
+        runtime_unlock(runtime);
+        runtime_named_lock_free(created);
+        return -1;
+    }
+    lock = runtime_find_named_lock_locked(runtime, name);
+    if (!lock) {
+        lock = created;
+        created = NULL;
+        lock->next = runtime->named_locks;
+        runtime->named_locks = lock;
+        runtime->named_lock_count++;
+    }
+    if (lock->owner_id == task_id) {
+        if (task->named_lock_handoff == lock) {
+            task->named_lock_handoff = NULL;
+            rc = 0;
+        } else rc = -1; /* Named locks are non-reentrant. */
+    } else if (lock->owner_id == 0 && !lock->waiters_head) {
+        lock->owner_id = task_id;
+        rc = 0;
+    } else if (try_only) {
+        rc = 1; /* Busy is not an error for nlTryLock(). */
+    } else if (runtime_task_owns_channel_transaction(runtime, task_id) ||
+               runtime_wait_would_cycle(runtime, task_id, lock->owner_id)) {
+        rc = -1;
+    } else {
+        waiter = (FlatRuntimeMutexWaiter *)calloc(1, sizeof *waiter);
+        if (waiter) {
+            waiter->task_id = task_id;
+            if (lock->waiters_tail) lock->waiters_tail->next = waiter;
+            else lock->waiters_head = waiter;
+            lock->waiters_tail = waiter;
+            task->waiting_on = lock->owner_id;
+            task->waiting_channel_id = 0;
+            task->waiting_mutex_id = 0;
+            task->waiting_named_lock = lock;
+            task->state = FLAT_TASK_WAITING;
+            runtime_dispatch_dequeue_locked(runtime, task);
+            rc = 2; /* Scheduler wait/retry. */
+        }
+    }
+    if (rc < 0 && lock->owner_id == 0 && !lock->waiters_head)
+        runtime_named_lock_remove_if_idle_locked(runtime, lock);
+    runtime_unlock(runtime);
+    runtime_named_lock_free(created);
+    return rc;
+}
+
+static int runtime_task_native_sync_nl_lock(void *user, uint64_t task_id,
+                                            const char *name) {
+    return runtime_named_lock_acquire((FlatRuntime *)user, task_id, name, 0);
+}
+
+static int runtime_task_native_sync_nl_try_lock(void *user, uint64_t task_id,
+                                                const char *name) {
+    return runtime_named_lock_acquire((FlatRuntime *)user, task_id, name, 1);
+}
+
+static int runtime_task_native_sync_nl_unlock(void *user, uint64_t task_id,
+                                              const char *name) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeNamedLock *lock;
+    FlatTaskRecord *task;
+    int woke;
+    if (!runtime || task_id == 0 || !name || !name[0]) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    lock = runtime_find_named_lock_locked(runtime, name);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+        !lock || lock->owner_id != task_id) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    lock->owner_id = 0;
+    if (task->named_lock_handoff == lock) task->named_lock_handoff = NULL;
+    woke = runtime_named_lock_wake_next_locked(runtime, lock);
+    if (woke == 0) runtime_named_lock_remove_if_idle_locked(runtime, lock);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+/* A task that exits while owning a mutex makes the protected state suspect.
+ * The next FIFO waiter receives ownership but must explicitly recover it. */
+static void runtime_mutex_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
+    FlatRuntimeMutex *mutex;
+    if (!runtime || !task) return;
+    runtime_named_lock_task_cleanup_locked(runtime, task);
+    if (task->waiting_mutex_id != 0) {
+        FlatRuntimeMutex *waiting = runtime_find_mutex_locked(runtime, task->waiting_mutex_id);
+        if (waiting) (void)runtime_mutex_waiter_remove_locked(waiting, task->id);
+        task->waiting_mutex_id = 0;
+        task->waiting_on = 0;
+    }
+    task->mutex_handoff_id = 0;
+    for (mutex = runtime->mutexes; mutex; mutex = mutex->next) {
+        if (mutex->owner_id == task->id) {
+            mutex->owner_id = 0;
+            mutex->poisoned = 1;
+            mutex->recovered = 0;
+            (void)runtime_mutex_wake_next_locked(runtime, mutex);
+        }
+    }
+}
+
+static int runtime_mutex_close_internal(FlatRuntime *runtime, FlatTaskId task_id,
+                                        uint64_t mutex_id) {
+    FlatRuntimeMutex **link;
+    FlatRuntimeMutex *mutex;
+    FlatRuntimeMutexRef *ref;
+    int other_users = 0;
+    if (!runtime || mutex_id == 0) return -1;
+    runtime_lock(runtime);
+    for (link = &runtime->mutexes; *link && (*link)->id != mutex_id; link = &(*link)->next) { }
+    mutex = *link;
+    if (!mutex || mutex->owner_id != 0 || mutex->waiters_head) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    for (ref = mutex->users; ref; ref = ref->next)
+        if (ref->task_id != task_id) { other_users = 1; break; }
+    if (other_users) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    *link = mutex->next;
+    if (runtime->mutex_count > 0) runtime->mutex_count--;
+    runtime_unlock(runtime);
+    while (mutex->users) {
+        ref = mutex->users;
+        mutex->users = ref->next;
+        free(ref);
+    }
+    while (mutex->waiters_head) {
+        FlatRuntimeMutexWaiter *waiter = mutex->waiters_head;
+        mutex->waiters_head = waiter->next;
+        free(waiter);
+    }
+    free(mutex);
+    return 0;
+}
+
+static int runtime_task_native_sync_mx_create(void *user, uint64_t task_id,
+                                              uint64_t *out_mutex_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeMutex *mutex;
+    uint64_t id;
+    if (!runtime || !out_mutex_id) return -1;
+    mutex = (FlatRuntimeMutex *)calloc(1, sizeof *mutex);
+    if (!mutex) return -1;
+    runtime_lock(runtime);
+    {
+        FlatTaskRecord *task = runtime_find_task(runtime, task_id);
+        if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+            runtime->next_mutex_id == 0) {
+            runtime_unlock(runtime);
+            free(mutex);
+            return -1;
+        }
+    }
+    id = runtime->next_mutex_id++;
+    if (id > UINT64_C(9007199254740991)) {
+        runtime_unlock(runtime);
+        free(mutex);
+        return -1;
+    }
+    mutex->id = id;
+    if (runtime_mutex_add_user_locked(mutex, task_id) != 0) {
+        runtime_unlock(runtime);
+        free(mutex);
+        return -1;
+    }
+    mutex->next = runtime->mutexes;
+    runtime->mutexes = mutex;
+    runtime->mutex_count++;
+    runtime_unlock(runtime);
+    *out_mutex_id = id;
+    return 0;
+}
+
+/* Return 0 for an ordinary acquisition, 1 for scheduler wait/retry, 2 when
+ * ownership was granted but the mutex is poisoned, and -1 for misuse. */
+static int runtime_task_native_sync_mx_lock(void *user, uint64_t task_id,
+                                            uint64_t mutex_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeMutex *mutex;
+    FlatTaskRecord *task;
+    FlatRuntimeMutexWaiter *waiter;
+    int rc = -1;
+    if (!runtime || task_id == 0 || mutex_id == 0) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    mutex = runtime_find_mutex_locked(runtime, mutex_id);
+    if (!task || task->cleanup_owned || task->cancel_requested ||
+        task->state != FLAT_TASK_RUNNING || !mutex ||
+        runtime_mutex_add_user_locked(mutex, task_id) != 0) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (mutex->owner_id == task_id) {
+        if (task->mutex_handoff_id == mutex_id) {
+            task->mutex_handoff_id = 0;
+            rc = mutex->poisoned ? 2 : 0;
+        } else rc = -1; /* Non-reentrant. */
+        runtime_unlock(runtime);
+        return rc;
+    }
+    if (mutex->owner_id == 0 && !mutex->waiters_head) {
+        mutex->owner_id = task_id;
+        rc = mutex->poisoned ? 2 : 0;
+        runtime_unlock(runtime);
+        return rc;
+    }
+    if (runtime_task_owns_channel_transaction(runtime, task_id) ||
+        mutex->owner_id == 0 || runtime_wait_would_cycle(runtime, task_id, mutex->owner_id)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    waiter = (FlatRuntimeMutexWaiter *)calloc(1, sizeof *waiter);
+    if (!waiter) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    waiter->task_id = task_id;
+    if (mutex->waiters_tail) mutex->waiters_tail->next = waiter;
+    else mutex->waiters_head = waiter;
+    mutex->waiters_tail = waiter;
+    task->waiting_on = mutex->owner_id;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = mutex_id;
+    task->state = FLAT_TASK_WAITING;
+    runtime_dispatch_dequeue_locked(runtime, task);
+    runtime_unlock(runtime);
+    return 1;
+}
+
+static int runtime_task_native_sync_mx_unlock(void *user, uint64_t task_id,
+                                              uint64_t mutex_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeMutex *mutex;
+    FlatTaskRecord *task;
+    int rc = -1;
+    if (!runtime || task_id == 0 || mutex_id == 0) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    mutex = runtime_find_mutex_locked(runtime, mutex_id);
+    if (task && !task->cleanup_owned && task->state == FLAT_TASK_RUNNING && mutex &&
+        mutex->owner_id == task_id && (!mutex->poisoned || mutex->recovered)) {
+        mutex->owner_id = 0;
+        if (mutex->poisoned && mutex->recovered) mutex->poisoned = 0;
+        mutex->recovered = 0;
+        task->mutex_handoff_id = 0;
+        (void)runtime_mutex_wake_next_locked(runtime, mutex);
+        rc = 0;
+    }
+    runtime_unlock(runtime);
+    return rc;
+}
+
+static int runtime_task_native_sync_mx_close(void *user, uint64_t task_id,
+                                             uint64_t mutex_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime || !runtime_task_is_running(runtime, task_id)) return -1;
+    return runtime_mutex_close_internal(runtime, task_id, mutex_id);
+}
+
+static int runtime_task_native_sync_mx_state(void *user, uint64_t task_id,
+                                             uint64_t mutex_id, int *out_state) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeMutex *mutex;
+    FlatTaskRecord *task;
+    if (!runtime || !out_state || task_id == 0 || mutex_id == 0) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    mutex = runtime_find_mutex_locked(runtime, mutex_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING || !mutex ||
+        runtime_mutex_add_user_locked(mutex, task_id) != 0) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    *out_state = mutex->poisoned ? (mutex->recovered ? 3 : 2) :
+                 (mutex->owner_id ? 1 : 0);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+static int runtime_task_native_sync_mx_recover(void *user, uint64_t task_id,
+                                               uint64_t mutex_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeMutex *mutex;
+    FlatTaskRecord *task;
+    int rc = -1;
+    if (!runtime || task_id == 0 || mutex_id == 0) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    mutex = runtime_find_mutex_locked(runtime, mutex_id);
+    if (task && !task->cleanup_owned && task->state == FLAT_TASK_RUNNING && mutex &&
+        mutex->owner_id == task_id && mutex->poisoned && !mutex->recovered) {
+        mutex->recovered = 1;
+        rc = 0;
+    }
+    runtime_unlock(runtime);
+    return rc;
+}
+
 int flat_runtime_task_start(FlatRuntime *runtime, FlatTaskId id) {
     FlatTaskRecord *task;
     int rc;
@@ -2987,6 +3596,7 @@ int flat_runtime_task_wait(FlatRuntime *runtime, FlatTaskId waiter_id, FlatTaskI
     }
     waiter->waiting_on = target_id;
     waiter->waiting_channel_id = 0;
+    waiter->waiting_mutex_id = 0;
     waiter->state = FLAT_TASK_WAITING;
     runtime_dispatch_dequeue_locked(runtime, waiter);
     runtime_unlock(runtime);
@@ -3054,6 +3664,8 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
         task->cleanup_owned = 0;
         if (previous_state == FLAT_TASK_RUNNABLE) {
             (void)runtime_dispatch_enqueue_locked(runtime, task);
+        } else if (previous_state == FLAT_TASK_WAITING && task->waiting_mutex_id != 0) {
+            /* The waiter remains linked to its mutex; a later unlock will wake it. */
         } else if (previous_state == FLAT_TASK_WAITING && task->waiting_on != 0) {
             FlatTaskRecord *target = runtime_find_task(runtime, task->waiting_on);
             if (!target || target->state == FLAT_TASK_COMPLETED ||
@@ -3088,7 +3700,9 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     task->waiting_channel_id = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, id);
+    runtime_mutex_task_cleanup_locked(runtime, task);
     runtime_release_task_channel_refs_locked(runtime, id);
+    runtime_release_task_mutex_refs_locked(runtime, id);
     task->state = FLAT_TASK_CANCELLED;
     runtime_event_handler_task_finished_locked(runtime, task);
     task->cleanup_owned = 0;
@@ -3122,7 +3736,9 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     task->wake_at_ms = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, task->id);
+    runtime_mutex_task_cleanup_locked(runtime, task);
     runtime_release_task_channel_refs_locked(runtime, task->id);
+    runtime_release_task_mutex_refs_locked(runtime, task->id);
     task->state = FLAT_TASK_CANCELLED;
     runtime_event_handler_task_finished_locked(runtime, task);
     task->cancel_requested = 0;
@@ -3380,7 +3996,9 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         }
         if (task->state == FLAT_TASK_COMPLETED || task->state == FLAT_TASK_FAILED) {
             runtime_abort_task_channel_transactions_locked(runtime, task->id);
+            runtime_mutex_task_cleanup_locked(runtime, task);
             runtime_release_task_channel_refs_locked(runtime, task->id);
+            runtime_release_task_mutex_refs_locked(runtime, task->id);
             runtime_wake_waiters_locked(runtime, task->id);
         }
         if (task->state == FLAT_TASK_COMPLETED || task->state == FLAT_TASK_FAILED ||
@@ -3721,6 +4339,7 @@ int flat_runtime_task_destroy(FlatRuntime *runtime, FlatTaskId id) {
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, id);
     runtime_release_task_channel_refs_locked(runtime, id);
+    runtime_release_task_mutex_refs_locked(runtime, id);
     if (prev) prev->next = task->next;
     else runtime->tasks = task->next;
     if (runtime->tasks_tail == task) runtime->tasks_tail = prev;
@@ -3795,6 +4414,7 @@ static void runtime_release_task_channel_refs(FlatRuntime *runtime, FlatTaskId t
     if (!runtime || task_id == 0) return;
     runtime_lock(runtime);
     runtime_release_task_channel_refs_locked(runtime, task_id);
+    runtime_release_task_mutex_refs_locked(runtime, task_id);
     runtime_unlock(runtime);
 }
 
@@ -3872,6 +4492,7 @@ static int runtime_task_wait_channel(FlatRuntime *runtime, FlatTaskId task_id,
             runtime_channel_add_user_locked(channel, task_id) == 0) {
             task->waiting_on = owner_id;
             task->waiting_channel_id = channel_id;
+            task->waiting_mutex_id = 0;
             task->state = FLAT_TASK_WAITING;
             runtime_dispatch_dequeue_locked(runtime, task);
             rc = 1;
@@ -3987,6 +4608,7 @@ int flat_runtime_channel_lock(FlatRuntime *runtime, FlatChannelId id, FlatTaskId
             }
             owner->waiting_on = transaction_owner;
             owner->waiting_channel_id = id;
+            owner->waiting_mutex_id = 0;
             owner->state = FLAT_TASK_WAITING;
             flat_channel_unlock(channel);
             runtime_unlock(runtime);
@@ -4978,6 +5600,7 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime_lock(runtime);
     runtime_refresh_lifecycle_locked(runtime);
     busy = runtime->active_runs != 0 || runtime->task_count != 0 || runtime->channel_count != 0 ||
+           runtime->mutex_count != 0 || runtime->named_lock_count != 0 ||
            runtime->event_subscription_count != 0 ||
 #if FLAT_WITH_WEBSOCKET
            active_socket_count != 0 ||
@@ -5324,6 +5947,19 @@ cleanup:
             cleanup_rc = -1;
             break;
         }
+    }
+    while (runtime->mutexes) {
+        uint64_t id = runtime->mutexes->id;
+        if (runtime_mutex_close_internal(runtime, 0, id) != 0) {
+            cleanup_rc = -1;
+            break;
+        }
+    }
+    while (runtime->named_locks) {
+        FlatRuntimeNamedLock *lock = runtime->named_locks;
+        runtime->named_locks = lock->next;
+        if (runtime->named_lock_count) runtime->named_lock_count--;
+        runtime_named_lock_free(lock);
     }
 #ifdef FLAT_WASM_BUILD
     if (wasm_remote_attached && runtime_wasm_tcp_remote_detach) {

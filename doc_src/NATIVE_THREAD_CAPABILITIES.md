@@ -39,6 +39,7 @@ The current source-audit defaults are:
 - `SERIALIZED`: `io`, because standard input/output/error are process-owned streams and output ordering is not otherwise defined.
 - `PENDING_THREAD_SAFETY_VALIDATION`: `dom`. Its effective worker policy is `SERIALIZED` until complete-VM and supported-build validation chooses `THREAD_SAFE` or retains the serialized fallback. Any serialized implementation must also cover `flat_dom_runtime_destroy()` and VM teardown, not just `dom.*` calls.
 - `SERIALIZED`: `task` and `channel`. Their runtime callbacks now publish task/wait-graph state under `scheduler_mutex`, and Channel state is protected by the Channel mutex. The per-module gate is an additional conservative serialization boundary.
+- `THREAD_SAFE`: `sync`. Its native handlers only validate arguments and call runtime bridge operations; all Mutex registry, ownership, waiter and lifecycle transitions are serialized by the owning runtime `scheduler_mutex`. The native call does not retain VM pointers or block a worker thread.
 
 These are admission declarations for a future worker runtime, not a blanket proof of complete-VM concurrency. HTTP additionally requires `flat_http_prepare()` before worker creation and a supported libcurl/resolver configuration. Process environment, plugin path, logger and host configuration must be frozen before workers start. PCRE2 and Lexbor still require the complete-VM/build-matrix gates documented in `plans/08_EXTERNAL_DEPENDENCY_AUDIT.md`.
 

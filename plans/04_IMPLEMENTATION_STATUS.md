@@ -3306,3 +3306,85 @@ behavior remains unchanged when no external provider is installed.
 - Added `perf#33` and `test/bench/udp_tunnel_e2e_perf.sh`, running both one-socket and two-socket scenarios through the real FLEditor WASM module, JavaScript bridge, WebSocket, FLT1 relay and loopback UDP echo server.
 - This is an end-to-end latency smoke baseline, not a network throughput benchmark: timings include FlatL task/program lifecycle and loopback transport overhead. It has no machine-dependent thresholds. Native adapter throughput remains measured separately by `perf#32`.
 - Validation in this environment: `node --check` PASS; execution requires the generated `docs/fleditor_site/wasm/flatl.js` and `flatl.wasm`, which are not bundled in the source archive. Run `bin/run_tests perf[33] --categ=perf -v -e` after `make fleditor-wasm`.
+
+
+## Archive 540 — Sync Module Architecture
+
+- Audited the existing scheduler, native worker pool, task lifecycle, Channel transaction model, VCX ownership and native-module worker capability rules before starting public synchronization primitives.
+- Confirmed the runtime is hybrid: cooperative scheduling interleaves VM quanta on one thread; the optional native worker pool can execute different task VMs simultaneously on OS worker threads. FLEditor WASM remains cooperative and does not create pthreads or Web Workers.
+- Confirmed `task.spawn()` creates a fresh VM and private VCX with deep-copied arguments. VCX IDs are VM-local and are not shared-memory handles. Cross-task mutable state must use explicit runtime-owned resources such as Channel.
+- Added Plan 140 defining the runtime-local handle model, scheduler-aware waits, task terminal cleanup, mutex ownership/poison/recovery, WaitGroup zero/Add contract, and deferred Once/Atomic/RWLock/Barrier designs.
+- No runtime implementation or FlatL public API changed in this architecture checkpoint. Public mutex is the first implementation target; the in-process message queue remains a separate design track.
+- Validation: `make docs` PASS (83 sections); `flvm[39]` PASS (Channel mutex concurrency); `flvm[40]` PASS (request-only cancellation); `flvm[42-44]` PASS (native worker concurrency, contended Channel transactions, wait-graph cancellation); `perf#33` PASS 1/1 using the production WASM module, JavaScript bridge, WebSocket, FLT1 relay and UDP echo server after combining the two supplied snapshots. One-socket samples: min 1.816 ms, median 2.011 ms, max 20.147 ms. Two-socket multiplex samples: min 2.507 ms, median 3.017 ms, max 23.539 ms.
+
+
+## Archive 541 — Sync phased API and implementation plan
+
+- Added Plan 141 as the authoritative user-facing Sync implementation plan.
+- Phase I is staged as 541 `mx` Mutex, 542 `nl` Named Locks, 543 `rl`
+  namespace+keys Resource Locks, 544 `wg` task-ID WaitGroup, 545 `oc` Once,
+  546 `at` Atomic, 547 cross-primitive lifecycle integration and 548 stress /
+  sanitizer / portability validation.
+- WaitGroup registers actual task IDs with `wgAdd`, seals registration with
+  `wgClose`, and waits for every registered task to become terminal with
+  `wgWait`; there is no initial public `wgDone` counter API.
+- Resource Locks use `(namespace, key)` identity and all-or-nothing multi-key
+  acquisition. Partial unlock is supported.
+- Phase II explicitly defers Read/Write Lock (`rw`) and Barrier (`br`).
+- This archive is a planning/documentation checkpoint only. No public Sync
+  runtime primitive is implemented and no new behavior is claimed as tested.
+
+
+## Archive 542 — Scheduler-aware Mutex implementation
+
+- Implemented the first public `sync` native module primitive: `mxCreate`,
+  `mxLock`, `mxUnlock`, and `mxClose`. Added `mxState` and `mxRecover` to make
+  owner-death poison handling explicit and safe.
+- Mutex handles are runtime-owned exact numeric IDs. Task ownership, FIFO
+  waiter queues, direct no-barging handoff, retry of the blocked native
+  instruction, and wait-cycle detection are integrated with the existing
+  scheduler and native worker pool. Contended calls suspend FlatL tasks rather
+  than blocking OS worker threads.
+- Added direct-spawn-argument lifetime references for Mutex handles. Close is
+  rejected while locked, while waiters exist, or while another task retains a
+  reference. Task terminal cleanup removes waiters and poisons mutexes whose
+  owners terminate without unlocking.
+- Added explicit poison recovery: a subsequent owner observes `POISONED`,
+  repairs protected data, calls `mxRecover`, and unlocks to restore `UNLOCKED`.
+  Both owner failure and owner cancellation are covered by `flvm#176`.
+- Added `flvm#176` for cooperative FIFO handoff, native worker contention,
+  poison recovery after owner failure/cancellation, non-owner unlock, recursive
+  lock, close/reference lifetime, wait-cycle rejection, queued-waiter
+  cancellation, one-shot adapter cleanup, and execution of the FLEditor Mutex
+  example. Added `doc_src/natives/sync.md`, Plan 142, and the example itself.
+- Validation: `make -j2` PASS; `make docs` PASS (83 sections);
+  `bin/run_tests 'flvm[176]' -v -e` PASS 1/1 and 20 consecutive runner
+  invocations PASS; `bin/run_tests 'flvm[22-29,39-44,101,176]' -v -e` PASS
+  16/16. An ASan/UBSan rebuild exceeded the available command limit before
+  producing a test binary; no sanitizer pass is claimed. TSAN and actual
+  Emscripten linking remain open.
+- **Not validated here:** Emscripten/WASM rebuild; `emcc` is unavailable in
+  this environment. `Makefile.wasm` has been updated to include `mod_sync.c`;
+  the prebuilt `flatl.js`/`flatl.wasm` remain from the previous snapshot and do
+  not yet contain `sync`.
+
+
+## Archive 543 — Runtime-wide Named Locks implementation
+
+- Implemented `sync.nlLock(name)`, `sync.nlTryLock(name)` and
+  `sync.nlUnlock(name)` using a runtime-owned name registry. Names are
+  non-empty strings up to 255 UTF-8 bytes, compared exactly and
+  case-sensitively; no explicit create/close operation is exposed.
+- Named Lock ownership belongs to FlatL task IDs. Contention uses the existing
+  scheduler wait graph, FIFO waiter queues, direct no-barging handoff and VM
+  native-instruction retry. Worker threads are not blocked while tasks wait.
+- Added non-owner and recursive-acquisition rejection, try-lock false-on-busy,
+  independent-name behavior, owner terminal cleanup, waiter cancellation
+  cleanup, deadlock cycle detection and idle registry-entry reclamation.
+- Added `flvm#177`, `doc_src/natives/sync.md` Named Locks documentation, the
+  Task Runtime Model archive entry, Plan 143 and the FLEditor example
+  `task_channel/named_lock.fl`.
+- Initial API has no timeout argument; timed acquisition is deferred. Named
+  Locks do not poison after owner death because they cannot infer application
+  data consistency.
+- Validation is recorded in Plan 143 and the Archive 543 roadmap checkpoint.

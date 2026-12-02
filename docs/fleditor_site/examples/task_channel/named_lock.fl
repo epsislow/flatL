@@ -1,0 +1,34 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'total', 0)
+
+  first = task.spawn(#worker, shared, 5)
+  second = task.spawn(#worker, shared, 7)
+  third = task.spawn(#worker, shared, 11)
+
+  task.wait(first)
+  task.wait(second)
+  task.wait(third)
+
+  total = channel.var(shared, 'total')
+  io.outln(total)
+
+  channel.destroy(shared)
+  OK
+
+#worker(shared, amount)
+  sync.nlLock('report:daily-total')
+
+  channel.lock(shared)
+  total = channel.var(shared, 'total')
+  math.calc('total + amount') -> total
+  channel.set(shared, 'total', total)
+  channel.unlock(shared)
+
+  sync.nlUnlock('report:daily-total')
+  OK

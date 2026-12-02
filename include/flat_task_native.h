@@ -47,6 +47,17 @@ typedef struct FlatTaskNativeBridge {
     int (*channel_unlock)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*channel_revert)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*channel_destroy)(void *user, uint64_t task_id, uint64_t channel_id);
+    int (*sync_mx_create)(void *user, uint64_t task_id, uint64_t *out_mutex_id);
+    /* mx_lock: 0=acquired healthy, 1=waiting/retry, 2=acquired poisoned, -1=error. */
+    int (*sync_mx_lock)(void *user, uint64_t task_id, uint64_t mutex_id);
+    int (*sync_mx_unlock)(void *user, uint64_t task_id, uint64_t mutex_id);
+    int (*sync_mx_close)(void *user, uint64_t task_id, uint64_t mutex_id);
+    int (*sync_mx_state)(void *user, uint64_t task_id, uint64_t mutex_id, int *out_state);
+    int (*sync_mx_recover)(void *user, uint64_t task_id, uint64_t mutex_id);
+    /* nl_lock: 0=acquired, 1=waiting/retry, -1=error. nl_try_lock: 0=acquired, 1=busy, -1=error. */
+    int (*sync_nl_lock)(void *user, uint64_t task_id, const char *name);
+    int (*sync_nl_try_lock)(void *user, uint64_t task_id, const char *name);
+    int (*sync_nl_unlock)(void *user, uint64_t task_id, const char *name);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,
                           size_t max_frame_bytes, uint64_t *out_socket_id);

@@ -402,3 +402,13 @@ int flat_native_channel_revert(FlatNativeCtx *ctx);
 int flat_native_channel_destroy(FlatNativeCtx *ctx);
 
 #endif
+
+int flat_native_sync_mx_create(FlatNativeCtx *ctx);
+int flat_native_sync_mx_lock(FlatNativeCtx *ctx);
+int flat_native_sync_mx_unlock(FlatNativeCtx *ctx);
+int flat_native_sync_mx_close(FlatNativeCtx *ctx);
+int flat_native_sync_mx_state(FlatNativeCtx *ctx);
+int flat_native_sync_mx_recover(FlatNativeCtx *ctx);
+int flat_native_sync_nl_lock(FlatNativeCtx *ctx);
+int flat_native_sync_nl_try_lock(FlatNativeCtx *ctx);
+int flat_native_sync_nl_unlock(FlatNativeCtx *ctx);
