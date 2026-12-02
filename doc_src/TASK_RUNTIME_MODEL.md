@@ -1,6 +1,6 @@
 # Task Runtime — persistent VM and cooperative task model
 
-**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers; archive 542 adds scheduler-aware runtime-owned Mutex handles through `sync.mx*`, FIFO handoff, wait-cycle detection and poison recovery; archive 543 adds runtime-wide named locks through `sync.nl*`, name-based lookup, FIFO handoff, wait-cycle detection and owner cleanup; archive 544 adds atomic namespace/key Resource Locks through `sync.rl*`, conflict-aware FIFO, partial unlock and multi-owner wait-graph dependencies.
+**Status:** normative design and implementation record. The opaque `FlatVm` supports instruction-budget yield/resume; archives 276–279 add the cooperative scheduler and FlatL task natives; archives 280–281 add runtime Channels and FlatL Channel natives; archive 282 adds wait-cycle rejection, task-held Channel handle references, and Channel event logging; archive 283 adds scheduler-aware Channel contention, task result summaries, and runtime stress coverage; archive 284 adds explicit owner-failure/cancellation wakeup regression coverage and records the retry contract; archive 285 audits task destruction against wait dependencies and Channel references; archives 305–327 add the runtime-owned worker pool, platform synchronization and focused worker stress coverage. Archive 351 adds the one-shot cooperative runner used by FLEditor WASM so Task/Channel natives execute through a runtime-owned root task in the browser; archive 419 adds monotonic scheduler-managed task.sleep() timers for cooperative and worker schedulers; archive 542 adds scheduler-aware runtime-owned Mutex handles through `sync.mx*`, FIFO handoff, wait-cycle detection and poison recovery; archive 543 adds runtime-wide named locks through `sync.nl*`, name-based lookup, FIFO handoff, wait-cycle detection and owner cleanup; archive 544 adds atomic namespace/key Resource Locks through `sync.rl*`, conflict-aware FIFO, partial unlock and multi-owner wait-graph dependencies; archive 545 adds read-only ownership probes and distinct PANIC diagnostics.
 
 ## 1. Runtime, VM, and task are different objects
 
@@ -562,8 +562,18 @@ cannot determine the consistency of application data protected by a key.
 `rlClose` requires no owned resources, no waiters and no other live handle
 references. The registry is runtime-local, not distributed.
 
-`flvm#178` covers cooperative and four-worker contention, all-or-nothing
+`sync#003` covers cooperative and four-worker contention, all-or-nothing
 acquisition, disjoint progress, namespace and key-type isolation, partial
 unlock, try-lock, duplicate rejection, ownership checks, deadlock detection,
 FAIL/CANCEL cleanup, handle lifetime, one-shot cleanup and the FLEditor
 example. See Plan 144 for the full contract and validation record.
+
+
+## Archive 546 — synchronization test suite separation
+
+The runtime-owned Mutex (`sync.mx*`), Named Locks (`sync.nl*`) and Resource
+Locks (`sync.rl*`) tests are now grouped in `test/cases/sync/`, with suite-local
+IDs `sync#001-003`. They are no longer counted as general `flvm` cases. Run
+`bin/run_tests sync -v` for the synchronization primitives, or `bin/run_tests
+flvm -v` for the broader VM/runtime integration suite. The implementation and
+runtime semantics are unchanged by this test organization checkpoint.

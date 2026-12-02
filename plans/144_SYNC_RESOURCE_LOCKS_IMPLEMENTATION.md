@@ -3,8 +3,7 @@
 ## Status
 
 Stage 543 implementation checkpoint. Resource Locks are implemented in the
-native runtime and validated through `flvm#178`. The next Phase I stage is
-Stage 544 — task-ID WaitGroup (`wg`).
+native runtime and validated through `sync#003`. Stage 544 — task-ID WaitGroup (`wg`) is implemented in Archive 547; see Plan 145.
 
 ## Public API
 
@@ -13,6 +12,8 @@ sync.rlCreate() -> resourceLockId
 sync.rlLock(resourceLockId, namespace, keys)
 sync.rlTryLock(resourceLockId, namespace, keys)
 sync.rlUnlock(resourceLockId, namespace, keys)
+sync.rlIsLocked(resourceLockId, namespace, key)
+sync.rlHasLock(resourceLockId, namespace, key)
 sync.rlClose(resourceLockId)
 ```
 
@@ -67,12 +68,19 @@ blocked while a FlatL task waits.
   not know whether application data protected by a key is consistent.
 - `rlClose` never forcibly releases another task's resources. It succeeds only
   when the handle has no owned keys, no waiters and no other live references.
+- `rlIsLocked(handle, namespace, key)` is an instantaneous read-only snapshot
+  indicating whether any task currently owns one resource. `rlHasLock` reports
+  whether the calling task owns it. Neither operation reserves or waits; callers
+  must use `rlTryLock`/`rlLock` for synchronization correctness.
+- PANIC diagnostics distinguish invalid handle, namespace, key list/key,
+  duplicate key, recursive lock, non-owner unlock, busy/referenced close,
+  deadlock and Channel-transaction wait rejection.
 - Registry scope is one runtime; cross-process/distributed locks are out of
   scope. Timed acquisition is deferred.
 
 ## Tests
 
-`flvm#178` covers:
+`sync#003` covers:
 
 - Atomic overlapping multi-key acquisition and no partial ownership.
 - Conflict-aware FIFO: a later try-lock cannot barge onto a key requested by
@@ -86,29 +94,46 @@ blocked while a FlatL task waits.
 - Wait-cycle detection across incremental multi-key acquisitions.
 - Eight contending tasks with four native worker threads.
 - One-shot runtime cleanup and compilation/execution of the FLEditor example.
+- `rlIsLocked`/`rlHasLock` snapshots before acquisition, during ownership from
+  the owner and a non-owner, and after release.
+- Exact PANIC identifiers for non-owner unlock, duplicate keys, recursive
+  acquisition, deadlock, busy close, close with another live reference, and
+  waiting while holding a Channel transaction.
 
 Run:
 
 ```bash
-bin/run_tests 'flvm[178]' -v -e
+bin/run_tests 'sync[3]' -v -e
 ```
 
 Focused regression:
 
 ```bash
-bin/run_tests 'flvm[176-178]' -v -e
-bin/run_tests 'flvm[22-29,39-44,101,176-178]' -v -e
+bin/run_tests 'sync[1-3]' -v -e
+bin/run_tests 'flvm[22-29,39-44,101]' -v -e
+bin/run_tests 'sync[1-3]' -v -e
 ```
 
 ## Validation — Archive 544
 
 - `make -j2`: PASS.
 - `make docs`: PASS, 83 documentation sections generated.
-- `flvm#178`: PASS, including cooperative and four-worker runtime modes,
+- `sync#003`: PASS, including cooperative and four-worker runtime modes,
   cancellation tests, one-shot cleanup and FLEditor example execution; five
   additional consecutive runner invocations PASS (5/5).
-- `flvm#176-178`: PASS; broader focused regression
-  `flvm[22-29,39-44,101,176-178]` PASS (18/18).
+- `sync#001-003`: PASS; broader focused regression
+  `flvm[22-29,39-44,101]` and `sync[1-3]` PASS (18/18 combined).
 - ASan/UBSan and TSAN: not yet run for this checkpoint.
 - Actual Emscripten/WASM rebuild and browser execution: not run; `emcc` is not
   available in this environment.
+
+
+## API extension — Archive 545
+
+- Added `sync.rlIsLocked` and `sync.rlHasLock` as non-blocking, read-only
+  ownership snapshots.
+- Added distinct Resource Lock PANIC identifiers for invalid handle/namespace,
+  malformed keys and duplicate keys, recursive acquisition, non-owner unlock,
+  busy/referenced close, deadlock and Channel-transaction wait rejection.
+- `sync#003` now checks both probe semantics and exact PANIC diagnostics.
+- Validation: `make -j2` PASS; `sync[3]` PASS; `sync[1-3]` PASS.

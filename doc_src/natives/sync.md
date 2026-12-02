@@ -183,6 +183,8 @@ use native sync
 | `sync.rlLock(lockId, namespace, keys)` | Handle, non-empty namespace string, non-empty LIST of numeric/string keys | BOOL — `true` | Atomically acquires every requested resource; if any key conflicts, acquires none and suspends the task until the complete set can be handed off |
 | `sync.rlTryLock(lockId, namespace, keys)` | Same as `rlLock` | BOOL | Atomically acquires the complete set or returns `false` without waiting or reserving any subset |
 | `sync.rlUnlock(lockId, namespace, keys)` | Handle, namespace and a non-empty LIST of keys owned by the current task | BOOL — `true` | Atomically releases the requested subset; all listed keys must be owned by the caller |
+| `sync.rlIsLocked(lockId, namespace, key)` | Handle, namespace and one numeric/string key | BOOL | Read-only snapshot: `true` if any task currently owns the resource |
+| `sync.rlHasLock(lockId, namespace, key)` | Handle, namespace and one numeric/string key | BOOL | Read-only snapshot: `true` only if the calling task currently owns the resource |
 | `sync.rlClose(lockId)` | Handle | BOOL — `true` | Closes an empty registry handle with no waiters and no references held by other live tasks |
 
 Namespaces and string keys must be non-empty strings of at most 255 bytes and
@@ -204,6 +206,22 @@ partial release. Validation is performed for the complete unlock list before
 any key is released, so a list containing a key not owned by the caller fails
 without partially unlocking the other keys.
 
+`rlIsLocked()` and `rlHasLock()` are instantaneous read-only snapshots. They
+do not acquire, reserve, or wait for a resource, and their result may become
+stale immediately after the call if another task changes ownership. Use
+`rlTryLock()` or `rlLock()` when correctness depends on acquiring the resource;
+do not use a probe as a check-then-lock synchronization pattern.
+
+Resource Lock PANIC diagnostics distinguish invalid handles and namespaces,
+invalid key lists and individual keys, duplicate keys, recursive acquisition,
+non-owner unlock, busy/referenced close, deadlock and waiting while a Channel
+transaction is open. Representative identifiers include
+`sync.rl.handle.invalid`, `sync.rl.namespace.invalid`, `sync.rl.keys.invalid`,
+`sync.rl.key.invalid`, `sync.rl.key.duplicate`, `sync.rl.lock.recursive`,
+`sync.rl.unlock.not-owner`, `sync.rl.close.busy`,
+`sync.rl.close.referenced`, `sync.rl.deadlock` and
+`sync.rl.wait.channel-transaction`.
+
 Ownership belongs to FlatL task IDs, not worker-thread IDs. A handle is
 runtime-owned and can be passed as a normal numeric `task.spawn()` argument.
 The runtime retains references for the creator and tasks that receive/use the
@@ -222,3 +240,75 @@ distributed lock service. The initial API has no timeout argument.
 
 See [Plan 144](../../plans/144_SYNC_RESOURCE_LOCKS_IMPLEMENTATION.md) for the
 implementation record and validation.
+
+
+## WaitGroup (`wg`)
+
+A WaitGroup tracks a fixed set of task IDs in one runtime. It is not a manual
+counter: the runtime observes each registered task and records its terminal
+outcome automatically.
+
+```text
+sync.wgCreate() -> waitGroupId
+sync.wgAdd(waitGroupId, taskIdsList)
+sync.wgClose(waitGroupId)
+sync.wgWait(waitGroupId) -> summary
+```
+
+- `wgCreate()` creates an empty runtime-owned group.
+- `wgAdd()` atomically registers one or more existing task IDs. A task may
+  appear only once in a group, including across separate Add calls. A task
+  that is already terminal is recorded immediately. The initial API accepts a
+  non-empty list of at most 4096 task IDs.
+- `wgClose()` seals registration. Further Add calls and a second Close are
+  rejected with PANIC.
+- `wgWait()` is valid only after Close. It suspends the calling task through
+  the scheduler until every registered task is terminal. Multiple concurrent
+  waiters are supported. Waiting while holding an open Channel transaction is
+  rejected, and a task cannot wait on a group containing itself.
+- Empty, closed groups complete immediately. Close never cancels registered
+  tasks. There is no `wgDone()` counter API.
+
+`wgWait()` returns a summary object with numeric fields:
+
+| Field | Meaning |
+|-------|---------|
+| `total` | Number of registered task IDs |
+| `completed` | Tasks that ended with `FLAT_TASK_COMPLETED` |
+| `failed` | Tasks that ended with `FLAT_TASK_FAILED`, including PANIC |
+| `cancelled` | Tasks that ended with `FLAT_TASK_CANCELLED` |
+| `panicked` | Subset of `failed` whose termination was PANIC |
+
+For per-task exit code, termination and diagnostic, retain the task IDs and
+use `task.result(taskId)` after the WaitGroup completes. The WaitGroup stores
+terminal summaries rather than owning task records. Concurrent waiters receive
+the same summary; after the final waiter returns, the group is reclaimed. A
+completed group that is never waited remains until runtime teardown.
+
+Important PANIC identifiers include `sync.wg.handle.invalid`,
+`sync.wg.task.invalid`, `sync.wg.task.duplicate`, `sync.wg.tasks.invalid`,
+`sync.wg.add.closed`, `sync.wg.close.already-closed`,
+`sync.wg.wait.not-closed`, `sync.wg.wait.self`, `sync.wg.deadlock` and
+`sync.wg.wait.channel-transaction`.
+
+Task completion, FAIL, PANIC and cancellation are recorded exactly once.
+Waiters are woken only after the entire closed group reaches zero remaining
+tasks. Cancellation removes a waiter from the WaitGroup queue without
+cancelling the other registered tasks.
+
+See [Plan 145](../../plans/145_SYNC_WAIT_GROUP_IMPLEMENTATION.md) for the
+implementation record and validation.
+
+## Test suite
+
+The synchronization primitives have a dedicated `sync` suite, separate from
+the general runtime (`flvm`) suite:
+
+```bash
+bin/run_tests sync -v
+bin/run_tests 'sync[1-4]' -v -e
+```
+
+Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`, `003_resource_lock` and
+`004_wait_group`. The suite is extended as new `sync` primitives are
+implemented.

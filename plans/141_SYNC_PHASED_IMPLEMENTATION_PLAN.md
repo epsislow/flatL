@@ -66,7 +66,7 @@ Use action suffixes such as `Create`, `Lock`, `TryLock`, `Unlock`, `Wait`,
 
 ### Stage 541 — Mutex (`mx`)
 
-Implementation checkpoint: Archive 542 adds the first public `sync.mx*` runtime primitive and `flvm#176`. The implementation includes `mxCreate`, `mxLock`, `mxUnlock`, `mxClose`, plus `mxState`/`mxRecover` for the required poison-recovery contract. See [Plan 142](142_SYNC_MUTEX_IMPLEMENTATION.md) for implementation and validation details.
+Implementation checkpoint: Archive 542 adds the first public `sync.mx*` runtime primitive and `sync#001`. The implementation includes `mxCreate`, `mxLock`, `mxUnlock`, `mxClose`, plus `mxState`/`mxRecover` for the required poison-recovery contract. See [Plan 142](142_SYNC_MUTEX_IMPLEMENTATION.md) for implementation and validation details.
 
 Public API:
 
@@ -138,7 +138,7 @@ Implemented contract:
 - There is no timeout parameter in this initial API. Timed acquisition is a
   possible later extension using scheduler-managed deadlines.
 
-`flvm#177` covers cooperative FIFO handoff, busy try-lock, independent names,
+`sync#002` covers cooperative FIFO handoff, busy try-lock, independent names,
 non-owner unlock, recursive acquisition, owner failure cleanup, deadlock
 cycle detection, worker-pool contention and one-shot runtime teardown.
 
@@ -151,6 +151,8 @@ sync.rlCreate() -> resourceLockId
 sync.rlLock(resourceLockId, namespace, keys)
 sync.rlTryLock(resourceLockId, namespace, keys)
 sync.rlUnlock(resourceLockId, namespace, keys)
+sync.rlIsLocked(resourceLockId, namespace, key)
+sync.rlHasLock(resourceLockId, namespace, key)
 sync.rlClose(resourceLockId)
 ```
 
@@ -182,6 +184,12 @@ Contract:
 - A task terminal path automatically releases all Resource Locks it owns.
 - `rlClose` is rejected while any resource is owned or any waiter references
   the handle. Close does not forcibly unlock resources owned by other tasks.
+- `rlIsLocked` and `rlHasLock` are instantaneous, read-only snapshots and do
+  not reserve or wait for the resource. They are informational only; use the
+  acquire APIs to synchronize safely.
+- Resource Lock failure paths expose distinct PANIC identifiers for invalid
+  handles/namespaces/keys, duplicate keys, recursive acquisition, non-owner
+  unlock, busy/referenced close, deadlock and Channel-transaction wait rejection.
 - Acquisition fairness is FIFO among overlapping requests. Later disjoint
   requests may proceed around an earlier blocked request; later overlapping
   requests may not barge onto any key requested by an earlier waiter.
@@ -194,45 +202,52 @@ contention.
 
 ### Stage 544 — WaitGroup (`wg`)
 
-Proposed public API:
+Implemented in Archive 547. Public API:
 
 ```text
 sync.wgCreate() -> waitGroupId
 sync.wgAdd(waitGroupId, taskIdsList)
 sync.wgClose(waitGroupId)
-sync.wgWait(waitGroupId)
+sync.wgWait(waitGroupId) -> summary
 ```
 
 This is task-ID based, not a manually maintained numeric counter. There is no
-public `wgDone()` in the initial API: the runtime observes terminal task
-states and completes registrations automatically.
+public `wgDone()` operation: the runtime observes terminal task states and
+completes registrations automatically.
 
 Contract:
 
-- `wgAdd` registers the supplied task IDs. Each ID must identify a task in
-  the same runtime. Duplicate registration in one group is rejected; a task
-  cannot be registered twice through separate Add calls.
-- A task already terminal when registered is recorded as already completed;
-  a live task is observed until its terminal state.
-- `wgClose` seals the group and rejects all later `wgAdd` calls.
-- `wgWait` is valid after close and suspends the caller until every registered
-  task reaches a terminal state. It waits for all tasks even if one fails,
-  panics or is cancelled; it must not return early and leave siblings running.
-- Completion includes `COMPLETED`, `FAILED`, `CANCELLED` and PANIC terminal
-  outcomes. The result/reporting shape for these outcomes must be specified
-  before implementation (for example, a summary object or a separate result
-  query); do not silently discard failure information.
-- Empty, closed groups complete immediately.
-- Close and Wait are one-shot lifecycle operations. Reopening/reuse/generations
-  are out of scope for Phase I.
-- The group retains task references only while needed. `wgClose` does not
-  cancel tasks. The group may be reclaimed after close, all tasks terminal,
-  and all waiters have returned; exact explicit-close/reclamation semantics
-  must be deterministic.
+- `wgAdd` atomically registers a non-empty list of up to 4096 task IDs. Each
+  ID must identify a task in the same runtime. Duplicate registration in one
+  list or across Add calls is rejected without partial registration.
+- A task already terminal when registered is recorded immediately; live tasks
+  are observed until their terminal state.
+- `wgClose` seals the group and rejects all later `wgAdd` calls. A second
+  Close is rejected.
+- `wgWait` is valid only after Close and suspends the caller until every
+  registered task reaches a terminal state. It waits for all tasks even if
+  one fails, panics or is cancelled. Multiple concurrent waiters receive the
+  same summary.
+- The summary contains `total`, `completed`, `failed`, `cancelled` and
+  `panicked`; `failed` includes PANIC and `panicked` is its subset. Retain
+  task IDs and use `task.result(taskId)` for individual exit codes and
+  diagnostics.
+- Empty, closed groups complete immediately. Close does not cancel tasks.
+  A task cannot wait on a group containing itself. Waiting while holding an
+  open Channel transaction is rejected. Wait-graph cycles are detected.
+- Cancelling a waiter removes it from the group queue. Cancellation of a
+  registered task is recorded as a terminal outcome and wakes waiters when
+  the whole group completes.
+- The group does not own task records. It is reclaimed after the final
+  concurrent waiter returns; a completed group never waited remains until
+  runtime teardown. There is no explicit destroy or generation/reuse API.
 
-Tests cover empty groups, multiple Add calls before Close, Add after Close,
-unknown/wrong-runtime IDs, already-terminal tasks, duplicate IDs, all terminal
-outcomes, Wait before/after Close, multiple waiters, and runtime teardown.
+Focused tests live in `test/cases/sync/004_wait_group`. They cover empty groups,
+multiple Add calls, atomic rollback for invalid/duplicate IDs, already-terminal
+tasks, Add after Close, repeated Close, Wait before Close, self-wait, Channel
+transaction rejection, all terminal outcomes, concurrent waiters, waiter
+cancellation, cooperative scheduling, native worker-pool scheduling and
+source/FLEditor examples.
 
 ### Stage 545 — Once (`oc`)
 
@@ -326,7 +341,7 @@ participant cancellation/failure, broken-barrier behavior, timeout and
 recovery before implementation. Do not infer participant-loss behavior from
 WaitGroup semantics.
 
-No `rw` or `br` implementation is part of Phase I or Archives 541–548.
+No `rw` or `br` implementation is part of Phase I or Archives 541–547.
 
 ## 5. Shared implementation requirements
 

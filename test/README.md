@@ -1,3 +1,20 @@
+## Synchronization suite (`sync`)
+
+The synchronization primitives have a dedicated `sync` suite, separate from
+the general runtime (`flvm`) suite:
+
+```sh
+bin/run_tests sync -v
+bin/run_tests 'sync[1-4]' -v -e
+```
+
+| ID | Primitive | Coverage |
+|----|-----------|----------|
+| 001 | Mutex (`mx`) | Scheduler-aware ownership, FIFO handoff, poison/recovery and cancellation |
+| 002 | Named Locks (`nl`) | Runtime-wide named ownership, try-lock, wait graph and cleanup |
+| 003 | Resource Locks (`rl`) | Atomic namespace/key sets, fairness, ownership probes and cleanup |
+| 004 | WaitGroup (`wg`) | Atomic task-ID registration, close, terminal outcomes, concurrent waiters and cancellation |
+
 # Tests
 
 Project documentation is in **English** — see [doc_src/README.md](../doc_src/README.md).
@@ -76,6 +93,26 @@ Runs **`bin/port_check`** (self-test for **`flat_str`**). Rules: [doc_src/PORTAB
 bin/run_tests port -v
 bin/port_check
 ```
+
+
+## Synchronization suite (`cases/sync/`)
+
+The `sync` suite owns regression coverage for the runtime synchronization
+primitives. Tests are intentionally separate from the broader `flvm` runtime
+suite so synchronization changes can be validated independently.
+
+```bash
+bin/run_tests sync -v
+bin/run_tests 'sync[1-3]' -v -e
+```
+
+Current cases:
+
+| ID | Primitive | Coverage |
+|----|-----------|----------|
+| 001 | Mutex (`mx`) | FIFO handoff, worker contention, poison/recovery, cancellation and lifetime |
+| 002 | Named Locks (`nl`) | FIFO handoff, try-lock, ownership, deadlock and cleanup |
+| 003 | Resource Locks (`rl`) | Atomic key sets, fairness, ownership probes, PANIC diagnostics and cleanup |
 
 ## Date suite (`cases/date/`)
 

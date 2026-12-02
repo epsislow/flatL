@@ -215,6 +215,35 @@ typedef struct FlatRuntimeResourceLock {
     struct FlatRuntimeResourceLock *next;
 } FlatRuntimeResourceLock;
 
+typedef struct FlatRuntimeWaitGroupTask {
+    FlatTaskId task_id;
+    FlatTaskState state;
+    int termination;
+    int completed;
+    struct FlatRuntimeWaitGroupTask *next;
+} FlatRuntimeWaitGroupTask;
+
+typedef struct FlatRuntimeWaitGroupWaiter {
+    FlatTaskId task_id;
+    struct FlatRuntimeWaitGroupWaiter *next;
+} FlatRuntimeWaitGroupWaiter;
+
+typedef struct FlatRuntimeWaitGroup {
+    uint64_t id;
+    int closed;
+    size_t task_count;
+    size_t remaining;
+    size_t completed_count;
+    size_t failed_count;
+    size_t cancelled_count;
+    size_t panicked_count;
+    size_t active_waiters;
+    FlatRuntimeWaitGroupTask *tasks;
+    FlatRuntimeWaitGroupWaiter *waiters_head;
+    FlatRuntimeWaitGroupWaiter *waiters_tail;
+    struct FlatRuntimeWaitGroup *next;
+} FlatRuntimeWaitGroup;
+
 typedef struct FlatTaskRecord {
     FlatTaskId id;
     FlatTaskState state;
@@ -229,6 +258,7 @@ typedef struct FlatTaskRecord {
     FlatRuntimeResourceLock *waiting_resource_lock;
     FlatRuntimeResourceLock *resource_handoff_lock;
     FlatRuntimeResourceWaiter *resource_handoff;
+    FlatRuntimeWaitGroup *waiting_wait_group;
     FlatTaskId *waiting_resource_blockers;
     size_t waiting_resource_blocker_count;
     uint64_t wake_at_ms;
@@ -388,6 +418,8 @@ struct FlatRuntime {
     size_t named_lock_count;
     FlatRuntimeResourceLock *resource_locks;
     size_t resource_lock_count;
+    FlatRuntimeWaitGroup *wait_groups;
+    size_t wait_group_count;
     FlatTaskRecord *tasks_tail;
     size_t task_count;
     FlatTaskId next_task_id;
@@ -1396,6 +1428,10 @@ static void runtime_dispatch_dequeue_locked(FlatRuntime *runtime, FlatTaskRecord
 
 static FlatTaskRecord *runtime_find_task(const FlatRuntime *runtime, FlatTaskId id);
 static int runtime_task_is_terminal(const FlatTaskRecord *task);
+static int runtime_wait_would_cycle(const FlatRuntime *runtime, FlatTaskId waiter_id,
+                                    FlatTaskId target_id);
+static int runtime_task_owns_channel_transaction(FlatRuntime *runtime, FlatTaskId task_id);
+
 static void runtime_mutex_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_release_task_mutex_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
@@ -1420,6 +1456,20 @@ static int runtime_task_native_sync_rl_try_lock(void *user, uint64_t task_id, ui
 static int runtime_task_native_sync_rl_unlock(void *user, uint64_t task_id, uint64_t lock_id,
                                               const char *name_space, const FlatSyncKey *keys, size_t key_count);
 static int runtime_task_native_sync_rl_close(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rl_is_locked(void *user, uint64_t task_id, uint64_t lock_id,
+                                                  const char *name_space, const FlatSyncKey *key,
+                                                  int *out_locked);
+static int runtime_task_native_sync_rl_has_lock(void *user, uint64_t task_id, uint64_t lock_id,
+                                                 const char *name_space, const FlatSyncKey *key,
+                                                 int *out_locked);
+static int runtime_task_native_sync_wg_create(void *user, uint64_t task_id, uint64_t *out_id);
+static int runtime_task_native_sync_wg_add(void *user, uint64_t task_id, uint64_t wait_group_id,
+                                            const uint64_t *task_ids, size_t task_count);
+static int runtime_task_native_sync_wg_close(void *user, uint64_t task_id, uint64_t wait_group_id);
+static int runtime_task_native_sync_wg_wait(void *user, uint64_t task_id, uint64_t wait_group_id,
+                                             FlatSyncWaitGroupResult *out_result);
+static void runtime_waitgroup_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task);
+static void runtime_waitgroup_remove_waiter_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 
 /* Caller holds scheduler_mutex. CREATED records are deliberately ignored by
  * DRAIN, but are included by CANCEL because CANCEL requests their cleanup. */
@@ -1462,7 +1512,8 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
     for (task = runtime->tasks; task; task = task->next) {
         if (!task->cleanup_owned && task->state == FLAT_TASK_WAITING &&
             task->waiting_mutex_id == 0 && task->waiting_named_lock == NULL &&
-            task->waiting_resource_lock == NULL && task->waiting_on == target_id) {
+            task->waiting_resource_lock == NULL && task->waiting_wait_group == NULL &&
+            task->waiting_on == target_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
             task->waiting_mutex_id = 0;
@@ -2586,6 +2637,12 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.sync_rl_try_lock = runtime_task_native_sync_rl_try_lock;
     bridge.sync_rl_unlock = runtime_task_native_sync_rl_unlock;
     bridge.sync_rl_close = runtime_task_native_sync_rl_close;
+    bridge.sync_rl_is_locked = runtime_task_native_sync_rl_is_locked;
+    bridge.sync_rl_has_lock = runtime_task_native_sync_rl_has_lock;
+    bridge.sync_wg_create = runtime_task_native_sync_wg_create;
+    bridge.sync_wg_add = runtime_task_native_sync_wg_add;
+    bridge.sync_wg_close = runtime_task_native_sync_wg_close;
+    bridge.sync_wg_wait = runtime_task_native_sync_wg_wait;
     bridge.socket_supported = runtime_task_native_socket_supported;
     bridge.socket_connect = runtime_task_native_socket_connect;
     bridge.socket_send = runtime_task_native_socket_send;
@@ -3779,14 +3836,14 @@ static int runtime_resource_lock_acquire(FlatRuntime *runtime, FlatTaskId task_i
     size_t count;
     if (!runtime || !task_id || !lock_id) return -1;
     request = runtime_resource_keys_copy(name_space, keys, key_count);
-    if (!request) return -1;
+    if (!request) return -3;
     count = runtime_resource_key_count(request);
     runtime_lock(runtime);
     task = runtime_find_task(runtime, task_id);
     lock = runtime_find_resource_lock_locked(runtime, lock_id);
     if (!task || task->cleanup_owned || task->cancel_requested ||
         task->state != FLAT_TASK_RUNNING || task->waiting_resource_lock) goto done;
-    if (!lock) goto done;
+    if (!lock) { rc = -2; goto done; }
     if (runtime_resource_add_user_locked(lock, task_id) != 0) goto done;
     if (task->resource_handoff_lock == lock && task->resource_handoff) {
         if (!runtime_resource_request_matches_waiter(task->resource_handoff, request)) goto done;
@@ -3801,7 +3858,7 @@ static int runtime_resource_lock_acquire(FlatRuntime *runtime, FlatTaskId task_i
      * acquire a key it already owns. */
     for (key = request; key; key = key->request_next) {
         FlatRuntimeResourceKey *owned = runtime_resource_find_owned_locked(lock, key);
-        if (owned && owned->owner_id == task_id) goto done;
+        if (owned && owned->owner_id == task_id) { rc = -4; goto done; }
     }
     busy = runtime_resource_request_busy_locked(lock, request, NULL);
     for (waiter = lock->waiters_head; waiter; waiter = waiter->next) {
@@ -3822,12 +3879,12 @@ static int runtime_resource_lock_acquire(FlatRuntime *runtime, FlatTaskId task_i
         goto done;
     }
     if (try_only) { rc = 1; goto done; }
-    if (runtime_task_owns_channel_transaction(runtime, task_id)) goto done;
+    if (runtime_task_owns_channel_transaction(runtime, task_id)) { rc = -8; goto done; }
     if (runtime_resource_collect_blockers_locked(lock, request, earlier,
                                                  &blockers, &blocker_count) != 0) goto done;
     for (blocker_index = 0; blocker_index < blocker_count; ++blocker_index) {
         if (blockers[blocker_index] == task_id ||
-            runtime_wait_would_cycle(runtime, task_id, blockers[blocker_index])) goto done;
+            runtime_wait_would_cycle(runtime, task_id, blockers[blocker_index])) { rc = -7; goto done; }
     }
     waiter = (FlatRuntimeResourceWaiter *)calloc(1, sizeof *waiter);
     if (!waiter) goto done;
@@ -3886,7 +3943,8 @@ static int runtime_task_native_sync_rl_unlock(void *user, uint64_t task_id,
     runtime_lock(runtime);
     task = runtime_find_task(runtime, task_id);
     lock = runtime_find_resource_lock_locked(runtime, lock_id);
-    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING || !lock ||
+    if (!lock) { rc = -2; goto done; }
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
         runtime_resource_add_user_locked(lock, task_id) != 0) goto done;
     for (i = 0; i < key_count; ++i) {
         FlatRuntimeResourceKey probe;
@@ -3899,8 +3957,8 @@ static int runtime_task_native_sync_rl_unlock(void *user, uint64_t task_id,
         probe.string_length = keys[i].string_length;
         for (owned = lock->owned; owned; owned = owned->owned_next)
             if (runtime_resource_key_equal(owned, &probe) && owned->owner_id == task_id) break;
-        if (!owned) goto done;
-        for (size_t j = 0; j < i; ++j) if (remove[j] == owned) goto done;
+        if (!owned) { rc = -5; goto done; }
+        for (size_t j = 0; j < i; ++j) if (remove[j] == owned) { rc = -3; goto done; }
         remove[i] = owned;
     }
     for (i = 0; i < key_count; ++i) {
@@ -3933,23 +3991,248 @@ static int runtime_task_native_sync_rl_close(void *user, uint64_t task_id,
     for (link = &runtime->resource_locks; *link && (*link)->id != lock_id;
          link = &(*link)->next) { }
     lock = *link;
-    if (!lock || lock->owned || lock->waiters_head) {
+    if (!lock) { runtime_unlock(runtime); return -2; }
+    if (lock->owned || lock->waiters_head) {
         runtime_unlock(runtime);
-        return -1;
+        return -6;
     }
     for (ref = lock->users; ref; ref = ref->next) {
         if (ref->task_id == task_id) caller_is_user = 1;
         else other_users = 1;
     }
-    if (!caller_is_user || other_users) {
-        runtime_unlock(runtime);
-        return -1;
-    }
+    if (!caller_is_user) { runtime_unlock(runtime); return -9; }
+    if (other_users) { runtime_unlock(runtime); return -10; }
     *link = lock->next;
     if (runtime->resource_lock_count) runtime->resource_lock_count--;
     runtime_unlock(runtime);
     runtime_resource_lock_free(lock);
     return 0;
+}
+
+static int runtime_resource_probe_locked(FlatRuntime *runtime, uint64_t task_id,
+                                         uint64_t lock_id, const char *name_space,
+                                         const FlatSyncKey *key, int own_only,
+                                         int *out_locked) {
+    FlatRuntimeResourceLock *lock;
+    FlatRuntimeResourceKey probe;
+    FlatRuntimeResourceKey *owned;
+    if (!runtime || !task_id || !lock_id || !name_space || !name_space[0] ||
+        !key || !out_locked) return -3;
+    memset(&probe, 0, sizeof probe);
+    probe.name_space = (char *)name_space;
+    probe.type = key->type;
+    probe.number = key->number;
+    probe.string = (char *)key->string;
+    probe.string_length = key->string_length;
+    if ((probe.type != 1 && probe.type != 2) ||
+        (probe.type == 1 && !isfinite(probe.number)) ||
+        (probe.type == 2 && (!probe.string || !probe.string_length ||
+         probe.string_length > 255 || memchr(probe.string, '\0', probe.string_length)))) return -3;
+    runtime_lock(runtime);
+    lock = runtime_find_resource_lock_locked(runtime, lock_id);
+    if (!lock) { runtime_unlock(runtime); return -2; }
+    owned = runtime_resource_find_owned_locked(lock, &probe);
+    *out_locked = owned && owned->owner_id != 0 && (!own_only || owned->owner_id == task_id);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+static int runtime_task_native_sync_rl_is_locked(void *user, uint64_t task_id,
+                                                  uint64_t lock_id, const char *name_space,
+                                                  const FlatSyncKey *key, int *out_locked) {
+    return runtime_resource_probe_locked((FlatRuntime *)user, task_id, lock_id,
+                                         name_space, key, 0, out_locked);
+}
+
+static int runtime_task_native_sync_rl_has_lock(void *user, uint64_t task_id,
+                                                 uint64_t lock_id, const char *name_space,
+                                                 const FlatSyncKey *key, int *out_locked) {
+    return runtime_resource_probe_locked((FlatRuntime *)user, task_id, lock_id,
+                                         name_space, key, 1, out_locked);
+}
+
+
+static FlatRuntimeWaitGroup *runtime_find_wait_group_locked(FlatRuntime *runtime, uint64_t id) {
+    FlatRuntimeWaitGroup *g;
+    for (g = runtime ? runtime->wait_groups : NULL; g; g = g->next) if (g->id == id) return g;
+    return NULL;
+}
+static void runtime_waitgroup_free_locked(FlatRuntime *runtime, FlatRuntimeWaitGroup *g) {
+    FlatRuntimeWaitGroup **link; FlatRuntimeWaitGroupTask *e; FlatRuntimeWaitGroupWaiter *w;
+    if (!runtime || !g) return;
+    for (link = &runtime->wait_groups; *link && *link != g; link = &(*link)->next) { }
+    if (*link != g) return;
+    *link = g->next; if (runtime->wait_group_count) runtime->wait_group_count--;
+    while ((e = g->tasks) != NULL) { g->tasks = e->next; free(e); }
+    while ((w = g->waiters_head) != NULL) { g->waiters_head = w->next; free(w); }
+    free(g);
+}
+static void runtime_waitgroup_wake_waiters_locked(FlatRuntime *runtime, FlatRuntimeWaitGroup *g) {
+    FlatRuntimeWaitGroupWaiter *w;
+    if (!runtime || !g || !g->closed || g->remaining) return;
+    w = g->waiters_head; g->waiters_head = g->waiters_tail = NULL;
+    while (w) {
+        FlatRuntimeWaitGroupWaiter *next = w->next;
+        FlatTaskRecord *task = runtime_find_task(runtime, w->task_id);
+        if (task && task->waiting_wait_group == g && task->state == FLAT_TASK_WAITING &&
+            !task->cleanup_owned) {
+            task->waiting_on = 0; task->waiting_channel_id = 0; task->waiting_mutex_id = 0;
+            free(task->waiting_resource_blockers); task->waiting_resource_blockers = NULL;
+            task->waiting_resource_blocker_count = 0; task->state = FLAT_TASK_RUNNABLE;
+            (void)runtime_dispatch_enqueue_locked(runtime, task);
+        }
+        free(w); w = next;
+    }
+}
+static void runtime_waitgroup_remove_waiter_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
+    FlatRuntimeWaitGroup *g; FlatRuntimeWaitGroupWaiter **link, *w;
+    if (!runtime || !task || !(g = task->waiting_wait_group)) return;
+    for (link = &g->waiters_head; *link && (*link)->task_id != task->id; link = &(*link)->next) { }
+    w = *link;
+    if (w) {
+        *link = w->next;
+        if (g->waiters_tail == w) {
+            FlatRuntimeWaitGroupWaiter *tail = g->waiters_head;
+            while (tail && tail->next) tail = tail->next;
+            g->waiters_tail = tail;
+        }
+        free(w);
+    }
+    if (g->active_waiters) g->active_waiters--;
+    task->waiting_wait_group = NULL; task->waiting_on = 0;
+    free(task->waiting_resource_blockers); task->waiting_resource_blockers = NULL;
+    task->waiting_resource_blocker_count = 0;
+}
+static void runtime_waitgroup_record_terminal(FlatRuntimeWaitGroup *g,
+                                               FlatRuntimeWaitGroupTask *e,
+                                               FlatTaskState state, int termination) {
+    if (!g || !e || e->completed) return;
+    e->completed = 1; e->state = state; e->termination = termination;
+    if (g->remaining) g->remaining--;
+    if (state == FLAT_TASK_COMPLETED) g->completed_count++;
+    else if (state == FLAT_TASK_CANCELLED) g->cancelled_count++;
+    else if (state == FLAT_TASK_FAILED) {
+        g->failed_count++; if (termination == FLAT_TERM_PANIC) g->panicked_count++;
+    }
+}
+static void runtime_waitgroup_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
+    FlatRuntimeWaitGroup *g;
+    if (!runtime || !task || !runtime_task_is_terminal(task)) return;
+    for (g = runtime->wait_groups; g; g = g->next) {
+        FlatRuntimeWaitGroupTask *e;
+        for (e = g->tasks; e; e = e->next) if (e->task_id == task->id && !e->completed) {
+            runtime_waitgroup_record_terminal(g, e, task->state, task->result.termination);
+            runtime_waitgroup_wake_waiters_locked(runtime, g); break;
+        }
+    }
+}
+static int runtime_task_native_sync_wg_create(void *user, uint64_t task_id, uint64_t *out_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeWaitGroup *g; FlatTaskRecord *task;
+    uint64_t id;
+    if (!runtime || !task_id || !out_id || !(g = (FlatRuntimeWaitGroup *)calloc(1, sizeof *g))) return -1;
+    runtime_lock(runtime); task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING || !runtime->next_mutex_id) {
+        runtime_unlock(runtime); free(g); return -1;
+    }
+    id = runtime->next_mutex_id++;
+    if (id > UINT64_C(9007199254740991)) { runtime_unlock(runtime); free(g); return -1; }
+    g->id = id; g->next = runtime->wait_groups; runtime->wait_groups = g;
+    runtime->wait_group_count++; *out_id = id; runtime_unlock(runtime); return 0;
+}
+static int runtime_task_native_sync_wg_add(void *user, uint64_t task_id, uint64_t group_id,
+                                            const uint64_t *ids, size_t count) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeWaitGroupTask **nodes = NULL, *e;
+    FlatRuntimeWaitGroup *g; FlatTaskRecord *caller, *target; size_t i, j; int rc = -1;
+    if (!runtime || !task_id || !group_id || !ids || !count || count > 4096) return -3;
+    nodes = (FlatRuntimeWaitGroupTask **)calloc(count, sizeof *nodes); if (!nodes) return -1;
+    for (i = 0; i < count; ++i) {
+        nodes[i] = (FlatRuntimeWaitGroupTask *)calloc(1, sizeof *nodes[i]);
+        if (!nodes[i]) goto done;
+        nodes[i]->task_id = ids[i];
+        for (j = 0; j < i; ++j) if (ids[j] == ids[i]) { rc = -4; goto done; }
+    }
+    runtime_lock(runtime); caller = runtime_find_task(runtime, task_id);
+    g = runtime_find_wait_group_locked(runtime, group_id);
+    if (!g) { rc = -2; goto unlock; }
+    if (!caller || caller->cleanup_owned || caller->state != FLAT_TASK_RUNNING) goto unlock;
+    if (g->closed) { rc = -5; goto unlock; }
+    for (i = 0; i < count; ++i) {
+        target = runtime_find_task(runtime, ids[i]);
+        if (!target || target->cleanup_owned) { rc = -3; goto unlock; }
+        for (e = g->tasks; e; e = e->next) if (e->task_id == ids[i]) { rc = -4; goto unlock; }
+    }
+    for (i = 0; i < count; ++i) {
+        target = runtime_find_task(runtime, ids[i]); e = nodes[i]; nodes[i] = NULL;
+        e->next = g->tasks; g->tasks = e; g->task_count++; g->remaining++;
+        if (runtime_task_is_terminal(target))
+            runtime_waitgroup_record_terminal(g, e, target->state, target->result.termination);
+    }
+    rc = 0;
+unlock:
+    runtime_unlock(runtime);
+done:
+    for (i = 0; i < count; ++i) {
+        free(nodes[i]);
+    }
+    free(nodes);
+    return rc;
+}
+static int runtime_task_native_sync_wg_close(void *user, uint64_t task_id, uint64_t group_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeWaitGroup *g; FlatTaskRecord *task; int rc = -1;
+    if (!runtime || !task_id || !group_id) return -1;
+    runtime_lock(runtime); task = runtime_find_task(runtime, task_id);
+    g = runtime_find_wait_group_locked(runtime, group_id);
+    if (!g) rc = -2;
+    else if (task && !task->cleanup_owned && task->state == FLAT_TASK_RUNNING) {
+        if (g->closed) rc = -3;
+        else { g->closed = 1; runtime_waitgroup_wake_waiters_locked(runtime, g); rc = 0; }
+    }
+    runtime_unlock(runtime); return rc;
+}
+static int runtime_task_native_sync_wg_wait(void *user, uint64_t task_id, uint64_t group_id,
+                                             FlatSyncWaitGroupResult *out) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeWaitGroup *g;
+    FlatRuntimeWaitGroupTask *e; FlatRuntimeWaitGroupWaiter *w = NULL;
+    FlatTaskRecord *task; FlatTaskId *blockers = NULL; size_t count = 0, i = 0; int rc = -1;
+    if (!runtime || !task_id || !group_id || !out) return -1;
+    memset(out, 0, sizeof *out); runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id); g = runtime_find_wait_group_locked(runtime, group_id);
+    if (!g) { rc = -2; goto done; }
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING) goto done;
+    if (!g->closed) { rc = -3; goto done; }
+    if (!g->remaining) {
+        out->total = g->task_count; out->completed = g->completed_count;
+        out->failed = g->failed_count; out->cancelled = g->cancelled_count;
+        out->panicked = g->panicked_count;
+        if (task->waiting_wait_group == g) {
+            task->waiting_wait_group = NULL; if (g->active_waiters) g->active_waiters--;
+        }
+        if (!g->active_waiters) runtime_waitgroup_free_locked(runtime, g);
+        rc = 0; goto done;
+    }
+    if (runtime_task_owns_channel_transaction(runtime, task_id)) { rc = -6; goto done; }
+    for (e = g->tasks; e; e = e->next) if (!e->completed) {
+        if (e->task_id == task_id) { rc = -4; goto done; }
+        count++;
+    }
+    if (!count || count > SIZE_MAX / sizeof *blockers) goto done;
+    blockers = (FlatTaskId *)calloc(count, sizeof *blockers); if (!blockers) goto done;
+    for (e = g->tasks; e; e = e->next) if (!e->completed) {
+        if (runtime_wait_would_cycle(runtime, task_id, e->task_id)) { rc = -5; goto done; }
+        blockers[i++] = e->task_id;
+    }
+    w = (FlatRuntimeWaitGroupWaiter *)calloc(1, sizeof *w); if (!w) goto done;
+    w->task_id = task_id;
+    if (g->waiters_tail) g->waiters_tail->next = w; else g->waiters_head = w;
+    g->waiters_tail = w; w = NULL; g->active_waiters++;
+    task->waiting_wait_group = g; task->waiting_on = blockers[0];
+    free(task->waiting_resource_blockers); task->waiting_resource_blockers = blockers;
+    task->waiting_resource_blocker_count = count; blockers = NULL;
+    task->waiting_channel_id = 0; task->waiting_mutex_id = 0;
+    task->timer_waiting = 0; task->wake_at_ms = 0; task->state = FLAT_TASK_WAITING;
+    runtime_dispatch_dequeue_locked(runtime, task); rc = 1;
+done:
+    runtime_unlock(runtime); free(blockers); free(w); return rc;
 }
 
 static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime,
@@ -4388,6 +4671,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
         return -1;
     }
     task->result = cancel_result;
+    runtime_waitgroup_remove_waiter_locked(runtime, task);
     task->cancel_requested = 0;
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
@@ -4398,6 +4682,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     runtime_release_task_mutex_refs_locked(runtime, id);
     runtime_release_task_resource_refs_locked(runtime, id);
     task->state = FLAT_TASK_CANCELLED;
+    runtime_waitgroup_task_finished_locked(runtime, task);
     runtime_event_handler_task_finished_locked(runtime, task);
     task->cleanup_owned = 0;
     runtime_wake_waiters_locked(runtime, id);
@@ -4424,6 +4709,7 @@ static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
 static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *task,
                                          const FlatVmResult *cancel_result) {
     task->result = *cancel_result;
+    runtime_waitgroup_remove_waiter_locked(runtime, task);
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
     task->timer_waiting = 0;
@@ -4435,6 +4721,7 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     runtime_release_task_mutex_refs_locked(runtime, task->id);
     runtime_release_task_resource_refs_locked(runtime, task->id);
     task->state = FLAT_TASK_CANCELLED;
+    runtime_waitgroup_task_finished_locked(runtime, task);
     runtime_event_handler_task_finished_locked(runtime, task);
     task->cancel_requested = 0;
     task->cleanup_owned = 0;
@@ -4685,6 +4972,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             task->cancel_requested = 0;
         }
         if (runtime_task_is_terminal(task)) {
+            runtime_waitgroup_task_finished_locked(runtime, task);
             task->timer_waiting = 0;
             task->wake_at_ms = 0;
             runtime_event_handler_task_finished_locked(runtime, task);
@@ -6413,6 +6701,22 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
         runtime->ws_server_registry = NULL;
     }
 #endif
+    while (runtime->wait_groups) {
+        FlatRuntimeWaitGroup *group = runtime->wait_groups;
+        FlatRuntimeWaitGroupTask *entry;
+        FlatRuntimeWaitGroupWaiter *waiter;
+        runtime->wait_groups = group->next;
+        while ((entry = group->tasks) != NULL) {
+            group->tasks = entry->next;
+            free(entry);
+        }
+        while ((waiter = group->waiters_head) != NULL) {
+            group->waiters_head = waiter->next;
+            free(waiter);
+        }
+        free(group);
+    }
+    runtime->wait_group_count = 0;
     flat_host_config_destroy(&runtime->host);
 #if FLAT_WITH_WEBSOCKET
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;

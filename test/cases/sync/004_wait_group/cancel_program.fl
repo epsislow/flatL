@@ -1,0 +1,23 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  group = sync.wgCreate()
+  child = task.spawn(#long_worker)
+  sync.wgAdd(group, [child])
+  sync.wgClose(group)
+  waiter = task.spawn(#waiter, group)
+  summary = sync.wgWait(group)
+  channel.set(shared, 'cancelled', summary.cancelled)
+  channel.set(shared, 'completed', summary.completed)
+  OK
+
+#long_worker
+  task.sleep(10000)
+  OK
+
+#waiter(group)
+  result = sync.wgWait(group)
+  OK

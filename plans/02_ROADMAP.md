@@ -2591,9 +2591,9 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 **Archive 520 boundary:** runtime external peers are implemented and tested with a deterministic transport double. FLEditor's persisted routing policy is not yet active in the runtime and the browser FLT1 client is not yet wired to these peer callbacks. See [Plan 128](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md).
 
 
-## Synchronization module — archive 542
+## Synchronization module — archive 545
 
-Phase I is now underway through the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Archive 542 implements Stage 541, the first public runtime-owned Mutex (`sync.mx*`), including scheduler-aware FIFO handoff, wait-graph edges, poison/recovery, handle lifetime and native worker contention. `flvm#176` passed 20 consecutive invocations, and the focused task/Channel/worker regression set passed 16/16. Next are Stage 542 Named Locks (`nl`), Stage 543 namespace+keys Resource Locks (`rl`), then WaitGroup, Once, Atomic and cross-primitive stress. Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II. ASan/UBSan, TSAN and actual Emscripten linking for this new primitive remain open.
+Phase I is underway through the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Archive 545 contains the runtime-owned Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) primitives, including scheduler-aware FIFO handoff, wait-graph edges, ownership cleanup, multi-key atomicity, read-only ownership probes and distinct PANIC diagnostics. The tests were initially added to `flvm`; Archive 546 moves them to the dedicated `sync` test suite (`sync#001-003`), separate from general `flvm` coverage. Archive 547 implements Stage 544 WaitGroup (`wg`); next are Once, Atomic and cross-primitive stress. Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II. ASan/UBSan, TSAN and actual Emscripten linking remain open.
 
 
 ## Synchronization module — archive 543
@@ -2601,7 +2601,7 @@ Phase I is now underway through the authoritative [Sync phased plan](141_SYNC_PH
 Archive 543 implements Stage 542, runtime-wide Named Locks (`sync.nlLock`,
 `sync.nlTryLock`, `sync.nlUnlock`). Names are case-sensitive strings, task-owned,
 FIFO and scheduler-aware; busy try-lock returns false, owner termination
-releases the name, and idle entries are reclaimed. `flvm#177` covers
+releases the name, and idle entries are reclaimed. `sync#002` covers
 cooperative FIFO, worker-pool contention, try-lock, independent names,
 ownership errors, failure cleanup and wait-cycle detection. Next is Stage 543
 Resource Locks (`rl`) using namespace + keys and atomic all-or-nothing
@@ -2609,15 +2609,25 @@ acquisition. WaitGroup, Once and Atomic follow. Read/Write Lock (`rw`) and
 Barrier (`br`) remain deferred to Phase II.
 
 
-## Sync implementation progress — Archive 544
+## Sync test suite separation — Archive 546
+
+The Mutex, Named Lock and Resource Lock regression cases have been moved from
+`test/cases/flvm/` into `test/cases/sync/` as `sync#001-003`. Their case IDs are
+now local to the dedicated suite. The native C helper targets in the Makefile,
+test commands, implementation plans and generated documentation were updated.
+`bin/run_tests sync -v -e` passes 3/3. The general FLVM suite now contains 175
+cases and passed in bounded segments; the three synchronization cases pass
+separately in `sync`.
+
+## Sync implementation progress — Archive 546
 
 - [x] Stage 541 — `mx` Mutex (Archive 542; Plan 142).
 - [x] Stage 542 — `nl` Named Locks (Archive 543; Plan 143).
-- [x] Stage 543 — `rl` Resource Locks (Archive 544; Plan 144).
-- [ ] Stage 544 — `wg` WaitGroup, task-ID based (`wgAdd`, `wgClose`, `wgWait`).
-- [ ] Stage 545 — `oc` Once.
-- [ ] Stage 546 — `at` Atomic.
-- [ ] Stage 547 — cross-primitive lifecycle integration.
-- [ ] Stage 548 — stress, sanitizer and portability validation.
+- [x] Stage 543 — `rl` Resource Locks (Archive 544; API probes and PANIC refinement in Archive 545; Plan 144).
+- [x] Stage 544 — `wg` WaitGroup, task-ID based (`wgAdd`, `wgClose`, `wgWait`) (Archive 547; see Plan 145).
+- [ ] Stage 545 — `oc` Once (next implementation archive 548).
+- [ ] Stage 546 — `at` Atomic (planned archive 549).
+- [ ] Stage 547 — cross-primitive lifecycle integration (planned archive 550).
+- [ ] Stage 548 — stress, sanitizer and portability validation (planned archive 551).
 - [ ] Phase II — `rw` Read/Write Lock and `br` Barrier, deferred until Phase I
       is complete and validated.

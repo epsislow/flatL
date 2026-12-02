@@ -1,0 +1,94 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  group = sync.wgCreate()
+  first = task.spawn(#success_worker)
+  second = task.spawn(#fail_worker)
+  third = task.spawn(#panic_worker)
+  sync.wgAdd(group, [first, second])
+  sync.wgAdd(group, [third])
+  sync.wgClose(group)
+  summary = sync.wgWait(group)
+  channel.set(shared, 'total', summary.total)
+  channel.set(shared, 'completed', summary.completed)
+  channel.set(shared, 'failed', summary.failed)
+  channel.set(shared, 'cancelled', summary.cancelled)
+  channel.set(shared, 'panicked', summary.panicked)
+
+  terminalGroup = sync.wgCreate()
+  alreadyDone = task.spawn(#success_worker)
+  task.wait(alreadyDone)
+  sync.wgAdd(terminalGroup, [alreadyDone])
+  sync.wgClose(terminalGroup)
+  terminalSummary = sync.wgWait(terminalGroup)
+  channel.set(shared, 'terminal_completed', terminalSummary.completed)
+
+  emptyGroup = sync.wgCreate()
+  sync.wgClose(emptyGroup)
+  emptySummary = sync.wgWait(emptyGroup)
+  channel.set(shared, 'empty_total', emptySummary.total)
+
+  multiGroup = sync.wgCreate()
+  slow = task.spawn(#slow_worker)
+  sync.wgAdd(multiGroup, [slow])
+  sync.wgClose(multiGroup)
+  waiterOne = task.spawn(#waiter, multiGroup, shared, 'waiter_one')
+  waiterTwo = task.spawn(#waiter, multiGroup, shared, 'waiter_two')
+  task.wait(waiterOne)
+  task.wait(waiterTwo)
+
+  closedGroup = sync.wgCreate()
+  sync.wgClose(closedGroup)
+  badAdd = task.spawn(#add_after_close, closedGroup)
+  task.wait(badAdd)
+  openGroup = sync.wgCreate()
+  badWait = task.spawn(#wait_before_close, openGroup)
+  task.wait(badWait)
+  sync.wgClose(openGroup)
+  duplicateGroup = sync.wgCreate()
+  duplicateTask = task.spawn(#success_worker)
+  sync.wgAdd(duplicateGroup, [duplicateTask])
+  duplicateAdd = task.spawn(#duplicate_add, duplicateGroup, duplicateTask)
+  task.wait(duplicateAdd)
+  sync.wgClose(duplicateGroup)
+  duplicateSummary = sync.wgWait(duplicateGroup)
+  channel.set(shared, 'duplicate_count', duplicateSummary.total)
+  task.wait(duplicateTask)
+  OK
+
+#success_worker
+  task.sleep(2)
+  OK
+
+#fail_worker
+  task.sleep(5)
+  FAIL
+
+#panic_worker
+  openGroup = sync.wgCreate()
+  sync.wgWait(openGroup)
+  OK
+
+#slow_worker
+  task.sleep(20)
+  OK
+
+#waiter(group, shared, key)
+  result = sync.wgWait(group)
+  channel.set(shared, key, result.total)
+  OK
+
+#add_after_close(group)
+  sync.wgAdd(group, [1])
+  OK
+
+#wait_before_close(group)
+  result = sync.wgWait(group)
+  OK
+
+#duplicate_add(group, taskId)
+  sync.wgAdd(group, [taskId])
+  OK

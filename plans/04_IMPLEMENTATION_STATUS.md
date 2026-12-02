@@ -3351,15 +3351,15 @@ behavior remains unchanged when no external provider is installed.
   owners terminate without unlocking.
 - Added explicit poison recovery: a subsequent owner observes `POISONED`,
   repairs protected data, calls `mxRecover`, and unlocks to restore `UNLOCKED`.
-  Both owner failure and owner cancellation are covered by `flvm#176`.
-- Added `flvm#176` for cooperative FIFO handoff, native worker contention,
+  Both owner failure and owner cancellation are covered by `sync#001`.
+- Added `sync#001` for cooperative FIFO handoff, native worker contention,
   poison recovery after owner failure/cancellation, non-owner unlock, recursive
   lock, close/reference lifetime, wait-cycle rejection, queued-waiter
   cancellation, one-shot adapter cleanup, and execution of the FLEditor Mutex
   example. Added `doc_src/natives/sync.md`, Plan 142, and the example itself.
 - Validation: `make -j2` PASS; `make docs` PASS (83 sections);
-  `bin/run_tests 'flvm[176]' -v -e` PASS 1/1 and 20 consecutive runner
-  invocations PASS; `bin/run_tests 'flvm[22-29,39-44,101,176]' -v -e` PASS
+  `bin/run_tests 'sync[1]' -v -e` PASS 1/1 and 20 consecutive runner
+  invocations PASS; `bin/run_tests 'flvm[22-29,39-44,101] + sync[1]' -v -e` PASS
   16/16. An ASan/UBSan rebuild exceeded the available command limit before
   producing a test binary; no sanitizer pass is claimed. TSAN and actual
   Emscripten linking remain open.
@@ -3381,7 +3381,7 @@ behavior remains unchanged when no external provider is installed.
 - Added non-owner and recursive-acquisition rejection, try-lock false-on-busy,
   independent-name behavior, owner terminal cleanup, waiter cancellation
   cleanup, deadlock cycle detection and idle registry-entry reclamation.
-- Added `flvm#177`, `doc_src/natives/sync.md` Named Locks documentation, the
+- Added `sync#002`, `doc_src/natives/sync.md` Named Locks documentation, the
   Task Runtime Model archive entry, Plan 143 and the FLEditor example
   `task_channel/named_lock.fl`.
 - Initial API has no timeout argument; timed acquisition is deferred. Named
@@ -3406,15 +3406,94 @@ behavior remains unchanged when no external provider is installed.
 - Added runtime handle references, close validation, direct spawn argument
   transfer, waiter/owner terminal cleanup, cancellation handoff and worker-pool
   contention. Resource Locks do not poison after owner death.
-- Added `flvm#178`, `doc_src/natives/sync.md` Resource Locks documentation,
+- Added `sync#003`, `doc_src/natives/sync.md` Resource Locks documentation,
   Plan 144 and the FLEditor example `task_channel/resource_lock.fl`.
 - Validation: `make -j2` PASS; `make docs` PASS (83 sections);
-  `flvm#178` PASS plus five consecutive reruns (5/5);
-  `flvm[176-178]` PASS; broader focused regression
-  `flvm[22-29,39-44,101,176-178]` PASS (18/18). `flvm#178`
+  `sync#003` PASS plus five consecutive reruns (5/5);
+  `sync[1-3]` PASS; broader focused regression
+  `flvm[22-29,39-44,101] + sync[1-3]` PASS (18/18). `sync#003`
   covers cooperative/four-worker contention, all-or-nothing sets, namespace
   and key-type isolation, partial unlock, duplicate rejection, non-owner
   unlock, close/reference lifetime, deadlock, FAIL/CANCEL cleanup, one-shot
   runtime cleanup and the FLEditor example.
 - ASan/UBSan and TSAN were not run. Actual Emscripten/WASM rebuild and browser
   execution remain open because `emcc` is unavailable in this environment.
+
+
+## Archive 545 — Resource Lock probes and PANIC taxonomy
+
+- Extended the Resource Lock API with `sync.rlIsLocked(lockId, namespace, key)`
+  and `sync.rlHasLock(lockId, namespace, key)`. Both return instantaneous BOOL
+  snapshots without acquiring, reserving or waiting for the resource.
+- Refined runtime failure codes and native diagnostics so invalid handles,
+  namespaces, key lists/keys, duplicate keys, recursive acquisition, non-owner
+  unlock, busy/referenced close, deadlock and Channel-transaction wait rejection
+  have distinct PANIC identifiers.
+- Kept `rlUnlock` atomic: the complete key list is validated before any owned
+  key is released. The tests now assert exact PANIC diagnostics for non-owner
+  unlock, duplicate keys, recursive lock, deadlock, close-busy,
+  close-referenced and Channel-transaction wait rejection cases.
+- Extended `sync#003` to test `rlIsLocked`/`rlHasLock` before acquisition, while
+  held by the caller, while held by another task, and after release.
+- Updated `doc_src/natives/sync.md`, Plan 144 and Plan 141.
+- Validation: `make -j2` PASS; `make docs` PASS (84 sections); `sync[3]` PASS
+  with five consecutive reruns before the final Channel-guard addition, then
+  PASS again after that addition; `sync[1-3]` PASS; the broader focused
+  regression `flvm[22-29,39-44,101] + sync[1-3]` PASS (18/18).
+- All 178 default FLVM cases passed when run in bounded segments
+  (`1-54`, `55`, `56-80`, `81-120`, `121-155`, `156-178`). A single monolithic
+  `bin/run_tests flvm` invocation exceeded the environment timeout, so the
+  full suite was completed as segmented runs instead.
+- ASan/UBSan, TSAN and Emscripten/WASM validation remain open.
+
+
+## Archive 546 — Dedicated synchronization test suite
+
+- Moved the existing Mutex, Named Lock and Resource Lock integration tests out
+  of `test/cases/flvm/` into `test/cases/sync/` as `001_mutex`,
+  `002_named_lock` and `003_resource_lock`. Their suite IDs are now 1–3 under
+  `sync`, with no change to the tested runtime behavior.
+- Updated the three `case.toml` suite declarations and IDs, all test source
+  paths in the cases and Makefile native helper targets, the test README,
+  `doc_src/natives/sync.md`, Task Runtime Model references, implementation
+  plans and roadmap.
+- Added a dedicated synchronization-suite section with documented commands:
+  `bin/run_tests sync -v` and `bin/run_tests 'sync[1-3]' -v -e`.
+- Validation: `make docs` PASS (84 sections); `sync[1-3]` PASS (3/3);
+  all 175 current `flvm` cases PASS in bounded segments (`1-35`, `36-70`,
+  `71-105`, `106-140`, `141-175`). The first `71-105` run exposed a missing
+  executable bit in the extracted shell-script snapshot; after restoring
+  script permissions, that segment passed. The first `141-175` run exposed
+  the same archive permission issue for the relay binary and its example
+  config; after restoring their intended permissions, the full segment
+  passed. The monolithic `flvm` invocation exceeded the environment timeout,
+  so the complete suite was validated in bounded segments.
+- No WaitGroup implementation is included in this archive. Stage 544
+  (`sync.wg*`) is the next implementation stage, planned for Archive 547.
+
+
+## Archive 547 — Sync WaitGroup (`wg`)
+
+- Implemented `sync.wgCreate()`, `sync.wgAdd(waitGroupId, taskIdsList)`,
+  `sync.wgClose(waitGroupId)` and scheduler-aware `sync.wgWait(waitGroupId)`.
+- Registration is task-ID based and atomic per Add call. Unknown IDs and
+  duplicate registration within/across Add calls are rejected. Already
+  terminal tasks are recorded immediately. Close seals registration.
+- Wait requires a closed group, supports multiple simultaneous waiters, and
+  wakes all of them only when every registered task is terminal. It rejects
+  self-membership, wait-graph cycles and waits while a Channel transaction is
+  open. Waiter cancellation removes its queue entry.
+- `wgWait` returns `{total, completed, failed, cancelled, panicked}`.
+  `failed` includes PANIC and `panicked` is its subset. Per-task diagnostics
+  remain available through `task.result(taskId)` while the task record exists.
+  The group is reclaimed after the final concurrent waiter returns; a
+  completed group never waited remains until runtime teardown.
+- Added `sync#004`, source/FLEditor examples and a native runtime helper.
+  Focused coverage includes atomic rollback, invalid IDs, duplicate IDs,
+  repeated Close, self-wait and Channel-transaction rejection, task
+  success/FAIL/PANIC/CANCEL, terminal-before-Add, empty groups, multiple
+  waiters, waiter cancellation, cooperative scheduling and native worker-pool
+  scheduling.
+- Validation: `make -j2` PASS; `make docs` PASS; `sync[4]` PASS.
+- Full `sync` and FLVM suites are intentionally left to the user.
+- Next: Stage 545 Once (`oc`), planned for Archive 548.

@@ -17,6 +17,14 @@ typedef struct FlatSyncKey {
     size_t string_length;
 } FlatSyncKey;
 
+typedef struct FlatSyncWaitGroupResult {
+    size_t total;
+    size_t completed;
+    size_t failed;
+    size_t cancelled;
+    size_t panicked;
+} FlatSyncWaitGroupResult;
+
 typedef struct FlatTaskNativeBridge {
     void *user;
     uint64_t task_id;
@@ -75,6 +83,18 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_rl_unlock)(void *user, uint64_t task_id, uint64_t lock_id,
                           const char *name_space, const FlatSyncKey *keys, size_t key_count);
     int (*sync_rl_close)(void *user, uint64_t task_id, uint64_t lock_id);
+    /* Read-only snapshots: 0=success, out_locked is 0/1, negative=panic cause. */
+    int (*sync_rl_is_locked)(void *user, uint64_t task_id, uint64_t lock_id,
+                             const char *name_space, const FlatSyncKey *key, int *out_locked);
+    int (*sync_rl_has_lock)(void *user, uint64_t task_id, uint64_t lock_id,
+                            const char *name_space, const FlatSyncKey *key, int *out_locked);
+    /* wg_wait: 0=complete, 1=waiting/retry, negative=PANIC cause. */
+    int (*sync_wg_create)(void *user, uint64_t task_id, uint64_t *out_wait_group_id);
+    int (*sync_wg_add)(void *user, uint64_t task_id, uint64_t wait_group_id,
+                       const uint64_t *task_ids, size_t task_count);
+    int (*sync_wg_close)(void *user, uint64_t task_id, uint64_t wait_group_id);
+    int (*sync_wg_wait)(void *user, uint64_t task_id, uint64_t wait_group_id,
+                        FlatSyncWaitGroupResult *out_result);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,
                           size_t max_frame_bytes, uint64_t *out_socket_id);

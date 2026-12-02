@@ -1,0 +1,14 @@
+use native task
+use native sync
+
+#main
+  sync.nlLock('cancel:owner')
+  waiter = task.spawn(#waiter)
+  task.sleep(10000)
+  sync.nlUnlock('cancel:owner')
+  OK
+
+#waiter
+  sync.nlLock('cancel:owner')
+  sync.nlUnlock('cancel:owner')
+  OK

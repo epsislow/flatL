@@ -86,7 +86,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
-| `sync` | [sync.md](./sync.md) — scheduler-aware Mutex (`mx`) |
+| `sync` | [sync.md](./sync.md) — scheduler-aware Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) |
 
 ## WASM availability
 
@@ -121,7 +121,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `list` / `obj` | ✅ | ✅ | |
 | `vcx` / `executor` | ✅ | ✅ | |
 | `csv` | ✅ | ✅ | |
-| `sync` | ✅ | ✅ | runtime-owned Mutex; cooperative scheduler in WASM — [sync.md](./sync.md) |
+| `sync` | ✅ | ✅ | runtime-owned Mutex, Named Locks and Resource Locks; cooperative scheduler in WASM — [sync.md](./sync.md) |
 
 **Not shipped yet** (out of this matrix): `net` / `ws`, `ui.*`, pthread task workers — see [native-modules-roadmap](../../.cursor/plans/native-modules-roadmap.plan.md).
 

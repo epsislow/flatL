@@ -1,0 +1,169 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'try_result', true)
+  channel.set(shared, 'rank', 0)
+  channel.set(shared, 'fifo_first', 0)
+  channel.set(shared, 'fifo_second', 0)
+  channel.set(shared, 'independent', false)
+  channel.set(shared, 'failure_released', false)
+  channel.set(shared, 'recursive_released', false)
+  channel.set(shared, 'counter', 0)
+
+  -- A busy try-lock must return false without waiting.
+  sync.nlLock('resource:alpha')
+  tryTask = task.spawn(#try_worker, shared)
+  task.wait(tryTask)
+
+  -- Both workers queue behind the owner; handoff must preserve FIFO order.
+  first = task.spawn(#fifo_first, shared)
+  second = task.spawn(#fifo_second, shared)
+  task.sleep(10)
+  sync.nlUnlock('resource:alpha')
+  task.wait(first)
+  task.wait(second)
+
+  -- A different name is independent while alpha is still owned.
+  sync.nlLock('resource:alpha')
+  independent = task.spawn(#independent_worker, shared)
+  task.wait(independent)
+  sync.nlUnlock('resource:alpha')
+
+  -- Non-owner unlock must fail without disturbing the owner.
+  sync.nlLock('resource:non-owner')
+  badUnlock = task.spawn(#bad_unlock)
+  task.wait(badUnlock)
+  sync.nlUnlock('resource:non-owner')
+
+  -- Waiting for a Named Lock while owning a Channel transaction is rejected.
+  sync.nlLock('resource:channel-guard')
+  channelWait = task.spawn(#channel_wait_rejected, shared)
+  task.wait(channelWait)
+  sync.nlUnlock('resource:channel-guard')
+
+  -- Reentrant acquisition fails; task cleanup releases its first ownership.
+  recursive = task.spawn(#recursive_owner)
+  task.wait(recursive)
+  sync.nlTryLock('resource:recursive')
+  channel.set(shared, 'recursive_released', true)
+  sync.nlUnlock('resource:recursive')
+
+  -- A failed owner releases its named lock automatically.
+  failedOwner = task.spawn(#fail_owner)
+  task.wait(failedOwner)
+  afterFailure = task.spawn(#after_failure, shared)
+  task.wait(afterFailure)
+
+  -- Wait-cycle detection: one task is rejected, the other proceeds.
+  cycleA = task.spawn(#cycle_a)
+  cycleB = task.spawn(#cycle_b)
+  task.wait(cycleA)
+  task.wait(cycleB)
+
+  -- Real contention: all increments use one runtime-wide named lock.
+  c1 = task.spawn(#counter_worker, shared)
+  c2 = task.spawn(#counter_worker, shared)
+  c3 = task.spawn(#counter_worker, shared)
+  c4 = task.spawn(#counter_worker, shared)
+  c5 = task.spawn(#counter_worker, shared)
+  c6 = task.spawn(#counter_worker, shared)
+  c7 = task.spawn(#counter_worker, shared)
+  c8 = task.spawn(#counter_worker, shared)
+  task.wait(c1)
+  task.wait(c2)
+  task.wait(c3)
+  task.wait(c4)
+  task.wait(c5)
+  task.wait(c6)
+  task.wait(c7)
+  task.wait(c8)
+  OK
+
+#try_worker(shared)
+  got = sync.nlTryLock('resource:alpha')
+  channel.set(shared, 'try_result', got)
+  OK
+
+#fifo_first(shared)
+  sync.nlLock('resource:alpha')
+  channel.lock(shared)
+  rank = channel.var(shared, 'rank')
+  math.calc('rank + 1') -> rank
+  channel.set(shared, 'rank', rank)
+  channel.set(shared, 'fifo_first', rank)
+  channel.unlock(shared)
+  sync.nlUnlock('resource:alpha')
+  OK
+
+#fifo_second(shared)
+  sync.nlLock('resource:alpha')
+  channel.lock(shared)
+  rank = channel.var(shared, 'rank')
+  math.calc('rank + 1') -> rank
+  channel.set(shared, 'rank', rank)
+  channel.set(shared, 'fifo_second', rank)
+  channel.unlock(shared)
+  sync.nlUnlock('resource:alpha')
+  OK
+
+#independent_worker(shared)
+  sync.nlLock('resource:beta')
+  channel.set(shared, 'independent', true)
+  sync.nlUnlock('resource:beta')
+  OK
+
+#bad_unlock
+  sync.nlUnlock('resource:non-owner')
+  OK
+
+#channel_wait_rejected(shared)
+  channel.lock(shared)
+  sync.nlLock('resource:channel-guard')
+  channel.unlock(shared)
+  OK
+
+#recursive_owner
+  sync.nlLock('resource:recursive')
+  sync.nlLock('resource:recursive')
+  OK
+
+#fail_owner
+  sync.nlLock('resource:failure')
+  FAIL
+
+#after_failure(shared)
+  sync.nlLock('resource:failure')
+  channel.set(shared, 'failure_released', true)
+  sync.nlUnlock('resource:failure')
+  OK
+
+#cycle_a
+  sync.nlLock('cycle:a')
+  task.sleep(10)
+  sync.nlLock('cycle:b')
+  sync.nlUnlock('cycle:b')
+  sync.nlUnlock('cycle:a')
+  OK
+
+#cycle_b
+  sync.nlLock('cycle:b')
+  task.sleep(10)
+  sync.nlLock('cycle:a')
+  sync.nlUnlock('cycle:a')
+  sync.nlUnlock('cycle:b')
+  OK
+
+#counter_worker(shared)
+  sync.nlLock('counter:global')
+  task.sleep(1)
+  channel.lock(shared)
+  counter = channel.var(shared, 'counter')
+  math.calc('counter + 1') -> counter
+  channel.set(shared, 'counter', counter)
+  channel.unlock(shared)
+  sync.nlUnlock('counter:global')
+  OK

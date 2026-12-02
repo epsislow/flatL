@@ -3,7 +3,7 @@
 ## Status
 
 Stage 542 implementation checkpoint. `sync.nl*` is implemented and covered by
-`flvm#177`. Stage 543 Resource Locks (`rl`) is implemented in Archive 544 and
+`sync#002`. Stage 543 Resource Locks (`rl`) is implemented in Archive 544 and
 documented in Plan 144. Stage 544 WaitGroup (`wg`) is next. This plan records
 the implemented contract and validation for Archive 543.
 
@@ -66,7 +66,7 @@ when it has no owner and no waiters.
 
 ## Tests
 
-`flvm#177` covers:
+`sync#002` covers:
 
 - Cooperative same-name contention and FIFO handoff.
 - `nlTryLock` returning false while another task owns the name.
@@ -84,7 +84,7 @@ when it has no owner and no waiters.
 Run:
 
 ```bash
-bin/run_tests 'flvm[177]' -v -e
+bin/run_tests 'sync[2]' -v -e
 ```
 
 ## Validation — Archive 543
@@ -92,11 +92,11 @@ bin/run_tests 'flvm[177]' -v -e
 - `make rebuild -j2`: PASS (full native rebuild; FLEditor WASM skipped because
   Emscripten is unavailable).
 - `make docs`: PASS, 83 documentation sections generated.
-- `bin/run_tests 'flvm[177]' -v -e`: PASS 1/1.
-- `flvm#177` repeated 30 consecutive runner invocations: PASS 30/30.
+- `bin/run_tests 'sync[2]' -v -e`: PASS 1/1.
+- `sync#002` repeated 30 consecutive runner invocations: PASS 30/30.
 - Focused regression selection
-  `bin/run_tests 'flvm[22-29,39-44,101,176-177]' -v -e`: PASS 17/17.
-- `flvm#177` compiles and executes the FLEditor example in the native one-shot
+  `bin/run_tests 'flvm[22-29,39-44,101] + sync[1-2]' -v -e`: PASS 17/17.
+- `sync#002` compiles and executes the FLEditor example in the native one-shot
   runtime. Actual Emscripten/WASM rebuild and browser execution remain open.
 - ASan/UBSan and TSAN were not run for this checkpoint; no sanitizer pass is
   claimed.

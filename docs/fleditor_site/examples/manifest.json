@@ -40,6 +40,7 @@
     "tcp_server_client/main.fl",
     "tcp_server_client/server.fl",
     "tcp_server_client/client.fl",
-    "task_channel/resource_lock.fl"
+    "task_channel/resource_lock.fl",
+    "task_channel/wait_group.fl"
   ]
 }

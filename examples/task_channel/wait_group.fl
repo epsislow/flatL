@@ -1,0 +1,29 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  group = sync.wgCreate()
+
+  first = task.spawn(#worker, shared, 'first')
+  second = task.spawn(#worker, shared, 'second')
+  third = task.spawn(#worker, shared, 'third')
+
+  -- Register task IDs, then seal the group before waiting.
+  sync.wgAdd(group, [first, second])
+  sync.wgAdd(group, [third])
+  sync.wgClose(group)
+
+  summary = sync.wgWait(group)
+  channel.set(shared, 'total', summary.total)
+  channel.set(shared, 'completed', summary.completed)
+  channel.set(shared, 'failed', summary.failed)
+  channel.set(shared, 'cancelled', summary.cancelled)
+  channel.set(shared, 'panicked', summary.panicked)
+  OK
+
+#worker(shared, name)
+  task.sleep(10)
+  channel.set(shared, name, true)
+  OK

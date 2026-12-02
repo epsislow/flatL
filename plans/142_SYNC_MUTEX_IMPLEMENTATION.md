@@ -68,7 +68,7 @@ terminates before recovery/unlock, the mutex remains poisoned.
 
 ## Tests
 
-`flvm#176` exercises:
+`sync#001` exercises:
 
 - Cooperative contention and FIFO handoff under a deterministic queue order.
 - Native worker-pool contention without blocking worker threads.
@@ -85,12 +85,12 @@ terminates before recovery/unlock, the mutex remains poisoned.
 Run:
 
 ```bash
-bin/run_tests 'flvm[176]' -v -e
+bin/run_tests 'sync[1]' -v -e
 ```
 
-The final `flvm#176` case (including owner cancellation and recovery) passed 20 consecutive runner invocations. The
+The final `sync#001` case (including owner cancellation and recovery) passed 20 consecutive runner invocations. The
 focused task/Channel/worker regression selection
-`flvm[22-29,39-44,101,176]` passed 16/16. An ASan/UBSan rebuild was attempted
+`flvm[22-29,39-44,101]` and `sync[1]` passed 16/16. An ASan/UBSan rebuild was attempted
 but exceeded the available command execution limit before producing a test
 binary; no sanitizer pass is claimed. TSAN and actual Emscripten linking remain
 open. The prebuilt `docs/fleditor_site/wasm/flatl.js` and `flatl.wasm` in

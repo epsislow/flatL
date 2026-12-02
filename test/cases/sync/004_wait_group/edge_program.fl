@@ -1,0 +1,90 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+
+  unknownGroup = sync.wgCreate()
+  validUnknown = task.spawn(#success_worker)
+  badUnknown = task.spawn(#add_unknown, unknownGroup, validUnknown)
+  task.wait(badUnknown)
+  sync.wgAdd(unknownGroup, [validUnknown])
+  sync.wgClose(unknownGroup)
+  unknownSummary = sync.wgWait(unknownGroup)
+  channel.set(shared, 'unknown_total', unknownSummary.total)
+  channel.set(shared, 'unknown_completed', unknownSummary.completed)
+
+  duplicateGroup = sync.wgCreate()
+  duplicateTask = task.spawn(#success_worker)
+  badDuplicate = task.spawn(#duplicate_within, duplicateGroup, duplicateTask)
+  task.wait(badDuplicate)
+  sync.wgAdd(duplicateGroup, [duplicateTask])
+  sync.wgClose(duplicateGroup)
+  duplicateSummary = sync.wgWait(duplicateGroup)
+  channel.set(shared, 'duplicate_total', duplicateSummary.total)
+
+  closeGroup = sync.wgCreate()
+  sync.wgClose(closeGroup)
+  badClose = task.spawn(#close_twice, closeGroup)
+  task.wait(badClose)
+  closeSummary = sync.wgWait(closeGroup)
+  channel.set(shared, 'close_total', closeSummary.total)
+
+  selfGroup = sync.wgCreate()
+  sync.nlLock('wg:self-gate')
+  selfWaiter = task.spawn(#self_wait, selfGroup)
+  sync.wgAdd(selfGroup, [selfWaiter])
+  sync.wgClose(selfGroup)
+  sync.nlUnlock('wg:self-gate')
+  task.wait(selfWaiter)
+  selfSummary = sync.wgWait(selfGroup)
+  channel.set(shared, 'self_failed', selfSummary.failed)
+  channel.set(shared, 'self_panicked', selfSummary.panicked)
+
+  channelGroup = sync.wgCreate()
+  sync.nlLock('wg:channel-gate')
+  channelWaiter = task.spawn(#channel_wait, channelGroup, shared)
+  sync.wgAdd(channelGroup, [channelWaiter])
+  sync.wgClose(channelGroup)
+  sync.nlUnlock('wg:channel-gate')
+  task.wait(channelWaiter)
+  channelSummary = sync.wgWait(channelGroup)
+  channel.set(shared, 'channel_failed', channelSummary.failed)
+  channel.set(shared, 'channel_panicked', channelSummary.panicked)
+
+  invalidHandleTask = task.spawn(#invalid_handle)
+  task.wait(invalidHandleTask)
+  OK
+
+#success_worker
+  task.sleep(2)
+  OK
+
+#add_unknown(group, validTask)
+  sync.wgAdd(group, [validTask, 999999])
+  OK
+
+#duplicate_within(group, taskId)
+  sync.wgAdd(group, [taskId, taskId])
+  OK
+
+#close_twice(group)
+  sync.wgClose(group)
+  OK
+
+#self_wait(group)
+  sync.nlLock('wg:self-gate')
+  result = sync.wgWait(group)
+  OK
+
+#channel_wait(group, shared)
+  sync.nlLock('wg:channel-gate')
+  channel.lock(shared)
+  result = sync.wgWait(group)
+  channel.unlock(shared)
+  OK
+
+#invalid_handle
+  sync.wgAdd(999999, [1])
+  OK

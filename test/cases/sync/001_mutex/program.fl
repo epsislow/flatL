@@ -1,0 +1,134 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  mutex = sync.mxCreate()
+  shared = channel.create()
+  channel.set(shared, 'rank', 0)
+  channel.set(shared, 'worker1_rank', 0)
+  channel.set(shared, 'worker2_rank', 0)
+  channel.set(shared, 'poison_state', '')
+  channel.set(shared, 'recovering_state', '')
+  channel.set(shared, 'healthy_state', '')
+
+  sync.mxLock(mutex)
+  first = task.spawn(#worker1, mutex, shared)
+  second = task.spawn(#worker2, mutex, shared)
+  task.sleep(100)
+  sync.mxUnlock(mutex)
+  task.wait(first)
+  task.wait(second)
+  sync.mxClose(mutex)
+
+  poison = sync.mxCreate()
+  failedOwner = task.spawn(#fail_owner, poison)
+  task.wait(failedOwner)
+  sync.mxLock(poison)
+  poisonState = sync.mxState(poison)
+  channel.set(shared, 'poison_state', poisonState)
+  sync.mxRecover(poison)
+  recoveringState = sync.mxState(poison)
+  channel.set(shared, 'recovering_state', recoveringState)
+  sync.mxUnlock(poison)
+  healthyState = sync.mxState(poison)
+  channel.set(shared, 'healthy_state', healthyState)
+  sync.mxClose(poison)
+
+  probe = sync.mxCreate()
+  sync.mxLock(probe)
+  badUnlock = task.spawn(#bad_unlock, probe)
+  task.wait(badUnlock)
+  badClose = task.spawn(#bad_close, probe)
+  task.wait(badClose)
+  sync.mxUnlock(probe)
+  sync.mxClose(probe)
+
+  recursive = sync.mxCreate()
+  recursiveTask = task.spawn(#recursive_owner, recursive)
+  task.wait(recursiveTask)
+  sync.mxLock(recursive)
+  recursiveState = sync.mxState(recursive)
+  channel.set(shared, 'recursive_state', recursiveState)
+  sync.mxRecover(recursive)
+  sync.mxUnlock(recursive)
+  sync.mxClose(recursive)
+
+  refLock = sync.mxCreate()
+  sync.mxLock(refLock)
+  sync.mxUnlock(refLock)
+  closeOtherRef = task.spawn(#bad_close_ref, refLock)
+  task.wait(closeOtherRef)
+  sync.mxClose(refLock)
+
+  lockA = sync.mxCreate()
+  lockB = sync.mxCreate()
+  cycleA = task.spawn(#cycle_a, lockA, lockB)
+  cycleB = task.spawn(#cycle_b, lockB, lockA)
+  task.wait(cycleA)
+  task.wait(cycleB)
+  sync.mxClose(lockA)
+  sync.mxClose(lockB)
+  OK
+
+#worker1(mutex, shared)
+  sync.mxLock(mutex)
+  channel.lock(shared)
+  rank = channel.var(shared, 'rank')
+  math.calc('rank + 1') -> rank
+  channel.set(shared, 'rank', rank)
+  channel.set(shared, 'worker1_rank', rank)
+  channel.unlock(shared)
+  sync.mxUnlock(mutex)
+  OK
+
+#worker2(mutex, shared)
+  sync.mxLock(mutex)
+  channel.lock(shared)
+  rank = channel.var(shared, 'rank')
+  math.calc('rank + 1') -> rank
+  channel.set(shared, 'rank', rank)
+  channel.set(shared, 'worker2_rank', rank)
+  channel.unlock(shared)
+  sync.mxUnlock(mutex)
+  OK
+
+#fail_owner(mutex)
+  sync.mxLock(mutex)
+  FAIL
+
+#bad_unlock(mutex)
+  sync.mxUnlock(mutex)
+  OK
+
+#bad_close(mutex)
+  sync.mxClose(mutex)
+  OK
+
+#recursive_owner(mutex)
+  sync.mxLock(mutex)
+  sync.mxLock(mutex)
+  OK
+
+#bad_close_ref(mutex)
+  sync.mxClose(mutex)
+  OK
+
+#cycle_a(firstLock, secondLock)
+  sync.mxLock(firstLock)
+  task.sleep(10)
+  sync.mxLock(secondLock)
+  sync.mxRecover(secondLock)
+  sync.mxUnlock(secondLock)
+  sync.mxUnlock(firstLock)
+  OK
+
+#cycle_b(firstLock, secondLock)
+  sync.mxLock(firstLock)
+  task.sleep(10)
+  sync.mxLock(secondLock)
+  sync.mxRecover(secondLock)
+  sync.mxUnlock(secondLock)
+  sync.mxUnlock(firstLock)
+  OK

@@ -192,6 +192,11 @@
       "file": "natives/channel.md"
     },
     {
+      "id": "sync-native",
+      "label": "Native sync",
+      "file": "natives/sync.md"
+    },
+    {
       "id": "vcx-native",
       "label": "Native vcx",
       "file": "natives/vcx.md"

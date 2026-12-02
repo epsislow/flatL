@@ -36,6 +36,12 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_SYNC_RL_TRY_LOCK) return flat_native_sync_rl_try_lock(ctx);
     if (id == FLAT_NATIVE_SYNC_RL_UNLOCK) return flat_native_sync_rl_unlock(ctx);
     if (id == FLAT_NATIVE_SYNC_RL_CLOSE) return flat_native_sync_rl_close(ctx);
+    if (id == FLAT_NATIVE_SYNC_RL_IS_LOCKED) return flat_native_sync_rl_is_locked(ctx);
+    if (id == FLAT_NATIVE_SYNC_RL_HAS_LOCK) return flat_native_sync_rl_has_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_WG_CREATE) return flat_native_sync_wg_create(ctx);
+    if (id == FLAT_NATIVE_SYNC_WG_ADD) return flat_native_sync_wg_add(ctx);
+    if (id == FLAT_NATIVE_SYNC_WG_CLOSE) return flat_native_sync_wg_close(ctx);
+    if (id == FLAT_NATIVE_SYNC_WG_WAIT) return flat_native_sync_wg_wait(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

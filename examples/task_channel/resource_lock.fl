@@ -27,6 +27,10 @@ use native math
 #process_products(locks, shared, productIds, amount)
   sync.rlLock(locks, 'product', productIds)
 
+  -- These are read-only snapshots, not reservations or synchronization.
+  isLocked = sync.rlIsLocked(locks, 'product', productIds[0])
+  hasLock = sync.rlHasLock(locks, 'product', productIds[0])
+
   -- The Resource Lock protects the logical product set. Channel still owns
   -- the shared mutable value and provides its own transaction semantics.
   channel.lock(shared)

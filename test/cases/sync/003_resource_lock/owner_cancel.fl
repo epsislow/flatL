@@ -1,0 +1,14 @@
+use native task
+use native sync
+#main
+  locks = sync.rlCreate()
+  sync.rlLock(locks, 'cancel', [66])
+  waiter = task.spawn(#waiter, locks)
+  task.sleep(1000)
+  sync.rlUnlock(locks, 'cancel', [66])
+  OK
+#waiter(locks)
+  sync.rlLock(locks, 'cancel', [66])
+  sync.rlUnlock(locks, 'cancel', [66])
+  sync.rlClose(locks)
+  OK

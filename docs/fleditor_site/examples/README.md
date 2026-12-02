@@ -54,3 +54,5 @@ request immediately; it must not wait for a late `open` subscription.
 ### Calling imported subroutines
 
 The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the corresponding stop blocks. These blocks end with `return`, not `OK`: `return` resumes the caller, while `OK` terminates the current task. Event-handler entry blocks such as `#srv_onConnection` are independent tasks and therefore end with `OK`. The main sample briefly yields before cleanup so the final receive handlers can finish, then stops the server subscriptions/listener before closing the client socket.
+
+- `task_channel/wait_group.fl` — registers task IDs, closes the group, waits for terminal outcomes and reads the summary.
