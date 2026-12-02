@@ -1,0 +1,9 @@
+suite = "perf"
+id = 33
+categ = "perf"
+desc = "Informational UDP end-to-end latency samples through FLEditor WASM, JavaScript bridge, WebSocket and FLT1 relay"
+kind = "exec"
+cmd = "sh {root}/test/bench/udp_tunnel_e2e_perf.sh {root}"
+expect_exit = 0
+stdout_contains = "udp_tunnel_e2e_perf: ok"
+show_output = true

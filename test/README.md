@@ -140,6 +140,7 @@ Current scenarios:
 | 007–010 | `vars_16` … `vars_1024` | Expression variable lookup at increasing table sizes |
 | 011 | `nested_collections` | Nested list/object access |
 | 012 | `handle_churn` | Repeated collection handle replacement and release |
+| 032 | `udp_tunnel_client` | Native Remote Tunnel UDP adapter throughput by socket fan-out and payload size |
 
 Run the whole category or an individual case:
 

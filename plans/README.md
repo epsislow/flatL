@@ -309,3 +309,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [136 — Remote Tunnel UDP functional stress coverage](136_REMOTE_TUNNEL_UDP_FUNCTIONAL_STRESS.md): deterministic eight-socket, 512-datagram-per-direction functional stress with ordering, integrity, isolation and partial-close checks; performance benchmarks remain separate.
 
 - [137 — Remote Tunnel UDP reconnection and channel rebinding](137_REMOTE_TUNNEL_UDP_RECONNECTION.md): invalidates old channels on transport loss, keeps virtual UDP sockets alive, and lazily binds fresh FLT1 channels after re-authentication without replaying stale datagrams.
+
+- [138 — Remote Tunnel UDP native adapter performance baseline](138_REMOTE_TUNNEL_UDP_PERFORMANCE_BASELINE.md): informational native throughput measurements across 1/2/4/8 sockets and 16/256/1200-byte payloads, with setup excluded and no machine-dependent thresholds.
+
+- [139 — Remote Tunnel UDP end-to-end performance](139_REMOTE_TUNNEL_UDP_E2E_PERFORMANCE.md): informational five-sample latency baseline for one- and two-socket FlatL UDP request/reply runs through the actual WASM bridge, WebSocket and FLT1 relay.

@@ -23,6 +23,7 @@ const fixtureDir = path.join(root, 'test/fleditor/remote_tunnel');
 const wasmDir = path.join(root, 'docs/fleditor_site/wasm');
 const wasmJs = path.join(wasmDir, 'flatl.js');
 const multiplex = process.env.FLAT_TUNNEL_WASM_UDP_MULTIPLEX === '1';
+const benchmark = process.env.FLAT_TUNNEL_WASM_UDP_BENCH === '1';
 const sourcePath = path.join(root, 'docs/fleditor_site/examples',
   multiplex ? 'remote_udp_multiplex_tunnel.fl' : 'remote_udp_echo_tunnel.fl');
 const token = 'flatl-run-tests-remote-tunnel-wasm-dummy-token';
@@ -156,18 +157,25 @@ async function main() {
       /sockets\.udpSendTo\((client[A-B]?), '127\.0\.0\.1',\s*8053,/g,
       (_match, socketName) => `sockets.udpSendTo(${socketName}, '127.0.0.1', ${echoPort},`);
     const errorPtr = Module._malloc(4096);
+    const elapsedSamplesMs = [];
     assert.ok(errorPtr, 'WASM error buffer allocation failed');
     Module.HEAPU8.fill(0, errorPtr, errorPtr + 4096);
     try {
-      let runResult = Module.ccall('flat_wasm_run_source', 'number',
-        ['string', 'number', 'number'], [source, errorPtr, 4096], { async: true });
-      if (runResult && typeof runResult.then === 'function') runResult = await runResult;
-      const runError = Module.UTF8ToString(errorPtr);
-      const termination = Module.ccall('flat_wasm_get_last_termination', 'number', [], []);
-      assert.equal(runResult, 0,
-        `FlatL Remote Tunnel program failed: rc=${runResult}, error=${runError}, stderr=${stderr}, stdout=${stdout}`);
-      assert.equal(termination, 1,
-        `expected FLAT_TERM_OK, got ${termination}; stderr=${stderr}; stdout=${stdout}`);
+      const sampleCount = benchmark ? 5 : 1;
+      for (let sample = 0; sample < sampleCount; sample += 1) {
+        Module.HEAPU8.fill(0, errorPtr, errorPtr + 4096);
+        const startedAt = process.hrtime.bigint();
+        let runResult = Module.ccall('flat_wasm_run_source', 'number',
+          ['string', 'number', 'number'], [source, errorPtr, 4096], { async: true });
+        if (runResult && typeof runResult.then === 'function') runResult = await runResult;
+        elapsedSamplesMs.push(Number(process.hrtime.bigint() - startedAt) / 1e6);
+        const runError = Module.UTF8ToString(errorPtr);
+        assert.equal(runResult, 0,
+          `FlatL Remote Tunnel program failed: rc=${runResult}, error=${runError}, stderr=${stderr}, stdout=${stdout}`);
+        const termination = Module.ccall('flat_wasm_get_last_termination', 'number', [], []);
+        assert.equal(termination, 1,
+          `expected FLAT_TERM_OK, got ${termination}; stderr=${stderr}; stdout=${stdout}`);
+      }
     } finally {
       Module._free(errorPtr);
     }
@@ -185,6 +193,12 @@ async function main() {
       'remote-tunnel-wasm-udp-multiplex-e2e-ok: wasm-connect,auth,two-sockets,two-channels,isolated-replies,cleanup' :
       'remote-tunnel-wasm-udp-e2e-ok: wasm-connect,auth,routed-udp,echo,cleanup');
     console.log(`relay=${relayPort} echo=${echoPort} wasm_stdout_bytes=${Buffer.byteLength(stdout)} relay_messages=${status.messages}`);
+    if (benchmark) {
+      const sorted = [...elapsedSamplesMs].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      console.log(`udp_e2e_bench,sockets=${multiplex ? 2 : 1},samples=${sorted.length},min_ms=${sorted[0].toFixed(3)},median_ms=${median.toFixed(3)},max_ms=${sorted[sorted.length - 1].toFixed(3)}`);
+      console.log('udp_e2e_bench: ok');
+    }
   } finally {
     if (pollTimer) clearInterval(pollTimer);
     if (Module) {

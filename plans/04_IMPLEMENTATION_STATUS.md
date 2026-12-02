@@ -3290,3 +3290,19 @@ behavior remains unchanged when no external provider is installed.
 - Added `flvm#175`: verifies fail-closed behavior while disconnected, fresh channel IDs after restart, stale old-session frame rejection, and continued use of surviving virtual sockets.
 - Added Plan 137. Full browser/WebSocket reconnect E2E and performance benchmarks remain follow-up work; this stage validates the native client lifecycle and the FLEditor reconnect hook, not relay reconnect timing end-to-end.
 - Validation: `make test-tunnel-runtime-udp-reconnect TEST_BIN=/tmp/udp_reconnect_test` PASS; `bin/run_tests flvm[175] -v -e` PASS.
+
+
+## Archive 538 — Remote Tunnel UDP performance baseline
+
+- Added `perf#32` for the native `FlatTunnelRuntimeUdpClient` steady-state outbound path. It measures 1, 2, 4 and 8 simultaneous virtual UDP sockets with 16-, 256- and 1200-byte payloads; each point sends 1,000 datagrams per socket and averages three rounds.
+- The timed region excludes runtime/socket/channel setup and uses a deterministic transport callback. Output includes average milliseconds, datagrams/second and MiB/second. No machine-dependent thresholds are enforced.
+- Added `test/bench/udp_tunnel_perf.sh`, the Makefile target `test-tunnel-runtime-udp-perf`, test case `perf#32`, and documentation of scope/limitations. This is a native adapter microbenchmark, not an end-to-end relay/WASM benchmark.
+- Validation in the build environment: direct benchmark target PASS; `bin/run_tests perf[32] --categ=perf -v -e` PASS (1/1). A full project rebuild and full `perf` category were not run here.
+
+
+## Archive 539 — Remote Tunnel UDP E2E performance instrumentation
+
+- Extended the existing production WASM UDP E2E runner with an opt-in benchmark mode. It repeats the actual FlatL UDP echo program five times and reports min/median/max wall-clock execution time.
+- Added `perf#33` and `test/bench/udp_tunnel_e2e_perf.sh`, running both one-socket and two-socket scenarios through the real FLEditor WASM module, JavaScript bridge, WebSocket, FLT1 relay and loopback UDP echo server.
+- This is an end-to-end latency smoke baseline, not a network throughput benchmark: timings include FlatL task/program lifecycle and loopback transport overhead. It has no machine-dependent thresholds. Native adapter throughput remains measured separately by `perf#32`.
+- Validation in this environment: `node --check` PASS; execution requires the generated `docs/fleditor_site/wasm/flatl.js` and `flatl.wasm`, which are not bundled in the source archive. Run `bin/run_tests perf[33] --categ=perf -v -e` after `make fleditor-wasm`.

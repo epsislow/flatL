@@ -21,3 +21,26 @@ The suite is informational and does not enforce timing thresholds. It is split i
 The benchmark shell script checks compiler and VM exit statuses before parsing timing output. This is important: a failed compile or VM execution must fail the test rather than accidentally produce a zero-millisecond result.
 
 These benchmarks are intended to locate promising areas for profiling. They do not by themselves prove that one internal function is responsible for a measured difference; use a profiler or a dedicated C-level microbenchmark before changing the implementation.
+
+## Remote Tunnel UDP client baseline
+
+Case **032** (`udp_tunnel_client`) measures the native in-process
+`FlatTunnelRuntimeUdpClient` steady-state outbound path with a deterministic
+transport callback (no relay, browser bridge, DNS, or external network). Socket
+creation, channel binding, and initial setup are excluded from the timed region.
+It reports average elapsed time, datagrams/second, and MiB/second for 1, 2, 4,
+and 8 concurrent virtual sockets with 16-, 256-, and 1200-byte payloads. Each
+point sends 1,000 datagrams per socket and averages three rounds. Results are
+informational and intentionally have no machine-dependent pass threshold.
+
+Run it with:
+
+```sh
+bin/run_tests perf[32] --categ=perf -v -e
+```
+
+This is an adapter microbenchmark, not an end-to-end FLT1/WASM network
+benchmark. In particular, its transport callback counts accepted messages
+rather than writing them to a WebSocket or relay. Compare runs only on the same
+machine/build configuration; use a separate E2E harness when measuring relay,
+bridge, and network costs.

@@ -1,0 +1,9 @@
+suite = "perf"
+id = 32
+categ = "perf"
+desc = "Informational UDP Remote Tunnel client throughput baseline across socket fan-out and datagram sizes"
+kind = "exec"
+cmd = "sh {root}/test/bench/udp_tunnel_perf.sh {root}"
+expect_exit = 0
+stderr_contains = "udp_tunnel_perf: ok"
+show_output = true
