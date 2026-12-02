@@ -303,3 +303,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [133 — FLEditor Remote UDP WASM bridge](133_FLEDITOR_REMOTE_UDP_WASM_BRIDGE.md)
 
 - [134 — Remote Tunnel WASM UDP client robustness](134_REMOTE_TUNNEL_WASM_UDP_CLIENT_ROBUSTNESS.md): validates positive event-publication success codes, outbound backpressure retry, empty/burst datagram boundaries, inbound event-queue saturation, close and transport-loss cleanup.
+
+- [135 — Remote Tunnel UDP channel multiplexing and isolation](135_REMOTE_TUNNEL_UDP_CHANNEL_MULTIPLEXING.md): isolates simultaneous UDP socket channels, enforces channel limits, purges queued datagrams on per-socket close, ignores late closed-channel traffic, and adds a two-socket WASM E2E case.

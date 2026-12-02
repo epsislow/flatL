@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 173
+desc = "Remote Tunnel UDP client isolates simultaneous socket channels, enforces channel limits, purges queued receives on close, ignores late closed-channel traffic, and continues other sockets"
+kind = "exec"
+cmd = "make -s test-tunnel-runtime-udp-multiplex TEST_BIN={tmp}/tunnel_runtime_udp_multiplex_test && {tmp}/tunnel_runtime_udp_multiplex_test"
+expect_exit = 0
+stdout_contains = "tunnel-runtime-udp-multiplex-ok"

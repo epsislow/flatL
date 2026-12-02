@@ -1,0 +1,8 @@
+suite = "remote_tunnel_wasm"
+id = 3
+desc = "FLEditor WASM Remote Tunnel keeps two simultaneous FlatL UDP sockets isolated over separate FLT1 channels"
+kind = "exec"
+categ = "integ_nat"
+cmd = "FLAT_TUNNEL_WASM_UDP_MULTIPLEX=1 node {root}/test/fleditor/remote_tunnel_wasm/udp_e2e_runner.mjs {root}"
+expect_exit = 0
+stdout_contains = "remote-tunnel-wasm-udp-multiplex-e2e-ok: wasm-connect,auth,two-sockets,two-channels,isolated-replies,cleanup"

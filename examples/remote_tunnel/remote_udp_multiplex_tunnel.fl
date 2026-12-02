@@ -1,0 +1,89 @@
+-- Two simultaneous FlatL UDP sockets over independent FLT1 channels.
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  clientA = sockets.udpBind('remote-udp-client-a', 0)
+  clientB = sockets.udpBind('remote-udp-client-b', 0)
+  sourceA = sockets.udpSource(clientA)
+  sourceB = sockets.udpSource(clientB)
+  stateA = channel.create()
+  stateB = channel.create()
+  channel.set(stateA, 'response', '')
+  channel.set(stateB, 'response', '')
+  subA = task.spawnFor(sourceA, 'socket', 'receive', #onReplyA, stateA)
+  subB = task.spawnFor(sourceB, 'socket', 'receive', #onReplyB, stateB)
+  jump #send_a
+
+#send_a
+  sentA = sockets.udpSendTo(clientA, '127.0.0.1', 8053, 'ping-a')
+  sentA == 1 #.sent_a
+  jump #failed
+
+#or.#send_a.sent_a
+  jump #send_b
+
+#send_b
+  sentB = sockets.udpSendTo(clientB, '127.0.0.1', 8053, 'ping-b')
+  sentB == 1 #.sent_b
+  jump #failed
+
+#or.#send_b.sent_b
+  ticks = 0
+  jump #wait_a
+
+#wait_a
+  responseA = channel.var(stateA, 'response')
+  responseA == 'pong:ping-a' #.a_received
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.a_wait_more
+  jump #failed
+
+#or.#wait_a.a_received
+  ticks = 0
+  jump #wait_b
+
+#or.#wait_a.a_wait_more
+  task.sleep(1)
+  jump #wait_a
+
+#wait_b
+  responseB = channel.var(stateB, 'response')
+  responseB == 'pong:ping-b' #.b_received
+  math.calc('ticks + 1') -> ticks
+  ticks < 300 #.b_wait_more
+  jump #failed
+
+#or.#wait_b.b_received
+  io.outln('Remote UDP multiplex echo received and verified: PASS')
+  ? task.stopFor(subA)
+  ? task.stopFor(subB)
+  ? sockets.udpClose(clientA)
+  ? sockets.udpClose(clientB)
+  ? channel.destroy(stateA)
+  ? channel.destroy(stateB)
+  OK
+
+#or.#wait_b.b_wait_more
+  task.sleep(1)
+  jump #wait_b
+
+#failed
+  io.outln('Remote UDP multiplex echo received and verified: FAIL')
+  ? task.stopFor(subA)
+  ? task.stopFor(subB)
+  ? sockets.udpClose(clientA)
+  ? sockets.udpClose(clientB)
+  ? channel.destroy(stateA)
+  ? channel.destroy(stateB)
+  FAIL
+
+#onReplyA(event, state)
+  channel.set(state, 'response', event.data)
+  OK
+
+#onReplyB(event, state)
+  channel.set(state, 'response', event.data)
+  OK

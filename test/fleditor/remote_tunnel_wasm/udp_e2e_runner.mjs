@@ -22,7 +22,9 @@ const relayBin = path.join(root, 'bin/flat-tunnel-relay');
 const fixtureDir = path.join(root, 'test/fleditor/remote_tunnel');
 const wasmDir = path.join(root, 'docs/fleditor_site/wasm');
 const wasmJs = path.join(wasmDir, 'flatl.js');
-const sourcePath = path.join(root, 'docs/fleditor_site/examples/remote_udp_echo_tunnel.fl');
+const multiplex = process.env.FLAT_TUNNEL_WASM_UDP_MULTIPLEX === '1';
+const sourcePath = path.join(root, 'docs/fleditor_site/examples',
+  multiplex ? 'remote_udp_multiplex_tunnel.fl' : 'remote_udp_echo_tunnel.fl');
 const token = 'flatl-run-tests-remote-tunnel-wasm-dummy-token';
 const timeoutMs = 15000;
 
@@ -151,8 +153,8 @@ async function main() {
     await waitForAuthenticated(Module, pollTimer);
 
     const source = fs.readFileSync(sourcePath, 'utf8').replace(
-      /sockets\.udpSendTo\(client, '127\.0\.0\.1',\s*8053,/,
-      `sockets.udpSendTo(client, '127.0.0.1', ${echoPort},`);
+      /sockets\.udpSendTo\((client[A-B]?), '127\.0\.0\.1',\s*8053,/g,
+      (_match, socketName) => `sockets.udpSendTo(${socketName}, '127.0.0.1', ${echoPort},`);
     const errorPtr = Module._malloc(4096);
     assert.ok(errorPtr, 'WASM error buffer allocation failed');
     Module.HEAPU8.fill(0, errorPtr, errorPtr + 4096);
@@ -170,13 +172,18 @@ async function main() {
       Module._free(errorPtr);
     }
 
-    assert.ok(stdout.includes('Remote UDP echo received and verified: PASS'),
-      `FlatL program did not verify the echoed TCP payload. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`);
+    const successMarker = multiplex ?
+      'Remote UDP multiplex echo received and verified: PASS' :
+      'Remote UDP echo received and verified: PASS';
+    assert.ok(stdout.includes(successMarker),
+      `FlatL program did not verify the echoed UDP payload. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`);
     const status = JSON.parse(Module.ccall('flat_wasm_tunnel_status_json', 'string', [], []));
     assert.equal(status.authenticated, true, `tunnel lost authentication during UDP echo: ${JSON.stringify(status)}`);
     // The message counter is timing-dependent and is diagnostic only.
     // The verified echo above is the end-to-end proof of the routed data path.
-    console.log('remote-tunnel-wasm-udp-e2e-ok: wasm-connect,auth,routed-udp,echo,cleanup');
+    console.log(multiplex ?
+      'remote-tunnel-wasm-udp-multiplex-e2e-ok: wasm-connect,auth,two-sockets,two-channels,isolated-replies,cleanup' :
+      'remote-tunnel-wasm-udp-e2e-ok: wasm-connect,auth,routed-udp,echo,cleanup');
     console.log(`relay=${relayPort} echo=${echoPort} wasm_stdout_bytes=${Buffer.byteLength(stdout)} relay_messages=${status.messages}`);
   } finally {
     if (pollTimer) clearInterval(pollTimer);

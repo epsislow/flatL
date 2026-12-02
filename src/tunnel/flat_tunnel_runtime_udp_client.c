@@ -53,10 +53,31 @@ static UdpClientChannel *find_channel(FlatTunnelRuntimeUdpClient *c, uint32_t id
 }
 static void packet_free(UdpPacket *p) { if (p) { free(p->data); free(p); } }
 static void packet_list_free(UdpPacket *p) { while (p) { UdpPacket *n=p->next; packet_free(p); p=n; } }
+static void incoming_remove_socket(FlatTunnelRuntimeUdpClient *c, uint64_t socket_id) {
+    UdpIncoming **link = &c->in_head;
+    c->in_tail = NULL;
+    while (*link) {
+        UdpIncoming *incoming = *link;
+        if (incoming->socket_id == socket_id) {
+            *link = incoming->next;
+            if (c->pending_count) --c->pending_count;
+            if (c->pending_bytes >= incoming->packet.length)
+                c->pending_bytes -= incoming->packet.length;
+            else c->pending_bytes = 0;
+            free(incoming->packet.data);
+            free(incoming);
+            continue;
+        }
+        c->in_tail = incoming;
+        link = &incoming->next;
+    }
+    if (c->in_tail) c->in_tail->next = NULL;
+}
 static void channel_remove(FlatTunnelRuntimeUdpClient *c, UdpClientChannel *ch) {
     UdpClientChannel **link;
     for (link=&c->channels; *link; link=&(*link)->next) if (*link==ch) {
         *link=ch->next; c->pending_count-=ch->out_count; c->pending_bytes-=ch->out_bytes;
+        incoming_remove_socket(c, ch->socket_id);
         packet_list_free(ch->out_head); free(ch); --c->channel_count; return;
     }
 }
