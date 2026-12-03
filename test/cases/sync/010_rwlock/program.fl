@@ -1,0 +1,106 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  lock = sync.rwCreate()
+  got_read = sync.rwTryReadLock(lock)
+  channel.set(shared, 'try_read', got_read)
+  sync.rwReadUnlock(lock)
+  channel.set(shared, 'writer_acquired', false)
+  channel.set(shared, 'reader_after_writer', false)
+  channel.set(shared, 'try_write', true)
+  channel.set(shared, 'order', 0)
+  channel.set(shared, 'writer_order', 0)
+  channel.set(shared, 'reader_order', 0)
+
+  -- A second reader may enter while this task owns a read lock.
+  sync.rwReadLock(lock)
+  reader = task.spawn(#reader_worker, lock, shared)
+  task.wait(reader)
+  channel.set(shared, 'concurrent_reader_ok', true)
+
+  -- A queued writer must be served before a later reader.
+  writer = task.spawn(#writer_worker, lock, shared)
+  task.sleep(10)
+  reader2 = task.spawn(#later_reader, lock, shared)
+  task.sleep(10)
+  writer_waiting = channel.var(shared, 'writer_acquired')
+  reader_waiting = channel.var(shared, 'reader_after_writer')
+  sync.rwReadUnlock(lock)
+  task.wait(writer)
+  task.wait(reader2)
+
+  final_writer_order = channel.var(shared, 'writer_order')
+  final_reader_order = channel.var(shared, 'reader_order')
+
+  state = sync.rwState(lock)
+  channel.set(shared, 'final_state', state)
+  sync.rwClose(lock)
+
+  -- A failed writer must poison the lock. Recovery is an exclusive write
+  -- ownership phase and becomes healthy only after rwWriteUnlock().
+  poison_lock = sync.rwCreate()
+  failed_writer = task.spawn(#failed_writer, poison_lock)
+  task.wait(failed_writer)
+  poison_state = sync.rwState(poison_lock)
+  sync.rwWriteLock(poison_lock)
+  recovering_state = sync.rwState(poison_lock)
+  sync.rwRecover(poison_lock)
+  sync.rwWriteUnlock(poison_lock)
+  recovered_state = sync.rwState(poison_lock)
+  sync.rwClose(poison_lock)
+
+  -- An abandoned read owner is released without poisoning the lock.
+  read_lock = sync.rwCreate()
+  failed_reader = task.spawn(#failed_reader, read_lock)
+  task.wait(failed_reader)
+  abandoned_read_state = sync.rwState(read_lock)
+  sync.rwClose(read_lock)
+
+  channel.set(shared, 'poison_state', poison_state)
+  channel.set(shared, 'recovering_state', recovering_state)
+  channel.set(shared, 'recovered_state', recovered_state)
+  channel.set(shared, 'abandoned_read_state', abandoned_read_state)
+  channel.set(shared, 'final_writer_order', final_writer_order)
+  channel.set(shared, 'final_reader_order', final_reader_order)
+  channel.set(shared, 'final_state', state)
+  OK
+
+#reader_worker(lock, shared)
+  got_write = sync.rwTryWriteLock(lock)
+  channel.set(shared, 'try_write', got_write)
+  sync.rwReadLock(lock)
+  channel.set(shared, 'concurrent_reader_ok', true)
+  sync.rwReadUnlock(lock)
+  OK
+
+#writer_worker(lock, shared)
+  sync.rwWriteLock(lock)
+  channel.set(shared, 'writer_acquired', true)
+  order = channel.var(shared, 'order')
+  math.calc('order + 1') -> order
+  channel.set(shared, 'order', order)
+  channel.set(shared, 'writer_order', order)
+  sync.rwWriteUnlock(lock)
+  OK
+
+#later_reader(lock, shared)
+  sync.rwReadLock(lock)
+  channel.set(shared, 'reader_after_writer', true)
+  order = channel.var(shared, 'order')
+  math.calc('order + 1') -> order
+  channel.set(shared, 'order', order)
+  channel.set(shared, 'reader_order', order)
+  sync.rwReadUnlock(lock)
+  OK
+
+#failed_writer(lock)
+  sync.rwWriteLock(lock)
+  FAIL
+
+#failed_reader(lock)
+  sync.rwReadLock(lock)
+  FAIL

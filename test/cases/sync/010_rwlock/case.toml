@@ -1,0 +1,8 @@
+suite = "sync"
+id = 10
+desc = "RWLock integration verifies concurrent readers, writer FIFO fairness, nonblocking try operations, abandoned-owner cleanup, exclusive poison recovery and cooperative/worker-pool scheduling"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/rwlock.fb {root}/test/cases/sync/010_rwlock/program.fl && make -s test-runtime-rwlock TEST_BIN={tmp}/runtime_rwlock_test && {tmp}/runtime_rwlock_test {tmp}/rwlock.fb"
+expect_exit = 0
+stdout_contains = "runtime-rwlock-ok"

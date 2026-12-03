@@ -255,8 +255,9 @@ explicit synchronization/test hooks rather than timing sleeps for race claims.
 ## 5. Implementation order
 
 1. [x] Finalize and approve the public API and the Barrier participant model.
-2. [ ] Implement RWLock independently, with focused cooperative tests first, then
-   worker-pool, cancellation, poison and teardown coverage.
+2. [~] Implement RWLock independently. Core acquisition/handoff and the first
+   cooperative/worker-pool contention test exist; poison/cancellation, wait-graph,
+   deterministic fairness/batching and stress coverage remain.
 3. [ ] Implement Barrier independently, including its barrier/group wait-graph
    representation before exposing `brWait()`.
 4. [ ] Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
@@ -305,3 +306,19 @@ Next: implement runtime callbacks and scheduler-aware lock state transitions,
 then add focused cooperative tests before worker-pool, cancellation, poison,
 and teardown coverage. Do not start Barrier until RWLock is operational and
 validated.
+
+
+## 7. Implementation progress — Archive 558
+
+- Fixed RWLock task-reference lifetime by removing a terminating task from each
+  RWLock user list on completion, failure, cancellation and explicit destruction.
+  This prevents completed child tasks from keeping `rwClose()` busy forever.
+- Added `sync[10]`, executed in cooperative and native worker-pool modes. It covers
+  concurrent readers, FIFO writer precedence over a later reader, successful
+  TryReadLock, busy TryWriteLock, and close after child users finish.
+- Validation: `make -j2`, `bin/run_tests 'sync[10]' -v -e`,
+  `bin/run_tests sync -v -e` (10/10), and `make docs` all pass.
+- Still required before declaring RWLock complete: explicit writer-abandonment
+  poison/recover tests, owner cancellation, multi-reader wait-graph coverage,
+  queued waiter cancellation, deterministic FIFO/batch tests and worker-pool
+  stress/sanitizer runs. Barrier remains blocked on these checks.

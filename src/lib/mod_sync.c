@@ -470,7 +470,7 @@ int flat_native_sync_rw_write_unlock(FlatNativeCtx *ctx) {
 }
 
 int flat_native_sync_rw_state(FlatNativeCtx *ctx) {
-    static const char *const states[] = {"UNLOCKED", "READ", "WRITE", "POISONED", "RECOVERING"};
+    static const char *const states[] = {"UNLOCKED", "READERS", "WRITER", "POISONED", "RECOVERING"};
     uint64_t id;
     int state = -1;
     if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||

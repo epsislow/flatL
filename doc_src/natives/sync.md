@@ -469,9 +469,14 @@ FLEditor WASM build plus successful browser execution of `resource_lock.fl`
 and `sync_lifecycle.fl`.
 
 Phase II is specified in [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
-The `sync.rw*` API is registered and its runtime currently supports uncontended
-ownership plus scheduler-aware FIFO contention and reader-batch handoff. Its
-dedicated integration coverage, complete owner-terminal cleanup/poisoning and
-worker-pool stress are still in progress; treat the API as experimental until
-those checks are complete. `sync.br` Barrier remains planned and is not yet
-implemented.
+The `sync.rw*` API is registered and its runtime supports uncontended
+ownership plus scheduler-aware FIFO contention and reader-batch handoff. When
+a task terminates while holding a read lock, its read ownership is released
+automatically. When a task terminates while holding a write lock, the ownership
+is released and the lock becomes `POISONED`; callers must explicitly invoke
+`sync.rwRecover()` after deciding the protected data is consistent. Waiter and
+pre-resume handoff cleanup are also performed on task termination/cancellation.
+
+The API remains experimental: dedicated RWLock integration coverage,
+comprehensive wait-graph validation and worker-pool stress are still pending.
+`sync.br` Barrier remains planned and is not yet implemented.

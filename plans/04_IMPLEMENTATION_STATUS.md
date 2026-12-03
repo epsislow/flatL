@@ -1,3 +1,58 @@
+## Sync Phase II RWLock poison recovery and wait-graph coverage — Archive 559 (2026-12-03)
+
+- Corrected the recovery lifecycle to match Plan 150: an abandoned writer leaves
+  the lock `POISONED`; a subsequent exclusive `rwWriteLock()` obtains recovery
+  ownership and reports `RECOVERING`; `rwRecover()` is accepted only from that
+  owner; the successful `rwWriteUnlock()` commits recovery and returns the lock
+  to `UNLOCKED`. If the recovery owner terminates before unlock, cleanup poisons
+  the lock again.
+- While poisoned, queued readers are woken without ownership so their retried
+  calls report `sync.rw.poisoned`; queued writers can obtain exclusive recovery
+  ownership. Readers cannot enter during recovery.
+- RWLock writer waits now publish wait-graph edges to every active reader and
+  writer, plus all FIFO predecessors. This closes the missing dependency edge
+  to non-head readers and queued predecessors.
+- Expanded `sync[10]` to verify abandoned writer poisoning, `RECOVERING`,
+  successful recovery commit, and abandoned-reader cleanup in both cooperative
+  and native worker-pool modes.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[10]' -v -e` PASS
+  (cooperative and worker-pool); broader sync regressions and docs are recorded
+  below after execution. Full FLVM suite not run.
+
+## Sync Phase II RWLock reference-lifecycle fix and first integration test — Archive 558 (2026-12-03)
+
+- Fixed stale RWLock task references: references registered when child tasks use
+  a lock are now released on every terminal/destroy path (completed, failed,
+  cancelled and explicit task destruction), matching Mutex/Resource Lock handle
+  lifetime behavior. This resolves `sync.rwClose()` incorrectly returning
+  `sync.rw.close.busy` after all child users have finished.
+- Added `sync[10]`, a focused integration test running in both cooperative and
+  native worker-pool modes. It checks concurrent readers, writer-before-later-
+  reader FIFO ordering, successful nonblocking TryReadLock, and a failed
+  nonblocking TryWriteLock while another task owns a read lock; it also closes
+  the handle after child task completion.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[10]' -v -e` PASS;
+  `bin/run_tests sync -v -e` PASS (10/10); `make docs` PASS (84 sections).
+- Remaining before RWLock closure: dedicated tests for writer poisoning/recovery,
+  owner cancellation/terminal cleanup, multiple-reader wait-graph edges,
+  explicit queued waiter cancellation, deterministic FIFO/batching without
+  timing assumptions, and worker-pool stress/sanitizer coverage. Barrier stays
+  deferred until these checks pass.
+
+## Sync Phase II RWLock lifecycle — Archive 557 (2026-12-03)
+
+- Extended task-terminal cleanup beyond queued waiters and pre-resume handoffs:
+  every read ownership held by a terminating task is released automatically.
+- If a terminating task still owns the exclusive write lock, ownership is
+  released and the RWLock is marked `POISONED`. Explicit `sync.rwRecover()` is
+  required before new acquisitions can proceed.
+- RWLock waiter dependency metadata is cleared on cancellation/termination and
+  handoff, preventing stale generic blocker edges from surviving a wait.
+- Validation: `make -j2` PASS; `bin/run_tests sync -v -e` PASS (9/9 Phase I
+  regressions); `make docs` PASS (84 sections). These existing tests do not
+  exercise RWLock directly. Dedicated RWLock lifecycle and multi-owner
+  wait-graph tests remain pending; do not treat RWLock as fully validated yet.
+
 ## Sync Phase II RWLock scheduler handoff — Archive 556 (2026-12-03)
 
 - Added scheduler-aware contended `rwReadLock` and `rwWriteLock`: tasks are
