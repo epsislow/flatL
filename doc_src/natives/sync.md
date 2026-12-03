@@ -189,8 +189,11 @@ use native sync
 
 Namespaces and string keys must be non-empty strings of at most 255 bytes and
 must not contain NUL bytes. Numeric keys must be finite numbers. Key type is
-preserved, so numeric `101` and string `'101'` are different. Duplicate keys in
-a single request are rejected. The order of keys does not affect set identity.
+preserved, so numeric `101` and string `'101'` are different. String keys are
+copied into temporary owned storage for the duration of each lock operation;
+callers do not need to preserve the lifetime of parsed string expressions.
+Duplicate keys in a single request are rejected. The order of keys does not
+affect set identity.
 
 Acquisition is all-or-nothing. For example, if Task A owns
 `product:101`, Task B requesting `[101, 102]` owns neither key while it waits;

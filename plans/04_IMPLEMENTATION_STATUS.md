@@ -1,3 +1,10 @@
+## Resource Lock key-lifetime and FLVM harness correction — 2026-12-03
+
+- Fixed `sync.rlLock`/`sync.rlTryLock`/`sync.rlUnlock` retaining string-key pointers into the temporary parsed `FlatValue` array. Keys are copied into owned storage for the runtime callback and released on success and failure.
+- Fixed `flvm#178` test wiring: its reduced fixture was being run with the expanded `sync#003` C harness. Added a dedicated Makefile target using the matching FLVM harness; `sync#003` continues using its own expanded harness.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[3]' -v -e` PASS; `bin/run_tests 'flvm[178]' -v -e` PASS. Both cases cover cooperative and native worker-pool execution; the FLVM case also checks one-shot, examples and cancellation paths.
+- This is not a full-suite result. Full `sync`/FLVM suites were not run.
+
 ## Sync Phase I Step 8 checkpoint — Archive 551 (2026-12-03)
 
 - Added `sync#008`: four child tasks contend on Mutex, Resource Lock and Named Lock while sharing WaitGroup, Once and Atomic; each runtime is checked and destroyed. The case repeats five times in cooperative and native worker-pool modes.

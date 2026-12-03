@@ -2591,9 +2591,9 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 **Archive 520 boundary:** runtime external peers are implemented and tested with a deterministic transport double. FLEditor's persisted routing policy is not yet active in the runtime and the browser FLT1 client is not yet wired to these peer callbacks. See [Plan 128](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md).
 
 
-## Synchronization module — archive 551
+## Synchronization module — current through Resource Lock correctness follow-up
 
-Phase I follows the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Implementation steps are numbered independently from archive snapshots. Archive 550 completed the cross-primitive lifecycle audit. Archive 551 adds repeated four-worker contention (`sync#008`), validates ten stress rounds under ASan/UBSan and five under TSan, and exercises all Phase I primitives through the no-pthreads Emscripten synchronization shim (`sync#009`). The actual Emscripten WASM link and FLEditor browser execution remain pending because `emcc` is unavailable in this environment. Phase I therefore remains open; Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II.
+Phase I follows the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Implementation steps are numbered independently from archive snapshots. Archive 550 completed the cross-primitive lifecycle audit. Archive 551 adds repeated four-worker contention (`sync#008`), validates ten stress rounds under ASan/UBSan and five under TSan, and exercises all Phase I primitives through the no-pthreads Emscripten synchronization shim (`sync#009`). A focused follow-up fix gives Resource Lock string keys an owned lifetime through each runtime callback and corrects the `flvm#178` harness/fixture pairing; `sync#003` and `flvm#178` now pass their focused tests. The actual Emscripten WASM link and FLEditor browser execution remain pending because `emcc` is unavailable in this environment. Phase I therefore remains open; Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II.
 
 ## Synchronization module — archive 543
 
@@ -2618,7 +2618,7 @@ test commands, implementation plans and generated documentation were updated.
 cases and passed in bounded segments; the three synchronization cases pass
 separately in `sync`.
 
-## Sync implementation progress — current through Archive 551
+## Sync implementation progress — current through Resource Lock correctness follow-up
 
 - [x] Step 1 — `mx` Mutex (Archive 542; Plan 142).
 - [x] Step 2 — `nl` Named Locks (Archive 543; Plan 143).

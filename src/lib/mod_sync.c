@@ -209,6 +209,13 @@ static int sync_value_string(FlatNativeCtx *ctx, const FlatValue *value,
     return -1;
 }
 
+static void sync_free_rl_keys(FlatSyncKey *keys, size_t count) {
+    size_t i;
+    if (!keys) return;
+    for (i = 0; i < count; ++i) free((void *)keys[i].string);
+    free(keys);
+}
+
 static int sync_parse_rl_args(FlatNativeCtx *ctx, uint64_t *lock_id,
                               char name_space[SYNC_RL_NAMESPACE_MAX + 1],
                               FlatSyncKey **out_keys, size_t *out_count,
@@ -269,9 +276,15 @@ static int sync_parse_rl_args(FlatNativeCtx *ctx, uint64_t *lock_id,
         } else if (items[i].tag == VAL_STR_INLINE || items[i].tag == VAL_STR_REF) {
             if (sync_value_string(ctx, &items[i], &bytes, &length) != 0 ||
                 length == 0 || length > SYNC_RL_KEY_MAX || memchr(bytes, '\0', length)) goto done;
-            keys[i].type = 2;
-            keys[i].string = bytes;
-            keys[i].string_length = length;
+            {
+                char *owned = (char *)malloc(length + 1);
+                if (!owned) goto done;
+                memcpy(owned, bytes, length);
+                owned[length] = '\0';
+                keys[i].type = 2;
+                keys[i].string = owned;
+                keys[i].string_length = length;
+            }
         } else goto done;
         for (j = 0; j < i; ++j) {
             int duplicate = 0;
@@ -290,7 +303,7 @@ done:
     if (out_panic) *out_panic = panic_reason;
     free(copy);
     free(items);
-    free(keys);
+    if (rc != 0) sync_free_rl_keys(keys, (size_t)(count > 0 ? count : 0));
     return rc;
 }
 
@@ -310,7 +323,7 @@ static int sync_rl_call(FlatNativeCtx *ctx,
         return sync_fail(ctx, parse_panic);
     rc = callback(ctx->task_bridge->user, ctx->task_bridge->task_id, lock_id,
                   name_space, keys, count);
-    free(keys);
+    sync_free_rl_keys(keys, count);
     if (rc < 0) {
         const char *reason = NULL;
         switch (rc) {

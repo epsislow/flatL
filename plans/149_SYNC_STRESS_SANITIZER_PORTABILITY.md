@@ -54,6 +54,30 @@ and browser/FLEditor execution are verified.
 - Full `sync` and FLVM suites intentionally not run.
 - Actual Emscripten WASM linking remains pending (`emcc` unavailable).
 
+## Follow-up correction — Resource Lock key lifetime and FLVM harness
+
+A mixed typed-key regression exposed that `sync.rlLock`, `sync.rlTryLock` and
+`sync.rlUnlock` retained string-key pointers into the temporary parsed
+`FlatValue` array after it was freed. String keys are now copied into owned
+storage for the duration of the runtime callback and released on both success
+and failure paths.
+
+The FLVM aggregate case `flvm#178` also used the expanded `sync#003` C harness
+against its smaller, older program fixture. Its Makefile target now compiles the
+matching FLVM harness instead; the dedicated `sync#003` target remains paired
+with the expanded sync fixture.
+
+Validation after both corrections:
+- `make -j2` — PASS.
+- `bin/run_tests 'sync[3]' -v -e` — PASS.
+- `bin/run_tests 'flvm[178]' -v -e` — PASS.
+- The sync and FLVM tests each exercise cooperative and native worker-pool
+  execution; the FLVM case additionally checks one-shot and FLEditor examples
+  plus owner/waiter cancellation.
+
+This is a focused correctness and test-wiring fix. It does not close Phase I:
+actual Emscripten linking and FLEditor browser validation remain pending.
+
 ## Remaining Phase I work
 
 1. Run `make fleditor-wasm` with the Emscripten SDK installed.
