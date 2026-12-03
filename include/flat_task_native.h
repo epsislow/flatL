@@ -25,6 +25,14 @@ typedef struct FlatSyncWaitGroupResult {
     size_t panicked;
 } FlatSyncWaitGroupResult;
 
+/* A native may request that the VM call a bytecode block and resume the
+ * native's caller when that block returns normally. The VM owns the call
+ * frame; the runtime owns the opaque continuation token. */
+typedef enum FlatTaskNativeContinuationKind {
+    FLAT_TASK_NATIVE_CONTINUATION_NONE = 0,
+    FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE = 1
+} FlatTaskNativeContinuationKind;
+
 typedef struct FlatTaskNativeBridge {
     void *user;
     uint64_t task_id;
@@ -32,6 +40,9 @@ typedef struct FlatTaskNativeBridge {
     /* Retry the current native instruction after a scheduler wakeup. Unlike
      * yield_requested alone, this keeps the VM IP on the OP_NATIVE instruction. */
     int retry_requested;
+    int call_block_requested;
+    uint32_t call_block_id;
+    uint64_t call_block_token;
     int (*spawn)(void *user, uint64_t parent_id, const FlatBytecode *bc,
                  const char *entry_label, const FlatValue *args, size_t arg_count,
                  FlatCollectionPool *source_coll, FlatStringPool *source_pool,
@@ -95,6 +106,13 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_wg_close)(void *user, uint64_t task_id, uint64_t wait_group_id);
     int (*sync_wg_wait)(void *user, uint64_t task_id, uint64_t wait_group_id,
                         FlatSyncWaitGroupResult *out_result);
+    /* oc_enter: 0=already DONE, 1=caller owns initialization, 2=waiting/retry,
+     * negative=invalid/recursive/closed. oc_complete publishes successful
+     * normal return from the initializer block. */
+    int (*sync_oc_create)(void *user, uint64_t task_id, uint64_t *out_once_id);
+    int (*sync_oc_enter)(void *user, uint64_t task_id, uint64_t once_id);
+    int (*sync_oc_complete)(void *user, uint64_t task_id, uint64_t once_id);
+    int (*sync_oc_close)(void *user, uint64_t task_id, uint64_t once_id);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,
                           size_t max_frame_bytes, uint64_t *out_socket_id);

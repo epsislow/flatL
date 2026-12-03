@@ -1,0 +1,25 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  once = sync.ocCreate()
+
+  first = task.spawn(#initialize_once, once, shared)
+  second = task.spawn(#initialize_once, once, shared)
+
+  -- Either worker may win. The initializer block runs exactly once.
+  task.wait(first)
+  task.wait(second)
+  sync.ocClose(once)
+  OK
+
+#initialize_once(once, shared)
+  initialized = sync.ocRun(once, #initializer)
+  OK
+
+#initializer
+  task.sleep(5)
+  channel.set(shared, 'initialized', true)
+  next

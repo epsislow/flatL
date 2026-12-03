@@ -66,6 +66,8 @@ typedef FlatVcxVar NamedVar;
 typedef struct {
     uint32_t return_ip;
     uint32_t func_instr_ctx; /* OP_CALL_FUNCTION: instr VCX id; 0 otherwise */
+    uint8_t continuation_kind;
+    uint64_t continuation_token;
 } CallFrame;
 
 typedef struct {
@@ -1966,6 +1968,8 @@ static int vm_apply_call_function(VmState *st, const FlatBytecode *bc, const uin
     }
     st->calls[st->call_sp].return_ip = *ip + 2u + psz;
     st->calls[st->call_sp].func_instr_ctx = instr_id;
+    st->calls[st->call_sp].continuation_kind = FLAT_TASK_NATIVE_CONTINUATION_NONE;
+    st->calls[st->call_sp].continuation_token = 0;
     st->call_sp++;
     st->executor.last_call_function_sp = st->call_sp;
     *ip = exec_ip;
@@ -2492,13 +2496,33 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
                 continue;
             }
             if (st.call_sp > 0) {
-                ip = st.calls[--st.call_sp].return_ip;
+                CallFrame frame = st.calls[--st.call_sp];
+                if (frame.continuation_kind == FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE &&
+                    (!st.task_bridge.sync_oc_complete ||
+                     st.task_bridge.sync_oc_complete(st.task_bridge.user,
+                         st.task_bridge.task_id, frame.continuation_token) != 0)) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.complete", trace) != 0)
+                        return vm_finish(&st, (char *)guard_names, guard_vals, 1,
+                                         FLAT_TERM_PANIC, opts);
+                    continue;
+                }
+                ip = frame.return_ip;
                 continue;
             }
             return vm_finish(&st, (char *)guard_names, guard_vals, 0, FLAT_TERM_COMPLETE, opts);
         case OP_RETURN:
             if (st.call_sp > 0) {
-                ip = st.calls[--st.call_sp].return_ip;
+                CallFrame frame = st.calls[--st.call_sp];
+                if (frame.continuation_kind == FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE &&
+                    (!st.task_bridge.sync_oc_complete ||
+                     st.task_bridge.sync_oc_complete(st.task_bridge.user,
+                         st.task_bridge.task_id, frame.continuation_token) != 0)) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.complete", trace) != 0)
+                        return vm_finish(&st, (char *)guard_names, guard_vals, 1,
+                                         FLAT_TERM_PANIC, opts);
+                    continue;
+                }
+                ip = frame.return_ip;
                 continue;
             }
             if (st.loop_sp > 0) {
@@ -2511,6 +2535,9 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             return vm_finish(&st, (char *)guard_names, guard_vals, 0, FLAT_TERM_COMPLETE, opts);
         case OP_ASSIGN: {
             uint32_t ip_before = ip;
+            st.task_bridge.call_block_requested = 0;
+            st.task_bridge.call_block_id = 0;
+            st.task_bridge.call_block_token = 0;
             int ar = apply_assign(&st, bc, &ip, payload, payload_size, trace);
             if (ar == FLAT_VM_STATE_TASK_WAITING) {
                 st.task_bridge.retry_requested = 0;
@@ -2523,6 +2550,28 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             if (ar != 0) {
                 return vm_finish(&st, (char *)guard_names, guard_vals, 1, vm_term_for_exit1(&st),
                                  opts);
+            }
+            if (st.task_bridge.call_block_requested) {
+                uint32_t target = 0;
+                if (!st.task_bridge.sync_oc_complete ||
+                    vm_ip_for_block_id(bc, st.task_bridge.call_block_id, &target) != 0 ||
+                    st.call_sp >= VM_MAX_CALL) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.block.invalid", trace) != 0)
+                        return vm_finish(&st, (char *)guard_names, guard_vals, 1,
+                                         FLAT_TERM_PANIC, opts);
+                    continue;
+                }
+                st.calls[st.call_sp].return_ip = ip_before + 2u + payload_size;
+                st.calls[st.call_sp].func_instr_ctx = 0u;
+                st.calls[st.call_sp].continuation_kind =
+                    FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE;
+                st.calls[st.call_sp].continuation_token = st.task_bridge.call_block_token;
+                st.call_sp++;
+                st.task_bridge.call_block_requested = 0;
+                st.task_bridge.call_block_id = 0;
+                st.task_bridge.call_block_token = 0;
+                ip = target;
+                continue;
             }
             if (ip == ip_before) {
                 ip += 2u + payload_size;
@@ -2577,6 +2626,9 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
         }
         case OP_NATIVE: {
             uint32_t ip_before = ip;
+            st.task_bridge.call_block_requested = 0;
+            st.task_bridge.call_block_id = 0;
+            st.task_bridge.call_block_token = 0;
             int nr = apply_native(&st, bc, &ip, payload, payload_size, trace);
             if (nr == 2) {
                 return vm_finish(&st, (char *)guard_names, guard_vals, 2, FLAT_TERM_FAIL, opts);
@@ -2591,6 +2643,28 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
                 st.task_bridge.retry_requested = 0;
                 st.task_bridge.yield_requested = 0;
                 return FLAT_VM_STATE_TASK_WAITING;
+            }
+            if (st.task_bridge.call_block_requested) {
+                uint32_t target = 0;
+                if (!st.task_bridge.sync_oc_complete ||
+                    vm_ip_for_block_id(bc, st.task_bridge.call_block_id, &target) != 0 ||
+                    st.call_sp >= VM_MAX_CALL) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.block.invalid", trace) != 0)
+                        return vm_finish(&st, (char *)guard_names, guard_vals, 1,
+                                         FLAT_TERM_PANIC, opts);
+                    continue;
+                }
+                st.calls[st.call_sp].return_ip = ip_before + 2u + payload_size;
+                st.calls[st.call_sp].func_instr_ctx = 0u;
+                st.calls[st.call_sp].continuation_kind =
+                    FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE;
+                st.calls[st.call_sp].continuation_token = st.task_bridge.call_block_token;
+                st.call_sp++;
+                st.task_bridge.call_block_requested = 0;
+                st.task_bridge.call_block_id = 0;
+                st.task_bridge.call_block_token = 0;
+                ip = target;
+                continue;
             }
             if (ip == ip_before) {
                 ip += 2u + payload_size;
@@ -2654,6 +2728,8 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             st.via_jump = 0;
             st.calls[st.call_sp].return_ip = ip + 2u + payload_size;
             st.calls[st.call_sp].func_instr_ctx = 0u;
+            st.calls[st.call_sp].continuation_kind = FLAT_TASK_NATIVE_CONTINUATION_NONE;
+            st.calls[st.call_sp].continuation_token = 0;
             st.call_sp++;
             ip = target;
             continue;
@@ -2705,6 +2781,8 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             st.via_jump = 0;
             st.calls[st.call_sp].return_ip = ip + 2u + payload_size;
             st.calls[st.call_sp].func_instr_ctx = 0u;
+            st.calls[st.call_sp].continuation_kind = FLAT_TASK_NATIVE_CONTINUATION_NONE;
+            st.calls[st.call_sp].continuation_token = 0;
             st.call_sp++;
             ip = target;
             continue;

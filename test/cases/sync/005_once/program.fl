@@ -1,0 +1,70 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'init_count', 0)
+  once = sync.ocCreate()
+
+  first = task.spawn(#once_worker, once, shared)
+  second = task.spawn(#once_worker, once, shared)
+
+  -- The root and both workers contend for the same initialization.
+  initialized = sync.ocRun(once, #initializer)
+  task.wait(first)
+  task.wait(second)
+
+  init_count = channel.var(shared, 'init_count')
+  channel.set(shared, 'concurrent_once_ok', true)
+  sync.ocClose(once)
+
+  -- A failed initializer releases ownership; a later caller can retry.
+  retry_once = sync.ocCreate()
+  failed = task.spawn(#failed_worker, retry_once, shared)
+  task.wait(failed)
+  sync.ocRun(retry_once, #retry_initializer)
+  retry_count = channel.var(shared, 'retry_count')
+  channel.set(shared, 'failure_retry_ok', true)
+  sync.ocClose(retry_once)
+
+  -- Recursive entry by the owner is rejected; PANIC also releases ownership.
+  recursive_once = sync.ocCreate()
+  recursive = task.spawn(#recursive_worker, recursive_once)
+  task.wait(recursive)
+  sync.ocRun(recursive_once, #recursive_retry_initializer)
+  sync.ocClose(recursive_once)
+  OK
+
+#once_worker(once, shared)
+  initialized = sync.ocRun(once, #initializer)
+  OK
+
+#initializer
+  task.sleep(5)
+  channel.set(shared, 'init_count', 1)
+  next
+
+#failed_worker(once, shared)
+  sync.ocRun(once, #failing_initializer)
+  OK
+
+#failing_initializer
+  channel.set(shared, 'failed_attempt', true)
+  FAIL
+
+#retry_initializer
+  channel.set(shared, 'retry_count', 1)
+  next
+
+#recursive_worker(once)
+  sync.ocRun(once, #recursive_initializer)
+  OK
+
+#recursive_initializer
+  sync.ocRun(once, #recursive_initializer)
+  next
+
+#recursive_retry_initializer
+  channel.set(shared, 'recursive_retry_count', 1)
+  next

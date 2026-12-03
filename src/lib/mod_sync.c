@@ -608,3 +608,81 @@ int flat_native_sync_wg_wait(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return 0;
 }
+
+int flat_native_sync_oc_create(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->inner || ctx->inner[0] ||
+        !sync_require_bridge(ctx) || !ctx->task_bridge->sync_oc_create)
+        return sync_fail(ctx, "sync.ocCreate.context");
+    if (ctx->task_bridge->sync_oc_create(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id, &id) != 0 || id == 0)
+        return sync_fail(ctx, "sync.ocCreate.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)id);
+}
+
+int flat_native_sync_oc_run(FlatNativeCtx *ctx) {
+    char *copy = NULL, *id_expr, *block_expr;
+    uint64_t id = 0;
+    uint32_t block_id = 0;
+    size_t i;
+    int rc = -1, found = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->inner || !ctx->bc ||
+        !ctx->bc->block_labels || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_oc_enter || !ctx->task_bridge->sync_oc_complete)
+        return sync_fail(ctx, "sync.ocRun.context");
+    copy = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!copy) return sync_fail(ctx, "sync.ocRun.memory");
+    strcpy(copy, ctx->inner);
+    if (sync_split_two(copy, &id_expr, &block_expr) != 0 ||
+        sync_parse_id_expr(ctx, id_expr, &id) != 0 || block_expr[0] != '#' ||
+        block_expr[1] == '\0' || strpbrk(block_expr, " \t\r\n")) {
+        free(copy);
+        return sync_fail(ctx, "sync.ocRun.args");
+    }
+    for (i = 0; i < ctx->bc->block_count; ++i) {
+        if (strcmp(ctx->bc->block_labels[i], block_expr) == 0) {
+            block_id = ctx->bc->blocks[i].block_id;
+            found = 1;
+            break;
+        }
+    }
+    free(copy);
+    if (!found) return sync_fail(ctx, "sync.ocRun.block.invalid");
+    rc = ctx->task_bridge->sync_oc_enter(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id, id);
+    if (rc < 0) {
+        if (rc == -2) return sync_fail(ctx, "sync.oc.handle.invalid");
+        if (rc == -3) return sync_fail(ctx, "sync.oc.run.recursive");
+        if (rc == -4) return sync_fail(ctx, "sync.oc.closed");
+        if (rc == -5) return sync_fail(ctx, "sync.oc.channel-transaction");
+        if (rc == -6) return sync_fail(ctx, "sync.oc.deadlock");
+        return sync_fail(ctx, "sync.ocRun.failed");
+    }
+    if (rc == 2) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+    } else if (rc == 1) {
+        ctx->task_bridge->call_block_requested = 1;
+        ctx->task_bridge->call_block_id = block_id;
+        ctx->task_bridge->call_block_token = id;
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_sync_oc_close(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_oc_close || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.ocClose.args");
+    rc = ctx->task_bridge->sync_oc_close(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id, id);
+    if (rc == -2) return sync_fail(ctx, "sync.oc.handle.invalid");
+    if (rc == -3) return sync_fail(ctx, "sync.oc.close.running");
+    if (rc == -4) return sync_fail(ctx, "sync.oc.close.waiters");
+    if (rc != 0) return sync_fail(ctx, "sync.ocClose.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}

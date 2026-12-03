@@ -299,6 +299,61 @@ cancelling the other registered tasks.
 See [Plan 145](../../plans/145_SYNC_WAIT_GROUP_IMPLEMENTATION.md) for the
 implementation record and validation.
 
+## Once (`oc`)
+
+Once coordinates one-time initialization across tasks in a single runtime. It
+runs a bytecode block in the winning task's VM; the block can suspend through
+normal scheduler-aware operations without blocking a native worker thread.
+
+```text
+sync.ocCreate() -> onceId
+sync.ocRun(onceId, #initializer)
+sync.ocClose(onceId)
+```
+
+- `ocCreate()` creates a runtime-owned Once handle in the `UNSTARTED` state.
+- `ocRun()` atomically claims an `UNSTARTED` handle and calls the named block
+  in the current task. The initializer executes in that task's VM context.
+  The block should return normally with `next` or `return`.
+- If another task owns initialization, `ocRun()` suspends the caller through
+  the runtime scheduler and retries after the owner reaches a terminal result.
+  If initialization is already `DONE`, `ocRun()` returns immediately without
+  calling the block.
+- Normal return from the initializer publishes `DONE`; every current and
+  future caller then returns without re-running it. `ocRun()` returns `true`
+  when the call completes, including when another task initialized the handle.
+- `FAIL`, `PANIC`, VM failure or cancellation of the owner releases ownership
+  and returns the state to `UNSTARTED`. A later caller may retry. Side effects
+  performed before a failed initializer are not rolled back.
+- Recursive `ocRun()` by the current initializer owner is rejected with
+  `sync.oc.run.recursive`. Wait-cycle detection applies to contended calls.
+  `ocRun()` is rejected while the caller owns an open Channel transaction
+  unless the handle is already DONE, because the initializer block may itself
+  suspend.
+- If the initializer terminates its task with `OK`, that task completion counts
+  as successful initialization. Because `OK` terminates the task, it does not
+  return to the `ocRun()` caller.
+- `ocClose()` closes a handle that is not `RUNNING` and has no current waiters.
+  Close is rejected while initialization or waiter resumption is active. The
+  caller is responsible for closing only after no other task can start using
+  the handle.
+
+The runtime state machine is `UNSTARTED -> RUNNING -> DONE` on success and
+`RUNNING -> UNSTARTED` on owner failure/cancellation. The native-to-VM
+continuation stores the initializer block in the VM call stack, so a yield
+inside the block preserves the pending return. The VM calls back into the
+runtime only when that frame returns normally; terminal task cleanup handles
+FAIL, PANIC and cancellation. This avoids a user-managed begin/done pair that
+could leave a Once handle stuck in `RUNNING`.
+
+Important PANIC identifiers include `sync.oc.handle.invalid`,
+`sync.ocRun.args`, `sync.ocRun.block.invalid`, `sync.oc.run.recursive`,
+`sync.oc.channel-transaction`, `sync.oc.deadlock`, `sync.oc.closed`,
+`sync.oc.close.running`, `sync.oc.close.waiters` and `sync.oc.complete`.
+
+See [Plan 146](../../plans/146_SYNC_ONCE_IMPLEMENTATION.md) for the
+implementation record and validation.
+
 ## Test suite
 
 The synchronization primitives have a dedicated `sync` suite, separate from
@@ -306,9 +361,9 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-4]' -v -e
+bin/run_tests 'sync[1-5]' -v -e
 ```
 
 Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`, `003_resource_lock` and
-`004_wait_group`. The suite is extended as new `sync` primitives are
-implemented.
+`004_wait_group` and `005_once`. The suite is extended as new `sync`
+primitives are implemented.

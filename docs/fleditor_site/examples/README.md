@@ -22,6 +22,8 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/mutex_counter.fl` | runtime-owned `sync.mx*` Mutex serializes updates to a shared Channel across child tasks |
 | `task_channel/named_lock.fl` | runtime-wide `sync.nl*` Named Lock coordinates child tasks by a string name, without passing a numeric handle |
 | `task_channel/resource_lock.fl` | `sync.rl*` atomically reserves a namespace and a list of typed resource keys across tasks |
+| `task_channel/wait_group.fl` | `sync.wg*` registers task IDs, waits for terminal outcomes and reads the summary |
+| `task_channel/once.fl` | `sync.ocRun()` executes one initializer block across concurrent tasks |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
 | `virtual_tcp_echo_half_close.fl` | in-memory TCP echo using `sockets.tcp*`, `task.spawnFor`, stream accumulation and bidirectional half-close; works in FLEditor WASM without a gateway |
 | `remote_tcp_echo_tunnel.fl` | real TCP echo through the FLT1 Remote Tunnel (requires relay, route and reachable echo server) |
@@ -55,4 +57,3 @@ request immediately; it must not wait for a late `open` subscription.
 
 The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the corresponding stop blocks. These blocks end with `return`, not `OK`: `return` resumes the caller, while `OK` terminates the current task. Event-handler entry blocks such as `#srv_onConnection` are independent tasks and therefore end with `OK`. The main sample briefly yields before cleanup so the final receive handlers can finish, then stops the server subscriptions/listener before closing the client socket.
 
-- `task_channel/wait_group.fl` — registers task IDs, closes the group, waits for terminal outcomes and reads the summary.

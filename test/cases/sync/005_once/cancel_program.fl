@@ -1,0 +1,33 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.set(shared, 'init_count', 0)
+  once = sync.ocCreate()
+
+  owner = task.spawn(#owner, once, shared)
+  waiter = task.spawn(#waiter, once, shared)
+  task.wait(waiter)
+
+  channel.set(shared, 'cancel_recovery_complete', true)
+  sync.ocClose(once)
+  OK
+
+#owner(once, shared)
+  sync.ocRun(once, #slow_initializer)
+  OK
+
+#waiter(once, shared)
+  sync.ocRun(once, #fast_initializer)
+  OK
+
+#slow_initializer
+  task.sleep(10000)
+  channel.set(shared, 'init_count', 99)
+  next
+
+#fast_initializer
+  channel.set(shared, 'init_count', 1)
+  next

@@ -2591,9 +2591,9 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 **Archive 520 boundary:** runtime external peers are implemented and tested with a deterministic transport double. FLEditor's persisted routing policy is not yet active in the runtime and the browser FLT1 client is not yet wired to these peer callbacks. See [Plan 128](128_FLEDITOR_REMOTE_TCP_RUNTIME_PEERS.md).
 
 
-## Synchronization module — archive 545
+## Synchronization module — archive 548
 
-Phase I is underway through the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Archive 545 contains the runtime-owned Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) primitives, including scheduler-aware FIFO handoff, wait-graph edges, ownership cleanup, multi-key atomicity, read-only ownership probes and distinct PANIC diagnostics. The tests were initially added to `flvm`; Archive 546 moves them to the dedicated `sync` test suite (`sync#001-003`), separate from general `flvm` coverage. Archive 547 implements Stage 544 WaitGroup (`wg`); next are Once, Atomic and cross-primitive stress. Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II. ASan/UBSan, TSAN and actual Emscripten linking remain open.
+Phase I is underway through the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Archive 545 contains the runtime-owned Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) primitives, including scheduler-aware FIFO handoff, wait-graph edges, ownership cleanup, multi-key atomicity, read-only ownership probes and distinct PANIC diagnostics. Archive 546 moved those tests into the dedicated `sync` suite (`sync#001-003`). Archive 547 implements Stage 544 WaitGroup (`wg`), and Archive 548 implements Stage 545 Once (`oc`) with a VM-owned native-to-block continuation, scheduler-aware concurrent callers, retry after FAIL/PANIC and owner-cancellation recovery. Next are Atomic and cross-primitive lifecycle/stress. Read/Write Lock (`rw`) and Barrier (`br`) remain deferred to Phase II. ASan/UBSan, TSAN and actual Emscripten linking remain open.
 
 
 ## Synchronization module — archive 543
@@ -2625,7 +2625,7 @@ separately in `sync`.
 - [x] Stage 542 — `nl` Named Locks (Archive 543; Plan 143).
 - [x] Stage 543 — `rl` Resource Locks (Archive 544; API probes and PANIC refinement in Archive 545; Plan 144).
 - [x] Stage 544 — `wg` WaitGroup, task-ID based (`wgAdd`, `wgClose`, `wgWait`) (Archive 547; see Plan 145).
-- [ ] Stage 545 — `oc` Once (next implementation archive 548).
+- [x] Stage 545 — `oc` Once with native-to-VM block continuation (Archive 548; see Plan 146).
 - [ ] Stage 546 — `at` Atomic (planned archive 549).
 - [ ] Stage 547 — cross-primitive lifecycle integration (planned archive 550).
 - [ ] Stage 548 — stress, sanitizer and portability validation (planned archive 551).

@@ -423,3 +423,6 @@ int flat_native_sync_wg_create(FlatNativeCtx *ctx);
 int flat_native_sync_wg_add(FlatNativeCtx *ctx);
 int flat_native_sync_wg_close(FlatNativeCtx *ctx);
 int flat_native_sync_wg_wait(FlatNativeCtx *ctx);
+int flat_native_sync_oc_create(FlatNativeCtx *ctx);
+int flat_native_sync_oc_run(FlatNativeCtx *ctx);
+int flat_native_sync_oc_close(FlatNativeCtx *ctx);

@@ -3497,3 +3497,28 @@ behavior remains unchanged when no external provider is installed.
 - Validation: `make -j2` PASS; `make docs` PASS; `sync[4]` PASS.
 - Full `sync` and FLVM suites are intentionally left to the user.
 - Next: Stage 545 Once (`oc`), planned for Archive 548.
+
+
+## Archive 548 — Sync Once (`oc`)
+
+- Implemented `sync.ocCreate()`, `sync.ocRun(onceId, #initializer)` and
+  `sync.ocClose(onceId)` as runtime-owned Once handles.
+- Added a native-to-VM continuation contract. A native can request a block
+  call; the VM stores a continuation-aware call frame and notifies the runtime
+  on normal block return. The continuation survives VM yields and task
+  scheduling. The mechanism supports both statement and assignment call sites.
+- Once uses `UNSTARTED -> RUNNING -> DONE`. One task owns initialization;
+  contending tasks suspend through the scheduler. Normal return publishes
+  DONE. FAIL/PANIC/VM failure and owner cancellation reset to UNSTARTED so a
+  later caller can retry. Side effects before failure are not rolled back.
+- Added recursive-owner rejection, wait-cycle detection, Channel transaction
+  suspension protection, waiter cancellation cleanup, runtime teardown and
+  close validation. `ocClose()` rejects RUNNING handles and handles with
+  waiters that have not resumed yet.
+- Added `sync#005` covering concurrent callers, cooperative and worker-pool
+  scheduling, block continuation across `task.sleep`, assignment-form
+  `ocRun`, FAIL retry, recursive PANIC retry, and owner-cancellation recovery.
+  Added source and FLEditor examples.
+- Validation: `make -j2` PASS; `sync[5]` PASS. Full `sync` and FLVM suites are
+  intentionally left to the user.
+- Next: Stage 546 Atomic (`at`), planned for Archive 549.

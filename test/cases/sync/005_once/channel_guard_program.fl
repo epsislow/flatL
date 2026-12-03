@@ -1,0 +1,14 @@
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  once = sync.ocCreate()
+  channel.lock(shared)
+  sync.ocRun(once, #initializer)
+  channel.unlock(shared)
+  OK
+
+#initializer
+  channel.set(shared, 'should_not_run', true)
+  next

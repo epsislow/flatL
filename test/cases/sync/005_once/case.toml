@@ -1,0 +1,7 @@
+suite = "sync"
+id = 5
+desc = "Native-to-VM continuations execute Once initializer blocks scheduler-aware, serialize concurrent callers, retry after FAIL/PANIC and recover ownership after cancellation"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/sync_once.fb {root}/test/cases/sync/005_once/program.fl && {root}/bin/flc -o {tmp}/sync_once_cancel.fb {root}/test/cases/sync/005_once/cancel_program.fl && {root}/bin/flc -o {tmp}/sync_once_channel_guard.fb {root}/test/cases/sync/005_once/channel_guard_program.fl && {root}/bin/flc -o {tmp}/once_example.fb {root}/examples/task_channel/once.fl && {root}/bin/flc -o {tmp}/once_fleditor_example.fb {root}/docs/fleditor_site/examples/task_channel/once.fl && make -s test-runtime-once TEST_BIN={tmp}/runtime_once_test && {tmp}/runtime_once_test {tmp}/sync_once.fb {tmp}/sync_once_cancel.fb {tmp}/sync_once_channel_guard.fb"
+expect_exit = 0
+stdout_contains = "runtime-once-ok continuation=vm-call-frame cooperative=pass workers=pass fail-retry=pass owner-cancel=retry channel-guard=pass"

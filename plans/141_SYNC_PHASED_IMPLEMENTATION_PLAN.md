@@ -12,9 +12,11 @@ scheduler, task/VM ownership and runtime-local handle model.
 Stage 541 (`mx`) is implemented in Archive 542 and documented in Plan 142.
 Stage 542 (`nl` Named Locks) is implemented in Archive 543 and documented in
 Plan 143. Stage 543 (`rl` Resource Locks) is implemented in Archive 544 and
-documented in Plan 144. The next code stage is Stage 544 (`wg` WaitGroup).
-This plan remains the source of truth for the remaining Phase I and Phase II
-sequence.
+documented in Plan 144. Stage 544 (`wg` WaitGroup) is implemented in Archive
+547 and documented in Plan 145. Stage 545 (`oc` Once) is implemented in
+Archive 548 and documented in Plan 146. The next code stage is Stage 546
+(`at` Atomic). This plan remains the source of truth for the remaining Phase I
+and Phase II sequence.
 
 ## 1. Goals and boundaries
 
@@ -249,9 +251,9 @@ transaction rejection, all terminal outcomes, concurrent waiters, waiter
 cancellation, cooperative scheduling, native worker-pool scheduling and
 source/FLEditor examples.
 
-### Stage 545 — Once (`oc`)
+### Stage 545 — Once (`oc`) — implemented in Archive 548
 
-Candidate public API:
+Public API:
 
 ```text
 sync.ocCreate() -> onceId
@@ -259,24 +261,35 @@ sync.ocRun(onceId, #initializer)
 sync.ocClose(onceId)
 ```
 
-The final invocation syntax depends on FlatL's native-to-VM continuation and
-block return contract. Do not implement Once as a manual begin/done pair that
-can strand the state in RUNNING.
+The initializer is a bytecode block in the same VM/task context. `ocRun()`
+uses a native-to-VM continuation: the native reserves the initializer, the VM
+pushes a continuation-aware call frame, and the runtime is notified when that
+frame returns normally. A yield inside the initializer preserves the frame.
+This is not a user-managed begin/done pair.
 
-Contract to implement:
+Implemented contract:
 
 - State machine `UNSTARTED -> RUNNING -> DONE`.
 - Exactly one task executes the initializer at a time; concurrent callers
   wait scheduler-aware.
 - Successful initializer completion publishes DONE; later callers return
   without executing it again.
-- FAIL/PANIC returns the state to UNSTARTED so a later caller can retry.
+- FAIL/PANIC, VM failure or owner cancellation returns the state to UNSTARTED
+  so a later caller can retry.
 - External side effects performed before a failed initializer are not rolled
   back.
-- Owner cancellation and runtime teardown have explicit cleanup behavior.
+- Recursive owner entry and wait cycles are rejected. `ocRun()` is rejected
+  while the caller owns an open Channel transaction unless the handle is
+  already DONE, because the initializer block may suspend.
+- `ocClose()` is allowed only when the handle is not RUNNING and no waiters
+  remain active. The caller must ensure no other task can start using it.
 
-Stage 545 begins only after the VM continuation contract is documented and
-covered by tests.
+The VM continuation contract is documented and covered by `sync#005`.
+Successful normal block return publishes DONE. `OK` ends the current task and
+is also treated as successful initializer completion; FAIL/PANIC and
+cancellation are handled by terminal task cleanup and reset the Once state.
+See [Plan 146](146_SYNC_ONCE_IMPLEMENTATION.md) for implementation details and
+focused validation.
 
 ### Stage 546 — Atomic (`at`)
 

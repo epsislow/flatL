@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-4]' -v -e
+bin/run_tests 'sync[1-5]' -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -14,6 +14,7 @@ bin/run_tests 'sync[1-4]' -v -e
 | 002 | Named Locks (`nl`) | Runtime-wide named ownership, try-lock, wait graph and cleanup |
 | 003 | Resource Locks (`rl`) | Atomic namespace/key sets, fairness, ownership probes and cleanup |
 | 004 | WaitGroup (`wg`) | Atomic task-ID registration, close, terminal outcomes, concurrent waiters and cancellation |
+| 005 | Once (`oc`) | Native-to-VM block continuation, concurrent initialization, retry and cancellation recovery |
 
 # Tests
 
@@ -103,7 +104,7 @@ suite so synchronization changes can be validated independently.
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-3]' -v -e
+bin/run_tests 'sync[1-5]' -v -e
 ```
 
 Current cases:
@@ -113,6 +114,8 @@ Current cases:
 | 001 | Mutex (`mx`) | FIFO handoff, worker contention, poison/recovery, cancellation and lifetime |
 | 002 | Named Locks (`nl`) | FIFO handoff, try-lock, ownership, deadlock and cleanup |
 | 003 | Resource Locks (`rl`) | Atomic key sets, fairness, ownership probes, PANIC diagnostics and cleanup |
+| 004 | WaitGroup (`wg`) | Task-ID registration, terminal outcomes, concurrent waiters and cancellation |
+| 005 | Once (`oc`) | VM block continuation, concurrent callers, failure retry and owner cancellation |
 
 ## Date suite (`cases/date/`)
 
