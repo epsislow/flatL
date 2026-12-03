@@ -1,0 +1,273 @@
+# 150 — Sync Phase II: Read/Write Lock and Barrier design
+
+## Status
+
+Design proposal only. No `sync.rw` or `sync.br` implementation is included.
+
+This plan is based on the Phase I implementation and the current runtime model
+recorded in Plans 140–149. Phase II implementation must not begin until the
+remaining Phase I FLEditor browser validation is confirmed. The user has
+reported that `make rebuild` completed with `fleditor-wasm` successfully and
+that `sync` passes 9/9, including the Emscripten single-thread shim test. The
+actual interactive FLEditor browser run remains a separate validation gate.
+
+## 1. Goals and boundaries
+
+Phase II adds two coordination primitives to the existing runtime-owned,
+scheduler-aware `sync` module:
+
+- `rw`: a task-owned Read/Write Lock for shared read access and exclusive write
+  access.
+- `br`: a reusable rendezvous Barrier for a fixed cohort of known task IDs.
+
+Both primitives must preserve the Phase I execution contract:
+
+- Handles are opaque numeric IDs scoped to one `FlatRuntime`.
+- Ownership and participation are associated with FlatL task IDs, never worker
+  thread IDs.
+- Contended operations suspend FlatL tasks through the scheduler. They must
+  never block a native worker thread.
+- Native worker-pool and cooperative/WASM execution have the same public
+  semantics.
+- Waiter publication and wakeup use the existing scheduler/ready-queue path.
+- Waiting while holding an open Channel transaction is rejected.
+- Cancellation, FAIL, PANIC, task destruction and runtime teardown leave no
+  leaked owners, waiters or registry references.
+- Existing Mutex, Named Lock, Resource Lock, WaitGroup, Once, Atomic and Channel
+  semantics remain unchanged.
+
+This phase does not add cross-process synchronization, timed waits, dynamic
+barrier membership, lock upgrade/downgrade, or OS-thread blocking waits.
+
+## 2. Read/Write Lock (`rw`)
+
+### 2.1 Proposed public API
+
+```text
+sync.rwCreate() -> rwLockId
+sync.rwReadLock(rwLockId)
+sync.rwTryReadLock(rwLockId) -> BOOL
+sync.rwReadUnlock(rwLockId)
+sync.rwWriteLock(rwLockId)
+sync.rwTryWriteLock(rwLockId) -> BOOL
+sync.rwWriteUnlock(rwLockId)
+sync.rwState(rwLockId) -> STRING
+sync.rwRecover(rwLockId)
+sync.rwClose(rwLockId)
+```
+
+The `Try` operations are non-waiting and must obey the same fairness rules as
+blocking acquisition: they return `false` rather than bypassing an earlier
+conflicting waiter.
+
+### 2.2 Ownership model
+
+- Multiple distinct tasks may own a read lock concurrently.
+- Exactly one task may own the write lock, and no reader may coexist with it.
+- A task may not recursively acquire the same RWLock, whether as reader or
+  writer. A task holding a read lock cannot acquire a write lock.
+- Upgrade and downgrade are unsupported in the initial API. Callers must
+  release the read lock and then request the write lock, accepting the normal
+  scheduling gap.
+- Unlock is valid only for the matching current-task ownership mode.
+- The handle is runtime-owned and transferable to child tasks using the
+  existing task argument-copy/reference model.
+
+### 2.3 Fairness and queue policy
+
+Use one FIFO waiter queue with reader batching at the queue head:
+
+- If the lock is idle and the queue is empty, a reader or writer may acquire
+  immediately.
+- If readers are active, new readers may join only when there is no queued
+  writer or earlier conflicting waiter.
+- When the lock becomes available, a writer at the queue head is granted alone.
+- When one or more readers are at the queue head, grant the contiguous reader
+  batch together, stopping before the first writer.
+- A writer at the head prevents later readers from bypassing it.
+
+This policy prevents indefinite writer starvation while preserving useful
+reader concurrency. It is intentionally not strict one-at-a-time FIFO for
+readers: adjacent readers at the head are one grant batch.
+
+### 2.4 Writer failure and poison recovery
+
+A reader terminating abnormally only releases its read ownership; it does not
+poison the lock. A writer terminating through FAIL, PANIC, cancellation or
+another terminal path may have left protected data inconsistent, so it poisons
+the RWLock, matching the existing Mutex safety contract.
+
+Proposed states:
+
+- `UNLOCKED`: no owner and no poison.
+- `READERS`: one or more read owners.
+- `WRITER`: one write owner.
+- `POISONED`: no owner; a prior writer terminated without a normal unlock.
+- `RECOVERING`: an exclusive writer owner has explicitly accepted recovery.
+
+While poisoned, new readers are rejected. A writer may acquire exclusive
+recovery ownership, inspect `rwState()`, call `rwRecover()` after repairing
+protected data, then call `rwWriteUnlock()` to clear poison. If the recovery
+owner terminates before normal unlock, the lock remains poisoned. The exact
+PANIC identifiers will be fixed before implementation and documented with the
+other `sync.rw.*` diagnostics.
+
+### 2.5 Wait graph and lifecycle
+
+- A reader blocked by a writer depends on that writer task.
+- A writer blocked by active readers/writer depends on all current owners.
+- FIFO queue predecessors that prevent a try/read/write grant must be included
+  in the dependency model where they are the actual blocker.
+- Cycle detection must not confuse a valid adjacent-reader batch with a cycle.
+- Owner cancellation/terminal cleanup removes read ownership; writer terminal
+  cleanup poisons and releases exclusive ownership, then wakes eligible
+  waiters.
+- `rwClose()` is rejected while any owner, waiter or other live task reference
+  can still use the handle. Runtime teardown releases the registry.
+- A contended lock operation while holding a Channel transaction is rejected.
+
+## 3. Barrier (`br`)
+
+### 3.1 Participant model decision
+
+Use an explicit fixed cohort of task IDs rather than only a numeric
+`participantCount`:
+
+```text
+sync.brCreate(participantTaskIds) -> barrierId
+sync.brWait(barrierId) -> BOOL
+sync.brState(barrierId) -> STRING
+sync.brClose(barrierId)
+```
+
+The participant list is a non-empty LIST of unique, currently live task IDs in
+the same runtime. A minimum of two participants is recommended for the first
+version. This makes participant identity explicit and lets runtime terminal
+cleanup detect a participant that fails or is cancelled before reaching the
+rendezvous. A count-only API cannot reliably distinguish a missing participant
+from a task that has not yet arrived.
+
+The barrier handle can be passed to all registered tasks after creation. The
+creator may be one of the participants or an external coordinator.
+
+### 3.2 Generation semantics
+
+- The barrier is reusable across generations while every registered
+  participant remains live.
+- Each registered task may arrive once per generation.
+- A generation completes when every registered participant has arrived.
+- Completion advances the generation and wakes all waiters through the
+  scheduler ready queue. `brWait()` returns `true` for a completed generation.
+- A task not in the registered cohort cannot call `brWait()`.
+- The barrier does not create, start, join or cancel participants; task
+  lifecycle remains owned by the Task module.
+
+### 3.3 Broken-barrier semantics
+
+If a registered participant reaches a terminal state before a generation has
+completed, the barrier becomes permanently `BROKEN`:
+
+- All tasks waiting in the current generation are woken.
+- Their `brWait()` returns `false`; they can inspect `brState()` for `BROKEN`.
+- Future `brWait()` calls return `false` immediately.
+- No implicit reset or participant replacement occurs. Close the broken handle
+  and create a new barrier with a new live cohort.
+- A participant that terminates after one completed generation still makes the
+  barrier unusable for later generations; this is required because the cohort
+  is fixed for the lifetime of the handle.
+
+This is deliberately distinct from WaitGroup behavior. WaitGroup observes a
+set of tasks until all become terminal; Barrier requires all members to reach
+each rendezvous generation while still participating.
+
+### 3.4 Wait graph, cancellation and close
+
+A Barrier has no single owner, and pairwise task-to-task wait edges would form
+an intentional cycle when all participants wait at the same rendezvous. The
+implementation must therefore represent the rendezvous as a barrier/group wait
+node (or an equivalent hyper-edge) rather than naïvely adding every participant
+as the owner of every other participant. The design must still detect external
+cycles where a participant cannot reach the barrier because it is waiting on a
+resource held by another participant.
+
+Cancellation of a waiting participant breaks the barrier and wakes the other
+waiters. A registered participant that fails, panics or is cancelled before
+arrival also breaks it through task terminal cleanup. Waiting while holding an
+open Channel transaction is rejected.
+
+`brClose()` is rejected while a generation has active waiters or while another
+live task retains a usable reference. A broken barrier with no remaining
+waiters/references can be closed. Runtime teardown releases all barrier state.
+
+### 3.5 Initial exclusions
+
+- No timeout or timed wait.
+- No dynamic register/unregister, arrive-and-drop or participant replacement.
+- No reset/reuse after BROKEN; close and create a new handle.
+- No implicit task spawning or task ownership transfer.
+- No OS-thread barrier primitive in the native module.
+
+## 4. Acceptance matrix
+
+### RWLock
+
+1. Uncontended read lock/unlock and write lock/unlock.
+2. Multiple concurrent readers in cooperative mode.
+3. Reader blocked by an active writer; writer blocked by active readers.
+4. FIFO writer fairness: later readers cannot bypass a queued writer.
+5. Contiguous reader batch after a writer releases.
+6. `rwTryReadLock` and `rwTryWriteLock` never wait or bypass queued blockers.
+7. Recursive/mode-mismatched unlock rejection; upgrade/downgrade rejection.
+8. Non-owner unlock and close-while-owned/waited/referenced diagnostics.
+9. Reader cancellation cleanup and writer cancellation poison/recovery.
+10. FAIL/PANIC cleanup, wait-cycle detection and Channel transaction guard.
+11. Native worker-pool contention with exact owner/mutual-exclusion assertions.
+12. Direct runtime teardown and handle-reference cleanup.
+13. Cooperative Emscripten single-thread behavior without pthread linkage.
+
+### Barrier
+
+1. Invalid/duplicate/terminal/foreign-runtime participant validation.
+2. All participants arrive; all wake once; generation advances.
+3. Repeated generations with the same fixed cohort.
+4. Nonparticipant wait and duplicate/invalid usage diagnostics.
+5. Participant fails or is cancelled before arrival: barrier becomes BROKEN.
+6. Participant is cancelled while waiting: all other waiters wake with `false`.
+7. Future waits after BROKEN return `false`; close/recreate works.
+8. Wait-graph behavior for legitimate rendezvous and external dependency cycles.
+9. Channel transaction guard and close-while-waited/referenced diagnostics.
+10. Native worker-pool rendezvous and cooperative scheduler rendezvous.
+11. Runtime teardown with active and broken barriers.
+12. Cooperative Emscripten single-thread behavior without pthread linkage.
+
+All tests must use the existing `bin/run_tests` framework. Tests must use
+explicit synchronization/test hooks rather than timing sleeps for race claims.
+
+## 5. Implementation order
+
+1. Finalize and approve the public API and the Barrier participant model.
+2. Implement RWLock independently, with focused cooperative tests first, then
+   worker-pool, cancellation, poison and teardown coverage.
+3. Implement Barrier independently, including its barrier/group wait-graph
+   representation before exposing `brWait()`.
+4. Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
+5. Update native docs, source examples, FLEditor examples, generated docs,
+   roadmap, implementation status and this plan after each implementation step.
+
+No Phase II code should be merged until its focused tests and lifecycle checks
+pass. The Barrier wait-graph representation is a design gate, not an optional
+optimization.
+
+## 6. Open approval points
+
+The recommended decisions in this plan are:
+
+- FIFO RWLock queue with contiguous reader batching and writer anti-starvation.
+- No read-to-write upgrade or write-to-read downgrade in v1.
+- Poison on abnormal writer termination, with explicit exclusive recovery.
+- Barrier created from an explicit fixed list of task IDs, reusable by generation.
+- A participant terminal event permanently breaks the Barrier; waiters receive
+  `false`; no reset or dynamic membership in v1.
+- Barrier-specific group wait-graph node/hyper-edge to avoid false cycles.
+
+These decisions should be approved before implementation begins.

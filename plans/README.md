@@ -322,4 +322,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [145 — Sync WaitGroup implementation](145_SYNC_WAIT_GROUP_IMPLEMENTATION.md): Step 4 task-ID registration, terminal accounting, concurrent waiters and scheduler integration.
 - [146 — Sync Once implementation](146_SYNC_ONCE_IMPLEMENTATION.md): Step 5 one-time block initialization and native-to-VM continuation.
 - [147 — Sync Atomic implementation](147_SYNC_ATOMIC_IMPLEMENTATION.md): Step 6 signed 64-bit runtime-owned atomic values, sequential consistency, checked addition and worker-pool validation.
+- [148 — Sync cross-primitive lifecycle audit](148_SYNC_CROSS_PRIMITIVE_LIFECYCLE_AUDIT.md): verifies shared runtime handle identity, mixed primitive operation and direct runtime teardown.
+- [149 — Sync Phase I stress, sanitizer and portability](149_SYNC_STRESS_SANITIZER_PORTABILITY.md): records mixed-primitive stress, ASan/UBSan, TSan, the Emscripten single-thread shim and remaining browser validation.
+- [150 — Sync Phase II: Read/Write Lock and Barrier design](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md): design-only proposal for RWLock fairness/poison recovery and fixed-cohort reusable Barrier semantics, lifecycle, wait-graph behavior and acceptance tests.
 

@@ -458,3 +458,11 @@ it is not a substitute for an actual Emscripten WASM build or browser run.
 
 Archive 551 also records focused ASan+UBSan (ten rounds per mode) and TSan
 (five rounds per mode) runs. See [Plan 149](../../plans/149_SYNC_STRESS_SANITIZER_PORTABILITY.md).
+
+
+## Phase II roadmap
+
+Read/Write Lock (`rw`) and Barrier (`br`) are planned as Phase II primitives;
+they are not currently part of the public API. Their proposed fairness,
+ownership, poison/recovery, fixed-cohort participant, broken-barrier and
+wait-graph contracts are recorded in [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md). Implementation is gated on final Phase I FLEditor browser validation and approval of the design decisions.

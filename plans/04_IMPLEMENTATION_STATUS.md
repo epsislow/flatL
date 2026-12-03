@@ -3570,3 +3570,18 @@ behavior remains unchanged when no external provider is installed.
   input. `make docs` PASS (84 sections).
 - Full `sync` and FLVM suites are intentionally left to the user.
 - Next: Step 7 cross-primitive lifecycle integration (planned Archive 550).
+
+
+## Sync Phase I follow-up and Phase II design — current source snapshot
+
+- The Resource Lock string-key lifetime correction and the dedicated
+  `flvm[178]` harness/fixture pairing are present in this source snapshot.
+- User-reported validation: `make rebuild` PASS including the actual
+  `fleditor-wasm` link; `sync[3]` PASS; `flvm[178]` PASS; `sync` 9/9 PASS.
+- The remaining Phase I validation is an interactive FLEditor browser run of
+  `task_channel/sync_lifecycle.fl` using the freshly built WASM. The native
+  and cooperative shim tests do not substitute for this browser check.
+- Added Plan 150 as a design-only proposal for Phase II `rw` and `br`. No Phase
+  II implementation has started. Approval is required for writer fairness,
+  writer poison/recovery, fixed Barrier participant IDs, broken-barrier
+  semantics and barrier-specific wait-graph representation.

@@ -4,9 +4,12 @@
 
 Implemented as a partial Step 8 checkpoint in Archive 551. Stress coverage,
 ASan/UBSan, TSan and the Emscripten single-thread synchronization shim were
-validated. A real Emscripten WASM link remains blocked in this environment
-because `emcc` is not installed; do not mark Phase I complete until that link
-and browser/FLEditor execution are verified.
+validated. A real Emscripten WASM link was subsequently completed by the user: their
+`make rebuild` output reported both `fleditor-wasm-clean` and `fleditor-wasm`
+PASS. The user also reports `sync` 9/9 PASS and `flvm[178]` PASS after the
+Resource Lock lifetime/harness correction. The interactive FLEditor browser
+run of the cooperative sync example remains unconfirmed; do not mark Phase I
+complete until that final check is reported.
 
 ## Stress coverage
 
@@ -38,9 +41,11 @@ and browser/FLEditor execution are verified.
   pthread linkage. Four child tasks exercise all six primitives cooperatively.
 - `make test-emscripten-no-pthreads` also passes its scheduler/thread-shim
   contract test.
-- Actual `emcc` and a browser WASM runtime are unavailable in this environment.
-  The actual `make fleditor-wasm` link and FLEditor browser smoke must still be
-  run on a host with the Emscripten SDK.
+- The initial Archive 551 environment lacked `emcc`, so the actual WASM link
+  was not validated there. The user later ran `make rebuild` successfully; its
+  output included `fleditor-wasm-clean OK` and `fleditor-wasm OK`.
+- The interactive FLEditor browser execution of the cooperative sync example
+  remains unconfirmed.
 
 ## Validation
 
@@ -52,7 +57,7 @@ and browser/FLEditor execution are verified.
 - `sync#009` — PASS, full runtime built without pthread linkage through the
   single-thread shim.
 - Full `sync` and FLVM suites intentionally not run.
-- Actual Emscripten WASM linking remains pending (`emcc` unavailable).
+- Actual Emscripten WASM linking was pending in the Archive 551 environment; the user later confirmed a successful `fleditor-wasm` build (see follow-up validation below).
 
 ## Follow-up correction — Resource Lock key lifetime and FLVM harness
 
@@ -75,15 +80,27 @@ Validation after both corrections:
   execution; the FLVM case additionally checks one-shot and FLEditor examples
   plus owner/waiter cancellation.
 
-This is a focused correctness and test-wiring fix. It does not close Phase I:
-actual Emscripten linking and FLEditor browser validation remain pending.
+This is a focused correctness and test-wiring fix. It does not by itself close
+Phase I: the user has since confirmed the actual Emscripten link, while the
+interactive FLEditor browser validation remains pending.
+
+## Follow-up validation reported by the user
+
+- `make rebuild` — PASS; output included `fleditor-wasm-clean OK` and
+  `fleditor-wasm OK`, confirming the actual Emscripten build/link on the user's
+  host.
+- `bin/run_tests 'sync[3]' -v -e` — PASS.
+- `bin/run_tests 'flvm[178]' -v -e` — PASS.
+- `bin/run_tests 'sync' -v -e` — PASS (9/9), including the cooperative
+  Emscripten single-thread shim case.
 
 ## Remaining Phase I work
 
-1. Run `make fleditor-wasm` with the Emscripten SDK installed.
-2. Run the FLEditor WASM example smoke in a browser and confirm the sync
-   examples execute with the cooperative scheduler.
-3. Optionally repeat sanitizer runs on additional individual primitive tests
+1. Open FLEditor in a browser using the freshly built WASM and run the
+   `task_channel/sync_lifecycle.fl` example (or its FLEditor Examples picker
+   entry). Confirm that the program completes cooperatively without errors.
+2. Optionally repeat sanitizer runs on additional individual primitive tests
    and on supported CI architectures.
-4. Only after these checks, close Phase I and begin a separate Phase II plan
-   for Read/Write Lock and Barrier.
+3. After the browser check, mark Phase I complete. Phase II design is recorded
+   separately in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md); its
+   implementation remains gated on approval of the design decisions.
