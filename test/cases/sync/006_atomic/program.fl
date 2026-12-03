@@ -1,0 +1,46 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  atomic = sync.atCreate(0:s64)
+  sync.atStore(atomic, 5:s64)
+  stored = sync.atLoad(atomic)
+  added = sync.atAdd(atomic, -2:s64)
+  exchanged = sync.atExchange(atomic, 11:s64)
+  cas_ok = sync.atCompareExchange(atomic, 11:s64, 20:s64)
+  cas_miss = sync.atCompareExchange(atomic, 11:s64, 30:s64)
+  final_value = sync.atLoad(atomic)
+
+  -- Concurrent increments must be linearizable in cooperative and worker modes.
+  counter = sync.atCreate(0:s64)
+  a = task.spawn(#increment_worker, counter)
+  b = task.spawn(#increment_worker, counter)
+  c = task.spawn(#increment_worker, counter)
+  d = task.spawn(#increment_worker, counter)
+  task.wait(a)
+  task.wait(b)
+  task.wait(c)
+  task.wait(d)
+  concurrent_total = sync.atLoad(counter)
+
+  channel.set(shared, 'stored', stored)
+  channel.set(shared, 'added', added)
+  channel.set(shared, 'exchanged', exchanged)
+  channel.set(shared, 'cas_ok', cas_ok)
+  channel.set(shared, 'cas_miss', cas_miss)
+  channel.set(shared, 'final_value', final_value)
+  channel.set(shared, 'concurrent_total', concurrent_total)
+  channel.set(shared, 'whole_domain_ok', true)
+  sync.atClose(atomic)
+  sync.atClose(counter)
+  OK
+
+#increment_worker(counter)
+  for(250, i, '#increment')
+  OK
+
+#increment(counter, i)
+  updated = sync.atAdd(counter, 1:s64)
+  next

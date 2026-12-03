@@ -183,7 +183,7 @@ WaitGroup proposal in this document are superseded by Plan 141. In particular,
 `wgAdd` registers task IDs, `wgClose` seals registration, and `wgWait` waits
 for all registered tasks to become terminal.
 
-Plan 141 also separates the work into Phase I (Stages 541–548) and Phase II,
+Plan 141 also separates the work into Phase I (Steps 1–8) and Phase II,
 which defers `rw` and `br` until the core primitives are implemented and
 validated. The architecture decisions in Sections 1–3 of this document remain
 applicable.

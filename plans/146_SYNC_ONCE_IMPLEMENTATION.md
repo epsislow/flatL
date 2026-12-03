@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented in Archive 548. Stage 545 of
+Implemented in Archive 548. Step 5 of
 [Plan 141](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md).
 
 ## Public API

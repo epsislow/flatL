@@ -113,6 +113,18 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_oc_enter)(void *user, uint64_t task_id, uint64_t once_id);
     int (*sync_oc_complete)(void *user, uint64_t task_id, uint64_t once_id);
     int (*sync_oc_close)(void *user, uint64_t task_id, uint64_t once_id);
+    /* Atomic values are signed 64-bit integers. All operations are linearized
+     * under the runtime scheduler mutex (sequentially consistent order). */
+    int (*sync_at_create)(void *user, uint64_t task_id, int64_t initial, uint64_t *out_id);
+    int (*sync_at_load)(void *user, uint64_t task_id, uint64_t id, int64_t *out_value);
+    int (*sync_at_store)(void *user, uint64_t task_id, uint64_t id, int64_t value);
+    int (*sync_at_add)(void *user, uint64_t task_id, uint64_t id, int64_t delta,
+                       int64_t *out_value);
+    int (*sync_at_exchange)(void *user, uint64_t task_id, uint64_t id, int64_t value,
+                            int64_t *out_previous);
+    int (*sync_at_compare_exchange)(void *user, uint64_t task_id, uint64_t id,
+                                    int64_t expected, int64_t desired, int *out_exchanged);
+    int (*sync_at_close)(void *user, uint64_t task_id, uint64_t id);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,
                           size_t max_frame_bytes, uint64_t *out_socket_id);

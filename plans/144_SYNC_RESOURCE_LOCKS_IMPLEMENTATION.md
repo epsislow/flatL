@@ -2,8 +2,8 @@
 
 ## Status
 
-Stage 543 implementation checkpoint. Resource Locks are implemented in the
-native runtime and validated through `sync#003`. Stage 544 — task-ID WaitGroup (`wg`) is implemented in Archive 547; see Plan 145.
+Step 3 implementation checkpoint. Resource Locks are implemented in the
+native runtime and validated through `sync#003`. Step 4 — task-ID WaitGroup (`wg`) is implemented in Archive 547; see Plan 145.
 
 ## Public API
 

@@ -244,6 +244,12 @@ typedef struct FlatRuntimeWaitGroup {
     struct FlatRuntimeWaitGroup *next;
 } FlatRuntimeWaitGroup;
 
+typedef struct FlatRuntimeAtomic {
+    uint64_t id;
+    int64_t value;
+    struct FlatRuntimeAtomic *next;
+} FlatRuntimeAtomic;
+
 typedef struct FlatRuntimeOnceWaiter {
     FlatTaskId task_id;
     struct FlatRuntimeOnceWaiter *next;
@@ -439,6 +445,8 @@ struct FlatRuntime {
     size_t wait_group_count;
     FlatRuntimeOnce *once_values;
     size_t once_count;
+    FlatRuntimeAtomic *atomic_values;
+    size_t atomic_count;
     FlatTaskRecord *tasks_tail;
     size_t task_count;
     FlatTaskId next_task_id;
@@ -1491,6 +1499,13 @@ static int runtime_task_native_sync_oc_create(void *user, uint64_t task_id, uint
 static int runtime_task_native_sync_oc_enter(void *user, uint64_t task_id, uint64_t once_id);
 static int runtime_task_native_sync_oc_complete(void *user, uint64_t task_id, uint64_t once_id);
 static int runtime_task_native_sync_oc_close(void *user, uint64_t task_id, uint64_t once_id);
+static int runtime_task_native_sync_at_create(void *user, uint64_t task_id, int64_t initial, uint64_t *out_id);
+static int runtime_task_native_sync_at_load(void *user, uint64_t task_id, uint64_t id, int64_t *out_value);
+static int runtime_task_native_sync_at_store(void *user, uint64_t task_id, uint64_t id, int64_t value);
+static int runtime_task_native_sync_at_add(void *user, uint64_t task_id, uint64_t id, int64_t delta, int64_t *out_value);
+static int runtime_task_native_sync_at_exchange(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous);
+static int runtime_task_native_sync_at_compare_exchange(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_exchanged);
+static int runtime_task_native_sync_at_close(void *user, uint64_t task_id, uint64_t id);
 static void runtime_waitgroup_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_once_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_once_remove_waiter_locked(FlatRuntime *runtime, FlatTaskRecord *task);
@@ -2672,6 +2687,13 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.sync_oc_enter = runtime_task_native_sync_oc_enter;
     bridge.sync_oc_complete = runtime_task_native_sync_oc_complete;
     bridge.sync_oc_close = runtime_task_native_sync_oc_close;
+    bridge.sync_at_create = runtime_task_native_sync_at_create;
+    bridge.sync_at_load = runtime_task_native_sync_at_load;
+    bridge.sync_at_store = runtime_task_native_sync_at_store;
+    bridge.sync_at_add = runtime_task_native_sync_at_add;
+    bridge.sync_at_exchange = runtime_task_native_sync_at_exchange;
+    bridge.sync_at_compare_exchange = runtime_task_native_sync_at_compare_exchange;
+    bridge.sync_at_close = runtime_task_native_sync_at_close;
     bridge.socket_supported = runtime_task_native_socket_supported;
     bridge.socket_connect = runtime_task_native_socket_connect;
     bridge.socket_send = runtime_task_native_socket_send;
@@ -4456,6 +4478,98 @@ static int runtime_task_native_sync_oc_close(void *user, uint64_t task_id, uint6
     }
     runtime_unlock(runtime);
     return rc;
+}
+
+static FlatRuntimeAtomic *runtime_find_atomic_locked(FlatRuntime *runtime, uint64_t id) {
+    FlatRuntimeAtomic *atomic_value;
+    for (atomic_value = runtime ? runtime->atomic_values : NULL; atomic_value;
+         atomic_value = atomic_value->next)
+        if (atomic_value->id == id) return atomic_value;
+    return NULL;
+}
+
+static int runtime_atomic_task_valid_locked(FlatRuntime *runtime, uint64_t task_id) {
+    FlatTaskRecord *task = runtime_find_task(runtime, task_id);
+    return task && !task->cleanup_owned && task->state == FLAT_TASK_RUNNING;
+}
+
+static int runtime_task_native_sync_at_create(void *user, uint64_t task_id, int64_t initial, uint64_t *out_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeAtomic *item;
+    uint64_t id;
+    if (!runtime || !task_id || !out_id || !(item = (FlatRuntimeAtomic *)calloc(1, sizeof *item))) return -1;
+    runtime_lock(runtime);
+    if (!runtime_atomic_task_valid_locked(runtime, task_id) || !runtime->next_mutex_id) {
+        runtime_unlock(runtime); free(item); return -1;
+    }
+    id = runtime->next_mutex_id++;
+    if (id > UINT64_C(9007199254740991)) { runtime_unlock(runtime); free(item); return -1; }
+    item->id = id; item->value = initial; item->next = runtime->atomic_values;
+    runtime->atomic_values = item; runtime->atomic_count++; *out_id = id;
+    runtime_unlock(runtime); return 0;
+}
+
+static int runtime_task_native_sync_at_load(void *user, uint64_t task_id, uint64_t id, int64_t *out_value) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
+    if (!runtime || !task_id || !id || !out_value) return -1;
+    runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
+    if (runtime_atomic_task_valid_locked(runtime, task_id) && item) { *out_value = item->value; rc = 0; }
+    runtime_unlock(runtime); return rc;
+}
+
+static int runtime_task_native_sync_at_store(void *user, uint64_t task_id, uint64_t id, int64_t value) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
+    if (!runtime || !task_id || !id) return -1;
+    runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
+    if (runtime_atomic_task_valid_locked(runtime, task_id) && item) { item->value = value; rc = 0; }
+    runtime_unlock(runtime); return rc;
+}
+
+static int runtime_task_native_sync_at_add(void *user, uint64_t task_id, uint64_t id, int64_t delta, int64_t *out_value) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
+    if (!runtime || !task_id || !id || !out_value) return -1;
+    runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
+    if (runtime_atomic_task_valid_locked(runtime, task_id) && item) {
+        if ((delta > 0 && item->value > INT64_MAX - delta) ||
+            (delta < 0 && item->value < INT64_MIN - delta)) rc = -2;
+        else { item->value += delta; *out_value = item->value; rc = 0; }
+    }
+    runtime_unlock(runtime); return rc;
+}
+
+static int runtime_task_native_sync_at_exchange(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
+    if (!runtime || !task_id || !id || !out_previous) return -1;
+    runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
+    if (runtime_atomic_task_valid_locked(runtime, task_id) && item) {
+        *out_previous = item->value; item->value = value; rc = 0;
+    }
+    runtime_unlock(runtime); return rc;
+}
+
+static int runtime_task_native_sync_at_compare_exchange(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_exchanged) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
+    if (!runtime || !task_id || !id || !out_exchanged) return -1;
+    runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
+    if (runtime_atomic_task_valid_locked(runtime, task_id) && item) {
+        *out_exchanged = item->value == expected;
+        if (*out_exchanged) item->value = desired;
+        rc = 0;
+    }
+    runtime_unlock(runtime); return rc;
+}
+
+static int runtime_task_native_sync_at_close(void *user, uint64_t task_id, uint64_t id) {
+    FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic **link, *item; int rc = -1;
+    if (!runtime || !task_id || !id) return -1;
+    runtime_lock(runtime);
+    if (!runtime_atomic_task_valid_locked(runtime, task_id)) goto at_close_done;
+    for (link = &runtime->atomic_values; *link && (*link)->id != id; link = &(*link)->next) { }
+    item = *link;
+    if (!item) rc = -2;
+    else { *link = item->next; if (runtime->atomic_count) runtime->atomic_count--; free(item); rc = 0; }
+at_close_done:
+    runtime_unlock(runtime); return rc;
 }
 
 static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime,
@@ -6945,6 +7059,28 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
         free(group);
     }
     runtime->wait_group_count = 0;
+    /* Once and Atomic handles are runtime-owned resources just like
+     * WaitGroups. Their public Close operations are optional at the end of a
+     * runtime: destroy must release every remaining registry entry regardless
+     * of whether the host used flat_runtime_run_scheduled() or the direct
+     * FlatRuntime lifecycle API. */
+    while (runtime->once_values) {
+        FlatRuntimeOnce *once = runtime->once_values;
+        FlatRuntimeOnceWaiter *waiter;
+        runtime->once_values = once->next;
+        while ((waiter = once->waiters_head) != NULL) {
+            once->waiters_head = waiter->next;
+            free(waiter);
+        }
+        free(once);
+    }
+    runtime->once_count = 0;
+    while (runtime->atomic_values) {
+        FlatRuntimeAtomic *item = runtime->atomic_values;
+        runtime->atomic_values = item->next;
+        free(item);
+    }
+    runtime->atomic_count = 0;
     flat_host_config_destroy(&runtime->host);
 #if FLAT_WITH_WEBSOCKET
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;
@@ -7197,17 +7333,6 @@ cleanup:
         if (runtime->resource_lock_count) runtime->resource_lock_count--;
         runtime_resource_lock_free(lock);
     }
-    while (runtime->once_values) {
-        FlatRuntimeOnce *once = runtime->once_values;
-        FlatRuntimeOnceWaiter *waiter;
-        runtime->once_values = once->next;
-        while ((waiter = once->waiters_head) != NULL) {
-            once->waiters_head = waiter->next;
-            free(waiter);
-        }
-        free(once);
-    }
-    runtime->once_count = 0;
 #ifdef FLAT_WASM_BUILD
     if (wasm_remote_attached && runtime_wasm_tcp_remote_detach) {
         runtime_wasm_tcp_remote_detach(runtime, wasm_remote_tcp,

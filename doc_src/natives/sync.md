@@ -354,6 +354,59 @@ Important PANIC identifiers include `sync.oc.handle.invalid`,
 See [Plan 146](../../plans/146_SYNC_ONCE_IMPLEMENTATION.md) for the
 implementation record and validation.
 
+## Atomic (`at`)
+
+Atomic values provide a runtime-owned signed 64-bit integer that can be read
+and modified safely by multiple FlatL tasks, including tasks running on
+different native worker threads. Handles are runtime-local opaque IDs and may
+be passed to child tasks. Atomic values do not make ordinary VM-local
+variables shared.
+
+```text
+sync.atCreate(initialValue) -> atomicId
+sync.atLoad(atomicId) -> s64
+sync.atStore(atomicId, value) -> BOOL
+sync.atAdd(atomicId, delta) -> s64  # new value
+sync.atExchange(atomicId, value) -> s64  # previous value
+sync.atCompareExchange(atomicId, expected, desired) -> BOOL
+sync.atClose(atomicId) -> BOOL
+```
+
+- Values and operands must be whole signed/unsigned integer values that fit
+  the signed 64-bit range. Use explicit FlatL integer suffixes such as
+  `0:s64` and `1:s64`; untyped numeric literals are `f64` and are rejected.
+  Unsigned values above `INT64_MAX`, decimals, BOOL, strings and collections
+  are rejected. The atomic value itself always has signed `s64` semantics.
+- `atLoad` returns the current value. `atStore` replaces it and returns
+  `true`. `atAdd` atomically adds the delta and returns the new value.
+  `atExchange` replaces the value and returns the previous value.
+- `atCompareExchange` compares against `expected`; when equal it stores
+  `desired` and returns `true`, otherwise it leaves the value unchanged and
+  returns `false`. It is a strong compare-exchange (no spurious failure).
+- Addition is checked. An operation that would exceed `INT64_MIN` or
+  `INT64_MAX` raises `sync.atAdd.overflow` and leaves the stored value
+  unchanged. There is no wrapping or saturation.
+- All operations have one sequentially consistent total order. The runtime
+  scheduler mutex is the linearization point; operations are short and never
+  suspend or block waiting for another task. This also supplies the required
+  ordering between operations on different atomic handles.
+- Handles are runtime-local and transferable between tasks. There is no
+  ownership or wait queue. `atClose` removes a handle; callers must ensure no
+  other task will use it afterwards. Use of a closed/unknown handle raises
+  `sync.at.handle.invalid`. Runtime teardown releases all remaining handles.
+- Atomic values are intended for counters, flags represented as integers and
+  small shared numeric state. They do not provide atomic LIST/OBJECT/VCX
+  mutation or a replacement for Channel transactions over multiple fields.
+
+Important PANIC identifiers include `sync.atCreate.args`,
+`sync.atLoad.args`, `sync.atStore.args`, `sync.atAdd.args`,
+`sync.atAdd.overflow`, `sync.atExchange.args`,
+`sync.atCompareExchange.args`, `sync.atClose.args` and
+`sync.at.handle.invalid`.
+
+See [Plan 147](../../plans/147_SYNC_ATOMIC_IMPLEMENTATION.md) for the
+implementation record and focused validation.
+
 ## Test suite
 
 The synchronization primitives have a dedicated `sync` suite, separate from
@@ -361,9 +414,44 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-5]' -v -e
+bin/run_tests 'sync[1-7]' -v -e
 ```
 
-Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`, `003_resource_lock` and
-`004_wait_group` and `005_once`. The suite is extended as new `sync`
-primitives are implemented.
+Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
+`003_resource_lock`, `004_wait_group`, `005_once`, `006_atomic`,
+`007_lifecycle`, `008_stress` and `009_wasm_cooperative`. The suite is extended
+as new `sync` primitives are implemented.
+
+
+## Cross-primitive lifecycle integration
+
+`sync[7]` exercises the Phase I primitives together in one runtime. It checks
+that numeric handles allocated by Mutex, Resource Lock, WaitGroup, Once and
+Atomic share one collision-free runtime-local ID sequence; Named Locks remain
+name-addressed. The test composes Mutex, Resource Lock and Named Lock critical
+sections with a task registered in a WaitGroup, a shared Once initializer and
+an Atomic counter. It runs in both cooperative and native worker-pool modes.
+
+Once, Atomic and WaitGroup registries are runtime-owned and are reclaimed by
+`flat_runtime_destroy()`, including when the host uses the direct runtime API
+rather than `flat_runtime_run_scheduled()`. Explicit Close remains useful for
+early release, but is not required solely to make runtime teardown safe.
+Mutex and Resource Lock retain their explicit close/reference rules; Named
+Lock entries disappear after their owners and waiters leave. Channel
+transactions remain a separate snapshot/commit/revert mechanism and are not
+substituted by these public synchronization primitives.
+
+
+## Stress and single-thread portability checks
+
+`sync#008` runs four contending child tasks through Mutex, Resource Lock and
+Named Lock while coordinating them with WaitGroup, Once and Atomic. It repeats
+both cooperative and native worker-pool runtime creation/execution/teardown
+five times. The C harness accepts `FLAT_SYNC_STRESS_ROUNDS` (1–100) for longer
+manual runs. `sync#009` compiles the runtime with the `__EMSCRIPTEN__`
+single-thread synchronization shim and executes the same mixed primitive
+program without pthread linkage. This validates the no-pthreads code branch;
+it is not a substitute for an actual Emscripten WASM build or browser run.
+
+Archive 551 also records focused ASan+UBSan (ten rounds per mode) and TSan
+(five rounds per mode) runs. See [Plan 149](../../plans/149_SYNC_STRESS_SANITIZER_PORTABILITY.md).

@@ -1,0 +1,5 @@
+use native sync
+
+#main
+  atomic = sync.atCreate(1.5)
+  OK

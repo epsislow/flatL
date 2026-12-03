@@ -1,3 +1,19 @@
+## Sync Phase I Step 8 checkpoint — Archive 551 (2026-12-03)
+
+- Added `sync#008`: four child tasks contend on Mutex, Resource Lock and Named Lock while sharing WaitGroup, Once and Atomic; each runtime is checked and destroyed. The case repeats five times in cooperative and native worker-pool modes.
+- The stress harness accepts `FLAT_SYNC_STRESS_ROUNDS` (1–100). ASan+UBSan run: ten rounds per mode, leak detection enabled, PASS. TSan run: five rounds per mode, PASS with no race report.
+- Added `sync#009`: compiles and executes the Phase I integration program through the `__EMSCRIPTEN__` single-thread shim with no pthread linkage; all six primitives pass cooperatively. `make test-emscripten-no-pthreads` also PASS.
+- Actual Emscripten WASM linking and FLEditor browser execution remain unverified because `emcc` is not installed in this environment. Phase I is not yet complete. Full `sync` and FLVM suites were not run.
+- See [Plan 149](149_SYNC_STRESS_SANITIZER_PORTABILITY.md).
+
+## Sync Phase I checkpoint — Archive 550 (2026-12-03)
+
+- Completed Step 7 cross-primitive lifecycle audit for Mutex, Named Locks, Resource Locks, WaitGroup, Once and Atomic.
+- Found that unclosed Once and Atomic registry entries were reclaimed by `flat_runtime_run_scheduled()` rather than by `flat_runtime_destroy()`. Moved their final cleanup into the runtime destructor so direct-host and scheduled-run teardown share one ownership path; WaitGroup cleanup was already in the destructor.
+- Added `sync#007`: pairwise unique runtime-local numeric handle IDs, mixed Mutex/Resource/Named Lock use, WaitGroup terminal summary, Once exactly-once initialization, Atomic shared updates and direct runtime destruction with intentionally unclosed WaitGroup/Once/Atomic handles.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[7]' -v -e` PASS (1/1; cooperative and native worker-pool); `make fleditor-examples-smoke` and `make docs` recorded after execution. Full `sync` and FLVM suites were not run by design. ASan/UBSan, TSan and Emscripten/WASM validation remain Step 8.
+- Archive ZIPs do not contain `.git`; branch/commit/uncommitted-change checks are unavailable in this source snapshot.
+
 ## Networking checkpoint — archive 518 (2026-12-01)
 
 - Added FLEditor Remote Tunnel selected outbound TCP route configuration: a separate enable switch and up to 64 exact host/IP + inclusive port-range rules. DNS names are case-insensitive and ignore one trailing dot; bracketed IPv6 is normalized; invalid/wildcard/suffix entries, reversed port ranges and duplicates are rejected or normalized.
@@ -3468,7 +3484,7 @@ behavior remains unchanged when no external provider is installed.
   config; after restoring their intended permissions, the full segment
   passed. The monolithic `flvm` invocation exceeded the environment timeout,
   so the complete suite was validated in bounded segments.
-- No WaitGroup implementation is included in this archive. Stage 544
+- No WaitGroup implementation is included in this archive. Step 4
   (`sync.wg*`) is the next implementation stage, planned for Archive 547.
 
 
@@ -3496,7 +3512,7 @@ behavior remains unchanged when no external provider is installed.
   scheduling.
 - Validation: `make -j2` PASS; `make docs` PASS; `sync[4]` PASS.
 - Full `sync` and FLVM suites are intentionally left to the user.
-- Next: Stage 545 Once (`oc`), planned for Archive 548.
+- Next: Step 5 Once (`oc`), planned for Archive 548.
 
 
 ## Archive 548 — Sync Once (`oc`)
@@ -3521,4 +3537,29 @@ behavior remains unchanged when no external provider is installed.
   Added source and FLEditor examples.
 - Validation: `make -j2` PASS; `sync[5]` PASS. Full `sync` and FLVM suites are
   intentionally left to the user.
-- Next: Stage 546 Atomic (`at`), planned for Archive 549.
+- Next: Step 6 Atomic (`at`), planned for Archive 549.
+
+
+## Archive 549 — Sync Atomic (`at`)
+
+- Implemented runtime-owned `sync.at*` handles with signed 64-bit whole-number
+  values: `atCreate`, `atLoad`, `atStore`, `atAdd`, `atExchange`,
+  `atCompareExchange` and `atClose`. Handles are transferable between tasks
+  and scoped to one runtime.
+- Operations are linearized under the runtime scheduler mutex, providing a
+  sequentially consistent total order across Atomic operations without task
+  suspension or worker-thread waiting.
+- `atAdd` checks signed overflow and raises `sync.atAdd.overflow` without
+  modifying the value. `atCompareExchange` is strong and returns whether the
+  expected value matched and the desired value was stored.
+- Inputs must be whole integer values in the signed 64-bit range. FlatL
+  untyped numeric literals are `f64`, so explicit integer suffixes such as
+  `0:s64` are required; decimals and out-of-range unsigned values are rejected.
+- Added `sync#006`, the `atomic_counter.fl` source/FLEditor example, native
+  bridge/registry/dispatch integration, documentation and Plan 147.
+- Validation: `make -j2` PASS; `sync[6]` PASS (1/1), including cooperative
+  execution, four-worker concurrent increments (1000 exact total), strong
+  compare-exchange success/failure, checked overflow and rejection of decimal
+  input. `make docs` PASS (84 sections).
+- Full `sync` and FLVM suites are intentionally left to the user.
+- Next: Step 7 cross-primitive lifecycle integration (planned Archive 550).

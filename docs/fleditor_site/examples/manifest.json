@@ -42,6 +42,8 @@
     "tcp_server_client/client.fl",
     "task_channel/resource_lock.fl",
     "task_channel/wait_group.fl",
-    "task_channel/once.fl"
+    "task_channel/once.fl",
+    "task_channel/atomic_counter.fl",
+    "task_channel/sync_lifecycle.fl"
   ]
 }

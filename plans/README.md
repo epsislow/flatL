@@ -316,6 +316,10 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [140 — Sync Module Architecture](140_SYNC_MODULE_ARCHITECTURE.md): records the hybrid cooperative/native-worker execution model, task/VCX/Channel ownership, scheduler-aware synchronization contract, and staged Mutex/WaitGroup/Once/Atomic design before public primitive implementation.
 - [141 — Sync Module: phased public API and implementation plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md): Phase I API and stages for Mutex (`mx`), Named Locks (`nl`), Resource Locks (`rl`), task-ID WaitGroup (`wg`), Once (`oc`) and Atomic (`at`); Phase II defers Read/Write Lock (`rw`) and Barrier (`br`).
-- [142 — Scheduler-aware Mutex implementation](142_SYNC_MUTEX_IMPLEMENTATION.md): Stage 541 implementation details, runtime-owned handles, FIFO task handoff, poison recovery, task references and validation.
-- [143 — Runtime-wide Named Locks implementation](143_SYNC_NAMED_LOCKS_IMPLEMENTATION.md): Stage 542 implementation details for name-based runtime registry, FIFO handoff, try-lock, owner cleanup and validation.
-- [144 — Runtime-owned Resource Locks](144_SYNC_RESOURCE_LOCKS_IMPLEMENTATION.md): Stage 543 implementation details for atomic namespace/key sets, conflict-aware FIFO, partial unlock, typed keys, lifecycle cleanup and validation.
+- [142 — Scheduler-aware Mutex implementation](142_SYNC_MUTEX_IMPLEMENTATION.md): Step 1 implementation details, runtime-owned handles, FIFO task handoff, poison recovery, task references and validation.
+- [143 — Runtime-wide Named Locks implementation](143_SYNC_NAMED_LOCKS_IMPLEMENTATION.md): Step 2 implementation details for name-based runtime registry, FIFO handoff, try-lock, owner cleanup and validation.
+- [144 — Runtime-owned Resource Locks](144_SYNC_RESOURCE_LOCKS_IMPLEMENTATION.md): Step 3 implementation details for atomic namespace/key sets, conflict-aware FIFO, partial unlock, typed keys, lifecycle cleanup and validation.
+- [145 — Sync WaitGroup implementation](145_SYNC_WAIT_GROUP_IMPLEMENTATION.md): Step 4 task-ID registration, terminal accounting, concurrent waiters and scheduler integration.
+- [146 — Sync Once implementation](146_SYNC_ONCE_IMPLEMENTATION.md): Step 5 one-time block initialization and native-to-VM continuation.
+- [147 — Sync Atomic implementation](147_SYNC_ATOMIC_IMPLEMENTATION.md): Step 6 signed 64-bit runtime-owned atomic values, sequential consistency, checked addition and worker-pool validation.
+

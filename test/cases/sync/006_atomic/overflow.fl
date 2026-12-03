@@ -1,0 +1,6 @@
+use native sync
+
+#main
+  atomic = sync.atCreate(9223372036854775807:s64)
+  value = sync.atAdd(atomic, 1:s64)
+  OK

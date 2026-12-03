@@ -24,6 +24,8 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `task_channel/resource_lock.fl` | `sync.rl*` atomically reserves a namespace and a list of typed resource keys across tasks |
 | `task_channel/wait_group.fl` | `sync.wg*` registers task IDs, waits for terminal outcomes and reads the summary |
 | `task_channel/once.fl` | `sync.ocRun()` executes one initializer block across concurrent tasks |
+| `task_channel/atomic_counter.fl` | `sync.at*` provides a shared signed 64-bit atomic counter |
+| `task_channel/sync_lifecycle.fl` | Composes the Phase I synchronization primitives in one cooperative runtime |
 | `websocket_client_request_ack.fl` | browser WebSocket client with open-event gating, request IDs, ACK timeout/retry and close cleanup (connects to the native server example) |
 | `virtual_tcp_echo_half_close.fl` | in-memory TCP echo using `sockets.tcp*`, `task.spawnFor`, stream accumulation and bidirectional half-close; works in FLEditor WASM without a gateway |
 | `remote_tcp_echo_tunnel.fl` | real TCP echo through the FLT1 Remote Tunnel (requires relay, route and reachable echo server) |

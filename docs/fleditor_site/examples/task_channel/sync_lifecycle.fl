@@ -1,0 +1,50 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  mutex = sync.mxCreate()
+  resources = sync.rlCreate()
+  group = sync.wgCreate()
+  once = sync.ocCreate()
+  counter = sync.atCreate(0:s64)
+
+  channel.set(shared, 'once_calls', 0)
+  sync.mxLock(mutex)
+  sync.rlLock(resources, 'inventory', [101, 102])
+  sync.nlLock('inventory:refresh')
+  sync.atAdd(counter, 1:s64)
+  sync.nlUnlock('inventory:refresh')
+  sync.rlUnlock(resources, 'inventory', [101, 102])
+  sync.mxUnlock(mutex)
+
+  worker = task.spawn(#worker, mutex, resources, once, counter, shared)
+  sync.wgAdd(group, [worker])
+  sync.wgClose(group)
+  result = sync.wgWait(group)
+
+  sync.ocRun(once, #initialize)
+  total = sync.atLoad(counter)
+  channel.set(shared, 'workers_completed', result.completed)
+  channel.set(shared, 'counter', total)
+
+  sync.mxClose(mutex)
+  sync.rlClose(resources)
+  sync.ocClose(once)
+  sync.atClose(counter)
+  OK
+
+#worker(mutex, resources, once, counter, shared)
+  sync.mxLock(mutex)
+  sync.rlLock(resources, 'inventory', [103])
+  sync.atAdd(counter, 1:s64)
+  sync.rlUnlock(resources, 'inventory', [103])
+  sync.mxUnlock(mutex)
+  sync.ocRun(once, #initialize)
+  OK
+
+#initialize
+  task.sleep(1)
+  channel.set(shared, 'once_calls', 1)
+  next

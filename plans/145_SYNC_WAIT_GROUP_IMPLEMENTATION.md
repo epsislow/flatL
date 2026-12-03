@@ -1,6 +1,6 @@
 # Plan 145 — Sync WaitGroup (`wg`) Implementation
 
-Stage 544 implementation checkpoint, delivered in Archive 547.
+Step 4 implementation checkpoint, delivered in Archive 547.
 
 ## Public API
 

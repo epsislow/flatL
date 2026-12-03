@@ -9,14 +9,19 @@ counter model in Plans 81 and 140 wherever they conflict with the decisions
 below. Plan 140 remains the historical architecture checkpoint for the
 scheduler, task/VM ownership and runtime-local handle model.
 
-Stage 541 (`mx`) is implemented in Archive 542 and documented in Plan 142.
-Stage 542 (`nl` Named Locks) is implemented in Archive 543 and documented in
-Plan 143. Stage 543 (`rl` Resource Locks) is implemented in Archive 544 and
-documented in Plan 144. Stage 544 (`wg` WaitGroup) is implemented in Archive
-547 and documented in Plan 145. Stage 545 (`oc` Once) is implemented in
-Archive 548 and documented in Plan 146. The next code stage is Stage 546
-(`at` Atomic). This plan remains the source of truth for the remaining Phase I
-and Phase II sequence.
+Step 1 (`mx`) is implemented in Archive 542 and documented in Plan 142.
+Step 2 (`nl`) is implemented in Archive 543 and documented in Plan 143.
+Step 3 (`rl`) is implemented in Archive 544 and documented in Plan 144.
+Step 4 (`wg`) is implemented in Archive 547 and documented in Plan 145.
+Step 5 (`oc`) is implemented in Archive 548 and documented in Plan 146.
+Step 6 (`at`) is implemented in Archive 549 and documented in Plan 147.
+Step 7 (cross-primitive lifecycle integration) is implemented in Archive 550
+and documented in Plan 148. Step 8 has stress, sanitizer and single-thread
+shim coverage in Archive 551 and is awaiting an actual Emscripten WASM build
+and FLEditor browser validation (Plan 149). Archive numbers identify generated
+source snapshots only; the numbered steps in this plan are an independent
+1-based implementation sequence. Phase I is not complete until the remaining
+WASM checks pass.
 
 ## 1. Goals and boundaries
 
@@ -66,7 +71,7 @@ Use action suffixes such as `Create`, `Lock`, `TryLock`, `Unlock`, `Wait`,
 
 ## 3. Phase I — Core Synchronization
 
-### Stage 541 — Mutex (`mx`)
+### 1. Mutex (`mx`)
 
 Implementation checkpoint: Archive 542 adds the first public `sync.mx*` runtime primitive and `sync#001`. The implementation includes `mxCreate`, `mxLock`, `mxUnlock`, `mxClose`, plus `mxState`/`mxRecover` for the required poison-recovery contract. See [Plan 142](142_SYNC_MUTEX_IMPLEMENTATION.md) for implementation and validation details.
 
@@ -105,7 +110,7 @@ Acceptance tests include uncontended lock/unlock, FIFO contention, non-owner
 unlock, recursive lock, close while owned/waited, owner failure/cancellation,
 poison recovery, cooperative scheduling and native worker contention.
 
-### Stage 542 — Named Locks (`nl`) — implemented in Archive 543
+### 2. Named Locks (`nl`) — implemented in Archive 543
 
 Public API:
 
@@ -144,7 +149,7 @@ Implemented contract:
 non-owner unlock, recursive acquisition, owner failure cleanup, deadlock
 cycle detection, worker-pool contention and one-shot runtime teardown.
 
-### Stage 543 — Resource Locks (`rl`)
+### 3. Resource Locks (`rl`)
 
 Proposed public API:
 
@@ -202,7 +207,7 @@ all-or-nothing failure, try-lock failure, partial unlock, non-owner unlock,
 duplicate keys, cancellation/PANIC cleanup, fairness and parallel worker
 contention.
 
-### Stage 544 — WaitGroup (`wg`)
+### 4. WaitGroup (`wg`)
 
 Implemented in Archive 547. Public API:
 
@@ -251,7 +256,7 @@ transaction rejection, all terminal outcomes, concurrent waiters, waiter
 cancellation, cooperative scheduling, native worker-pool scheduling and
 source/FLEditor examples.
 
-### Stage 545 — Once (`oc`) — implemented in Archive 548
+### 5. Once (`oc`) — implemented in Archive 548
 
 Public API:
 
@@ -291,44 +296,59 @@ cancellation are handled by terminal task cleanup and reset the Once state.
 See [Plan 146](146_SYNC_ONCE_IMPLEMENTATION.md) for implementation details and
 focused validation.
 
-### Stage 546 — Atomic (`at`)
+### 6. Atomic (`at`)
 
-Candidate public API:
+Implemented in Archive 549 and documented in Plan 147. Public API:
 
 ```text
 sync.atCreate(initialValue) -> atomicId
-sync.atLoad(atomicId)
-sync.atStore(atomicId, value)
-sync.atAdd(atomicId, delta)
-sync.atExchange(atomicId, value)
-sync.atCompareExchange(atomicId, expected, desired)
-sync.atClose(atomicId)
+sync.atLoad(atomicId) -> s64
+sync.atStore(atomicId, value) -> BOOL
+sync.atAdd(atomicId, delta) -> s64  # new value
+sync.atExchange(atomicId, value) -> s64  # previous value
+sync.atCompareExchange(atomicId, expected, desired) -> BOOL
+sync.atClose(atomicId) -> BOOL
 ```
 
-Initial scope is numeric scalar values only. Before implementation, define
-integer width/range, signedness, overflow behavior, return values for
-compare-exchange, and a single strong memory-ordering contract. Do not expose
-architecture-specific memory-order flags in the initial API. LIST/OBJECT/VCX
-mutation and arbitrary shared objects are out of scope.
+Contract:
 
-### Stage 547 — Cross-primitive integration and lifecycle audit
+- Atomic values use one signed 64-bit integer domain. Operands must be whole
+  numeric values that fit `INT64_MIN..INT64_MAX`; use explicit FlatL integer
+  suffixes such as `0:s64`. Untyped numeric literals are `f64` and are rejected.
+- `atStore` returns true after storing; `atAdd` returns the new value;
+  `atExchange` returns the previous value. Strong `atCompareExchange` returns
+  true only when the expected value matched and the desired value was stored.
+- `atAdd` checks overflow and raises `sync.atAdd.overflow` without modifying
+  the value. No wrapping or saturation is performed.
+- Every operation is linearized under the runtime scheduler mutex, providing
+  one sequentially consistent total order. Operations are synchronous, short
+  and non-waiting; task ownership is not attached to an atomic handle.
+- Handles are runtime-local and transferable between tasks. `atClose` removes
+  the handle; callers must ensure no other task will use it afterwards.
+- LIST/OBJECT/VCX mutation and arbitrary shared objects remain out of scope.
 
-Validate consistent runtime ownership, opaque handle validation, task wait
-reasons, wait-graph edges, FIFO/non-barging rules, cancellation, terminal
-cleanup, runtime destruction and module capability admission across `mx`,
-`nl`, `rl`, `wg`, `oc` and `at`.
 
-Document the distinction between Channel transaction locks and public Sync
-locks. Ensure the public module does not expose internal `FlatMutex`,
-`FlatCond`, scheduler gates or OS handles.
+### 7. Cross-primitive integration and lifecycle audit — implemented in Archive 550
 
-### Stage 548 — Stress, sanitizer and portability validation
+- [x] Audit runtime ownership and the shared opaque numeric handle sequence across `mx`, `rl`, `wg`, `oc` and `at`; `nl` remains name-addressed.
+- [x] Confirm task ownership/wait reasons, wait-graph edges, FIFO/non-barging behavior and cancellation/terminal cleanup in the focused primitive cases.
+- [x] Fix direct runtime teardown so unclosed Once and Atomic registries are reclaimed by `flat_runtime_destroy()`, matching WaitGroup ownership and documented lifecycle.
+- [x] Add `sync#007` mixed-primitive coverage for shared handle identity, Mutex/Resource/Named Lock use, WaitGroup completion, Once initialization, Atomic updates and direct runtime teardown in cooperative and worker-pool modes.
+- [x] Document Channel transaction separation and static `sync` module admission.
+- [x] Add a composed source example and FLEditor example.
 
-Use the existing `bin/run_tests` framework only. Add deterministic tests for
-cooperative mode and real native worker-pool contention. Run repeated stress
-and available ASan/TSan suites. Verify FLEditor WASM build and cooperative
-behavior without pthread dependencies. Do not claim native parallelism from
-cooperative-only tests.
+See [Plan 148](148_SYNC_CROSS_PRIMITIVE_LIFECYCLE_AUDIT.md). Stress, sanitizer and single-thread shim validation are recorded in Step 8; actual Emscripten linking remains pending.
+
+### 8. Stress, sanitizer and portability validation — partial in Archive 551
+
+- [x] Add a deterministic four-worker mixed-primitive stress test (`sync#008`) that repeats both cooperative and native worker-pool runtime lifecycle paths.
+- [x] Run ten stress rounds under ASan+UBSan with leak detection enabled.
+- [x] Run five stress rounds under TSan; no race report was emitted.
+- [x] Compile and run the complete Phase I sync integration program through the `__EMSCRIPTEN__` single-thread shim without pthread linkage (`sync#009`).
+- [x] Run the existing `make test-emscripten-no-pthreads` scheduler/thread-shim contract test.
+- [ ] Build actual FLEditor WASM with `emcc` and run the cooperative sync examples in a browser. The current environment has no Emscripten SDK.
+
+Use the existing `bin/run_tests` framework only. Do not claim native parallelism from cooperative-only tests. See [Plan 149](149_SYNC_STRESS_SANITIZER_PORTABILITY.md).
 
 ## 4. Phase II — Advanced Synchronization (deferred)
 
@@ -354,7 +374,7 @@ participant cancellation/failure, broken-barrier behavior, timeout and
 recovery before implementation. Do not infer participant-loss behavior from
 WaitGroup semantics.
 
-No `rw` or `br` implementation is part of Phase I or Archives 541–547.
+No `rw` or `br` implementation is part of Phase I or Archives 542–549.
 
 ## 5. Shared implementation requirements
 
@@ -385,7 +405,7 @@ All Phase I primitives must:
 
 ## 7. Definition of done
 
-Phase I is complete only when Stages 541–548 have implementation, focused
+Phase I is complete only when Steps 1–8 have implementation, focused
 regression tests, native worker-pool stress, cooperative/WASM validation,
 sanitizer coverage where supported, and updated user documentation. A
 successful documentation build alone is not implementation completion.

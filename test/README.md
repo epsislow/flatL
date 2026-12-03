@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-5]' -v -e
+bin/run_tests 'sync[1-9]' -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -15,6 +15,10 @@ bin/run_tests 'sync[1-5]' -v -e
 | 003 | Resource Locks (`rl`) | Atomic namespace/key sets, fairness, ownership probes and cleanup |
 | 004 | WaitGroup (`wg`) | Atomic task-ID registration, close, terminal outcomes, concurrent waiters and cancellation |
 | 005 | Once (`oc`) | Native-to-VM block continuation, concurrent initialization, retry and cancellation recovery |
+| 006 | Atomic (`at`) | Signed 64-bit linearizable operations, checked overflow and worker increments |
+| 007 | Cross-primitive lifecycle | Shared handle namespace, mixed primitive use and runtime teardown |
+| 008 | Cross-primitive stress | Repeated four-worker contention, Once/WaitGroup/Atomic and runtime teardown |
+| 009 | Cooperative/WASM shim | Phase I primitives under the single-thread Emscripten synchronization shim |
 
 # Tests
 
@@ -104,7 +108,7 @@ suite so synchronization changes can be validated independently.
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-5]' -v -e
+bin/run_tests 'sync[1-9]' -v -e
 ```
 
 Current cases:

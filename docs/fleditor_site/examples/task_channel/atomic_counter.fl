@@ -1,0 +1,31 @@
+-- Runtime-owned atomic counters are shared across task VMs.
+-- Each atAdd is linearizable; no Channel transaction is needed for the counter.
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  counter = sync.atCreate(0:s64)
+  first = task.spawn(#increment_worker, counter)
+  second = task.spawn(#increment_worker, counter)
+  third = task.spawn(#increment_worker, counter)
+  fourth = task.spawn(#increment_worker, counter)
+  task.wait(first)
+  task.wait(second)
+  task.wait(third)
+  task.wait(fourth)
+  total = sync.atLoad(counter)
+  channel.set(shared, 'atomic_total', total)
+  io.outln('Atomic counter: ')
+  io.outln(total)
+  sync.atClose(counter)
+  OK
+
+#increment_worker(counter)
+  for(250, i, '#increment')
+  OK
+
+#increment(counter, i)
+  updated = sync.atAdd(counter, 1:s64)
+  next

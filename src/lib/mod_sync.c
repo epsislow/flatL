@@ -686,3 +686,151 @@ int flat_native_sync_oc_close(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
+
+
+/* Atomic values intentionally use one portable signed-64-bit integer domain.
+ * Decimal/floating values and unsigned values above INT64_MAX are rejected. */
+static int sync_parse_i64_expr(FlatNativeCtx *ctx, const char *expr, int64_t *out) {
+    FlatNativeCtx copy;
+    FlatValue value;
+    FlatNumStor stor;
+    if (!ctx || !expr || !out) return -1;
+    copy = *ctx;
+    copy.inner = (char *)expr;
+    if (flat_native_parse_expr(&copy, copy.inner, &value) != 0 ||
+        value.tag != VAL_NUMBER || flat_number_class(&value) != FLAT_NUM_CLASS_WHOLE)
+        return -1;
+    stor = flat_number_stor(&value);
+    switch (stor) {
+    case FLAT_NUM_STOR_S8: case FLAT_NUM_STOR_S16:
+    case FLAT_NUM_STOR_S32: case FLAT_NUM_STOR_S64:
+        *out = value.u.number.payload.i64;
+        return 0;
+    case FLAT_NUM_STOR_U8: case FLAT_NUM_STOR_U16: case FLAT_NUM_STOR_U32:
+        *out = (int64_t)value.u.number.payload.u64;
+        return 0;
+    case FLAT_NUM_STOR_U64:
+        if (value.u.number.payload.u64 > (uint64_t)INT64_MAX) return -1;
+        *out = (int64_t)value.u.number.payload.u64;
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+static int sync_at_parse_id_value(FlatNativeCtx *ctx, const char *id_expr,
+                                  const char *value_expr, uint64_t *id, int64_t *value) {
+    return sync_parse_id_expr(ctx, id_expr, id) == 0 &&
+           sync_parse_i64_expr(ctx, value_expr, value) == 0 ? 0 : -1;
+}
+
+int flat_native_sync_at_create(FlatNativeCtx *ctx) {
+    int64_t initial;
+    uint64_t id = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_create || sync_parse_i64_expr(ctx, ctx->inner, &initial) != 0)
+        return sync_fail(ctx, "sync.atCreate.args");
+    if (ctx->task_bridge->sync_at_create(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, initial, &id) != 0 || !id)
+        return sync_fail(ctx, "sync.atCreate.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)id);
+}
+
+int flat_native_sync_at_load(FlatNativeCtx *ctx) {
+    uint64_t id = 0; int64_t value = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_load || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.atLoad.args");
+    if (ctx->task_bridge->sync_at_load(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id, &value) != 0)
+        return sync_fail(ctx, "sync.at.handle.invalid");
+    flat_number_set_whole_i64(ctx->out, value);
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_sync_at_store(FlatNativeCtx *ctx) {
+    char *copy = NULL, *id_expr, *value_expr; uint64_t id = 0; int64_t value = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_store || !ctx->inner) return sync_fail(ctx, "sync.atStore.args");
+    copy = (char *)malloc(strlen(ctx->inner) + 1); if (!copy) return sync_fail(ctx, "sync.atStore.memory");
+    strcpy(copy, ctx->inner);
+    rc = sync_split_two(copy, &id_expr, &value_expr);
+    if (rc != 0 || sync_at_parse_id_value(ctx, id_expr, value_expr, &id, &value) != 0) {
+        free(copy); return sync_fail(ctx, "sync.atStore.args");
+    }
+    free(copy);
+    if (ctx->task_bridge->sync_at_store(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id, value) != 0) return sync_fail(ctx, "sync.at.handle.invalid");
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_sync_at_add(FlatNativeCtx *ctx) {
+    char *copy = NULL, *id_expr, *delta_expr; uint64_t id = 0; int64_t delta = 0, value = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_add || !ctx->inner) return sync_fail(ctx, "sync.atAdd.args");
+    copy = (char *)malloc(strlen(ctx->inner) + 1); if (!copy) return sync_fail(ctx, "sync.atAdd.memory");
+    strcpy(copy, ctx->inner); rc = sync_split_two(copy, &id_expr, &delta_expr);
+    if (rc != 0 || sync_at_parse_id_value(ctx, id_expr, delta_expr, &id, &delta) != 0) {
+        free(copy); return sync_fail(ctx, "sync.atAdd.args");
+    }
+    free(copy);
+    rc = ctx->task_bridge->sync_at_add(ctx->task_bridge->user, ctx->task_bridge->task_id, id, delta, &value);
+    if (rc == -2) return sync_fail(ctx, "sync.atAdd.overflow");
+    if (rc != 0) return sync_fail(ctx, "sync.at.handle.invalid");
+    flat_number_set_whole_i64(ctx->out, value); *ctx->io_status = FLAT_IO_OK; return 0;
+}
+
+int flat_native_sync_at_exchange(FlatNativeCtx *ctx) {
+    char *copy = NULL, *id_expr, *value_expr; uint64_t id = 0; int64_t value = 0, previous = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_exchange || !ctx->inner) return sync_fail(ctx, "sync.atExchange.args");
+    copy = (char *)malloc(strlen(ctx->inner) + 1); if (!copy) return sync_fail(ctx, "sync.atExchange.memory");
+    strcpy(copy, ctx->inner); rc = sync_split_two(copy, &id_expr, &value_expr);
+    if (rc != 0 || sync_at_parse_id_value(ctx, id_expr, value_expr, &id, &value) != 0) {
+        free(copy); return sync_fail(ctx, "sync.atExchange.args");
+    }
+    free(copy);
+    if (ctx->task_bridge->sync_at_exchange(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id, value, &previous) != 0)
+        return sync_fail(ctx, "sync.at.handle.invalid");
+    flat_number_set_whole_i64(ctx->out, previous); *ctx->io_status = FLAT_IO_OK; return 0;
+}
+
+int flat_native_sync_at_compare_exchange(FlatNativeCtx *ctx) {
+    char *copy = NULL, *id_expr, *expected_expr, *desired_expr;
+    uint64_t id = 0; int64_t expected = 0, desired = 0; int exchanged = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_compare_exchange || !ctx->inner)
+        return sync_fail(ctx, "sync.atCompareExchange.args");
+    copy = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!copy) return sync_fail(ctx, "sync.atCompareExchange.memory");
+    strcpy(copy, ctx->inner);
+    rc = sync_split_three(copy, &id_expr, &expected_expr, &desired_expr);
+    if (rc != 0 || sync_parse_id_expr(ctx, id_expr, &id) != 0 ||
+        sync_parse_i64_expr(ctx, expected_expr, &expected) != 0 ||
+        sync_parse_i64_expr(ctx, desired_expr, &desired) != 0) {
+        free(copy); return sync_fail(ctx, "sync.atCompareExchange.args");
+    }
+    free(copy);
+    if (ctx->task_bridge->sync_at_compare_exchange(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id, expected, desired, &exchanged) != 0)
+        return sync_fail(ctx, "sync.at.handle.invalid");
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, exchanged);
+}
+
+int flat_native_sync_at_close(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_at_close || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.atClose.args");
+    if (ctx->task_bridge->sync_at_close(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id) != 0)
+        return sync_fail(ctx, "sync.at.handle.invalid");
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}

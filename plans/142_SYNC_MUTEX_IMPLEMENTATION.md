@@ -2,7 +2,7 @@
 
 ## Status
 
-Stage 541 implementation checkpoint. The first public `sync` primitive is
+Step 1 implementation checkpoint. The first public `sync` primitive is
 implemented as a runtime-owned Mutex (`mx`). Named Locks, Resource Locks,
 WaitGroup, Once, Atomic, Read/Write Lock and Barrier remain future stages.
 

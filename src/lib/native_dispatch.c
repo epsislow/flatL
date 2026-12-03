@@ -45,6 +45,13 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_SYNC_OC_CREATE) return flat_native_sync_oc_create(ctx);
     if (id == FLAT_NATIVE_SYNC_OC_RUN) return flat_native_sync_oc_run(ctx);
     if (id == FLAT_NATIVE_SYNC_OC_CLOSE) return flat_native_sync_oc_close(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_CREATE) return flat_native_sync_at_create(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_LOAD) return flat_native_sync_at_load(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_STORE) return flat_native_sync_at_store(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_ADD) return flat_native_sync_at_add(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_EXCHANGE) return flat_native_sync_at_exchange(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_COMPARE_EXCHANGE) return flat_native_sync_at_compare_exchange(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_CLOSE) return flat_native_sync_at_close(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

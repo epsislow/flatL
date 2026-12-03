@@ -2,9 +2,9 @@
 
 ## Status
 
-Stage 542 implementation checkpoint. `sync.nl*` is implemented and covered by
-`sync#002`. Stage 543 Resource Locks (`rl`) is implemented in Archive 544 and
-documented in Plan 144. Stage 544 WaitGroup (`wg`) is next. This plan records
+Step 2 implementation checkpoint. `sync.nl*` is implemented and covered by
+`sync#002`. Step 3 Resource Locks (`rl`) is implemented in Archive 544 and
+documented in Plan 144. Step 4 WaitGroup (`wg`) is next. This plan records
 the implemented contract and validation for Archive 543.
 
 ## Public API
@@ -107,4 +107,4 @@ bin/run_tests 'sync[2]' -v -e
 - No timed `nlLock` in the initial API.
 - No recursive ownership.
 - No poison/recovery state.
-- Resource Locks (`rl`) remain Stage 543 and are not implemented here.
+- Resource Locks (`rl`) remain Step 3 and are not implemented here.
