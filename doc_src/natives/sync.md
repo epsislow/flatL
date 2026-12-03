@@ -460,9 +460,14 @@ Archive 551 also records focused ASan+UBSan (ten rounds per mode) and TSan
 (five rounds per mode) runs. See [Plan 149](../../plans/149_SYNC_STRESS_SANITIZER_PORTABILITY.md).
 
 
-## Phase II roadmap
+## Phase I completion and Phase II design
 
-Read/Write Lock (`rw`) and Barrier (`br`) are planned as Phase II primitives;
-they are not currently part of the public API. Their proposed fairness,
-ownership, poison/recovery, fixed-cohort participant, broken-barrier and
-wait-graph contracts are recorded in [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md). Implementation is gated on final Phase I FLEditor browser validation and approval of the design decisions.
+Phase I is complete: the nine `sync` integration cases pass, the focused
+Resource Lock regression and matching FLVM harness pass, sanitizer and
+no-pthreads shim checks are recorded in Plan 149, and the user confirmed the
+FLEditor WASM build plus successful browser execution of `resource_lock.fl`
+and `sync_lifecycle.fl`.
+
+Phase II is specified in [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
+The approved design starts with `sync.rw` Read/Write Lock. `sync.br` Barrier
+will follow. These APIs are design-approved but are not implemented yet.

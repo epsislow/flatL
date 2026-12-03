@@ -2,14 +2,14 @@
 
 ## Status
 
-Design proposal only. No `sync.rw` or `sync.br` implementation is included.
+Approved design baseline. Phase II implementation is in progress. Archive 554 adds
+only the runtime-owned RWLock registry/data model and teardown ownership; no
+public `sync.rw` operations are exposed yet.
 
 This plan is based on the Phase I implementation and the current runtime model
-recorded in Plans 140–149. Phase II implementation must not begin until the
-remaining Phase I FLEditor browser validation is confirmed. The user has
-reported that `make rebuild` completed with `fleditor-wasm` successfully and
-that `sync` passes 9/9, including the Emscripten single-thread shim test. The
-actual interactive FLEditor browser run remains a separate validation gate.
+recorded in Plans 140–149. Phase II may begin. The user confirmed successful FLEditor/WASM browser runs
+for both `resource_lock.fl` and `sync_lifecycle.fl`; the `sync` suite passes
+9/9, and the focused `sync[3]` and `flvm[178]` tests pass.
 
 ## 1. Goals and boundaries
 
@@ -92,10 +92,12 @@ readers: adjacent readers at the head are one grant batch.
 
 ### 2.4 Writer failure and poison recovery
 
-A reader terminating abnormally only releases its read ownership; it does not
-poison the lock. A writer terminating through FAIL, PANIC, cancellation or
-another terminal path may have left protected data inconsistent, so it poisons
-the RWLock, matching the existing Mutex safety contract.
+A task terminating while it still owns a read lock releases that read
+ownership automatically and does not poison the lock, regardless of terminal
+result (`OK`, `FAIL`, `PANIC` or cancellation). A task terminating while it
+still owns a write lock without `rwWriteUnlock()` poisons the RWLock regardless
+of terminal result, including `OK`, because the runtime cannot infer whether
+protected data is consistent.
 
 Proposed states:
 
@@ -147,8 +149,10 @@ cleanup detect a participant that fails or is cancelled before reaching the
 rendezvous. A count-only API cannot reliably distinguish a missing participant
 from a task that has not yet arrived.
 
-The barrier handle can be passed to all registered tasks after creation. The
-creator may be one of the participants or an external coordinator.
+The barrier handle can be passed to registered tasks and observers. The
+creator may be one of the participants or an external coordinator. Only
+registered participants may call `brWait()`. Any task may call the read-only
+`brState()` and `brGen()` probes.
 
 ### 3.2 Generation semantics
 
@@ -158,7 +162,8 @@ creator may be one of the participants or an external coordinator.
 - A generation completes when every registered participant has arrived.
 - Completion advances the generation and wakes all waiters through the
   scheduler ready queue. `brWait()` returns `true` for a completed generation.
-- A task not in the registered cohort cannot call `brWait()`.
+- A task not in the registered cohort cannot call `brWait()` (it fails with
+`sync.br.not-participant`). It may still call `brState()` and `brGen()`.
 - The barrier does not create, start, join or cancel participants; task
   lifecycle remains owned by the Task module.
 
@@ -170,7 +175,7 @@ completed, the barrier becomes permanently `BROKEN`:
 - All tasks waiting in the current generation are woken.
 - Their `brWait()` returns `false`; they can inspect `brState()` for `BROKEN`.
 - Future `brWait()` calls return `false` immediately.
-- No implicit reset or participant replacement occurs. Close the broken handle
+- No reset or participant replacement API exists. Close the broken handle
   and create a new barrier with a new live cohort.
 - A participant that terminates after one completed generation still makes the
   barrier unusable for later generations; this is required because the cohort
@@ -203,7 +208,7 @@ waiters/references can be closed. Runtime teardown releases all barrier state.
 
 - No timeout or timed wait.
 - No dynamic register/unregister, arrive-and-drop or participant replacement.
-- No reset/reuse after BROKEN; close and create a new handle.
+- No `brReset()` API and no reuse after BROKEN; close and create a new handle.
 - No implicit task spawning or task ownership transfer.
 - No OS-thread barrier primitive in the native module.
 
@@ -245,13 +250,13 @@ explicit synchronization/test hooks rather than timing sleeps for race claims.
 
 ## 5. Implementation order
 
-1. Finalize and approve the public API and the Barrier participant model.
-2. Implement RWLock independently, with focused cooperative tests first, then
+1. [x] Finalize and approve the public API and the Barrier participant model.
+2. [ ] Implement RWLock independently, with focused cooperative tests first, then
    worker-pool, cancellation, poison and teardown coverage.
-3. Implement Barrier independently, including its barrier/group wait-graph
+3. [ ] Implement Barrier independently, including its barrier/group wait-graph
    representation before exposing `brWait()`.
-4. Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
-5. Update native docs, source examples, FLEditor examples, generated docs,
+4. [ ] Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
+5. [ ] Update native docs, source examples, FLEditor examples, generated docs,
    roadmap, implementation status and this plan after each implementation step.
 
 No Phase II code should be merged until its focused tests and lifecycle checks
@@ -271,3 +276,16 @@ The recommended decisions in this plan are:
 - Barrier-specific group wait-graph node/hyper-edge to avoid false cycles.
 
 These decisions should be approved before implementation begins.
+
+
+## 5. Implementation progress — Archive 554
+
+- Added runtime-owned RWLock records for writer ownership, reader ownership,
+  poison/recovery state, a unified FIFO waiter queue, and task-handle references.
+- Added task record slots for a pending RWLock wait and scheduler handoff.
+- Added runtime-destruction cleanup for all RWLock reader records, waiters and
+  handle references.
+- This is the data-model/lifecycle foundation only. It deliberately does not
+  register native APIs or claim lock acquisition, fairness, wait-graph,
+  cancellation, poison recovery, or worker-pool behavior. Those follow in
+  focused implementation steps with tests before the primitive is exposed.

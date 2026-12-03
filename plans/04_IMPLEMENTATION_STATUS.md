@@ -1,3 +1,20 @@
+## Sync Phase II RWLock foundation — Archive 554 (2026-12-03)
+
+- Added the runtime-owned RWLock data model: reader owners, exclusive writer,
+  poison/recovery flags, unified FIFO waiter queue and task references.
+- Added task wait/handoff slots and runtime teardown reclamation for RWLock
+  records and all nested allocations.
+- No public `sync.rw` API is exposed yet. Acquisition, fairness, wait-graph,
+  cancellation and poison semantics remain unimplemented and must be validated
+  before enabling the primitive.
+
+## Sync Phase I closure and Phase II approval — Archive 553 (2026-12-03)
+
+- User confirmed `make rebuild` completed with `fleditor-wasm` and successfully ran `resource_lock.fl` and `sync_lifecycle.fl` in the FLEditor browser. Combined with `sync` 9/9, focused `sync[3]` and `flvm[178]`, stress, sanitizer and no-pthreads shim results, Phase I is closed.
+- Phase II design/API is approved in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md). The user confirmed `sync.brGen()` and `sync.brState()`, no `brReset()`, fixed task-ID cohort, participant-only `brWait()`, observer-readable state/generation, automatic successful generation reuse and permanent `BROKEN`.
+- Next implementation step: `sync.rw` Read/Write Lock. Barrier follows after RWLock focused lifecycle and worker-pool tests.
+- This checkpoint updates design/status only; no `rw` or `br` runtime implementation is claimed.
+
 ## Resource Lock key-lifetime and FLVM harness correction — 2026-12-03
 
 - Fixed `sync.rlLock`/`sync.rlTryLock`/`sync.rlUnlock` retaining string-key pointers into the temporary parsed `FlatValue` array. Keys are copied into owned storage for the runtime callback and released on success and failure.
@@ -3570,18 +3587,3 @@ behavior remains unchanged when no external provider is installed.
   input. `make docs` PASS (84 sections).
 - Full `sync` and FLVM suites are intentionally left to the user.
 - Next: Step 7 cross-primitive lifecycle integration (planned Archive 550).
-
-
-## Sync Phase I follow-up and Phase II design — current source snapshot
-
-- The Resource Lock string-key lifetime correction and the dedicated
-  `flvm[178]` harness/fixture pairing are present in this source snapshot.
-- User-reported validation: `make rebuild` PASS including the actual
-  `fleditor-wasm` link; `sync[3]` PASS; `flvm[178]` PASS; `sync` 9/9 PASS.
-- The remaining Phase I validation is an interactive FLEditor browser run of
-  `task_channel/sync_lifecycle.fl` using the freshly built WASM. The native
-  and cooperative shim tests do not substitute for this browser check.
-- Added Plan 150 as a design-only proposal for Phase II `rw` and `br`. No Phase
-  II implementation has started. Approval is required for writer fairness,
-  writer poison/recovery, fixed Barrier participant IDs, broken-barrier
-  semantics and barrier-specific wait-graph representation.

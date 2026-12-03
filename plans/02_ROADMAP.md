@@ -2593,7 +2593,7 @@ CLI/configuration or FLEditor Remote Tunnel UI.
 
 ## Synchronization module — current through Resource Lock correctness follow-up
 
-Phase I follows the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Implementation steps are numbered independently from archive snapshots. Archive 550 completed the cross-primitive lifecycle audit. Archive 551 adds repeated four-worker contention (`sync#008`), ASan/UBSan and TSan stress validation, and the no-pthreads Emscripten synchronization shim (`sync#009`). The Resource Lock follow-up fixes string-key lifetime and the `flvm#178` harness/fixture pairing. The user reports `make rebuild` PASS including the actual `fleditor-wasm` link, `sync[3]` PASS, `flvm[178]` PASS, and the full `sync` suite PASS (9/9). The remaining Phase I gate is a real FLEditor browser run of the cooperative `task_channel/sync_lifecycle.fl` example. Phase II design-only proposal is in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md); `rw` and `br` implementation remains gated on the final browser check and approval of the design.
+Phase I follows the authoritative [Sync phased plan](141_SYNC_PHASED_IMPLEMENTATION_PLAN.md). Implementation steps are numbered independently from archive snapshots. Archive 550 completed the cross-primitive lifecycle audit. Archive 551 adds repeated four-worker contention (`sync#008`), validates ten stress rounds under ASan/UBSan and five under TSan, and exercises all Phase I primitives through the no-pthreads Emscripten synchronization shim (`sync#009`). A focused follow-up fix gives Resource Lock string keys an owned lifetime through each runtime callback and corrects the `flvm#178` harness/fixture pairing; `sync#003` and `flvm#178` now pass their focused tests. The user subsequently confirmed `make rebuild` completed with `fleditor-wasm` and both `resource_lock.fl` and `sync_lifecycle.fl` ran successfully in the FLEditor browser. Phase I is closed. Phase II is active under [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md), beginning with Read/Write Lock (`rw`) and followed by Barrier (`br`).
 
 ## Synchronization module — archive 543
 
@@ -2627,5 +2627,6 @@ separately in `sync`.
 - [x] Step 5 — `oc` Once with native-to-VM block continuation (Archive 548; see Plan 146).
 - [x] Step 6 — `at` Atomic (Archive 549; Plan 147).
 - [x] Step 7 — cross-primitive lifecycle integration (Archive 550; Plan 148).
-- [~] Step 8 — stress/sanitizer and no-pthreads shim pass (Archive 551); user reports actual Emscripten link and `sync` 9/9 PASS. Final interactive FLEditor browser example validation remains open (Plan 149).
-- [ ] Phase II — `rw` Read/Write Lock and `br` Barrier. Design proposal in Plan 150; implementation waits for final Phase I browser validation and approval.
+- [x] Step 8 — stress, sanitizer, no-pthreads shim, actual FLEditor WASM build and browser examples validated (Archive 551 plus user confirmation; Plan 149).
+- [x] Phase I — complete.
+- [~] Phase II — Plan 150 approved. Archive 554 adds the internal runtime-owned RWLock data model and teardown cleanup only; public acquisition APIs and behavior remain pending. Implement/test `rw` before `br`.

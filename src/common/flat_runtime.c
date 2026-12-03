@@ -215,6 +215,37 @@ typedef struct FlatRuntimeResourceLock {
     struct FlatRuntimeResourceLock *next;
 } FlatRuntimeResourceLock;
 
+/* Runtime-owned Read/Write Lock registry. The waiter queue is shared by
+ * readers and writers; adjacent readers at its head are granted as a batch. */
+typedef struct FlatRuntimeRWLockWaiter {
+    FlatTaskId task_id;
+    int write_mode;
+    struct FlatRuntimeRWLockWaiter *next;
+} FlatRuntimeRWLockWaiter;
+
+typedef struct FlatRuntimeRWLockRef {
+    FlatTaskId task_id;
+    struct FlatRuntimeRWLockRef *next;
+} FlatRuntimeRWLockRef;
+
+typedef struct FlatRuntimeRWLockReader {
+    FlatTaskId task_id;
+    struct FlatRuntimeRWLockReader *next;
+} FlatRuntimeRWLockReader;
+
+typedef struct FlatRuntimeRWLock {
+    uint64_t id;
+    FlatTaskId writer_id;
+    FlatRuntimeRWLockReader *readers;
+    size_t reader_count;
+    int poisoned;
+    int recovering;
+    FlatRuntimeRWLockWaiter *waiters_head;
+    FlatRuntimeRWLockWaiter *waiters_tail;
+    FlatRuntimeRWLockRef *users;
+    struct FlatRuntimeRWLock *next;
+} FlatRuntimeRWLock;
+
 typedef struct FlatRuntimeWaitGroupTask {
     FlatTaskId task_id;
     FlatTaskState state;
@@ -280,6 +311,9 @@ typedef struct FlatTaskRecord {
     FlatRuntimeResourceLock *waiting_resource_lock;
     FlatRuntimeResourceLock *resource_handoff_lock;
     FlatRuntimeResourceWaiter *resource_handoff;
+    FlatRuntimeRWLock *waiting_rw_lock;
+    FlatRuntimeRWLock *rw_handoff_lock;
+    int rw_handoff_write;
     FlatRuntimeWaitGroup *waiting_wait_group;
     FlatRuntimeOnce *waiting_once;
     FlatTaskId *waiting_resource_blockers;
@@ -441,6 +475,8 @@ struct FlatRuntime {
     size_t named_lock_count;
     FlatRuntimeResourceLock *resource_locks;
     size_t resource_lock_count;
+    FlatRuntimeRWLock *rw_locks;
+    size_t rw_lock_count;
     FlatRuntimeWaitGroup *wait_groups;
     size_t wait_group_count;
     FlatRuntimeOnce *once_values;
@@ -3759,6 +3795,26 @@ static void runtime_resource_service_waiters_locked(FlatRuntime *runtime,
         }
         waiter = next;
     }
+}
+
+static void runtime_rw_lock_free(FlatRuntimeRWLock *lock) {
+    if (!lock) return;
+    while (lock->readers) {
+        FlatRuntimeRWLockReader *reader = lock->readers;
+        lock->readers = reader->next;
+        free(reader);
+    }
+    while (lock->waiters_head) {
+        FlatRuntimeRWLockWaiter *waiter = lock->waiters_head;
+        lock->waiters_head = waiter->next;
+        free(waiter);
+    }
+    while (lock->users) {
+        FlatRuntimeRWLockRef *ref = lock->users;
+        lock->users = ref->next;
+        free(ref);
+    }
+    free(lock);
 }
 
 static void runtime_resource_lock_free(FlatRuntimeResourceLock *lock) {
@@ -7326,6 +7382,12 @@ cleanup:
         runtime->named_locks = lock->next;
         if (runtime->named_lock_count) runtime->named_lock_count--;
         runtime_named_lock_free(lock);
+    }
+    while (runtime->rw_locks) {
+        FlatRuntimeRWLock *lock = runtime->rw_locks;
+        runtime->rw_locks = lock->next;
+        if (runtime->rw_lock_count) runtime->rw_lock_count--;
+        runtime_rw_lock_free(lock);
     }
     while (runtime->resource_locks) {
         FlatRuntimeResourceLock *lock = runtime->resource_locks;

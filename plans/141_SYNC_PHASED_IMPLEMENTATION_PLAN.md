@@ -17,12 +17,11 @@ Step 5 (`oc`) is implemented in Archive 548 and documented in Plan 146.
 Step 6 (`at`) is implemented in Archive 549 and documented in Plan 147.
 Step 7 (cross-primitive lifecycle integration) is implemented in Archive 550
 and documented in Plan 148. Step 8 has stress, sanitizer and single-thread shim coverage in Archive 551.
-The user subsequently reported a successful actual Emscripten WASM build via
-`make rebuild` and `sync` 9/9 PASS. The interactive FLEditor browser run of
-the cooperative sync example remains open (Plan 149). Archive numbers identify
-generated source snapshots only; the numbered steps in this plan are an
-independent 1-based implementation sequence. Phase I is not complete until
-that final browser check is confirmed.
+The user subsequently confirmed an actual FLEditor/WASM rebuild and successful
+browser execution of `resource_lock.fl` and `sync_lifecycle.fl`. Phase I is
+closed. Archive numbers identify generated source snapshots only; the
+numbered steps in this plan are an independent 1-based implementation
+sequence. Phase II is tracked in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
 
 ## 1. Goals and boundaries
 
@@ -338,30 +337,28 @@ Contract:
 - [x] Document Channel transaction separation and static `sync` module admission.
 - [x] Add a composed source example and FLEditor example.
 
-See [Plan 148](148_SYNC_CROSS_PRIMITIVE_LIFECYCLE_AUDIT.md). Stress, sanitizer and single-thread shim validation are recorded in Step 8. The user reports the actual Emscripten link passed; the FLEditor browser example check remains pending.
+See [Plan 148](148_SYNC_CROSS_PRIMITIVE_LIFECYCLE_AUDIT.md). Stress, sanitizer and single-thread shim validation are recorded in Step 8; actual Emscripten linking remains pending.
 
-### 8. Stress, sanitizer and portability validation — partial in Archive 551
+### 8. Stress, sanitizer and portability validation — completed after Archive 551
 
 - [x] Add a deterministic four-worker mixed-primitive stress test (`sync#008`) that repeats both cooperative and native worker-pool runtime lifecycle paths.
 - [x] Run ten stress rounds under ASan+UBSan with leak detection enabled.
 - [x] Run five stress rounds under TSan; no race report was emitted.
 - [x] Compile and run the complete Phase I sync integration program through the `__EMSCRIPTEN__` single-thread shim without pthread linkage (`sync#009`).
 - [x] Run the existing `make test-emscripten-no-pthreads` scheduler/thread-shim contract test.
-- [x] Build actual FLEditor WASM with `emcc` (user-reported `make rebuild`: `fleditor-wasm-clean OK`, `fleditor-wasm OK`).
-- [ ] Run the cooperative sync example in FLEditor in a real browser and confirm normal completion.
+- [x] User confirmed `make rebuild` built FLEditor WASM and both `resource_lock.fl` and `sync_lifecycle.fl` ran successfully in the browser.
 
 Use the existing `bin/run_tests` framework only. Do not claim native parallelism from cooperative-only tests. See [Plan 149](149_SYNC_STRESS_SANITIZER_PORTABILITY.md).
 
-## 4. Phase II — Advanced Synchronization (design in Plan 150)
+## 4. Phase II — Advanced Synchronization (active)
 
-Phase II implementation starts only after Phase I APIs and lifecycle behavior
-are stable. The detailed Phase II API proposal, fairness rules, participant
-semantics, failure behavior and acceptance matrix are recorded in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
+Phase I is complete. Phase II design and accepted API decisions are recorded in [Plan 150](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
 
 ### Read/Write Lock (`rw`)
 
-Candidate surface: `rwCreate`, `rwReadLock`, `rwReadUnlock`, `rwWriteLock`,
-`rwWriteUnlock`, `rwClose`.
+Approved surface: `rwCreate`, `rwReadLock`, `rwTryReadLock`, `rwReadUnlock`,
+`rwWriteLock`, `rwTryWriteLock`, `rwWriteUnlock`, `rwState`, `rwRecover`,
+`rwClose`.
 
 Required design decisions: writer fairness/preference, reader batching,
 upgrade/downgrade policy (initially likely unsupported), owner tracking,
@@ -370,7 +367,8 @@ indefinite writer starvation.
 
 ### Barrier (`br`)
 
-Candidate surface: `brCreate(participantCount)`, `brWait`, `brClose`.
+Approved surface: `brCreate(participantTaskIds)`, `brWait`, `brState`,
+`brGen`, `brClose`.
 
 A Barrier is not a WaitGroup. It coordinates a fixed cohort/generation at a
 rendezvous point. Define participant identity, repeated generations,
@@ -378,7 +376,9 @@ participant cancellation/failure, broken-barrier behavior, timeout and
 recovery before implementation. Do not infer participant-loss behavior from
 WaitGroup semantics.
 
-No `rw` or `br` implementation is part of Phase I or Archives 542–551. Plan 150 is a design proposal only; implementation requires approval of its open decisions and completion of the remaining Phase I browser validation.
+No `rw` or `br` implementation is part of Phase I or Archives 542–551.
+Implementation begins with `rw`; see Plan 150 for accepted semantics and
+acceptance criteria.
 
 ## 5. Shared implementation requirements
 
