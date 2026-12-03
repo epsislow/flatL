@@ -1,12 +1,47 @@
+## Sync Phase II RWLock scheduler handoff — Archive 556 (2026-12-03)
+
+- Added scheduler-aware contended `rwReadLock` and `rwWriteLock`: tasks are
+  placed in `WAITING`, removed from the ready queue and resumed through the
+  runtime dispatch wake path; native worker threads are not parked.
+- Added one FIFO queue for readers and writers. When the lock becomes idle, a
+  writer at the head is granted alone; a consecutive reader batch at the head
+  is granted together. Later readers cannot bypass a queued writer.
+- Unlock performs direct ownership handoff before waking the task. The resumed
+  native call consumes the matching handoff and completes successfully. Try
+  operations remain nonblocking and cannot bypass queued waiters.
+- Added wait-queue and pre-resume handoff cleanup for task cancellation or
+  termination. This is limited to waiters/handoffs; cleanup of ordinary active
+  ownership, abandoned-writer poisoning and full wait-graph accounting remain
+  for the next step.
+- Validation: `make -j2` PASS; `bin/run_tests sync -v -e` PASS (9/9 Phase I
+  regression tests). No dedicated RWLock contention test exists yet, so the new
+  scheduler path is compiled but not yet covered by a dedicated integration
+  test. Worker-pool stress and full lifecycle/poison semantics remain pending.
+
+## Sync Phase II RWLock core — Archive 555 (2026-12-03)
+
+- Connected all ten `sync.rw*` bridge callbacks to the runtime. Implemented
+  runtime-owned creation, read/write ownership, unlock, state, recovery and
+  close, including handle validation and reader/writer exclusivity.
+- Implemented uncontended acquisition and nonblocking busy results. A reader
+  cannot acquire recursively or upgrade to a writer; a writer cannot recursively
+  acquire or acquire while readers are active. `rwState()` reports `UNLOCKED`,
+  `READ`, `WRITE` or `POISONED`.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[1-9]' -v -e` PASS (9/9).
+  The existing Phase I sync suite is regression coverage only; dedicated RWLock
+  runtime tests are still pending.
+- Explicitly incomplete: contended `rwReadLock`/`rwWriteLock` currently return
+  the busy result instead of suspending the FlatL task. FIFO batching, scheduler
+  handoff, wait-graph integration, task-reference pinning, abandoned-owner
+  cleanup/poisoning and worker-pool RWLock tests are assigned to Archive 556/557.
+  Do not treat Archive 555 as the completed Phase II RWLock implementation.
+
 ## Sync Phase II RWLock foundation — Archive 554 (2026-12-03)
 
 - Added the runtime-owned RWLock data model: reader owners, exclusive writer,
   poison/recovery flags, unified FIFO waiter queue and task references.
 - Added task wait/handoff slots and runtime teardown reclamation for RWLock
   records and all nested allocations.
-- No public `sync.rw` API is exposed yet. Acquisition, fairness, wait-graph,
-  cancellation and poison semantics remain unimplemented and must be validated
-  before enabling the primitive.
 
 ## Sync Phase I closure and Phase II approval — Archive 553 (2026-12-03)
 

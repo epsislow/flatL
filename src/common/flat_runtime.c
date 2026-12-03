@@ -1511,6 +1511,18 @@ static int runtime_task_native_sync_mx_recover(void *user, uint64_t task_id, uin
 static int runtime_task_native_sync_nl_lock(void *user, uint64_t task_id, const char *name);
 static int runtime_task_native_sync_nl_try_lock(void *user, uint64_t task_id, const char *name);
 static int runtime_task_native_sync_nl_unlock(void *user, uint64_t task_id, const char *name);
+static int runtime_atomic_task_valid_locked(FlatRuntime *runtime, uint64_t task_id);
+static void runtime_rw_lock_free(FlatRuntimeRWLock *lock);
+static int runtime_task_native_sync_rw_create(void *user, uint64_t task_id, uint64_t *out_lock_id);
+static int runtime_task_native_sync_rw_read_lock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_try_read_lock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_read_unlock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_write_lock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_try_write_lock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_write_unlock(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_state(void *user, uint64_t task_id, uint64_t lock_id, int *out_state);
+static int runtime_task_native_sync_rw_recover(void *user, uint64_t task_id, uint64_t lock_id);
+static int runtime_task_native_sync_rw_close(void *user, uint64_t task_id, uint64_t lock_id);
 static int runtime_task_native_sync_rl_create(void *user, uint64_t task_id, uint64_t *out_lock_id);
 static int runtime_task_native_sync_rl_lock(void *user, uint64_t task_id, uint64_t lock_id,
                                             const char *name_space, const FlatSyncKey *keys, size_t key_count);
@@ -2708,6 +2720,16 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.sync_nl_lock = runtime_task_native_sync_nl_lock;
     bridge.sync_nl_try_lock = runtime_task_native_sync_nl_try_lock;
     bridge.sync_nl_unlock = runtime_task_native_sync_nl_unlock;
+    bridge.sync_rw_create = runtime_task_native_sync_rw_create;
+    bridge.sync_rw_read_lock = runtime_task_native_sync_rw_read_lock;
+    bridge.sync_rw_try_read_lock = runtime_task_native_sync_rw_try_read_lock;
+    bridge.sync_rw_read_unlock = runtime_task_native_sync_rw_read_unlock;
+    bridge.sync_rw_write_lock = runtime_task_native_sync_rw_write_lock;
+    bridge.sync_rw_try_write_lock = runtime_task_native_sync_rw_try_write_lock;
+    bridge.sync_rw_write_unlock = runtime_task_native_sync_rw_write_unlock;
+    bridge.sync_rw_state = runtime_task_native_sync_rw_state;
+    bridge.sync_rw_recover = runtime_task_native_sync_rw_recover;
+    bridge.sync_rw_close = runtime_task_native_sync_rw_close;
     bridge.sync_rl_create = runtime_task_native_sync_rl_create;
     bridge.sync_rl_lock = runtime_task_native_sync_rl_lock;
     bridge.sync_rl_try_lock = runtime_task_native_sync_rl_try_lock;
@@ -3544,6 +3566,302 @@ static int runtime_task_native_sync_nl_unlock(void *user, uint64_t task_id,
 /* Resource Locks are runtime-owned handles. Each request is an atomic set of
  * (namespace, typed key) identities. Waiters retain their copied request so
  * ownership can be handed off without allocating on the unlock path. */
+/* Phase II / Archive 555: runtime-backed RWLock lifecycle and uncontended
+ * acquisition. Contended blocking acquisition is added with scheduler handoff
+ * in the next implementation step. */
+static FlatRuntimeRWLock *runtime_find_rw_lock_locked(FlatRuntime *runtime, uint64_t id) {
+    FlatRuntimeRWLock *lock;
+    for (lock = runtime ? runtime->rw_locks : NULL; lock; lock = lock->next)
+        if (lock->id == id) return lock;
+    return NULL;
+}
+
+static int runtime_rw_add_user_locked(FlatRuntimeRWLock *lock, FlatTaskId task_id) {
+    FlatRuntimeRWLockRef *ref;
+    for (ref = lock ? lock->users : NULL; ref; ref = ref->next)
+        if (ref->task_id == task_id) return 0;
+    ref = (FlatRuntimeRWLockRef *)calloc(1, sizeof *ref);
+    if (!ref) return -1;
+    ref->task_id = task_id;
+    ref->next = lock->users;
+    lock->users = ref;
+    return 0;
+}
+
+static FlatRuntimeRWLockReader *runtime_rw_find_reader_locked(FlatRuntimeRWLock *lock,
+                                                               FlatTaskId task_id) {
+    FlatRuntimeRWLockReader *reader;
+    for (reader = lock ? lock->readers : NULL; reader; reader = reader->next)
+        if (reader->task_id == task_id) return reader;
+    return NULL;
+}
+
+static int runtime_rw_reader_add_locked(FlatRuntimeRWLock *lock, FlatTaskId task_id) {
+    FlatRuntimeRWLockReader *reader;
+    if (!lock || !task_id || runtime_rw_find_reader_locked(lock, task_id)) return -1;
+    reader = (FlatRuntimeRWLockReader *)calloc(1, sizeof *reader);
+    if (!reader) return -1;
+    reader->task_id = task_id;
+    reader->next = lock->readers;
+    lock->readers = reader;
+    lock->reader_count++;
+    return 0;
+}
+
+static void runtime_rw_waiter_remove_locked(FlatRuntimeRWLock *lock,
+                                             FlatRuntimeRWLockWaiter *waiter) {
+    FlatRuntimeRWLockWaiter **link, *previous = NULL;
+    if (!lock || !waiter) return;
+    for (link = &lock->waiters_head; *link && *link != waiter;
+         previous = *link, link = &(*link)->next) { }
+    if (*link) {
+        *link = waiter->next;
+        if (lock->waiters_tail == waiter) lock->waiters_tail = previous;
+        free(waiter);
+    }
+}
+
+/* Grant the queue head only. A leading run of readers is granted together;
+ * a writer at the head is exclusive. This preserves FIFO writer fairness. */
+static void runtime_rw_service_waiters_locked(FlatRuntime *runtime,
+                                               FlatRuntimeRWLock *lock) {
+    FlatRuntimeRWLockWaiter *waiter;
+    if (!runtime || !lock || lock->writer_id || lock->reader_count || lock->poisoned)
+        return;
+    waiter = lock->waiters_head;
+    if (!waiter) return;
+    if (waiter->write_mode) {
+        FlatTaskRecord *task = runtime_find_task(runtime, waiter->task_id);
+        lock->waiters_head = waiter->next;
+        if (!lock->waiters_head) lock->waiters_tail = NULL;
+        if (!task || task->cleanup_owned || task->cancel_requested ||
+            task->state != FLAT_TASK_WAITING || task->waiting_rw_lock != lock) {
+            free(waiter);
+            runtime_rw_service_waiters_locked(runtime, lock);
+            return;
+        }
+        lock->writer_id = task->id;
+        task->waiting_rw_lock = NULL;
+        task->waiting_on = 0;
+        task->rw_handoff_lock = lock;
+        task->rw_handoff_write = 1;
+        task->state = FLAT_TASK_RUNNABLE;
+        free(waiter);
+        (void)runtime_dispatch_wake_locked(runtime, task);
+        return;
+    }
+    while ((waiter = lock->waiters_head) != NULL && !waiter->write_mode) {
+        FlatTaskRecord *task = runtime_find_task(runtime, waiter->task_id);
+        lock->waiters_head = waiter->next;
+        if (!lock->waiters_head) lock->waiters_tail = NULL;
+        if (!task || task->cleanup_owned || task->cancel_requested ||
+            task->state != FLAT_TASK_WAITING || task->waiting_rw_lock != lock) {
+            free(waiter);
+            continue;
+        }
+        if (runtime_rw_reader_add_locked(lock, task->id) != 0) {
+            /* Allocation failure: put the waiter back at the head and stop. */
+            waiter->next = lock->waiters_head;
+            lock->waiters_head = waiter;
+            if (!lock->waiters_tail) lock->waiters_tail = waiter;
+            return;
+        }
+        task->waiting_rw_lock = NULL;
+        task->waiting_on = 0;
+        task->rw_handoff_lock = lock;
+        task->rw_handoff_write = 0;
+        task->state = FLAT_TASK_RUNNABLE;
+        free(waiter);
+        (void)runtime_dispatch_wake_locked(runtime, task);
+    }
+}
+
+static int runtime_rw_acquire(FlatRuntime *runtime, FlatTaskId task_id,
+                              uint64_t lock_id, int write_mode, int try_only) {
+    FlatRuntimeRWLock *lock;
+    FlatTaskRecord *task;
+    FlatRuntimeRWLockWaiter *waiter;
+    int rc = -1;
+    if (!runtime || !task_id || !lock_id) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    lock = runtime_find_rw_lock_locked(runtime, lock_id);
+    if (!lock) { rc = -2; goto done; }
+    if (!task || task->cleanup_owned || task->cancel_requested ||
+        task->state != FLAT_TASK_RUNNING || task->waiting_rw_lock) goto done;
+    if (runtime_rw_add_user_locked(lock, task_id) != 0) goto done;
+    if (task->rw_handoff_lock == lock && task->rw_handoff_write == !!write_mode) {
+        task->rw_handoff_lock = NULL;
+        task->rw_handoff_write = 0;
+        rc = 0;
+        goto done;
+    }
+    if (lock->poisoned) { rc = -8; goto done; }
+    if (lock->writer_id == task_id || runtime_rw_find_reader_locked(lock, task_id)) {
+        rc = -3; goto done;
+    }
+    if (!lock->waiters_head && !lock->writer_id &&
+        (!write_mode || lock->reader_count == 0)) {
+        if (write_mode) lock->writer_id = task_id;
+        else if (runtime_rw_reader_add_locked(lock, task_id) != 0) goto done;
+        rc = 0;
+        goto done;
+    }
+    if (try_only) { rc = 1; goto done; }
+    if (runtime_task_owns_channel_transaction(runtime, task_id)) { rc = -7; goto done; }
+    /* The current owners and earlier queued waiters are all potential blockers. */
+    if (lock->writer_id && runtime_wait_would_cycle(runtime, task_id, lock->writer_id)) {
+        rc = -6; goto done;
+    }
+    for (FlatRuntimeRWLockReader *r = lock->readers; r; r = r->next)
+        if (runtime_wait_would_cycle(runtime, task_id, r->task_id)) { rc = -6; goto done; }
+    waiter = (FlatRuntimeRWLockWaiter *)calloc(1, sizeof *waiter);
+    if (!waiter) goto done;
+    waiter->task_id = task_id;
+    waiter->write_mode = !!write_mode;
+    if (lock->waiters_tail) lock->waiters_tail->next = waiter;
+    else lock->waiters_head = waiter;
+    lock->waiters_tail = waiter;
+    task->waiting_on = lock->writer_id;
+    if (!task->waiting_on && lock->readers) task->waiting_on = lock->readers->task_id;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
+    task->waiting_rw_lock = lock;
+    task->state = FLAT_TASK_WAITING;
+    runtime_dispatch_dequeue_locked(runtime, task);
+    rc = 2;
+done:
+    runtime_unlock(runtime);
+    return rc;
+}
+
+static int runtime_task_native_sync_rw_create(void *user, uint64_t task_id,
+                                               uint64_t *out_lock_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeRWLock *lock;
+    uint64_t id;
+    if (!runtime || !task_id || !out_lock_id) return -1;
+    lock = (FlatRuntimeRWLock *)calloc(1, sizeof *lock);
+    if (!lock) return -1;
+    runtime_lock(runtime);
+    if (!runtime_atomic_task_valid_locked(runtime, task_id) ||
+        !runtime->next_mutex_id || runtime->next_mutex_id > UINT64_C(9007199254740991)) {
+        runtime_unlock(runtime); free(lock); return -1;
+    }
+    id = runtime->next_mutex_id++;
+    lock->id = id;
+    if (runtime_rw_add_user_locked(lock, task_id) != 0) {
+        runtime_unlock(runtime); free(lock); return -1;
+    }
+    lock->next = runtime->rw_locks;
+    runtime->rw_locks = lock;
+    runtime->rw_lock_count++;
+    *out_lock_id = id;
+    runtime_unlock(runtime);
+    return 0;
+}
+
+static int runtime_task_native_sync_rw_read_lock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_acquire((FlatRuntime *)u, t, id, 0, 0);
+}
+static int runtime_task_native_sync_rw_try_read_lock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_acquire((FlatRuntime *)u, t, id, 0, 1);
+}
+static int runtime_task_native_sync_rw_write_lock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_acquire((FlatRuntime *)u, t, id, 1, 0);
+}
+static int runtime_task_native_sync_rw_try_write_lock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_acquire((FlatRuntime *)u, t, id, 1, 1);
+}
+
+static int runtime_rw_unlock(FlatRuntime *runtime, FlatTaskId task_id,
+                             uint64_t lock_id, int write_mode) {
+    FlatRuntimeRWLock *lock;
+    FlatRuntimeRWLockReader **link;
+    int rc = -1;
+    if (!runtime || !task_id || !lock_id) return -1;
+    runtime_lock(runtime);
+    lock = runtime_find_rw_lock_locked(runtime, lock_id);
+    if (!lock) { rc = -2; goto done; }
+    if (write_mode) {
+        if (lock->writer_id != task_id) { rc = -4; goto done; }
+        lock->writer_id = 0;
+    } else {
+        for (link = &lock->readers; *link && (*link)->task_id != task_id;
+             link = &(*link)->next) { }
+        if (!*link) { rc = -4; goto done; }
+        { FlatRuntimeRWLockReader *reader = *link; *link = reader->next; free(reader); }
+        if (lock->reader_count) lock->reader_count--;
+    }
+    runtime_rw_service_waiters_locked(runtime, lock);
+    rc = 0;
+done:
+    runtime_unlock(runtime);
+    return rc;
+}
+static int runtime_task_native_sync_rw_read_unlock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_unlock((FlatRuntime *)u, t, id, 0);
+}
+static int runtime_task_native_sync_rw_write_unlock(void *u, uint64_t t, uint64_t id) {
+    return runtime_rw_unlock((FlatRuntime *)u, t, id, 1);
+}
+
+static int runtime_task_native_sync_rw_state(void *user, uint64_t task_id,
+                                             uint64_t lock_id, int *out_state) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeRWLock *lock;
+    if (!runtime || !task_id || !out_state) return -1;
+    runtime_lock(runtime);
+    lock = runtime_find_rw_lock_locked(runtime, lock_id);
+    if (!lock) { runtime_unlock(runtime); return -2; }
+    *out_state = lock->poisoned ? 3 : lock->writer_id ? 2 :
+                 lock->reader_count ? 1 : 0;
+    runtime_unlock(runtime);
+    return 0;
+}
+
+static int runtime_task_native_sync_rw_recover(void *user, uint64_t task_id,
+                                                uint64_t lock_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeRWLock *lock;
+    if (!runtime || !task_id) return -1;
+    runtime_lock(runtime);
+    lock = runtime_find_rw_lock_locked(runtime, lock_id);
+    if (!lock) { runtime_unlock(runtime); return -2; }
+    if (lock->writer_id || lock->reader_count || lock->waiters_head) {
+        runtime_unlock(runtime); return -9;
+    }
+    lock->poisoned = 0;
+    runtime_unlock(runtime);
+    return 0;
+}
+
+static int runtime_task_native_sync_rw_close(void *user, uint64_t task_id,
+                                              uint64_t lock_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatRuntimeRWLock **link, *lock;
+    FlatRuntimeRWLockRef *ref;
+    int caller = 0, others = 0;
+    if (!runtime || !task_id || !lock_id) return -1;
+    runtime_lock(runtime);
+    for (link = &runtime->rw_locks; *link && (*link)->id != lock_id;
+         link = &(*link)->next) { }
+    lock = *link;
+    if (!lock) { runtime_unlock(runtime); return -2; }
+    if (lock->writer_id || lock->reader_count || lock->waiters_head) {
+        runtime_unlock(runtime); return -5;
+    }
+    for (ref = lock->users; ref; ref = ref->next) {
+        if (ref->task_id == task_id) caller = 1; else others = 1;
+    }
+    if (!caller || others) { runtime_unlock(runtime); return -5; }
+    *link = lock->next;
+    if (runtime->rw_lock_count) runtime->rw_lock_count--;
+    runtime_unlock(runtime);
+    runtime_rw_lock_free(lock);
+    return 0;
+}
+
 static FlatRuntimeResourceLock *runtime_find_resource_lock_locked(FlatRuntime *runtime,
                                                                   uint64_t id) {
     FlatRuntimeResourceLock *lock;
@@ -4679,7 +4997,44 @@ static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime,
     }
 }
 
+static void runtime_rw_task_wait_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
+    FlatRuntimeRWLock *lock;
+    if (!runtime || !task) return;
+    if (task->waiting_rw_lock) {
+        lock = task->waiting_rw_lock;
+        for (FlatRuntimeRWLockWaiter *w = lock->waiters_head; w; w = w->next) {
+            if (w->task_id == task->id) {
+                runtime_rw_waiter_remove_locked(lock, w);
+                break;
+            }
+        }
+        task->waiting_rw_lock = NULL;
+        task->waiting_on = 0;
+        runtime_rw_service_waiters_locked(runtime, lock);
+    }
+    if (task->rw_handoff_lock) {
+        lock = task->rw_handoff_lock;
+        if (task->rw_handoff_write) {
+            if (lock->writer_id == task->id) lock->writer_id = 0;
+        } else {
+            FlatRuntimeRWLockReader **link;
+            for (link = &lock->readers; *link && (*link)->task_id != task->id;
+                 link = &(*link)->next) { }
+            if (*link) {
+                FlatRuntimeRWLockReader *reader = *link;
+                *link = reader->next;
+                free(reader);
+                if (lock->reader_count) lock->reader_count--;
+            }
+        }
+        task->rw_handoff_lock = NULL;
+        task->rw_handoff_write = 0;
+        runtime_rw_service_waiters_locked(runtime, lock);
+    }
+}
+
 static void runtime_mutex_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
+    runtime_rw_task_wait_cleanup_locked(runtime, task);
     FlatRuntimeMutex *mutex;
     if (!runtime || !task) return;
     runtime_named_lock_task_cleanup_locked(runtime, task);

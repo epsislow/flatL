@@ -393,6 +393,107 @@ int flat_native_sync_rl_close(FlatNativeCtx *ctx) {
 }
 
 
+/* Public Read/Write Lock API. Blocking operations cooperate with the task
+ * scheduler through the same retry/yield contract as the other sync locks. */
+static int sync_rw_id_call(FlatNativeCtx *ctx,
+                           int (*callback)(void *, uint64_t, uint64_t),
+                           const char *operation, int try_only, int unlock) {
+    uint64_t id;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !callback || sync_parse_id(ctx, &id) != 0) {
+        char reason[80];
+        snprintf(reason, sizeof reason, "sync.%s.args", operation);
+        return sync_fail(ctx, reason);
+    }
+    rc = callback(ctx->task_bridge->user, ctx->task_bridge->task_id, id);
+    if (rc < 0) {
+        const char *reason = NULL;
+        switch (rc) {
+        case -2: reason = "sync.rw.handle.invalid"; break;
+        case -3: reason = "sync.rw.lock.recursive"; break;
+        case -4: reason = "sync.rw.unlock.not-owner"; break;
+        case -5: reason = "sync.rw.close.busy"; break;
+        case -6: reason = "sync.rw.deadlock"; break;
+        case -7: reason = "sync.rw.wait.channel-transaction"; break;
+        case -8: reason = "sync.rw.poisoned"; break;
+        case -9: reason = "sync.rw.recover.busy"; break;
+        default: break;
+        }
+        if (reason) return sync_fail(ctx, reason);
+        { char fallback[80]; snprintf(fallback, sizeof fallback, "sync.%s.failed", operation);
+          return sync_fail(ctx, fallback); }
+    }
+    if (!try_only && !unlock && rc == 2) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+
+int flat_native_sync_rw_create(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->inner || ctx->inner[0] ||
+        !sync_require_bridge(ctx) || !ctx->task_bridge->sync_rw_create)
+        return sync_fail(ctx, "sync.rwCreate.context");
+    if (ctx->task_bridge->sync_rw_create(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id, &id) != 0 || !id)
+        return sync_fail(ctx, "sync.rwCreate.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)id);
+}
+
+int flat_native_sync_rw_read_lock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_read_lock : NULL,
+                           "rwReadLock", 0, 0);
+}
+int flat_native_sync_rw_try_read_lock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_try_read_lock : NULL,
+                           "rwTryReadLock", 1, 0);
+}
+int flat_native_sync_rw_read_unlock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_read_unlock : NULL,
+                           "rwReadUnlock", 1, 1);
+}
+int flat_native_sync_rw_write_lock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_write_lock : NULL,
+                           "rwWriteLock", 0, 0);
+}
+int flat_native_sync_rw_try_write_lock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_try_write_lock : NULL,
+                           "rwTryWriteLock", 1, 0);
+}
+int flat_native_sync_rw_write_unlock(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_write_unlock : NULL,
+                           "rwWriteUnlock", 1, 1);
+}
+
+int flat_native_sync_rw_state(FlatNativeCtx *ctx) {
+    static const char *const states[] = {"UNLOCKED", "READ", "WRITE", "POISONED", "RECOVERING"};
+    uint64_t id;
+    int state = -1;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_rw_state || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.rwState.args");
+    if (ctx->task_bridge->sync_rw_state(ctx->task_bridge->user,
+                                        ctx->task_bridge->task_id, id, &state) != 0 ||
+        state < 0 || state >= (int)(sizeof states / sizeof states[0]))
+        return sync_fail(ctx, "sync.rwState.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_str_inline(ctx->out, states[state], strlen(states[state]));
+}
+
+int flat_native_sync_rw_recover(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_recover : NULL,
+                           "rwRecover", 1, 1);
+}
+int flat_native_sync_rw_close(FlatNativeCtx *ctx) {
+    return sync_rw_id_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->sync_rw_close : NULL,
+                           "rwClose", 1, 1);
+}
+
+
 static int sync_parse_rl_probe_args(FlatNativeCtx *ctx, uint64_t *lock_id,
                                     char name_space[SYNC_RL_NAMESPACE_MAX + 1],
                                     FlatSyncKey *key, const char **out_panic) {

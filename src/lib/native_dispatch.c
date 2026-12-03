@@ -38,6 +38,16 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_SYNC_RL_CLOSE) return flat_native_sync_rl_close(ctx);
     if (id == FLAT_NATIVE_SYNC_RL_IS_LOCKED) return flat_native_sync_rl_is_locked(ctx);
     if (id == FLAT_NATIVE_SYNC_RL_HAS_LOCK) return flat_native_sync_rl_has_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_CREATE) return flat_native_sync_rw_create(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_READ_LOCK) return flat_native_sync_rw_read_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_TRY_READ_LOCK) return flat_native_sync_rw_try_read_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_READ_UNLOCK) return flat_native_sync_rw_read_unlock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_WRITE_LOCK) return flat_native_sync_rw_write_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_TRY_WRITE_LOCK) return flat_native_sync_rw_try_write_lock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_WRITE_UNLOCK) return flat_native_sync_rw_write_unlock(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_STATE) return flat_native_sync_rw_state(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_RECOVER) return flat_native_sync_rw_recover(ctx);
+    if (id == FLAT_NATIVE_SYNC_RW_CLOSE) return flat_native_sync_rw_close(ctx);
     if (id == FLAT_NATIVE_SYNC_WG_CREATE) return flat_native_sync_wg_create(ctx);
     if (id == FLAT_NATIVE_SYNC_WG_ADD) return flat_native_sync_wg_add(ctx);
     if (id == FLAT_NATIVE_SYNC_WG_CLOSE) return flat_native_sync_wg_close(ctx);

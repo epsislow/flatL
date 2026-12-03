@@ -99,6 +99,19 @@ typedef struct FlatTaskNativeBridge {
                              const char *name_space, const FlatSyncKey *key, int *out_locked);
     int (*sync_rl_has_lock)(void *user, uint64_t task_id, uint64_t lock_id,
                             const char *name_space, const FlatSyncKey *key, int *out_locked);
+    /* rw lock operations: blocking lock returns 2 when scheduler suspension is required;
+     * try operations return 1 when busy. State: 0=UNLOCKED, 1=READ, 2=WRITE,
+     * 3=POISONED, 4=RECOVERING. */
+    int (*sync_rw_create)(void *user, uint64_t task_id, uint64_t *out_lock_id);
+    int (*sync_rw_read_lock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_try_read_lock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_read_unlock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_write_lock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_try_write_lock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_write_unlock)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_state)(void *user, uint64_t task_id, uint64_t lock_id, int *out_state);
+    int (*sync_rw_recover)(void *user, uint64_t task_id, uint64_t lock_id);
+    int (*sync_rw_close)(void *user, uint64_t task_id, uint64_t lock_id);
     /* wg_wait: 0=complete, 1=waiting/retry, negative=PANIC cause. */
     int (*sync_wg_create)(void *user, uint64_t task_id, uint64_t *out_wait_group_id);
     int (*sync_wg_add)(void *user, uint64_t task_id, uint64_t wait_group_id,

@@ -469,5 +469,9 @@ FLEditor WASM build plus successful browser execution of `resource_lock.fl`
 and `sync_lifecycle.fl`.
 
 Phase II is specified in [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md).
-The approved design starts with `sync.rw` Read/Write Lock. `sync.br` Barrier
-will follow. These APIs are design-approved but are not implemented yet.
+The `sync.rw*` API is registered and its runtime currently supports uncontended
+ownership plus scheduler-aware FIFO contention and reader-batch handoff. Its
+dedicated integration coverage, complete owner-terminal cleanup/poisoning and
+worker-pool stress are still in progress; treat the API as experimental until
+those checks are complete. `sync.br` Barrier remains planned and is not yet
+implemented.

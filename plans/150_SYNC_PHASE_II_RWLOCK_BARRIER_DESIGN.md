@@ -2,9 +2,13 @@
 
 ## Status
 
-Approved design baseline. Phase II implementation is in progress. Archive 554 adds
-only the runtime-owned RWLock registry/data model and teardown ownership; no
-public `sync.rw` operations are exposed yet.
+Approved design baseline. Phase II implementation is in progress. Archive 554
+adds the runtime-owned RWLock registry/data model; Archive 555 connects the
+public API and implements handle lifecycle plus uncontended ownership. Archive
+556 adds scheduler-aware contention, a unified FIFO waiter queue, reader-batch
+handoff and cancellation cleanup for queued/pre-granted tasks. Dedicated RWLock
+integration tests, complete owner-terminal cleanup/poisoning, full wait-graph
+coverage and worker-pool stress remain pending. The Barrier is not implemented.
 
 This plan is based on the Phase I implementation and the current runtime model
 recorded in Plans 140–149. Phase II may begin. The user confirmed successful FLEditor/WASM browser runs
@@ -278,14 +282,26 @@ The recommended decisions in this plan are:
 These decisions should be approved before implementation begins.
 
 
-## 5. Implementation progress — Archive 554
+## 5. Implementation progress — Archive 554 and API-surface step
 
+Archive 554:
 - Added runtime-owned RWLock records for writer ownership, reader ownership,
   poison/recovery state, a unified FIFO waiter queue, and task-handle references.
 - Added task record slots for a pending RWLock wait and scheduler handoff.
 - Added runtime-destruction cleanup for all RWLock reader records, waiters and
   handle references.
-- This is the data-model/lifecycle foundation only. It deliberately does not
-  register native APIs or claim lock acquisition, fairness, wait-graph,
-  cancellation, poison recovery, or worker-pool behavior. Those follow in
-  focused implementation steps with tests before the primitive is exposed.
+
+API-surface step:
+- Added native IDs, metadata/signatures and dispatch entries for all ten
+  `sync.rw*` operations.
+- Added native module entry points and task-bridge callback contracts for
+  create, read/write lock, try-lock, unlock, state, recover and close.
+- The C build succeeds with the expanded native registry.
+- The runtime bridge is not yet wired to these callbacks, so the public names
+  are registered but calls cannot yet acquire or manage a live RWLock. This is
+  an intermediate implementation step, not an exposed/usable feature release.
+
+Next: implement runtime callbacks and scheduler-aware lock state transitions,
+then add focused cooperative tests before worker-pool, cancellation, poison,
+and teardown coverage. Do not start Barrier until RWLock is operational and
+validated.

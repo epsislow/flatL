@@ -2629,4 +2629,4 @@ separately in `sync`.
 - [x] Step 7 — cross-primitive lifecycle integration (Archive 550; Plan 148).
 - [x] Step 8 — stress, sanitizer, no-pthreads shim, actual FLEditor WASM build and browser examples validated (Archive 551 plus user confirmation; Plan 149).
 - [x] Phase I — complete.
-- [~] Phase II — Plan 150 approved. Archive 554 adds the internal runtime-owned RWLock data model and teardown cleanup only; public acquisition APIs and behavior remain pending. Implement/test `rw` before `br`.
+- [~] Phase II — Plan 150 approved. Archive 554 adds the runtime-owned RWLock data model; Archive 555 connects the public API and implements lifecycle/uncontended ownership; Archive 556 adds scheduler-aware waits, FIFO writer fairness, reader-batch handoff and queued/handoff cancellation cleanup. Dedicated RWLock tests, active-owner terminal cleanup/poisoning, complete wait-graph coverage and worker-pool stress remain. Implement/test `rw` before `br`.
