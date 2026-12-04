@@ -55,9 +55,13 @@ int main(int argc, char **argv) {
     if (!rc && strcmp(output, "1\ncreated\n") != 0) {
         fprintf(stderr, "unexpected MQ handler output: %s", output); rc = 8;
     }
-    /* The handler has no ACK yet in this implementation phase. Release the
-     * delivery explicitly so the queue can be closed cleanly. */
-    if (!rc && flat_runtime_mq_release_delivery(runtime, queue, sent_id, 1) != 0) rc = 9;
+    /* A completed handler without ACK/NACK is now terminal NO_REPLY.
+     * It must remain capacity-owning until explicitly discarded. */
+    if (!rc) {
+        size_t no_reply = 0;
+        if (flat_runtime_mq_no_reply_count(runtime, queue, &no_reply) != 0 || no_reply != 1)
+            rc = 9;
+    }
     /* The scheduler-created handler is the first child task (root task absent). */
     if (!rc) {
         task_id = 1;
@@ -65,12 +69,13 @@ int main(int argc, char **argv) {
             rc = 10;
         if (!rc && flat_runtime_task_destroy(runtime, task_id) != 0) rc = 11;
     }
-    if (!rc && flat_runtime_event_unsubscribe(runtime, sub) != 0) rc = 12;
+    if (!rc && flat_runtime_mq_discard(runtime, queue, sent_id) != 0) rc = 12;
+    if (!rc && flat_runtime_event_unsubscribe(runtime, sub) != 0) rc = 13;
     sub = 0;
     if (!rc) {
         size_t dropped = 0;
-        if (flat_runtime_mq_drop(runtime, queue, &dropped) != 0 || dropped != 1 ||
-            flat_runtime_mq_close(runtime, queue) != 0) rc = 13;
+        if (flat_runtime_mq_drop(runtime, queue, &dropped) != 0 || dropped != 0 ||
+            flat_runtime_mq_close(runtime, queue) != 0) rc = 14;
     }
     queue = 0;
 done:
@@ -81,7 +86,7 @@ done:
             (void)flat_runtime_mq_release_delivery(runtime, queue, sent_id, 1);
             (void)flat_runtime_mq_close(runtime, queue);
         }
-        if (flat_runtime_destroy(runtime) != 0 && !rc) rc = 14;
+        if (flat_runtime_destroy(runtime) != 0 && !rc) rc = 15;
     }
     if (pool) flat_pool_destroy(pool);
     if (coll) flat_coll_destroy(coll);

@@ -89,7 +89,7 @@ mq.close(queue) # releases the queue resource; not a graceful pause
 | `mq.drop(queue)` | Delete all READY and NO_REPLY messages; preserve IN_FLIGHT deliveries. Return the number deleted. |
 | `mq.state(queue)` | Return read-only queue state, counts, waiters and statistics. |
 | `mq.getNRs(queue, count)` | Return copies of metadata for up to N NO_REPLY messages, including IDs, reason, attempts and consumer task ID; non-destructive. |
-| `mq.getById(queue, messageId)` | Return an owned copy of the payload for a READY or NO_REPLY message addressed by ID; never changes queue state. IN_FLIGHT access is not exposed through this administrative method in V1. |
+| `mq.getById(queue, messageId)` | Return an owned copy of the payload for a READY, DELAYED or NO_REPLY message addressed by ID; never changes queue state. IN_FLIGHT access is not exposed through this administrative method in V1. |
 | `mq.requeue(queue, messageId)` | Move one NO_REPLY message back to READY, preserving its message ID and payload. |
 | `mq.discard(queue, messageId)` | Permanently delete one NO_REPLY message and release capacity. |
 | `mq.sendLock(queue)` | Temporarily prevent new sends. Existing READY and IN_FLIGHT messages are unaffected. |
@@ -164,16 +164,17 @@ successful processing.
 
 ## 5. Capacity, inspection and administrative behavior
 
-Configured capacity counts **READY + IN_FLIGHT + NO_REPLY**. Every accepted
+Configured capacity counts **READY + IN_FLIGHT + DELAYED + NO_REPLY**. Every accepted
 message occupies one slot until ACK, NACK without requeue, drop, discard, or
-another explicit deletion. This bounds both queued work and unacknowledged or
+another explicit deletion. DELAYED retries retain capacity until they become READY
+or reach an explicit terminal/administrative transition. This bounds both queued work and unacknowledged or
 no-reply payload memory.
 
 - `mq.count()` counts READY only, i.e. messages currently available to normal
   consumers.
-- `mq.state()` reports `ready`, `inFlight`, `noReply`, `total`, `available`,
+- `mq.state()` reports `ready`, `inFlight`, `delayed`, `noReply`, `total`, `available`,
   sender/receiver waiters, send-lock status and cumulative statistics.
-- `total = ready + inFlight + no-reply`.
+- `total = ready + inFlight + delayed + no-reply`.
 - `available = capacity - total`.
 - `mq.get()` copies up to N READY messages in FIFO order and includes each
   `messageId`. It does not reserve, consume, reorder or otherwise mutate them.
@@ -677,3 +678,59 @@ that scheduler-aware blocking receive path is implemented.
 - Added internal queue and runtime primitives to enumerate NO_REPLY metadata, copy a READY/NO_REPLY payload by ID, requeue a NO_REPLY message, and discard one NO_REPLY message.
 - Runtime terminal cleanup maps task termination to the explicit NO_REPLY reason.
 - Public FlatL native wrappers (`mq.getNRs`, `mq.getById`, `mq.requeue`, `mq.discard`) are not yet exposed in this increment and remain the next implementation step.
+
+## MQ V1 Phase B3b — FlatL retry policy configuration and spawnFor regression fix — Archive 600 (2026-12-04)
+
+- Exposed the existing queue retry ceiling through the public native API
+  `mq.setRetryPolicy(queue, { maxAttempts })`. The options value is a standard
+  FlatL OBJECT; no new value type or message envelope was introduced.
+- `maxAttempts` is a non-negative whole NUMBER counting total deliveries;
+  zero disables automatic retry. The current options object accepts exactly
+  this one key. Runtime/native bridge wiring delegates to the existing
+  `flat_mq_set_retry_policy()` primitive.
+- Updated `doc_src/natives/mq.md` with the public queue API and the precise
+  retry behavior. Retry delay/backoff remains a future increment.
+- Fixed FLVM #184: its old cleanup expected `release_delivery()` to succeed
+  after the handler task had already terminated. Since terminal cleanup now
+  correctly moves unsettled deliveries to NO_REPLY, the test now asserts the
+  NO_REPLY count, explicitly discards that message, and then closes the queue.
+- Added FLVM #191 for the public options-object API, covering configured and
+  disabled (`maxAttempts: 0`) policies through a scheduled runtime.
+- Validation: `make -j2` PASS; focused
+  `bin/run_tests 'flvm[184,179,187,188,189,190,191]' -v -e` PASS (7/7).
+  No full suite was run.
+
+The scheduler-clock, delayed-message ordering and explicit NACK interaction
+questions were resolved and implemented in Archive 601 below. No new FlatL
+message or value type is introduced.
+
+
+## Retry delay/backoff extension — Archive 601
+
+The approved public options object is extended to:
+
+```flat
+mq.setRetryPolicy(queue, {
+    maxAttempts: 5,
+    retryDelay: 1000,
+    backoff: 2,
+    maxRetryDelay: 30000
+})
+```
+
+- `maxAttempts` remains required and counts total deliveries, including the
+  first. Zero disables automatic retry.
+- `retryDelay` is the first retry delay in milliseconds; default zero preserves
+  immediate retry behavior.
+- `backoff` is a whole-number multiplier in `[1, 1000]`; default two. The delay
+  for a retry is `retryDelay * backoff^(attempts - 1)`, saturated safely and
+  clamped to `maxRetryDelay` when the cap is non-zero.
+- `maxRetryDelay` is a millisecond cap; zero means no explicit cap.
+- Positive-delay retries enter an internal DELAYED state. They remain part of
+  total capacity but are not READY and do not block newer READY messages. When
+  due, they are appended to the READY tail. Deadlines use the monotonic clock.
+- Scheduler-managed MQ consumers are woken by the nearest eligible retry
+  deadline. No busy-wait or per-message worker thread is introduced.
+- Exhausted retries become NO_REPLY. No policy means immediate terminal
+  NO_REPLY for the default retry-disabled queue; explicit NACK remains immediate
+  and consumer-controlled.

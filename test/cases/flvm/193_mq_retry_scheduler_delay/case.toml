@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 193
+desc = "MQ scheduler promotes delayed retries at monotonic deadlines and moves exhausted messages to NO_REPLY"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_retry_scheduler_delay.fb {root}/test/cases/flvm/193_mq_retry_scheduler_delay/program.fl && make -s test-mq-retry-scheduler-delay TEST_BIN={tmp}/mq_retry_scheduler_delay_test && {tmp}/mq_retry_scheduler_delay_test {tmp}/mq_retry_scheduler_delay.fb"
+expect_exit = 0
+stdout_contains = "mq-retry-scheduler-delay-ok"

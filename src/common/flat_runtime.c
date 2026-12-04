@@ -742,6 +742,7 @@ static int runtime_task_native_mq_get_no_reply(void *user, uint64_t task_id, uin
 static int runtime_task_native_mq_get_by_id(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload);
 static int runtime_task_native_mq_requeue(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
 static int runtime_task_native_mq_discard(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
+static int runtime_task_native_mq_set_retry_policy(void *user, uint64_t task_id, uint64_t queue_id, uint64_t max_attempts, uint64_t retry_delay_ms, uint64_t backoff, uint64_t max_retry_delay_ms);
 static int runtime_task_native_channel_set(void *user, uint64_t task_id, uint64_t channel_id,
                                            const char *name, const FlatValue *value,
                                            FlatCollectionPool *source_coll,
@@ -1702,6 +1703,21 @@ static uint64_t runtime_next_sleep_delay_locked(const FlatRuntime *runtime,
         if (task->timer_waiting && task->state == FLAT_TASK_WAITING &&
             !task->cleanup_owned) {
             uint64_t remaining = task->wake_at_ms > now_ms ? task->wake_at_ms - now_ms : 0;
+            if (remaining < nearest) nearest = remaining;
+        }
+    }
+    {
+        const FlatRuntimeEventSubscription *sub;
+        for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+            FlatRuntimeMqEntry *entry;
+            uint64_t remaining;
+            if (!sub->handler_bc || strcmp(sub->source_kind, "mq") != 0 ||
+                strcmp(sub->event_name, "message") != 0 || sub->dispatching ||
+                sub->handler_dispatching || sub->active_handlers >= sub->max_active)
+                continue;
+            entry = runtime_mq_find_locked((FlatRuntime *)runtime, sub->source_id);
+            if (!entry) continue;
+            remaining = flat_mq_next_retry_delay(entry->queue, now_ms);
             if (remaining < nearest) nearest = remaining;
         }
     }
@@ -2821,6 +2837,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.mq_get_by_id = runtime_task_native_mq_get_by_id;
     bridge.mq_requeue = runtime_task_native_mq_requeue;
     bridge.mq_discard = runtime_task_native_mq_discard;
+    bridge.mq_set_retry_policy = runtime_task_native_mq_set_retry_policy;
     bridge.sync_mx_create = runtime_task_native_sync_mx_create;
     bridge.sync_mx_lock = runtime_task_native_sync_mx_lock;
     bridge.sync_mx_unlock = runtime_task_native_sync_mx_unlock;
@@ -3473,6 +3490,11 @@ static int runtime_task_native_mq_discard(void *user, uint64_t task_id, uint64_t
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
     return flat_runtime_mq_discard(runtime, queue_id, message_id);
+}
+static int runtime_task_native_mq_set_retry_policy(void *user, uint64_t task_id, uint64_t queue_id, uint64_t max_attempts, uint64_t retry_delay_ms, uint64_t backoff, uint64_t max_retry_delay_ms) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_set_retry_policy_ex(runtime, queue_id, max_attempts, retry_delay_ms, backoff, max_retry_delay_ms);
 }
 
 static int runtime_task_native_channel_create(void *user, uint64_t task_id,
@@ -6275,6 +6297,12 @@ static int runtime_dispatch_one_event_handler(FlatRuntime *runtime) {
         runtime_unlock(runtime);
         return 0;
     }
+    {
+        FlatRuntimeMqEntry *mq_entry;
+        uint64_t now_ms = runtime_monotonic_ms();
+        for (mq_entry = runtime->mq_queues; mq_entry; mq_entry = mq_entry->next)
+            (void)flat_mq_promote_due(mq_entry->queue, now_ms);
+    }
     for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
         int has_event = sub->head != NULL;
         if (!has_event && strcmp(sub->source_kind, "mq") == 0 &&
@@ -8274,6 +8302,23 @@ int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_
     if (!runtime) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_discard_no_reply(entry->queue, message_id) : -1;
+    runtime_unlock(runtime);
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return rc;
+}
+
+int flat_runtime_mq_set_retry_policy(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts) {
+    return flat_runtime_mq_set_retry_policy_ex(runtime, id, max_attempts, 0, 2, 0);
+}
+
+int flat_runtime_mq_set_retry_policy_ex(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts,
+                                        uint64_t retry_delay_ms, uint64_t backoff,
+                                        uint64_t max_retry_delay_ms) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !id) return -1;
+    runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
+    rc = entry ? flat_mq_set_retry_policy_ex(entry->queue, max_attempts, retry_delay_ms,
+                                              backoff, max_retry_delay_ms) : -1;
     runtime_unlock(runtime);
     if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
     return rc;

@@ -463,3 +463,4 @@ int flat_native_mq_get_nrs(FlatNativeCtx *ctx);
 int flat_native_mq_get_by_id(FlatNativeCtx *ctx);
 int flat_native_mq_requeue(FlatNativeCtx *ctx);
 int flat_native_mq_discard(FlatNativeCtx *ctx);
+int flat_native_mq_set_retry_policy(FlatNativeCtx *ctx);

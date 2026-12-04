@@ -1,0 +1,6 @@
+#main
+  OK
+
+#onMessage(msg)
+  io.outln('attempt')
+  FAIL

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 190
+desc = "MQ retry policy retries FAIL/PANIC up to max attempts and preserves NO_REPLY for terminal outcomes"
+kind = "exec"
+cmd = "make -s test-mq-retry-policy TEST_BIN={tmp}/mq_retry_policy_test && {tmp}/mq_retry_policy_test"
+expect_exit = 0
+stdout_contains = "mq-retry-policy-ok"

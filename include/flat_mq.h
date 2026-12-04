@@ -27,6 +27,7 @@ typedef struct FlatMqState {
     size_t ready;
     size_t in_flight;
     size_t no_reply;
+    size_t delayed;
     size_t total;
     size_t available;
     size_t send_waiters;
@@ -64,6 +65,14 @@ int flat_mq_release_delivery(FlatMq *queue, uint64_t message_id, uint64_t consum
 int flat_mq_ack(FlatMq *queue, uint64_t message_id, uint64_t consumer_id);
 int flat_mq_nack(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, int requeue);
 /* A terminal consumer without ACK/NACK moves its delivery to NO_REPLY. */
+/* max_attempts=0 disables automatic retries. When enabled, FAIL/PANIC
+ * terminal outcomes are requeued at FIFO head while attempts < max_attempts.
+ * OK and CANCEL always remain NO_REPLY. */
+int flat_mq_set_retry_policy(FlatMq *queue, uint64_t max_attempts);
+int flat_mq_set_retry_policy_ex(FlatMq *queue, uint64_t max_attempts, uint64_t retry_delay_ms,
+                                uint64_t backoff, uint64_t max_retry_delay_ms);
+size_t flat_mq_promote_due(FlatMq *queue, uint64_t now_ms);
+uint64_t flat_mq_next_retry_delay(FlatMq *queue, uint64_t now_ms);
 int flat_mq_no_reply(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason);
 size_t flat_mq_no_reply_count(FlatMq *queue);
 int flat_mq_copy_no_reply_at(FlatMq *queue, size_t index, FlatMqNoReplyInfo *out_info);

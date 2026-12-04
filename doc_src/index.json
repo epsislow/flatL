@@ -197,6 +197,11 @@
       "file": "natives/sync.md"
     },
     {
+      "id": "mq-native",
+      "label": "Native mq",
+      "file": "natives/mq.md"
+    },
+    {
       "id": "vcx-native",
       "label": "Native vcx",
       "file": "natives/vcx.md"

@@ -1,3 +1,41 @@
+## MQ V1 Phase B3c — delayed retry and exponential backoff — Archive 601 (2026-12-04)
+
+- Extended `mq.setRetryPolicy` with optional `retryDelay`, `backoff` and
+  `maxRetryDelay` fields while retaining required `maxAttempts`. All values
+  use existing FlatL NUMBER values; no new language or message type was added.
+- `retryDelay` is the first retry delay in milliseconds (default `0`, preserving
+  immediate retry). `backoff` is an integer multiplier from `1` to `1000`
+  (default `2`); `maxRetryDelay: 0` means no explicit cap.
+- Added an internal DELAYED queue state. Delayed retries continue consuming
+  total capacity but are excluded from READY dispatch and READY count. At the
+  monotonic deadline they are appended to the READY tail, so fresh READY work
+  is not blocked and delayed retries do not jump ahead of already-ready work.
+- Scheduler idle deadlines now include delayed MQ retries only when an eligible
+  `mq/message` handler subscription can dispatch them. Due messages are promoted
+  by the scheduler; no busy-wait or per-message thread is used.
+- `FAIL`/`PANIC` retry behavior and the `maxAttempts` ceiling are unchanged.
+  When the ceiling is reached, the message moves to NO_REPLY. With no policy,
+  or with `retryDelay: 0`, prior immediate/default behavior is preserved.
+  Explicit NACK remains an immediate consumer-controlled operation.
+- Added FLVM #192 for delayed state/capacity/FIFO ordering and FLVM #193 for
+  scheduler deadline promotion and transition to NO_REPLY after exhaustion.
+  Extended FLVM #191 to validate all four options through the native API.
+- Validation: `make -j2` PASS; focused
+  `bin/run_tests 'flvm[179,184,187,188,189,190,191,192,193]' -v -e` PASS
+  (9/9); `make docs` PASS (85 sections). Full suite not run.
+
+## MQ V1 Phase B3b — FlatL retry policy configuration and FLVM #184 fix — Archive 600 (2026-12-04)
+
+- Added public `mq.setRetryPolicy(queue, { maxAttempts })`, using a standard
+  FlatL OBJECT and the existing queue retry primitive.
+- Fixed FLVM #184 to reflect terminal NO_REPLY cleanup: it verifies the
+  retained NO_REPLY entry and explicitly discards it before queue close.
+- Added FLVM #191 for FlatL retry-policy configuration, including disabling
+  retries with `maxAttempts: 0`.
+- Validation: `make -j2` PASS; focused
+  `bin/run_tests 'flvm[184,179,187,188,189,190,191]' -v -e` PASS (7/7).
+  Full suite not run.
+
 ## MQ V1 Phase B1 — explicit ACK/NACK settlement — Archive 594 (2026-12-04)
 
 - Added ownership-checked `mq.ack(queue, messageId)` and

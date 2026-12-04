@@ -577,3 +577,21 @@ IDs `sync#001-003`. They are no longer counted as general `flvm` cases. Run
 `bin/run_tests sync -v` for the synchronization primitives, or `bin/run_tests
 flvm -v` for the broader VM/runtime integration suite. The implementation and
 runtime semantics are unchanged by this test organization checkpoint.
+
+## Archive 599 — MQ bounded retry policy foundation
+
+The internal MQ queue now supports a per-queue `max_attempts` retry limit via
+`flat_mq_set_retry_policy()`. A value of `0` disables automatic retries. When
+a delivery ends without ACK/NACK, `FAIL` and `PANIC` outcomes are returned to
+READY at the FIFO head while the delivery-attempt count is below the configured
+limit. Once the limit is reached, the message transitions to `NO_REPLY`.
+`OK` and `CANCEL` outcomes always transition to `NO_REPLY` and are never
+retried automatically.
+
+Retries preserve the message ID and payload, consume the existing queue
+capacity, and increment `attempts` only on the next successful delivery. The
+retry decision and state transition are serialized by the queue mutex. This
+archive implements the bounded core policy only: a FlatL-level policy-setting
+native, delayed/backoff scheduling, and configurable retryable reason sets are
+not included yet. `flvm#190` covers retry below/at the attempt limit, stable ID,
+latest consumer metadata, and the non-retryable `OK`/`CANCEL` cases.

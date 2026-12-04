@@ -43,6 +43,10 @@ int flat_runtime_mq_get_by_id(FlatRuntime *runtime, FlatMqId id, uint64_t messag
                               FlatFileTable *destination_files, FlatValue *out_payload);
 int flat_runtime_mq_requeue(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
 int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
+int flat_runtime_mq_set_retry_policy(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts);
+int flat_runtime_mq_set_retry_policy_ex(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts,
+                                        uint64_t retry_delay_ms, uint64_t backoff,
+                                        uint64_t max_retry_delay_ms);
 int flat_runtime_mq_count(FlatRuntime *runtime, FlatMqId id, size_t *out_count);
 int flat_runtime_mq_get(FlatRuntime *runtime, FlatMqId id, size_t index,
                         FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,

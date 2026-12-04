@@ -257,3 +257,63 @@ int flat_native_mq_discard(FlatNativeCtx *ctx) {
     return mq_admin_message_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_discard : NULL,
                                  "mq.discard.failed");
 }
+
+
+int flat_native_mq_set_retry_policy(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    FlatValue options;
+    uint64_t queue_id, max_attempts = 0, retry_delay_ms = 0, backoff = 2, max_retry_delay_ms = 0;
+    int n = 0, count = 0, i, found_max = 0;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_set_retry_policy)
+        return mq_fail(ctx, "mq.setRetryPolicy.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id))
+        return mq_fail(ctx, "mq.setRetryPolicy.args");
+    memset(&options, 0, sizeof options);
+    if (flat_native_parse_rhs(ctx, parts[1], &options) != 0 || options.tag != VAL_OBJECT ||
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count < 1 || count > 4) {
+        flat_native_parse_rhs_release(ctx, &options);
+        return mq_fail(ctx, "mq.setRetryPolicy.options");
+    }
+    for (i = 0; i < count; ++i) {
+        const char *key = NULL;
+        FlatValue value;
+        double d;
+        uint64_t parsed;
+        memset(&value, 0, sizeof value);
+        if (flat_obj_entry_at(ctx->coll, options.u.coll_id, i, &key, &value) != 0 ||
+            !key || value.tag != VAL_NUMBER) {
+            flat_native_parse_rhs_release(ctx, &options);
+            return mq_fail(ctx, "mq.setRetryPolicy.options");
+        }
+        d = flat_number_as_f64(&value);
+        if (!(d >= 0.0) || d > 9007199254740991.0 || d != (double)(uint64_t)d) {
+            flat_native_parse_rhs_release(ctx, &options);
+            return mq_fail(ctx, "mq.setRetryPolicy.value");
+        }
+        parsed = (uint64_t)d;
+        if (strcmp(key, "maxAttempts") == 0) {
+            max_attempts = parsed; found_max = 1;
+        } else if (strcmp(key, "retryDelay") == 0) {
+            retry_delay_ms = parsed;
+        } else if (strcmp(key, "backoff") == 0) {
+            if (parsed < 1 || parsed > 1000) {
+                flat_native_parse_rhs_release(ctx, &options);
+                return mq_fail(ctx, "mq.setRetryPolicy.backoff");
+            }
+            backoff = parsed;
+        } else if (strcmp(key, "maxRetryDelay") == 0) {
+            max_retry_delay_ms = parsed;
+        } else {
+            flat_native_parse_rhs_release(ctx, &options);
+            return mq_fail(ctx, "mq.setRetryPolicy.options");
+        }
+    }
+    flat_native_parse_rhs_release(ctx, &options);
+    if (!found_max || ctx->task_bridge->mq_set_retry_policy(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, queue_id, max_attempts, retry_delay_ms,
+            backoff, max_retry_delay_ms) != 0)
+        return mq_fail(ctx, "mq.setRetryPolicy.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}

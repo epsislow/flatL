@@ -1,6 +1,7 @@
 #include "flat_mq.h"
 #include "flat_sync.h"
 #include "flat_vcx.h"
+#include "flat_time.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +9,8 @@
 typedef enum FlatMqMessageState {
     FLAT_MQ_READY = 1,
     FLAT_MQ_IN_FLIGHT = 2,
-    FLAT_MQ_NO_REPLY = 3
+    FLAT_MQ_NO_REPLY = 3,
+    FLAT_MQ_DELAYED = 4
 } FlatMqMessageState;
 
 typedef struct FlatMqMessage {
@@ -17,6 +19,7 @@ typedef struct FlatMqMessage {
     uint64_t last_consumer_id;
     uint64_t attempts;
     FlatMqNoReplyReason no_reply_reason;
+    uint64_t retry_at_ms;
     FlatMqMessageState state;
     FlatValue payload;
     struct FlatMqMessage *next;
@@ -30,6 +33,11 @@ struct FlatMq {
     size_t ready;
     size_t in_flight;
     size_t no_reply;
+    size_t delayed;
+    uint64_t retry_max_attempts;
+    uint64_t retry_delay_ms;
+    uint64_t retry_backoff;
+    uint64_t retry_max_delay_ms;
     uint64_t send_lock_owner;
     FlatMutex mutex;
     int mutex_ready;
@@ -254,6 +262,95 @@ int flat_mq_nack(FlatMq *q, uint64_t message_id, uint64_t consumer_id, int reque
     return rc;
 }
 
+int flat_mq_set_retry_policy_ex(FlatMq *q, uint64_t max_attempts, uint64_t retry_delay_ms,
+                                uint64_t backoff, uint64_t max_retry_delay_ms) {
+    if (!q || max_attempts > UINT64_C(9007199254740991) ||
+        retry_delay_ms > UINT64_C(9007199254740991) ||
+        backoff < 1 || backoff > 1000 ||
+        max_retry_delay_ms > UINT64_C(9007199254740991)) return -1;
+    flat_mutex_lock(&q->mutex);
+    q->retry_max_attempts = max_attempts;
+    q->retry_delay_ms = retry_delay_ms;
+    q->retry_backoff = backoff;
+    q->retry_max_delay_ms = max_retry_delay_ms;
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
+int flat_mq_set_retry_policy(FlatMq *q, uint64_t max_attempts) {
+    return flat_mq_set_retry_policy_ex(q, max_attempts, 0, 2, 0);
+}
+
+static uint64_t mq_retry_delay_for_attempt(const FlatMq *q, uint64_t attempts) {
+    uint64_t delay = q->retry_delay_ms;
+    uint64_t i;
+    if (!delay) return 0;
+    for (i = 1; i < attempts; ++i) {
+        if (q->retry_backoff > 1 && delay > UINT64_MAX / q->retry_backoff) {
+            delay = UINT64_MAX;
+            break;
+        }
+        delay *= q->retry_backoff;
+        if (q->retry_max_delay_ms && delay >= q->retry_max_delay_ms) {
+            delay = q->retry_max_delay_ms;
+            break;
+        }
+    }
+    if (q->retry_max_delay_ms && delay > q->retry_max_delay_ms)
+        delay = q->retry_max_delay_ms;
+    return delay;
+}
+
+static uint64_t mq_now_ms(void) {
+    double now = flat_time_monotonic_ms();
+    return now > 0.0 ? (uint64_t)now : 1u;
+}
+
+/* Promote due retries to the READY tail. Fresh READY work is therefore not
+ * blocked by delayed messages, and retries do not jump ahead of older READY. */
+size_t flat_mq_promote_due(FlatMq *q, uint64_t now_ms) {
+    FlatMqMessage **link, *m;
+    size_t promoted = 0;
+    if (!q || !now_ms) return 0;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL;) {
+        if (m->state != FLAT_MQ_DELAYED || m->retry_at_ms > now_ms) {
+            link = &m->next;
+            continue;
+        }
+        *link = m->next;
+        if (q->tail == m) {
+            q->tail = q->head;
+            while (q->tail && q->tail->next) q->tail = q->tail->next;
+        }
+        m->retry_at_ms = 0;
+        m->state = FLAT_MQ_READY;
+        m->next = NULL;
+        if (q->tail) q->tail->next = m; else q->head = m;
+        q->tail = m;
+        q->delayed--;
+        q->ready++;
+        promoted++;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return promoted;
+}
+
+uint64_t flat_mq_next_retry_delay(FlatMq *q, uint64_t now_ms) {
+    FlatMqMessage *m;
+    uint64_t nearest = UINT64_MAX;
+    if (!q || !now_ms) return nearest;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->state == FLAT_MQ_DELAYED) {
+            uint64_t remaining = m->retry_at_ms > now_ms ? m->retry_at_ms - now_ms : 0;
+            if (remaining < nearest) nearest = remaining;
+        }
+    }
+    flat_mutex_unlock(&q->mutex);
+    return nearest;
+}
+
 int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason) {
     FlatMqMessage *m;
     int rc = -1;
@@ -262,12 +359,38 @@ int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatM
     for (m = q->head; m; m = m->next) {
         if (m->id != message_id) continue;
         if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
-            m->state = FLAT_MQ_NO_REPLY;
             m->last_consumer_id = consumer_id;
             m->no_reply_reason = reason;
             m->consumer_id = 0;
             if (q->in_flight) q->in_flight--;
-            q->no_reply++;
+            if ((reason == FLAT_MQ_NO_REPLY_FAIL || reason == FLAT_MQ_NO_REPLY_PANIC) &&
+                q->retry_max_attempts > 0 && m->attempts < q->retry_max_attempts) {
+                uint64_t delay = mq_retry_delay_for_attempt(q, m->attempts);
+                m->no_reply_reason = 0;
+                if (delay) {
+                    uint64_t now = mq_now_ms();
+                    m->state = FLAT_MQ_DELAYED;
+                    m->retry_at_ms = (UINT64_MAX - now < delay) ? UINT64_MAX : now + delay;
+                    q->delayed++;
+                } else {
+                    /* Zero delay preserves immediate retry semantics. */
+                    FlatMqMessage **link;
+                    m->state = FLAT_MQ_READY;
+                    for (link = &q->head; *link && *link != m; link = &(*link)->next) {}
+                    if (*link == m) *link = m->next;
+                    if (q->tail == m) {
+                        q->tail = q->head;
+                        while (q->tail && q->tail->next) q->tail = q->tail->next;
+                    }
+                    m->next = q->head;
+                    q->head = m;
+                    if (!q->tail) q->tail = m;
+                    q->ready++;
+                }
+            } else {
+                m->state = FLAT_MQ_NO_REPLY;
+                q->no_reply++;
+            }
             rc = 0;
         }
         break;
@@ -310,7 +433,7 @@ int flat_mq_copy_by_id(FlatMq *q, uint64_t message_id,
     flat_mutex_lock(&q->mutex);
     for (m = q->head; m; m = m->next) {
         if (m->id != message_id) continue;
-        if (m->state == FLAT_MQ_READY || m->state == FLAT_MQ_NO_REPLY) {
+        if (m->state == FLAT_MQ_READY || m->state == FLAT_MQ_DELAYED || m->state == FLAT_MQ_NO_REPLY) {
             memset(out_payload, 0, sizeof *out_payload);
             if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
                                              destination_coll, destination_pool, destination_files) == 0) {
@@ -418,7 +541,7 @@ int flat_mq_state(FlatMq *q, FlatMqState *out) {
     flat_mutex_lock(&q->mutex);
     memset(out, 0, sizeof *out);
     out->capacity = q->capacity; out->ready = q->ready; out->in_flight = q->in_flight;
-    out->no_reply = q->no_reply;
+    out->no_reply = q->no_reply; out->delayed = q->delayed;
     out->total = q->total; out->available = q->capacity - q->total;
     out->send_locked = q->send_lock_owner != 0; out->send_lock_owner = q->send_lock_owner;
     flat_mutex_unlock(&q->mutex);

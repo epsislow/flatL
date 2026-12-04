@@ -122,6 +122,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `vcx` / `executor` | ✅ | ✅ | |
 | `csv` | ✅ | ✅ | |
 | `sync` | ✅ | ✅ | runtime-owned Mutex, Named Locks and Resource Locks; cooperative scheduler in WASM — [sync.md](./sync.md) |
+| `mq` | ✅ | partial | runtime-owned bounded queues, ACK/NACK, NO_REPLY recovery and bounded retry policy — [mq.md](./mq.md) |
 
 **Not shipped yet** (out of this matrix): `net` / `ws`, `ui.*`, pthread task workers — see [native-modules-roadmap](../../.cursor/plans/native-modules-roadmap.plan.md).
 
