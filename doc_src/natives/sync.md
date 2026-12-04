@@ -532,7 +532,7 @@ use native channel
 | `sync.brWait(barrierId)` | Positive whole Barrier ID | BOOL | Returns `true` when the current generation completes; returns `false` if the Barrier is permanently BROKEN. A contended call suspends the task and retries the same native instruction after scheduler wakeup. |
 | `sync.brGen(barrierId)` | Positive whole Barrier ID | NUMBER | Returns the zero-based current generation. It is readable by participants and non-participant observers. |
 | `sync.brState(barrierId)` | Positive whole Barrier ID | STRING | Returns `ACTIVE` or `BROKEN`; it is readable by participants and non-participant observers. |
-| `sync.brClose(barrierId)` | Positive whole Barrier ID | BOOL | Closes a permanently BROKEN barrier after all waiters have left. It rejects an ACTIVE barrier with `sync.br.close-busy`. |
+| `sync.brClose(barrierId)` | Positive whole Barrier ID | BOOL | Closes a permanently BROKEN barrier after all waiters have left and no other live task retains a handle reference. It rejects an ACTIVE or still-referenced barrier with `sync.br.close-busy`. |
 
 Only registered participants may call `brWait()`. Each participant may arrive once per generation. The final arrival advances the generation and wakes the parked participants through the runtime ready queue. The Barrier is reusable without a reset operation.
 
@@ -540,7 +540,7 @@ If a participant becomes terminal before the current generation completes, the B
 
 The runtime serializes Barrier state transitions under its scheduler mutex. The typed wait graph includes live Barrier-generation vertices: arrived participants point to the generation, and the generation points to participants that have not arrived. A proposed arrival is rejected with `sync.br.deadlock` if it closes a real dependency cycle. `brGen()` and `brState()` are read-only and available to non-participant observers.
 
-`brClose()` is deliberately conservative in the initial implementation: it accepts only a permanently BROKEN barrier with no remaining parked waiters. An ACTIVE barrier is treated as still potentially referenced by its fixed live cohort and is rejected with `sync.br.close-busy`. This avoids invalidating a handle that a live participant may still use; a future explicit handle-reference model may permit earlier close when all retained references are proven released. Runtime teardown always reclaims remaining barrier handles. The handle is not an OS synchronization primitive and does not block a native worker thread.
+The runtime tracks live Barrier handle references. Every registered cohort participant retains a reference from `brCreate()` until that task reaches a terminal state; a task that receives an existing Barrier ID as a `task.spawn()` argument also retains a reference. Calling `brWait()`, `brGen()`, or `brState()` registers the caller as a user. Task completion, failure, PANIC, cancellation, and spawn rollback release the task's references. `brClose()` is accepted only for a permanently BROKEN barrier, after all parked waiters have left, and when the caller is the only remaining live user. This prevents a coordinator from freeing a BROKEN handle while a registered participant has not yet arrived or while another task may still inspect it. Runtime teardown always reclaims remaining Barrier handles. The handle is not an OS synchronization primitive and does not block a native worker thread.
 
 ## Test suite
 

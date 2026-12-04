@@ -1,0 +1,19 @@
+use native task
+use native sync
+
+#main
+  delayed = task.spawn(#delayed_participant)
+  failer = task.spawn(#failer)
+  barrier = sync.brCreate([1, delayed, failer])
+  task.wait(failer)
+  state = sync.brState(barrier)
+  sync.brClose(barrier)
+  OK
+
+#delayed_participant
+  task.sleep(50)
+  OK
+
+#failer
+  task.sleep(5)
+  FAIL

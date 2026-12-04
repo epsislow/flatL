@@ -221,8 +221,12 @@ arrival also breaks it through task terminal cleanup. Waiting while holding an
 open Channel transaction is rejected.
 
 `brClose()` is rejected while a generation has active waiters or while another
-live task retains a usable reference. A broken barrier with no remaining
-waiters/references can be closed. Runtime teardown releases all barrier state.
+live task retains a usable reference. Each cohort participant retains a handle
+reference from creation until its terminal state; a task receiving a Barrier ID
+as a `task.spawn()` argument also retains a reference, and API use registers an
+observer. Terminal cleanup and spawn rollback release those references. A
+broken barrier with no remaining waiters and no other live references can be
+closed. Runtime teardown releases all barrier state.
 
 #### 3.4.1 Required group-node graph model
 
@@ -726,3 +730,57 @@ validated.
   runtime-level Barrier sanitizer coverage is therefore still incomplete.
   TSan, the full FLVM suite, and actual Emscripten/browser execution were not
   run.
+
+
+## Archive 577 — Barrier handle-reference audit (2026-12-04)
+
+- Completed the `brClose()` lifecycle audit and found a gap: the previous
+  implementation rejected close while waiters were parked, but did not account
+  for a registered participant that was still live and had not yet called
+  `brWait()`. Such a task could still hold a usable Barrier ID.
+- Added runtime-owned per-task Barrier handle references. Every fixed-cohort
+  participant is retained at `brCreate()`; task-spawn arguments retain an
+  existing Barrier handle; `brWait`, `brGen`, and `brState` register the caller.
+  References are released on task terminal cleanup and spawn rollback.
+- Tightened `brClose()`: the Barrier must be permanently BROKEN, have no parked
+  waiters, and have no other live task references besides the closing caller.
+  Runtime destruction also frees the reference list.
+- Added `sync#033`, proving a still-live, not-yet-arrived cohort participant
+  prevents close after another participant has broken the Barrier. The test
+  verifies `sync.br.close-busy` in cooperative and native worker-pool modes.
+- Updated `sync.md`, test README, and this design contract.
+- Validation: `make -j2` PASS; `sync[1-20]` 20/20 PASS; `sync[21-31]`
+  11/11 PASS; `sync#032` PASS; `sync#033` PASS. A combined `sync[16-32]`
+  invocation exceeded the 300-second execution limit, so results are reported
+  by isolated ranges/cases rather than claiming that combined invocation passed.
+  Full FLVM suite and Barrier sanitizers are not run in this archive.
+
+
+## Archive 578 — Barrier sanitizer and cancellation-wait audit (2026-12-04)
+
+- ASan+UBSan with LeakSanitizer enabled now covers the typed wait graph and
+  Barrier state machine (`sync#019-020`), runtime scheduler/lifecycle tests
+  (`sync#021-026`), the 8- and 16-participant stress cases (`sync#027-028`),
+  independent cohorts and Barrier/RWLock composition (`sync#029-031`), and the
+  live-participant close regression (`sync#033`). All passed without sanitizer
+  findings.
+- TSan passed the native worker-pool Barrier stress case (`sync#026`), the
+  cancellation/wakeup case (`sync#024`), and the real Barrier/RWLock cycle
+  (`sync#031`).
+- TSan exposed a cancellation/`task.wait` interleaving: the native wait bridge
+  rejected a target while cancellation owned its cleanup, even though the task
+  record remained valid and would shortly become terminal. Direct cancellation
+  now marks cancellation ownership explicitly; `task.wait` accepts that
+  cancellation cleanup but still rejects a task being destroyed. A regression
+  run under TSan passes.
+- Made `sync#024` deterministic by waiting until the root is also parked in
+  `task.wait`, proving `brCreate` and channel setup have completed before the
+  harness cancels a Barrier participant. This avoids mistaking a child parked on
+  the setup channel for a child parked in `brWait`.
+- Fixed missing `flat_runtime_channel_destroy` cleanup in runtime harnesses
+  `sync#021-025`; LeakSanitizer had correctly exposed these harness leaks.
+- Validation: `make -j2` PASS; `make docs` PASS (84 sections);
+  `sync[21-25]` 5/5, `sync[26-29]` 4/4, and `sync[30-33]` 4/4 PASS. The
+  sanitizer coverage above passed in focused binaries. Full FLVM suite not run.
+  Actual `emcc`/browser execution remains open; `sync#032` is still only the
+  cooperative host-compiler portability shim.

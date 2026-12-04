@@ -3884,3 +3884,29 @@ behavior remains unchanged when no external provider is installed.
   Emscripten/WASM validation when the toolchain/browser harness is available,
   final lifecycle/API/documentation audit, and any further terminal-event race
   coverage that emerges from sanitizer runs.
+
+
+## Sync Phase II Barrier lifecycle — Archive 577 (2026-12-04)
+
+Barrier close now accounts for live task references, not only parked waiters.
+The fixed cohort retains references from `brCreate()` until each participant
+becomes terminal; task-spawn arguments and Barrier API use also register users.
+Terminal cleanup and spawn rollback release references. `brClose()` now requires
+BROKEN state, no parked waiters, and no other live users. New `sync#033` covers
+a live participant that has not yet arrived. Focused sync tests through #033 pass
+in isolated ranges/cases. Full FLVM and complete Barrier sanitizer coverage remain
+open.
+
+
+## Sync Phase II Barrier validation — Archive 578 (2026-12-04)
+
+Barrier runtime sanitizer coverage is now complete for the wait graph, state
+machine, scheduler/lifecycle, 4/8/16-participant stress, independent cohorts,
+Barrier/RWLock wait-chain and real-cycle cases, and the live-participant close
+regression (`sync#019-031`, `sync#033`): ASan+UBSan+LeakSanitizer pass. TSan
+passes native worker-pool stress (`sync#026`), cancellation/wakeup (`sync#024`),
+and the real mixed-lock cycle (`sync#031`). TSan helped expose and fix a
+`task.wait` race during cancellation cleanup. Runtime harness cleanup and the
+`sync#024` cancellation precondition were tightened. Focused sync ranges through
+`sync#033`, `make -j2`, and `make docs` pass. Full FLVM and actual Emscripten/browser
+execution remain unrun.

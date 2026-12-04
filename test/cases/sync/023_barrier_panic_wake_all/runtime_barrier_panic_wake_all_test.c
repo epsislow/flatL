@@ -1,3 +1,4 @@
+#include "flat_channel.h"
 #include "fb_format.h"
 #include "flat_runtime.h"
 #include "flat_task.h"
@@ -51,6 +52,7 @@ done:
         }
         (void)flat_runtime_task_destroy(rt, 1); (void)flat_runtime_task_destroy(rt, 2);
         (void)flat_runtime_task_destroy(rt, 3); (void)flat_runtime_task_destroy(rt, 4);
+        (void)flat_runtime_channel_destroy(rt, 1);
         (void)flat_runtime_destroy(rt);
     }
     return rc;

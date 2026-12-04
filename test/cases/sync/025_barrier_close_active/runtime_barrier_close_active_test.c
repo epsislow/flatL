@@ -1,3 +1,4 @@
+#include "flat_channel.h"
 #include "fb_format.h"
 #include "flat_runtime.h"
 #include "flat_task.h"
@@ -52,6 +53,7 @@ done:
             if (flat_runtime_lifecycle(rt) == FLAT_RUNTIME_STOPPED) (void)flat_runtime_workers_join(rt);
         }
         for (i = 1; i <= 5; ++i) (void)flat_runtime_task_destroy(rt, (FlatTaskId)i);
+        (void)flat_runtime_channel_destroy(rt, 1);
         (void)flat_runtime_destroy(rt);
     }
     return rc;

@@ -233,7 +233,7 @@ See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).
 - `sync#021` — public `sync.brCreate`/`sync.brWait` scheduler parking, fixed-cohort rendezvous, and two reusable generations in cooperative and native worker-pool modes.
 - `sync#022` — `brGen`/`brState` observer probes, participant FAIL causing permanent BROKEN, parked waiter returning `false`, and `brClose` succeeding after waiter cleanup in cooperative and native worker-pool modes.
 - `sync#023` — a participant PANIC caused by an invalid Barrier handle permanently breaks the cohort and wakes two parked participants with `false` in cooperative and native worker-pool modes.
-- `sync#024` — native worker-pool cancellation of a participant parked in `brWait` permanently breaks the Barrier; a delayed participant later enters `brWait` and receives `false`.
+- `sync#024` — native worker-pool cancellation of a participant parked in `brWait` permanently breaks the Barrier; a delayed participant later enters `brWait` and receives `false`. The harness waits until the root is also parked in `task.wait`, ensuring cancellation occurs after Barrier creation and channel setup.
 - `sync#025` — a non-participant observer attempting `brClose` on ACTIVE receives `sync.br.close-busy`; the barrier remains ACTIVE until a cohort participant fails, after which parked waiters receive `false` and close succeeds.
 
 - `sync#026` — four participants complete 40 consecutive reusable Barrier generations; five fresh runtime repetitions in cooperative and native worker-pool modes verify all 160 successful arrivals and final generation 40.
@@ -243,3 +243,5 @@ See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).
 
 - `sync#030` — deterministic acyclic cross-cohort wait chain: one task waits at Barrier A, another waits for an RWLock writer held by a participant waiting at Barrier B, and the final Barrier B participant releases the chain. Ten fresh runtimes in cooperative and native worker-pool modes verify the chain completes without a false `sync.br.deadlock`.
 - `sync#031` — deterministic real cycle: one cohort participant owns an RWLock while another waits for that lock; the owner then attempts `brWait`, which must fail with `sync.br.deadlock`. The Barrier becomes permanently BROKEN, the RWLock waiter receives recovery ownership, repairs/unlocks, then observes `brWait == false`. Ten fresh runtimes in cooperative and native worker-pool modes verify the diagnostic and survivor cleanup.
+
+- `sync#033` — a BROKEN Barrier cannot be closed while a registered participant remains live even if it has not arrived or parked; the test checks `sync.br.close-busy` and runs in cooperative and native worker-pool modes.

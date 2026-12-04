@@ -2732,3 +2732,29 @@ reported cycle was genuine, while the acyclic chain is correctly accepted.
 Validation: `make -j2` PASS; full sync suite 31/31 PASS; `make docs` PASS
 (84 sections). Remaining: Barrier sanitizers, actual Emscripten/WASM
 validation, and final Barrier lifecycle/API audit.
+
+
+#### Archive 577 — Barrier handle-reference audit
+
+Closed a lifecycle gap in `brClose()`: fixed-cohort participants now retain
+Barrier handles until terminal cleanup, spawn arguments and API observers
+register references, and close is rejected while any other live user remains.
+`sync#033` verifies a BROKEN barrier cannot be freed while a registered
+participant is still live but has not arrived. Remaining Phase II work is full
+Barrier sanitizer coverage and actual Emscripten/browser validation; do not
+claim those as complete based on the single-thread host shim.
+
+
+#### Archive 578 — Barrier sanitizers and cancellation-wait race
+
+Completed focused ASan+UBSan+LeakSanitizer coverage for Barrier wait graph,
+state machine, runtime scheduler/lifecycle, multi-cohort stress, mixed
+Barrier/RWLock composition, and handle-reference close behavior. TSan passes
+native worker-pool stress, cancellation/wakeup, and the real mixed-lock cycle.
+Fixed a `task.wait` race when its target was in cancellation cleanup, corrected
+missing channel cleanup in runtime test harnesses, and made the cancellation
+regression wait for the actual Barrier rendezvous before requesting cancellation.
+Focused sync ranges through `sync#033`, `make -j2`, and `make docs` pass. Remaining
+validation: actual `emcc`/browser execution for the cooperative WASM path and a
+focused final public API/documentation review. Full FLVM suite remains intentionally
+unrun.

@@ -248,9 +248,15 @@ typedef struct FlatRuntimeRWLock {
     struct FlatRuntimeRWLock *next;
 } FlatRuntimeRWLock;
 
+typedef struct FlatRuntimeBarrierRef {
+    FlatTaskId task_id;
+    struct FlatRuntimeBarrierRef *next;
+} FlatRuntimeBarrierRef;
+
 typedef struct FlatRuntimeBarrierEntry {
     uint64_t id;
     FlatRuntimeBarrier *state;
+    FlatRuntimeBarrierRef *users;
     struct FlatRuntimeBarrierEntry *next;
 } FlatRuntimeBarrierEntry;
 
@@ -1511,6 +1517,9 @@ static void runtime_release_task_mutex_refs_locked(FlatRuntime *runtime, FlatTas
 static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_release_task_resource_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_release_task_rw_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
+static FlatRuntimeBarrierEntry *runtime_find_barrier_locked(FlatRuntime *runtime, uint64_t id);
+static int runtime_barrier_add_user_locked(FlatRuntimeBarrierEntry *barrier, FlatTaskId task_id);
+static void runtime_barrier_release_task_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_release_task_sync_refs(FlatRuntime *runtime, FlatTaskId task_id);
 static int runtime_register_task_resource_refs(FlatRuntime *runtime, FlatTaskId task_id, const FlatValue *args, size_t arg_count);
 static int runtime_register_task_mutex_refs(FlatRuntime *runtime, FlatTaskId task_id, const FlatValue *args, size_t arg_count);
@@ -3103,7 +3112,8 @@ static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t tar
     runtime_lock(runtime);
     waiter = runtime_find_task(runtime, waiter_id);
     target = runtime_find_task(runtime, target_id);
-    if (!waiter || !target || waiter->cleanup_owned || target->cleanup_owned ||
+    if (!waiter || !target || waiter->cleanup_owned ||
+        (target->cleanup_owned && !target->cancel_requested) ||
         waiter->state != FLAT_TASK_RUNNING ||
         runtime_task_owns_channel_transaction(runtime, waiter_id) ||
         runtime_wait_would_cycle(runtime, waiter_id, target_id)) {
@@ -3984,6 +3994,7 @@ static int runtime_task_native_sync_rw_close(void *user, uint64_t task_id,
 static void runtime_release_task_rw_refs_locked(FlatRuntime *runtime, FlatTaskId task_id) {
     FlatRuntimeRWLock *lock;
     if (!runtime || task_id == 0) return;
+    runtime_barrier_release_task_refs_locked(runtime, task_id);
     for (lock = runtime->rw_locks; lock; lock = lock->next) {
         FlatRuntimeRWLockRef **link = &lock->users;
         while (*link) {
@@ -4344,8 +4355,11 @@ static int runtime_register_task_resource_refs(FlatRuntime *runtime, FlatTaskId 
                                                                                    (uint64_t)number);
                 FlatRuntimeRWLock *rw_lock = runtime_find_rw_lock_locked(runtime,
                                                                           (uint64_t)number);
+                FlatRuntimeBarrierEntry *barrier = runtime_find_barrier_locked(runtime,
+                                                                                 (uint64_t)number);
                 if ((lock && runtime_resource_add_user_locked(lock, task_id) != 0) ||
-                    (rw_lock && runtime_rw_add_user_locked(rw_lock, task_id) != 0)) {
+                    (rw_lock && runtime_rw_add_user_locked(rw_lock, task_id) != 0) ||
+                    (barrier && runtime_barrier_add_user_locked(barrier, task_id) != 0)) {
                     rc = -1;
                     break;
                 }
@@ -4633,6 +4647,34 @@ static FlatRuntimeBarrierEntry *runtime_find_barrier_locked(FlatRuntime *runtime
     return NULL;
 }
 
+static int runtime_barrier_add_user_locked(FlatRuntimeBarrierEntry *barrier, FlatTaskId task_id) {
+    FlatRuntimeBarrierRef *ref;
+    if (!barrier || !task_id) return -1;
+    for (ref = barrier->users; ref; ref = ref->next)
+        if (ref->task_id == task_id) return 0;
+    ref = (FlatRuntimeBarrierRef *)calloc(1, sizeof(*ref));
+    if (!ref) return -1;
+    ref->task_id = task_id;
+    ref->next = barrier->users;
+    barrier->users = ref;
+    return 0;
+}
+
+static void runtime_barrier_release_task_refs_locked(FlatRuntime *runtime, FlatTaskId task_id) {
+    FlatRuntimeBarrierEntry *barrier;
+    if (!runtime || !task_id) return;
+    for (barrier = runtime->barriers; barrier; barrier = barrier->next) {
+        FlatRuntimeBarrierRef **link = &barrier->users;
+        while (*link) {
+            FlatRuntimeBarrierRef *ref = *link;
+            if (ref->task_id == task_id) {
+                *link = ref->next;
+                free(ref);
+            } else link = &ref->next;
+        }
+    }
+}
+
 static void runtime_barrier_wake_waiters_locked(FlatRuntime *runtime,
                                                  FlatRuntimeBarrierEntry *barrier) {
     FlatTaskRecord *task;
@@ -4687,6 +4729,16 @@ static int runtime_task_native_sync_br_create(void *user, uint64_t task_id,
     entry->state = flat_runtime_barrier_create(id, ids, count, vertex);
     if (!entry->state) { runtime_unlock(runtime); free(entry); return -4; }
     entry->id = id;
+    for (i = 0; i < count; ++i) {
+        if (runtime_barrier_add_user_locked(entry, ids[i]) != 0) {
+            FlatRuntimeBarrierRef *ref = entry->users;
+            while (ref) { FlatRuntimeBarrierRef *next = ref->next; free(ref); ref = next; }
+            flat_runtime_barrier_destroy(entry->state);
+            runtime_unlock(runtime);
+            free(entry);
+            return -4;
+        }
+    }
     entry->next = runtime->barriers;
     runtime->barriers = entry;
     runtime->barrier_count++;
@@ -4711,6 +4763,9 @@ static int runtime_task_native_sync_br_wait(void *user, uint64_t task_id, uint64
     }
     if (!flat_runtime_barrier_is_participant(barrier->state, task_id)) {
         runtime_unlock(runtime); return -3;
+    }
+    if (runtime_barrier_add_user_locked(barrier, task_id) != 0) {
+        runtime_unlock(runtime); return -1;
     }
     if (task->waiting_barrier && task->waiting_barrier != barrier) {
         runtime_unlock(runtime); return -1;
@@ -4804,6 +4859,7 @@ static int runtime_task_native_sync_br_gen(void *user, uint64_t task_id, uint64_
     if (!caller || caller->cleanup_owned || caller->state != FLAT_TASK_RUNNING) { runtime_unlock(runtime); return -1; }
     barrier = runtime_find_barrier_locked(runtime, barrier_id);
     if (!barrier) { runtime_unlock(runtime); return -2; }
+    if (runtime_barrier_add_user_locked(barrier, task_id) != 0) { runtime_unlock(runtime); return -1; }
     *out_generation = flat_runtime_barrier_generation(barrier->state);
     runtime_unlock(runtime);
     return 0;
@@ -4820,6 +4876,7 @@ static int runtime_task_native_sync_br_state(void *user, uint64_t task_id, uint6
     if (!caller || caller->cleanup_owned || caller->state != FLAT_TASK_RUNNING) { runtime_unlock(runtime); return -1; }
     barrier = runtime_find_barrier_locked(runtime, barrier_id);
     if (!barrier) { runtime_unlock(runtime); return -2; }
+    if (runtime_barrier_add_user_locked(barrier, task_id) != 0) { runtime_unlock(runtime); return -1; }
     *out_state = (int)flat_runtime_barrier_state(barrier->state);
     runtime_unlock(runtime);
     return 0;
@@ -4836,16 +4893,28 @@ static int runtime_task_native_sync_br_close(void *user, uint64_t task_id, uint6
     for (link = &runtime->barriers; *link && (*link)->id != barrier_id; link = &(*link)->next) { }
     barrier = *link;
     if (!barrier) { runtime_unlock(runtime); return -2; }
-    /* An ACTIVE barrier is conservatively considered referenced by its fixed
-     * live cohort. Only a permanently BROKEN, waiter-free barrier is closable. */
+    if (runtime_barrier_add_user_locked(barrier, task_id) != 0) { runtime_unlock(runtime); return -1; }
+    /* A handle may be closed only by its final live user, after BROKEN and
+     * after every parked waiter has left the scheduler wait state. */
     if (flat_runtime_barrier_state(barrier->state) != FLAT_RUNTIME_BARRIER_BROKEN) {
         runtime_unlock(runtime); return -3;
     }
     for (task = runtime->tasks; task; task = task->next) {
         if (task->waiting_barrier == barrier) { runtime_unlock(runtime); return -3; }
     }
+    {
+        FlatRuntimeBarrierRef *ref;
+        for (ref = barrier->users; ref; ref = ref->next) {
+            if (ref->task_id != task_id) { runtime_unlock(runtime); return -3; }
+        }
+    }
     *link = barrier->next;
     if (runtime->barrier_count) runtime->barrier_count--;
+    while (barrier->users) {
+        FlatRuntimeBarrierRef *ref = barrier->users;
+        barrier->users = ref->next;
+        free(ref);
+    }
     flat_runtime_barrier_destroy(barrier->state);
     free(barrier);
     runtime_unlock(runtime);
@@ -5773,6 +5842,8 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     }
     previous_state = task->state;
     task->cleanup_owned = 1;
+    /* Let task.wait() distinguish cancellation teardown from task destruction. */
+    task->cancel_requested = 1;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_unlock(runtime);
 
@@ -5791,6 +5862,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     }
     if (cancel_rc != 0) {
         task->cleanup_owned = 0;
+        task->cancel_requested = 0;
         if (previous_state == FLAT_TASK_RUNNABLE) {
             (void)runtime_dispatch_enqueue_locked(runtime, task);
         } else if (previous_state == FLAT_TASK_WAITING && task->waiting_mutex_id != 0) {
@@ -7872,6 +7944,11 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     while (runtime->barriers) {
         FlatRuntimeBarrierEntry *barrier = runtime->barriers;
         runtime->barriers = barrier->next;
+        while (barrier->users) {
+            FlatRuntimeBarrierRef *ref = barrier->users;
+            barrier->users = ref->next;
+            free(ref);
+        }
         flat_runtime_barrier_destroy(barrier->state);
         free(barrier);
     }

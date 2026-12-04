@@ -1946,3 +1946,7 @@ test-runtime-barrier-rwlock-real-cycle: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-barrier-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-close-live-participant
+test-runtime-barrier-close-live-participant: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/033_barrier_close_live_participant/runtime_barrier_close_live_participant_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

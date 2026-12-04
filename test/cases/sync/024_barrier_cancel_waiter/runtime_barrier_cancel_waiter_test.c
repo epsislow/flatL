@@ -1,3 +1,4 @@
+#include "flat_channel.h"
 #include "fb_format.h"
 #include "flat_runtime.h"
 #include "flat_task.h"
@@ -17,7 +18,11 @@ int main(int argc, char **argv) {
         flat_runtime_task_start(rt, root) != 0 || flat_runtime_workers_start(rt, WORKERS, 1) != 0) goto done;
     started = 1;
     for (i = 0; i < WAIT_LIMIT; ++i) {
-        if (flat_runtime_task_state(rt, 2) == FLAT_TASK_WAITING &&
+        /* Root must also be parked in task.wait(): this proves brCreate()
+         * completed and the children are no longer waiting on the locked
+         * setup channel before the external cancellation is requested. */
+        if (flat_runtime_task_state(rt, 1) == FLAT_TASK_WAITING &&
+            flat_runtime_task_state(rt, 2) == FLAT_TASK_WAITING &&
             flat_runtime_task_state(rt, 3) == FLAT_TASK_WAITING) break;
         if (flat_runtime_task_state(rt, 1) == FLAT_TASK_FAILED) {
             FlatVmResult result; (void)flat_runtime_task_result(rt, 1, &result);
@@ -58,7 +63,8 @@ done:
             if (flat_runtime_lifecycle(rt) == FLAT_RUNTIME_STOPPED) (void)flat_runtime_workers_join(rt);
         }
         (void)flat_runtime_task_destroy(rt, 1); (void)flat_runtime_task_destroy(rt, 2);
-        (void)flat_runtime_task_destroy(rt, 3); (void)flat_runtime_destroy(rt);
+        (void)flat_runtime_task_destroy(rt, 3); (void)flat_runtime_channel_destroy(rt, 1);
+        (void)flat_runtime_destroy(rt);
     }
     flat_fb_free(&bc);
     if (!rc) puts("barrier-cancel-waiter-ok workers=pass");
