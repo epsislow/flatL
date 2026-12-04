@@ -1,0 +1,8 @@
+suite = "sync"
+id = 23
+desc = "A PANIC participant permanently breaks Barrier and wakes every parked waiter with false"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/barrier_panic_wake_all.fb {root}/test/cases/sync/023_barrier_panic_wake_all/program.fl && make -s test-runtime-barrier-panic-wake-all TEST_BIN={tmp}/runtime_barrier_panic_wake_all_test && {tmp}/runtime_barrier_panic_wake_all_test {tmp}/barrier_panic_wake_all.fb"
+expect_exit = 0
+stdout_contains = "false\nfalse\nBROKEN\ntrue\nbarrier-panic-wake-all-ok"

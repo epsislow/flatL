@@ -3751,3 +3751,136 @@ behavior remains unchanged when no external provider is installed.
 - Documented the complete `sync.rw*` API, ownership, FIFO reader batching, poison/recovery, handle lifetime and PANIC diagnostics. Updated test indexes, generated documentation, roadmap and Plan 150.
 - Validation: `make -j2` PASS; `sync[10-18]` 9/9 PASS; complete `sync` suite 18/18 PASS; `make docs` PASS (84 sections). Full FLVM suite not run.
 - Phase II RWLock is complete. Next: implement `sync.br` Barrier. Actual emcc/browser verification remains a toolchain-dependent follow-up; the host no-pthreads shim passes.
+
+
+## Sync Phase II Barrier graph design — Archive 567
+
+- Expanded Plan 150 with the concrete generation-scoped bipartite wait-graph
+  representation for Barrier: arrived task vertices point to a generation
+  group vertex, which points only to not-yet-arrived participants. This avoids
+  false peer cycles while retaining external-cycle paths through held resources.
+- Specified graph retirement on generation completion/BROKEN, typed-vertex
+  traversal and seven deterministic acceptance cases.
+- Archive 567 is a design gate only; no `sync.br*` runtime API is implemented
+  yet. Next implementation work is the typed wait-graph foundation and focused
+  graph tests, before public Barrier callbacks/native registration.
+
+
+## Sync Phase II Barrier typed wait graph — Archive 568
+
+- Added the internal `flat_wait_graph` module with typed Task and Barrier-Generation vertices, directed deduplicated edges, and target-to-source reachability cycle checks.
+- Integrated the graph into `runtime_wait_would_cycle()`. Existing synchronization waits are materialized as Task-to-Task edges; generation vertices are supported but are not yet connected to a live Barrier runtime object. Allocation/build failures fail closed.
+- Added `sync#019` with seven deterministic graph acceptance cases, including no false peer-cycle for a normal group rendezvous and detection of a true cycle through an arrived participant.
+- Validation: `make -j2` PASS; `sync#019` PASS; `sync[16-19]` 4/4 PASS; full `sync` suite 19/19 PASS (30.6s); `make docs` PASS. Full FLVM suite not run.
+- Barrier API/runtime remains unimplemented. Next: generation-scoped graph node lifecycle and runtime arrival edges, then `brCreate`/`brWait`.
+
+
+## Sync Phase II Barrier state machine — Archive 570 (2026-12-04)
+
+- Added the internal `flat_runtime_barrier` state machine: fixed copied cohort,
+  per-participant generation arrivals, stable generation vertex IDs, reusable
+  completion, one-time waiter completion consumption, and permanent BROKEN
+  state. Added a participant-terminal break operation.
+- Added `sync#020` with nine checks for cohort validation, participant
+  membership, duplicate arrivals, generation advancement, retry completion,
+  second-generation reuse, permanent break, completed-generation result preservation across a later break, and invalid inputs.
+- Validation: `make -j2` PASS; `sync[19-20]` 2/2 PASS; full `sync` suite
+  20/20 PASS (30.8s); `make docs` PASS (84 sections). Full FLVM suite and
+  sanitizers not run.
+- Scope boundary: state machine only; no scheduler registry/waiter parking or
+  wakeup, task-terminal integration, live generation wait-graph edges, or
+  public `sync.br*` native API yet. Next: integrate into `FlatRuntime` and
+  connect participant terminal/cancellation cleanup before public callbacks.
+
+
+## Sync Phase II Barrier scheduler API — Archive 571 (2026-12-04)
+
+- Added a runtime-owned Barrier registry backed by `FlatRuntimeBarrier`, with
+  fixed task-ID cohorts and unique generation vertices.
+- Exposed initial public `sync.brCreate(taskIds)` and `sync.brWait(barrierId)`
+  native operations. `brWait` uses scheduler WAITING/RUNNABLE transitions and
+  same-instruction retry rather than blocking a worker thread.
+- The final arrival advances the generation and wakes all current waiters.
+  Waiters consume the completed generation result once, then may enter the
+  next generation. Participant terminal completion, failure, panic or
+  cancellation breaks active barriers permanently and wakes their waiters.
+- Live Barrier-generation edges now participate in runtime wait-graph cycle
+  detection; the arriving task's not-yet-arrived edge is omitted when testing
+  its proposed task-to-generation edge to avoid a self-cycle.
+- Added `sync#021`, validating two successful reusable generations through the
+  public API in cooperative and native worker-pool modes.
+- Validation: `make -j2` PASS; `sync#021` PASS; full `sync` suite 21/21 PASS.
+  `make docs` is run for this archive. Full FLVM suite and sanitizers are not
+  run. `brGen`, `brState`, and `brClose` remain unimplemented.
+
+
+## Sync Phase II Barrier API — Archive 572 (2026-12-04)
+
+- Added public `sync.brGen(barrierId)` and `sync.brState(barrierId)` probes.
+  Any task with the handle may inspect the zero-based generation and
+  `ACTIVE`/`BROKEN` state; participation is not required for observation.
+- Added `sync.brClose(barrierId)`. Current safe-close policy rejects every
+  ACTIVE barrier (`sync.br.close-busy`) and permits closing a BROKEN barrier
+  only after all parked waiters have resumed. This conservatively protects
+  handles that may still be held by the fixed live cohort; explicit per-task
+  barrier handle reference tracking remains a possible refinement.
+- Added `sync#022` covering probes, participant failure, permanent BROKEN,
+  waiter `false` result, and close after cleanup.
+- Validation: `make -j2` PASS; `sync#022` PASS; full `sync` suite 22/22 PASS;
+  `make docs` PASS. Full FLVM and sanitizers were not run.
+
+
+## Sync Phase II Barrier terminal fan-out — Archive 573 (2026-12-04)
+
+- Added `sync#023`: explicit native PANIC in a cohort participant permanently
+  breaks an active Barrier and wakes two parked participants with `false`;
+  validated in cooperative and native worker-pool modes.
+- Added `sync#024`: cancellation of a participant parked in `brWait` breaks the
+  Barrier. A delayed remaining participant subsequently enters `brWait` and
+  receives `false`; validated in native worker-pool mode.
+- Added `sync#025`: `brClose` on ACTIVE returns `sync.br.close-busy` without
+  mutating the Barrier. A subsequent participant failure still transitions it
+  to BROKEN; waiters wake with `false`, and close succeeds after cleanup.
+- Validation: `make -j2` PASS; focused `sync[23-25]` PASS; full `sync` suite
+  25/25 PASS; `make docs` PASS (84 sections). Full FLVM suite and Barrier
+  sanitizers not run.
+- Next: Barrier multi-round stress, terminal-event races, mixed primitive
+  wait-graph cycles, and ASan/UBSan/TSan; then no-pthreads shim/WASM validation.
+
+
+## Sync Phase II Barrier stress — Archive 574 (2026-12-04)
+
+- Added 4/8/16-participant multi-generation stress cases: 40/30/20 generations
+  respectively, each repeated five times in cooperative and native worker-pool
+  modes with exact Atomic arrival accounting.
+- Added a multiple-cohort integration case covering two independent reusable
+  barriers and Mutex, Resource Lock, RWLock, and Atomic interoperability.
+- Validation results are recorded in the Archive 574 Plan 150 entry. One
+  attempted stronger ordering that placed contended RWLock writer operations
+  between Barrier arrivals exposed a `sync.br.deadlock` diagnostic. The accepted
+  interoperability case keeps the lock critical sections outside the barrier
+  wait interval; the writer-queue/Barrier composition remains an explicit
+  follow-up rather than being represented as validated.
+
+
+## Sync Phase II Barrier/RWLock wait-graph composition — Archive 575 (2026-12-04)
+
+- Investigated the mixed Barrier + contended RWLock `sync.br.deadlock` from
+  Archive 574 with two deterministic cases.
+- Added `sync#030`: acyclic cross-cohort dependency chain
+  Barrier A -> participant -> RWLock owner -> Barrier B -> final participant.
+  The chain completes without a false deadlock in cooperative and native
+  worker-pool schedulers; ten fresh runtime repetitions per mode.
+- Added `sync#031`: real cycle where a Barrier participant owns an RWLock and
+  waits for another cohort member that is blocked on that lock. `brWait` is
+  rejected with `sync.br.deadlock`, the Barrier becomes BROKEN, the waiter is
+  woken, recovers/unlocks the RWLock, and completes; ten fresh runtime
+  repetitions per scheduler mode.
+- No runtime wait-graph code change was necessary: the diagnostic in the
+  cyclic ordering was correct, while the acyclic ordering is accepted.
+- Validation: `make -j2` PASS; focused `sync[30-31]` PASS; full `sync` suite
+  31/31 PASS; `make docs` PASS (84 sections). Full FLVM suite not run.
+- Remaining before Barrier closure: dedicated ASan/UBSan/TSan runs, actual
+  Emscripten/WASM validation when the toolchain/browser harness is available,
+  final lifecycle/API/documentation audit, and any further terminal-event race
+  coverage that emerges from sanitizer runs.

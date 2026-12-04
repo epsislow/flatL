@@ -1,0 +1,8 @@
+suite = "sync"
+id = 31
+desc = "A real RWLock-owner plus Barrier-cohort cycle is rejected as sync.br.deadlock and breaks the cohort cleanly"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/barrier_rwlock_real_cycle.fb {root}/test/cases/sync/031_barrier_rwlock_real_cycle/program.fl && make -s test-runtime-barrier-rwlock-real-cycle TEST_BIN={tmp}/runtime_barrier_rwlock_real_cycle_test && {tmp}/runtime_barrier_rwlock_real_cycle_test {tmp}/barrier_rwlock_real_cycle.fb"
+expect_exit = 0
+stdout_contains = "barrier-rwlock-real-cycle-ok diagnostic=sync.br.deadlock survivor=completed cooperative=pass workers=pass"

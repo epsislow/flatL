@@ -249,7 +249,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_sync.c src/lib/mod_sockets.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_scheduler_sync.c src/common/flat_runtime.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_runtime.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -1893,3 +1893,56 @@ test-runtime-rwlock-spawn-reference: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-rwlock-state-invalid: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/018_rwlock_state_invalid_handle/runtime_rwlock_state_invalid_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Validate typed Task/Barrier-Generation wait-graph traversal independently.
+.PHONY: test-barrier-wait-graph
+test-barrier-wait-graph:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -Isrc/common -o $(TEST_BIN) test/cases/sync/019_barrier_wait_graph/wait_graph_test.c src/common/flat_wait_graph.c $(LDFLAGS)
+
+.PHONY: test-barrier-runtime-state
+test-barrier-runtime-state:
+	$(CC) $(CFLAGS) -Isrc/common -o $(TEST_BIN) test/cases/sync/020_barrier_runtime_state/barrier_runtime_state_test.c src/common/flat_runtime_barrier.c $(LDFLAGS)
+
+.PHONY: test-runtime-barrier-scheduler
+test-runtime-barrier-scheduler: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/021_barrier_scheduler/runtime_barrier_scheduler_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-probes-close
+test-runtime-barrier-probes-close: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/022_barrier_probes_close/runtime_barrier_probes_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-panic-wake-all
+test-runtime-barrier-panic-wake-all: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/023_barrier_panic_wake_all/runtime_barrier_panic_wake_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-cancel-waiter
+test-runtime-barrier-cancel-waiter: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/024_barrier_cancel_waiter/runtime_barrier_cancel_waiter_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-close-active
+test-runtime-barrier-close-active: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/025_barrier_close_active/runtime_barrier_close_active_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-stress
+test-runtime-barrier-stress: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/026_barrier_stress_4/runtime_barrier_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-multiple-cohorts
+test-runtime-barrier-multiple-cohorts: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/029_barrier_multiple_cohorts/runtime_barrier_multiple_cohorts_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-runtime-barrier-rwlock-wait-chain
+test-runtime-barrier-rwlock-wait-chain: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/030_barrier_rwlock_wait_chain/runtime_barrier_rwlock_wait_chain_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+
+.PHONY: test-runtime-barrier-rwlock-real-cycle
+test-runtime-barrier-rwlock-real-cycle: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/031_barrier_rwlock_real_cycle/runtime_barrier_rwlock_real_cycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Run Barrier fixed-cohort rendezvous and reusable generations through the single-thread Emscripten shim.
+.PHONY: test-runtime-barrier-wasm-branch
+test-runtime-barrier-wasm-branch:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

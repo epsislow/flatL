@@ -727,6 +727,124 @@ int flat_native_sync_wg_wait(FlatNativeCtx *ctx) {
     return 0;
 }
 
+
+#define SYNC_BR_TASKS_MAX 4096
+
+int flat_native_sync_br_create(FlatNativeCtx *ctx) {
+    FlatValue list_value, item;
+    uint64_t *task_ids = NULL, barrier_id = 0;
+    int count = 0, i, rc;
+    size_t j;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->coll ||
+        !sync_require_bridge(ctx) || !ctx->task_bridge->sync_br_create)
+        return sync_fail(ctx, "sync.brCreate.context");
+    if (flat_native_parse_expr(ctx, ctx->inner, &list_value) != 0 ||
+        list_value.tag != VAL_LIST ||
+        flat_list_len(ctx->coll, list_value.u.coll_id, &count) != 0 ||
+        count <= 0 || count > SYNC_BR_TASKS_MAX)
+        return sync_fail(ctx, "sync.br.participants.invalid");
+    task_ids = (uint64_t *)calloc((size_t)count, sizeof(*task_ids));
+    if (!task_ids) return sync_fail(ctx, "sync.brCreate.memory");
+    for (i = 0; i < count; ++i) {
+        double number;
+        if (flat_list_get(ctx->coll, list_value.u.coll_id, i, &item) != 0 ||
+            item.tag != VAL_NUMBER) {
+            free(task_ids); return sync_fail(ctx, "sync.br.participant.invalid");
+        }
+        number = flat_number_as_f64(&item);
+        if (!(number >= 1.0) || number > 9007199254740991.0 ||
+            number != (double)(uint64_t)number) {
+            free(task_ids); return sync_fail(ctx, "sync.br.participant.invalid");
+        }
+        task_ids[i] = (uint64_t)number;
+        for (j = 0; j < (size_t)i; ++j) if (task_ids[j] == task_ids[i]) {
+            free(task_ids); return sync_fail(ctx, "sync.br.participant.duplicate");
+        }
+    }
+    rc = ctx->task_bridge->sync_br_create(ctx->task_bridge->user,
+        ctx->task_bridge->task_id, task_ids, (size_t)count, &barrier_id);
+    free(task_ids);
+    if (rc < 0 || !barrier_id) {
+        if (rc == -3) return sync_fail(ctx, "sync.br.participant.invalid");
+        if (rc == -4) return sync_fail(ctx, "sync.brCreate.memory");
+        return sync_fail(ctx, "sync.brCreate.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)barrier_id);
+}
+
+int flat_native_sync_br_wait(FlatNativeCtx *ctx) {
+    uint64_t barrier_id = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->inner ||
+        !sync_require_bridge(ctx) || !ctx->task_bridge->sync_br_wait ||
+        sync_parse_id(ctx, &barrier_id) != 0)
+        return sync_fail(ctx, "sync.brWait.args");
+    rc = ctx->task_bridge->sync_br_wait(ctx->task_bridge->user,
+        ctx->task_bridge->task_id, barrier_id);
+    if (rc < 0) {
+        switch (rc) {
+        case -2: return sync_fail(ctx, "sync.br.handle.invalid");
+        case -3: return sync_fail(ctx, "sync.br.not-participant");
+        case -5: return sync_fail(ctx, "sync.br.deadlock");
+        default: return sync_fail(ctx, "sync.brWait.failed");
+        }
+    }
+    if (rc == 1) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_bool(ctx->out, 0);
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+
+int flat_native_sync_br_gen(FlatNativeCtx *ctx) {
+    uint64_t id = 0, generation = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_br_gen || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.brGen.args");
+    rc = ctx->task_bridge->sync_br_gen(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                       id, &generation);
+    if (rc != 0) return sync_fail(ctx, rc == -2 ? "sync.br.handle.invalid" : "sync.brGen.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)generation);
+}
+
+int flat_native_sync_br_state(FlatNativeCtx *ctx) {
+    static const char *const states[] = {"ACTIVE", "BROKEN"};
+    uint64_t id = 0;
+    int state = -1, rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_br_state || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.brState.args");
+    rc = ctx->task_bridge->sync_br_state(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                         id, &state);
+    if (rc != 0) return sync_fail(ctx, rc == -2 ? "sync.br.handle.invalid" : "sync.brState.failed");
+    if (state < 0 || state >= (int)(sizeof states / sizeof states[0]))
+        return sync_fail(ctx, "sync.brState.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_str_inline(ctx->out, states[state], strlen(states[state]));
+}
+
+int flat_native_sync_br_close(FlatNativeCtx *ctx) {
+    uint64_t id = 0;
+    int rc;
+    if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
+        !ctx->task_bridge->sync_br_close || sync_parse_id(ctx, &id) != 0)
+        return sync_fail(ctx, "sync.brClose.args");
+    rc = ctx->task_bridge->sync_br_close(ctx->task_bridge->user, ctx->task_bridge->task_id, id);
+    if (rc != 0) {
+        if (rc == -2) return sync_fail(ctx, "sync.br.handle.invalid");
+        if (rc == -3) return sync_fail(ctx, "sync.br.close-busy");
+        return sync_fail(ctx, "sync.brClose.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_sync_oc_create(FlatNativeCtx *ctx) {
     uint64_t id = 0;
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->inner || ctx->inner[0] ||

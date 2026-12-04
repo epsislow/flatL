@@ -1,0 +1,8 @@
+suite = "sync"
+id = 29
+desc = "Two independent reusable Barrier cohorts interoperate with Mutex, Resource Lock, RWLock, and Atomic under both schedulers"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/barrier_multiple_cohorts.fb {root}/test/cases/sync/029_barrier_multiple_cohorts/program.fl && make -s test-runtime-barrier-multiple-cohorts TEST_BIN={tmp}/runtime_barrier_multiple_cohorts_test && {tmp}/runtime_barrier_multiple_cohorts_test {tmp}/barrier_multiple_cohorts.fb"
+expect_exit = 0
+stdout_contains = "barrier-multiple-cohorts-ok generations=2+2 total=4 repetitions=5 cooperative=pass workers=pass"

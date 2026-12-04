@@ -1,0 +1,51 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  mutex = sync.mxCreate()
+  resource = sync.rlCreate()
+  rwlock = sync.rwCreate()
+  completed = sync.atCreate(0:s64)
+  channel.lock(shared)
+  first_a = task.spawn(#worker, shared, 'barrier_ab', mutex, resource, rwlock, completed)
+  first_b = task.spawn(#worker, shared, 'barrier_ab', mutex, resource, rwlock, completed)
+  second_a = task.spawn(#worker, shared, 'barrier_cd', mutex, resource, rwlock, completed)
+  second_b = task.spawn(#worker, shared, 'barrier_cd', mutex, resource, rwlock, completed)
+  barrier_ab = sync.brCreate([first_a, first_b])
+  barrier_cd = sync.brCreate([second_a, second_b])
+  channel.set(shared, 'barrier_ab', barrier_ab)
+  channel.set(shared, 'barrier_cd', barrier_cd)
+  channel.unlock(shared)
+  task.wait(first_a)
+  task.wait(first_b)
+  task.wait(second_a)
+  task.wait(second_b)
+  generation_ab = sync.brGen(barrier_ab)
+  generation_cd = sync.brGen(barrier_cd)
+  total = sync.atLoad(completed)
+  channel.set(shared, 'generation_ab', generation_ab)
+  channel.set(shared, 'generation_cd', generation_cd)
+  channel.set(shared, 'total', total)
+  sync.mxLock(mutex)
+  sync.rlLock(resource, 'barrier:mixed', [1])
+  sync.rwReadLock(rwlock)
+  sync.rwReadUnlock(rwlock)
+  sync.rlUnlock(resource, 'barrier:mixed', [1])
+  sync.mxUnlock(mutex)
+  sync.rwWriteLock(rwlock)
+  sync.rwWriteUnlock(rwlock)
+  sync.mxClose(mutex)
+  sync.rlClose(resource)
+  sync.rwClose(rwlock)
+  OK
+
+#worker(shared, barrier_key, mutex, resource, rwlock, completed)
+  barrier = channel.var(shared, barrier_key)
+  first = sync.brWait(barrier)
+  first == true
+  second = sync.brWait(barrier)
+  second == true
+  sync.atAdd(completed, 1:s64)
+  OK

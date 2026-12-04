@@ -1,0 +1,25 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.lock(shared)
+  first = task.spawn(#worker, shared, 'first_1', 'first_2')
+  second = task.spawn(#worker, shared, 'second_1', 'second_2')
+  barrier = sync.brCreate([first, second])
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+  task.wait(first)
+  task.wait(second)
+  generation = sync.brGen(barrier)
+  channel.set(shared, 'generation', generation)
+  OK
+
+#worker(shared, key1, key2)
+  barrier = channel.var(shared, 'barrier')
+  first = sync.brWait(barrier)
+  channel.set(shared, key1, first)
+  second = sync.brWait(barrier)
+  channel.set(shared, key2, second)
+  OK

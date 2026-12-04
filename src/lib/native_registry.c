@@ -454,6 +454,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sync", "wgAdd", "sync.wgAdd(waitGroupId, taskIds)"),
     META_SIG("sync", "wgClose", "sync.wgClose(waitGroupId)"),
     META_SIG("sync", "wgWait", "sync.wgWait(waitGroupId)"),
+    META_SIG("sync", "brCreate", "sync.brCreate(taskIds)"),
+    META_SIG("sync", "brWait", "sync.brWait(barrierId)"),
     META_SIG("sync", "ocCreate", "sync.ocCreate()"),
     META_SIG("sync", "ocRun", "sync.ocRun(onceId, #initializer)"),
     META_SIG("sync", "ocClose", "sync.ocClose(onceId)"),
@@ -464,6 +466,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sync", "atExchange", "sync.atExchange(atomicId, value)"),
     META_SIG("sync", "atCompareExchange", "sync.atCompareExchange(atomicId, expected, desired)"),
     META_SIG("sync", "atClose", "sync.atClose(atomicId)"),
+    META_SIG("sync", "brGen", "sync.brGen(barrierId)"),
+    META_SIG("sync", "brState", "sync.brState(barrierId)"),
+    META_SIG("sync", "brClose", "sync.brClose(barrierId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -567,7 +572,7 @@ int flat_native_module_for_id(uint16_t id, char *mod_out, size_t mod_out_sz) {
 int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
-        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_AT_CLOSE)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

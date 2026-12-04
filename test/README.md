@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-18]' -v -e
+bin/run_tests 'sync[1-32]' -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -28,6 +28,20 @@ bin/run_tests 'sync[1-18]' -v -e
 | 016 | RWLock portability | Emscripten single-thread/no-pthreads shim, reader/writer contention and teardown |
 | 017 | RWLock spawn references | Direct child-task handle references pin the lock before first use and release on child termination |
 | 018 | RWLock invalid state handle | `rwState()` reports the common invalid-handle diagnostic after close |
+| 019 | Barrier wait graph | Typed Task/Barrier-Generation graph avoids false peer cycles and detects external cycles |
+| 020 | Barrier runtime state | Fixed cohort, reusable generation advancement, one-time waiter completion, permanent BROKEN state, and completed-generation result preservation |
+| 021 | Barrier scheduler | Public `brCreate`/`brWait`, scheduler parking, and reusable generations |
+| 022 | Barrier probes/close | Observer probes, participant failure, waiter false result, and safe close |
+| 023 | Barrier PANIC fan-out | PANIC participant permanently breaks the cohort and wakes multiple waiters with false |
+| 024 | Barrier cancellation | Cancelling a parked participant breaks the cohort and wakes a later participant with false |
+| 025 | Barrier close-busy | Closing ACTIVE fails without mutating the barrier; a later participant failure still breaks it |
+| 026 | Barrier stress (4) | Four participants complete 40 reusable generations, repeated across fresh cooperative and worker-pool runtimes |
+| 027 | Barrier stress (8) | Eight participants complete 30 reusable generations, repeated across fresh cooperative and worker-pool runtimes |
+| 028 | Barrier stress (16) | Sixteen participants complete 20 reusable generations, repeated across fresh cooperative and worker-pool runtimes |
+| 029 | Barrier multiple cohorts | Two independent two-task barriers coexist in one runtime with Mutex, Resource Lock, RWLock, and Atomic lifecycle checks |
+| 030 | Barrier/RWLock acyclic wait chain | Cross-cohort dependency chain through an RWLock writer is accepted without false deadlock detection |
+| 031 | Barrier/RWLock real cycle | A real RWLock-owner/Barrier-cohort cycle is rejected with `sync.br.deadlock`; the survivor recovers and completes |
+| 032 | Barrier portability | Two reusable Barrier generations execute through the Emscripten single-thread/no-pthreads shim and runtime teardown |
 
 # Tests
 
@@ -212,3 +226,20 @@ validates FLT1 negotiation/authentication, TCP open, session/channel flow
 control, TCP data forwarding, byte-exact echo, and cleanup. This is the
 protocol/relay E2E layer; browser/WASM execution remains a separate test layer.
 See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).
+
+- `sync#019` — typed wait-graph vertices for tasks and barrier generations; verifies direct/indirect cycles, multi-owner edges, normal group rendezvous without false peer cycles, real external cycles through arrived participants, and generation isolation.
+
+- `sync#020` — isolated Barrier state-machine coverage: fixed participant cohort, duplicate arrival handling, generation vertex rotation, waiter retry completion exactly once, generation reuse, permanent BROKEN state, and completed-generation result preservation across a later break.
+- `sync#021` — public `sync.brCreate`/`sync.brWait` scheduler parking, fixed-cohort rendezvous, and two reusable generations in cooperative and native worker-pool modes.
+- `sync#022` — `brGen`/`brState` observer probes, participant FAIL causing permanent BROKEN, parked waiter returning `false`, and `brClose` succeeding after waiter cleanup in cooperative and native worker-pool modes.
+- `sync#023` — a participant PANIC caused by an invalid Barrier handle permanently breaks the cohort and wakes two parked participants with `false` in cooperative and native worker-pool modes.
+- `sync#024` — native worker-pool cancellation of a participant parked in `brWait` permanently breaks the Barrier; a delayed participant later enters `brWait` and receives `false`.
+- `sync#025` — a non-participant observer attempting `brClose` on ACTIVE receives `sync.br.close-busy`; the barrier remains ACTIVE until a cohort participant fails, after which parked waiters receive `false` and close succeeds.
+
+- `sync#026` — four participants complete 40 consecutive reusable Barrier generations; five fresh runtime repetitions in cooperative and native worker-pool modes verify all 160 successful arrivals and final generation 40.
+- `sync#027` — eight participants complete 30 consecutive reusable Barrier generations; five fresh runtime repetitions in both scheduler modes verify all 240 successful arrivals and final generation 30.
+- `sync#028` — sixteen participants complete 20 consecutive reusable Barrier generations; five fresh runtime repetitions in both scheduler modes verify all 320 successful arrivals and final generation 20.
+- `sync#029` — two independent fixed cohorts each complete two Barrier generations while participants exercise Mutex, Resource Lock, and RWLock read ownership; after both cohorts finish, the coordinator exercises exclusive RWLock ownership. Five fresh runtimes in cooperative and native worker-pool modes verify both generation counters and all four completions.
+
+- `sync#030` — deterministic acyclic cross-cohort wait chain: one task waits at Barrier A, another waits for an RWLock writer held by a participant waiting at Barrier B, and the final Barrier B participant releases the chain. Ten fresh runtimes in cooperative and native worker-pool modes verify the chain completes without a false `sync.br.deadlock`.
+- `sync#031` — deterministic real cycle: one cohort participant owns an RWLock while another waits for that lock; the owner then attempts `brWait`, which must fail with `sync.br.deadlock`. The Barrier becomes permanently BROKEN, the RWLock waiter receives recovery ownership, repairs/unlocks, then observes `brWait == false`. Ten fresh runtimes in cooperative and native worker-pool modes verify the diagnostic and survivor cleanup.

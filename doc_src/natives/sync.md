@@ -499,6 +499,49 @@ Important PANIC identifiers include `sync.atCreate.args`,
 See [Plan 147](../../plans/147_SYNC_ATOMIC_IMPLEMENTATION.md) for the
 implementation record and focused validation.
 
+## Barrier (`br`) — initial scheduler API
+
+The first public Barrier stage exposes a fixed-cohort reusable rendezvous:
+
+```flat
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  first = task.spawn(#worker, shared)
+  second = task.spawn(#worker, shared)
+  barrier = sync.brCreate([first, second])
+  channel.set(shared, 'barrier', barrier)
+  task.wait(first)
+  task.wait(second)
+  OK
+
+#worker(shared)
+  task.sleep(5)
+  barrier = channel.var(shared, 'barrier')
+  first_generation = sync.brWait(barrier)
+  second_generation = sync.brWait(barrier)
+  OK
+```
+
+| Call | Arguments | Returns | Behavior |
+|---|---|---|---|
+| `sync.brCreate(participantTaskIds)` | Non-empty LIST of unique positive task IDs (maximum 4096) | NUMBER — runtime-local Barrier ID | Creates a fixed participant cohort. Every participant must already exist and must not be terminal. |
+| `sync.brWait(barrierId)` | Positive whole Barrier ID | BOOL | Returns `true` when the current generation completes; returns `false` if the Barrier is permanently BROKEN. A contended call suspends the task and retries the same native instruction after scheduler wakeup. |
+| `sync.brGen(barrierId)` | Positive whole Barrier ID | NUMBER | Returns the zero-based current generation. It is readable by participants and non-participant observers. |
+| `sync.brState(barrierId)` | Positive whole Barrier ID | STRING | Returns `ACTIVE` or `BROKEN`; it is readable by participants and non-participant observers. |
+| `sync.brClose(barrierId)` | Positive whole Barrier ID | BOOL | Closes a permanently BROKEN barrier after all waiters have left. It rejects an ACTIVE barrier with `sync.br.close-busy`. |
+
+Only registered participants may call `brWait()`. Each participant may arrive once per generation. The final arrival advances the generation and wakes the parked participants through the runtime ready queue. The Barrier is reusable without a reset operation.
+
+If a participant becomes terminal before the current generation completes, the Barrier becomes permanently BROKEN and all parked participants are woken; their `brWait()` calls return `false`. A generation that completed before a later participant terminal event retains its successful result for waiters that have not yet resumed.
+
+The runtime serializes Barrier state transitions under its scheduler mutex. The typed wait graph includes live Barrier-generation vertices: arrived participants point to the generation, and the generation points to participants that have not arrived. A proposed arrival is rejected with `sync.br.deadlock` if it closes a real dependency cycle. `brGen()` and `brState()` are read-only and available to non-participant observers.
+
+`brClose()` is deliberately conservative in the initial implementation: it accepts only a permanently BROKEN barrier with no remaining parked waiters. An ACTIVE barrier is treated as still potentially referenced by its fixed live cohort and is rejected with `sync.br.close-busy`. This avoids invalidating a handle that a live participant may still use; a future explicit handle-reference model may permit earlier close when all retained references are proven released. Runtime teardown always reclaims remaining barrier handles. The handle is not an OS synchronization primitive and does not block a native worker thread.
+
 ## Test suite
 
 The synchronization primitives have a dedicated `sync` suite, separate from
@@ -506,7 +549,7 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-18]' -v -e
+bin/run_tests 'sync[1-32]' -v -e
 ```
 
 Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
@@ -514,9 +557,17 @@ Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
 `007_lifecycle`, `008_stress`, `009_wasm_cooperative`, `010_rwlock`,
 `011_rwlock_cancel`, `012_rwlock_deadlock`, `013_rwlock_reader_batch`,
 `014_rwlock_multi_reader_deadlock`, `015_rwlock_stress`,
-`016_rwlock_wasm_cooperative`, `017_rwlock_spawn_reference`, and
-`018_rwlock_state_invalid_handle`. The suite is
-extended as new `sync` primitives are implemented.
+`016_rwlock_wasm_cooperative`, `017_rwlock_spawn_reference`,
+`018_rwlock_state_invalid_handle`, `019_barrier_wait_graph`,
+`020_barrier_runtime_state`, `021_barrier_scheduler`, `022_barrier_probes_close`,
+`023_barrier_panic_wake_all`, `024_barrier_cancel_waiter`, and
+`025_barrier_close_active`, `026_barrier_stress_4`, `027_barrier_stress_8`,
+`028_barrier_stress_16`, `029_barrier_multiple_cohorts`,
+`030_barrier_rwlock_wait_chain`, `031_barrier_rwlock_real_cycle`, and
+`032_barrier_wasm_cooperative`. The Barrier tests cover
+the typed wait-graph foundation, isolated state machine, and public
+`brCreate`/`brWait` scheduler rendezvous with two reusable generations in
+cooperative and native worker-pool modes. `sync#022` covers observer probes, participant FAIL, BROKEN propagation and safe close; `sync#023` covers PANIC fan-out to multiple parked waiters; `sync#024` covers cancellation of a participant parked in `brWait` under the native worker-pool; `sync#025` proves an ACTIVE `brClose` failure is non-mutating and reports `sync.br.close-busy`. The suite is extended as new `sync` primitives are implemented.
 
 
 ## Cross-primitive lifecycle integration
@@ -614,4 +665,63 @@ browser run; `emcc` is unavailable in the current validation environment.
 
 The remaining RWLock gate is the final API/lifecycle/documentation audit and,
 when an Emscripten toolchain is available, a real WASM build/browser run.
-`sync.br` Barrier remains planned and is not yet implemented.
+`sync.br` Barrier now has its initial public `brCreate`/`brWait` scheduler
+implementation (Archive 571). Read-only probes `brGen`/`brState`, explicit
+close semantics, broader failure/cancellation tests, and sanitizer stress remain
+follow-up work.
+
+
+## Barrier probes and close — Archive 572
+
+Archive 572 exposes `sync.brGen(barrierId)`, `sync.brState(barrierId)`, and
+`sync.brClose(barrierId)`. Generation is zero-based. State is `ACTIVE` or
+`BROKEN`, and both probes are available to non-participant observers.
+`brClose` currently accepts only a BROKEN barrier with no remaining parked
+waiters; ACTIVE barriers are conservatively rejected with
+`sync.br.close-busy` because the fixed live cohort may still retain usable
+handles. Added `sync#022`, covering generation/state inspection, participant
+FAIL causing permanent BROKEN, a parked participant resuming with `false`, and
+successful close after waiter cleanup. Validation: `make -j2` PASS; `sync#022`
+PASS; full `sync` suite 22/22 PASS; `make docs` PASS. Full FLVM and sanitizers
+are not run for this archive.
+
+
+## Barrier stress and multiple cohorts — Archive 574
+
+Archive 574 adds multi-generation runtime stress at three cohort sizes. `sync#026` runs four participants through 40 generations (160 successful arrivals), `sync#027` runs eight participants through 30 generations (240 arrivals), and `sync#028` runs sixteen participants through 20 generations (320 arrivals). Each case creates five fresh runtimes in both cooperative and native worker-pool modes and verifies the final generation and exact Atomic arrival count.
+
+`sync#029` exercises two independent two-participant Barriers, each completing two generations in a runtime that also owns Mutex, Resource Lock, RWLock, and Atomic primitives. The coordinator exercises the lock primitives after both cohorts have completed; this case does not claim simultaneous lock-wait/Barrier composition. The mixed-cohort case repeats five fresh runtimes in both scheduler modes. These cases provide functional stress and cross-primitive interoperability coverage; they do not replace sanitizer or actual Emscripten/browser validation.
+
+
+## Barrier/RWLock wait-graph composition — Archive 575
+
+Archive 575 resolves the mixed Barrier + contended RWLock wait-graph question
+with two complementary deterministic cases. `sync#030` creates an acyclic
+cross-cohort dependency chain: a participant waits at Barrier A, another task
+waits for an RWLock held by a participant waiting at Barrier B, and the final
+Barrier B participant completes that generation. The chain must be accepted
+and complete; it runs ten fresh runtimes in cooperative and native worker-pool
+modes.
+
+`sync#031` constructs the corresponding real cycle: a Barrier participant
+owns an RWLock while another cohort member is queued for that lock, then the
+owner attempts `brWait`. The wait graph must reject the arrival with
+`sync.br.deadlock`; the Barrier becomes BROKEN, the surviving waiter receives
+recovery ownership for the poisoned RWLock, repairs/unlocks it, and observes
+`brWait == false`. It also runs ten fresh runtimes in both scheduler modes.
+
+These cases show that the Archive 574 diagnostic is correct for a genuine
+cycle; the typed wait graph also accepts the acyclic cross-cohort chain. No
+wait-graph implementation change was needed. Validation: `make -j2` PASS;
+full `sync` suite 31/31 PASS; `make docs` PASS (84 sections). The full FLVM
+suite and Barrier ASan/UBSan/TSan were not run.
+
+
+## Barrier single-thread portability — Archive 576
+
+`sync#032` compiles the Barrier runtime through the `__EMSCRIPTEN__`
+single-thread synchronization shim without pthread linkage. Two fixed
+participants complete two reusable generations, both participants verify
+`brWait == true` for both rounds, the coordinator verifies generation 2, and
+runtime teardown reclaims the still-ACTIVE Barrier. This is a host-compiler
+shim/contract test; it is not an actual `emcc` WASM build or browser run.

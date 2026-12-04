@@ -1,0 +1,67 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  rwlock = sync.rwCreate()
+  ready = sync.atCreate(0:s64)
+  completed = sync.atCreate(0:s64)
+  channel.lock(shared)
+  task_a = task.spawn(#worker_a, shared, rwlock, ready, completed)
+  task_c = task.spawn(#worker_c, shared, rwlock, ready, completed)
+  task_b = task.spawn(#worker_b, shared, rwlock, ready, completed)
+  task_d = task.spawn(#worker_d, shared, rwlock, ready, completed)
+  barrier_ab = sync.brCreate([task_a, task_b])
+  barrier_cd = sync.brCreate([task_c, task_d])
+  channel.set(shared, 'barrier_ab', barrier_ab)
+  channel.set(shared, 'barrier_cd', barrier_cd)
+  channel.unlock(shared)
+  task.wait(task_a)
+  task.wait(task_b)
+  task.wait(task_c)
+  task.wait(task_d)
+  total = sync.atLoad(completed)
+  generation_ab = sync.brGen(barrier_ab)
+  generation_cd = sync.brGen(barrier_cd)
+  channel.set(shared, 'total', total)
+  channel.set(shared, 'generation_ab', generation_ab)
+  channel.set(shared, 'generation_cd', generation_cd)
+  sync.rwClose(rwlock)
+  OK
+
+#worker_a(shared, rwlock, ready, completed)
+  barrier_ab = channel.var(shared, 'barrier_ab')
+  result = sync.brWait(barrier_ab)
+  result == true
+  sync.atAdd(completed, 1:s64)
+  OK
+
+#worker_c(shared, rwlock, ready, completed)
+  barrier_cd = channel.var(shared, 'barrier_cd')
+  sync.rwWriteLock(rwlock)
+  sync.atStore(ready, 1:s64)
+  result = sync.brWait(barrier_cd)
+  result == true
+  sync.rwWriteUnlock(rwlock)
+  sync.atAdd(completed, 1:s64)
+  OK
+
+#worker_b(shared, rwlock, ready, completed)
+  barrier_ab = channel.var(shared, 'barrier_ab')
+  task.sleep(5)
+  sync.rwWriteLock(rwlock)
+  sync.rwWriteUnlock(rwlock)
+  result = sync.brWait(barrier_ab)
+  result == true
+  sync.atAdd(completed, 1:s64)
+  OK
+
+#worker_d(shared, rwlock, ready, completed)
+  barrier_cd = channel.var(shared, 'barrier_cd')
+  task.sleep(5)
+  task.sleep(20)
+  result = sync.brWait(barrier_cd)
+  result == true
+  sync.atAdd(completed, 1:s64)
+  OK

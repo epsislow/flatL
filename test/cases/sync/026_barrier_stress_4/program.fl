@@ -1,0 +1,148 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  completed = sync.atCreate(0:s64)
+  channel.lock(shared)
+  worker_1 = task.spawn(#worker, shared, completed)
+  worker_2 = task.spawn(#worker, shared, completed)
+  worker_3 = task.spawn(#worker, shared, completed)
+  worker_4 = task.spawn(#worker, shared, completed)
+  barrier = sync.brCreate([worker_1, worker_2, worker_3, worker_4])
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+  task.wait(worker_1)
+  task.wait(worker_2)
+  task.wait(worker_3)
+  task.wait(worker_4)
+  generation = sync.brGen(barrier)
+  total = sync.atLoad(completed)
+  channel.set(shared, 'generation', generation)
+  channel.set(shared, 'total', total)
+  OK
+
+#worker(shared, completed)
+  barrier = channel.var(shared, 'barrier')
+  result_1 = sync.brWait(barrier)
+  result_1 == true
+  sync.atAdd(completed, 1:s64)
+  result_2 = sync.brWait(barrier)
+  result_2 == true
+  sync.atAdd(completed, 1:s64)
+  result_3 = sync.brWait(barrier)
+  result_3 == true
+  sync.atAdd(completed, 1:s64)
+  result_4 = sync.brWait(barrier)
+  result_4 == true
+  sync.atAdd(completed, 1:s64)
+  result_5 = sync.brWait(barrier)
+  result_5 == true
+  sync.atAdd(completed, 1:s64)
+  result_6 = sync.brWait(barrier)
+  result_6 == true
+  sync.atAdd(completed, 1:s64)
+  result_7 = sync.brWait(barrier)
+  result_7 == true
+  sync.atAdd(completed, 1:s64)
+  result_8 = sync.brWait(barrier)
+  result_8 == true
+  sync.atAdd(completed, 1:s64)
+  result_9 = sync.brWait(barrier)
+  result_9 == true
+  sync.atAdd(completed, 1:s64)
+  result_10 = sync.brWait(barrier)
+  result_10 == true
+  sync.atAdd(completed, 1:s64)
+  result_11 = sync.brWait(barrier)
+  result_11 == true
+  sync.atAdd(completed, 1:s64)
+  result_12 = sync.brWait(barrier)
+  result_12 == true
+  sync.atAdd(completed, 1:s64)
+  result_13 = sync.brWait(barrier)
+  result_13 == true
+  sync.atAdd(completed, 1:s64)
+  result_14 = sync.brWait(barrier)
+  result_14 == true
+  sync.atAdd(completed, 1:s64)
+  result_15 = sync.brWait(barrier)
+  result_15 == true
+  sync.atAdd(completed, 1:s64)
+  result_16 = sync.brWait(barrier)
+  result_16 == true
+  sync.atAdd(completed, 1:s64)
+  result_17 = sync.brWait(barrier)
+  result_17 == true
+  sync.atAdd(completed, 1:s64)
+  result_18 = sync.brWait(barrier)
+  result_18 == true
+  sync.atAdd(completed, 1:s64)
+  result_19 = sync.brWait(barrier)
+  result_19 == true
+  sync.atAdd(completed, 1:s64)
+  result_20 = sync.brWait(barrier)
+  result_20 == true
+  sync.atAdd(completed, 1:s64)
+  result_21 = sync.brWait(barrier)
+  result_21 == true
+  sync.atAdd(completed, 1:s64)
+  result_22 = sync.brWait(barrier)
+  result_22 == true
+  sync.atAdd(completed, 1:s64)
+  result_23 = sync.brWait(barrier)
+  result_23 == true
+  sync.atAdd(completed, 1:s64)
+  result_24 = sync.brWait(barrier)
+  result_24 == true
+  sync.atAdd(completed, 1:s64)
+  result_25 = sync.brWait(barrier)
+  result_25 == true
+  sync.atAdd(completed, 1:s64)
+  result_26 = sync.brWait(barrier)
+  result_26 == true
+  sync.atAdd(completed, 1:s64)
+  result_27 = sync.brWait(barrier)
+  result_27 == true
+  sync.atAdd(completed, 1:s64)
+  result_28 = sync.brWait(barrier)
+  result_28 == true
+  sync.atAdd(completed, 1:s64)
+  result_29 = sync.brWait(barrier)
+  result_29 == true
+  sync.atAdd(completed, 1:s64)
+  result_30 = sync.brWait(barrier)
+  result_30 == true
+  sync.atAdd(completed, 1:s64)
+  result_31 = sync.brWait(barrier)
+  result_31 == true
+  sync.atAdd(completed, 1:s64)
+  result_32 = sync.brWait(barrier)
+  result_32 == true
+  sync.atAdd(completed, 1:s64)
+  result_33 = sync.brWait(barrier)
+  result_33 == true
+  sync.atAdd(completed, 1:s64)
+  result_34 = sync.brWait(barrier)
+  result_34 == true
+  sync.atAdd(completed, 1:s64)
+  result_35 = sync.brWait(barrier)
+  result_35 == true
+  sync.atAdd(completed, 1:s64)
+  result_36 = sync.brWait(barrier)
+  result_36 == true
+  sync.atAdd(completed, 1:s64)
+  result_37 = sync.brWait(barrier)
+  result_37 == true
+  sync.atAdd(completed, 1:s64)
+  result_38 = sync.brWait(barrier)
+  result_38 == true
+  sync.atAdd(completed, 1:s64)
+  result_39 = sync.brWait(barrier)
+  result_39 == true
+  sync.atAdd(completed, 1:s64)
+  result_40 = sync.brWait(barrier)
+  result_40 == true
+  sync.atAdd(completed, 1:s64)
+  OK

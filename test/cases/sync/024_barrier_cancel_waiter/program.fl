@@ -1,0 +1,35 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.lock(shared)
+  cancelled = task.spawn(#waiter, shared)
+  delayed = task.spawn(#delayed_waiter, shared)
+  barrier = sync.brCreate([cancelled, delayed])
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+
+  task.wait(cancelled)
+  task.wait(delayed)
+  result = channel.var(shared, 'delayed_result')
+  state = sync.brState(barrier)
+  close_result = sync.brClose(barrier)
+  io.outln(result)
+  io.outln(state)
+  io.outln(close_result)
+  OK
+
+#waiter(shared)
+  barrier = channel.var(shared, 'barrier')
+  result = sync.brWait(barrier)
+  channel.set(shared, 'cancelled_result', result)
+  OK
+
+#delayed_waiter(shared)
+  task.sleep(1000)
+  barrier = channel.var(shared, 'barrier')
+  result = sync.brWait(barrier)
+  channel.set(shared, 'delayed_result', result)
+  OK

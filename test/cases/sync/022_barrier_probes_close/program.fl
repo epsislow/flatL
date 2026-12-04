@@ -1,0 +1,41 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.lock(shared)
+  waiter = task.spawn(#waiter, shared)
+  failer = task.spawn(#failer)
+  barrier = sync.brCreate([waiter, failer])
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+
+  generation_before = sync.brGen(barrier)
+  state_before = sync.brState(barrier)
+  task.wait(failer)
+  state_after = sync.brState(barrier)
+  task.wait(waiter)
+  waiter_result = channel.var(shared, 'waiter_result')
+  close_result = sync.brClose(barrier)
+  channel.set(shared, 'generation_before', generation_before)
+  channel.set(shared, 'state_before', state_before)
+  channel.set(shared, 'state_after', state_after)
+  channel.set(shared, 'close_result', close_result)
+  channel.set(shared, 'waiter_result', waiter_result)
+  io.outln(generation_before)
+  io.outln(state_before)
+  io.outln(state_after)
+  io.outln(waiter_result)
+  io.outln(close_result)
+  OK
+
+#waiter(shared)
+  barrier = channel.var(shared, 'barrier')
+  result = sync.brWait(barrier)
+  channel.set(shared, 'waiter_result', result)
+  OK
+
+#failer
+  task.sleep(5)
+  FAIL

@@ -2641,3 +2641,94 @@ Archive 565 adds `sync#016`, running the 12-reader/1-writer RWLock workload thro
 ## Sync Phase II RWLock completion — Archive 566 (2026-12-04)
 
 Archive 566 completes the final RWLock API/lifecycle audit. Direct numeric RWLock IDs passed to `task.spawn()` now pin the handle immediately, before the child first uses it; references are released on every terminal task path. Task-creation rollback now releases partially registered mutex/Resource/RWLock references. `rwState()` reports `sync.rw.handle.invalid` consistently for a closed/unknown handle. Added `sync#017` (spawn-reference lifetime) and `sync#018` (invalid-state-handle diagnostic), both covering cooperative and native worker-pool execution. Added complete `sync.rw*` documentation and updated generated docs. Validation: `make -j2` PASS; `sync[10-18]` 9/9 PASS; full `sync` suite 18/18 PASS; `make docs` PASS (84 sections). The full FLVM suite was not run. Phase II RWLock is complete; next is Barrier (`sync.br`). Actual `emcc` WASM/browser verification remains a portability follow-up because `emcc` is unavailable; the host no-pthreads shim passes.
+
+
+## Sync Phase II Barrier — Archive 567 (2026-12-04)
+
+Plan 150 now specifies the Barrier wait graph as a directed bipartite graph
+with task vertices and a generation-scoped group vertex. Arrived participants
+point to the group; the group points only to not-yet-arrived participants.
+This prevents intentional rendezvous from appearing as a peer cycle while
+retaining real external-cycle detection through resources held by arrived
+participants. Seven deterministic graph acceptance cases are defined. Archive
+567 is design-only: no public Barrier API/runtime implementation is claimed.
+Next: implement typed task/group wait-graph traversal and its tests before
+adding `sync.br*` native callbacks.
+
+
+## Sync Phase II Barrier — Archive 570 (2026-12-04)
+
+Archive 570 adds and tests the isolated internal Barrier generation state
+machine (fixed cohort, reusable generations, permanent BROKEN state). The
+component is not yet wired into scheduler parking/wakeup, runtime registry,
+terminal cleanup or the public `sync.br*` API. Next milestone: runtime
+integration and live generation wait-graph edges, then `brCreate`/`brWait`.
+
+
+## Sync Phase II Barrier — Archive 571 (2026-12-04)
+
+Archive 571 adds the first public scheduler-integrated Barrier operations:
+`sync.brCreate(taskIds)` and `sync.brWait(barrierId)`. The runtime owns a fixed
+cohort registry and parks/wakes participants through the scheduler ready queue.
+The final arrival advances the generation and wakes all waiters; retries
+consume the completed generation result exactly once. Active barriers break
+permanently when a participant becomes terminal, and live generation
+hyper-edges participate in typed wait-graph cycle detection. Added
+`sync#021`, covering two successful generations in cooperative and native
+worker-pool modes. Validation: `make -j2` PASS; `sync#021` PASS; full `sync`
+suite 21/21 PASS. `brGen`, `brState`, `brClose`, expanded BROKEN/cancellation
+coverage, and sanitizer stress remain next.
+
+
+#### Archive 572 — Barrier probes and safe close
+
+Implemented `sync.brGen`, `sync.brState`, and `sync.brClose`. The probes are
+read-only and observer-accessible. Generation is zero-based; state is ACTIVE
+or BROKEN. Close is conservative in this stage: only a BROKEN barrier with no
+remaining waiters can be closed; ACTIVE barriers are rejected because live
+cohort members may still retain usable handles. Added `sync#022` for participant
+FAIL, permanent BROKEN, waiter false result, probes, and close. Validation:
+full `sync` suite 22/22 PASS; `make -j2` and `make docs` PASS. Next: broaden
+participant PANIC/cancellation and multi-waiter BROKEN coverage, then Barrier
+stress and sanitizers.
+
+
+#### Archive 573 — Barrier terminal fan-out and close policy validation
+
+Added three focused cases: `sync#023` validates that a PANIC participant
+permanently breaks the Barrier and wakes multiple parked waiters with `false`;
+`sync#024` validates native worker-pool cancellation of a participant parked in
+`brWait`; and `sync#025` validates that `brClose` on ACTIVE fails with
+`sync.br.close-busy` without mutating the Barrier. All three pass. Validation:
+`make -j2` PASS; full `sync` suite 25/25 PASS; `make docs` PASS (84 sections).
+Next: Barrier stress and sanitizer coverage, mixed Mutex/Resource Lock/RWLock
+wait-graph cycles, and no-pthreads/WASM portability. Full FLVM suite not run.
+
+
+#### Archive 574 — Barrier generation stress and independent cohorts
+
+Added reusable-generation stress at 4, 8, and 16 participants, plus two
+independent Barrier cohorts interoperating with Mutex, Resource Lock, RWLock,
+and Atomic. Each stress case repeats five fresh runtimes in cooperative and
+native worker-pool modes. Validation: `make -j2` PASS; full sync suite 29/29 PASS; `make docs` PASS
+(84 sections). The full FLVM suite was not run. The focused ASan+UBSan attempt
+exceeded the 300-second limit during build/test; TSan was not run. A stronger
+mixed ordering with contended RWLock writers between Barrier waits was not
+accepted: it produced `sync.br.deadlock` and remains an open wait-graph
+composition investigation. Next: isolate that interaction, then run Barrier
+ASan/UBSan/TSan and no-pthreads/WASM validation.
+
+
+#### Archive 575 — Barrier/RWLock wait-graph composition
+
+Investigated the mixed Barrier + contended RWLock `sync.br.deadlock` observed
+in Archive 574. Added a deterministic acyclic cross-cohort wait-chain test
+(`sync#030`) that must be accepted, and a deterministic real-cycle test
+(`sync#031`) that must be rejected with `sync.br.deadlock`, break the Barrier,
+and allow the surviving RWLock waiter to recover and complete. Both pass in
+cooperative and native worker-pool modes over ten fresh runtime repetitions.
+The existing typed wait-graph implementation needed no change: the original
+reported cycle was genuine, while the acyclic chain is correctly accepted.
+Validation: `make -j2` PASS; full sync suite 31/31 PASS; `make docs` PASS
+(84 sections). Remaining: Barrier sanitizers, actual Emscripten/WASM
+validation, and final Barrier lifecycle/API audit.

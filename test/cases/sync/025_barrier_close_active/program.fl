@@ -1,0 +1,42 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  channel.lock(shared)
+  first = task.spawn(#waiter, shared, 'first_result')
+  second = task.spawn(#waiter, shared, 'second_result')
+  failer = task.spawn(#failer)
+  barrier = sync.brCreate([first, second, failer])
+  probe = task.spawn(#active_close_probe, barrier)
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+
+  task.wait(probe)
+  task.wait(first)
+  task.wait(second)
+  task.wait(failer)
+  state = sync.brState(barrier)
+  close_result = sync.brClose(barrier)
+  first_result = channel.var(shared, 'first_result')
+  second_result = channel.var(shared, 'second_result')
+  io.outln(first_result)
+  io.outln(second_result)
+  io.outln(state)
+  io.outln(close_result)
+  OK
+
+#waiter(shared, result_key)
+  barrier = channel.var(shared, 'barrier')
+  result = sync.brWait(barrier)
+  channel.set(shared, result_key, result)
+  OK
+
+#failer
+  task.sleep(5)
+  FAIL
+
+#active_close_probe(barrier)
+  sync.brClose(barrier)
+  OK

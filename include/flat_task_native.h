@@ -5,6 +5,7 @@
 #include "flat_value.h"
 #include "vm.h"
 #include <stdint.h>
+#include <stddef.h>
 
 #include "flat_runtime_event.h"
 
@@ -119,6 +120,17 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_wg_close)(void *user, uint64_t task_id, uint64_t wait_group_id);
     int (*sync_wg_wait)(void *user, uint64_t task_id, uint64_t wait_group_id,
                         FlatSyncWaitGroupResult *out_result);
+    /* br_wait: 0=completed, 1=waiting/retry, 2=permanently broken,
+     * negative=invalid participant/handle or deadlock. */
+    int (*sync_br_create)(void *user, uint64_t task_id,
+                          const uint64_t *participant_ids, size_t participant_count,
+                          uint64_t *out_barrier_id);
+    int (*sync_br_wait)(void *user, uint64_t task_id, uint64_t barrier_id);
+    /* br_gen: 0=success; br_state: 0=ACTIVE, 1=BROKEN; br_close: 0=closed,
+     * -2=invalid handle, -3=active barrier or waiters remain. */
+    int (*sync_br_gen)(void *user, uint64_t task_id, uint64_t barrier_id, uint64_t *out_generation);
+    int (*sync_br_state)(void *user, uint64_t task_id, uint64_t barrier_id, int *out_state);
+    int (*sync_br_close)(void *user, uint64_t task_id, uint64_t barrier_id);
     /* oc_enter: 0=already DONE, 1=caller owns initialization, 2=waiting/retry,
      * negative=invalid/recursive/closed. oc_complete publishes successful
      * normal return from the initializer block. */

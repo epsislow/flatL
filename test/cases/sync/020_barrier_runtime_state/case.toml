@@ -1,0 +1,8 @@
+suite = "sync"
+id = 20
+desc = "barrier fixed cohort, generation completion, waiter retry consumption, and permanent broken state"
+kind = "exec"
+
+cmd = "make -s test-barrier-runtime-state TEST_BIN={tmp}/barrier_runtime_state_test && {tmp}/barrier_runtime_state_test"
+expect_exit = 0
+stdout_contains = "barrier-runtime-state-ok cases=9 generations=reusable broken=permanent"

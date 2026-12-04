@@ -1,0 +1,8 @@
+suite = "sync"
+id = 19
+desc = "typed Task and Barrier-Generation wait graph preserves group waits without false peer cycles"
+kind = "exec"
+
+cmd = "make -s test-barrier-wait-graph TEST_BIN={tmp}/barrier_wait_graph_test && {tmp}/barrier_wait_graph_test"
+expect_exit = 0
+stdout_contains = "barrier-wait-graph-ok cases=7 typed_vertices=task+generation"

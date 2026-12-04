@@ -1,0 +1,41 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  rwlock = sync.rwCreate()
+  ready = sync.atCreate(0:s64)
+  channel.lock(shared)
+  owner = task.spawn(#owner_worker, shared, rwlock, ready)
+  waiter = task.spawn(#waiter_worker, shared, rwlock, ready)
+  barrier = sync.brCreate([owner, waiter])
+  channel.set(shared, 'barrier', barrier)
+  channel.unlock(shared)
+  task.wait(owner)
+  task.wait(waiter)
+  state = sync.brState(barrier)
+  channel.set(shared, 'barrier_state', state)
+  sync.rwClose(rwlock)
+  sync.brClose(barrier)
+  OK
+
+#owner_worker(shared, rwlock, ready)
+  barrier = channel.var(shared, 'barrier')
+  sync.rwWriteLock(rwlock)
+  sync.atStore(ready, 1:s64)
+  task.sleep(20)
+  result = sync.brWait(barrier)
+  result == true
+  sync.rwWriteUnlock(rwlock)
+  OK
+
+#waiter_worker(shared, rwlock, ready)
+  barrier = channel.var(shared, 'barrier')
+  task.sleep(5)
+  sync.rwWriteLock(rwlock)
+  sync.rwRecover(rwlock)
+  sync.rwWriteUnlock(rwlock)
+  result = sync.brWait(barrier)
+  result == false
+  OK
