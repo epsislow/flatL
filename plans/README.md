@@ -325,3 +325,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 
 - [150 — Sync Phase II: Read/Write Lock and Barrier design](150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md): approved `rw`/`br` APIs, reader batching/writer fairness, abandoned-writer poisoning, fixed task-ID Barrier cohorts, `brGen`/`brState` probes and permanent broken-barrier behavior.
+- [151 — In-Process Task Message Queues](151_IN_PROCESS_MESSAGE_QUEUES_DESIGN.md): approved V1 design for bounded FIFO producer/consumer queues, scheduler-aware backpressure, ACK/NACK, `NO_REPLY` recovery (`mq.getNRs`, `mq.getById`), producer send-locking and runtime-owned handle lifetime; implementation pending.

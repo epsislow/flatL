@@ -2781,3 +2781,47 @@ Corrected `flvm#166` to copy the example config and apply mode `0600` before its
 first secret-bearing config validation. Validation: focused `flvm[15,120,137,156,159,164,166]`
 7/7 PASS; `flvm[137,156,159,164]` repeated five times, all PASS; `make -j2`
 and `make docs` PASS (84 sections). Full FLVM suite not rerun here.
+
+
+## In-process message queues — Archive 582 approved V1 design (2026-12-04)
+
+Sync Phase II (RWLock + Barrier) is implemented and validated through the
+focused suite. The user confirmed the FLEditor WASM build succeeds after the
+Archive 579 link-manifest fix and committed the Archive 580 FLVM regression
+fixes after the full local test run.
+
+Archive 582 updates [Plan 151](151_IN_PROCESS_MESSAGE_QUEUES_DESIGN.md) with
+the approved V1 contract for a separate runtime-owned `mq` module. The queue
+is bounded FIFO with scheduler-aware backpressure, manual ACK/NACK, stable
+message IDs, non-destructive inspection, READY/IN_FLIGHT/ABANDONED states and
+manual recovery of abandoned deliveries. A task ending with OK, FAIL, PANIC or
+CANCEL without ACK/NACK moves its deliveries to ABANDONED; there is no silent
+drop and no automatic retry loop. ACK deletes the queue-owned copy and frees
+capacity. Capacity includes all three message states.
+
+Administrative APIs include `mq.count`, non-destructive `mq.get`, `mq.drop`
+(READY + ABANDONED only), `mq.state`, `mq.getAbandoned`, `mq.getMessage`,
+`mq.requeue` and `mq.discard`. `mq.sendLock` / `mq.sendUnlock` pause/resume
+producers. `mq.close` releases the resource and invalidates its handle, in
+accordance with FlatL `close()` convention; no `mq.destroy` or graceful
+close/drain state is planned. Batch enqueue and atomic queue-to-queue move are
+later phases.
+
+Archive 582 is design-only. Next implement the bounded FIFO core and its
+scheduler integration, then ACK/NACK/ABANDONED lifecycle, followed by stress,
+sanitzer and cooperative WASM/native worker-pool validation. Keep the new
+module separate from scheduler dispatch, `task.spawnFor()` event queues and
+Channel transactions.
+
+
+#### Archive 583 — MQ V1 status and inspection naming refinement
+
+Refined the approved Plan 151 terminology without changing queue behavior. The
+terminal state for a delivery whose consumer task exits without ACK/NACK is now
+`NO_REPLY` (not `ABANDONED`): the payload is valid but has received no explicit
+consumer response. `mq.getNRs(queue, count)` lists the IDs and metadata for these
+messages, and `mq.getById(queue, messageId)` returns an independent payload
+copy. Manual recovery and removal remain `mq.requeue()` and `mq.discard()`.
+The state is still retained, consumes capacity, is not delivered automatically,
+and is never silently deleted. This is a documentation-only naming checkpoint;
+no runtime implementation is included.

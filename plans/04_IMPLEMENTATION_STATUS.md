@@ -3940,3 +3940,43 @@ remains unverified in this environment.
 - Validation: focused `flvm[15,120,137,156,159,164,166]` 7/7 PASS;
   `flvm[137,156,159,164]` repeated five times, all PASS; `make -j2` and
   `make docs` PASS (84 sections). Full FLVM suite not rerun in this archive.
+
+
+## In-process message queues — Archive 582 approved V1 design (2026-12-04)
+
+- Plan 151 is now an approved V1 contract for a separate runtime-owned `mq`
+  module. It remains documentation/design only; no `mq` native API or runtime
+  implementation exists yet.
+- ACK permanently deletes the queue-owned payload and frees capacity. NACK
+  either requeues or discards. If a consumer task ends with OK, FAIL, PANIC or
+  CANCEL without settling its deliveries, those messages become ABANDONED;
+  they are not silently lost and are not automatically requeued.
+- ABANDONED messages are listed by `mq.getAbandoned()`, payload copies are
+  retrieved by `mq.getMessage(queue, messageId)`, and manual recovery/removal
+  uses `mq.requeue()` / `mq.discard()`. Stable message IDs are preserved.
+- Capacity counts READY + IN_FLIGHT + ABANDONED. `mq.count()` counts READY;
+  `mq.get()` is a non-destructive FIFO snapshot including IDs; `mq.drop()`
+  removes READY and ABANDONED while preserving IN_FLIGHT; `mq.state()` reports
+  all message states, capacity, waiters and statistics.
+- `mq.sendLock()` / `mq.sendUnlock()` pause/resume producers without closing
+  the queue. `mq.close()` follows FlatL's resource-release convention and
+  invalidates the handle; there is no `mq.destroy()` or graceful close/drain.
+  Close is rejected while messages, waiters, lock ownership or other task
+  references remain.
+- Batch enqueue and atomic queue-to-queue move are later phases. Existing
+  scheduler ready queue, `task.spawnFor()` event queues and Channel transactions
+  retain their independent contracts.
+- Next: implement the bounded queue core from the approved contract, then
+  delivery settlement/abandonment, lifecycle stress and WASM/native validation.
+
+
+## MQ V1 terminology refinement — Archive 583 (2026-12-04)
+
+- Updated approved Plan 151 terminology: `ABANDONED` is now `NO_REPLY`. This
+  describes an unsettled delivery whose consumer task terminated without an
+  explicit ACK/NACK; it does not imply that the message payload is invalid.
+- Renamed the metadata/ID listing operation to `mq.getNRs(queue, count)` and
+  payload lookup to `mq.getById(queue, messageId)`. `mq.requeue()` and
+  `mq.discard()` retain their approved behavior.
+- This is a documentation-only revision to Archive 582's approved V1 design.
+  No MQ runtime code or public native API has been implemented yet.
