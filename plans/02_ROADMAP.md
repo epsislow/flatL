@@ -2758,3 +2758,12 @@ Focused sync ranges through `sync#033`, `make -j2`, and `make docs` pass. Remain
 validation: actual `emcc`/browser execution for the cooperative WASM path and a
 focused final public API/documentation review. Full FLVM suite remains intentionally
 unrun.
+
+
+#### Archive 579 — FLEditor WASM Barrier link manifest
+
+Fixed the Emscripten linker inputs: `Makefile.wasm` now includes the Barrier
+runtime and typed wait-graph implementation files required by `flat_runtime.c`.
+The source archive includes `Makefile.wasm`. The dry-run and cooperative host
+branch compile pass, and `sync[32]` passes. Actual Emscripten/browser validation
+is still pending in an environment with `emcc`.

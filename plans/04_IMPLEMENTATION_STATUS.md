@@ -3910,3 +3910,15 @@ and the real mixed-lock cycle (`sync#031`). TSan helped expose and fix a
 `sync#024` cancellation precondition were tightened. Focused sync ranges through
 `sync#033`, `make -j2`, and `make docs` pass. Full FLVM and actual Emscripten/browser
 execution remain unrun.
+
+
+## FLEditor WASM Barrier link fix — Archive 579 (2026-12-04)
+
+The Emscripten source manifest omitted the new Barrier and typed wait-graph
+translation units while including `flat_runtime.c`, producing undefined
+references to `flat_runtime_barrier_*` and `flat_wait_graph_*`. Added
+`src/common/flat_wait_graph.c` and `src/common/flat_runtime_barrier.c` to
+`Makefile.wasm`'s `VM_SRC`. Also ensured `Makefile.wasm` is included in the
+source archive. The WASM dry-run contains both units, the cooperative branch
+build target compiles, and `sync[32]` passes. Actual `emcc` link/browser run
+remains unverified in this environment.

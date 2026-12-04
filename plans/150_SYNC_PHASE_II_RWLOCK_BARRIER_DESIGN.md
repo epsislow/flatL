@@ -784,3 +784,18 @@ validated.
   sanitizer coverage above passed in focused binaries. Full FLVM suite not run.
   Actual `emcc`/browser execution remains open; `sync#032` is still only the
   cooperative host-compiler portability shim.
+
+## Archive 579 — WASM Barrier/Wait Graph link integration (2026-12-04)
+
+- Fixed the FLEditor Emscripten source list in `Makefile.wasm`: `VM_SRC` now
+  links `src/common/flat_wait_graph.c` and `src/common/flat_runtime_barrier.c`
+  alongside `flat_runtime.c`. The runtime's Barrier and deadlock-detection
+  references therefore have their defining translation units in the WASM link.
+- The root archive now explicitly includes `Makefile.wasm`; it must not be
+  omitted from source archives because the top-level `Makefile` invokes it for
+  `fleditor-wasm` and `rebuild`.
+- Validation in this environment: `make -f Makefile.wasm -n EMCC=echo
+  fleditor-wasm` lists both source files; `make test-runtime-barrier-wasm-branch`
+  compiles the cooperative branch; `bin/run_tests 'sync[32]' -v` passes.
+  Actual Emscripten linking/browser execution is still pending because `emcc`
+  is not installed in this environment.
