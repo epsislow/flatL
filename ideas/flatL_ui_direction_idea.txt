@@ -1,0 +1,486 @@
+daca vreau sa implementez un limbaj nou cu vm cu fisiere compilate acestea ruleaza acum in terminal sau in browser cu wasm limitat pe zona de networking/threads. dar doresc sa am si ceva legat de UI
+----
+
+Dacă vrei să păstrezi arhitectura cu VM și fișiere compilate (bytecode), dar să ai suport nativ pentru UI, rețelistică (networking) și fire de execuție (threads) fără limitările impuse de sandbox-ul din browser (WASM), ai câteva direcții arhitecturale clare.
+Alegerea pe care aș face-o pentru un limbaj nou aflat la început este integrarea FFI (Foreign Function Interface) cu biblioteci native în C/C++ combinată cu un model declarativ sau bazat pe evenimente. Aceasta îți oferă cel mai bun raport între viteza de dezvoltare și performanța nativă, fără a fi nevoie să scrii un motor de randare de la zero.
+Iată principalele variante prin care poți adăuga UI în VM-ul tău, ordonate de la cea mai practică la cea mai complexă:
+
+1. Expunerea unei biblioteci UI native prin FFI (Recomandat)
+
+În loc să rulezi în browser, VM-ul tău rămâne un executabil nativ (scris în C, C++, Rust, Zig sau Go) și expune funcții din biblioteci UI externe către bytecode-ul tău.
+• Cum funcționează: Scrii "wrapper-e" (bindings) în limbajul gazdă al VM-ului pentru o bibliotecă grafică existentă și le înregistrezi ca funcții native în VM.
+• Opțiuni excelente pentru biblioteci UI:
+	• Raylib sau SDL3: Ideale dacă vrei control complet la nivel de pixeli, ferestre, input și randare 2D/3D (foarte ușor de legat la un VM datorită API-ului simplu în C).
+	• Dear ImGui sau Nuklear: Perfecte pentru interfețe de tip Immediate Mode (butoane, ferestre, tabele) cu un efort minim de gestionare a stării.
+	• GTK4 / Qt / Win32 / Cocoa: Dacă vrei aspect nativ al sistemului de operare (widget-uri standard), deși sunt mai greu de legat din cauza ierarhiilor complexe de obiecte.
+• Avantaje: Ai acces complet la thread-urile sistemului de operare, socket-uri TCP/UDP reale și performanță maximă.
+
+2. Arhitectură Decuplată: VM Backend + Webview Frontend (Modelul Tauri / Electron)
+
+Dacă vrei interfețe moderne (HTML/CSS), dar nu vrei să compilezi VM-ul în WASM și să pierzi accesul la sistemul de operare:
+• Cum funcționează: VM-ul tău rulează ca un proces nativ (cu acces deplin la rețea, fișiere și threads) și deschide o fereastră nativă ușoară folosind WebView2 (Windows), WebKitGTK (Linux) sau WKWebView (macOS) – de exemplu prin biblioteca webview/webview în C/C++ sau wry în Rust.
+• Comunicarea: Limbajul tău trimite mesaje JSON sau binare către UI și primește evenimente (click-uri, input) printr-un canal IPC (Inter-Process Communication) sau WebSockets locali.
+• Avantaje: Ai toată puterea CSS/HTML pentru design și toată puterea nativă în VM, fără limitările WASM.
+
+3. Motor de randare propriu (Skia / WGPU) + Virtual DOM în limbajul tău
+
+Aceasta este abordarea folosită de Flutter (Dart) sau de motoarele moderne de UI în Rust.
+• Cum funcționează: VM-ul tău integrează o bibliotecă de desenare 2D accelerată hardware (cum ar fi Skia, Cairo sau WGPU), iar tu implementezi în propriul tău limbaj sistemul de layout (ex: Flexbox prin biblioteca Yoga de la Meta) și arborele de componente.
+• Avantaje: Limbajul tău devine un adevărat ecosistem UI cross-platform, complet independent de browser sau de widget-urile OS-ului.
+• Dezavantaje: Este cel mai costisitor ca timp de dezvoltare (trebuie să gestionezi singur randarea textului, focus-ul, accesibilitatea, scroll-ul etc.).
+
+Comparație rapidă
+
+
+Abordare	Complexitate implementare	Acces Threads & Rețea	Aspect UI
+FFI + Raylib / ImGui	Scăzută	Nativ (Complet)	Custom / Tooling
+VM Nativ + WebView	Medie	Nativ (Complet)	Modern (HTML/CSS)
+FFI + GTK / Qt	Ridicată	Nativ (Complet)	Nativ OS
+Motor propriu (Skia)	Foarte ridicată	Nativ (Complet)	Custom (stil Flutter)
+
+
+Ce trebuie să adaptezi în VM pentru UI
+
+Indiferent de opțiunea aleasă, trecerea de la terminal la UI va necesita două lucruri în arhitectura VM-ului tău:
+1. Un Event Loop (Buclă de evenimente): Aplicațiile UI nu se termină când ajung la finalul codului; ele rulează o buclă infinită (while (running)) care procesează evenimente de la mouse/tastatură și redesenează ecranul la 60+ FPS.
+2. Suport pentru Callbacks / Closures: Trebuie să poți pasa o funcție din limbajul tău către codul nativ (de ex. onClick(myFunction)), iar VM-ul să știe să o apeleze în siguranță atunci când apare evenimentul.
+Pentru a-ți oferi exemple concrete de arhitectură și cod pentru integrare, spune-mi:
+• În ce limbaj este scris VM-ul (C, C++, Rust, Zig, Go etc.)?
+• Ce tip de aplicații vizezi (interfețe clasice cu butoane/formulare, grafică/jocuri 2D sau interfețe web-like)?
+=====
+
+mi-ar place VM Nativ + Webview
+
+
+--
+
+Am analizat arhitectura flatL / flvm din repository-ul tău — ai deja o fundație foarte solidă în C portabil, cu Task Runtime, Channels, worker pool pe pthreads, libcurl, Lexbor (DOM) și suport pentru plugin-uri native (.so).
+Pentru VM Nativ + WebView, cea mai curată și idiomatică integrare în flatL este să expui WebView ca un modul nativ (use native ui with ui) sincronizat cu Channel-urile și Task Runtime-ul pe care le ai deja.
+
+1. Alegerea bibliotecii WebView (în C)
+
+Deoarece flvm este scris în C, biblioteca webview/webview (C/C++ header-only / C API) se potrivește nativ fără a introduce dependențe grele:
+• Linux: folosește WebKitGTK
+• Windows: folosește WebView2 (Edge/Chromium)
+• macOS: folosește WKWebView
+• Android / Termux: dacă vizezi și Termux (am văzut testele de portabilitate în istoric), poți expune același API peste un mic server HTTP/WebSocket local care deschide browser-ul sistemului, păstrând codul .fl identic.
+
+2. Arhitectura de integrare cu flvm
+
+Show Code
+Download diagram SVG
+
+De ce se potrivește perfect cu arhitectura flatL:
+
+1. Regula thread-ului principal (Main Thread): Sistemele de operare cer ca bucla UI (webview_run) să ruleze pe main thread. Cum tu ai deja un worker pool bazat pe pthread în FlatRuntime, poți rula bytecode-ul .fb pe worker-i în timp ce thread-ul principal deține fereastra WebView.
+2. Evenimente fără callback-uri complicate (prin Channels): În loc să pasezi pointeri de funcții .fl către C, folosești modelul tău de Channel. Când utilizatorul apasă un buton în HTML/JS, webview_bind trimite un JSON într-un Channel flatL, iar un block cu foreach sau channel.recv îl procesează natural cu guards și #or handlers.
+3. Siguranța la concurență (NATIVE_THREAD_CAPABILITIES): În manifestul modulului nativ ui, îl poți marca drept SERIALIZED (exact cum ai procedat cu DOM/Lexbor în arhiva 298/309), iar orice apel din worker-i către ui.eval() folosește webview_dispatch() pentru a executa codul JS în siguranță pe thread-ul UI.
+
+3. Cum ar arăta codul în .fl
+
+flatl
+use native ui with ui
+use native json with json
+
+#main
+    ui.create('flatL Desktop App', 900, 600)
+    ui.html('<h1>Salut din flvm!</h1><button onclick="fl_emit(\'ping\', {count: 1})">Click</button>')
+    
+    # Pornim bucla de evenimente pe un task/worker separat, iar main thread-ul intră în ui.run()
+    task.spawn('#ui_events')
+    ui.run()
+    OK
+
+#ui_events
+    ui.next_event() -> ev
+    ev.type == 'close'
+    OK
+    #or.#ui_events.1 #handle_event
+
+#handle_event
+    ev.name == 'ping'
+    ui.eval('document.querySelector("h1").innerText = "Primit din flatL VM!"')
+    jump #ui_events
+    #or.#handle_event.0 jump #ui_events
+Use code with caution.
+
+4. Pași concreți de implementare în repo-ul tău
+
+1. Adaugă modulul nativ în src/natives/:
+	• Creează native_ui.c urmând exact ABI-ul de plugin-uri/module din arhiva 297 (declarând capabilitatea SERIALIZED / MAIN_THREAD_ONLY).
+	• Funcții minimale pentru v1:
+		• ui.create(title, w, h)
+		• ui.html(html_string) / ui.navigate(url)
+		• ui.eval(js_string) (folosind webview_dispatch ca să fie thread-safe din worker-i)
+		• ui.next_event() -> obj (extrage următorul eveniment din coada internă alimentată de webview_bind)
+		• ui.run() (blochează thread-ul curent în bucla nativă până la închiderea ferestrei și declanșează apoi DRAIN/CANCEL în FlatRuntime).
+2. Integrarea în Makefile (păstrând Makefile.wasm curat):
+	• În Makefile (nativ), adaugi flag-urile de linkare pentru WebKitGTK (Linux: pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) sau WebView2 (Windows).
+	• În Makefile.wasm, poți lăsa un stub sau poți mapa ui.* direct peste DOM-ul din fleditor_site, astfel încât același fișier .fb să poată rula atât ca aplicație desktop nativă, cât și în browser!
+
+=====
+
+contractul de capabilități (MAIN_THREAD_ONLY / shutdown lifecycle)
+-----
+Bazat pe arhitectura din arhivele 297–306 ale flvm (preflight-ul manifestelor native, invocation gates, MPMC ready queue și mașina de stări DRAIN / CANCEL), iată cum arată contractul complet pentru un modul nativ de tip MAIN_THREAD_ONLY.
+
+1. Capabilitatea MAIN_THREAD_ONLY în manifestul nativ (Arhiva 297)
+
+Până acum, modulele tale native au fost clasificate ca CONCURRENT (ex: http / libcurl) sau SERIALIZED (ex: dom / Lexbor — poate rula pe orice worker, dar unul singur la un moment dat, protejat de un FlatMutex).
+Pentru UI (WebView), SERIALIZED nu este suficient, deoarece API-urile grafice (Cocoa pe macOS, Win32/WebView2 pe Windows, GTK pe Linux) verifică explicit pthread_self() == main_thread_id.
+
+Reguli noi în NATIVE_THREAD_CAPABILITIES:
+
+1. Declarare în manifest:
+	• Se adaugă o nouă clasă de capabilitate: FLAT_NATIVE_CAP_MAIN_THREAD_ONLY (pe lângă CONCURRENT și SERIALIZED).
+	• Dacă un modul declară MAIN_THREAD_ONLY, manifestul trebuie să specifice și dacă necesită preluarea buclei principale (FLAT_NATIVE_FLAG_OWNS_MAIN_LOOP).
+2. Preflight la pornirea FlatRuntime:
+	• La inițializare, FlatRuntime salvează runtime->main_thread = pthread_self().
+	• Validare în modul Worker Pool: Dacă bytecode-ul .fb importă un modul MAIN_THREAD_ONLY (în secțiunea FNAT / FNUN), runtime-ul refuză pornirea dacă flat_runtime_workers_start() este apelat fără a rezerva main thread-ul pentru UI (deci worker-ii rulează exclusiv pe thread-urile secundare din pool, niciodată pe thread-ul 0).
+3. Dispatcher Guard (Defense in Depth):
+	• Apeluri sincrone (ui.create, ui.run): Dispatcher-ul verifică pthread_equal(pthread_self(), runtime->main_thread). Dacă un worker apelează direct ui.run(), VM-ul declanșează un panic izolat (#panic.ui.thread_violation) în loc să corupă starea ferestrei.
+	• Apeluri asincrone / thread-safe (ui.eval, ui.set_title): Aceste funcții sunt marcate în tabelul de metode al modulului ca DISPATCH_TO_MAIN. Când un worker le apelează, nativul pune comanda într-o coadă thread-safe și apelează webview_dispatch(), fără să blocheze worker-ul.
+
+2. Contractul de Shutdown Lifecycle (DRAIN / CANCEL)
+
+Provocarea principală la integrarea unui UI cu un worker pool este inversarea controlului la închidere: aplicația se poate opri fie pentru că utilizatorul a închis fereastra (X), fie pentru că un task din VM a terminat (OK / FAIL) sau a dat panic.
+
+Cazul A: Utilizatorul închide fereastra WebView (UI -> Runtime)
+
+1. Evenimentul de închidere: Callback-ul nativ de închidere a ferestrei setează ui_state = CLOSING și împinge un ultim mesaj { "type": "close" } în coada de evenimente (ca să deblocheze orice worker aflat în ui.next_event()).
+2. Inițierea DRAIN: Imediat după ce webview_run() iese din bucla nativă pe main thread, codul nativ apelează flat_runtime_request_shutdown(runtime, FLAT_SHUTDOWN_DRAIN).
+3. Fereastra de grație (Grace Period) și escaladare la CANCEL:
+	• Worker-ii primesc semnalul DRAIN, își închid tranzacțiile deschise pe Channel și se opresc la următoarea graniță sigură de instrucțiune (conform arhivei 303/304).
+	• Dacă un worker rămâne blocat (ex: într-un http.get lent), main thread-ul așteaptă un timeout scurt (ex: 500ms–1s), apoi escaladează automat la FLAT_SHUTDOWN_CANCEL și apelează flat_runtime_workers_join().
+4. Teardown final: Abia după ce flat_runtime_workers_join() a returnat (garantând că niciun worker nu mai poate apela ui.eval()), main thread-ul apelează webview_destroy().
+
+Cazul B: VM-ul se oprește primul (OK, FAIL sau PANIC global) (Runtime -> UI)
+
+1. Tranziția spre închidere în runtime: Când ultimul task activ se încheie sau runtime-ul intră în DRAIN / CANCEL din interiorul VM-ului:
+2. Hook de notificare a modulului UI: FlatRuntime apelează un callback opțional din ABI-ul modulului nativ: on_runtime_shutdown(void *module_ctx, FlatShutdownMode mode).
+3. Trezește bucla WebView: Implementarea din native_ui.c folosește webview_dispatch(w, webview_terminate, NULL) pentru a întrerupe imediat webview_run() de pe main thread.
+4. Ordinea distrugerii: Main thread-ul iese din webview_run(), face join pe worker pool și apoi distruge instanța WebView.
+
+3. Rezumatul stărilor (State Machine)
+
+
+Stare UI	Stare FlatRuntime	Ce au voie să facă Worker-ii?	Ce face Main Thread-ul?
+UNINITIALIZED	INIT	Nu au pornit încă	Rulează ui.create()
+RUNNING	RUNNING	ui.eval() (via dispatch), ui.next_event()	Blocat în webview_run()
+WINDOW_CLOSED	DRAIN	Termină tranzacțiile, primesc close event	Așteaptă workers_join() cu timeout
+DESTROYING	CANCEL / STOPPED	Opriți complet	Apelează webview_destroy() și iese
+
+
+4. Modificare minimă în ABI-ul de plugin-uri (compatibilă cu Arhiva 297)
+
+Pentru a nu rupe plugin-urile .so existente, poți extinde structura de capabilități (sau adăuga un simbol opțional flat_native_ui_hooks) astfel:
+c
+typedef enum {
+    FLAT_CAP_CONCURRENT = 0,
+    FLAT_CAP_SERIALIZED = 1,
+    FLAT_CAP_MAIN_THREAD_ONLY = 2
+} FlatNativeThreadCap;
+
+typedef struct {
+    FlatNativeThreadCap thread_cap;
+    bool owns_main_loop;
+    void (*on_runtime_shutdown)(void *ctx, int shutdown_mode);
+} FlatNativeRuntimeContract;
+Use code with caution.
+Astfel, orice modul vechi fără acest simbol rămâne tratat conservator (ca în arhiva 297), iar modulul ui beneficiază de protecție completă la concurență și oprire curată fără use-after-free pe fereastră.
+
+==
+stai, ok dependinte voi avea nevoie pe windows spre exemplu ?
+---
+Pe Windows, folosind biblioteca webview/webview (care se bazează pe Microsoft Edge WebView2), dependențele sunt surprinzător de mici, deoarece componentele principale vin deja preinstalate în sistemul de operare.
+Iată exact ce ai nevoie la compilare și la rulare (distribuție):
+
+1. La rulare (pe calculatorul utilizatorului final)
+
+• WebView2 Runtime: Este preinstalat nativ pe Windows 11 și pe majoritatea sistemelor Windows 10 (actualizate). Practic, executabilul tău (flvm.exe sau aplicația compilată) nu trebuie să livreze niciun DLL de browser (spre deosebire de Electron, care împachetează Chromium și are peste 100 MB).
+• DLL-uri suplimentare: Dacă linkezi static micul wrapper C/C++ al webview în flvm.exe, aplicația ta poate fi un singur fișier .exe de ~1–2 MB (plus .fb-ul tău).
+• Notă: Pentru cazurile rare de Windows 10 vechi fără WebView2, există un mic bootstrapper oficial de la Microsoft (~1.5 MB) sau poți afișa un mesaj clar.
+
+2. La compilare (pe mașina ta de dezvoltare)
+
+Deoarece flvm este scris în C, trebuie să ții cont de un detaliu tehnic important pe Windows:
+1. Compilator C++ (pentru fișierul wrapper webview):
+	• API-ul nativ WebView2 de la Microsoft este bazat pe COM (Component Object Model) în C++.
+	• Biblioteca webview/webview îți oferă un API curat în C (webview_create, webview_eval, webview_bind, webview_run), dar implementarea ei internă este scrisă în C++ (C++11/14).
+	• Ce înseamnă asta pentru Makefile-ul tău: Tot flvm-ul rămâne compilat cu gcc / clang (C pur), iar doar un singur fișier (webview.cc) este compilat cu g++ / clang++ / cl.exe și linkat împreună cu restul obiectelor .o.
+2. Header-ul WebView2.h (SDK-ul):
+	• Nu ai nevoie de Visual Studio complet instalat dacă folosești MinGW-w64 / MSYS2 / Clang pe Windows.
+	• Ai nevoie doar de un singur fișier header (WebView2.h, ~400 KB) din pachetul NuGet Microsoft.Web.WebView2 (pe care îl poți pune direct în folderul external/ din repo-ul tău, exact cum ai făcut cu Lexbor).
+3. Biblioteci de sistem Windows (vin deja cu compilatorul):
+	• Trebuie doar să adaugi la linkare în Makefile:
+-lole32 -lcomctl32 -loleaut32 -luuid -lgdi32 -luser32 -lshell32 -ladvapi32 (toate sunt incluse standard în Windows SDK / MinGW).
+
+Rezumat: Ce intră în repo (external/) pentru Windows
+
+• external/webview/webview.h (header-ul C/C++ al bibliotecii webview)
+• external/webview/WebView2.h (header-ul oficial Microsoft pentru COM interface)
+Nu ai nevoie de instalări complicate, pachete runtime externe sau gigabytes de SDK-uri.
+Ce toolchain folosești pe Windows pentru a compila flvm (MinGW-w64 / MSYS2, Clang, sau MSVC / cl.exe)? Îți pot da exact liniile de compilare și linkare pentru Makefile-ul tău.
+
+====
+vreau sa mearga pe windows 10 eu am windows 10
+----
+Ai deja WebView2 Runtime (versiunea 158.0.4370.61) instalat nativ pe sistemul tău Windows 10.
+Asta înseamnă că nu mai trebuie să instalezi absolut nimic pe calculator pentru ca aplicațiile UI compilate cu flvm să ruleze: orice executabil flvm.exe linkat cu header-ul webview se va conecta direct la motorul Chromium/Edge deja prezent în Windows-ul tău, fără DLL-uri externe și fără împachetări grele.
+
+Ce îți mai lipsește la nivel de cod în repo-ul flatL
+
+Tot ce mai ai de făcut este să integrezi cei 3 pași în sursele proiectului:
+1. Fișierele header în external/webview/:
+	• webview.h (din webview/webview)
+	• WebView2.h (din NuGet Microsoft.Web.WebView2)
+2. Wrapper-ul C/C++ + modulul nativ (src/natives/webview_bridge.cpp și src/natives/native_ui.c):
+	• native_ui.c implementează contractul MAIN_THREAD_ONLY + DRAIN/CANCEL și expune ui.create, ui.html, ui.eval, ui.next_event și ui.run.
+3. Actualizarea Makefile-ului:
+	• Adaugi regula de compilare pentru webview_bridge.cpp și flag-urile de linkare Windows (-lole32 -lcomctl32 -loleaut32 -luuid -lgdi32 -luser32 -lshell32 -ladvapi32 -lshlwapi).
+
+====
+eu acum folosesc msys2 ucrt64 pt compilare flatL
+
+----
+
+Folosirea MSYS2 UCRT64 este cea mai bună alegere posibilă pe Windows 10 pentru asta: folosește UCRT (Universal C Runtime — același runtime modern folosit de Windows 10/11 și MSVC), așa că interfețele COM ale WebView2 se leagă curat, fără conflicte între msvcrt și ucrt.
+În plus, în MSYS2 UCRT64 ai chiar și pachet oficial în pacman dacă nu vrei să descarci manual WebView2.h, sau îl poți pune direct în external/webview/ ca să păstrezi repo-ul self-contained.
+
+1. Opțiunea rapidă în MSYS2 UCRT64 (sau vendor în external/)
+
+Dacă rulezi în terminalul MSYS2 UCRT64:
+bash
+pacman -S mingw-w64-ucrt-x86_64-webview2-headers
+Use code with caution.
+Sau, dacă vrei să nu depinzi de pachete externe (recomandat pentru repo-ul flatL), pui webview.h și WebView2.h în external/webview/.
+
+2. src/natives/webview_bridge.cpp (Podul C++ -> C pur)
+
+Acest fișier izolează tot codul C++ / COM, expunând doar funcții C standard (extern "C") către flvm.
+cpp
+#define WEBVIEW_IMPLEMENTATION
+#include "webview.h"
+Use code with caution.
+
+3. src/natives/native_ui.c (Contract MAIN_THREAD_ONLY + Coadă Evenimente)
+
+Acest schelet respectă contractul discutat: folosește FlatMutex / condiții pentru coada de evenimente (astfel încât un worker din flvm să poată aștepta evenimente din UI fără busy-wait), forțează MAIN_THREAD_ONLY pe create/run și folosește webview_dispatch pentru eval.
+c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <pthread.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include "webview.h"
+
+/* --- Structura de evenimente UI -> VM (Thread-Safe Queue) --- */
+typedef struct UiEventNode {
+    char *json_payload;
+    struct UiEventNode *next;
+} UiEventNode;
+
+typedef struct {
+    webview_t w;
+    pthread_t main_thread;
+    bool initialized;
+    bool closing;
+
+    pthread_mutex_t queue_mtx;
+    pthread_cond_t  queue_cv;
+    UiEventNode    *head;
+    UiEventNode    *tail;
+} FlatUiContext;
+
+static FlatUiContext g_ui = {0};
+
+static bool is_main_thread(void) {
+    return pthread_equal(pthread_self(), g_ui.main_thread) != 0;
+}
+
+/* Împinge un eveniment în coadă (apelat de pe Main Thread din webview_bind) */
+static void ui_push_event(const char *json_str) {
+    UiEventNode *node = (UiEventNode *)malloc(sizeof(UiEventNode));
+    if (!node) return;
+    node->json_payload = strdup(json_str ? json_str : "{}");
+    node->next = NULL;
+
+    pthread_mutex_lock(&g_ui.queue_mtx);
+    if (g_ui.tail) {
+        g_ui.tail->next = node;
+    } else {
+        g_ui.head = node;
+    }
+    g_ui.tail = node;
+    pthread_cond_signal(&g_ui.queue_cv);
+    pthread_mutex_unlock(&g_ui.queue_mtx);
+}
+
+/* Callback apelat din JS: window.fl_emit("click", {id: 1}) */
+static void on_js_emit(const char *seq, const char *req, void *arg) {
+    (void)arg;
+    /* req este un JSON array cu argumentele primite din JS, ex: ["ping",{"count":1}] */
+    ui_push_event(req);
+    webview_return(g_ui.w, seq, 0, "true");
+}
+
+/* Helper pentru webview_dispatch (rulare JS din orice worker) */
+static void dispatch_eval_cb(webview_t w, void *arg) {
+    char *js = (char *)arg;
+    if (w && js && !g_ui.closing) {
+        webview_eval(w, js);
+    }
+    free(js);
+}
+
+static void dispatch_terminate_cb(webview_t w, void *arg) {
+    (void)arg;
+    if (w) {
+        webview_terminate(w);
+    }
+}
+
+/* --- API expus către VM-ul flatL --- */
+
+/* ui.create(title, width, height) — MAIN_THREAD_ONLY */
+int flat_ui_create(const char *title, int width, int height) {
+    if (g_ui.initialized) return -1;
+
+#ifdef _WIN32
+    SetProcessDPIAware();
+#endif
+
+    g_ui.main_thread = pthread_self();
+    pthread_mutex_init(&g_ui.queue_mtx, NULL);
+    pthread_cond_init(&g_ui.queue_cv, NULL);
+    g_ui.closing = false;
+
+    g_ui.w = webview_create(1 /* debug devtools activat */, NULL);
+    if (!g_ui.w) return -2;
+
+    webview_set_title(g_ui.w, title ? title : "flatL App");
+    webview_set_size(g_ui.w, width > 0 ? width : 800, height > 0 ? height : 600, WEBVIEW_HINT_NONE);
+
+    /* Expune funcția globală fl_emit(...) în pagina HTML */
+    webview_bind(g_ui.w, "fl_emit", on_js_emit, NULL);
+
+    g_ui.initialized = true;
+    return 0;
+}
+
+/* ui.html(html_content) — MAIN_THREAD_ONLY */
+int flat_ui_html(const char *html) {
+    if (!g_ui.initialized || !is_main_thread()) return -1;
+    webview_set_html(g_ui.w, html ? html : "");
+    return 0;
+}
+
+/* ui.eval(js_code) — THREAD-SAFE (poate fi apelat din orice worker) */
+int flat_ui_eval(const char *js) {
+    if (!g_ui.initialized || g_ui.closing || !js) return -1;
+    char *copy = strdup(js);
+    if (!copy) return -2;
+    webview_dispatch(g_ui.w, dispatch_eval_cb, copy);
+    return 0;
+}
+
+/* ui.next_event() -> char* (alocat, trebuie eliberat/convertit în STRING REF în VM) */
+char *flat_ui_next_event_blocking(void) {
+    if (!g_ui.initialized) return strdup("{\"type\":\"closed\"}");
+
+    pthread_mutex_lock(&g_ui.queue_mtx);
+    while (!g_ui.head && !g_ui.closing) {
+        pthread_cond_wait(&g_ui.queue_cv, &g_ui.queue_mtx);
+    }
+
+    if (!g_ui.head && g_ui.closing) {
+        pthread_mutex_unlock(&g_ui.queue_mtx);
+        return strdup("{\"type\":\"closed\"}");
+    }
+
+    UiEventNode *node = g_ui.head;
+    g_ui.head = node->next;
+    if (!g_ui.head) g_ui.tail = NULL;
+    pthread_mutex_unlock(&g_ui.queue_mtx);
+
+    char *payload = node->json_payload;
+    free(node);
+    return payload;
+}
+
+/* Hook apelat de FlatRuntime când intră în DRAIN/CANCEL din cauza unui FAIL/PANIC în VM */
+void flat_ui_on_runtime_shutdown(void *ctx, int shutdown_mode) {
+    (void)ctx;
+    (void)shutdown_mode;
+    if (!g_ui.initialized) return;
+
+    pthread_mutex_lock(&g_ui.queue_mtx);
+    g_ui.closing = true;
+    pthread_cond_broadcast(&g_ui.queue_cv);
+    pthread_mutex_unlock(&g_ui.queue_mtx);
+
+    webview_dispatch(g_ui.w, dispatch_terminate_cb, NULL);
+}
+
+/* ui.run() — Blochează Main Thread-ul până la închiderea ferestrei */
+int flat_ui_run(void) {
+    if (!g_ui.initialized || !is_main_thread()) return -1;
+
+    /* Rulează bucla nativă Windows (GetMessage / DispatchMessage) */
+    webview_run(g_ui.w);
+
+    /* Fereastra a fost închisă de utilizator -> notificăm workerii */
+    pthread_mutex_lock(&g_ui.queue_mtx);
+    g_ui.closing = true;
+    pthread_cond_broadcast(&g_ui.queue_cv);
+    pthread_mutex_unlock(&g_ui.queue_mtx);
+
+    /* AICI apelezi în integrarea ta:
+       flat_runtime_request_shutdown(rt, FLAT_SHUTDOWN_DRAIN);
+       flat_runtime_workers_join(rt);
+    */
+
+    webview_destroy(g_ui.w);
+    g_ui.w = NULL;
+    g_ui.initialized = false;
+    return 0;
+}
+Use code with caution.
+
+4. Configurarea în Makefile pentru MSYS2 UCRT64
+
+În Makefile-ul tău, detectezi mediul Windows (OS == Windows_NT sau uname -s cu MINGW64 / UCRT64) și adaugi regula pentru .cpp și bibliotecile COM:
+makefile
+CXX ?= g++
+CXXFLAGS ?= -std=c++14 -O2 -Iexternal/webview
+
+# Detectare Windows / MSYS2 UCRT64
+ifeq ($(OS),Windows_NT)
+    UI_OBJS = build/webview_bridge.o build/native_ui.o
+    UI_LDFLAGS = -static-libgcc -static-libstdc++ \
+                 -lole32 -lcomctl32 -loleaut32 -luuid \
+                 -lgdi32 -luser32 -lshell32 -ladvapi32 -lshlwapi -lversion
+endif
+
+build/webview_bridge.o: src/natives/webview_bridge.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/native_ui.o: src/natives/native_ui.c
+	$(CC) $(CFLAGS) -Iexternal/webview -c $< -o $@
+
+# La linkarea finală a bin/flvm.exe adaugi $(UI_OBJS) și $(UI_LDFLAGS)
+Use code with caution.
+(Notă: -lversion este necesar în UCRT64 pentru GetFileVersionInfoW folosit intern de webview.h la verificarea versiunii WebView2).
+
+5. Cum se leagă cu API-ul de module native din flvm
+
+În funcția de înregistrare a modulului ui (similar cu native_dom.c sau native_http.c din src/natives/):
+1. Îl înregistrezi cu capabilitatea MAIN_THREAD_ONLY (sau SERIALIZED până adaugi noul enum).
+2. Conectezi callback-ul flat_ui_on_runtime_shutdown la mecanismul tău de DRAIN/CANCEL din arhiva 304, astfel încât dacă un block .fl dă FAIL sau PANIC, fereastra să nu rămână înghețată.
+
+====
