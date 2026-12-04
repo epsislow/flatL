@@ -3718,3 +3718,36 @@ behavior remains unchanged when no external provider is installed.
 - Remaining before RWLock completion: multi-reader wait-graph cycle validation
   through a non-head reader, worker-pool stress, and sanitizer coverage. The
   Barrier implementation remains deferred.
+
+
+## Archive 563 — RWLock multi-reader deadlock validation
+
+- Added `sync#014` to prove that RWLock deadlock detection follows all active
+  reader blockers, including a non-head reader in the runtime reader list.
+- The non-head reader waits on a gate held by a writer; that writer requests
+  the shared RWLock and must be rejected with `sync.rw.deadlock`. Both readers
+  complete after automatic writer cleanup.
+- Cooperative and native worker-pool modes pass. The focused harness passed 25
+  consecutive invocations; the complete `sync` suite passes 14/14.
+- Remaining RWLock gates: repeated worker-pool ownership/handoff/cleanup stress
+  and ASan/UBSan/TSan. `sync.br` remains deferred.
+
+
+## Sync Phase II RWLock portability checkpoint — Archive 565 (2026-12-04)
+
+- Added `sync#016`: the existing 12-reader/1-writer RWLock workload is compiled against the `__EMSCRIPTEN__` single-thread synchronization branch with pthread flags/libraries filtered out. It verifies all 13 Atomic operations and full task/Channel/runtime teardown.
+- Validation: `make -j2` PASS; `bin/run_tests 'sync[16]' -v -e` PASS; `bin/run_tests 'sync[10-16]' -v -e` PASS (7/7).
+- The full `sync` suite was attempted but is not green in this run: `sync#003` intermittently reported both Resource Lock cycle tasks FAILED; isolated reruns passed, while one repeated invocation timed out. This pre-existing Resource Lock deadlock-test flake is not attributed to the RWLock change and remains unresolved.
+- `emcc` is not installed; this validates the host-compiler no-pthreads branch only, not a real WASM link/browser run.
+- Next: final RWLock API/lifecycle audit, then close Phase II RWLock. Barrier (`sync.br`) remains unimplemented.
+
+
+## Sync Phase II RWLock final audit — Archive 566 (2026-12-04)
+
+- Fixed task-reference registration for direct numeric RWLock IDs passed to `task.spawn()`. The child now pins the handle before its first RWLock call; references are released on completion, failure, cancellation and explicit destruction.
+- Fixed task-creation rollback so partially registered mutex, Resource Lock and RWLock references are released if runtime publication fails.
+- Aligned `sync.rwState()` invalid-handle reporting with the common `sync.rw.handle.invalid` diagnostic.
+- Added `sync#017` for unused child spawn-argument references and `sync#018` for invalid `rwState()` handles. Both run in cooperative and native worker-pool modes.
+- Documented the complete `sync.rw*` API, ownership, FIFO reader batching, poison/recovery, handle lifetime and PANIC diagnostics. Updated test indexes, generated documentation, roadmap and Plan 150.
+- Validation: `make -j2` PASS; `sync[10-18]` 9/9 PASS; complete `sync` suite 18/18 PASS; `make docs` PASS (84 sections). Full FLVM suite not run.
+- Phase II RWLock is complete. Next: implement `sync.br` Barrier. Actual emcc/browser verification remains a toolchain-dependent follow-up; the host no-pthreads shim passes.

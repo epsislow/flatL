@@ -2629,4 +2629,15 @@ separately in `sync`.
 - [x] Step 7 — cross-primitive lifecycle integration (Archive 550; Plan 148).
 - [x] Step 8 — stress, sanitizer, no-pthreads shim, actual FLEditor WASM build and browser examples validated (Archive 551 plus user confirmation; Plan 149).
 - [x] Phase I — complete.
-- [~] Phase II — Plan 150 approved. Archive 554 adds the runtime-owned RWLock data model; Archive 555 connects the public API and implements lifecycle/uncontended ownership; Archive 556 adds scheduler-aware waits, FIFO writer fairness, reader-batch handoff and queued/handoff cancellation cleanup; Archive 557 adds active-owner terminal cleanup and abandoned-writer poisoning/recovery; Archive 558 fixes stale task references and adds the first cooperative/worker-pool RWLock integration test (`sync[10]`). Archive 559 aligns abandoned-writer recovery with Plan 150, releases abandoned readers, and records wait-graph edges to every active owner and FIFO predecessor; focused poison/recovery coverage is added to `sync[10]`. Dedicated multi-reader deadlock-cycle, queued cancellation, deterministic FIFO/batching and worker-pool stress coverage remain. Implement/test `rw` before `br`.
+- [x] Phase II RWLock — Plan 150 approved; Archive 566 completes RWLock implementation and validation. Barrier remains the next unimplemented Phase II primitive.
+- [ ] Phase II Barrier — fixed-cohort reusable generation barrier with permanent BROKEN state.
+- [~] Phase II overall — RWLock is complete in Archive 566; Barrier (`sync.br`) remains unimplemented and is the next workstream under Plan 150.
+
+
+## Sync Phase II RWLock progress — Archive 565 (2026-12-04)
+
+Archive 565 adds `sync#016`, running the 12-reader/1-writer RWLock workload through the Emscripten single-thread/no-pthreads shim and checking exact Atomic accounting plus runtime teardown. Focused `sync[10-16]` passes 7/7. This is a host-compiler branch test, not an actual Emscripten WASM build; `emcc` is unavailable. The attempted full `sync` suite showed an intermittent existing `sync#003` Resource Lock deadlock-test failure (both cycle tasks FAILED); isolated reruns passed, but one repeated invocation timed out. Keep that flake visible. Next is the final RWLock API/lifecycle audit before Barrier implementation.
+
+## Sync Phase II RWLock completion — Archive 566 (2026-12-04)
+
+Archive 566 completes the final RWLock API/lifecycle audit. Direct numeric RWLock IDs passed to `task.spawn()` now pin the handle immediately, before the child first uses it; references are released on every terminal task path. Task-creation rollback now releases partially registered mutex/Resource/RWLock references. `rwState()` reports `sync.rw.handle.invalid` consistently for a closed/unknown handle. Added `sync#017` (spawn-reference lifetime) and `sync#018` (invalid-state-handle diagnostic), both covering cooperative and native worker-pool execution. Added complete `sync.rw*` documentation and updated generated docs. Validation: `make -j2` PASS; `sync[10-18]` 9/9 PASS; full `sync` suite 18/18 PASS; `make docs` PASS (84 sections). The full FLVM suite was not run. Phase II RWLock is complete; next is Barrier (`sync.br`). Actual `emcc` WASM/browser verification remains a portability follow-up because `emcc` is unavailable; the host no-pthreads shim passes.

@@ -1500,6 +1500,7 @@ static void runtime_release_task_mutex_refs_locked(FlatRuntime *runtime, FlatTas
 static void runtime_resource_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_release_task_resource_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_release_task_rw_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
+static void runtime_release_task_sync_refs(FlatRuntime *runtime, FlatTaskId task_id);
 static int runtime_register_task_resource_refs(FlatRuntime *runtime, FlatTaskId task_id, const FlatValue *args, size_t arg_count);
 static int runtime_register_task_mutex_refs(FlatRuntime *runtime, FlatTaskId task_id, const FlatValue *args, size_t arg_count);
 static int runtime_mutex_close_internal(FlatRuntime *runtime, FlatTaskId task_id, uint64_t mutex_id);
@@ -1601,8 +1602,8 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
     for (task = runtime->tasks; task; task = task->next) {
         if (!task->cleanup_owned && task->state == FLAT_TASK_WAITING &&
             task->waiting_mutex_id == 0 && task->waiting_named_lock == NULL &&
-            task->waiting_resource_lock == NULL && task->waiting_wait_group == NULL &&
-            task->waiting_on == target_id) {
+            task->waiting_rw_lock == NULL && task->waiting_resource_lock == NULL &&
+            task->waiting_wait_group == NULL && task->waiting_on == target_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
             task->waiting_mutex_id = 0;
@@ -2820,6 +2821,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     }
     if (args && arg_count && runtime_register_task_resource_refs(runtime, id, args, arg_count) != 0) {
         runtime_release_task_channel_refs(runtime, id);
+        runtime_release_task_sync_refs(runtime, id);
         flat_vm_destroy(task->vm);
         free(task);
         return -1;
@@ -2828,6 +2830,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     if (runtime->lifecycle != FLAT_RUNTIME_RUNNING || runtime->worker_starting) {
         runtime_unlock(runtime);
         runtime_release_task_channel_refs(runtime, id);
+        runtime_release_task_sync_refs(runtime, id);
         flat_vm_destroy(task->vm);
         free(task);
         return -1;
@@ -2839,6 +2842,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
         if (!event_sub) {
             runtime_unlock(runtime);
             runtime_release_task_channel_refs(runtime, id);
+            runtime_release_task_sync_refs(runtime, id);
             flat_vm_destroy(task->vm);
             free(task);
             return -1;
@@ -2859,6 +2863,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
         }
         runtime_unlock(runtime);
         runtime_release_task_channel_refs(runtime, id);
+        runtime_release_task_sync_refs(runtime, id);
         flat_vm_destroy(task->vm);
         free(task);
         return -1;
@@ -3951,6 +3956,15 @@ static void runtime_release_task_rw_refs_locked(FlatRuntime *runtime, FlatTaskId
     }
 }
 
+static void runtime_release_task_sync_refs(FlatRuntime *runtime, FlatTaskId task_id) {
+    if (!runtime || task_id == 0) return;
+    runtime_lock(runtime);
+    runtime_release_task_mutex_refs_locked(runtime, task_id);
+    runtime_release_task_resource_refs_locked(runtime, task_id);
+    runtime_release_task_rw_refs_locked(runtime, task_id);
+    runtime_unlock(runtime);
+}
+
 static FlatRuntimeResourceLock *runtime_find_resource_lock_locked(FlatRuntime *runtime,
                                                                   uint64_t id) {
     FlatRuntimeResourceLock *lock;
@@ -4288,15 +4302,20 @@ static int runtime_register_task_resource_refs(FlatRuntime *runtime, FlatTaskId 
                 floor(number) == number) {
                 FlatRuntimeResourceLock *lock = runtime_find_resource_lock_locked(runtime,
                                                                                    (uint64_t)number);
-                if (lock && runtime_resource_add_user_locked(lock, task_id) != 0) {
+                FlatRuntimeRWLock *rw_lock = runtime_find_rw_lock_locked(runtime,
+                                                                          (uint64_t)number);
+                if ((lock && runtime_resource_add_user_locked(lock, task_id) != 0) ||
+                    (rw_lock && runtime_rw_add_user_locked(rw_lock, task_id) != 0)) {
                     rc = -1;
                     break;
                 }
             }
         }
     }
-    if (rc != 0) runtime_release_task_resource_refs_locked(runtime, task_id);
-    runtime_release_task_rw_refs_locked(runtime, task_id);
+    if (rc != 0) {
+        runtime_release_task_resource_refs_locked(runtime, task_id);
+        runtime_release_task_rw_refs_locked(runtime, task_id);
+    }
     runtime_unlock(runtime);
     return rc;
 }

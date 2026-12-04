@@ -1,0 +1,7 @@
+use native sync
+
+#main
+  lock = sync.rwCreate()
+  sync.rwClose(lock)
+  state = sync.rwState(lock)
+  OK

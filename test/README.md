@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-13]' -v -e
+bin/run_tests 'sync[1-18]' -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -23,6 +23,11 @@ bin/run_tests 'sync[1-13]' -v -e
 | 011 | RWLock cancellation | Queued waiter removal and abandoned-reader handoff |
 | 012 | RWLock deadlock | Circular writer dependencies rejected by the runtime wait graph |
 | 013 | RWLock reader batching | Contiguous queued readers are granted together after a writer handoff |
+| 014 | RWLock multi-reader deadlock | Wait-graph detects a cycle through a non-head active reader |
+| 015 | RWLock stress | Repeated reader/writer contention, ownership accounting and teardown in cooperative and worker-pool modes |
+| 016 | RWLock portability | Emscripten single-thread/no-pthreads shim, reader/writer contention and teardown |
+| 017 | RWLock spawn references | Direct child-task handle references pin the lock before first use and release on child termination |
+| 018 | RWLock invalid state handle | `rwState()` reports the common invalid-handle diagnostic after close |
 
 # Tests
 
@@ -103,27 +108,6 @@ bin/run_tests port -v
 bin/port_check
 ```
 
-
-## Synchronization suite (`cases/sync/`)
-
-The `sync` suite owns regression coverage for the runtime synchronization
-primitives. Tests are intentionally separate from the broader `flvm` runtime
-suite so synchronization changes can be validated independently.
-
-```bash
-bin/run_tests sync -v
-bin/run_tests 'sync[1-13]' -v -e
-```
-
-Current cases:
-
-| ID | Primitive | Coverage |
-|----|-----------|----------|
-| 001 | Mutex (`mx`) | FIFO handoff, worker contention, poison/recovery, cancellation and lifetime |
-| 002 | Named Locks (`nl`) | FIFO handoff, try-lock, ownership, deadlock and cleanup |
-| 003 | Resource Locks (`rl`) | Atomic key sets, fairness, ownership probes, PANIC diagnostics and cleanup |
-| 004 | WaitGroup (`wg`) | Task-ID registration, terminal outcomes, concurrent waiters and cancellation |
-| 005 | Once (`oc`) | VM block continuation, concurrent callers, failure retry and owner cancellation |
 
 ## Date suite (`cases/date/`)
 

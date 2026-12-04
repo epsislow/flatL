@@ -1,0 +1,41 @@
+use native task
+use native sync
+
+#main
+  shared = sync.rwCreate()
+  gate = sync.rwCreate()
+  writer = task.spawn(#writer_worker, shared, gate)
+  task.sleep(10)
+  first_reader = task.spawn(#first_reader_worker, shared, gate)
+  second_reader = task.spawn(#second_reader_worker, shared)
+
+  task.wait(writer)
+  task.wait(first_reader)
+  task.wait(second_reader)
+
+  sync.rwClose(shared)
+  sync.rwClose(gate)
+  OK
+
+#writer_worker(shared, gate)
+  sync.rwWriteLock(gate)
+  task.sleep(50)
+  sync.rwWriteLock(shared)
+  sync.rwWriteUnlock(shared)
+  sync.rwWriteUnlock(gate)
+  OK
+
+#first_reader_worker(shared, gate)
+  sync.rwReadLock(shared)
+  -- This reader is deliberately the non-head entry in the runtime reader list.
+  -- Its wait for gate closes the cycle when writer_worker requests shared.
+  sync.rwWriteLock(gate)
+  sync.rwWriteUnlock(gate)
+  sync.rwReadUnlock(shared)
+  OK
+
+#second_reader_worker(shared)
+  sync.rwReadLock(shared)
+  task.sleep(100)
+  sync.rwReadUnlock(shared)
+  OK

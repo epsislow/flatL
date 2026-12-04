@@ -2,19 +2,32 @@
 
 ## Status
 
-Approved design baseline. Phase II implementation is in progress. Archives
-554–561 added the runtime-owned RWLock registry, public API, scheduler-aware
-FIFO contention, reader-batch handoff, owner-terminal cleanup/poisoning,
-cancellation cleanup and two-writer wait-cycle detection. Archive 562 adds a
-deterministic two-reader batch-handoff test in cooperative and native
-worker-pool modes. Remaining RWLock gates are multi-reader wait-graph cycle
-coverage through a non-head reader and worker-pool stress/sanitizer validation.
-The Barrier is not implemented.
+Approved design baseline. Phase II RWLock implementation and its final
+API/lifecycle audit are complete through Archive 566. Archives 554–561 added
+the runtime-owned RWLock registry, public API, scheduler-aware FIFO contention,
+reader-batch handoff, owner-terminal cleanup/poisoning, cancellation cleanup
+and wait-cycle detection. Archive 562 added deterministic reader-batch
+coverage; Archive 563 added non-head multi-reader wait-graph coverage; Archive
+564 added worker-pool stress and ASan/UBSan/TSan validation; Archive 565 added
+the `__EMSCRIPTEN__` single-thread/no-pthreads shim check. Archive 566 fixed
+RWLock task-handle retention for direct `task.spawn()` arguments, closed
+reference-cleanup gaps on task-creation failure paths, aligned `rwState()`
+invalid-handle diagnostics with the rest of the API, and documented the full
+public surface. The complete `sync` suite passes 18/18, including cooperative
+and native worker-pool RWLock tests.
+
+The host-compiler Emscripten shim is not an actual `emcc` WASM build or browser
+run; `emcc` is unavailable in the current environment. An earlier Archive 565
+run exposed an intermittent pre-existing Resource Lock deadlock-test failure,
+but the complete suite subsequently passed 18/18 in Archive 566. Keep actual
+Emscripten/browser verification as a portability follow-up when the toolchain
+is available. RWLock is complete and Barrier implementation may proceed.
 
 This plan is based on the Phase I implementation and the current runtime model
-recorded in Plans 140–149. Phase II may begin. The user confirmed successful FLEditor/WASM browser runs
+recorded in Plans 140–149. The user confirmed successful FLEditor/WASM browser runs
 for both `resource_lock.fl` and `sync_lifecycle.fl`; the `sync` suite passes
-9/9, and the focused `sync[3]` and `flvm[178]` tests pass.
+9/9, and the focused `sync[3]` and `flvm[178]` tests pass from the earlier Phase I
+checkpoint.
 
 ## 1. Goals and boundaries
 
@@ -256,10 +269,12 @@ explicit synchronization/test hooks rather than timing sleeps for race claims.
 ## 5. Implementation order
 
 1. [x] Finalize and approve the public API and the Barrier participant model.
-2. [~] Implement RWLock independently. Acquisition/handoff, poison/recovery,
-   cancellation, two-writer wait-cycle detection and deterministic reader-batch
-   handoff are covered. Multi-reader wait-graph coverage and worker-pool
-   stress/sanitizers remain.
+2. [x] Implement and validate RWLock independently. Acquisition/handoff,
+   poison/recovery, cancellation, two-writer and multi-reader wait-cycle
+   detection, deterministic reader-batch handoff, worker-pool stress,
+   ASan/UBSan/TSan, no-pthreads shim, handle references and final API/lifecycle
+   audit are complete. A real emcc/browser run remains a toolchain-dependent
+   portability follow-up.
 3. [ ] Implement Barrier independently, including its barrier/group wait-graph
    representation before exposing `brWait()`.
 4. [ ] Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
@@ -377,3 +392,73 @@ validated.
 - Still open before Phase II completion: a deterministic multi-reader wait-graph
   cycle through a non-head reader, repeated worker-pool ownership/handoff/cleanup
   stress, and ASan/UBSan/TSan coverage. Barrier remains deferred.
+
+
+## Archive 563 — Multi-reader wait-graph validation
+
+- Added `sync#014` and `test-runtime-rwlock-multi-reader-deadlock`.
+- The scenario establishes two active readers on one RWLock. The reader that
+  is deliberately the non-head entry in the runtime reader list waits for a
+  second RWLock held by a writer. That writer then requests exclusive access
+  to the shared RWLock. Correct cycle detection must inspect the head reader
+  (which does not lead to a cycle) and continue to the non-head reader, whose
+  wait edge closes the cycle.
+- The writer must fail with the exact `sync.rw.deadlock` PANIC; both readers
+  must complete after automatic cleanup releases the writer's gate ownership.
+- The harness runs in cooperative and native worker-pool modes.
+- Validation: `make -j2` PASS; focused `sync[14]` PASS; 25 consecutive focused
+  harness invocations PASS (both execution modes each time); full `sync` suite
+  14/14 PASS. Documentation was updated. ASan/UBSan/TSan and broader worker-pool
+  stress remain open; Barrier remains deferred.
+
+
+## Archive 564 — RWLock worker-pool stress and sanitizer validation
+
+- Added `sync#015` and `test-runtime-rwlock-stress`. Twelve reader tasks and one
+  writer contend for the same RWLock. An Atomic counter verifies that every
+  participant completed its critical section exactly once. The harness repeats
+  ten fresh runtime executions in cooperative mode and ten in native worker-pool
+  mode, checking task completion, lock close, Channel destruction and successful
+  direct runtime teardown.
+- The stress test exposed a cross-primitive wakeup bug: generic task-completion
+  handling traversed `waiting_on` edges without excluding RWLock waiters. Since
+  RWLock uses `waiting_on` as its first wait-graph edge, a completed blocker
+  could incorrectly wake a still-queued RWLock waiter. The generic
+  `runtime_wake_waiters_locked()` path now excludes tasks with
+  `waiting_rw_lock != NULL`; RWLock handoff remains the only normal wake path
+  for these waiters.
+- Repeated normal validation: ten invocations of the stress harness passed;
+  each invocation executes ten rounds in both scheduler modes (100 rounds per
+  mode total, 2,600 critical-section operations).
+- Sanitizers: focused stress harness built with ASan+UBSan and leak detection
+  enabled — PASS; TSan build and execution — PASS, no race report.
+- Full `sync` suite, `make -j2` and `make docs` are recorded for this archive.
+  Actual Emscripten/no-pthreads RWLock execution and final RWLock audit remain
+  before Phase II RWLock can be marked complete. Barrier implementation remains
+  deferred.
+
+
+## Archive 566 — RWLock final API and lifecycle audit
+
+- Fixed direct `task.spawn()` handle retention for RWLocks. Numeric RWLock IDs
+  passed as child arguments now register the child as a user immediately, not
+  only when it first calls an RWLock operation. The reference is released on
+  completion, failure, cancellation and explicit task destruction.
+- The new `sync#017` proves that a child which has not yet used its passed
+  RWLock still prevents the creator from closing it; the child subsequently
+  acquires/releases the lock and completes. Both cooperative and native
+  worker-pool modes pass.
+- Closed-handle `rwState()` now reports the common `sync.rw.handle.invalid`
+  diagnostic instead of the generic `sync.rwState.failed`. `sync#018` verifies
+  the exact PANIC in cooperative and native worker-pool modes.
+- Fixed task-creation rollback paths so mutex, Resource Lock and RWLock task
+  references are released if later task publication fails.
+- Added the complete `sync.rw*` API, ownership, fairness, poison/recovery,
+  handle-reference and diagnostic documentation to `doc_src/natives/sync.md`;
+  updated test indexes, generated docs, Plan 150, roadmap and implementation
+  status.
+- Validation: `make -j2` PASS; `sync[10-18]` 9/9 PASS; complete `sync` suite
+  18/18 PASS; `make docs` PASS (84 sections). The full FLVM suite was not run.
+- RWLock is complete. Barrier (`sync.br`) is the next Phase II implementation
+  step. A real emcc/browser build remains deferred until the toolchain is
+  available; the no-pthreads host shim passes.

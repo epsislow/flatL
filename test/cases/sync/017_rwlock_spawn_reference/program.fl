@@ -1,0 +1,16 @@
+use native task
+use native sync
+
+#main
+  lock = sync.rwCreate()
+  child = task.spawn(#child_worker, lock)
+  -- The child has not used the lock yet. The spawn argument must nevertheless
+  -- keep the handle alive until the child reaches a terminal state.
+  sync.rwClose(lock)
+  OK
+
+#child_worker(lock)
+  task.sleep(20)
+  sync.rwReadLock(lock)
+  sync.rwReadUnlock(lock)
+  OK

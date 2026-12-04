@@ -245,6 +245,95 @@ See [Plan 144](../../plans/144_SYNC_RESOURCE_LOCKS_IMPLEMENTATION.md) for the
 implementation record and validation.
 
 
+## Read/Write Lock (`rw`)
+
+A runtime-owned Read/Write Lock permits concurrent readers or one exclusive
+writer. Handles are positive runtime-local numeric IDs and can be passed to
+child tasks as direct numeric `task.spawn()` arguments.
+
+```flat
+use native task
+use native sync
+
+#main
+  lock = sync.rwCreate()
+  reader_a = task.spawn(#reader, lock)
+  reader_b = task.spawn(#reader, lock)
+  task.wait(reader_a)
+  task.wait(reader_b)
+  sync.rwWriteLock(lock)
+  -- exclusive section
+  sync.rwWriteUnlock(lock)
+  sync.rwClose(lock)
+  OK
+
+#reader(lock)
+  sync.rwReadLock(lock)
+  -- shared read section
+  sync.rwReadUnlock(lock)
+  OK
+```
+
+| Call | Arguments | Returns | Behavior |
+|---|---|---|---|
+| `sync.rwCreate()` | None | NUMBER — RWLock ID | Creates an unlocked RWLock and registers the creating task as a handle user |
+| `sync.rwReadLock(id)` | RWLock ID | BOOL — `true` | Acquires shared ownership; a contended task suspends and retries after handoff |
+| `sync.rwTryReadLock(id)` | RWLock ID | BOOL | Acquires immediately or returns `false`; never waits or bypasses queued blockers |
+| `sync.rwReadUnlock(id)` | RWLock ID owned for reading by current task | BOOL — `true` | Releases this task's read ownership |
+| `sync.rwWriteLock(id)` | RWLock ID | BOOL — `true` | Acquires exclusive ownership; a contended task suspends and retries after handoff |
+| `sync.rwTryWriteLock(id)` | RWLock ID | BOOL | Acquires immediately or returns `false`; never waits or bypasses queued blockers |
+| `sync.rwWriteUnlock(id)` | RWLock ID owned for writing by current task | BOOL — `true` | Releases exclusive ownership; a recovery unlock also clears poison |
+| `sync.rwState(id)` | RWLock ID | STRING | Returns `UNLOCKED`, `READERS`, `WRITER`, `POISONED`, or `RECOVERING` |
+| `sync.rwRecover(id)` | RWLock ID exclusively owned by current task in recovery | BOOL — `true` | Confirms that the caller has repaired data protected by a poisoned lock; `rwWriteUnlock()` commits recovery |
+| `sync.rwClose(id)` | RWLock ID | BOOL — `true` | Closes an idle lock when no other live task retains its handle |
+
+### Ownership, fairness and lifecycle
+
+- Multiple distinct tasks may hold a read lock concurrently. A write lock is
+  exclusive. A task cannot recursively acquire the same lock, and read-to-write
+  upgrade and write-to-read downgrade are unsupported.
+- One FIFO waiter queue is used. When the lock becomes idle, a writer at the
+  head is granted alone; a contiguous run of readers at the head is granted
+  together. Later readers cannot bypass a queued writer. Try operations obey
+  the same queue policy and return `false` rather than barging.
+- Ownership belongs to FlatL task IDs, not native worker threads. Contention
+  suspends the FlatL task through the scheduler and does not park a worker OS
+  thread. The same semantics are used by cooperative execution and the
+  single-thread Emscripten synchronization shim.
+- A task that terminates while holding a read lock releases its ownership
+  automatically. A task that terminates while holding a write lock poisons the
+  lock because protected data may be inconsistent, even if the task returned
+  `OK`. New readers are rejected while poisoned.
+- A writer can acquire an idle poisoned lock as the exclusive recovery owner.
+  It inspects/repairs the protected data, calls `rwRecover()`, then calls
+  `rwWriteUnlock()`. The state is `RECOVERING` until that unlock commits the
+  recovery. If the recovery owner terminates before unlocking, the lock remains
+  poisoned.
+- `rwClose()` fails while any owner or waiter exists, or while another live
+  task retains a handle reference. The creator and tasks that use a lock are
+  registered as users. A direct numeric RWLock ID passed to `task.spawn()` is
+  retained by that child immediately, even before its first RWLock operation;
+  the reference is released when the child completes, fails, is cancelled or
+  is explicitly destroyed. IDs nested inside LISTs or OBJECTs are not scanned.
+- A blocking lock request while the current task owns a Channel transaction is
+  rejected rather than suspending with that transaction open. Wait-cycle
+  detection includes every active reader that blocks a writer and the FIFO
+  predecessors that prevent a grant.
+- RWLocks are local to one `FlatRuntime`; they do not coordinate processes,
+  machines or separate runtime instances. Runtime destruction frees remaining
+  lock records, readers, waiters and task references.
+
+Important PANIC identifiers include `sync.rw.handle.invalid`,
+`sync.rw.lock.recursive`, `sync.rw.unlock.not-owner`, `sync.rw.close.busy`,
+`sync.rw.deadlock`, `sync.rw.wait.channel-transaction`,
+`sync.rw.poisoned`, `sync.rw.recover.busy`, `sync.rwCreate.context`,
+`sync.rwCreate.failed`, `sync.rwState.args` and `sync.rwState.failed`.
+Argument diagnostics use operation-specific names such as
+`sync.rwReadLock.args`, `sync.rwTryWriteLock.args` and `sync.rwClose.args`.
+
+See [Plan 150](../../plans/150_SYNC_PHASE_II_RWLOCK_BARRIER_DESIGN.md) for the
+approved RWLock and Barrier design and implementation record.
+
 ## WaitGroup (`wg`)
 
 A WaitGroup tracks a fixed set of task IDs in one runtime. It is not a manual
@@ -417,14 +506,17 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-12]' -v -e
+bin/run_tests 'sync[1-18]' -v -e
 ```
 
 Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
 `003_resource_lock`, `004_wait_group`, `005_once`, `006_atomic`,
-`007_lifecycle`, `008_stress`, `009_wasm_cooperative`, `010_rwlock`  `011_rwlock_cancel`, and
-`012_rwlock_deadlock`. The suite is extended as new `sync` primitives are
-implemented.
+`007_lifecycle`, `008_stress`, `009_wasm_cooperative`, `010_rwlock`,
+`011_rwlock_cancel`, `012_rwlock_deadlock`, `013_rwlock_reader_batch`,
+`014_rwlock_multi_reader_deadlock`, `015_rwlock_stress`,
+`016_rwlock_wasm_cooperative`, `017_rwlock_spawn_reference`, and
+`018_rwlock_state_invalid_handle`. The suite is
+extended as new `sync` primitives are implemented.
 
 
 ## Cross-primitive lifecycle integration
@@ -491,9 +583,35 @@ worker-pool modes. `sync#013` queues two readers behind a writer and uses an
 Atomic rendezvous while both readers hold the lock: neither reader can finish
 until both have entered. This verifies contiguous reader-batch handoff in both
 cooperative and native worker-pool modes, rather than merely checking that the
-readers eventually complete one at a time.
+readers eventually complete one at a time. `sync#014` creates two simultaneous readers, makes the
+non-head reader wait for a gate held by a writer, and then has that writer
+request exclusive access to the shared RWLock. The runtime must inspect every
+active reader blocker and reject the writer with `sync.rw.deadlock`; the other
+reader and the unblocked reader must complete. This scenario runs in both
+cooperative and native worker-pool modes and was repeated 25 times. `sync#015` starts twelve readers
+and one writer against the same lock, checks the exact Atomic operation count,
+and repeats runtime creation, cooperative/worker-pool execution, and teardown
+for ten rounds per mode. The stress case also explicitly destroys its Channel
+and checks `flat_runtime_destroy()` rather than silently ignoring teardown
+failure.
 
-The API remains experimental: multi-reader wait-graph cycle validation and
-worker-pool stress/sanitizer coverage are still pending. The two-writer
-circular dependency is covered by `sync#012`; reader batching is covered by
-`sync#013`. `sync.br` Barrier remains planned and is not yet implemented.
+The stress investigation exposed a scheduler wake-filter omission: generic
+task-completion wakeup could mistake an RWLock wait-graph edge (`waiting_on`)
+for a `task.wait()` dependency and wake the RWLock waiter before lock handoff.
+The generic task-wait wake path now excludes tasks with `waiting_rw_lock` set;
+RWLock waiters are woken only by RWLock handoff/cleanup. `sync#015` exercises
+this path under native worker-pool contention.
+
+Focused ASan+UBSan (with leak detection) and TSan builds of the RWLock stress
+harness both pass. The stress harness ran ten rounds in each scheduler mode;
+the normal executable was also run ten additional times (100 rounds per mode
+across those invocations). `sync#016` compiles the RWLock stress program through the
+`__EMSCRIPTEN__` single-thread synchronization shim without pthread linkage. It
+checks twelve readers, one writer, the exact thirteen-operation Atomic total,
+and runtime teardown. The focused case passes, as do `sync[10-16]` (7/7). This
+is a host-compiler branch/contract test, not an actual Emscripten WASM build or
+browser run; `emcc` is unavailable in the current validation environment.
+
+The remaining RWLock gate is the final API/lifecycle/documentation audit and,
+when an Emscripten toolchain is available, a real WASM build/browser run.
+`sync.br` Barrier remains planned and is not yet implemented.

@@ -1,0 +1,8 @@
+suite = "sync"
+id = 15
+desc = "RWLock repeated reader/writer contention, exclusive/shared ownership, atomic accounting and runtime teardown in cooperative and native worker-pool modes"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/rwlock_stress.fb {root}/test/cases/sync/015_rwlock_stress/program.fl && make -s test-runtime-rwlock-stress TEST_BIN={tmp}/runtime_rwlock_stress_test && {tmp}/runtime_rwlock_stress_test {tmp}/rwlock_stress.fb"
+expect_exit = 0
+stdout_contains = "runtime-rwlock-stress-ok rounds=10 operations=260 cooperative=pass workers=pass teardown=pass"

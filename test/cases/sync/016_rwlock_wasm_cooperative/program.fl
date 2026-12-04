@@ -1,0 +1,54 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  lock = sync.rwCreate()
+  counter = sync.atCreate(0:s64)
+  r1 = task.spawn(#reader_worker, lock, counter)
+  r2 = task.spawn(#reader_worker, lock, counter)
+  r3 = task.spawn(#reader_worker, lock, counter)
+  r4 = task.spawn(#reader_worker, lock, counter)
+  r5 = task.spawn(#reader_worker, lock, counter)
+  r6 = task.spawn(#reader_worker, lock, counter)
+  r7 = task.spawn(#reader_worker, lock, counter)
+  r8 = task.spawn(#reader_worker, lock, counter)
+  r9 = task.spawn(#reader_worker, lock, counter)
+  r10 = task.spawn(#reader_worker, lock, counter)
+  r11 = task.spawn(#reader_worker, lock, counter)
+  r12 = task.spawn(#reader_worker, lock, counter)
+  w1 = task.spawn(#writer_worker, lock, counter)
+  task.wait(r1)
+  task.wait(r2)
+  task.wait(r3)
+  task.wait(r4)
+  task.wait(r5)
+  task.wait(r6)
+  task.wait(r7)
+  task.wait(r8)
+  task.wait(r9)
+  task.wait(r10)
+  task.wait(r11)
+  task.wait(r12)
+  task.wait(w1)
+  total = sync.atLoad(counter)
+  channel.set(shared, 'total', total)
+  sync.atClose(counter)
+  sync.rwClose(lock)
+  OK
+
+#reader_worker(lock, counter)
+  sync.rwReadLock(lock)
+  task.sleep(1)
+  sync.atAdd(counter, 1:s64)
+  sync.rwReadUnlock(lock)
+  OK
+
+#writer_worker(lock, counter)
+  sync.rwWriteLock(lock)
+  task.sleep(1)
+  sync.atAdd(counter, 1:s64)
+  sync.rwWriteUnlock(lock)
+  OK

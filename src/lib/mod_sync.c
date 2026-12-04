@@ -472,13 +472,17 @@ int flat_native_sync_rw_write_unlock(FlatNativeCtx *ctx) {
 int flat_native_sync_rw_state(FlatNativeCtx *ctx) {
     static const char *const states[] = {"UNLOCKED", "READERS", "WRITER", "POISONED", "RECOVERING"};
     uint64_t id;
-    int state = -1;
+    int state = -1, state_rc;
     if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
         !ctx->task_bridge->sync_rw_state || sync_parse_id(ctx, &id) != 0)
         return sync_fail(ctx, "sync.rwState.args");
-    if (ctx->task_bridge->sync_rw_state(ctx->task_bridge->user,
-                                        ctx->task_bridge->task_id, id, &state) != 0 ||
-        state < 0 || state >= (int)(sizeof states / sizeof states[0]))
+    state_rc = ctx->task_bridge->sync_rw_state(ctx->task_bridge->user,
+                                                ctx->task_bridge->task_id, id, &state);
+    if (state_rc != 0) {
+        if (state_rc == -2) return sync_fail(ctx, "sync.rw.handle.invalid");
+        return sync_fail(ctx, "sync.rwState.failed");
+    }
+    if (state < 0 || state >= (int)(sizeof states / sizeof states[0]))
         return sync_fail(ctx, "sync.rwState.failed");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_str_inline(ctx->out, states[state], strlen(states[state]));
