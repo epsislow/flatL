@@ -2,6 +2,19 @@
 #include "flat_tcp_transport.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+static void pause_ms(unsigned ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    struct timespec ts; ts.tv_sec = ms / 1000; ts.tv_nsec = (long)(ms % 1000) * 1000000L; nanosleep(&ts, NULL);
+#endif
+}
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x); return 1; } } while (0)
 
@@ -49,7 +62,11 @@ int main(void) {
     CHECK(connected != FLAT_TCP_INVALID_DESCRIPTOR);
     CHECK(remote.family == 4 && remote.port == bound.port && remote.address[0] == 127 && remote.address[3] == 1);
     CHECK(flat_tunnel_connector_status(connector) == FLAT_TUNNEL_CONNECT_TAKEN);
-    CHECK(flat_tcp_socket_accept(listener, &accepted, NULL) == 0);
+    for (i = 0; i < 1000 && accepted == FLAT_TCP_INVALID_DESCRIPTOR; ++i) {
+        if (flat_tcp_socket_accept(listener, &accepted, NULL) == 0) break;
+        pause_ms(1);
+    }
+    CHECK(accepted != FLAT_TCP_INVALID_DESCRIPTOR);
     CHECK(flat_tcp_socket_close(accepted) == 0);
     CHECK(flat_tcp_socket_close(connected) == 0);
     flat_tunnel_connector_destroy(connector);

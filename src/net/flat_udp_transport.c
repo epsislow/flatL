@@ -194,7 +194,16 @@ long flat_udp_socket_receive_from(FlatUdpDescriptor descriptor,
     message.msg_namelen = sizeof remote;
     message.msg_iov = &iov;
     message.msg_iovlen = 1;
+    /* Linux normally reports truncation in msg_flags, but passing MSG_TRUNC
+     * also makes recvmsg return the original datagram length.  That gives us
+     * a second, unambiguous signal when the payload exceeded the supplied
+     * iovec (and avoids relying solely on platform-specific msg_flags details).
+     */
+#ifdef __linux__
+    received = recvmsg(socket, &message, MSG_TRUNC);
+#else
     received = recvmsg(socket, &message, 0);
+#endif
     if (received < 0) return udp_would_block() ? FLAT_UDP_IO_WOULD_BLOCK : FLAT_UDP_IO_ERROR;
     if ((message.msg_flags & MSG_TRUNC) || (size_t)received > capacity)
         return FLAT_UDP_IO_TRUNCATED;

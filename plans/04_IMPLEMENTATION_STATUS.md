@@ -3922,3 +3922,21 @@ references to `flat_runtime_barrier_*` and `flat_wait_graph_*`. Added
 source archive. The WASM dry-run contains both units, the cooperative branch
 build target compiles, and `sync[32]` passes. Actual `emcc` link/browser run
 remains unverified in this environment.
+
+## FLVM focused regression fixes — Archive 580 (2026-12-04)
+
+- Fixed `flvm#015`'s standalone compile command to link `flat_runtime_barrier.c`
+  and `flat_wait_graph.c`, resolving the undefined `flat_runtime_barrier_destroy`.
+- On Linux, UDP receive now calls `recvmsg(..., MSG_TRUNC)` and checks both the
+  returned original datagram length and `msg_flags`; oversized datagrams are
+  therefore detected consistently by raw UDP, FlatRuntime UDP, and the tunnel
+  UDP bridge.
+- `flvm#156` now waits for relay pending/active peer state across nonblocking
+  polls; `flvm#159` waits for the listener's accept queue after connector
+  completion. These tests no longer assume the kernel exposes a just-completed
+  connection on the first poll/accept attempt.
+- `flvm#166` now copies the example config and applies `0600` before the first
+  secret-bearing config check; the test's later `0644` rejection remains intact.
+- Validation: focused `flvm[15,120,137,156,159,164,166]` 7/7 PASS;
+  `flvm[137,156,159,164]` repeated five times, all PASS; `make -j2` and
+  `make docs` PASS (84 sections). Full FLVM suite not rerun in this archive.

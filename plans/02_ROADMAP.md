@@ -2767,3 +2767,17 @@ runtime and typed wait-graph implementation files required by `flat_runtime.c`.
 The source archive includes `Makefile.wasm`. The dry-run and cooperative host
 branch compile pass, and `sync[32]` passes. Actual Emscripten/browser validation
 is still pending in an environment with `emcc`.
+
+#### Archive 580 — FLVM focused regression fixes after WASM Barrier integration
+
+Fixed the standalone `flvm#015` lifecycle harness source list to link the Barrier
+runtime and wait-graph units now referenced by `flat_runtime.c`. Hardened Linux
+UDP truncation detection by passing `MSG_TRUNC` to `recvmsg`, so the returned
+original datagram length supplements `msg_flags`; this covers raw transport,
+FlatRuntime UDP receive errors, and the Remote Tunnel UDP bridge's drop path.
+Made the WebSocket relay and pinned connector tests wait for asynchronous accept
+and upgrade state instead of assuming one immediate poll/accept observes it.
+Corrected `flvm#166` to copy the example config and apply mode `0600` before its
+first secret-bearing config validation. Validation: focused `flvm[15,120,137,156,159,164,166]`
+7/7 PASS; `flvm[137,156,159,164]` repeated five times, all PASS; `make -j2`
+and `make docs` PASS (84 sections). Full FLVM suite not rerun here.

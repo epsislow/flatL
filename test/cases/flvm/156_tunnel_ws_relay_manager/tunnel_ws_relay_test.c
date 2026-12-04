@@ -14,6 +14,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #endif
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x); return 1; } } while (0)
@@ -44,6 +45,8 @@ static int send_tunnel_split(int fd,const FlatTunnelMessage *m,FlatTunnelWsRelay
 static int recv_tunnel(int fd,FlatTunnelMessage *m,unsigned char *storage,size_t cap){unsigned char h[2],ext[2];size_t n;FlatTunnelFrame f;if(recv_all(fd,h,2)!=0||(h[0]&15)!=2||(h[1]&128))return -1;n=h[1]&127;if(n==126){if(recv_all(fd,ext,2)!=0)return -1;n=((size_t)ext[0]<<8)|ext[1];}else if(n==127)return -1;if(n>cap||recv_all(fd,storage,n)!=0)return -1;if(flat_tunnel_frame_decode(storage,n,&f)!=0||flat_tunnel_message_decode(&f,m)!=0)return -1;return 0;}
 static int handshake(FlatTunnelWsRelay *relay,int fd){FlatTunnelMessage m,r;unsigned char storage[2048];char err[256];memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_HELLO;m.min_version=1;m.max_version=1;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_HELLO_ACK)return -1;memset(&m,0,sizeof m);m.type=FLAT_TUNNEL_AUTH;m.data=(const unsigned char*)"secret";m.data_length=6;if(send_tunnel(fd,&m)!=0||flat_tunnel_ws_relay_poll(relay,0,err,sizeof err)<0||recv_tunnel(fd,&r,storage,sizeof storage)!=0||r.type!=FLAT_TUNNEL_AUTH_OK)return -1;return 0;}
 static int close_ws(int fd){unsigned char f[8]={0x88,0x82,1,2,3,4,0};f[6]=0x03^0x01;f[7]=0xe8^0x02;return send_all(fd,f,sizeof f);}
+static void pause_ms(unsigned ms){struct timespec ts;ts.tv_sec=ms/1000;ts.tv_nsec=(long)(ms%1000)*1000000L;nanosleep(&ts,NULL);}
+static int wait_relay_stats(FlatTunnelWsRelay *relay,unsigned active,unsigned pending,FlatTunnelWsRelayStats *stats,char *error,size_t error_cap){size_t i;for(i=0;i<2000;i++){if(flat_tunnel_ws_relay_poll(relay,1,error,error_cap)<0)return -1;flat_tunnel_ws_relay_get_stats(relay,stats);if(stats->active_peers==active&&stats->pending_upgrades==pending)return 0;pause_ms(1);}return -1;}
 #endif
 int main(void){
 #ifdef _WIN32
@@ -58,9 +61,13 @@ int main(void){
     memset(&policy_cfg,0,sizeof policy_cfg);allowed_ports[0].first=target_port;allowed_ports[0].last=target_port;allowed_ports[1].first=ntohs(udp_local.sin_port);allowed_ports[1].last=ntohs(udp_local.sin_port);policy_cfg.allowed_hosts=(const char *const[]) {"localhost"};policy_cfg.allowed_host_count=1;policy_cfg.allowed_ports=allowed_ports;policy_cfg.allowed_port_count=2;policy_cfg.allow_loopback_addresses=1;policy_cfg.allow_ip_literals=1;policy=flat_tunnel_destination_policy_create(&policy_cfg,NULL,0);CHECK(policy!=NULL);CHECK(flat_tunnel_destination_policy_check_host(policy,(const unsigned char*)"localhost",9,target_port));
     memset(&cfg,0,sizeof cfg);cfg.backlog=8;cfg.max_peers=2;cfg.max_pending_upgrades=2;cfg.max_frame_bytes=65536;cfg.max_peer_queue_bytes=4096;cfg.max_peer_queue_frames=4;cfg.max_total_queue_bytes=4096;cfg.callbacks.verify_auth=verify_auth;cfg.callbacks.on_peer_open=on_open;cfg.callbacks.on_peer_close=on_close;cfg.callbacks.on_peer_message=on_message;cfg.callbacks.on_peer_error=on_error;cfg.callbacks.authorize_tcp_open=authorize_tcp_open;cfg.callbacks.authorize_tcp_listen=authorize_tcp_listen;cfg.callbacks.authorize_udp_bind=authorize_udp_bind;
     CHECK(flat_tunnel_ws_relay_start("127.0.0.1",0,&cfg,&relay,&port,error,sizeof error)==0&&relay&&port!=0);
-    slow=connect_tcp(port);CHECK(slow>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.pending_upgrades==1);
-    a=connect_ws(port);CHECK(a>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(a)==0);CHECK(handshake(relay,a)==0);
-    b=connect_ws(port);CHECK(b>=0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);CHECK(read_upgrade(b)==0);CHECK(handshake(relay,b)==0);
+    slow=connect_tcp(port);CHECK(slow>=0);
+    /* A completed client connect can become visible to the listener just
+     * after the first nonblocking poll; wait for the accept queue to settle. */
+    for(i=0;i<1000;i++){CHECK(flat_tunnel_ws_relay_poll(relay,1,error,sizeof error)>=0);flat_tunnel_ws_relay_get_stats(relay,&stats);if(stats.pending_upgrades==1)break;pause_ms(1);}
+    CHECK(stats.pending_upgrades==1);
+    a=connect_ws(port);CHECK(a>=0);CHECK(wait_relay_stats(relay,1,1,&stats,error,sizeof error)==0);CHECK(read_upgrade(a)==0);CHECK(handshake(relay,a)==0);
+    b=connect_ws(port);CHECK(b>=0);CHECK(wait_relay_stats(relay,2,1,&stats,error,sizeof error)==0);CHECK(read_upgrade(b)==0);CHECK(handshake(relay,b)==0);
     flat_tunnel_ws_relay_get_stats(relay,&stats);CHECK(stats.active_peers==2&&stats.pending_upgrades==1&&opened_count==2&&opened_ids[0]!=opened_ids[1]);
     memset(&op,0,sizeof op);op.type=FLAT_TUNNEL_TCP_OPEN;op.channel_id=10;op.host=(const unsigned char*)"blocked.example";op.host_length=15;op.port=443;
     CHECK(send_tunnel(b,&op)==0);CHECK(flat_tunnel_ws_relay_poll(relay,0,error,sizeof error)>=0);
