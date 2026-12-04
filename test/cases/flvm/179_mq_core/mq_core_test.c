@@ -11,6 +11,7 @@ int main(void) {
     FlatStringPool *src_pool = NULL, *dst_pool = NULL;
     FlatValue payload, out, item[2];
     FlatMqState state;
+    FlatMqNoReplyInfo nr;
     uint64_t id1 = 0, id2 = 0, got = 0, snap = 0;
     uint32_t list_id = 0;
     int rc = 0, len = 0;
@@ -54,6 +55,20 @@ int main(void) {
     CHECK(flat_mq_send_unlock(q, 202) == -2, 20);
     CHECK(flat_mq_send_unlock(q, 201) == 0, 21);
     CHECK(flat_mq_state(q, &state) == 0 && !state.send_locked && state.total == 1, 22);
+    CHECK(flat_mq_no_reply(q, got, 201, FLAT_MQ_NO_REPLY_PANIC) == 0, 23);
+    CHECK(flat_mq_state(q, &state) == 0 && state.ready == 0 && state.in_flight == 0 &&
+          state.no_reply == 1 && state.total == 1 && state.available == 1, 24);
+    CHECK(flat_mq_no_reply(q, got, 201, FLAT_MQ_NO_REPLY_PANIC) != 0, 25); /* transition is one-shot */
+    CHECK(flat_mq_can_close(q) == -2, 26); /* NO_REPLY still owns capacity */
+    CHECK(flat_mq_no_reply_count(q) == 1, 27);
+    CHECK(flat_mq_copy_no_reply_at(q, 0, &nr) == 0 && nr.message_id == got &&
+          nr.consumer_task_id == 201 && nr.attempts == 1 && nr.reason == FLAT_MQ_NO_REPLY_PANIC, 28);
+    CHECK(flat_mq_copy_by_id(q, got, dst_coll, dst_pool, NULL, &out) == 0 && out.tag == VAL_LIST, 29);
+    flat_value_release(dst_coll, dst_pool, &out); out.tag = VAL_EMPTY;
+    CHECK(flat_mq_requeue_no_reply(q, got) == 0 && flat_mq_count(q) == 1, 30);
+    CHECK(flat_mq_receive(q, 202, dst_coll, dst_pool, NULL, &got, &out) == 0, 31);
+    CHECK(flat_mq_ack(q, got, 202) == 0, 32);
+    CHECK(flat_mq_state(q, &state) == 0 && state.total == 0 && state.no_reply == 0, 33);
     puts("mq-core-ok");
 
 done:

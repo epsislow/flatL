@@ -2,7 +2,7 @@
 
 ## Status
 
-**V1 design approved by the user — terminology refined in Archive 583; implementation in progress through Archive 589.** Archive 587 adds bounded storage, Archive 588 adds the runtime registry/host API, and Archive 589 adds the first public `use native mq` operations. Blocking scheduler waits, delivery settlement and NO_REPLY recovery remain pending.
+**V1 design approved by the user — implementation through Archive 595 includes bounded storage, runtime registry, native send/receive, ACK/NACK, task ownership and terminal NO_REPLY transition. Archive 596 adds NO_REPLY metadata retention and internal/runtime recovery primitives; public FlatL management natives remain the next increment. Blocking scheduler waits remain pending.
 
 The goal is RabbitMQ-inspired producer/consumer messaging inside one
 `FlatRuntime`, not an AMQP implementation or a network broker.
@@ -88,7 +88,7 @@ mq.close(queue) # releases the queue resource; not a graceful pause
 | `mq.get(queue, count)` | Return copies of up to N READY messages in FIFO order. Non-destructive; includes `messageId`. |
 | `mq.drop(queue)` | Delete all READY and NO_REPLY messages; preserve IN_FLIGHT deliveries. Return the number deleted. |
 | `mq.state(queue)` | Return read-only queue state, counts, waiters and statistics. |
-| `mq.getNRs(queue, count)` | Return copies of metadata for up to N NO_REPLY messages, including IDs and terminal reason; non-destructive. |
+| `mq.getNRs(queue, count)` | Return copies of metadata for up to N NO_REPLY messages, including IDs, reason, attempts and consumer task ID; non-destructive. |
 | `mq.getById(queue, messageId)` | Return an owned copy of the payload for a READY or NO_REPLY message addressed by ID; never changes queue state. IN_FLIGHT access is not exposed through this administrative method in V1. |
 | `mq.requeue(queue, messageId)` | Move one NO_REPLY message back to READY, preserving its message ID and payload. |
 | `mq.discard(queue, messageId)` | Permanently delete one NO_REPLY message and release capacity. |
@@ -497,6 +497,10 @@ event-driven consumers:
   message that can be delivered to another consumer while the first delivery
   is unsettled. Queue capacity and the configured subscription dispatch
   limits must remain respected.
+- MQ V1 permits exactly one `task.spawnFor()` message subscription per queue.
+  The subscription may use `mode = 'serial'` or `mode = 'parallel'`; parallel
+  delivery is bounded by the existing `maxActive` option. Multiple competing
+  subscriptions/consumer groups on one queue are deferred beyond V1.
 
 This is an approved API/behavior decision, not a claim that the `mq` event
 source is already implemented. Phase A work must add broker registration,
@@ -558,3 +562,118 @@ type, or require special VM syntax.
 
 This is a user-confirmed language compatibility constraint and is part of the
 MQ V1 public contract.
+
+
+## 16. MQ event subscription registration — Archive 592 (Phase A3c1)
+
+The runtime now recognizes `sourceKind = 'mq'` as a reserved queue-backed
+event source for `eventName = 'message'`. Registration requires an existing
+runtime-owned queue and rejects any second MQ message subscription for that
+queue. This enforces the user-approved V1 single-subscription rule before
+queue-to-handler delivery is wired into the scheduler. Existing event sources
+remain unchanged.
+
+`flvm#183` exercises registration, duplicate rejection, unsubscribe and queue
+close. This is only the registration/uniqueness slice: messages are not yet
+pulled from MQ and dispatched to the handler by the scheduler. Queue wakeup,
+envelope delivery, `maxActive` integration, ACK/NACK and NO_REPLY ownership
+remain pending.
+
+
+## 17. MQ event delivery through the scheduler — Archive 593 (Phase A3c2)
+
+The runtime scheduler now treats a registered `('mq', 'message')` subscription
+as ready when its underlying MQ queue has READY messages. Successful `mq.send`
+/`mq.trySend` publication wakes the runtime ready queue so the event dispatcher
+can observe newly available work. The dispatcher claims one FIFO message from
+MQ and builds the standard FlatL object envelope `{messageId, payload}`.
+
+Delivery ownership is first held under a temporary subscription token while
+the handler task is constructed in CREATED state. Before the task is made
+runnable, ownership is transferred to the new handler task ID. If task creation
+or publication fails, the claimed message is returned to READY. Thus the event
+broker does not publish an independent copy of the message and cannot dispatch
+the same claimed delivery to another handler. `serial` and `parallel`
+subscriptions use the existing `active_handlers` / `max_active` accounting.
+
+`flvm#184` validates scheduler-driven delivery of the ordinary envelope object
+to a subscribed handler through the C runtime API. `flvm#185` exercises the
+public FlatL `task.spawnFor()` call end-to-end. Both handlers read `messageId`
+and `payload` using the existing object module. ACK/NACK and terminal-task `NO_REPLY`
+settlement are not yet implemented; the focused C test explicitly releases its
+IN_FLIGHT delivery after validating handler execution.
+
+Validation: `make -j2` PASS; `make docs` PASS (84 sections); focused
+`bin/run_tests 'flvm[179,180,181,182,183,184,185]' -v -e` PASS (7/7).
+No full suite was run.
+
+Next: integrate ACK/NACK and `NO_REPLY` terminal cleanup, then continue with
+queue references, blocking scheduler-aware `send`/`receive`, FIFO waiters and
+wait-graph integration. MQ V1 remains incomplete.
+
+
+## 18. Explicit delivery settlement — Archive 594 (Phase B1)
+
+The first Phase B slice adds explicit ownership-checked settlement for
+`IN_FLIGHT` messages:
+
+- `mq.ack(queue, messageId)` permanently removes the addressed message and
+  releases its capacity. Only the task that currently owns that delivery may
+  ACK it. The payload copy already delivered to the consumer remains owned by
+  that consumer's VM and is not invalidated by ACK.
+- `mq.nack(queue, messageId, true)` returns the same message to the READY FIFO
+  head, preserving its message ID and queue-owned payload. Only the current
+  delivery owner may NACK it.
+- `mq.nack(queue, messageId, false)` permanently removes the message and
+  releases capacity.
+- ACK/NACK against a non-existent message, a non-IN_FLIGHT message, or a
+  delivery owned by another task fails deterministically (`mq.ack.not-owner`
+  / `mq.nack.not-owner`).
+- Requeue is immediate and does not create a new message ID. The next receive
+  is a fresh delivery attempt; attempt/redelivered metadata is a later slice.
+
+This Archive 594 slice implements manual settlement and its queue/runtime/
+FlatL native paths. Automatic terminal-task conversion of unsettled deliveries
+to `NO_REPLY` is still pending; until that follow-up is implemented, a task
+that terminates without settlement leaves its delivery `IN_FLIGHT`. This is a
+known temporary implementation gap, not the final V1 contract. The final V1
+contract remains: terminal completion/failure/panic/cancellation without
+ACK/NACK moves the delivery to `NO_REPLY`, never implicitly ACKs or retries it.
+
+`flvm#185` now also ACKs its event-handler delivery through the public native
+API, validating that the handler task is recognized as the current owner.
+`flvm#186` covers NACK-with-requeue, ACK deletion, NACK-with-discard and
+capacity/count transitions through the public FlatL native API. Focused test
+validation is recorded in the implementation status and roadmap.
+
+## 19. Terminal delivery settlement — Archive 595 (Phase B2a)
+
+MQ event-handler tasks now retain the queue ID and message ID for the delivery
+whose ownership was transferred to that task. When the handler reaches any
+terminal scheduler state (normal completion, failure/panic, or cancellation),
+the runtime attempts a one-shot transition from `IN_FLIGHT` to `NO_REPLY` using
+the task ID as the current delivery owner.
+
+- An explicit ACK or NACK removes or requeues the delivery first; the later
+  terminal cleanup therefore has nothing left to transition and is harmless.
+- A handler that terminates without settlement moves its message to `NO_REPLY`.
+- `NO_REPLY` continues to count against queue capacity and total ownership.
+- The transition clears the consumer owner; the message is no longer ACK/NACK
+  eligible by the former handler.
+- Repeated terminal cleanup cannot increment `no_reply` twice because the
+  transition accepts only `IN_FLIGHT` owned by the task.
+
+This slice adds the storage state transition and hooks it into the common
+terminal handler cleanup path. Public `mq.getNRs`, `mq.getById`, `mq.requeue`
+and `mq.discard` inspection/recovery APIs remain the next Phase B slice.
+Direct `mq.receive()` task deliveries will use the same terminal tracking when
+that scheduler-aware blocking receive path is implemented.
+
+
+## 9. Archive 596 implementation notes — Phase B2b foundation
+
+- Queue messages now retain delivery `attempts`, the last consumer task ID and the terminal `NO_REPLY` reason (`OK`, `FAIL`, `PANIC`, `CANCEL`).
+- Each successful delivery increments `attempts`; requeue preserves the counter and stable message ID.
+- Added internal queue and runtime primitives to enumerate NO_REPLY metadata, copy a READY/NO_REPLY payload by ID, requeue a NO_REPLY message, and discard one NO_REPLY message.
+- Runtime terminal cleanup maps task termination to the explicit NO_REPLY reason.
+- Public FlatL native wrappers (`mq.getNRs`, `mq.getById`, `mq.requeue`, `mq.discard`) are not yet exposed in this increment and remain the next implementation step.

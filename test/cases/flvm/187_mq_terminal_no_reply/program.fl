@@ -1,0 +1,19 @@
+use native mq
+use native obj
+use native task
+
+#main
+  queue = mq.create(1)
+  options = { mode: 'serial' }
+  task.spawnFor(queue, 'mq', 'message', #onMessage, options)
+  mq.trySend(queue, { kind: 'unsettled' }) -> accepted
+  io.outln(accepted)
+  task.sleep(25)
+  mq.trySend(queue, { kind: 'must-not-fit' }) -> secondAccepted
+  io.outln(secondAccepted)
+  OK
+
+#onMessage(msg)
+  obj.get(msg, '"messageId"') -> messageId
+  io.outln(messageId)
+  OK

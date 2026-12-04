@@ -1,3 +1,76 @@
+## MQ V1 Phase B1 — explicit ACK/NACK settlement — Archive 594 (2026-12-04)
+
+- Added ownership-checked `mq.ack(queue, messageId)` and
+  `mq.nack(queue, messageId, requeue)` to the queue storage, runtime API,
+  FlatTaskNativeBridge and public native `mq` module.
+- ACK permanently removes the addressed IN_FLIGHT message and releases queue
+  capacity. NACK with `true` requeues the same message at the FIFO head while
+  preserving its ID; NACK with `false` deletes it and releases capacity.
+- Only the current IN_FLIGHT consumer task can settle a message. The payload
+  copy already delivered to the VM remains consumer-owned after ACK.
+- Added FLVM #186 for public FlatL ACK/NACK behavior and count/capacity state.
+  Extended FLVM #185 so an MQ `task.spawnFor()` handler ACKs its own delivery,
+  covering ownership through the event-handler task path.
+- Validation: `make -j2` PASS; `make docs` PASS (84 sections);
+  `bin/run_tests 'flvm[179,180,181,182,183,184,185,186]' -v -e` PASS (8/8).
+  No full suite was run.
+- Important remaining Phase B work: automatically move unsettled deliveries
+  to NO_REPLY on task terminal states (OK/FAIL/PANIC/CANCEL), plus NO_REPLY
+  inspection/recovery APIs and tests. Until then, an unsettled delivery remains
+  IN_FLIGHT; this is a temporary gap against the approved final V1 contract.
+
+Next: implement terminal-task NO_REPLY settlement, then NO_REPLY metadata and
+payload inspection/requeue/discard operations.
+
+---
+
+## MQ V1 Phase A3c2 — scheduler-driven `task.spawnFor()` delivery — Archive 593 (2026-12-04)
+
+- The scheduler now recognizes READY messages on a registered `('mq', 'message')`
+  subscription as dispatchable work. MQ send publication wakes the scheduler.
+- Event dispatch claims a FIFO MQ message, builds the standard FlatL object
+  `{messageId, payload}`, creates the handler task in CREATED state, transfers
+  delivery ownership from the temporary subscription token to the handler task
+  ID, then makes the task runnable.
+- If handler task creation/dispatch fails, the claimed message is returned to
+  READY. MQ message delivery is not copied into a generic independent event
+  queue. Existing `serial` / `parallel` and `maxActive` accounting is reused.
+- Added `flvm#184` for scheduler-driven handler execution and `flvm#185` for
+  the public FlatL `task.spawnFor(queue, 'mq', 'message', #handler, options)`
+  API end-to-end. Both validate the ordinary envelope object; #184 explicitly
+  releases its IN_FLIGHT delivery because ACK/NACK are not yet implemented.
+- Validation: `make -j2` PASS; `make docs` PASS (84 sections); focused
+  `bin/run_tests 'flvm[179,180,181,182,183,184,185]' -v -e` PASS (7/7).
+  No full suite was run.
+
+Next: Phase B ACK/NACK and terminal-task `NO_REPLY` settlement, then task-held
+queue references, blocking scheduler-aware send/receive, FIFO waiters and
+wait-graph integration. MQ V1 is not complete.
+
+---
+
+## MQ V1 Phase A3c1 — single `task.spawnFor()` subscription registration — Archive 592 (2026-12-04)
+
+- Added reserved MQ event-source validation for `sourceKind = 'mq'` and
+  `eventName = 'message'`. The source queue must exist in the same runtime.
+- Enforced the user-approved V1 rule: one MQ message subscription per queue.
+  A duplicate subscription is rejected; after unsubscribe, a new subscription
+  may be registered. Existing socket/other event sources are unaffected.
+- The subscription retains the existing event options: `serial` or `parallel`,
+  with `maxActive` limiting parallel handler concurrency. Actual queue-driven
+  scheduler dispatch and envelope delivery are not yet implemented.
+- Added FLVM test #183 for registration, duplicate rejection, unsubscribe and
+  queue close.
+- Validation: `make -j2` PASS; `bin/run_tests 'flvm[179,180,181,182,183]' -v`
+  PASS (5/5). No full suite was run.
+
+Next: scheduler-driven MQ queue dequeue/wakeup and delivery of the ordinary
+`{messageId, payload}` object to the subscribed handler, preserving IN_FLIGHT
+ownership and `maxActive`. ACK/NACK/NO_REPLY and blocking receive remain later
+Phase A/B work.
+
+---
+
 ## MQ V1 Phase A3b — public `mq.tryReceive()` envelope — Archive 590 (2026-12-04)
 
 - Added `mq.tryReceive(queue)` to the public `use native mq` module and
@@ -4141,3 +4214,12 @@ Validation: `make -j2` PASS; `bin/run_tests flvm[179] -e` PASS (1/1).
 - Plan 151 records this as a type-system boundary and compatibility rule.
 - Documentation checkpoint only: event-source/broker integration is still
   pending; this entry does not claim `task.spawnFor(..., 'mq', ...)` works yet.
+
+## MQ Phase B2a — terminal event-handler deliveries become NO_REPLY (Archive 595)
+
+- Added explicit `NO_REPLY` storage state and one-shot `flat_mq_no_reply()` transition.
+- MQ `task.spawnFor()` handler tasks now retain their queue/message delivery identity. The shared terminal handler cleanup transitions unsettled `IN_FLIGHT` deliveries to `NO_REPLY` for completion, failure/panic and cancellation paths.
+- Explicit ACK/NACK remains authoritative: terminal cleanup is harmless after a delivery has already been settled.
+- `NO_REPLY` remains part of total capacity and prevents close. `mq.drop()` still removes READY only.
+- Extended `flvm#179` core coverage for the one-shot transition and NO_REPLY capacity accounting.
+- Public NO_REPLY inspection/recovery natives (`getNRs`, `getById`, `requeue`, `discard`) remain pending. Direct `mq.receive()` terminal tracking follows with the blocking receive implementation.

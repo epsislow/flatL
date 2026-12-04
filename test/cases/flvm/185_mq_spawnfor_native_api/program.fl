@@ -1,0 +1,20 @@
+use native mq
+use native obj
+use native task
+
+#main
+  queue = mq.create(4)
+  options = { mode: 'parallel', maxActive: 4 }
+  sub = task.spawnFor(queue, 'mq', 'message', #onMessage, options)
+  mq.trySend(queue, { kind: 'created', orderId: 123 }) -> accepted
+  io.outln(accepted)
+  OK
+
+#onMessage(msg)
+  obj.get(msg, '"messageId"') -> messageId
+  obj.get(msg, '"payload"') -> payload
+  obj.get(payload, '"kind"') -> kind
+  io.outln(messageId)
+  io.outln(kind)
+  mq.ack(queue, messageId)
+  OK

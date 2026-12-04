@@ -3,6 +3,7 @@
 #include "flat_native_util.h"
 #include "flat_number.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int mq_fail(FlatNativeCtx *ctx, const char *why) {
@@ -117,4 +118,142 @@ int flat_native_mq_try_receive(FlatNativeCtx *ctx) {
     flat_value_release(ctx->coll, ctx->pool, &payload);
     *ctx->io_status = FLAT_IO_OK;
     return 0;
+}
+
+
+int flat_native_mq_ack(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2]; int n = 0;
+    uint64_t queue_id, message_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_ack) return mq_fail(ctx, "mq.ack.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) || mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, "mq.ack.args");
+    if (ctx->task_bridge->mq_ack(ctx->task_bridge->user, ctx->task_bridge->task_id, queue_id, message_id) != 0)
+        return mq_fail(ctx, "mq.ack.not-owner");
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_mq_nack(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[3]; int n = 0, requeue;
+    uint64_t queue_id, message_id; FlatValue v;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_nack) return mq_fail(ctx, "mq.nack.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 3, &n) || n != 3 || mq_id(ctx, parts[0], &queue_id) || mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, "mq.nack.args");
+    memset(&v, 0, sizeof v);
+    if (flat_native_parse_expr(ctx, parts[2], &v) != 0 || v.tag != VAL_BOOL) {
+        flat_value_release(ctx->coll, ctx->pool, &v); return mq_fail(ctx, "mq.nack.args");
+    }
+    requeue = v.u.boolean ? 1 : 0;
+    flat_value_release(ctx->coll, ctx->pool, &v);
+    if (ctx->task_bridge->mq_nack(ctx->task_bridge->user, ctx->task_bridge->task_id, queue_id, message_id, requeue) != 0)
+        return mq_fail(ctx, "mq.nack.not-owner");
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}
+
+static const char *mq_reason_name(FlatMqNoReplyReason reason) {
+    switch (reason) {
+    case FLAT_MQ_NO_REPLY_OK: return "OK";
+    case FLAT_MQ_NO_REPLY_FAIL: return "FAIL";
+    case FLAT_MQ_NO_REPLY_PANIC: return "PANIC";
+    case FLAT_MQ_NO_REPLY_CANCEL: return "CANCEL";
+    default: return "UNKNOWN";
+    }
+}
+
+int flat_native_mq_get_nrs(FlatNativeCtx *ctx) {
+    static const char keys[4][FLAT_OBJ_KEY_MAX + 1] = {
+        "messageId", "reason", "attempts", "consumerTaskId"
+    };
+    char buf[FGIR_MAX_LINE], *parts[2];
+    uint64_t queue_id, requested;
+    size_t available = 0, count, i;
+    FlatValue *items = NULL;
+    uint32_t object_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_no_reply_count ||
+        !ctx->task_bridge->mq_get_no_reply)
+        return mq_fail(ctx, "mq.getNRs.context");
+    {
+        int n = 0;
+        snprintf(buf, sizeof buf, "%s", ctx->inner);
+        if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) ||
+            mq_number(ctx, parts[1], &requested, 1)) return mq_fail(ctx, "mq.getNRs.args");
+    }
+    if (requested > 100000) return mq_fail(ctx, "mq.getNRs.count");
+    if (ctx->task_bridge->mq_no_reply_count(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                            queue_id, &available) != 0)
+        return mq_fail(ctx, "mq.getNRs.queue");
+    count = available < (size_t)requested ? available : (size_t)requested;
+    if (count) {
+        items = (FlatValue *)calloc(count, sizeof *items);
+        if (!items) return mq_fail(ctx, "mq.getNRs.memory");
+    }
+    for (i = 0; i < count; ++i) {
+        FlatMqNoReplyInfo info;
+        FlatValue values[4];
+        memset(&info, 0, sizeof info);
+        memset(values, 0, sizeof values);
+        if (ctx->task_bridge->mq_get_no_reply(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                             queue_id, i, &info) != 0 ||
+            flat_value_set_number(&values[0], (double)info.message_id) != 0 ||
+            flat_value_set_str_inline(&values[1], mq_reason_name(info.reason), strlen(mq_reason_name(info.reason))) != 0 ||
+            flat_value_set_number(&values[2], (double)info.attempts) != 0 ||
+            flat_value_set_number(&values[3], (double)info.consumer_task_id) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, keys, values, 4, &object_id) != 0 ||
+            flat_value_set_object(&items[i], object_id) != 0) {
+            free(items);
+            return mq_fail(ctx, "mq.getNRs.memory");
+        }
+    }
+    if (flat_list_build(ctx->coll, ctx->pool, items, (int)count, &object_id) != 0) {
+        free(items);
+        return mq_fail(ctx, "mq.getNRs.memory");
+    }
+    free(items);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_list(ctx->out, object_id);
+}
+
+int flat_native_mq_get_by_id(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    int n = 0;
+    uint64_t queue_id, message_id;
+    FlatValue payload;
+    memset(&payload, 0, sizeof payload);
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_get_by_id)
+        return mq_fail(ctx, "mq.getById.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) || mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, "mq.getById.args");
+    if (ctx->task_bridge->mq_get_by_id(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                       queue_id, message_id, ctx->coll, ctx->pool, ctx->file_tbl,
+                                       &payload) != 0)
+        return mq_fail(ctx, "mq.getById.not-found");
+    *ctx->io_status = FLAT_IO_OK;
+    *ctx->out = payload;
+    return 0;
+}
+
+static int mq_admin_message_call(FlatNativeCtx *ctx,
+                                 int (*fn)(void *, uint64_t, uint64_t, uint64_t),
+                                 const char *name) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    int n = 0;
+    uint64_t queue_id, message_id;
+    if (!mq_context(ctx) || !ctx->inner || !fn) return mq_fail(ctx, name);
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) || mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, name);
+    if (fn(ctx->task_bridge->user, ctx->task_bridge->task_id, queue_id, message_id) != 0)
+        return mq_fail(ctx, name);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+int flat_native_mq_requeue(FlatNativeCtx *ctx) {
+    return mq_admin_message_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_requeue : NULL,
+                                 "mq.requeue.failed");
+}
+int flat_native_mq_discard(FlatNativeCtx *ctx) {
+    return mq_admin_message_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_discard : NULL,
+                                 "mq.discard.failed");
 }

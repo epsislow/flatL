@@ -75,6 +75,12 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_MQ_SEND_UNLOCK) return flat_native_mq_send_unlock(ctx);
     if (id == FLAT_NATIVE_MQ_CLOSE) return flat_native_mq_close(ctx);
     if (id == FLAT_NATIVE_MQ_TRY_RECEIVE) return flat_native_mq_try_receive(ctx);
+    if (id == FLAT_NATIVE_MQ_ACK) return flat_native_mq_ack(ctx);
+    if (id == FLAT_NATIVE_MQ_NACK) return flat_native_mq_nack(ctx);
+    if (id == FLAT_NATIVE_MQ_GET_NRS) return flat_native_mq_get_nrs(ctx);
+    if (id == FLAT_NATIVE_MQ_GET_BY_ID) return flat_native_mq_get_by_id(ctx);
+    if (id == FLAT_NATIVE_MQ_REQUEUE) return flat_native_mq_requeue(ctx);
+    if (id == FLAT_NATIVE_MQ_DISCARD) return flat_native_mq_discard(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

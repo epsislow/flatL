@@ -1,0 +1,28 @@
+use native mq
+use native obj
+
+#main
+  queue = mq.create(4)
+
+  mq.trySend(queue, { value: 10 }) -> sent
+  mq.tryReceive(queue) -> first
+  obj.get(first, '"messageId"') -> firstId
+  mq.nack(queue, firstId, true)
+  mq.count(queue) -> afterRequeue
+  io.outln(afterRequeue)
+
+  mq.tryReceive(queue) -> second
+  obj.get(second, '"messageId"') -> secondId
+  mq.ack(queue, secondId)
+  mq.count(queue) -> afterAck
+  io.outln(afterAck)
+
+  mq.trySend(queue, 'discard-me') -> sentAgain
+  mq.tryReceive(queue) -> third
+  obj.get(third, '"messageId"') -> thirdId
+  mq.nack(queue, thirdId, false)
+  mq.count(queue) -> afterDiscard
+  io.outln(afterDiscard)
+
+  mq.close(queue)
+  OK

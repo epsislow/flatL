@@ -1,0 +1,11 @@
+use native obj
+
+#main
+  OK
+
+#onMessage(msg)
+  obj.get(msg, '"messageId"') -> messageId
+  obj.get(msg, '"payload"') -> payload
+  io.outln(messageId)
+  io.outln(payload)
+  OK

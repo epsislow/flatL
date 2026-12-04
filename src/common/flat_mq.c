@@ -7,12 +7,16 @@
 
 typedef enum FlatMqMessageState {
     FLAT_MQ_READY = 1,
-    FLAT_MQ_IN_FLIGHT = 2
+    FLAT_MQ_IN_FLIGHT = 2,
+    FLAT_MQ_NO_REPLY = 3
 } FlatMqMessageState;
 
 typedef struct FlatMqMessage {
     uint64_t id;
     uint64_t consumer_id;
+    uint64_t last_consumer_id;
+    uint64_t attempts;
+    FlatMqNoReplyReason no_reply_reason;
     FlatMqMessageState state;
     FlatValue payload;
     struct FlatMqMessage *next;
@@ -25,6 +29,7 @@ struct FlatMq {
     size_t total;
     size_t ready;
     size_t in_flight;
+    size_t no_reply;
     uint64_t send_lock_owner;
     FlatMutex mutex;
     int mutex_ready;
@@ -133,6 +138,8 @@ static int mq_receive_locked(FlatMq *q, uint64_t consumer_id,
     flat_value_retain(destination_coll, destination_pool, out_payload);
     m->state = FLAT_MQ_IN_FLIGHT;
     m->consumer_id = consumer_id;
+    m->last_consumer_id = consumer_id;
+    m->attempts++;
     q->ready--;
     q->in_flight++;
     *out_id = m->id;
@@ -156,6 +163,208 @@ int flat_mq_try_receive(FlatMq *q, uint64_t consumer_id,
                         FlatFileTable *destination_files, uint64_t *out_id, FlatValue *out_payload) {
     return flat_mq_receive(q, consumer_id, destination_coll, destination_pool,
                            destination_files, out_id, out_payload);
+}
+
+int flat_mq_transfer_consumer(FlatMq *q, uint64_t message_id,
+                              uint64_t from_consumer, uint64_t to_consumer) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !message_id || !from_consumer || !to_consumer) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == from_consumer) {
+            m->consumer_id = to_consumer;
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_release_delivery(FlatMq *q, uint64_t message_id, uint64_t consumer_id) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !message_id || !consumer_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
+            m->state = FLAT_MQ_READY;
+            m->consumer_id = 0;
+            if (q->in_flight) q->in_flight--;
+            q->ready++;
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_ack(FlatMq *q, uint64_t message_id, uint64_t consumer_id) {
+    FlatMqMessage **link, *m;
+    int rc = -1;
+    if (!q || !message_id || !consumer_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
+            *link = m->next;
+            if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+            if (q->in_flight) q->in_flight--;
+            if (q->total) q->total--;
+            mq_message_free(q, m);
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_nack(FlatMq *q, uint64_t message_id, uint64_t consumer_id, int requeue) {
+    FlatMqMessage **link, *m;
+    int rc = -1;
+    if (!q || !message_id || !consumer_id || (requeue != 0 && requeue != 1)) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
+            if (q->in_flight) q->in_flight--;
+            if (requeue) {
+                m->state = FLAT_MQ_READY; m->consumer_id = 0;
+                /* Requeue at FIFO head while preserving the stable message ID. */
+                *link = m->next;
+                if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+                m->next = q->head; q->head = m; if (!q->tail) q->tail = m;
+                q->ready++;
+            } else {
+                *link = m->next;
+                if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+                if (q->total) q->total--;
+                mq_message_free(q, m);
+            }
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !message_id || !consumer_id || reason < FLAT_MQ_NO_REPLY_OK || reason > FLAT_MQ_NO_REPLY_CANCEL) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
+            m->state = FLAT_MQ_NO_REPLY;
+            m->last_consumer_id = consumer_id;
+            m->no_reply_reason = reason;
+            m->consumer_id = 0;
+            if (q->in_flight) q->in_flight--;
+            q->no_reply++;
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+size_t flat_mq_no_reply_count(FlatMq *q) {
+    size_t n = 0;
+    if (!q) return 0;
+    flat_mutex_lock(&q->mutex); n = q->no_reply; flat_mutex_unlock(&q->mutex);
+    return n;
+}
+
+int flat_mq_copy_no_reply_at(FlatMq *q, size_t index, FlatMqNoReplyInfo *out) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !out) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->state != FLAT_MQ_NO_REPLY) continue;
+        if (index-- != 0) continue;
+        out->message_id = m->id;
+        out->consumer_task_id = m->last_consumer_id;
+        out->attempts = m->attempts;
+        out->reason = m->no_reply_reason;
+        rc = 0; break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_copy_by_id(FlatMq *q, uint64_t message_id,
+                       FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                       FlatFileTable *destination_files, FlatValue *out_payload) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !message_id || !destination_coll || !destination_pool || !out_payload) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_READY || m->state == FLAT_MQ_NO_REPLY) {
+            memset(out_payload, 0, sizeof *out_payload);
+            if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
+                                             destination_coll, destination_pool, destination_files) == 0) {
+                flat_value_retain(destination_coll, destination_pool, out_payload);
+                rc = 0;
+            }
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_requeue_no_reply(FlatMq *q, uint64_t message_id) {
+    FlatMqMessage **link, *m;
+    int rc = -1;
+    if (!q || !message_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_NO_REPLY) {
+            *link = m->next;
+            if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+            m->state = FLAT_MQ_READY;
+            m->consumer_id = 0;
+            m->no_reply_reason = 0;
+            m->next = q->head; q->head = m; if (!q->tail) q->tail = m;
+            q->no_reply--; q->ready++;
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_discard_no_reply(FlatMq *q, uint64_t message_id) {
+    FlatMqMessage **link, *m;
+    int rc = -1;
+    if (!q || !message_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_NO_REPLY) {
+            *link = m->next;
+            if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+            q->no_reply--; if (q->total) q->total--;
+            mq_message_free(q, m);
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
 }
 
 size_t flat_mq_count(FlatMq *q) {
@@ -209,6 +418,7 @@ int flat_mq_state(FlatMq *q, FlatMqState *out) {
     flat_mutex_lock(&q->mutex);
     memset(out, 0, sizeof *out);
     out->capacity = q->capacity; out->ready = q->ready; out->in_flight = q->in_flight;
+    out->no_reply = q->no_reply;
     out->total = q->total; out->available = q->capacity - q->total;
     out->send_locked = q->send_lock_owner != 0; out->send_lock_owner = q->send_lock_owner;
     flat_mutex_unlock(&q->mutex);

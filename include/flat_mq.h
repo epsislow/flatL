@@ -8,6 +8,20 @@
 typedef struct FlatFileTable FlatFileTable;
 typedef struct FlatMq FlatMq;
 
+typedef enum FlatMqNoReplyReason {
+    FLAT_MQ_NO_REPLY_OK = 1,
+    FLAT_MQ_NO_REPLY_FAIL = 2,
+    FLAT_MQ_NO_REPLY_PANIC = 3,
+    FLAT_MQ_NO_REPLY_CANCEL = 4
+} FlatMqNoReplyReason;
+
+typedef struct FlatMqNoReplyInfo {
+    uint64_t message_id;
+    uint64_t consumer_task_id;
+    uint64_t attempts;
+    FlatMqNoReplyReason reason;
+} FlatMqNoReplyInfo;
+
 typedef struct FlatMqState {
     size_t capacity;
     size_t ready;
@@ -42,6 +56,20 @@ int flat_mq_try_receive(FlatMq *queue, uint64_t consumer_id,
                         FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                         FlatFileTable *destination_files, uint64_t *out_message_id,
                         FlatValue *out_payload);
+/* Internal dispatcher ownership transfer/rollback for a claimed delivery. */
+int flat_mq_transfer_consumer(FlatMq *queue, uint64_t message_id,
+                              uint64_t from_consumer, uint64_t to_consumer);
+int flat_mq_release_delivery(FlatMq *queue, uint64_t message_id, uint64_t consumer_id);
+/* ACK deletes an owned in-flight delivery; NACK requeues at FIFO head or discards. */
+int flat_mq_ack(FlatMq *queue, uint64_t message_id, uint64_t consumer_id);
+int flat_mq_nack(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, int requeue);
+/* A terminal consumer without ACK/NACK moves its delivery to NO_REPLY. */
+int flat_mq_no_reply(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason);
+size_t flat_mq_no_reply_count(FlatMq *queue);
+int flat_mq_copy_no_reply_at(FlatMq *queue, size_t index, FlatMqNoReplyInfo *out_info);
+int flat_mq_copy_by_id(FlatMq *queue, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload);
+int flat_mq_requeue_no_reply(FlatMq *queue, uint64_t message_id);
+int flat_mq_discard_no_reply(FlatMq *queue, uint64_t message_id);
 size_t flat_mq_count(FlatMq *queue);
 int flat_mq_copy_ready_at(FlatMq *queue, size_t index, FlatCollectionPool *destination_coll,
                           FlatStringPool *destination_pool, FlatFileTable *destination_files,

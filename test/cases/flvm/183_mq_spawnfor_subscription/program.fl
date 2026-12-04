@@ -1,0 +1,9 @@
+use native mq
+use native task
+
+#main
+  queue = mq.create(4)
+  OK
+
+#onMessage(msg)
+  OK

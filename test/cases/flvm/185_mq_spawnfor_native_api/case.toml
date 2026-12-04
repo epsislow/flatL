@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 185
+desc = "FlatL task.spawnFor consumes MQ messages and receives the standard object envelope"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_spawnfor_native_api.fb {root}/test/cases/flvm/185_mq_spawnfor_native_api/program.fl && make -s test-mq-spawnfor-native-api TEST_BIN={tmp}/mq_spawnfor_native_api_test && {tmp}/mq_spawnfor_native_api_test {tmp}/mq_spawnfor_native_api.fb"
+expect_exit = 0
+stdout_contains = "mq-spawnfor-native-api-ok"

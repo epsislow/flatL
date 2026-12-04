@@ -29,6 +29,20 @@ int flat_runtime_mq_try_receive(FlatRuntime *runtime, FlatMqId id, uint64_t cons
                                 FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                                 FlatFileTable *destination_files, uint64_t *out_message_id,
                                 FlatValue *out_payload);
+int flat_runtime_mq_transfer_consumer(FlatRuntime *runtime, FlatMqId id, uint64_t message_id,
+                                      uint64_t from_consumer, uint64_t to_consumer);
+int flat_runtime_mq_release_delivery(FlatRuntime *runtime, FlatMqId id, uint64_t message_id,
+                                     uint64_t consumer_id);
+int flat_runtime_mq_ack(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, uint64_t consumer_id);
+int flat_runtime_mq_nack(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, uint64_t consumer_id, int requeue);
+int flat_runtime_mq_no_reply(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, uint64_t consumer_id);
+int flat_runtime_mq_no_reply_count(FlatRuntime *runtime, FlatMqId id, size_t *out_count);
+int flat_runtime_mq_get_no_reply(FlatRuntime *runtime, FlatMqId id, size_t index, FlatMqNoReplyInfo *out_info);
+int flat_runtime_mq_get_by_id(FlatRuntime *runtime, FlatMqId id, uint64_t message_id,
+                              FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                              FlatFileTable *destination_files, FlatValue *out_payload);
+int flat_runtime_mq_requeue(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
+int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
 int flat_runtime_mq_count(FlatRuntime *runtime, FlatMqId id, size_t *out_count);
 int flat_runtime_mq_get(FlatRuntime *runtime, FlatMqId id, size_t index,
                         FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,

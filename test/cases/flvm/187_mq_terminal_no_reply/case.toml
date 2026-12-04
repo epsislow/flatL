@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 187
+desc = "Unsettled MQ event-handler delivery moves to NO_REPLY and continues consuming capacity at task termination"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_terminal_no_reply.fb {root}/test/cases/flvm/187_mq_terminal_no_reply/program.fl && make -s test-mq-terminal-no-reply TEST_BIN={tmp}/mq_terminal_no_reply_test && {tmp}/mq_terminal_no_reply_test {tmp}/mq_terminal_no_reply.fb"
+expect_exit = 0
+stdout_contains = "mq-terminal-no-reply-ok"

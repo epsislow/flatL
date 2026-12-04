@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 189
+desc = "MQ NO_REPLY lifecycle preserves IDs and attempts across repeated requeue and releases capacity only on discard"
+kind = "exec"
+cmd = "make -s test-mq-no-reply-lifecycle TEST_BIN={tmp}/mq_no_reply_lifecycle_test && {tmp}/mq_no_reply_lifecycle_test"
+expect_exit = 0
+stdout_contains = "mq-no-reply-lifecycle-ok"
