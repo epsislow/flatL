@@ -1,3 +1,68 @@
+## MQ V1 Phase A3b — public `mq.tryReceive()` envelope — Archive 590 (2026-12-04)
+
+- Added `mq.tryReceive(queue)` to the public `use native mq` module and
+  FlatTaskNativeBridge. Empty queues return `null`; successful delivery
+  returns `{messageId, payload}` and moves the message to `IN_FLIGHT`.
+- Added FLVM test #182 for envelope fields, payload preservation and the
+  empty-queue path. The message remains IN_FLIGHT because ACK/NACK are Phase B.
+- Validation: `make -j2` PASS; `bin/run_tests 'flvm[182]' -v` PASS (1/1).
+- User-approved next API decision: `task.spawnFor(queue, 'mq', 'message',
+  #handler, {mode:'serial'})` delivers the exact same envelope as
+  `mq.receive()` / `mq.tryReceive()`. Both paths share ACK/NACK semantics; a
+  handler ending without settlement transitions the delivery to `NO_REPLY`.
+  No `while true` polling worker is required. This event-source integration is
+  documented in Plan 151 but is not implemented yet.
+
+Next: add the MQ `message` event source and broker wakeup/delivery ownership,
+then task-held queue references and cleanup. Blocking send/receive, ACK/NACK,
+waiters and wait-graph integration remain pending.
+
+---
+
+## MQ V1 Phase A3a — public native module slice — Archive 589 (2026-12-04)
+
+- Added built-in `use native mq` registration and native dispatch.
+- Added task-bridge operations for `mq.create`, `mq.trySend`, `mq.count`,
+  `mq.drop`, `mq.sendLock`, `mq.sendUnlock` and `mq.close`.
+- `mq.trySend` returns `false` for full/send-locked queues and does not wait.
+- Added native capability metadata: MQ is THREAD_SAFE; runtime operations
+  serialize registry transitions under the runtime lock.
+- Added FLVM test #181 that compiles and executes a FlatL program through
+  `flat_runtime_run_scheduled()`, covering capacity, send-lock, drop and close.
+- Focused validation: tests #179–#181 PASS (3/3); `make -j2` PASS;
+  `make docs` PASS (84 sections).
+- WASM source manifest includes `mod_mq.c`; `emcc` is unavailable in this
+  environment, so an actual WASM link remains unverified.
+
+Still pending: `mq.send` / `mq.receive` scheduler suspension, `mq.tryReceive`
+and delivery envelope, task-held queue references, task-terminal send-lock
+cleanup, FIFO waiters/wakeups, wait-graph integration, full `close-busy`
+accounting, ACK/NACK and NO_REPLY lifecycle. MQ V1 is not complete.
+
+---
+
+## MQ V1 Phase A2 — runtime registry and host API — Archive 588 (2026-12-04)
+
+- Added a runtime-owned MQ registry with monotone runtime-local queue IDs and
+  host-facing APIs in `include/flat_mq_runtime.h`: create, send/try-send,
+  receive/try-receive, count, non-destructive get, READY-only drop, state,
+  send-lock/unlock and close.
+- Runtime API calls serialize registry access under the scheduler mutex; the
+  bounded storage primitive retains its own queue-owned payload pools and
+  synchronization. MQ remains separate from Channels, scheduler ready queues
+  and `task.spawnFor()` event queues.
+- Direct runtime destruction rejects live MQ registry entries; explicitly
+  closed queues invalidate their IDs. Scheduled-run teardown reclaims remaining
+  MQ entries after task cleanup.
+- Added `flvm#180` for runtime registry and lifecycle forwarding.
+- Validation: `make -j2` PASS; `bin/run_tests 'flvm[179,180]' -e` PASS (2/2);
+  `make docs` PASS (84 sections). Full FLVM suite not run.
+- Still pending in Phase A: public `use native mq` module, task-held handle
+  references and spawn rollback, terminal producer-lock cleanup, scheduler-aware
+  FIFO send/receive waiters, wait-graph edges, Channel transaction guard and
+  complete close-busy rules for references/waiters. ACK/NACK and NO_REPLY remain
+  Phase B.
+
 ## Sync Phase II RWLock poison recovery and wait-graph coverage — Archive 559 (2026-12-03)
 
 - Corrected the recovery lifecycle to match Plan 150: an abandoned writer leaves
@@ -3980,3 +4045,99 @@ remains unverified in this environment.
   `mq.discard()` retain their approved behavior.
 - This is a documentation-only revision to Archive 582's approved V1 design.
   No MQ runtime code or public native API has been implemented yet.
+
+
+## UIWeb architecture checkpoint — Plan 152 (2026-12-04)
+
+The initial `uiweb` architecture is documented in Plan 152 as a design-only
+checkpoint. The user explicitly decided that UIWeb implementation must come
+after MQ V1 (Plan 151), not before it. No UIWeb runtime, API, backend or tests
+are implemented in this checkpoint.
+
+The approved direction is one explicit UI runtime/thread managing multiple
+window handles, with nonblocking `start()` and explicit `stop()`, `wait()` and
+`state()` lifecycle operations. Each window accepts user-provided HTML,
+including CSS in `<style>` and user-authored JavaScript. UIWeb does not generate
+JavaScript or provide DOM/control helpers in V1. Native WebView callbacks
+publish navigation/page lifecycle events; `flat_emit(name, payload)` publishes
+custom page events. Both are delivered through existing `task.spawnFor()`
+with source kind `uiweb`. Native callbacks hand off copied event data and do not
+execute VM code or synchronously wait for worker tasks.
+
+The Plan 152 checkpoint now also records the FLEditor/WASM browser backend:
+separate tabs (not iframes), one `MessageChannel` per tab, and host-mediated
+page ↔ WASM ↔ FlatL event/command routing without a server, FLT1, WebSocket or
+`BroadcastChannel`. Because WASM initialization is asynchronous and the Run
+click's browser activation may have expired before window requests arrive,
+FLEditor collects pending windows and asks for one grouped approval. The
+approval button's own click is the user gesture used to attempt all `window.open()`
+calls. The dialog has a bounded-height scrollable window list, displays the total
+count, uses caller-provided titles when present and otherwise assigns
+`Window1`…`WindowN` in creation order. Browser popup-policy failures must be
+reported and retriable; approval does not guarantee every tab opens. External
+unrelated sites are not bridge-enabled.
+
+Next implementation work remains MQ V1 from Plan 151. Only after MQ V1 is
+implemented and validated should UIWeb V1 begin, following the expanded Plan 152.
+
+
+## UIWeb browser/WASM lifecycle clarification — Archive 586 (2026-12-04)
+
+Plan 152 now distinguishes the native desktop GUI-thread backend from the
+FLEditor/WASM browser backend. The browser backend uses the browser event loop
+and the direct JavaScript ↔ WASM bridge; it must not create a native GUI thread.
+No tab or grouped authorization dialog appears unless the FlatL program actually
+requests UIWeb windows. `uiweb.create()` creates a pending logical window;
+FLEditor opens tabs only from the user's grouped approval click, using that
+click's transient browser activation. Each successful tab receives its own
+`MessageChannel`.
+
+The grouped approval behavior, scrollable list, total count, optional custom
+titles, deterministic `Window1`…`WindowN` fallback, whole-group rejection and
+popup-block reporting/retry are documented. The batch-sealing point and final
+title-setter API remain explicitly open for confirmation before implementation.
+MQ V1 remains next; current Plan 151 terminology is `NO_REPLY`,
+`mq.getNRs()` and `mq.getById()`. Historical Archive 582/583 notes using
+`ABANDONED` and the earlier getter names are superseded. No UIWeb or MQ runtime
+code was implemented in this documentation checkpoint.
+
+
+## MQ V1 — Archive 587: Phase A1 bounded storage primitive
+
+- Added `include/flat_mq.h` and `src/common/flat_mq.c` as the first internal
+  bounded-queue storage layer. Queue storage owns independent collection and
+  string pools and deep-copies accepted payloads.
+- Implemented bounded FIFO send/try-send, receive/try-receive into consumer
+  pools, READY count and indexed non-destructive snapshot, READY-only drop,
+  state snapshot, and task-owned send-lock/unlock primitives.
+- Receive records an IN_FLIGHT owner while retaining the queue-owned message;
+  this prepares the storage model for Phase B settlement.
+- Added focused `flvm#179` coverage for nested LIST ownership, capacity, FIFO,
+  snapshot non-destructiveness, READY-only drop, IN_FLIGHT preservation,
+  send-lock ownership and state accounting.
+- Added the source to native and WASM build manifests.
+
+**Not yet complete:** no public `mq` native module/API, runtime queue registry or
+handle-reference tracking, scheduler-aware blocked send/receive waiters,
+wait-graph edges, Channel-transaction guard, task terminal cleanup, full
+close-busy lifecycle, or ACK/NACK/NO_REPLY implementation. These remain
+explicit follow-up work; this archive must not be described as completed MQ
+Phase A or V1.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[179] -e` PASS (1/1).
+- WASM build attempt: `make fleditor-wasm` could not start because `emcc` is
+  not installed/available in this environment. The WASM manifest includes the
+  new source, but actual WASM compilation remains unverified until Emscripten
+  is available.
+
+## MQ delivery envelope uses existing FlatL object type — Archive 591 (2026-12-04)
+
+- User explicitly confirmed that `msg` is a standard FlatL `object`; no new
+  language/VM value type is to be introduced for MQ messages or envelopes.
+- The V1 envelope is `{messageId: NUMBER, payload: <any existing FlatL value>}`.
+  The payload is not restricted to an object. Both pull receive APIs and the
+  future `task.spawnFor(queue, 'mq', 'message', #handler, ...)` event source
+  use this same ordinary object.
+- Plan 151 records this as a type-system boundary and compatibility rule.
+- Documentation checkpoint only: event-source/broker integration is still
+  pending; this entry does not claim `task.spawnFor(..., 'mq', ...)` works yet.

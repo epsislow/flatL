@@ -469,6 +469,14 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("sync", "brGen", "sync.brGen(barrierId)"),
     META_SIG("sync", "brState", "sync.brState(barrierId)"),
     META_SIG("sync", "brClose", "sync.brClose(barrierId)"),
+    META_SIG("mq", "create", "mq.create(capacity)"),
+    META_SIG("mq", "trySend", "mq.trySend(queue, payload)"),
+    META_SIG("mq", "count", "mq.count(queue)"),
+    META_SIG("mq", "drop", "mq.drop(queue)"),
+    META_SIG("mq", "sendLock", "mq.sendLock(queue)"),
+    META_SIG("mq", "sendUnlock", "mq.sendUnlock(queue)"),
+    META_SIG("mq", "close", "mq.close(queue)"),
+    META_SIG("mq", "tryReceive", "mq.tryReceive(queue) -> {messageId, payload} | null"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -511,6 +519,7 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,
         FLAT_NATIVE_MODULE_SYNC,
+        FLAT_NATIVE_MODULE_MQ,
         FLAT_NATIVE_MODULE_SOCKETS,
         NULL,
     };
@@ -572,7 +581,8 @@ int flat_native_module_for_id(uint16_t id, char *mod_out, size_t mod_out_sz) {
 int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
-        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
+        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_MQ_TRY_RECEIVE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

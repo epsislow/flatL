@@ -1,0 +1,245 @@
+#include "flat_mq.h"
+#include "flat_sync.h"
+#include "flat_vcx.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef enum FlatMqMessageState {
+    FLAT_MQ_READY = 1,
+    FLAT_MQ_IN_FLIGHT = 2
+} FlatMqMessageState;
+
+typedef struct FlatMqMessage {
+    uint64_t id;
+    uint64_t consumer_id;
+    FlatMqMessageState state;
+    FlatValue payload;
+    struct FlatMqMessage *next;
+} FlatMqMessage;
+
+struct FlatMq {
+    uint64_t id;
+    uint64_t next_message_id;
+    size_t capacity;
+    size_t total;
+    size_t ready;
+    size_t in_flight;
+    uint64_t send_lock_owner;
+    FlatMutex mutex;
+    int mutex_ready;
+    FlatCollectionPool *coll;
+    FlatStringPool *pool;
+    FlatMqMessage *head;
+    FlatMqMessage *tail;
+};
+
+static void mq_message_free(FlatMq *q, FlatMqMessage *m) {
+    if (!q || !m) return;
+    flat_value_release(q->coll, q->pool, &m->payload);
+    free(m);
+}
+
+static FlatMqMessage *mq_find_ready_index(FlatMq *q, size_t index) {
+    FlatMqMessage *m;
+    for (m = q ? q->head : NULL; m; m = m->next) {
+        if (m->state != FLAT_MQ_READY) continue;
+        if (index-- == 0) return m;
+    }
+    return NULL;
+}
+
+FlatMq *flat_mq_create(uint64_t id, size_t capacity) {
+    FlatMq *q;
+    if (!id || !capacity) return NULL;
+    q = (FlatMq *)calloc(1, sizeof *q);
+    if (!q) return NULL;
+    q->id = id;
+    q->capacity = capacity;
+    q->next_message_id = 1;
+    if (flat_mutex_init(&q->mutex) != 0) { free(q); return NULL; }
+    q->mutex_ready = 1;
+    q->coll = flat_coll_create();
+    q->pool = flat_pool_create();
+    if (!q->coll || !q->pool) { flat_mq_destroy(q); return NULL; }
+    return q;
+}
+
+void flat_mq_destroy(FlatMq *q) {
+    FlatMqMessage *m, *next;
+    if (!q) return;
+    for (m = q->head; m; m = next) { next = m->next; mq_message_free(q, m); }
+    flat_coll_destroy(q->coll);
+    flat_pool_destroy(q->pool);
+    if (q->mutex_ready) (void)flat_mutex_destroy(&q->mutex);
+    free(q);
+}
+
+uint64_t flat_mq_id(const FlatMq *q) { return q ? q->id : 0; }
+
+static int mq_send_locked(FlatMq *q, uint64_t sender_id, const FlatValue *payload,
+                          FlatCollectionPool *source_coll, FlatStringPool *source_pool,
+                          FlatFileTable *source_files, uint64_t *out_id) {
+    FlatMqMessage *m;
+    if (!q || !payload || !source_coll || !source_pool || !out_id) return -1;
+    if (q->send_lock_owner) return -2;
+    if (q->total >= q->capacity) return 1;
+    if (q->next_message_id == 0 || q->next_message_id > UINT64_C(9007199254740991)) return -1;
+    m = (FlatMqMessage *)calloc(1, sizeof *m);
+    if (!m) return -1;
+    if (flat_value_deep_copy_between(payload, &m->payload, source_coll, source_pool, source_files,
+                                     q->coll, q->pool, NULL) != 0) { free(m); return -1; }
+    flat_value_retain(q->coll, q->pool, &m->payload);
+    m->id = q->next_message_id++;
+    m->state = FLAT_MQ_READY;
+    if (q->tail) q->tail->next = m; else q->head = m;
+    q->tail = m;
+    q->ready++;
+    q->total++;
+    *out_id = m->id;
+    (void)sender_id;
+    return 0;
+}
+
+int flat_mq_send(FlatMq *q, uint64_t sender_id, const FlatValue *payload,
+                 FlatCollectionPool *source_coll, FlatStringPool *source_pool,
+                 FlatFileTable *source_files, uint64_t *out_id) {
+    int rc;
+    if (!q) return -1;
+    flat_mutex_lock(&q->mutex);
+    rc = mq_send_locked(q, sender_id, payload, source_coll, source_pool, source_files, out_id);
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_try_send(FlatMq *q, uint64_t sender_id, const FlatValue *payload,
+                     FlatCollectionPool *source_coll, FlatStringPool *source_pool,
+                     FlatFileTable *source_files, uint64_t *out_id) {
+    return flat_mq_send(q, sender_id, payload, source_coll, source_pool, source_files, out_id);
+}
+
+static int mq_receive_locked(FlatMq *q, uint64_t consumer_id,
+                             FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                             FlatFileTable *destination_files, uint64_t *out_id, FlatValue *out_payload) {
+    FlatMqMessage *m;
+    if (!q || !consumer_id || !destination_coll || !destination_pool || !out_id || !out_payload)
+        return -1;
+    for (m = q->head; m; m = m->next) if (m->state == FLAT_MQ_READY) break;
+    if (!m) return 1;
+    memset(out_payload, 0, sizeof *out_payload);
+    if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
+                                     destination_coll, destination_pool, destination_files) != 0)
+        return -1;
+    flat_value_retain(destination_coll, destination_pool, out_payload);
+    m->state = FLAT_MQ_IN_FLIGHT;
+    m->consumer_id = consumer_id;
+    q->ready--;
+    q->in_flight++;
+    *out_id = m->id;
+    return 0;
+}
+
+int flat_mq_receive(FlatMq *q, uint64_t consumer_id,
+                    FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                    FlatFileTable *destination_files, uint64_t *out_id, FlatValue *out_payload) {
+    int rc;
+    if (!q) return -1;
+    flat_mutex_lock(&q->mutex);
+    rc = mq_receive_locked(q, consumer_id, destination_coll, destination_pool,
+                           destination_files, out_id, out_payload);
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_try_receive(FlatMq *q, uint64_t consumer_id,
+                        FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                        FlatFileTable *destination_files, uint64_t *out_id, FlatValue *out_payload) {
+    return flat_mq_receive(q, consumer_id, destination_coll, destination_pool,
+                           destination_files, out_id, out_payload);
+}
+
+size_t flat_mq_count(FlatMq *q) {
+    size_t n = 0;
+    if (!q) return 0;
+    flat_mutex_lock(&q->mutex); n = q->ready; flat_mutex_unlock(&q->mutex);
+    return n;
+}
+
+int flat_mq_copy_ready_at(FlatMq *q, size_t index, FlatCollectionPool *destination_coll,
+                          FlatStringPool *destination_pool, FlatFileTable *destination_files,
+                          uint64_t *out_id, FlatValue *out_payload) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !destination_coll || !destination_pool || !out_id || !out_payload) return -1;
+    flat_mutex_lock(&q->mutex);
+    m = mq_find_ready_index(q, index);
+    if (m) {
+        memset(out_payload, 0, sizeof *out_payload);
+        if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
+                                         destination_coll, destination_pool, destination_files) == 0) {
+            flat_value_retain(destination_coll, destination_pool, out_payload);
+            *out_id = m->id;
+            rc = 0;
+        }
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+size_t flat_mq_drop_ready(FlatMq *q) {
+    FlatMqMessage *m, *prev = NULL, *next;
+    size_t dropped = 0;
+    if (!q) return 0;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = next) {
+        next = m->next;
+        if (m->state == FLAT_MQ_READY) {
+            if (prev) prev->next = next; else q->head = next;
+            if (q->tail == m) q->tail = prev;
+            mq_message_free(q, m);
+            q->ready--; q->total--; dropped++;
+        } else prev = m;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return dropped;
+}
+
+int flat_mq_state(FlatMq *q, FlatMqState *out) {
+    if (!q || !out) return -1;
+    flat_mutex_lock(&q->mutex);
+    memset(out, 0, sizeof *out);
+    out->capacity = q->capacity; out->ready = q->ready; out->in_flight = q->in_flight;
+    out->total = q->total; out->available = q->capacity - q->total;
+    out->send_locked = q->send_lock_owner != 0; out->send_lock_owner = q->send_lock_owner;
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
+int flat_mq_send_lock(FlatMq *q, uint64_t owner_id) {
+    int rc = 0;
+    if (!q || !owner_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    if (q->send_lock_owner && q->send_lock_owner != owner_id) rc = -2;
+    else q->send_lock_owner = owner_id;
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_send_unlock(FlatMq *q, uint64_t owner_id) {
+    int rc = 0;
+    if (!q || !owner_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    if (q->send_lock_owner != owner_id) rc = -2;
+    else q->send_lock_owner = 0;
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+int flat_mq_can_close(FlatMq *q) {
+    int rc;
+    if (!q) return -1;
+    flat_mutex_lock(&q->mutex);
+    rc = (q->total == 0 && q->send_lock_owner == 0) ? 0 : -2;
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}

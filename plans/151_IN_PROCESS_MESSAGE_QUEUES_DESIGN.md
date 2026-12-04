@@ -2,9 +2,7 @@
 
 ## Status
 
-**V1 design approved by the user — terminology refined in Archive 583; implementation not started.** Archive 582 records the approved behavior and Archive 583 records the final public names. The runtime remains unchanged in this
-archive; the next step is implementation of the bounded queue core and its focused
-tests.
+**V1 design approved by the user — terminology refined in Archive 583; implementation in progress through Archive 589.** Archive 587 adds bounded storage, Archive 588 adds the runtime registry/host API, and Archive 589 adds the first public `use native mq` operations. Blocking scheduler waits, delivery settlement and NO_REPLY recovery remain pending.
 
 The goal is RabbitMQ-inspired producer/consumer messaging inside one
 `FlatRuntime`, not an AMQP implementation or a network broker.
@@ -378,3 +376,185 @@ native worker-pool execution.
 No runtime implementation is included in Archive 582 or this Archive 583
 terminology revision. Implementation begins from this approved contract in the
 next implementation archive.
+
+
+## 14. Archive 587 — Phase A1: bounded storage primitive
+
+Archive 587 starts Phase A with an internal storage engine in `flat_mq`:
+
+- Runtime-independent queue storage has a positive fixed capacity, monotone
+  queue-local message IDs, FIFO READY ordering and queue-owned payload pools.
+- `send`/`try_send` deep-copy arbitrary supported values into queue-owned
+  storage; capacity exhaustion returns a nonblocking full result.
+- `receive`/`try_receive` deep-copy into the consumer pools and mark the
+  original queue message IN_FLIGHT with its consumer task ID.
+- READY snapshots are copied without consuming messages; READY count and
+  READY-only drop preserve IN_FLIGHT entries.
+- The producer lock is task-owned, idempotent for its owner, rejects another
+  owner, and rejects sends while held.
+- Queue state reports capacity, READY/IN_FLIGHT counts, total/available
+  capacity and producer-lock ownership.
+
+This is deliberately the storage/core substep, not completion of Phase A. The
+public `mq.*` native module, runtime handle registry and task reference tracking,
+scheduler-aware blocked send/receive waiters, wait-graph edges, Channel
+transaction guard, runtime teardown integration and full close-busy semantics
+are still pending. Delivery settlement (ACK/NACK) and NO_REPLY remain Phase B.
+
+Focused coverage: `flvm#179` validates bounded capacity, deep-copy isolation
+for nested LIST payloads, FIFO receive, non-destructive snapshot, READY-only
+drop, IN_FLIGHT preservation, send-lock ownership and state accounting.
+
+
+## 15. Archive 588 — Phase A2: runtime-owned queue registry and host API
+
+Archive 588 connects the storage primitive to `FlatRuntime` without yet
+exposing the public FlatL `use native mq` module or introducing scheduler
+waiters:
+
+- Added a runtime-owned MQ registry with monotonically allocated runtime-local
+  queue IDs. Queue storage remains separate from the scheduler ready queue,
+  Channels and `task.spawnFor()` event queues.
+- Added the host-facing `flat_mq_runtime.h` API for create, send/try-send,
+  receive/try-receive, count, non-destructive indexed get, READY-only drop,
+  state, send-lock/unlock and close. Runtime operations are serialized under
+  the scheduler mutex and delegate payload storage/copying to `flat_mq`.
+- A runtime with a live MQ registry entry is busy for direct
+  `flat_runtime_destroy()`. Empty, unlocked queues can be explicitly closed;
+  close removes the registry entry and invalidates the ID. Scheduled-run
+  teardown reclaims remaining queues after task cleanup.
+- Added `flvm#180` for runtime registry creation, queue operation forwarding,
+  snapshots, drop, close invalidation, send-lock lifecycle and runtime busy
+  semantics.
+
+Validation: `make -j2` PASS; `bin/run_tests 'flvm[179,180]' -e` PASS (2/2);
+`make docs` PASS (84 sections).
+
+This is a runtime/host API milestone, not completion of Phase A. Still pending:
+public native module parsing/dispatch and `use native mq`; task-held queue handle
+references including spawn-argument retention and rollback; terminal task
+cleanup for producer locks; scheduler-aware FIFO blocked sender/receiver queues
+with wake/retry and wait-graph edges; Channel-transaction wait guard; and
+close-busy checks for waiters and other task references. Phase B ACK/NACK and
+NO_REPLY remain deferred.
+
+
+## 12. Implementation checkpoint — Archive 589 (Phase A3a)
+
+The first public native-module slice is now implemented and exercised through a
+runtime-scheduled FlatL program. `use native mq` is recognized as a built-in
+module, and the following operations are available:
+
+- `mq.create(capacity)`
+- `mq.trySend(queue, payload)` — returns `true` when accepted and `false`
+  when full or send-locked; it never suspends.
+- `mq.count(queue)`
+- `mq.drop(queue)`
+- `mq.sendLock(queue)` / `mq.sendUnlock(queue)`
+- `mq.close(queue)`
+
+The native module uses the runtime task bridge; it does not expose a raw pointer
+or queue storage to FlatL. MQ is declared `THREAD_SAFE` at the native-module
+capability layer because each runtime operation is serialized by the runtime
+lock and queue storage has its own synchronization.
+
+This is deliberately a partial public API slice, not completion of Phase A.
+`mq.send()` / `mq.receive()` blocking behavior, `mq.tryReceive()` and delivery
+envelopes, task-held queue references, send-lock owner terminal cleanup,
+waiters/wakeups, wait-graph integration and full close-busy accounting remain
+pending. Do not treat this checkpoint as MQ V1 complete.
+
+
+## 13. Event-driven MQ consumers through `task.spawnFor()`
+
+The user approved one delivery shape and one settlement model for both pull and
+event-driven consumers:
+
+- `mq.receive(queue)` and `mq.tryReceive(queue)` return the same envelope:
+  `{ messageId, payload }` (or `null` from the nonblocking try variant when
+  the queue is empty).
+- A `task.spawnFor()` subscription to the MQ `message` event receives that
+  exact same envelope as its event payload. It must not unwrap the payload or
+  invent a second MQ-specific handler argument format.
+- Both consumption styles use the same `mq.ack(queue, messageId)` and
+  `mq.nack(queue, messageId, requeue)` operations. If a handler's task reaches
+  a terminal state without settling its delivery, the message transitions to
+  `NO_REPLY`; task success alone is not an implicit ACK.
+- A long-lived worker is expressed as an event handler subscription, not a
+  FlatL `while true` polling loop. For example, using the existing
+  `task.spawnFor(sourceId, sourceKind, eventName, #handler, options?)` shape:
+
+  ```flat
+  task.spawnFor(queue, 'mq', 'message', #processOrder, { mode: 'serial' })
+  ```
+
+  The handler receives `msg` as the event envelope, processes `msg.payload`,
+  and settles `msg.messageId`. `mode = 'serial'` processes one delivery at a
+  time in order; parallel mode is subject to the MQ delivery/concurrency and
+  capacity rules.
+- The MQ runtime must remain the authority for READY/IN_FLIGHT ownership and
+  ACK/NACK. Event-broker integration must not create a second copy of a
+  message that can be delivered to another consumer while the first delivery
+  is unsettled. Queue capacity and the configured subscription dispatch
+  limits must remain respected.
+
+This is an approved API/behavior decision, not a claim that the `mq` event
+source is already implemented. Phase A work must add broker registration,
+queue-to-event wakeup and delivery ownership integration before this example
+can run.
+
+
+## 14. Implementation checkpoint — Archive 590 (Phase A3b)
+
+Added the public nonblocking `mq.tryReceive(queue)` operation through the
+FlatTaskNativeBridge and native dispatcher. It returns `null` when the queue
+is empty; otherwise it returns an envelope object with numeric `messageId`
+and the copied `payload`. The payload is retained by the envelope after the
+temporary receive value is released. The operation uses the existing runtime
+`flat_runtime_mq_try_receive()` path and transitions the queue message to
+`IN_FLIGHT`.
+
+Added `flvm#182` for public FlatL delivery, envelope fields and the empty-queue
+path. Validation: `make -j2` PASS; `bin/run_tests 'flvm[182]' -v` PASS (1/1).
+The test deliberately leaves the delivery unsettled because ACK/NACK are not
+yet implemented; therefore explicit close correctly remains busy until
+Phase B settlement exists.
+
+Next: integrate MQ as an event source for `task.spawnFor()` so handler
+subscriptions receive the same `{messageId, payload}` envelope, then add
+task-held queue references and cleanup. Blocking scheduler-aware `send` /
+`receive`, ACK/NACK/NO_REPLY, waiters and wait-graph work remain pending.
+MQ V1 is not complete.
+
+## 15. FlatL type-system boundary — user clarification (Archive 591)
+
+The delivery envelope is an ordinary FlatL `object`. MQ does not introduce a
+new VM value tag, language type, native-only opaque value, or special handler
+parameter type. In particular, there is no `Message`, `Envelope` or
+`MQMessage` type.
+
+The standard object has exactly these public fields in V1:
+
+```flat
+{
+    messageId: 42,
+    payload: { ... }
+}
+```
+
+- `messageId` is a normal numeric FlatL value.
+- `payload` is the original user value, copied according to the existing
+  FlatL value/container ownership rules. It may be any value already supported
+  by FlatL; MQ does not constrain it to an object.
+- `msg` in either a pull consumer or an event handler is an ordinary object
+  and can be inspected with the existing object module and normal property
+  access. The envelope itself is built with the existing object machinery.
+
+This applies identically to `mq.receive()`, `mq.tryReceive()` and the event
+payload delivered to `task.spawnFor(queue, 'mq', 'message', #handler, ...)`.
+The event broker must pass the envelope object unchanged as the handler's
+first argument. It must not unwrap `payload`, add a second MQ-specific value
+type, or require special VM syntax.
+
+This is a user-confirmed language compatibility constraint and is part of the
+MQ V1 public contract.

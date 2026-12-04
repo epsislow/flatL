@@ -37,6 +37,7 @@ int main(void) {
     if (flat_native_module_worker_policy("dom") != FLAT_NATIVE_THREAD_CAP_SERIALIZED) return 2;
     if (flat_native_module_worker_policy("task") != FLAT_NATIVE_THREAD_CAP_SERIALIZED) return 3;
     if (flat_native_module_worker_policy("channel") != FLAT_NATIVE_THREAD_CAP_SERIALIZED) return 4;
+    if (flat_native_module_worker_policy("mq") != FLAT_NATIVE_THREAD_CAP_THREAD_SAFE) return 14;
     if (flat_native_module_worker_policy("unknown-plugin") != FLAT_NATIVE_THREAD_CAP_UNSUPPORTED)
         return 5;
 

@@ -74,6 +74,20 @@ typedef struct FlatTaskNativeBridge {
     int (*channel_unlock)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*channel_revert)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*channel_destroy)(void *user, uint64_t task_id, uint64_t channel_id);
+    int (*mq_create)(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id);
+    int (*mq_try_send)(void *user, uint64_t task_id, uint64_t queue_id,
+                       const FlatValue *payload, FlatCollectionPool *source_coll,
+                       FlatStringPool *source_pool, struct FlatFileTable *source_files);
+    /* mq_try_receive: 0=delivered, 1=empty, -1=invalid/error. */
+    int (*mq_try_receive)(void *user, uint64_t task_id, uint64_t queue_id,
+                          FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                          struct FlatFileTable *destination_files,
+                          uint64_t *out_message_id, FlatValue *out_payload);
+    int (*mq_count)(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count);
+    int (*mq_drop)(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_dropped);
+    int (*mq_send_lock)(void *user, uint64_t task_id, uint64_t queue_id);
+    int (*mq_send_unlock)(void *user, uint64_t task_id, uint64_t queue_id);
+    int (*mq_close)(void *user, uint64_t task_id, uint64_t queue_id);
     int (*sync_mx_create)(void *user, uint64_t task_id, uint64_t *out_mutex_id);
     /* mx_lock: 0=acquired healthy, 1=waiting/retry, 2=acquired poisoned, -1=error. */
     int (*sync_mx_lock)(void *user, uint64_t task_id, uint64_t mutex_id);

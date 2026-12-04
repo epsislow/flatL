@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 181
+desc = "MQ public native module exposes bounded nonblocking send, count, drop and send lock lifecycle"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_native_nonblocking.fb {root}/test/cases/flvm/181_mq_native_nonblocking/program.fl && make -s test-mq-native-nonblocking TEST_BIN={tmp}/mq_native_nonblocking_test && {tmp}/mq_native_nonblocking_test {tmp}/mq_native_nonblocking.fb"
+expect_exit = 0
+stdout_contains = "true\ntrue\nfalse\n2\n2\n0\ntrue\nfalse\ntrue\ntrue\n1\n1\ntrue"

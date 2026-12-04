@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 179
+desc = "MQ bounded FIFO core owns payload copies, preserves in-flight entries and enforces send lock"
+kind = "exec"
+cmd = "make -s test-mq-core TEST_BIN={tmp}/mq_core_test && {tmp}/mq_core_test"
+expect_exit = 0
+stdout_contains = "mq-core-ok"

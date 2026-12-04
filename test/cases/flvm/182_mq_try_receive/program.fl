@@ -1,0 +1,21 @@
+use native mq
+use native obj
+
+#main
+  queue = mq.create(2)
+  mq.trySend(queue, { kind: 'created', orderId: 123 }) -> accepted
+  mq.tryReceive(queue) -> msg
+  obj.len(msg) -> envelopeSize
+  obj.get(msg, '"messageId"') -> messageId
+  obj.get(msg, '"payload"') -> payload
+  obj.get(payload, '"kind"') -> kind
+  obj.get(payload, '"orderId"') -> orderId
+  mq.tryReceive(queue) -> empty
+  io.outln(accepted)
+  io.outln(messageId)
+  io.outln(envelopeSize)
+  io.outln(kind)
+  io.outln(orderId)
+  mq.count(queue) -> countAfterEmpty
+  io.outln(countAfterEmpty)
+  OK
