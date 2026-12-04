@@ -1,0 +1,22 @@
+use native task
+use native sync
+
+#main
+  lock = sync.rwCreate()
+  owner = task.spawn(#reader_owner, lock)
+  task.sleep(20)
+  waiter = task.spawn(#writer_waiter, lock)
+  task.wait(waiter)
+  sync.rwClose(lock)
+  OK
+
+#reader_owner(lock)
+  sync.rwReadLock(lock)
+  task.sleep(500)
+  sync.rwReadUnlock(lock)
+  OK
+
+#writer_waiter(lock)
+  sync.rwWriteLock(lock)
+  sync.rwWriteUnlock(lock)
+  OK

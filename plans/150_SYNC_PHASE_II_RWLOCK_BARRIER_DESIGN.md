@@ -2,13 +2,14 @@
 
 ## Status
 
-Approved design baseline. Phase II implementation is in progress. Archive 554
-adds the runtime-owned RWLock registry/data model; Archive 555 connects the
-public API and implements handle lifecycle plus uncontended ownership. Archive
-556 adds scheduler-aware contention, a unified FIFO waiter queue, reader-batch
-handoff and cancellation cleanup for queued/pre-granted tasks. Dedicated RWLock
-integration tests, complete owner-terminal cleanup/poisoning, full wait-graph
-coverage and worker-pool stress remain pending. The Barrier is not implemented.
+Approved design baseline. Phase II implementation is in progress. Archives
+554–561 added the runtime-owned RWLock registry, public API, scheduler-aware
+FIFO contention, reader-batch handoff, owner-terminal cleanup/poisoning,
+cancellation cleanup and two-writer wait-cycle detection. Archive 562 adds a
+deterministic two-reader batch-handoff test in cooperative and native
+worker-pool modes. Remaining RWLock gates are multi-reader wait-graph cycle
+coverage through a non-head reader and worker-pool stress/sanitizer validation.
+The Barrier is not implemented.
 
 This plan is based on the Phase I implementation and the current runtime model
 recorded in Plans 140–149. Phase II may begin. The user confirmed successful FLEditor/WASM browser runs
@@ -255,9 +256,10 @@ explicit synchronization/test hooks rather than timing sleeps for race claims.
 ## 5. Implementation order
 
 1. [x] Finalize and approve the public API and the Barrier participant model.
-2. [~] Implement RWLock independently. Core acquisition/handoff and the first
-   cooperative/worker-pool contention test exist; poison/cancellation, wait-graph,
-   deterministic fairness/batching and stress coverage remain.
+2. [~] Implement RWLock independently. Acquisition/handoff, poison/recovery,
+   cancellation, two-writer wait-cycle detection and deterministic reader-batch
+   handoff are covered. Multi-reader wait-graph coverage and worker-pool
+   stress/sanitizers remain.
 3. [ ] Implement Barrier independently, including its barrier/group wait-graph
    representation before exposing `brWait()`.
 4. [ ] Add a mixed `rw` + `br` integration/stress test and sanitizer coverage.
@@ -268,9 +270,9 @@ No Phase II code should be merged until its focused tests and lifecycle checks
 pass. The Barrier wait-graph representation is a design gate, not an optional
 optimization.
 
-## 6. Open approval points
+## 6. Approved design decisions
 
-The recommended decisions in this plan are:
+The user-approved decisions in this plan are:
 
 - FIFO RWLock queue with contiguous reader batching and writer anti-starvation.
 - No read-to-write upgrade or write-to-read downgrade in v1.
@@ -279,8 +281,11 @@ The recommended decisions in this plan are:
 - A participant terminal event permanently breaks the Barrier; waiters receive
   `false`; no reset or dynamic membership in v1.
 - Barrier-specific group wait-graph node/hyper-edge to avoid false cycles.
+- `sync.brGen(barrier)` and `sync.brState(barrier)` are read-only probes;
+  successful generations advance automatically, while a BROKEN barrier is
+  permanent and has no `brReset()` operation.
 
-These decisions should be approved before implementation begins.
+These decisions are the implementation baseline; do not reopen them without a concrete correctness issue.
 
 
 ## 5. Implementation progress — Archive 554 and API-surface step
@@ -322,3 +327,53 @@ validated.
   poison/recover tests, owner cancellation, multi-reader wait-graph coverage,
   queued waiter cancellation, deterministic FIFO/batch tests and worker-pool
   stress/sanitizer runs. Barrier remains blocked on these checks.
+
+## Archive 560 — RWLock cancellation validation
+
+- Added `sync#011` and `test-runtime-rwlock-cancel`.
+- Case A cancels a writer while it is queued behind a read owner. The waiter
+  must be removed so the owner can release and close the RWLock cleanly.
+- Case B cancels an active read owner while a writer is queued. The read owner
+  must be cleaned up and the queued writer must receive exclusive handoff and
+  allow the root task to close the lock.
+- Both cases run through the native worker-pool scheduler and use runtime task
+  state/cancellation APIs to synchronize the test; no timing-only assertion is
+  used to decide whether cancellation succeeded.
+- Remaining validation: cycles involving multiple readers in the wait graph,
+  deterministic reader-batch ordering, stress and sanitizers. Barrier remains
+  deferred until RWLock is fully validated.
+
+
+## Archive 561 — RWLock wait-graph cycle validation
+
+- Added `sync#012` and `test-runtime-rwlock-deadlock`.
+- Two child tasks acquire separate RWLocks in opposite order, then request the
+  other task's lock. The wait graph rejects one request with
+  `sync.rw.deadlock`; automatic owner cleanup releases its first lock and lets
+  the surviving writer complete.
+- The harness runs the scenario in both cooperative scheduling and the native
+  worker pool, checks that exactly one child completes and the other fails with
+  the expected PANIC diagnostic, and verifies that the root closes both locks.
+- Focused validation: `make -j2`, `sync[12]`, the complete `sync` suite and
+  `make docs` pass. This covers a two-writer cycle; cycles where one writer
+  depends on multiple simultaneous readers, deterministic reader batching and
+  sanitizer stress remain open. Barrier remains deferred.
+
+
+## Archive 562 — RWLock deterministic reader-batch validation
+
+- Added `sync#013` and `test-runtime-rwlock-reader-batch`. The scenario holds a
+  read lock while a writer queues, then queues two readers behind that writer.
+  After the original reader releases, the first granted reader increments a
+  shared Atomic and waits until the second reader has also entered while still
+  holding its read lock. The test can complete only if the contiguous reader
+  batch is granted together; granting only the first reader would strand it.
+- The focused case runs in cooperative and native worker-pool modes and checks
+  the exact two-reader arrival count.
+- Validation for this step: `make -j2` PASS; `sync[13]` PASS; ten consecutive
+  invocations of `sync[13]` PASS (each invocation runs cooperative and
+  worker-pool modes); complete `sync` suite 13/13 PASS; `make docs` PASS
+  (84 sections). ASan/UBSan/TSan were not completed in this step.
+- Still open before Phase II completion: a deterministic multi-reader wait-graph
+  cycle through a non-head reader, repeated worker-pool ownership/handoff/cleanup
+  stress, and ASan/UBSan/TSan coverage. Barrier remains deferred.

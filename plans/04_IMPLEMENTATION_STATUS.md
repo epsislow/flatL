@@ -3677,3 +3677,44 @@ behavior remains unchanged when no external provider is installed.
   input. `make docs` PASS (84 sections).
 - Full `sync` and FLVM suites are intentionally left to the user.
 - Next: Step 7 cross-primitive lifecycle integration (planned Archive 550).
+
+## Sync Phase II RWLock cancellation coverage — Archive 560 (2026-12-03)
+
+- Added `sync#011` with native worker-pool cancellation coverage for two
+  lifecycle edges: cancelling a queued writer removes its waiter node so the
+  remaining reader can unlock and close the lock; cancelling an active reader
+  releases its read ownership and wakes a queued writer through the normal
+  exclusive handoff path.
+- Added `test-runtime-rwlock-cancel` as a focused standalone runtime harness.
+- This step specifically validates cancellation cleanup and reader-to-writer
+  handoff. Multi-reader wait-graph cycle detection, deterministic reader-batch
+  ordering, and sanitizer stress remain open; RWLock is not yet declared
+  complete.
+
+
+## Archive 561 — RWLock wait-graph cycle validation
+
+- Added `sync#012` to validate a circular dependency between two writer tasks
+  holding separate RWLocks in opposite order. The runtime rejects one request
+  with `sync.rw.deadlock`, cleans up its ownership, and allows the surviving
+  writer to finish.
+- The test runs in cooperative and native worker-pool modes and checks the
+  exact failed task diagnostic plus successful close of both handles.
+- Remaining RWLock work: multi-reader blocker-cycle coverage, deterministic
+  reader-batch ordering, worker-pool stress and sanitizer runs. `sync.br` remains
+  deferred until these checks are complete.
+
+
+## Archive 562 — RWLock reader-batch validation
+
+- Added `sync#013` to verify that two contiguous reader waiters are granted as
+  one batch after a queued writer releases. Both readers must enter concurrently
+  while retaining their read ownership; an Atomic rendezvous makes a one-reader
+  handoff fail instead of allowing a timing-based false positive.
+- The test runs in cooperative and native worker-pool modes. Validation:
+  `make -j2` PASS; `sync[13]` PASS for ten consecutive invocations; complete
+  `sync` suite 13/13 PASS; `make docs` PASS (84 sections). ASan/UBSan/TSan were
+  not completed in this step.
+- Remaining before RWLock completion: multi-reader wait-graph cycle validation
+  through a non-head reader, worker-pool stress, and sanitizer coverage. The
+  Barrier implementation remains deferred.

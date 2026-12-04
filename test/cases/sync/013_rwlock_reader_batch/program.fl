@@ -1,0 +1,40 @@
+use native task
+use native sync
+use native channel
+
+#main
+  shared = channel.create()
+  lock = sync.rwCreate()
+  arrivals = sync.atCreate(0:s64)
+
+  -- Keep the lock occupied while a writer and two readers queue behind it.
+  sync.rwReadLock(lock)
+  writer = task.spawn(#writer_worker, lock, shared)
+  task.sleep(10)
+  first = task.spawn(#batch_reader, lock, arrivals)
+  second = task.spawn(#batch_reader, lock, arrivals)
+  task.sleep(10)
+  sync.rwReadUnlock(lock)
+
+  task.wait(writer)
+  task.wait(first)
+  task.wait(second)
+
+  batch_arrivals = sync.atLoad(arrivals)
+  channel.set(shared, 'batch_arrivals', batch_arrivals)
+  sync.atClose(arrivals)
+  sync.rwClose(lock)
+  OK
+
+#writer_worker(lock, shared)
+  sync.rwWriteLock(lock)
+  sync.rwWriteUnlock(lock)
+  OK
+
+#batch_reader(lock, arrivals)
+  sync.rwReadLock(lock)
+  sync.atAdd(arrivals, 1:s64)
+  while(sync.atLoad(arrivals) < 2:s64)
+    task.sleep(1)
+  sync.rwReadUnlock(lock)
+  OK

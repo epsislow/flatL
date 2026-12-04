@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-9]' -v -e
+bin/run_tests 'sync[1-13]' -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -19,6 +19,10 @@ bin/run_tests 'sync[1-9]' -v -e
 | 007 | Cross-primitive lifecycle | Shared handle namespace, mixed primitive use and runtime teardown |
 | 008 | Cross-primitive stress | Repeated four-worker contention, Once/WaitGroup/Atomic and runtime teardown |
 | 009 | Cooperative/WASM shim | Phase I primitives under the single-thread Emscripten synchronization shim |
+| 010 | RWLock integration | Concurrent readers, writer FIFO, try operations, poison/recovery and owner cleanup |
+| 011 | RWLock cancellation | Queued waiter removal and abandoned-reader handoff |
+| 012 | RWLock deadlock | Circular writer dependencies rejected by the runtime wait graph |
+| 013 | RWLock reader batching | Contiguous queued readers are granted together after a writer handoff |
 
 # Tests
 
@@ -108,7 +112,7 @@ suite so synchronization changes can be validated independently.
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-9]' -v -e
+bin/run_tests 'sync[1-13]' -v -e
 ```
 
 Current cases:

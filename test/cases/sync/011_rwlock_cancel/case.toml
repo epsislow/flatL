@@ -1,0 +1,8 @@
+suite = "sync"
+id = 11
+desc = "RWLock cancellation removes queued waiters and releases abandoned reader ownership with a successful writer handoff"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/cancel_waiter.fb {root}/test/cases/sync/011_rwlock_cancel/cancel_waiter.fl && {root}/bin/flc -o {tmp}/cancel_owner.fb {root}/test/cases/sync/011_rwlock_cancel/cancel_owner.fl && make -s test-runtime-rwlock-cancel TEST_BIN={tmp}/runtime_rwlock_cancel_test && {tmp}/runtime_rwlock_cancel_test {tmp}/cancel_waiter.fb {tmp}/cancel_owner.fb"
+expect_exit = 0
+stdout_contains = "runtime-rwlock-cancel-ok"

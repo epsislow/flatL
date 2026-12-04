@@ -1,0 +1,8 @@
+suite = "sync"
+id = 13
+desc = "RWLock grants a contiguous reader batch together after a queued writer releases, without stranding the first reader"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/rwlock_reader_batch.fb {root}/test/cases/sync/013_rwlock_reader_batch/program.fl && make -s test-runtime-rwlock-reader-batch TEST_BIN={tmp}/runtime_rwlock_reader_batch_test && {tmp}/runtime_rwlock_reader_batch_test {tmp}/rwlock_reader_batch.fb"
+expect_exit = 0
+stdout_contains = "runtime-rwlock-reader-batch-ok arrivals=2 cooperative=pass workers=pass"

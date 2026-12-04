@@ -1,0 +1,29 @@
+use native task
+use native sync
+
+#main
+  left = sync.rwCreate()
+  right = sync.rwCreate()
+  a = task.spawn(#cycle_a, left, right)
+  b = task.spawn(#cycle_b, left, right)
+  task.wait(a)
+  task.wait(b)
+  sync.rwClose(left)
+  sync.rwClose(right)
+  OK
+
+#cycle_a(left, right)
+  sync.rwWriteLock(left)
+  task.sleep(10)
+  sync.rwWriteLock(right)
+  sync.rwWriteUnlock(right)
+  sync.rwWriteUnlock(left)
+  OK
+
+#cycle_b(left, right)
+  sync.rwWriteLock(right)
+  task.sleep(10)
+  sync.rwWriteLock(left)
+  sync.rwWriteUnlock(left)
+  sync.rwWriteUnlock(right)
+  OK

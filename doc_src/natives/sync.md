@@ -417,13 +417,14 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-7]' -v -e
+bin/run_tests 'sync[1-12]' -v -e
 ```
 
 Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
 `003_resource_lock`, `004_wait_group`, `005_once`, `006_atomic`,
-`007_lifecycle`, `008_stress` and `009_wasm_cooperative`. The suite is extended
-as new `sync` primitives are implemented.
+`007_lifecycle`, `008_stress`, `009_wasm_cooperative`, `010_rwlock`  `011_rwlock_cancel`, and
+`012_rwlock_deadlock`. The suite is extended as new `sync` primitives are
+implemented.
 
 
 ## Cross-primitive lifecycle integration
@@ -477,6 +478,22 @@ is released and the lock becomes `POISONED`; callers must explicitly invoke
 `sync.rwRecover()` after deciding the protected data is consistent. Waiter and
 pre-resume handoff cleanup are also performed on task termination/cancellation.
 
-The API remains experimental: dedicated RWLock integration coverage,
-comprehensive wait-graph validation and worker-pool stress are still pending.
-`sync.br` Barrier remains planned and is not yet implemented.
+`sync#010` exercises simultaneous readers, writer-before-later-reader FIFO,
+nonblocking try operations, abandoned-owner cleanup and poison recovery in both
+cooperative and worker-pool modes. `sync#011` uses the worker pool to cancel a
+queued writer and to cancel an active reader while a writer waits; it verifies
+that the waiter is removed in the first case and that the second case releases
+read ownership and completes the writer handoff. `sync#012` creates a circular
+wait dependency between two writer tasks holding separate RWLocks; the wait graph
+rejects one acquisition with `sync.rw.deadlock`, allowing the other task to
+finish and both handles to close. The case runs in cooperative and native
+worker-pool modes. `sync#013` queues two readers behind a writer and uses an
+Atomic rendezvous while both readers hold the lock: neither reader can finish
+until both have entered. This verifies contiguous reader-batch handoff in both
+cooperative and native worker-pool modes, rather than merely checking that the
+readers eventually complete one at a time.
+
+The API remains experimental: multi-reader wait-graph cycle validation and
+worker-pool stress/sanitizer coverage are still pending. The two-writer
+circular dependency is covered by `sync#012`; reader batching is covered by
+`sync#013`. `sync.br` Barrier remains planned and is not yet implemented.
