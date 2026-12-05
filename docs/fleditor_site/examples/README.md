@@ -69,3 +69,5 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 | `task_lifecycle/cancel_task.fl` | Cancels one task execution without affecting its subscription or sibling tasks |
 | `task_lifecycle/cancel_subscription.fl` | `task.cancelFor(subscriptionId)` stops future event dispatch and drains active handlers |
 | `task_lifecycle/graceful_shutdown.fl` | `task.shutdown()` requests application-wide graceful shutdown |
+
+| `memory_pool_footprint.fl` | staged STRING / LIST / OBJECT allocation and release workload for the FLEditor Memory monitor; inspect each printed phase in the timeline |

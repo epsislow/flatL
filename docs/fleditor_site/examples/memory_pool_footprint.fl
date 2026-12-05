@@ -1,0 +1,19 @@
+-- Memory-pool footprint workload for the FLEditor Memory monitor.
+-- Run once with monitoring enabled; inspect the timeline at each phase.
+#main
+  io.outln('phase: baseline')
+
+  text = 'a dynamically allocated string payload used by the memory monitor'
+  io.outln('phase: string')
+
+  items = [1, 2, 3, 4, 5, 6, 7, 8]
+  io.outln('phase: list')
+
+  metadata = { name: 'FlatL', enabled: true, count: 8 }
+  io.outln('phase: object')
+
+  text = null
+  items = null
+  metadata = null
+  io.outln('phase: released')
+  OK

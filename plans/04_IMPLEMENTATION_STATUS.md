@@ -4642,3 +4642,18 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Native build/docs and the host-compiler Emscripten single-thread branch pass.
   Actual Emscripten WASM build/browser validation remains pending (`emcc` absent).
 - See `plans/163_DYNAMIC_POOL_METADATA_VALIDATION.md`.
+
+## Archive 661 — Dynamic Pool Memory Footprint Workload
+
+- Added `examples/memory_pool_footprint.fl`, a staged STRING / LIST / OBJECT
+  allocation-and-release workload with explicit phase markers for the FLEditor
+  Memory monitor.
+- Registered the example in the FLEditor example manifest and README.
+- The workload compiles and runs on the native CLI. `flvm#212` plus the memory
+  suite passed 21/21.
+- The existing `bench` category ran cases 1–11 successfully but timed out in
+  case 12; this is recorded as incomplete, not as a passing full benchmark.
+- No numeric before/after or WASM memory reduction is claimed: `emcc` and a
+  browser runtime are unavailable here. The telemetry remains scoped to
+  `value_storage_only`, not total WASM heap or RSS.
+- See [Plan 164](164_DYNAMIC_POOL_MEMORY_FOOTPRINT_BENCHMARK.md).

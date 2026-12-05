@@ -52,6 +52,7 @@
     "json_query_report.fl",
     "csv_object_roundtrip.fl",
     "mem_resource_audit.fl",
-    "io_capture_report.fl"
+    "io_capture_report.fl",
+    "memory_pool_footprint.fl"
   ]
 }
