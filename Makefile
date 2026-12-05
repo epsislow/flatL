@@ -680,7 +680,8 @@ test-flatl: all
 	./$(BINDIR)/run_tests$(EXEEXT) --flatl --categ=default
 	@$(call done_msg,test-flatl)
 
-# Fleditor needs a Linux Node (not a WSL shim to Windows node.exe — breaks on UNC paths).
+# FLEditor serving needs a Linux Node (not a WSL shim to Windows node.exe — breaks on UNC paths).
+# Standalone regression tests use FLEDITOR_TEST_NODE (default: node).
 # Override: make fleditor-serve NODE=/path/to/linux/node
 _FLEDITOR_LINUX_NODE := $(shell sh scripts/fleditor_linux_node.sh 2>/dev/null || true)
 ifeq ($(origin NODE),command line)
@@ -738,101 +739,102 @@ fleditor-serve-forced: fleditor-stop
 
 fleditor-smoke:
 	@$(call step_begin,fleditor-smoke)
-	$(NODE) test/fleditor/serve_smoke.js
+	$(FLEDITOR_TEST_NODE) test/fleditor/serve_smoke.js
 	@$(call step_end)
 
 fleditor-layout-smoke:
 	@$(call step_begin,fleditor-layout-smoke)
-	$(NODE) test/fleditor/layout_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/layout_smoke.mjs
 	@$(call step_end)
 
 fleditor-shutdown-smoke:
 	@$(call step_begin,fleditor-shutdown-smoke)
-	$(NODE) --check docs/fleditor_site/js/fleditor.js
-	$(NODE) test/fleditor/shutdown_modal_smoke.mjs
-	$(NODE) test/fleditor/shutdown_diagnostics_smoke.mjs
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
+	$(FLEDITOR_TEST_NODE) test/fleditor/shutdown_modal_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/shutdown_diagnostics_smoke.mjs
 	@$(call step_end)
 
 fleditor-shutdown-diagnostics-smoke:
 	@$(call step_begin,fleditor-shutdown-diagnostics-smoke)
-	$(NODE) --check docs/fleditor_site/js/fleditor.js
-	$(NODE) test/fleditor/shutdown_diagnostics_smoke.mjs
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
+	$(FLEDITOR_TEST_NODE) test/fleditor/shutdown_diagnostics_smoke.mjs
 	@$(call step_end)
 
 fleditor-monitoring-smoke:
 	@$(call step_begin,fleditor-monitoring-smoke)
-	$(NODE) test/fleditor/monitoring_panel_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/monitoring_panel_smoke.mjs
 	@$(call step_end)
 
 fleditor-task-monitoring-smoke:
 	@$(call step_begin,fleditor-task-monitoring-smoke)
-	$(NODE) test/fleditor/task_subscription_monitoring_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/task_subscription_monitoring_smoke.mjs
 	@$(call step_end)
 
 fleditor-theme-smoke:
 	@$(call step_begin,fleditor-theme-smoke)
-	$(NODE) test/fleditor/theme_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/theme_smoke.mjs
 	@$(call step_end)
 
 fleditor-networking-smoke:
 	@$(call step_begin,fleditor-networking-smoke)
-	$(NODE) test/fleditor/networking_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/networking_smoke.mjs
 
 fleditor-remote-tunnel-setup-smoke:
 	@$(call step_begin,fleditor-remote-tunnel-setup-smoke)
-	$(NODE) test/fleditor/remote_tunnel_setup_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/remote_tunnel_setup_smoke.mjs
 	@$(call step_end)
 
 fleditor-project-smoke:
 	@$(call step_begin,fleditor-project-smoke)
-	$(NODE) test/fleditor/project_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/project_smoke.mjs
 	@$(call step_end)
 
 fleditor-project-archive-smoke:
 	@$(call step_begin,fleditor-project-archive-smoke)
-	$(NODE) test/fleditor/project_archive_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/project_archive_smoke.mjs
 	@$(call step_end)
 
 fleditor-hex-smoke:
 	@$(call step_begin,fleditor-hex-smoke)
-	$(NODE) test/fleditor/hex_roundtrip.mjs
-	$(NODE) test/fleditor/hex_project_smoke.mjs
-	$(NODE) test/fleditor/hex_grid.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/hex_roundtrip.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/hex_project_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/hex_grid.mjs
 	@$(call step_end)
 
 fleditor-csv-smoke:
 	@$(call step_begin,fleditor-csv-smoke)
-	$(NODE) test/fleditor/csv_parse.mjs
-	$(NODE) test/fleditor/text_format.mjs
-	$(NODE) test/fleditor/csv_roundtrip.mjs
-	$(NODE) test/fleditor/csv_selection_stats.mjs
-	$(NODE) test/fleditor/csv_vm_parity.mjs
-	$(NODE) test/fleditor/csv_writer_encoding_bytes.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/csv_parse.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/text_format.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/csv_roundtrip.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/csv_selection_stats.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/csv_vm_parity.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/csv_writer_encoding_bytes.mjs
 	@$(call step_end)
 
 fleditor-jsonl-smoke:
 	@$(call step_begin,fleditor-jsonl-smoke)
-	$(NODE) test/fleditor/jsonl_parse.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/jsonl_parse.mjs
 	@$(call step_end)
 
 fleditor-jsonl-adv-filter-smoke:
 	@$(call step_begin,fleditor-jsonl-adv-filter)
-	$(NODE) test/fleditor/jsonl_adv_filter.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/jsonl_adv_filter.mjs
 	@$(call step_end)
 
 fleditor-examples-smoke:
 	@$(call step_begin,fleditor-examples-smoke)
-	$(NODE) test/fleditor/examples_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/examples_smoke.mjs
 	@$(call step_end)
 
 fleditor-block-map-smoke:
 	@$(call step_begin,fleditor-block-map-smoke)
-	$(NODE) test/fleditor/block_analyzer.mjs
-	$(NODE) test/fleditor/local_blocks.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/block_analyzer.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/local_blocks.mjs
 	@$(call step_end)
 
-# WASM headless tests use their own Node command. NODE is reserved for the
-# FLEditor server/smoke targets and may intentionally be empty on WSL.
+# NODE is reserved for the Linux FLEditor server. Local smoke tests use a
+# separate host Node command so Termux/Android and WSL can run them too.
+FLEDITOR_TEST_NODE ?= node
 WASM_NODE ?= node
 
 fleditor-wasm-csv-smoke: fleditor-wasm
@@ -2182,13 +2184,13 @@ fleditor-task-inspector-smoke: all
 	@node test/fleditor/task_inspector_smoke.mjs
 
 fleditor-monitoring-settings-smoke:
-	$(NODE) test/fleditor/monitoring_settings_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/monitoring_settings_smoke.mjs
 
 .PHONY: fleditor-task-lifecycle-diagnostics-smoke
 fleditor-task-lifecycle-diagnostics-smoke:
 	@$(call step_begin,fleditor-task-lifecycle-diagnostics-smoke)
-	$(NODE) --check docs/fleditor_site/js/fleditor.js
-	$(NODE) test/fleditor/task_lifecycle_diagnostics_smoke.mjs
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
+	$(FLEDITOR_TEST_NODE) test/fleditor/task_lifecycle_diagnostics_smoke.mjs
 	@$(call step_end)
 
 .PHONY: fleditor-telemetry-audit-smoke
