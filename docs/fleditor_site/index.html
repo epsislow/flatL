@@ -226,8 +226,8 @@
               <div class="fleditor-monitoring-protocol-grid">
                 <article><h3>TCP</h3><dl><dt>Listeners</dt><dd id="monitorTcpListeners">—</dd><dt>Peers</dt><dd id="monitorTcpPeers">—</dd><dt>Pending accepts</dt><dd id="monitorTcpPending">—</dd><dt>Queued bytes</dt><dd id="monitorTcpBytes">—</dd><dt>Backpressure</dt><dd id="monitorTcpBackpressure">—</dd></dl></article>
                 <article><h3>UDP</h3><dl><dt>Endpoints</dt><dd id="monitorUdpEndpoints">—</dd><dt>Queued datagrams</dt><dd id="monitorUdpDatagrams">—</dd><dt>Queued bytes</dt><dd id="monitorUdpBytes">—</dd><dt>Backpressure</dt><dd id="monitorUdpBackpressure">—</dd></dl></article>
-                <article><h3>HTTP</h3><p class="fleditor-monitoring-muted">No aggregate HTTP counters are currently exported to the editor.</p></article>
-                <article><h3>WebSocket</h3><p class="fleditor-monitoring-muted">No aggregate WebSocket counters are currently exported to the editor.</p></article>
+                <article><h3>HTTP</h3><dl><dt>Requests</dt><dd id="monitorHttpRequests">—</dd><dt>Active</dt><dd id="monitorHttpActive">—</dd><dt>Succeeded / failed</dt><dd id="monitorHttpSucceededFailed">—</dd><dt>Status 2xx / 3xx</dt><dd id="monitorHttpStatus23">—</dd><dt>Status 4xx / 5xx</dt><dd id="monitorHttpStatus45">—</dd><dt>Request body bytes</dt><dd id="monitorHttpRequestBytes">—</dd><dt>Response bytes</dt><dd id="monitorHttpResponseBytes">—</dd><dt>Last status / error</dt><dd id="monitorHttpLast">—</dd></dl><p class="fleditor-monitoring-muted">Counts FlatL HTTP transport calls; HTTP 4xx/5xx are completed responses, not transport failures.</p></article>
+                <article><h3>WebSocket</h3><dl><dt>Connection attempts</dt><dd id="monitorWsAttempts">—</dd><dt>Open / active</dt><dd id="monitorWsOpenActive">—</dd><dt>Closed / errors</dt><dd id="monitorWsClosedErrors">—</dd><dt>Messages sent / received</dt><dd id="monitorWsMessages">—</dd><dt>Bytes sent / received</dt><dd id="monitorWsBytes">—</dd></dl><p class="fleditor-monitoring-muted">Counts browser WebSocket client events and successful FlatL sends. Native server-side WebSocket telemetry is not included in this WASM snapshot.</p></article>
               </div>
             </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="runtime" hidden>
@@ -289,7 +289,7 @@
               <article class="fleditor-monitoring-chart-card">
                 <div class="fleditor-monitoring-chart-heading"><h3>Memory timeline</h3><span id="monitorMemoryTimelineLabel">No samples yet</span></div>
                 <canvas id="monitorMemoryTimeline" height="120" aria-label="Tracked memory usage over time"></canvas>
-                <div class="fleditor-monitoring-chart-legend"><span><i></i> Current tracked bytes</span><span>Rolling window · 60 samples</span></div>
+                <div class="fleditor-monitoring-chart-legend"><span><i></i> Current tracked bytes</span><span><i class="fleditor-memory-legend-peak"></i> Peak tracked bytes</span><span>Rolling window · 60 samples</span></div>
               </article>
               <p class="fleditor-monitoring-muted">Measured scope: string-pool payloads and LIST/OBJECT backing arrays. This is not total WASM heap usage. VM scratch arrays, native-module buffers, network buffers and other libc allocations are not included. Values are exact within the instrumented pools; no subsystem estimates are mixed into these figures.</p>
             </section>

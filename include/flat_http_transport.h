@@ -1,6 +1,7 @@
 #ifndef FLAT_HTTP_TRANSPORT_H
 #define FLAT_HTTP_TRANSPORT_H
 #include <stddef.h>
+#include <stdint.h>
 
 #define FLAT_HTTP_STATUS_CHAIN_MAX 64u
 #define FLAT_HTTP_DEFAULT_MAX_REDIRECTS 10L
@@ -39,4 +40,15 @@ int flat_http_prepare(void);
  * redirect_limit_hit may be set with a partial status_chain; caller may panic. */
 int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out);
 void flat_http_response_free(FlatHttpResponse *out);
+
+#ifdef __EMSCRIPTEN__
+typedef struct {
+    uint64_t requests, succeeded, failed, active;
+    uint64_t status_2xx, status_3xx, status_4xx, status_5xx;
+    uint64_t request_bytes, response_bytes;
+    int64_t last_status;
+    int last_error_code;
+} FlatHttpWasmStats;
+void flat_http_wasm_get_stats(FlatHttpWasmStats *out_stats);
+#endif
 #endif

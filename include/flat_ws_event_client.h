@@ -10,6 +10,14 @@ extern "C" {
 
 typedef struct FlatWsEventClient FlatWsEventClient;
 
+#ifdef __EMSCRIPTEN__
+typedef struct {
+    uint64_t connection_attempts, opened, active, closed, errors;
+    uint64_t messages_sent, messages_received, bytes_sent, bytes_received;
+} FlatWsWasmStats;
+void flat_ws_event_client_wasm_get_stats(FlatWsWasmStats *out_stats);
+#endif
+
 /* Connect and start a background reader. socket_id is an ordinary numeric ID
  * chosen by the host. The reader publishes socket/open, socket/receive,
  * socket/close and socket/error events; it never enters a FlatL VM. The caller

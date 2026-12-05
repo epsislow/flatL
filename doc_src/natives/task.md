@@ -33,7 +33,8 @@ A native host normally creates and starts the root task through the C `FlatRunti
 | `task.spawnFor(sourceId, sourceKind, eventName, #handler, options?, arg1, …)` | Positive whole NUMBER source ID, STRING source kind and event name, literal handler block, optional options OBJECT, then zero or more bound values | NUMBER — runtime-local event subscription ID | Registers a persistent handler with per-subscription dispatch and queue policies. Each event creates an isolated task; payload is parameter 0 and bound values follow it |
 | `task.spawnForMode(...)` | Compatibility helper; same source/handler arguments followed by `parallel` or `serial` | NUMBER — subscription ID | Legacy mode-selection helper; prefer `task.spawnFor()` with `mode` in its options OBJECT |
 | `task.spawnForLimit(...)` | Compatibility helper; same as mode helper followed by positive whole NUMBER `maxActive` | NUMBER — subscription ID | Legacy concurrency helper; prefer `task.spawnFor()` with `mode` and `maxActive` in its options OBJECT |
-| `task.stopFor(subscriptionId)` | Positive whole NUMBER subscription ID | BOOL — `true` when removed | Unregisters the handler and discards queued events; fails if dispatch is currently in progress |
+| `task.stopFor(subscriptionId)` | Positive whole NUMBER subscription ID | BOOL — `true` when removed | Immediate unsubscribe; succeeds only when no dispatch or handler is active |
+| `task.cancelFor(subscriptionId)` | Positive whole NUMBER subscription ID | BOOL — `true` when cancellation is accepted | Stops accepting events immediately, discards queued events, lets already-dispatched handlers finish, then reclaims the subscription automatically |
 | `task.wait(taskId)` | Positive whole NUMBER task ID | BOOL — `true` when the wait request is accepted | If the target is non-terminal, the current task enters WAITING and yields to the scheduler. It resumes after the target reaches COMPLETED, FAILED, or CANCELLED. If the target is already terminal, execution continues immediately |
 | `task.sleep(milliseconds)` | Whole NUMBER from `0` to `604800000` (7 days) | BOOL — `true` when the timer is registered | Suspends the current task until its monotonic timer expires. Other runnable tasks continue; zero milliseconds yields to the scheduler once |
 | `task.state(taskId)` | Positive whole NUMBER task ID | NUMBER — `FlatTaskState` numeric value | Queries a task's current lifecycle state |
@@ -80,7 +81,9 @@ If no options OBJECT is supplied, `task.spawnFor()` uses `parallel`, the default
 
 `task.spawnForMode()` and `task.spawnForLimit()` remain available as compatibility helpers for existing code, but new code should use `task.spawnFor()` with the options OBJECT. The mode helper accepts `parallel` or `serial`; the limit helper additionally accepts a positive whole `maxActive` NUMBER. These helpers use the same runtime policy implementation.
 
-`task.stopFor(subscriptionId)` removes a subscription and releases its queued events and copied bound arguments. It returns BOOL true on success. Removal is rejected while a dispatch is in progress or any handler task created by the subscription is still non-terminal. The subscription ID is distinct from task IDs created for individual event-handler executions.
+`task.stopFor(subscriptionId)` removes a subscription immediately and releases its queued events and copied bound arguments. It returns BOOL true on success. Removal is rejected while a dispatch is in progress or any handler task created by the subscription is still non-terminal.
+
+`task.cancelFor(subscriptionId)` is the graceful alternative for normal application shutdown. It marks the subscription closed to new publications immediately and discards events that have not yet been dispatched. Handler tasks that were already created are not interrupted; they finish normally, including their explicit MQ settlement. The runtime automatically releases the subscription, queued-event storage and copied bound arguments after the final active handler completes. Repeated cancellation while the subscription is still draining is idempotent; an unknown or already-reclaimed ID fails. The subscription ID is distinct from task IDs created for individual event-handler executions.
 
 The state numbers match the public C enum in `include/flat_task.h`:
 
@@ -116,8 +119,29 @@ Runnable FLEditor examples are shipped under `docs/fleditor_site/examples/task_c
 
 The runtime event broker now also exposes `flat_runtime_event_subscribe_handler()`. It registers a persistent handler against `(sourceId, sourceKind, eventName)`, validates that the target block accepts one event parameter plus the bound arguments, and deep-copies those bound arguments into runtime-owned storage. The scheduler automatically converts queued events for registered handlers into ordinary runnable tasks. The event payload is parameter 0; bound arguments follow it.
 
-The C API clones the supplied bytecode into subscription-owned storage; the caller's bytecode may be released after registration returns. `flat_runtime_event_unsubscribe()` rejects removal while a handler dispatch is in progress and releases the bytecode snapshot, stored argument copies and queued events. Archive 364 exposes the FlatL `task.spawnFor()` and `task.stopFor()` native wrappers over this runtime API. Archive 366 adds `task.spawnForMode()` and archive 367 adds `task.spawnForLimit()` as compatibility helpers. Archive 368 consolidates their configuration in the `task.spawnFor()` options OBJECT and exposes bounded queue capacity plus overflow policies. Archive 369 adds the shared C-side socket event adapter boundary; concrete transport modules remain future work.
+The C API clones the supplied bytecode into subscription-owned storage; the caller's bytecode may be released after registration returns. `flat_runtime_event_unsubscribe()` rejects removal while a handler dispatch is in progress and releases the bytecode snapshot, stored argument copies and queued events. Archive 364 exposes the FlatL `task.spawnFor()` and `task.stopFor()` native wrappers over this runtime API. Archive 620 adds graceful `task.cancelFor()` for subscriptions whose handler tasks may still be active. Archive 366 adds `task.spawnForMode()` and archive 367 adds `task.spawnForLimit()` as compatibility helpers. Archive 368 consolidates their configuration in the `task.spawnFor()` options OBJECT and exposes bounded queue capacity plus overflow policies. Archive 369 adds the shared C-side socket event adapter boundary; concrete transport modules remain future work.
 
 ### Socket event sources
 
 Socket event producers use the shared `sourceKind` value `'socket'` for WebSocket, TCP and UDP connections. The connection ID is an ordinary NUMBER. Standard event names are `open`, `receive`, `close` and `error`; see [Socket event adapter contract](../SOCKET_EVENT_ADAPTER.md). The runtime exposes WebSocket client connections and native server listener/peer event sources through the `sockets` module; see [sockets](sockets.md) for the full API, event payloads, and platform-specific behavior. Incoming events are delivered asynchronously through `task.spawnFor()` subscriptions.
+
+## Individual cancellation and graceful application shutdown
+
+`task.cancel(taskId)` publishes a cooperative cancellation request for one runtime task. It returns BOOL true when the request is accepted, including when the target is already terminal (idempotent no-op). The scheduler owns VM teardown and observes the request at a safe point; a RUNNING task is not destroyed from underneath its current instruction/native call. Use `task.state(taskId)` or `task.result(taskId)` to observe the eventual terminal state. Cancelling an unknown task ID or a task whose cleanup is already owned by a conflicting operation fails.
+
+`task.shutdown()` requests graceful shutdown of the current FlatRuntime. It returns BOOL true when the request is accepted. The runtime stops admitting new tasks, transitions to DRAINING, cancels every event subscription (including `task.spawnFor()` registrations), discards queued-but-undispatched events, and lets already-started tasks and already-dispatched event handlers finish normally. It does not force-cancel arbitrary child tasks. A child task that remains indefinitely in WAITING can keep graceful shutdown blocked; cancel that task explicitly with `task.cancel(taskId)`, or let the host escalate to runtime CANCEL when appropriate. The current task is allowed to finish the block containing `task.shutdown()`.
+
+`task.cancel()` and `task.cancelFor()` address different lifetimes: the former targets one task execution; the latter closes one event subscription and lets its already-created handlers drain. `task.shutdown()` closes all event subscriptions and stops the runtime-wide task admission boundary. Normal completion of `#main` alone does not imply application shutdown.
+
+Example:
+
+```flat
+#main
+  worker = task.spawn(#worker)
+  subscription = task.spawnFor(queue, 'mq', 'message', #onMessage, queue)
+
+  -- When the application is ready to stop:
+  task.cancel(worker)
+  task.shutdown()
+  OK
+```

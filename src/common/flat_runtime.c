@@ -149,6 +149,7 @@ typedef struct FlatRuntimeEventSubscription {
     int dispatching;
     int handler_dispatching;
     int source_closed;
+    int cancel_requested;
     size_t active_handlers;
     size_t max_active;
     size_t queue_capacity;
@@ -723,6 +724,11 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
                                          uint64_t *out_subscription_id);
 static int runtime_task_native_stop_for(void *user, uint64_t parent_id,
                                         uint64_t subscription_id);
+static int runtime_task_native_cancel_for(void *user, uint64_t parent_id,
+                                          uint64_t subscription_id);
+static int runtime_task_native_cancel_task(void *user, uint64_t parent_id, uint64_t target_id);
+static int runtime_task_native_shutdown(void *user, uint64_t parent_id);
+static int runtime_event_cancel_all(FlatRuntime *runtime);
 static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t target_id);
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms);
 static int runtime_task_native_state(void *user, uint64_t task_id, int *out_state);
@@ -2350,6 +2356,75 @@ int flat_runtime_event_unsubscribe(FlatRuntime *runtime,
     return 0;
 }
 
+/* Graceful unsubscribe: stop accepting events immediately, discard queued
+ * events, and let already-dispatched handler tasks finish normally. The
+ * scheduler reclaims the subscription as soon as its final handler drains. */
+int flat_runtime_event_cancel(FlatRuntime *runtime, FlatEventSubscriptionId subscription_id) {
+    FlatRuntimeEventSubscription *sub;
+    FlatRuntimeEventNode *node;
+    if (!runtime || subscription_id == 0) return -1;
+    runtime_lock(runtime);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next)
+        if (sub->id == subscription_id) break;
+    if (!sub) { runtime_unlock(runtime); return -1; }
+    sub->cancel_requested = 1;
+    /* A dispatcher may temporarily hold the head node outside the lock while
+     * constructing its handler task. Leave the queue intact until that claim
+     * finishes; the cancelled-subscription reaper will discard it safely. */
+    if (!sub->dispatching && !sub->handler_dispatching) {
+        node = sub->head; sub->head = sub->tail = NULL; sub->queued = 0;
+    } else {
+        node = NULL;
+    }
+    runtime_unlock(runtime);
+    while (node) {
+        FlatRuntimeEventNode *next = node->next;
+        runtime_event_node_destroy(node);
+        node = next;
+    }
+    (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return 0;
+}
+
+/* Cancel every event subscription at an explicit graceful shutdown boundary.
+ * Shutdown has already stopped native task admission, so the set can only shrink. */
+static int runtime_event_cancel_all(FlatRuntime *runtime) {
+    for (;;) {
+        FlatRuntimeEventSubscription *sub;
+        FlatEventSubscriptionId id = 0;
+        runtime_lock(runtime);
+        for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+            if (!sub->cancel_requested) { id = sub->id; break; }
+        }
+        runtime_unlock(runtime);
+        if (id == 0) return 0;
+        if (flat_runtime_event_cancel(runtime, id) != 0) return -1;
+    }
+}
+
+/* Remove cancelled subscriptions only after dispatch and all active handlers
+ * have released their references. Destruction happens outside scheduler_mutex. */
+static int runtime_event_prune_cancelled(FlatRuntime *runtime) {
+    for (;;) {
+        FlatRuntimeEventSubscription **link, *sub = NULL;
+        runtime_lock(runtime);
+        for (link = &runtime->event_subscriptions; *link; link = &(*link)->next) {
+            FlatRuntimeEventSubscription *candidate = *link;
+            if (candidate->cancel_requested && !candidate->dispatching &&
+                !candidate->handler_dispatching && candidate->active_handlers == 0) {
+                *link = candidate->next;
+                if (runtime->event_subscription_count) runtime->event_subscription_count--;
+                candidate->next = NULL;
+                sub = candidate;
+                break;
+            }
+        }
+        runtime_unlock(runtime);
+        if (!sub) return 0;
+        runtime_event_subscription_destroy(sub);
+    }
+}
+
 int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
                                const char *source_kind, const char *event_name,
                                const FlatValue *value,
@@ -2380,7 +2455,8 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
      * queue. WAIT/ERROR preserve atomic fan-out; DROP_NEWEST skips only the
      * overflowing subscriber; DROP_OLDEST replaces its oldest queued item. */
     for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
-        if (sub->source_id != source_id || strcmp(sub->source_kind, source_kind) != 0 ||
+        if (sub->cancel_requested || sub->source_id != source_id ||
+            strcmp(sub->source_kind, source_kind) != 0 ||
             strcmp(sub->event_name, event_name) != 0) continue;
         matched++;
         if (sub->queued >= sub->queue_capacity &&
@@ -2420,7 +2496,8 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
     prepared_count = 0;
     for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
         FlatRuntimeEventNode *node;
-        if (sub->source_id != source_id || strcmp(sub->source_kind, source_kind) != 0 ||
+        if (sub->cancel_requested || sub->source_id != source_id ||
+            strcmp(sub->source_kind, source_kind) != 0 ||
             strcmp(sub->event_name, event_name) != 0 ||
             (sub->queued >= sub->queue_capacity &&
              sub->overflow_policy == FLAT_EVENT_OVERFLOW_DROP_NEWEST)) continue;
@@ -2440,7 +2517,8 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
     prepared_count = 0;
     for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
         FlatRuntimeEventNode *node;
-        if (sub->source_id != source_id || strcmp(sub->source_kind, source_kind) != 0 ||
+        if (sub->cancel_requested || sub->source_id != source_id ||
+            strcmp(sub->source_kind, source_kind) != 0 ||
             strcmp(sub->event_name, event_name) != 0 ||
             (sub->queued >= sub->queue_capacity &&
              sub->overflow_policy == FLAT_EVENT_OVERFLOW_DROP_NEWEST)) continue;
@@ -2827,6 +2905,9 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.spawn = runtime_task_native_spawn;
     bridge.spawn_for = runtime_task_native_spawn_for;
     bridge.stop_for = runtime_task_native_stop_for;
+    bridge.cancel_for = runtime_task_native_cancel_for;
+    bridge.cancel_task = runtime_task_native_cancel_task;
+    bridge.shutdown = runtime_task_native_shutdown;
     bridge.wait = runtime_task_native_wait;
     bridge.sleep = runtime_task_native_sleep;
     bridge.state = runtime_task_native_state;
@@ -3188,6 +3269,10 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == subscription_id) break;
+    if (sub && sub->cancel_requested) {
+        runtime_unlock(runtime);
+        return 0;
+    }
     if (sub && strcmp(sub->source_kind, "mq") == 0) {
         runtime_unlock(runtime);
         return runtime_event_spawn_next_mq(runtime, subscription_id, bc, handler_label,
@@ -3204,7 +3289,8 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == subscription_id) break;
-    if (!sub || sub->dispatching || runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
+    if (!sub || sub->cancel_requested || sub->dispatching ||
+        runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
         runtime_unlock(runtime);
         rc = -1;
         goto done;
@@ -3336,6 +3422,58 @@ static int runtime_task_native_stop_for(void *user, uint64_t parent_id,
     }
     runtime_unlock(runtime);
     return flat_runtime_event_unsubscribe(runtime, subscription_id);
+}
+
+static int runtime_task_native_cancel_for(void *user, uint64_t parent_id,
+                                          uint64_t subscription_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *parent;
+    if (!runtime || !subscription_id) return -1;
+    runtime_lock(runtime);
+    parent = runtime_find_task(runtime, parent_id);
+    if (!parent || parent->cleanup_owned || parent->state != FLAT_TASK_RUNNING) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    runtime_unlock(runtime);
+    return flat_runtime_event_cancel(runtime, subscription_id);
+}
+
+static int runtime_task_native_cancel_task(void *user, uint64_t parent_id, uint64_t target_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *parent;
+    int rc;
+    if (!runtime || !target_id) return -1;
+    runtime_lock(runtime);
+    parent = runtime_find_task(runtime, parent_id);
+    if (!parent || parent->cleanup_owned || parent->state != FLAT_TASK_RUNNING) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    runtime_unlock(runtime);
+    rc = flat_runtime_task_cancel_request(runtime, target_id);
+    return rc < 0 ? -1 : 0; /* already-terminal targets are an idempotent success */
+}
+
+static int runtime_task_native_shutdown(void *user, uint64_t parent_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *parent;
+    if (!runtime) return -1;
+    runtime_lock(runtime);
+    parent = runtime_find_task(runtime, parent_id);
+    if (!parent || parent->cleanup_owned || parent->state != FLAT_TASK_RUNNING ||
+        runtime->lifecycle == FLAT_RUNTIME_CANCELLING ||
+        runtime->lifecycle == FLAT_RUNTIME_STOPPED) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    runtime_unlock(runtime);
+    if (flat_runtime_shutdown_request(runtime, FLAT_RUNTIME_SHUTDOWN_DRAIN) != 0)
+        return -1;
+    /* Explicit application shutdown also closes every event admission source.
+     * Active handler tasks are allowed to finish; queued, undispatched events
+     * are discarded by the existing cancellation reaper. */
+    return runtime_event_cancel_all(runtime);
 }
 
 static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t target_id) {
@@ -6397,7 +6535,8 @@ static int runtime_dispatch_one_event_handler(FlatRuntime *runtime) {
             FlatRuntimeMqEntry *mq_entry = runtime_mq_find_locked(runtime, sub->source_id);
             has_event = mq_entry && flat_mq_count(mq_entry->queue) > 0;
         }
-        if (sub->handler_bc && has_event && !sub->dispatching && !sub->handler_dispatching &&
+        if (!sub->cancel_requested && sub->handler_bc && has_event &&
+            !sub->dispatching && !sub->handler_dispatching &&
             sub->active_handlers < sub->max_active) break;
     }
     if (!sub) { runtime_unlock(runtime); return 0; }
@@ -6478,6 +6617,8 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         rc = runtime_ws_dispatch_broker_event(runtime);
         if (rc < 0) { scheduler_error = 1; break; }
 #endif
+        /* Reclaim graceful event cancellations after their active handlers drain. */
+        if (runtime_event_prune_cancelled(runtime) != 0) { scheduler_error = 1; break; }
         /* Convert one pending external event into a normal runnable task. */
         rc = runtime_dispatch_one_event_handler(runtime);
         if (rc < 0) { scheduler_error = 1; break; }

@@ -4,6 +4,13 @@
 #include <string.h>
 #include <stdio.h>
 
+
+static FlatHttpWasmStats flat_http_wasm_stats;
+
+void flat_http_wasm_get_stats(FlatHttpWasmStats *out_stats) {
+    if (out_stats) *out_stats = flat_http_wasm_stats;
+}
+
 /* Body is passed as heap bytes + length (binary-safe). URL/method/headers stay UTF-8 text. */
 EM_ASYNC_JS(int, flat_http_fetch_sync_js,
     (const char *urlp, const char *methodp, const unsigned char *bodyp, size_t body_len,
@@ -105,9 +112,19 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     int rc;
     if (!req || !out || !req->url || !req->method || !req->max_body_bytes || req->timeout_ms <= 0) return -1;
     memset(out, 0, sizeof *out);
+    flat_http_wasm_stats.requests++;
+    flat_http_wasm_stats.active++;
+    flat_http_wasm_stats.request_bytes += req->body ? req->body_len : 0;
     headers = calloc(headers_cap, 1);
     out->body = malloc(req->max_body_bytes + 1);
-    if (!headers || !out->body) { free(headers); flat_http_response_free(out); return -1; }
+    if (!headers || !out->body) {
+        free(headers); flat_http_response_free(out);
+        if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
+        flat_http_wasm_stats.failed++;
+        flat_http_wasm_stats.last_status = 0;
+        flat_http_wasm_stats.last_error_code = 23;
+        return -1;
+    }
     for (i=0; i<req->header_count; ++i) {
         size_t n = strlen(req->headers[i]);
         if (used + n + 2 >= headers_cap) { out->error_code=23; snprintf(out->error,sizeof out->error,"request headers exceed limit"); rc=-1; goto done; }
@@ -130,7 +147,19 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
         out->status_chain_count = 1;
     }
 done:
-    free(headers); return rc;
+    free(headers);
+    if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
+    flat_http_wasm_stats.last_status = out->status;
+    flat_http_wasm_stats.last_error_code = out->error_code;
+    if (rc == 0) {
+        flat_http_wasm_stats.succeeded++;
+        flat_http_wasm_stats.response_bytes += out->body_len;
+        if (out->status >= 200 && out->status < 300) flat_http_wasm_stats.status_2xx++;
+        else if (out->status >= 300 && out->status < 400) flat_http_wasm_stats.status_3xx++;
+        else if (out->status >= 400 && out->status < 500) flat_http_wasm_stats.status_4xx++;
+        else if (out->status >= 500 && out->status < 600) flat_http_wasm_stats.status_5xx++;
+    } else flat_http_wasm_stats.failed++;
+    return rc;
 }
 
 void flat_http_response_free(FlatHttpResponse *out) {

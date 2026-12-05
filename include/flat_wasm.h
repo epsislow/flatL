@@ -53,6 +53,8 @@ int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enable
                                     unsigned tcp_max_total_bytes, unsigned tcp_max_backlog,
                                     unsigned ephemeral_port_first, unsigned ephemeral_port_last);
 const char *flat_wasm_virtual_net_stats_json(void);
+const char *flat_wasm_http_stats_json(void);
+const char *flat_wasm_websocket_stats_json(void);
 const char *flat_wasm_mq_stats_json(void);
 const char *flat_wasm_runtime_stats_json(void);
 /* FLEditor Remote Tunnel owns a persistent runtime separate from program runs. */

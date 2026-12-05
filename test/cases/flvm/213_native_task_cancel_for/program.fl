@@ -1,0 +1,22 @@
+use native task
+
+#main
+  sub = task.spawnFor(17, 'socket', 'receive', #onEvent, 'bound-arg')
+  stopped = task.spawnFor(18, 'socket', 'receive', #onEvent, 'should-not-run')
+  active = task.spawnFor(19, 'socket', 'receive', #onSlowEvent, 'active-handler')
+  cancelled = task.cancelFor(sub)
+  task.stopFor(stopped)
+  io.outln(cancelled)
+  io.outln(sub)
+  io.outln(active)
+  OK
+
+#onEvent(event, extra)
+  io.outln(event)
+  io.outln(extra)
+  OK
+
+#onSlowEvent(event, extra)
+  task.sleep(20)
+  io.outln('active-handler-finished')
+  OK

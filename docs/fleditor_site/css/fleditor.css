@@ -753,6 +753,7 @@ body.fleditor-resize-active * {
 .fleditor-monitoring-chart-card canvas { display: block; width: 100%; height: 120px; margin-top: 0.45rem; }
 .fleditor-monitoring-chart-legend { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
 .fleditor-monitoring-chart-legend i { display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 50%; background: var(--fl-accent, #b7a77a); }
+.fleditor-monitoring-chart-legend .fleditor-memory-legend-peak { background: var(--fl-text-muted, #888); }
 #fbDumpConnection { margin: 0.4rem 0.55rem; width: fit-content; }
 
 

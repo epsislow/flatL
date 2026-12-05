@@ -644,3 +644,7 @@ terminal outcomes are never automatically dead-lettered. The runtime also
 provides `flat_runtime_mq_dead_letter()` for an explicit host-side transfer of
 a NO_REPLY message to the configured DLQ. Public FlatL bindings for configuring
 and requesting this transfer are a subsequent phase.
+
+## Archive 621 — FlatL task cancellation and graceful runtime shutdown natives
+
+`task.cancel(taskId)` exposes the runtime's existing request-only cancellation path to FlatL. The native publishes an idempotent request; scheduler-owned cleanup observes it at a safe point, so a RUNNING VM is never destroyed concurrently from the native caller. `task.shutdown()` requests DRAIN, closes event-subscription admission, cancels all registered event subscriptions, discards undispatched queued events, and lets already-started tasks/handlers finish. It deliberately does not force-cancel arbitrary WAITING tasks: callers may cancel individual tasks, while a host may escalate to runtime CANCEL if a hard stop is required. Completion of `#main` remains distinct from explicit application shutdown.

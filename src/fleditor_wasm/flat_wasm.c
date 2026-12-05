@@ -1,4 +1,6 @@
 #include "flat_wasm.h"
+#include "flat_http_transport.h"
+#include "flat_ws_event_client.h"
 #include "flat_disasm.h"
 #include "flat.h"
 #include "flat_env.h"
@@ -638,6 +640,35 @@ const char *flat_wasm_virtual_net_stats_json(void) {
         (unsigned long long)stats.tcp_queued_bytes,
         (unsigned long long)stats.udp_backpressure_events,
         (unsigned long long)stats.tcp_backpressure_events);
+    return json;
+}
+
+const char *flat_wasm_http_stats_json(void) {
+    static char json[1024];
+    FlatHttpWasmStats s;
+    flat_http_wasm_get_stats(&s);
+    (void)snprintf(json, sizeof json,
+        "{\"ok\":true,\"requests\":%llu,\"succeeded\":%llu,\"failed\":%llu,\"active\":%llu,\"status2xx\":%llu,\"status3xx\":%llu,\"status4xx\":%llu,\"status5xx\":%llu,\"requestBytes\":%llu,\"responseBytes\":%llu,\"lastStatus\":%lld,\"lastErrorCode\":%d}",
+        (unsigned long long)s.requests, (unsigned long long)s.succeeded,
+        (unsigned long long)s.failed, (unsigned long long)s.active,
+        (unsigned long long)s.status_2xx, (unsigned long long)s.status_3xx,
+        (unsigned long long)s.status_4xx, (unsigned long long)s.status_5xx,
+        (unsigned long long)s.request_bytes, (unsigned long long)s.response_bytes,
+        (long long)s.last_status, s.last_error_code);
+    return json;
+}
+
+const char *flat_wasm_websocket_stats_json(void) {
+    static char json[1024];
+    FlatWsWasmStats s;
+    flat_ws_event_client_wasm_get_stats(&s);
+    (void)snprintf(json, sizeof json,
+        "{\"ok\":true,\"connectionAttempts\":%llu,\"opened\":%llu,\"active\":%llu,\"closed\":%llu,\"errors\":%llu,\"messagesSent\":%llu,\"messagesReceived\":%llu,\"bytesSent\":%llu,\"bytesReceived\":%llu}",
+        (unsigned long long)s.connection_attempts, (unsigned long long)s.opened,
+        (unsigned long long)s.active, (unsigned long long)s.closed,
+        (unsigned long long)s.errors, (unsigned long long)s.messages_sent,
+        (unsigned long long)s.messages_received, (unsigned long long)s.bytes_sent,
+        (unsigned long long)s.bytes_received);
     return json;
 }
 

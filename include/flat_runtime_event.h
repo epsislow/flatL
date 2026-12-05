@@ -48,6 +48,11 @@ int flat_runtime_event_subscribe(FlatRuntime *runtime, uint64_t source_id,
  * subscriptions cannot be destroyed; unsubscribe each one first. */
 int flat_runtime_event_unsubscribe(FlatRuntime *runtime,
                                    FlatEventSubscriptionId subscription_id);
+/* Stop accepting new events and discard queued events immediately. Already
+ * dispatched handler tasks are allowed to finish; scheduler cleanup reclaims
+ * the subscription after the final handler completes. */
+int flat_runtime_event_cancel(FlatRuntime *runtime,
+                              FlatEventSubscriptionId subscription_id);
 /* Register a persistent runtime-owned handler. The handler is dispatched by the
  * scheduler whenever matching events are queued. bound_args are deep-copied at
  * registration and follow the event payload as positional handler parameters.

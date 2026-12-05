@@ -416,3 +416,38 @@ int flat_native_task_stop_for(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
+
+int flat_native_task_cancel_for(FlatNativeCtx *ctx) {
+    uint64_t subscription_id;
+    int rc;
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->cancel_for || !ctx->inner ||
+        !ctx->out || !ctx->io_status || task_parse_id(ctx, ctx->inner, &subscription_id) != 0)
+        return task_fail(ctx, "task.cancelFor.id");
+    rc = ctx->task_bridge->cancel_for(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                      subscription_id);
+    if (rc != 0) return task_fail(ctx, "task.cancelFor.invalid");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_cancel(FlatNativeCtx *ctx) {
+    uint64_t target_id;
+    int rc;
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->cancel_task || !ctx->inner ||
+        !ctx->out || !ctx->io_status || task_parse_id(ctx, ctx->inner, &target_id) != 0)
+        return task_fail(ctx, "task.cancel.id");
+    rc = ctx->task_bridge->cancel_task(ctx->task_bridge->user, ctx->task_bridge->task_id, target_id);
+    if (rc != 0) return task_fail(ctx, "task.cancel.invalid");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_shutdown(FlatNativeCtx *ctx) {
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->shutdown || !ctx->out ||
+        !ctx->io_status || (ctx->inner && *ctx->inner != '\0'))
+        return task_fail(ctx, "task.shutdown.context");
+    if (ctx->task_bridge->shutdown(ctx->task_bridge->user, ctx->task_bridge->task_id) != 0)
+        return task_fail(ctx, "task.shutdown.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}

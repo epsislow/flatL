@@ -12,6 +12,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+static FlatWsWasmStats flat_ws_wasm_stats;
+static uint64_t flat_ws_wasm_active_ids[256];
+static size_t flat_ws_wasm_active_count;
+
+static void flat_ws_wasm_mark_open(uint64_t socket_id) {
+    size_t i;
+    for (i = 0; i < flat_ws_wasm_active_count; ++i)
+        if (flat_ws_wasm_active_ids[i] == socket_id) return;
+    if (flat_ws_wasm_active_count < sizeof flat_ws_wasm_active_ids / sizeof flat_ws_wasm_active_ids[0]) {
+        flat_ws_wasm_active_ids[flat_ws_wasm_active_count++] = socket_id;
+        flat_ws_wasm_stats.active = flat_ws_wasm_active_count;
+    }
+}
+
+static void flat_ws_wasm_mark_closed(uint64_t socket_id) {
+    size_t i;
+    for (i = 0; i < flat_ws_wasm_active_count; ++i) {
+        if (flat_ws_wasm_active_ids[i] == socket_id) {
+            flat_ws_wasm_active_ids[i] = flat_ws_wasm_active_ids[--flat_ws_wasm_active_count];
+            flat_ws_wasm_stats.active = flat_ws_wasm_active_count;
+            return;
+        }
+    }
+}
+
+void flat_ws_event_client_wasm_get_stats(FlatWsWasmStats *out_stats) {
+    if (out_stats) *out_stats = flat_ws_wasm_stats;
+}
+
 struct FlatWsEventClient {
     FlatRuntime *runtime;
     uint64_t socket_id;
@@ -211,7 +240,18 @@ int flat_wasm_ws_event(uintptr_t runtime_ptr, uint64_t socket_id, int event,
     int rc;
     if (!runtime || !socket_id || (length && !data)) return -1;
     rc = publish_event(runtime, socket_id, event, opcode, data, length);
+    if (event == FLAT_SOCKET_EVENT_OPEN) {
+        flat_ws_wasm_stats.opened++;
+        flat_ws_wasm_mark_open(socket_id);
+    } else if (event == FLAT_SOCKET_EVENT_RECEIVE) {
+        flat_ws_wasm_stats.messages_received++;
+        flat_ws_wasm_stats.bytes_received += length;
+    } else if (event == FLAT_SOCKET_EVENT_ERROR) {
+        flat_ws_wasm_stats.errors++;
+    }
     if (event == FLAT_SOCKET_EVENT_CLOSE) {
+        flat_ws_wasm_stats.closed++;
+        flat_ws_wasm_mark_closed(socket_id);
         /* A peer-initiated close must also remove the runtime's socket entry;
          * otherwise the one-shot WASM runner would retain async work forever. */
         (void)flat_runtime_ws_close(runtime, socket_id);
@@ -246,10 +286,12 @@ int flat_ws_event_client_start(FlatRuntime *runtime, uint64_t socket_id,
     client->runtime = runtime;
     client->socket_id = socket_id;
     client->max_frame_bytes = max_frame_bytes;
+    flat_ws_wasm_stats.connection_attempts++;
     rc = flat_wasm_ws_start_js((uintptr_t)runtime, socket_id, url,
                                (int)(connect_timeout_ms > INT32_MAX ? INT32_MAX : connect_timeout_ms),
                                (double)max_frame_bytes);
     if (rc != 0) {
+        flat_ws_wasm_stats.errors++;
         free(client);
         browser_error(error, error_capacity, "unable to create browser WebSocket");
         return -1;
@@ -272,7 +314,11 @@ int flat_ws_event_client_send(FlatWsEventClient *client, FlatWsOpcode opcode,
     rc = flat_wasm_ws_send_js((uintptr_t)client->runtime, client->socket_id,
                               (int)opcode, (const unsigned char *)data, length);
     if (rc != 0) browser_error(error, error_capacity, "browser WebSocket is not open or send failed");
-    else if (error && error_capacity) error[0] = '\0';
+    else {
+        flat_ws_wasm_stats.messages_sent++;
+        flat_ws_wasm_stats.bytes_sent += length;
+        if (error && error_capacity) error[0] = '\0';
+    }
     return rc;
 }
 

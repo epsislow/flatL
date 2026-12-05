@@ -12,6 +12,8 @@ const css = fs.readFileSync(path.join(repo, 'docs/fleditor_site/css/fleditor.css
 const doc = fs.readFileSync(path.join(repo, 'doc_src/FLEDITOR.md'), 'utf8');
 const wasmBridge = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
 const wasmMake = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
+const httpFetch = fs.readFileSync(path.join(repo, 'src/http/flat_http_fetch.c'), 'utf8');
+const wsClient = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_ws_event_client_browser.c'), 'utf8');
 
 function assert(ok, message) {
   if (!ok) throw new Error('monitoring_panel_smoke: ' + message);
@@ -39,6 +41,10 @@ assert(js.includes('monitoringRuntimeLastSnapshot') && js.includes('taskList'), 
 assert(wasmBridge.includes('flat_wasm_runtime_stats_json') && wasmMake.includes('_flat_wasm_runtime_stats_json'), 'Runtime telemetry JSON API must be exported by WASM');
 assert(js.includes("wasmModule.ccall('flat_wasm_memory_stats_json'"), 'Memory view must read live WASM allocator statistics');
 assert(js.includes('monitoringMemoryTimeline.length > 60'), 'Memory timeline must be bounded to 60 samples');
+assert(js.includes('peakBytes: peakBytes') && js.includes('const peakValues = monitoringMemoryTimeline.map'), 'Memory timeline must plot allocator high-water marks as well as current bytes');
+assert(js.includes('refreshMonitoringMemoryStats(); } catch (_memoryFinalError)'), 'Memory timeline must capture a final snapshot before disconnect');
+assert(js.includes('}, 200);'), 'Memory timeline must sample at 200 ms while selected');
+assert(html.includes('fleditor-memory-legend-peak'), 'Memory timeline must label its peak series');
 assert(js.includes('Program disconnected · showing the last collected snapshot.'), 'Memory view must retain and label its last snapshot while stopped');
 assert(wasmBridge.includes('flat_wasm_memory_stats_json') && wasmMake.includes('_flat_wasm_memory_stats_json'), 'Memory telemetry JSON API must be exported by the WASM bridge');
 for (const section of ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory']) {
@@ -54,6 +60,17 @@ assert(js.includes('Monitoring is independent from FbDump and remains visible wh
 assert(js.includes('fbDumpModal.showModal()'), 'FbDump must open independently of the Monitoring panel');
 assert(js.includes('Program disconnected · showing the last available network snapshot.'), 'stopped network view must identify retained snapshot values');
 assert(js.includes("wasmModule.ccall('flat_wasm_virtual_net_stats_json'"), 'Network view must read live WASM virtual-network stats');
+assert(js.includes("wasmModule.ccall('flat_wasm_http_stats_json'"), 'Network view must read live HTTP transport counters');
+assert(js.includes("wasmModule.ccall('flat_wasm_websocket_stats_json'"), 'Network view must read live WebSocket client counters');
+assert(wasmBridge.includes('flat_wasm_http_stats_json') && wasmMake.includes('_flat_wasm_http_stats_json'), 'HTTP telemetry JSON API must be exported by WASM');
+assert(wasmBridge.includes('flat_wasm_websocket_stats_json') && wasmMake.includes('_flat_wasm_websocket_stats_json'), 'WebSocket telemetry JSON API must be exported by WASM');
+for (const id of ['monitorHttpRequests', 'monitorHttpActive', 'monitorHttpSucceededFailed', 'monitorHttpStatus23', 'monitorHttpStatus45', 'monitorHttpRequestBytes', 'monitorHttpResponseBytes', 'monitorHttpLast', 'monitorWsAttempts', 'monitorWsOpenActive', 'monitorWsClosedErrors', 'monitorWsMessages', 'monitorWsBytes']) {
+  assert(html.includes('id=\"' + id + '\"'), 'Network HTTP/WebSocket dashboard is missing ' + id);
+}
+assert(html.includes('HTTP 4xx/5xx are completed responses, not transport failures.'), 'HTTP dashboard must distinguish HTTP statuses from transport failures');
+assert(html.includes('Native server-side WebSocket telemetry is not included in this WASM snapshot.'), 'WebSocket dashboard must disclose browser-client-only measurement scope');
+assert(httpFetch.includes('flat_http_wasm_stats.requests++') && httpFetch.includes('status_4xx++') && httpFetch.includes('status_5xx++'), 'HTTP transport must count requests and response status classes');
+assert(wsClient.includes('flat_ws_wasm_stats.messages_sent++') && wsClient.includes('flat_ws_wasm_stats.messages_received++') && wsClient.includes('flat_ws_wasm_mark_closed'), 'WebSocket client must count sent/received messages and connection lifecycle');
 assert(js.includes("setFbViewerOpen(true);"), 'run path must open the monitoring panel');
 assert(js.includes("panelRect.bottom - clientY"), 'panel resize must use the resized panel bounds');
 assert(!layout.includes('if (out.fbViewerOpen) out.terminalOpen = false'), 'terminal and monitoring panels must be independently open');

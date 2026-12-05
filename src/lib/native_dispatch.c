@@ -15,6 +15,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_TASK_SPAWN_FOR_MODE) return flat_native_task_spawn_for_mode(ctx);
     if (id == FLAT_NATIVE_TASK_SPAWN_FOR_LIMIT) return flat_native_task_spawn_for_limit(ctx);
     if (id == FLAT_NATIVE_TASK_STOP_FOR) return flat_native_task_stop_for(ctx);
+    if (id == FLAT_NATIVE_TASK_CANCEL_FOR) return flat_native_task_cancel_for(ctx);
+    if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
+    if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);
     if (id == FLAT_NATIVE_CHANNEL_CREATE) return flat_native_channel_create(ctx);
     if (id == FLAT_NATIVE_CHANNEL_SET) return flat_native_channel_set(ctx);
     if (id == FLAT_NATIVE_CHANNEL_VAR) return flat_native_channel_var(ctx);

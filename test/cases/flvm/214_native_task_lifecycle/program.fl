@@ -1,0 +1,19 @@
+use native task
+
+#main
+  child = task.spawn(#worker)
+  cancelled = task.cancel(child)
+  sub = task.spawnFor(17, 'socket', 'receive', #onEvent)
+  shutdown = task.shutdown()
+  io.outln(cancelled)
+  io.outln(shutdown)
+  OK
+
+#worker
+  task.sleep(10000)
+  io.outln('worker-should-not-run')
+  OK
+
+#onEvent(event)
+  io.outln('event-should-not-run')
+  OK
