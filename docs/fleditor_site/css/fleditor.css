@@ -1552,6 +1552,11 @@ body.fleditor-resize-active * {
   background: rgba(10, 10, 14, 0.72);
 }
 
+.fleditor-shutdown-modal { width: min(440px, calc(100vw - 2rem)); }
+.fleditor-shutdown-tasks { margin: 0; color: var(--fl-text-muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.fleditor-io-btn--danger { border-color: var(--fl-error); color: var(--fl-error); }
+.fleditor-io-btn--danger:hover { background: color-mix(in srgb, var(--fl-error) 12%, transparent); }
+
 .fleditor-io-form {
   margin: 0;
   padding: 1.1rem 1.25rem 1rem;
@@ -2428,3 +2433,10 @@ body.fleditor-resize-active * {
   .fleditor-project-section { padding: 12px; }
   .fleditor-project-actions--wrap > button { flex: 1 1 42%; }
 }
+
+.fleditor-shutdown-diagnostics { margin-top: .9rem; padding: .8rem; border: 1px solid var(--border, #8885); border-radius: .65rem; max-height: min(42vh, 360px); overflow: auto; font-size: .88rem; }
+.fleditor-shutdown-diagnostics h3 { margin: 0 0 .45rem; font-size: 1rem; }
+.fleditor-shutdown-diagnostics h4 { margin: .7rem 0 .25rem; font-size: .9rem; }
+.fleditor-shutdown-diagnostics p { margin: .25rem 0; color: var(--muted, inherit); }
+.fleditor-shutdown-diagnostics ul { margin: .25rem 0; padding-left: 1.25rem; }
+.fleditor-shutdown-diagnostics li { margin: .2rem 0; overflow-wrap: anywhere; }

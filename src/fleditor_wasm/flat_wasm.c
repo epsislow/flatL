@@ -487,6 +487,16 @@ int flat_wasm_request_cancel(void) {
     return 0;
 }
 
+int flat_wasm_request_shutdown(int mode) {
+    if (!g_run_active || (mode != FLAT_RUNTIME_SHUTDOWN_DRAIN &&
+                          mode != FLAT_RUNTIME_SHUTDOWN_CANCEL)) return -1;
+    if (mode == FLAT_RUNTIME_SHUTDOWN_CANCEL) {
+        g_run_cancel_requested = 1;
+        return 0;
+    }
+    return flat_runtime_wasm_shutdown_request((FlatRuntimeShutdownMode)mode);
+}
+
 int flat_wasm_cancel_requested(void) {
     return g_run_cancel_requested ? 1 : 0;
 }
@@ -606,11 +616,35 @@ const char *flat_wasm_runtime_stats_json(void) {
     for (i = 0; i < count && used < sizeof json - 512; ++i) {
         const FlatRuntimeTaskTelemetry *t = &tasks[i];
         used += (size_t)snprintf(json + used, sizeof json - used,
-            "%s{\"id\":%llu,\"state\":%d,\"waitingOn\":%llu,\"cancelRequested\":%s,\"timerWaiting\":%s,\"mqDelivery\":%s,\"eventHandler\":%s}",
+            "%s{\"id\":%llu,\"state\":%d,\"waitingOn\":%llu,\"cancelRequested\":%s,\"timerWaiting\":%s,\"mqDelivery\":%s,\"eventHandler\":%s,\"sourceSubscriptionId\":%llu}",
             i ? "," : "", (unsigned long long)t->id, t->state,
             (unsigned long long)t->waiting_on, t->cancel_requested ? "true" : "false",
             t->timer_waiting ? "true" : "false", t->mq_delivery ? "true" : "false",
-            t->event_handler ? "true" : "false");
+            t->event_handler ? "true" : "false",
+            (unsigned long long)t->source_subscription_id);
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
+}
+
+const char *flat_wasm_subscription_stats_json(void) {
+    static char json[16384];
+    FlatRuntimeSubscriptionTelemetry items[64];
+    size_t count = 0, i, used = 0;
+    int rc = flat_runtime_wasm_subscription_telemetry(items, 64, &count);
+    if (rc != 0 && rc != -2) return "{\"ok\":false}";
+    if (count > 64) count = 64;
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":true,\"truncated\":%s,\"subscriptions\":[", rc == -2 ? "true" : "false");
+    for (i = 0; i < count && used < sizeof json - 512; ++i) {
+        const FlatRuntimeSubscriptionTelemetry *v = &items[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%llu,\"sourceId\":%llu,\"queued\":%llu,\"activeHandlers\":%llu,\"maxActive\":%llu,\"queueCapacity\":%llu,\"cancelRequested\":%s,\"sourceClosed\":%s,\"sourceKind\":\"%s\",\"eventName\":\"%s\"}",
+            i ? "," : "", (unsigned long long)v->id, (unsigned long long)v->source_id,
+            (unsigned long long)v->queued, (unsigned long long)v->active_handlers,
+            (unsigned long long)v->max_active, (unsigned long long)v->queue_capacity,
+            v->cancel_requested ? "true" : "false", v->source_closed ? "true" : "false",
+            v->source_kind, v->event_name);
     }
     (void)snprintf(json + used, sizeof json - used, "]}");
     return json;

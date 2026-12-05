@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const editor = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor.js'), 'utf8');
+const html = fs.readFileSync(path.join(repo, 'docs/fleditor_site/index.html'), 'utf8');
+const css = fs.readFileSync(path.join(repo, 'docs/fleditor_site/css/fleditor.css'), 'utf8');
+const wasm = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
+const common = fs.readFileSync(path.join(repo, 'src/common/flat_runtime.c'), 'utf8');
+const header = fs.readFileSync(path.join(repo, 'include/flat_wasm.h'), 'utf8');
+const makefile = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
+
+const checks = [
+  ['Stop opens graceful shutdown modal', editor.includes("shutdownModal.showModal()")],
+  ['graceful Stop sends DRAIN mode', editor.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [1])")],
+  ['Force Stop sends CANCEL mode', editor.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [2])")],
+  ['modal reports live task and subscription counts', editor.includes("snapshot.subscriptions") && editor.includes("tasks.waiting")],
+  ['modal cannot be dismissed with Escape while running', editor.includes("shutdownModal.addEventListener('cancel', (event) => event.preventDefault())")],
+  ['modal closes when run finalization completes', editor.includes('closeShutdownModal();')],
+  ['Force Stop wakes pending terminal input', editor.includes("finishIoWake('', IO_PANIC_CANCEL)")],
+  ['modal and Force Stop controls exist', html.includes('id="shutdownModal"') && html.includes('id="shutdownForceBtn"')],
+  ['modal has visible shutdown status styles', css.includes('.fleditor-shutdown-tasks')],
+  ['WASM wrapper exposes graceful and forced shutdown', wasm.includes('int flat_wasm_request_shutdown(int mode)')],
+  ['runtime bridge forwards shutdown mode to active run', common.includes('flat_runtime_wasm_shutdown_request(FlatRuntimeShutdownMode mode)')],
+  ['cancelled subscriptions no longer keep graceful drain alive', common.includes('(!sub->source_closed && !sub->cancel_requested)')],
+  ['WASM header declares shutdown request', header.includes('int flat_wasm_request_shutdown(int mode);')],
+  ['WASM linker exports shutdown request', makefile.includes('_flat_wasm_request_shutdown')],
+];
+for (const [label, ok] of checks) {
+  if (!ok) throw new Error('shutdown modal smoke failed: ' + label);
+}
+console.log('OK: FLEditor graceful shutdown modal smoke (' + checks.length + ' checks)');

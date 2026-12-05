@@ -131,6 +131,13 @@
   const fbDumpConnection = document.getElementById('fbDumpConnection');
   const fbDumpConnectionText = document.getElementById('fbDumpConnectionText');
   const fbDumpModal = document.getElementById('fbDumpModal');
+  const shutdownModal = document.getElementById('shutdownModal');
+  const shutdownModalMessage = document.getElementById('shutdownModalMessage');
+  const shutdownModalTasks = document.getElementById('shutdownModalTasks');
+  const shutdownDiagnosticsSummary = document.getElementById('shutdownDiagnosticsSummary');
+  const shutdownDiagnosticsTasks = document.getElementById('shutdownDiagnosticsTasks');
+  const shutdownDiagnosticsSubscriptions = document.getElementById('shutdownDiagnosticsSubscriptions');
+  const shutdownForceBtn = document.getElementById('shutdownForceBtn');
   const fbDumpModalClose = document.getElementById('fbDumpModalClose');
   const monitoringConnection = document.getElementById('monitoringConnection');
   const monitoringConnectionText = document.getElementById('monitoringConnectionText');
@@ -146,6 +153,7 @@
   let monitoringChannelsLastSnapshot = [];
   let monitoringRuntimeHasSnapshot = false;
   let monitoringRuntimeLastSnapshot = null;
+  let monitoringSubscriptionsLastSnapshot = [];
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -160,6 +168,9 @@
   let wasmModule = null;
   let wasmLoadPromise = null;
   let running = false;
+  let shutdownPollTimer = null;
+  let shutdownForced = false;
+  let shutdownStartedAt = 0;
   let fbDumping = false;
   let fbDumpText = null;
   let fbDumpEntryPath = null;
@@ -4936,6 +4947,9 @@
         : 'Program disconnected · runtime/task statistics are unavailable; no snapshot has been collected yet.';
       if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>' + message + '</span>';
       if (tasksSummary) tasksSummary.innerHTML = '<strong>Tasks</strong><span>' + message + '</span>';
+      const subscriptionsSummary = document.getElementById('monitoringSubscriptionsSummary');
+      if (subscriptionsSummary) subscriptionsSummary.innerHTML = '<strong>Subscriptions</strong><span>' +
+        (monitoringRuntimeHasSnapshot ? 'Program disconnected · showing the last subscription snapshot.' : 'Program disconnected · no subscription snapshot has been collected yet.') + '</span>';
       return;
     }
     try {
@@ -4956,6 +4970,29 @@
       set('monitorRuntimeLifecycle', lifecycle);
       if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>Live runtime snapshot · lifecycle: ' + lifecycle + (data.truncated ? ' · task list limited to first 128 records' : '') + '</span>';
       if (tasksSummary) tasksSummary.innerHTML = '<strong>Tasks</strong><span>' + (Array.isArray(data.taskList) ? data.taskList.length : 0) + ' task record(s) · live lifecycle snapshot' + (data.truncated ? ' · display limited to first 128 tasks' : '') + '</span>';
+      let subscriptionsData = { subscriptions: [], truncated: false };
+      try {
+        const subRaw = wasmModule.ccall('flat_wasm_subscription_stats_json', 'string', [], []);
+        subscriptionsData = subRaw ? JSON.parse(subRaw) : subscriptionsData;
+        if (!subscriptionsData || !subscriptionsData.ok) throw new Error('Subscription telemetry unavailable');
+        monitoringSubscriptionsLastSnapshot = Array.isArray(subscriptionsData.subscriptions) ? subscriptionsData.subscriptions : [];
+      } catch (_subscriptionTelemetryError) { monitoringSubscriptionsLastSnapshot = []; }
+      const subscriptionsSummary = document.getElementById('monitoringSubscriptionsSummary');
+      const subscriptionsHost = document.getElementById('monitoringSubscriptionsList');
+      if (subscriptionsSummary) subscriptionsSummary.innerHTML = '<strong>Subscriptions</strong><span>' +
+        monitoringSubscriptionsLastSnapshot.length + ' event subscription(s) · ' +
+        monitoringSubscriptionsLastSnapshot.reduce(function (n, item) { return n + (Number(item.activeHandlers) || 0); }, 0) +
+        ' active handler(s)' + (subscriptionsData.truncated ? ' · display limited to first 64 subscriptions' : '') + '</span>';
+      if (subscriptionsHost) {
+        subscriptionsHost.innerHTML = monitoringSubscriptionsLastSnapshot.length ? monitoringSubscriptionsLastSnapshot.map(function (sub) {
+          const state = sub.cancelRequested ? 'Cancelling' : (sub.sourceClosed ? 'Source closed' : 'Active');
+          return '<article><h3>Subscription #' + Number(sub.id) + ' · ' + state + '</h3><dl>' +
+            '<dt>Source</dt><dd>' + String(sub.sourceKind || 'event') + ' #' + Number(sub.sourceId) + '</dd>' +
+            '<dt>Event</dt><dd>' + String(sub.eventName || '—') + '</dd>' +
+            '<dt>Active handlers</dt><dd>' + Number(sub.activeHandlers || 0) + ' / ' + Number(sub.maxActive || 0) + '</dd>' +
+            '<dt>Pending events</dt><dd>' + Number(sub.queued || 0) + ' / ' + Number(sub.queueCapacity || 0) + '</dd></dl></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No event subscriptions are currently registered.</p>';
+      }
       if (tasksHost) {
         const states = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting',5:'Completed',6:'Failed',7:'Cancelled'});
         const list = Array.isArray(data.taskList) ? data.taskList : [];
@@ -4966,6 +5003,7 @@
           if (task.timerWaiting) details.push('Timer wait');
           if (task.mqDelivery) details.push('MQ delivery');
           if (task.eventHandler) details.push('Event handler');
+          if (Number(task.sourceSubscriptionId)) details.push('Source subscription #' + Number(task.sourceSubscriptionId));
           if (task.cancelRequested) details.push('Cancellation requested');
           return '<article><h3>Task #' + Number(task.id) + ' · ' + state + '</h3><p class="fleditor-monitoring-muted">' + (details.length ? details.join(' · ') : 'No pending wait metadata') + '</p></article>';
         }).join('') : '<p class="fleditor-monitoring-muted">No tasks are currently registered in this run.</p>';
@@ -5587,20 +5625,139 @@
     }
   }
 
+  function updateShutdownModal() {
+    if (!running || !shutdownModal || !shutdownModal.open || !wasmModule) return;
+    try {
+      const raw = wasmModule.ccall('flat_wasm_runtime_stats_json', 'string', [], []);
+      const snapshot = raw ? JSON.parse(raw) : null;
+      if (!snapshot || snapshot.ok !== true) throw new Error('runtime telemetry unavailable');
+      const tasks = snapshot.tasks || {};
+      const active = Number(tasks.created || 0) + Number(tasks.runnable || 0) +
+        Number(tasks.running || 0) + Number(tasks.waiting || 0);
+      const lifecycle = Number(snapshot.lifecycle);
+      const label = lifecycle === 3 ? 'Cancelling' : lifecycle === 4 ? 'Stopped' : 'Draining';
+      shutdownModalMessage.textContent = shutdownForced
+        ? 'Force Stop requested. Waiting for runtime cleanup…'
+        : lifecycle === 3 ? 'Cancellation is being processed…'
+          : 'Stopping new work and waiting for active tasks to finish…';
+      shutdownModalTasks.textContent = label + ' · ' + active + ' active task(s) · ' +
+        Number(snapshot.subscriptions || 0) + ' subscription(s)';
+
+      const elapsedSeconds = shutdownStartedAt ? Math.max(0, Math.floor((Date.now() - shutdownStartedAt) / 1000)) : 0;
+      const taskList = Array.isArray(snapshot.taskList) ? snapshot.taskList : [];
+      const waiting = taskList.filter(function (task) { return Number(task.state) === 4; });
+      const runningTasks = taskList.filter(function (task) { return Number(task.state) === 3; });
+      const runnable = taskList.filter(function (task) { return Number(task.state) === 2 || Number(task.state) === 1; });
+      const subscriptionRaw = wasmModule.ccall('flat_wasm_subscription_stats_json', 'string', [], []);
+      const subscriptionSnapshot = subscriptionRaw ? JSON.parse(subscriptionRaw) : null;
+      const subscriptions = subscriptionSnapshot && subscriptionSnapshot.ok && Array.isArray(subscriptionSnapshot.subscriptions)
+        ? subscriptionSnapshot.subscriptions : [];
+      const activeSubscriptions = subscriptions.filter(function (sub) {
+        return Number(sub.activeHandlers) > 0 || Number(sub.queued) > 0;
+      });
+      const escapeHtml = function (value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+          return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch];
+        });
+      };
+      if (shutdownDiagnosticsSummary) {
+        shutdownDiagnosticsSummary.textContent = 'Elapsed ' + elapsedSeconds + 's · ' + active + ' active · ' +
+          waiting.length + ' waiting · ' + runningTasks.length + ' running · ' + runnable.length +
+          ' ready · ' + activeSubscriptions.length + ' subscription(s) with pending work';
+      }
+      if (shutdownDiagnosticsTasks) {
+        const stateName = function (task) {
+          if (Number(task.state) === 4) {
+            if (task.timerWaiting) return 'Waiting · timer';
+            if (task.mqDelivery) return 'Waiting · MQ delivery';
+            if (Number(task.waitingOn)) return 'Waiting · task #' + Number(task.waitingOn);
+            if (task.eventHandler) return 'Waiting · event handler';
+            return 'Waiting · other';
+          }
+          return ({1:'Created',2:'Runnable',3:'Running',5:'Completed',6:'Failed',7:'Cancelled'})[Number(task.state)] || 'Unknown';
+        };
+        const blockers = taskList.filter(function (task) { return Number(task.state) >= 1 && Number(task.state) <= 4; });
+        shutdownDiagnosticsTasks.innerHTML = blockers.length
+          ? '<h4>Tasks still active (' + blockers.length + ')</h4><ul>' + blockers.slice(0, 12).map(function (task) {
+              const reason = stateName(task) + (Number(task.sourceSubscriptionId) ? ' · subscription #' + Number(task.sourceSubscriptionId) : '') +
+                (task.cancelRequested ? ' · cancellation requested' : '');
+              return '<li><strong>Task #' + Number(task.id) + '</strong> — ' + escapeHtml(reason) + '</li>';
+            }).join('') + '</ul>' + (blockers.length > 12 ? '<p>Showing first 12 task blockers.</p>' : '')
+          : '<h4>Tasks</h4><p>No active task blockers in the current snapshot.</p>';
+      }
+      if (shutdownDiagnosticsSubscriptions) {
+        shutdownDiagnosticsSubscriptions.innerHTML = activeSubscriptions.length
+          ? '<h4>Subscriptions with pending work (' + activeSubscriptions.length + ')</h4><ul>' + activeSubscriptions.slice(0, 8).map(function (sub) {
+              const source = escapeHtml(sub.sourceKind || 'event') + ' #' + Number(sub.sourceId);
+              const eventName = escapeHtml(sub.eventName || 'event');
+              return '<li><strong>Subscription #' + Number(sub.id) + '</strong> — ' + source + ' / ' + eventName +
+                ' · ' + Number(sub.activeHandlers || 0) + ' active handler(s) · ' + Number(sub.queued || 0) +
+                ' queued' + (sub.cancelRequested ? ' · cancelling' : '') + '</li>';
+            }).join('') + '</ul>' + (activeSubscriptions.length > 8 ? '<p>Showing first 8 subscriptions.</p>' : '')
+          : '<h4>Subscriptions</h4><p>No subscription has active handlers or queued events.</p>';
+      }
+    } catch (_e) {
+      shutdownModalTasks.textContent = 'Waiting for runtime status…';
+    }
+  }
+
+  function closeShutdownModal() {
+    if (shutdownPollTimer !== null) {
+      window.clearInterval(shutdownPollTimer);
+      shutdownPollTimer = null;
+    }
+    if (shutdownModal && shutdownModal.open) shutdownModal.close();
+    shutdownForced = false;
+    shutdownStartedAt = 0;
+  }
+
+  function onForceStop() {
+    if (!running || !wasmModule || shutdownForced) return;
+    shutdownForced = true;
+    shutdownForceBtn.disabled = true;
+    shutdownModalMessage.textContent = 'Force Stop requested. Active tasks may be interrupted.';
+    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
+    if (ioDialog && ioDialog.open) ioDialog.close();
+    try {
+      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [2]);
+      if (rc !== 0) {
+        shutdownForced = false;
+        shutdownForceBtn.disabled = false;
+        shutdownModalMessage.textContent = 'Force Stop request was not accepted. The runtime may already be finishing.';
+      } else if (term) {
+        term.write('\r\n[stop] force cancellation requested…\r\n');
+      }
+    } catch (e) {
+      shutdownForced = false;
+      shutdownForceBtn.disabled = false;
+      shutdownModalMessage.textContent = 'Force Stop failed: ' + (e && e.message ? e.message : String(e));
+    }
+    updateShutdownModal();
+  }
+
   function onStop() {
     if (!running || !wasmModule) return;
     runBtn.disabled = true;
     runBtn.textContent = 'Stopping…';
-    runBtn.title = 'Stopping execution';
-    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
-    if (ioDialog && ioDialog.open) ioDialog.close();
+    runBtn.title = 'Graceful shutdown in progress';
+    shutdownForced = false;
+    shutdownStartedAt = Date.now();
+    shutdownForceBtn.disabled = false;
+    if (shutdownModal && !shutdownModal.open) shutdownModal.showModal();
+    shutdownModalMessage.textContent = 'Stopping new work and waiting for active tasks to finish…';
+    shutdownModalTasks.textContent = 'Starting graceful shutdown…';
     try {
-      const rc = wasmModule.ccall('flat_wasm_request_cancel', 'number', [], []);
-      if (rc !== 0) term.write('\r\n[stop] cancellation request was not accepted\r\n');
-      else term.write('\r\n[stop] cancellation requested…\r\n');
+      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [1]);
+      if (rc !== 0) {
+        shutdownModalMessage.textContent = 'Graceful shutdown request was not accepted.';
+        shutdownModalTasks.textContent = 'The runtime may already be finishing.';
+      } else if (term) {
+        term.write('\r\n[stop] graceful shutdown requested…\r\n');
+      }
+      updateShutdownModal();
+      if (shutdownPollTimer === null) shutdownPollTimer = window.setInterval(updateShutdownModal, 250);
     } catch (e) {
-      term.write('\r\n[stop error] ' + (e && e.message ? e.message : String(e)) + '\r\n');
-      runBtn.disabled = false;
+      shutdownModalMessage.textContent = 'Graceful shutdown failed: ' + (e && e.message ? e.message : String(e));
     }
   }
 
@@ -5681,6 +5838,7 @@
       // This preserves peakBytes when execution finishes between polling ticks.
       try { refreshMonitoringMemoryStats(); } catch (_memoryFinalError) {}
       running = false;
+      closeShutdownModal();
       updateMonitoringPanel();
       updateRunSaveButtons();
       ioPendingWake = null;
@@ -6751,6 +6909,8 @@
     window.addEventListener('resize', scheduleLayoutRefresh);
     clearBtn.addEventListener('click', () => term.clear());
     runBtn.addEventListener('click', () => { if (running) onStop(); else onRun(); });
+    if (shutdownForceBtn) shutdownForceBtn.addEventListener('click', onForceStop);
+    if (shutdownModal) shutdownModal.addEventListener('cancel', (event) => event.preventDefault());
     if (fbDumpBtn) fbDumpBtn.addEventListener('click', () => onFbDump());
     if (codeMapBtn) {
       codeMapBtn.addEventListener('click', function () {

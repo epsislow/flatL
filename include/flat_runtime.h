@@ -24,12 +24,26 @@ typedef struct FlatRuntimeMqTelemetry {
 typedef struct FlatRuntimeTaskTelemetry {
     uint64_t id;
     uint64_t waiting_on;
+    uint64_t source_subscription_id;
     int state;
     int cancel_requested;
     int timer_waiting;
     int mq_delivery;
     int event_handler;
 } FlatRuntimeTaskTelemetry;
+
+typedef struct FlatRuntimeSubscriptionTelemetry {
+    uint64_t id;
+    uint64_t source_id;
+    uint64_t queued;
+    uint64_t active_handlers;
+    uint64_t max_active;
+    uint64_t queue_capacity;
+    int cancel_requested;
+    int source_closed;
+    char source_kind[32];
+    char event_name[48];
+} FlatRuntimeSubscriptionTelemetry;
 
 typedef struct FlatRuntimeChannelTelemetry {
     uint64_t id;
@@ -120,9 +134,13 @@ int flat_runtime_wasm_mq_telemetry(FlatRuntimeMqTelemetry *out_items,
                                    size_t capacity, size_t *out_count);
 int flat_runtime_wasm_channel_telemetry(FlatRuntimeChannelTelemetry *out_items,
                                         size_t capacity, size_t *out_count);
+int flat_runtime_wasm_subscription_telemetry(FlatRuntimeSubscriptionTelemetry *out_items,
+                                                size_t capacity, size_t *out_count);
 int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
                                         FlatRuntimeTaskTelemetry *out_tasks,
                                         size_t task_capacity, size_t *out_task_count);
+/* Request graceful drain (1) or force cancellation (2) on the active FLEditor run. */
+int flat_runtime_wasm_shutdown_request(FlatRuntimeShutdownMode mode);
 int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
                                             int *out_enabled, int *out_tcp_enabled,
                                             int *out_udp_enabled);

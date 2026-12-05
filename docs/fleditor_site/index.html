@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=31">
+  <link rel="stylesheet" href="css/fleditor.css?v=32">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-1">
 </head>
@@ -256,6 +256,8 @@
             <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden>
               <div id="monitoringTasksSummary" class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots appear while the program runs.</span></div>
               <div id="monitoringTasksList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No task snapshots collected yet.</p></div>
+              <div id="monitoringSubscriptionsSummary" class="fleditor-monitoring-intro"><strong>Subscriptions</strong><span>Event source subscriptions and their pending work.</span></div>
+              <div id="monitoringSubscriptionsList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No subscription snapshots collected yet.</p></div>
             </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="channels" hidden>
               <div id="monitoringChannelsSummary" class="fleditor-monitoring-intro"><strong>Shared Channels</strong><span>Live channel state appears here while the FlatL program is running.</span></div>
@@ -535,6 +537,22 @@
         <button type="button" id="promptModalCancel" class="fleditor-io-btn">Cancel</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="shutdownModal" class="fleditor-io-modal fleditor-shutdown-modal" aria-labelledby="shutdownModalTitle">
+    <div class="fleditor-io-form">
+      <h2 id="shutdownModalTitle" class="fleditor-io-title">Graceful shutdown in progress</h2>
+      <p id="shutdownModalMessage" class="fleditor-io-hint" aria-live="polite">Stopping new work and waiting for active tasks to finish…</p>
+      <p id="shutdownModalTasks" class="fleditor-shutdown-tasks">Checking runtime status…</p>
+      <section id="shutdownDiagnostics" class="fleditor-shutdown-diagnostics" aria-live="polite">
+        <h3>Shutdown diagnostics</h3>
+        <p id="shutdownDiagnosticsSummary">Collecting task and subscription details…</p>
+        <div id="shutdownDiagnosticsTasks"></div>
+        <div id="shutdownDiagnosticsSubscriptions"></div>
+      </section>
+      <div class="fleditor-io-actions">
+        <button type="button" id="shutdownForceBtn" class="fleditor-io-btn fleditor-io-btn--danger">Force Stop</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="alertModal" class="fleditor-io-modal" aria-labelledby="alertModalTitle">
     <div class="fleditor-io-form">

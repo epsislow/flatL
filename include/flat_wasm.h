@@ -27,6 +27,8 @@ int flat_wasm_run_entry(const char *entry_path, char *err, size_t err_sz);
 /* Request cooperative cancellation of the active browser run. Returns 0 when
  * accepted, -1 when no run is active. */
 int flat_wasm_request_cancel(void);
+/* Request graceful drain (1) or force cancellation (2) of the active run. */
+int flat_wasm_request_shutdown(int mode);
 
 void flat_wasm_free(void *p);
 

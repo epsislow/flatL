@@ -17,8 +17,10 @@ const runtimeSource = fs.readFileSync(path.join(repo, 'src/common/flat_runtime.c
 const wasmMakefile = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
 for (const [label, condition] of [
   ['Run button switches to Stop', editorSource.includes("runBtn.textContent = running ? 'Stop' : 'Run'")],
-  ['Stop invokes the WASM cancellation export', editorSource.includes("ccall('flat_wasm_request_cancel'")],
-  ['WASM exports cancellation request', wasmMakefile.includes('_flat_wasm_request_cancel')],
+  ['Stop invokes graceful WASM shutdown', editorSource.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [1])")],
+  ['Force Stop escalates to WASM cancellation', editorSource.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [2])")],
+  ['WASM exports legacy cancellation request', wasmMakefile.includes('_flat_wasm_request_cancel')],
+  ['WASM exports graceful/forced shutdown request', wasmMakefile.includes('_flat_wasm_request_shutdown')],
   ['WASM cancellation is observed by scheduled runtime', runtimeSource.includes('flat_wasm_cancel_requested()')],
   ['WASM cancellation request is rejected when idle', wasmSource.includes('if (!g_run_active) return -1;')],
   ['terminal input is woken on Stop', editorSource.includes('if (ioPendingWake) finishIoWake(\'\', IO_PANIC_CANCEL)')],

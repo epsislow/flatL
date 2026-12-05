@@ -8963,8 +8963,9 @@ static int runtime_wasm_has_async_work(FlatRuntime *runtime) {
     if (!runtime) return 0;
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; !pending && sub; sub = sub->next) {
-        if (!sub->source_closed || sub->queued != 0 || sub->dispatching ||
-            sub->handler_dispatching || sub->active_handlers != 0) pending = 1;
+        if ((!sub->source_closed && !sub->cancel_requested) || sub->queued != 0 ||
+            sub->dispatching || sub->handler_dispatching || sub->active_handlers != 0)
+            pending = 1;
     }
     for (task = runtime->tasks; !pending && task; task = task->next) {
         if (!runtime_task_is_terminal(task)) pending = 1;
@@ -9076,6 +9077,48 @@ int flat_runtime_wasm_channel_telemetry(FlatRuntimeChannelTelemetry *out_items,
     return count > capacity ? -2 : 0;
 }
 
+int flat_runtime_wasm_shutdown_request(FlatRuntimeShutdownMode mode) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    if (!runtime) return -1;
+    if (flat_runtime_shutdown_request(runtime, mode) != 0) return -1;
+    if (mode == FLAT_RUNTIME_SHUTDOWN_DRAIN) {
+        /* Match task.shutdown(): stop event admission and discard queued events,
+         * while already-dispatched handlers are allowed to finish. */
+        return runtime_event_cancel_all(runtime);
+    }
+    return 0;
+}
+
+int flat_runtime_wasm_subscription_telemetry(FlatRuntimeSubscriptionTelemetry *out_items,
+                                                size_t capacity, size_t *out_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    FlatRuntimeEventSubscription *sub;
+    size_t count = 0;
+    if (out_count) *out_count = 0;
+    if (!runtime || !out_count || (capacity && !out_items)) return -1;
+    runtime_lock(runtime);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        FlatRuntimeSubscriptionTelemetry item;
+        memset(&item, 0, sizeof item);
+        item.id = sub->id; item.source_id = sub->source_id;
+        item.queued = (uint64_t)sub->queued;
+        item.active_handlers = (uint64_t)sub->active_handlers;
+        item.max_active = (uint64_t)sub->max_active;
+        item.queue_capacity = (uint64_t)sub->queue_capacity;
+        item.cancel_requested = sub->cancel_requested ? 1 : 0;
+        item.source_closed = sub->source_closed ? 1 : 0;
+        memcpy(item.source_kind, sub->source_kind, sizeof item.source_kind);
+        item.source_kind[sizeof item.source_kind - 1] = '\0';
+        memcpy(item.event_name, sub->event_name, sizeof item.event_name);
+        item.event_name[sizeof item.event_name - 1] = '\0';
+        if (count < capacity) out_items[count] = item;
+        ++count;
+    }
+    runtime_unlock(runtime);
+    *out_count = count;
+    return count > capacity ? -2 : 0;
+}
+
 int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
                                         FlatRuntimeTaskTelemetry *out_tasks,
                                         size_t task_capacity, size_t *out_task_count) {
@@ -9097,6 +9140,7 @@ int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
         memset(&item, 0, sizeof item);
         item.id = task->id;
         item.waiting_on = task->waiting_on;
+        item.source_subscription_id = task->event_handler_accounted ? task->event_subscription_id : 0;
         item.state = (int)task->state;
         item.cancel_requested = task->cancel_requested ? 1 : 0;
         item.timer_waiting = task->timer_waiting ? 1 : 0;
