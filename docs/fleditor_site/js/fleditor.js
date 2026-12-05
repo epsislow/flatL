@@ -159,6 +159,8 @@
   let monitoringTaskFilter = 'active';
   let monitoringSelectedTaskId = 0;
   let monitoringEnabled = true;
+  let monitoringPollTimer = null;
+  let monitoringMemoryTimer = null;
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -4827,6 +4829,43 @@
     return (n / (1024 * 1024)).toFixed(2) + ' MiB';
   }
 
+  function stopMonitoringTimers() {
+    if (monitoringPollTimer !== null) {
+      window.clearInterval(monitoringPollTimer);
+      monitoringPollTimer = null;
+    }
+    if (monitoringMemoryTimer !== null) {
+      window.clearInterval(monitoringMemoryTimer);
+      monitoringMemoryTimer = null;
+    }
+  }
+
+  function syncMonitoringTimers() {
+    const shouldPoll = isMonitoringEnabled() && running;
+    if (!shouldPoll) {
+      stopMonitoringTimers();
+      return;
+    }
+    if (monitoringPollTimer === null) {
+      monitoringPollTimer = window.setInterval(function () {
+        if (!running || !isMonitoringEnabled()) return;
+        if (activeMonitoringSection === 'mq') refreshMonitoringMqStats();
+        if (activeMonitoringSection === 'channels') refreshMonitoringChannelStats();
+        if (activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
+        if (activeMonitoringSection === 'runtime' || activeMonitoringSection === 'tasks') refreshMonitoringRuntimeStats();
+      }, 1000);
+    }
+    const needsMemoryPoll = activeMonitoringSection === 'memory';
+    if (needsMemoryPoll && monitoringMemoryTimer === null) {
+      monitoringMemoryTimer = window.setInterval(function () {
+        if (running && isMonitoringEnabled() && activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
+      }, 200);
+    } else if (!needsMemoryPoll && monitoringMemoryTimer !== null) {
+      window.clearInterval(monitoringMemoryTimer);
+      monitoringMemoryTimer = null;
+    }
+  }
+
   function isMonitoringEnabled() { return monitoringEnabled; }
 
   function updateMonitoringPanel() {
@@ -4870,6 +4909,7 @@
     const allowed = ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory'];
     if (allowed.indexOf(section) < 0) return;
     activeMonitoringSection = section;
+    syncMonitoringTimers();
     if (monitoringSections) {
       monitoringSections.querySelectorAll('[data-monitoring-section]').forEach(function (button) {
         const active = button.getAttribute('data-monitoring-section') === section;
@@ -5907,6 +5947,7 @@
     monitoringChannelsLastSnapshot = [];
     monitoringChannelsHasSnapshot = false;
     updateMonitoringPanel();
+    syncMonitoringTimers();
     updateRunSaveButtons();
     if (fbDumpBtn) fbDumpBtn.disabled = true;
     setStatus('compiling');
@@ -5964,6 +6005,7 @@
       // This preserves peakBytes when execution finishes between polling ticks.
       try { refreshMonitoringMemoryStats(); } catch (_memoryFinalError) {}
       running = false;
+      stopMonitoringTimers();
       closeShutdownModal();
       updateMonitoringPanel();
       updateRunSaveButtons();
@@ -6250,16 +6292,7 @@
       });
     }
     updateMonitoringPanel();
-    window.setInterval(function () {
-      if (!running || !isMonitoringEnabled()) return;
-      if (activeMonitoringSection === 'mq') refreshMonitoringMqStats();
-      if (activeMonitoringSection === 'channels') refreshMonitoringChannelStats();
-      if (activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
-      if (activeMonitoringSection === 'runtime' || activeMonitoringSection === 'tasks') refreshMonitoringRuntimeStats();
-    }, 1000);
-    window.setInterval(function () {
-      if (running && isMonitoringEnabled() && activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
-    }, 200);
+    syncMonitoringTimers();
     window.addEventListener('resize', function () {
       if (activeMonitoringSection === 'memory' && monitoringMemoryHasSnapshot) drawMonitoringMemoryTimeline();
     });
@@ -7055,7 +7088,9 @@
         if (wasmModule) {
           try { wasmModule.ccall('flat_wasm_monitoring_set_enabled', null, ['number'], [monitoringEnabled ? 1 : 0]); } catch (_monitoringToggleError) {}
         }
+        if (!monitoringEnabled) stopMonitoringTimers();
         updateMonitoringPanel();
+        syncMonitoringTimers();
       },
     });
     await initEditor();

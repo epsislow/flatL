@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const root = new URL('../../', import.meta.url);
+const js = fs.readFileSync(new URL('docs/fleditor_site/js/fleditor.js', root), 'utf8');
+const perf = fs.readFileSync(new URL('test/fleditor/monitoring_perf.mjs', root), 'utf8');
+const c = fs.readFileSync(new URL('src/common/flat_runtime.c', root), 'utf8');
+assert.match(js, /function stopMonitoringTimers\(\)/);
+assert.match(js, /window\.clearInterval\(monitoringPollTimer\)/);
+assert.match(js, /window\.clearInterval\(monitoringMemoryTimer\)/);
+assert.match(js, /function syncMonitoringTimers\(\)/);
+assert.match(js, /if \(!monitoringEnabled\) stopMonitoringTimers\(\)/);
+assert.match(c, /if \(!runtime_wasm_monitoring_enabled \|\| !task/);
+assert.match(perf, /flat_wasm_monitoring_set_enabled/);
+assert.match(perf, /stress\.tasks\.length, 500/);
+assert.match(perf, /stress\.dropped > 0/);
+console.log('monitoring_performance_smoke: PASS (9 checks)');

@@ -468,3 +468,33 @@ Task Inspector entries can be opened from the shutdown report. The inspector sho
 state, duration, source subscription, dependency and wait reason from the retained
 history record. If Monitoring is disabled, detailed completion history is not collected
 and the modal explicitly reports that limitation.
+
+
+## Monitoring performance and stress validation
+
+Monitoring OFF stops the editor's periodic Monitoring timers entirely; it does
+not leave 1-second or 200-ms no-op intervals running. The 1-second telemetry
+poller exists only while Monitoring is enabled and a program is running. The
+200-ms memory sampler exists only while the Memory section is selected.
+
+Task-history recording is WASM/FLEditor-specific and is gated by the runtime
+monitoring switch. With monitoring disabled, terminal task records are not
+copied into the bounded history. This does not disable scheduler state required
+for program execution. The native runtime build does not compile this
+`FLAT_WASM_BUILD` history buffer and has no Native Monitoring UI.
+
+Run `make fleditor-monitoring-performance-smoke` for source-level regression
+checks. After building WASM, run `make fleditor-monitoring-perf` for an
+informational A/B benchmark (Monitoring OFF vs ON) and a 500-entry ring-buffer
+overflow stress check. Timings are reported, not thresholded, because they
+depend on browser, WASM engine and host hardware.
+
+
+### Performance validation status
+
+The native `perf` category measures general FlatL VM/runtime baselines; it is
+not a proxy for the FLEditor WASM history recorder. Use
+`make fleditor-monitoring-perf` after an Emscripten build to measure actual
+WASM task-heavy runs with Monitoring OFF/ON and to stress the 500-entry history.
+The benchmark reports medians without fixed thresholds. The native runtime does
+not include the WASM-only task-history ring and no native Monitoring UI exists.
