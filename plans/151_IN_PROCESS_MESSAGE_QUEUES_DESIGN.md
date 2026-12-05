@@ -2,7 +2,7 @@
 
 ## Status
 
-**V1 design approved by the user — implementation through Archive 639 includes bounded storage, runtime registry, native send/receive, ACK/NACK, task ownership, terminal NO_REPLY transition and blocking scheduler waits using the existing Channel retry/yield mechanism. Archive 640 adds MQ resource vertices to the existing typed runtime wait graph and rejects real cross-queue deadlock cycles. Wait Graph is shared runtime infrastructure, not an MQ-specific graph implementation.**
+**V1 design approved by the user — implementation through Archive 639 includes bounded storage, runtime registry, native send/receive, ACK/NACK, task ownership, terminal NO_REPLY transition and blocking scheduler waits using the existing Channel retry/yield mechanism. Archive 640 adds MQ resource vertices to the existing typed runtime wait graph and rejects real cross-queue deadlock cycles. Wait Graph is shared runtime infrastructure, not an MQ-specific graph implementation.** Archive 641 completes task-held queue handle ownership and close-busy checks. Archive 642 adds deterministic blocked-sender/blocked-receiver cancellation recovery and bounded-capacity competing-producer regression coverage; the test runs once cooperatively and eight fresh native worker-pool runtimes.
 
 The goal is RabbitMQ-inspired producer/consumer messaging inside one
 `FlatRuntime`, not an AMQP implementation or a network broker.
@@ -806,3 +806,53 @@ this increment.
 - Added `flvm#216` for a deterministic two-queue producer/consumer deadlock
   and extended `sync#019` with MQ typed-vertex and cycle cases. Existing
   `flvm#215` remains the normal blocking rendezvous regression.
+
+
+## Archive 641 — MQ task handle ownership and close-busy lifecycle
+
+- Added a runtime-owned per-queue task-reference list, protected by the
+  scheduler mutex and deduplicated per task/queue pair.
+- A queue created through the FlatL `mq.create()` native is retained by its
+  creating task. Numeric queue handles passed as direct task spawn arguments
+  are retained for the child task.
+- Spawn reference registration is transactional. If registration fails, the
+  partial MQ references are rolled back; the existing task-create rollback
+  path also releases MQ references if later setup/enqueue fails.
+- Terminal cleanup releases MQ task references through the common task
+  resource cleanup path, covering normal completion, failure, panic and
+  cancellation.
+- `mq.close()` from FlatL requires the caller to hold a reference and rejects
+  other live task holders. Host-side close rejects any task holders. Close also
+  rejects active MQ event subscriptions, in addition to existing busy queue,
+  waiter, send-lock and dead-letter-reference checks.
+- Failed close leaves the queue registered and usable. Successful close frees
+  the queue and its reference records.
+- Added `flvm#217` for child-task handle retention, terminal reference release
+  and successful owner close after the child exits. Updated the MQ native
+  documentation with the ownership and close contract.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[217] -v -e` PASS (1/1).
+Full MQ regression, sanitizer, WASM and portability validation remain pending.
+
+
+## 15. Archive 642 — Phase C1: deterministic concurrency hardening
+
+Archive 642 adds focused regression coverage for scheduler-level MQ races without
+changing the public API or introducing a new synchronization mechanism:
+
+- A sender parked behind a full capacity-one queue is cancelled; the original
+  message remains consumable and ACKable, and the cancelled sender does not
+  leave a stale waiter that prevents later queue use.
+- A receiver parked on an empty queue is cancelled; a later producer can send
+  and the queue remains usable.
+- Two producers contend for a capacity-one queue while one consumer receives
+  and ACKs four messages. The test verifies exactly four successful ACKs and
+  zero READY, IN_FLIGHT, NO_REPLY or total occupancy at completion.
+- The scenario executes in the cooperative scheduler and in eight fresh native
+  worker-pool runtimes (four workers each), exercising repeated startup,
+  contention, cancellation cleanup and teardown.
+
+This is focused deterministic regression coverage, not a proof of all possible
+interleavings. ACK-vs-cancellation at the exact settlement boundary,
+receive-vs-receive contention, multi-consumer stress, allocation-fault sweeps,
+ASan/UBSan/TSan and WASM/browser validation remain in Phase C.

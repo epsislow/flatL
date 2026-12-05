@@ -1,0 +1,76 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(1)
+
+  # Cancel a sender parked behind a full queue, then prove the queue recovers.
+  mq.send(queue, 900)
+  blockedSender = task.spawn(#blocked_sender, queue)
+  task.sleep(2)
+  task.cancel(blockedSender)
+  task.wait(blockedSender)
+  first = mq.receive(queue)
+  obj.get(first, 'messageId') -> firstId
+  mq.ack(queue, firstId)
+
+  # Cancel a receiver parked on an empty queue, then prove a later send works.
+  blockedReceiver = task.spawn(#blocked_receiver, queue)
+  task.sleep(2)
+  task.cancel(blockedReceiver)
+  task.wait(blockedReceiver)
+
+  # Two producers contend for one bounded queue while a consumer drains it.
+  c1 = task.spawn(#consumer4, queue)
+  p1 = task.spawn(#producer2, queue, 1)
+  p2 = task.spawn(#producer2, queue, 2)
+
+  task.wait(p1)
+  task.wait(p2)
+  task.wait(c1)
+
+  mq.consumerStats(queue, c1) -> consumerStats
+  obj.get(consumerStats, 'acked') -> acked
+  mq.stats(queue) -> state
+  obj.get(state, 'total') -> total
+  obj.get(state, 'ready') -> ready
+  obj.get(state, 'inFlight') -> inFlight
+  obj.get(state, 'noReply') -> noReply
+
+  io.outln(acked)
+  io.outln(total)
+  io.outln(ready)
+  io.outln(inFlight)
+  io.outln(noReply)
+  mq.close(queue)
+  io.outln('mq-concurrent-producer-consumer-ok')
+  OK
+
+#blocked_sender(queue)
+  mq.send(queue, 901)
+  OK
+
+#blocked_receiver(queue)
+  delivery = mq.receive(queue)
+  OK
+
+#producer2(queue, producer)
+  mq.send(queue, 11)
+  mq.send(queue, 12)
+  OK
+
+#consumer4(queue)
+  d1 = mq.receive(queue)
+  obj.get(d1, 'messageId') -> id1
+  mq.ack(queue, id1)
+  d2 = mq.receive(queue)
+  obj.get(d2, 'messageId') -> id2
+  mq.ack(queue, id2)
+  d3 = mq.receive(queue)
+  obj.get(d3, 'messageId') -> id3
+  mq.ack(queue, id3)
+  d4 = mq.receive(queue)
+  obj.get(d4, 'messageId') -> id4
+  mq.ack(queue, id4)
+  OK

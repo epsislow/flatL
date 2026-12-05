@@ -87,7 +87,43 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 | `mq.dlqStats(dlqQueue)` | DLQ Queue ID | OBJECT `{ received, pending, requeued, discarded }` | Returns dead-letter arrival, pending, recovery and discard statistics |
 | `mq.count(queue)` | Queue ID | NUMBER | Returns the number of READY messages only |
 | `mq.drop(queue)` | Queue ID | NUMBER | Removes READY messages only; IN_FLIGHT, DELAYED and NO_REPLY messages remain |
-| `mq.close(queue)` | Queue ID | BOOL | Closes an empty, unlocked queue |
+| `mq.close(queue)` | Queue ID | BOOL | Closes an empty, unlocked queue only when no other task or MQ event subscription retains its handle; the calling task may close its own handle. |
+
+
+### Concurrency and cancellation
+
+Blocking `mq.send()` and `mq.receive()` park FlatL tasks through the existing
+Channel scheduler retry/yield mechanism; they never block native worker
+threads. Sender and receiver waiters are FIFO. Cancelling a parked sender or
+receiver removes its waiter registration during task terminal cleanup. The
+queue remains usable after either cancellation.
+
+The focused regression `flvm#218` covers a capacity-one queue: cancellation of
+a blocked sender, cancellation of a blocked receiver, then two competing
+producers feeding one consumer. It verifies four ACKs and zero remaining
+queue occupancy in cooperative mode and eight fresh four-worker native
+worker-pool runs. This test supplements, but does not replace, broader
+receive-vs-receive, ACK-vs-cancellation, allocation-failure and sanitizer
+coverage.
+
+### Queue handle ownership and close
+See `examples/mq_handle_lifecycle.fl` for a runnable producer example that passes a queue handle to a child task, waits for completion, settles the message and closes the queue safely.
+
+
+A queue created by a FlatL task is retained by its creating task. Queue IDs
+passed as direct arguments to `task.spawn()` / `task.spawnFor()` are retained
+for the child task or subscription lifetime. Spawn setup is transactional: if
+any resource-reference registration or task enqueue fails, all references
+registered for that child are rolled back. Terminal task cleanup releases its
+queue references exactly once, including cancellation and failure paths.
+
+`mq.close(queue)` is allowed from a task that owns the queue handle only when
+that task is the final task holder. It fails with `mq.close-busy` while another
+live task retains the handle, while an MQ `task.spawnFor()` subscription exists,
+while the queue contains messages or blocking waiters, while a send lock is
+owned, or while another queue references it as a dead-letter destination. A
+host-side `flat_runtime_mq_close()` has no task owner and therefore fails while
+any task reference exists. A failed close leaves the queue fully usable.
 
 ## Dead Letter Queue
 

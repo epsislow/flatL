@@ -43,6 +43,21 @@ bin/run_tests 'sync[1-32]' -v -e
 | 031 | Barrier/RWLock real cycle | A real RWLock-owner/Barrier-cohort cycle is rejected with `sync.br.deadlock`; the survivor recovers and completes |
 | 032 | Barrier portability | Two reusable Barrier generations execute through the Emscripten single-thread/no-pthreads shim and runtime teardown |
 
+## Message Queue suite coverage
+
+The MQ cases are part of the `flvm` suite and can be run independently:
+
+```sh
+bin/run_tests 'flvm[179-218]' -v -e
+```
+
+The MQ range covers bounded storage, runtime ownership, ACK/NACK and NO_REPLY,
+retry/DLQ administration, statistics, blocking send/receive, typed wait-graph
+deadlock detection, task-held queue references, and the focused concurrency
+hardening case. `flvm#218` exercises blocked sender/receiver cancellation and
+two competing producers against one bounded queue in cooperative mode and
+eight repeated native worker-pool runtimes.
+
 # Tests
 
 Project documentation is in **English** — see [doc_src/README.md](../doc_src/README.md).

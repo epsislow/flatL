@@ -4303,3 +4303,19 @@ Validation: `make -s flvm` PASS; `bin/run_tests flvm[212] -v` PASS (1/1); `make 
 Validation: `make -j2` PASS; `bin/run_tests flvm[215-216] -v -e` PASS
 (2/2); `bin/run_tests sync[19] -v -e` PASS (1/1). Additional full-suite,
 sanitizer, WASM and portability validation remains pending.
+
+
+## MQ V1 — Archive 641: task handle ownership and close-busy
+
+- Added runtime-owned task references for MQ handles. FlatL-created queues
+  retain their creator; queue handles passed as direct task spawn arguments
+  retain the child until terminal cleanup.
+- Reference registration rolls back on spawn setup failure, and common task
+  cleanup releases MQ references on terminal paths.
+- `mq.close()` now rejects other live task holders and active MQ event
+  subscriptions. Host-side close rejects all task-held references. Existing
+  message/waiter/send-lock/dead-letter close checks remain in force.
+- Added `flvm#217` covering child reference retention, release after child
+  termination and successful close by the remaining owner.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[217] -v -e` PASS (1/1).

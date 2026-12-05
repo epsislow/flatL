@@ -1,0 +1,24 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(4)
+
+  # Passing the queue handle to a child task retains it until that task ends.
+  producer = task.spawn(#produce, queue)
+  task.wait(producer)
+
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+
+  # The producer's task-held reference has been released, so the creator can
+  # close its own now-empty queue handle.
+  mq.close(queue)
+  io.outln('queue closed safely')
+  OK
+
+#produce(queue)
+  mq.send(queue, { kind: 'example', value: 42 })
+  OK

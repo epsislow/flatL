@@ -69,10 +69,16 @@ typedef struct FlatRuntimeOpenSocketEvent {
     struct FlatRuntimeOpenSocketEvent *next;
 } FlatRuntimeOpenSocketEvent;
 
+typedef struct FlatRuntimeMqTaskRef {
+    FlatTaskId task_id;
+    struct FlatRuntimeMqTaskRef *next;
+} FlatRuntimeMqTaskRef;
+
 typedef struct FlatRuntimeMqEntry {
     FlatMqId id;
     FlatMqId dead_letter_queue_id;
     FlatMq *queue;
+    FlatRuntimeMqTaskRef *users;
     struct FlatRuntimeMqEntry *next;
 } FlatRuntimeMqEntry;
 
@@ -908,6 +914,12 @@ static int runtime_channel_add_user_locked(FlatChannel *channel, FlatTaskId task
 static void runtime_release_task_channel_refs(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_abort_task_channel_transactions_locked(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_release_task_channel_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
+static int runtime_register_task_mq_refs(FlatRuntime *runtime, FlatTaskId task_id,
+                                         const FlatValue *args, size_t arg_count);
+static void runtime_release_task_mq_refs_locked(FlatRuntime *runtime, FlatTaskId task_id);
+static int runtime_mq_add_user_locked(FlatRuntimeMqEntry *entry, FlatTaskId task_id);
+static int runtime_task_native_mq_close_owned(FlatRuntime *runtime, FlatTaskId task_id,
+                                              FlatMqId queue_id);
 static int runtime_task_is_running(FlatRuntime *runtime, FlatTaskId task_id);
 static int runtime_channel_destroy_owned(FlatRuntime *runtime, FlatChannelId id,
                                          FlatTaskId owner_id);
@@ -3356,6 +3368,13 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
         free(task);
         return -1;
     }
+    if (args && arg_count && runtime_register_task_mq_refs(runtime, id, args, arg_count) != 0) {
+        runtime_release_task_channel_refs(runtime, id);
+        runtime_release_task_sync_refs(runtime, id);
+        flat_vm_destroy(task->vm);
+        free(task);
+        return -1;
+    }
     runtime_lock(runtime);
     if (runtime->lifecycle != FLAT_RUNTIME_RUNNING || runtime->worker_starting) {
         runtime_unlock(runtime);
@@ -3885,8 +3904,20 @@ static void runtime_task_mq_delivery_adjust(FlatRuntime *runtime, FlatTaskId tas
 static int runtime_task_native_mq_create(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id) || !out_queue_id) return -1;
+    FlatValue handle_value;
     if (flat_runtime_mq_create(runtime, capacity, out_queue_id) != 0) return -1;
-    if (*out_queue_id > UINT64_C(9007199254740991)) { (void)flat_runtime_mq_close(runtime, *out_queue_id); *out_queue_id = 0; return -1; }
+    if (*out_queue_id > UINT64_C(9007199254740991)) {
+        (void)flat_runtime_mq_close(runtime, *out_queue_id);
+        *out_queue_id = 0;
+        return -1;
+    }
+    memset(&handle_value, 0, sizeof handle_value);
+    flat_value_set_number(&handle_value, (double)*out_queue_id);
+    if (runtime_register_task_mq_refs(runtime, task_id, &handle_value, 1) != 0) {
+        (void)flat_runtime_mq_close(runtime, *out_queue_id);
+        *out_queue_id = 0;
+        return -1;
+    }
     return 0;
 }
 static int runtime_task_native_mq_try_send(void *user, uint64_t task_id, uint64_t queue_id, const FlatValue *payload, FlatCollectionPool *source_coll, FlatStringPool *source_pool, FlatFileTable *source_files) {
@@ -4001,7 +4032,7 @@ static int runtime_task_native_mq_send_unlock(void *user, uint64_t task_id, uint
 static int runtime_task_native_mq_close(void *user, uint64_t task_id, uint64_t queue_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
-    return flat_runtime_mq_close(runtime, queue_id);
+    return runtime_task_native_mq_close_owned(runtime, task_id, queue_id);
 }
 static int runtime_task_native_mq_no_reply_count(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count) {
     FlatRuntime *runtime = (FlatRuntime *)user;
@@ -7596,6 +7627,7 @@ static int runtime_channel_add_user_locked(FlatChannel *channel, FlatTaskId task
 static void runtime_release_task_channel_refs_locked(FlatRuntime *runtime, FlatTaskId task_id) {
     FlatChannel *channel;
     if (!runtime || task_id == 0) return;
+    runtime_release_task_mq_refs_locked(runtime, task_id);
     for (channel = runtime->channels; channel; channel = channel->next) {
         FlatChannelTaskRef **link;
         flat_channel_lock(channel);
@@ -8793,6 +8825,58 @@ int flat_runtime_ws_server_next_event(FlatRuntime *runtime, uint64_t *out_peer_i
 #endif
 
 
+static int runtime_mq_add_user_locked(FlatRuntimeMqEntry *entry, FlatTaskId task_id) {
+    FlatRuntimeMqTaskRef *ref;
+    if (!entry || !task_id) return -1;
+    for (ref = entry->users; ref; ref = ref->next)
+        if (ref->task_id == task_id) return 0;
+    ref = (FlatRuntimeMqTaskRef *)calloc(1, sizeof *ref);
+    if (!ref) return -1;
+    ref->task_id = task_id;
+    ref->next = entry->users;
+    entry->users = ref;
+    return 0;
+}
+
+static void runtime_release_task_mq_refs_locked(FlatRuntime *runtime, FlatTaskId task_id) {
+    FlatRuntimeMqEntry *entry;
+    if (!runtime || !task_id) return;
+    for (entry = runtime->mq_queues; entry; entry = entry->next) {
+        FlatRuntimeMqTaskRef **link = &entry->users;
+        while (*link) {
+            FlatRuntimeMqTaskRef *ref = *link;
+            if (ref->task_id == task_id) {
+                *link = ref->next;
+                free(ref);
+            } else link = &ref->next;
+        }
+    }
+}
+
+static int runtime_register_task_mq_refs(FlatRuntime *runtime, FlatTaskId task_id,
+                                         const FlatValue *args, size_t arg_count) {
+    size_t i;
+    int rc = 0;
+    if (!runtime || !task_id || (!args && arg_count)) return -1;
+    runtime_lock(runtime);
+    for (i = 0; i < arg_count; ++i) {
+        if (args[i].tag == VAL_NUMBER) {
+            double number = flat_number_as_f64(&args[i]);
+            if (isfinite(number) && number >= 1.0 && number <= 9007199254740991.0 &&
+                floor(number) == number) {
+                FlatRuntimeMqEntry *entry = runtime_mq_find_locked(runtime, (FlatMqId)number);
+                if (entry && runtime_mq_add_user_locked(entry, task_id) != 0) {
+                    rc = -1;
+                    break;
+                }
+            }
+        }
+    }
+    if (rc != 0) runtime_release_task_mq_refs_locked(runtime, task_id);
+    runtime_unlock(runtime);
+    return rc;
+}
+
 static FlatRuntimeMqEntry *runtime_mq_find_locked(FlatRuntime *runtime, FlatMqId id) {
     FlatRuntimeMqEntry *entry;
     for (entry = runtime ? runtime->mq_queues : NULL; entry; entry = entry->next)
@@ -9187,13 +9271,20 @@ int flat_runtime_mq_send_unlock(FlatRuntime *runtime, FlatMqId id, uint64_t owne
     rc = entry ? flat_mq_send_unlock(entry->queue, owner_id) : -1;
     runtime_unlock(runtime); if (rc == 0) runtime_wake_mq_waiters(runtime, id, 1, 0); return rc;
 }
-int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
+static int runtime_mq_close_internal(FlatRuntime *runtime, FlatMqId id, FlatTaskId owner_id) {
     FlatRuntimeMqEntry **link, *entry;
+    FlatRuntimeMqTaskRef *ref;
+    int owner_found = owner_id == 0;
     if (!runtime) return -1;
     runtime_lock(runtime);
     for (link = &runtime->mq_queues; *link && (*link)->id != id; link = &(*link)->next) { }
     entry = *link;
     if (!entry || flat_mq_can_close(entry->queue) != 0) { runtime_unlock(runtime); return -1; }
+    for (ref = entry->users; ref; ref = ref->next) {
+        if (ref->task_id == owner_id) owner_found = 1;
+        else { runtime_unlock(runtime); return -1; }
+    }
+    if (!owner_found) { runtime_unlock(runtime); return -1; }
     {
         FlatTaskRecord *task;
         for (task = runtime->tasks; task; task = task->next) {
@@ -9205,8 +9296,15 @@ int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
     }
     {
         FlatRuntimeMqEntry *owner;
+        FlatRuntimeEventSubscription *sub;
         for (owner = runtime->mq_queues; owner; owner = owner->next) {
             if (owner != entry && owner->dead_letter_queue_id == id) {
+                runtime_unlock(runtime);
+                return -1;
+            }
+        }
+        for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+            if (sub->source_id == id && strcmp(sub->source_kind, "mq") == 0) {
                 runtime_unlock(runtime);
                 return -1;
             }
@@ -9215,7 +9313,21 @@ int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
     *link = entry->next;
     if (runtime->mq_count) runtime->mq_count--;
     runtime_unlock(runtime);
+    while (entry->users) {
+        FlatRuntimeMqTaskRef *ref = entry->users;
+        entry->users = ref->next;
+        free(ref);
+    }
     flat_mq_destroy(entry->queue); free(entry); return 0;
+}
+
+static int runtime_task_native_mq_close_owned(FlatRuntime *runtime, FlatTaskId task_id,
+                                              FlatMqId queue_id) {
+    return runtime_mq_close_internal(runtime, queue_id, task_id);
+}
+
+int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
+    return runtime_mq_close_internal(runtime, id, 0);
 }
 
 int flat_runtime_destroy(FlatRuntime *runtime) {
@@ -9819,6 +9931,11 @@ cleanup:
         FlatRuntimeMqEntry *entry = runtime->mq_queues;
         runtime->mq_queues = entry->next;
         if (runtime->mq_count) runtime->mq_count--;
+        while (entry->users) {
+            FlatRuntimeMqTaskRef *ref = entry->users;
+            entry->users = ref->next;
+            free(ref);
+        }
         flat_mq_destroy(entry->queue);
         free(entry);
     }
