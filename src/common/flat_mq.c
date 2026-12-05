@@ -552,6 +552,30 @@ int flat_mq_no_reply_with_dlq(FlatMq *q, FlatMq *dead_letter_queue,
     return rc;
 }
 
+int flat_mq_inflight_ids(FlatMq *q, uint64_t consumer_id,
+                         uint64_t **out_ids, size_t *out_count) {
+    FlatMqMessage *m;
+    uint64_t *ids = NULL;
+    size_t count = 0, index = 0;
+    if (out_ids) *out_ids = NULL;
+    if (out_count) *out_count = 0;
+    if (!q || !consumer_id || !out_ids || !out_count) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (m = q->head; m; m = m->next)
+        if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) count++;
+    if (count) {
+        ids = (uint64_t *)calloc(count, sizeof *ids);
+        if (!ids) { flat_mutex_unlock(&q->mutex); return -1; }
+        for (m = q->head; m; m = m->next)
+            if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id)
+                ids[index++] = m->id;
+    }
+    flat_mutex_unlock(&q->mutex);
+    *out_ids = ids;
+    *out_count = count;
+    return 0;
+}
+
 int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id,
                      FlatMqNoReplyReason reason) {
     return flat_mq_no_reply_with_dlq(q, NULL, message_id, consumer_id, reason);

@@ -46,6 +46,31 @@ int flat_native_mq_create(FlatNativeCtx *ctx) {
         return mq_fail(ctx, "mq.create.failed");
     *ctx->io_status = FLAT_IO_OK; return flat_value_set_number(ctx->out, (double)id);
 }
+int flat_native_mq_send(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2]; int n = 0, rc; uint64_t id; FlatValue payload;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_send)
+        return mq_fail(ctx, "mq.send.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &id) ||
+        flat_native_parse_rhs(ctx, parts[1], &payload) != 0)
+        return mq_fail(ctx, "mq.send.args");
+    rc = ctx->task_bridge->mq_send(ctx->task_bridge->user, ctx->task_bridge->task_id, id,
+                                   &payload, ctx->coll, ctx->pool, ctx->file_tbl);
+    flat_native_parse_rhs_release(ctx, &payload);
+    if (rc < 0) {
+        if (rc == -2) return mq_fail(ctx, "mq.send-locked");
+        if (rc == -10) return mq_fail(ctx, "mq.wait.channel-transaction");
+        if (rc == -11) return mq_fail(ctx, "mq.deadlock");
+        return mq_fail(ctx, "mq.send.failed");
+    }
+    if (rc > 0) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_mq_try_send(FlatNativeCtx *ctx) {
     char buf[FGIR_MAX_LINE], *parts[2]; int n = 0, rc; uint64_t id; FlatValue payload;
     if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_try_send) return mq_fail(ctx, "mq.trySend.context");
@@ -82,6 +107,48 @@ static int mq_lock_call(FlatNativeCtx *ctx, int (*fn)(void *, uint64_t, uint64_t
 int flat_native_mq_send_lock(FlatNativeCtx *ctx) { return mq_lock_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_send_lock : NULL, "mq.sendLock.failed"); }
 int flat_native_mq_send_unlock(FlatNativeCtx *ctx) { return mq_lock_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_send_unlock : NULL, "mq.sendUnlock.failed"); }
 int flat_native_mq_close(FlatNativeCtx *ctx) { return mq_lock_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_close : NULL, "mq.close-busy"); }
+
+int flat_native_mq_receive(FlatNativeCtx *ctx) {
+    static const char keys[2][FLAT_OBJ_KEY_MAX + 1] = { "messageId", "payload" };
+    char buf[FGIR_MAX_LINE];
+    uint64_t queue_id = 0, message_id = 0;
+    FlatValue payload, values[2];
+    uint32_t envelope_id = 0;
+    int rc;
+    memset(&payload, 0, sizeof payload);
+    memset(values, 0, sizeof values);
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_receive)
+        return mq_fail(ctx, "mq.receive.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_id(ctx, buf, &queue_id)) return mq_fail(ctx, "mq.receive.args");
+    rc = ctx->task_bridge->mq_receive(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                      queue_id, ctx->coll, ctx->pool, ctx->file_tbl,
+                                      &message_id, &payload);
+    if (rc > 0) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_null(ctx->out);
+    }
+    if (rc != 0) {
+        if (rc == -10) return mq_fail(ctx, "mq.wait.channel-transaction");
+        if (rc == -11) return mq_fail(ctx, "mq.deadlock");
+        return mq_fail(ctx, "mq.receive.failed");
+    }
+    if (!message_id || flat_value_set_number(&values[0], (double)message_id) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &payload);
+        return mq_fail(ctx, "mq.receive.envelope");
+    }
+    values[1] = payload;
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 2, &envelope_id) != 0 ||
+        flat_value_set_object(ctx->out, envelope_id) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &payload);
+        return mq_fail(ctx, "mq.receive.memory");
+    }
+    flat_value_release(ctx->coll, ctx->pool, &payload);
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
 
 int flat_native_mq_try_receive(FlatNativeCtx *ctx) {
     static const char keys[2][FLAT_OBJ_KEY_MAX + 1] = { "messageId", "payload" };

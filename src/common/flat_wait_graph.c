@@ -43,7 +43,9 @@ int flat_wait_graph_add_vertex(FlatWaitGraph *g, FlatWaitVertexKind kind, uint64
     FlatWaitVertex *p;
     size_t cap;
     if (!g || !id || (kind != FLAT_WAIT_VERTEX_TASK &&
-                      kind != FLAT_WAIT_VERTEX_BARRIER_GENERATION)) return -1;
+                      kind != FLAT_WAIT_VERTEX_BARRIER_GENERATION &&
+                      kind != FLAT_WAIT_VERTEX_MQ_CAPACITY &&
+                      kind != FLAT_WAIT_VERTEX_MQ_MESSAGES)) return -1;
     if (find_vertex(g, kind, id) != FLAT_WAIT_NONE) return 0;
     if (g->count == g->capacity) {
         cap = g->capacity ? g->capacity * 2 : 8;

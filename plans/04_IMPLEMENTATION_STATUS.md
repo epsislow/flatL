@@ -4281,3 +4281,25 @@ Validation: `make -s flvm` PASS; `bin/run_tests flvm[212] -v` PASS (1/1); `make 
 - Runtime and Tasks poll only while selected; the last sampled snapshot remains displayed after the program stops.
 - Added Monitoring smoke assertions for the bridge, WASM export list and both dashboards.
 - Validation: `make -s all`, `node --check docs/fleditor_site/js/fleditor.js`, `make -s fleditor-monitoring-smoke`, and `./bin/run_tests flvm[210-212] --categ=all -e` passed. Emscripten is unavailable in this environment, so a fresh WASM build remains to be verified in the user's Emscripten environment.
+
+
+## Archive 640 — MQ Wait Graph and Deadlock Checks
+
+- Integrated MQ blocking waits with the existing typed `flat_wait_graph`; added
+  `MQ_CAPACITY` and `MQ_MESSAGES` vertex kinds rather than creating a separate
+  MQ-specific graph.
+- Graph construction includes current MQ send/receive waiters, active
+  IN_FLIGHT delivery owners, and cross-queue producer dependencies. Queue
+  message availability points to blocked senders only when the queue is full
+  and has no READY messages, avoiding false deadlocks for ordinary
+  producer/consumer rendezvous.
+- `mq.send()` / `mq.receive()` reject a proposed wait that closes a cycle with
+  `mq.deadlock`. Graph construction failure is fail-closed. Waiting while
+  owning a Channel transaction reports `mq.wait.channel-transaction`.
+- Added `flvm#216` for a deterministic cross-queue deadlock and expanded
+  `sync#019` typed graph coverage. `flvm#215` remains the normal blocking
+  rendezvous regression.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[215-216] -v -e` PASS
+(2/2); `bin/run_tests sync[19] -v -e` PASS (1/1). Additional full-suite,
+sanitizer, WASM and portability validation remains pending.

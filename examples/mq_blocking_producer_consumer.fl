@@ -1,0 +1,35 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(1)
+  consumer = task.spawn(#consumer, queue)
+  task.sleep(2)
+
+  # The consumer waits in mq.receive() until this message arrives.
+  mq.send(queue, { sequence: 1 })
+
+  # The first delivery remains IN_FLIGHT until ACK, so this send waits for
+  # capacity and resumes after the consumer settles the first delivery.
+  mq.send(queue, { sequence: 2 })
+
+  task.wait(consumer)
+  mq.close(queue)
+  OK
+
+#consumer(queue)
+  first = mq.receive(queue)
+  obj.get(first, 'messageId') -> firstId
+  obj.get(first, 'payload') -> firstPayload
+  obj.get(firstPayload, 'sequence') -> firstSequence
+  io.outln(firstSequence)
+  mq.ack(queue, firstId)
+
+  second = mq.receive(queue)
+  obj.get(second, 'messageId') -> secondId
+  obj.get(second, 'payload') -> secondPayload
+  obj.get(secondPayload, 'sequence') -> secondSequence
+  io.outln(secondSequence)
+  mq.ack(queue, secondId)
+  OK

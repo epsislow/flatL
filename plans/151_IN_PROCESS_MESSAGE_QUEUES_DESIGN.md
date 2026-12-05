@@ -2,7 +2,7 @@
 
 ## Status
 
-**V1 design approved by the user — implementation through Archive 595 includes bounded storage, runtime registry, native send/receive, ACK/NACK, task ownership and terminal NO_REPLY transition. Archive 596 adds NO_REPLY metadata retention and internal/runtime recovery primitives; public FlatL management natives remain the next increment. Blocking scheduler waits remain pending.
+**V1 design approved by the user — implementation through Archive 639 includes bounded storage, runtime registry, native send/receive, ACK/NACK, task ownership, terminal NO_REPLY transition and blocking scheduler waits using the existing Channel retry/yield mechanism. Archive 640 adds MQ resource vertices to the existing typed runtime wait graph and rejects real cross-queue deadlock cycles. Wait Graph is shared runtime infrastructure, not an MQ-specific graph implementation.**
 
 The goal is RabbitMQ-inspired producer/consumer messaging inside one
 `FlatRuntime`, not an AMQP implementation or a network broker.
@@ -251,8 +251,23 @@ queue records only after tasks/workers have stopped and joined.
   eligible sender; newly READY messages wake the oldest eligible receiver.
 - A wake means retry the original operation unless the implementation performs
   an explicit direct handoff under the scheduler mutex.
-- The wait graph models queue capacity and message availability without
-  diagnosing ordinary producer/consumer rendezvous as false deadlocks.
+- The existing typed runtime wait graph models queue capacity and READY-message
+  availability using distinct per-queue resource vertices. A blocked sender has
+  a task-to-capacity edge; capacity points to active tasks owning IN_FLIGHT
+  deliveries. A blocked receiver has a task-to-message-availability edge; when
+  the queue is full and has no READY messages, message availability points to
+  blocked senders that can publish after capacity is released. This allows
+  cycles to cross multiple queues and existing task/lock/Barrier dependencies.
+- An ordinary receiver waiting on an empty queue is not itself a deadlock: no
+  producer edge is invented for runnable or not-yet-started tasks. The
+  availability-to-sender edge exists only for a sender already parked on a
+  completely full queue with no READY messages. NO_REPLY occupancy has no live
+  task owner edge because recovery/discard is an explicit administrative action.
+- MQ blocking waits are rejected with `mq.deadlock` when the proposed
+  task-to-resource edge closes a cycle. Wait-graph construction failure is
+  fail-closed, matching the existing runtime policy. Waiting while owning an
+  explicit Channel transaction remains rejected with
+  `mq.wait.channel-transaction`.
 - Queue transitions, waiter membership, in-flight ownership, send-lock owner
   and task references are serialized under the runtime scheduler mutex
   initially. Payload copying/allocation must not execute FlatL code while
@@ -734,3 +749,60 @@ mq.setRetryPolicy(queue, {
 - Exhausted retries become NO_REPLY. No policy means immediate terminal
   NO_REPLY for the default retry-disabled queue; explicit NACK remains immediate
   and consumer-controlled.
+
+## 20. Blocking send/receive scheduler integration — Archive 639
+
+Archive 639 implements the public blocking `mq.send(queue, payload)` and
+`mq.receive(queue)` native operations. Both use the same native retry/yield
+contract already used by Channel contention: when the operation cannot proceed,
+the runtime registers the task as a queue waiter, requests scheduler yield, and
+retries the same VM native instruction after wakeup. No native worker thread is
+blocked and no new scheduler suspension primitive is introduced.
+
+Sender and receiver wait order is FIFO, tracked by task records under the
+scheduler mutex. A successful send wakes an eligible receiver; ACK and other
+capacity-releasing transitions wake eligible senders; NACK/recovery and delayed
+retry promotion wake receivers. `sendLock` wakes blocked senders so their retry
+observes the locked result instead of remaining asleep. Queue state reports
+current direct sender/receiver waiter counts, and `mq.close()` rejects queues
+with live blocking waiters. Cancellation/terminal cleanup clears waiter metadata.
+
+The public `mq.receive()` result remains the existing OBJECT envelope
+`{ messageId, payload }`, identical to `mq.tryReceive()` and MQ `spawnFor`
+event delivery. `mq.trySend()` and `mq.tryReceive()` remain nonblocking.
+
+Validation adds FLVM #215, which parks a consumer in `mq.receive()`, wakes it
+with `mq.send()`, then fills a capacity-one queue and verifies the second
+blocking send resumes only after ACK frees capacity. It also verifies direct
+`mq.receive()` deliveries move to NO_REPLY when the owning task terminates
+without settlement. Focused MQ tests 181–211 and 215 pass (32 selected cases).
+`make -j2` passes. No full FLVM suite, sanitizer run, or actual Emscripten build
+was run for this archive. FLVM #215 exercises both cooperative and native
+worker-pool scheduling.
+
+**Explicitly deferred by user decision:** MQ wait-graph integration and MQ
+deadlock-cycle detection. The existing generic wait graph is not extended by
+this increment.
+
+
+
+## Archive 640 — MQ typed wait-graph integration
+
+- Extended the existing `flat_wait_graph` vertex kinds with `MQ_CAPACITY` and
+  `MQ_MESSAGES`; no separate MQ graph or scheduler wait mechanism was added.
+- Runtime graph construction now includes MQ waiter edges and live IN_FLIGHT
+  delivery owners. Capacity resources point to active delivery owners; a
+  message-availability resource points to blocked senders only when the queue
+  is full and has no READY messages.
+- `mq.send()` and `mq.receive()` probe their proposed task-to-resource edge
+  before parking. A cycle is rejected with `mq.deadlock`; graph allocation or
+  construction failure is fail-closed. The existing Channel-transaction guard
+  is now surfaced as `mq.wait.channel-transaction`.
+- The model supports cross-queue cycles and mixed paths through existing
+  task/lock/Barrier dependencies while avoiding ordinary empty-queue
+  producer/consumer rendezvous false positives. NO_REPLY capacity without a
+  live delivery owner remains an administrative recovery condition, not a
+  task-to-task deadlock cycle.
+- Added `flvm#216` for a deterministic two-queue producer/consumer deadlock
+  and extended `sync#019` with MQ typed-vertex and cycle cases. Existing
+  `flvm#215` remains the normal blocking rendezvous regression.

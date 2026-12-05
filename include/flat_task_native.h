@@ -79,10 +79,17 @@ typedef struct FlatTaskNativeBridge {
     int (*channel_revert)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*channel_destroy)(void *user, uint64_t task_id, uint64_t channel_id);
     int (*mq_create)(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id);
+    int (*mq_send)(void *user, uint64_t task_id, uint64_t queue_id,
+                   const FlatValue *payload, FlatCollectionPool *source_coll,
+                   FlatStringPool *source_pool, struct FlatFileTable *source_files);
     int (*mq_try_send)(void *user, uint64_t task_id, uint64_t queue_id,
                        const FlatValue *payload, FlatCollectionPool *source_coll,
                        FlatStringPool *source_pool, struct FlatFileTable *source_files);
     /* mq_try_receive: 0=delivered, 1=empty, -1=invalid/error. */
+    int (*mq_receive)(void *user, uint64_t task_id, uint64_t queue_id,
+                      FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                      struct FlatFileTable *destination_files,
+                      uint64_t *out_message_id, FlatValue *out_payload);
     int (*mq_try_receive)(void *user, uint64_t task_id, uint64_t queue_id,
                           FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                           struct FlatFileTable *destination_files,

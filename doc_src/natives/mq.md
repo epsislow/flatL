@@ -22,12 +22,51 @@ use native obj
   OK
 ```
 
+
+## Blocking send and receive
+
+`mq.send()` and `mq.receive()` use the same scheduler retry/yield mechanism as
+Channel contention. When an operation cannot proceed, the native call registers
+the current task as a FIFO waiter, requests scheduler yield, and leaves the VM
+instruction positioned for retry. A queue transition wakes an eligible waiter;
+the original native instruction then retries and performs the operation only
+when the condition is actually satisfied. No OS thread, worker thread, or
+blocking mutex is held while a FlatL task waits.
+
+- A sender waits only while the queue is at capacity. ACK, NACK-with-discard,
+  administrative deletion, or another capacity-releasing transition can wake
+  the oldest sender.
+- A receiver waits only while READY is empty. Successful send, NACK-with-requeue,
+  manual recovery, or promotion of a delayed retry can wake the oldest receiver.
+- A sender that is waiting when `mq.sendLock()` is applied is woken so its retry
+  observes the send-locked error; it is not left parked until unlock.
+- Cancellation removes the task from the effective waiter set; terminal cleanup
+  clears its queue wait metadata. `mq.close()` rejects a queue with live waiters.
+- Blocking waits participate in the runtime's existing typed wait graph.
+  A sender waits on queue capacity; capacity depends on active IN_FLIGHT
+  delivery owners. A receiver waits on READY-message availability; when a
+  queue is full with no READY messages, that resource can depend on blocked
+  senders that can publish after capacity is released.
+- A proposed wait that closes a real cycle is rejected with `mq.deadlock`.
+  Ordinary producer/consumer rendezvous on an empty queue is not considered a
+  deadlock. NO_REPLY messages do not create task-owner edges because recovery
+  or discard is an explicit administrative action.
+- Waiting while the task owns an explicit Channel transaction is rejected
+  with `mq.wait.channel-transaction`.
+
+The blocking calls retain the same existing envelope and message ownership
+contract as `mq.tryReceive()` and `task.spawnFor()` MQ event delivery.
+
+Example: `examples/mq_blocking_producer_consumer.fl`.
+
 ## Functions
 
 | Call | Arguments | Returns | Behavior |
 |---|---|---|---|
 | `mq.create(capacity)` | Positive whole NUMBER | NUMBER — queue ID | Creates a bounded queue in the current runtime |
+| `mq.send(queue, payload)` | Queue ID and any existing FlatL value | BOOL | Enqueues a deep copy; if capacity is full, suspends the current FlatL task and retries when capacity is released. It never blocks a native worker thread. Fails while send-locked or when the wait would create a deadlock (`mq.deadlock`). |
 | `mq.trySend(queue, payload)` | Queue ID and any existing FlatL value | BOOL | Enqueues a deep copy when capacity is available; returns false when full |
+| `mq.receive(queue)` | Queue ID | OBJECT `{ messageId, payload }` | Claims the oldest READY message as IN_FLIGHT; if none is READY, suspends the current FlatL task and retries when a message becomes available. It never blocks a native worker thread. Fails with `mq.deadlock` if the wait closes a dependency cycle. |
 | `mq.tryReceive(queue)` | Queue ID | OBJECT `{ messageId, payload }` or NULL | Claims the next READY message as IN_FLIGHT |
 | `mq.ack(queue, messageId)` | Queue ID and message ID | BOOL | Permanently removes the caller-owned IN_FLIGHT delivery |
 | `mq.nack(queue, messageId, requeue)` | Queue ID, message ID, BOOL | BOOL | Explicitly requeues at FIFO head or discards the caller-owned delivery |

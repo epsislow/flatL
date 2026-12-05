@@ -329,6 +329,9 @@ typedef struct FlatTaskRecord {
     FlatTaskId waiting_on;
     FlatChannelId waiting_channel_id;
     uint64_t waiting_mutex_id;
+    FlatMqId waiting_mq_queue_id;
+    uint64_t waiting_mq_order;
+    int waiting_mq_send; /* 1=sender waiting for capacity, 2=receiver waiting for READY */
     uint64_t mutex_handoff_id;
     FlatRuntimeNamedLock *waiting_named_lock;
     FlatRuntimeNamedLock *named_lock_handoff;
@@ -359,6 +362,7 @@ typedef struct FlatTaskRecord {
     uint64_t created_at_ms;
     FlatMqId mq_delivery_queue_id;
     uint64_t mq_delivery_message_id;
+    size_t mq_owned_delivery_count;
     FlatTaskDispatchState dispatch;
     struct FlatTaskRecord *next;
 } FlatTaskRecord;
@@ -533,6 +537,7 @@ struct FlatRuntime {
     FlatRuntimeMqEntry *mq_queues;
     size_t mq_count;
     FlatMqId next_mq_id;
+    uint64_t next_mq_wait_order;
     FlatRuntimeMutex *mutexes;
     size_t mutex_count;
     uint64_t next_mutex_id;
@@ -803,10 +808,18 @@ static int runtime_task_native_state(void *user, uint64_t task_id, int *out_stat
 static int runtime_task_native_result(void *user, uint64_t task_id,
                                       FlatVmResult *out_result, int *out_task_state);
 static int runtime_task_native_channel_create(void *user, uint64_t task_id, uint64_t *out_channel_id);
+static int runtime_task_is_running(FlatRuntime *runtime, FlatTaskId task_id);
+static int runtime_task_wait_mq(FlatRuntime *runtime, FlatTaskId task_id, FlatMqId queue_id, int direction);
+static void runtime_task_mq_delivery_adjust(FlatRuntime *runtime, FlatTaskId task_id, int delta);
 static int runtime_task_native_mq_create(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id);
 static int runtime_task_native_mq_try_send(void *user, uint64_t task_id, uint64_t queue_id, const FlatValue *payload, FlatCollectionPool *source_coll, FlatStringPool *source_pool, FlatFileTable *source_files);
+static int runtime_task_native_mq_send(void *user, uint64_t task_id, uint64_t queue_id, const FlatValue *payload, FlatCollectionPool *source_coll, FlatStringPool *source_pool, FlatFileTable *source_files);
 static int runtime_task_native_mq_ack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
 static int runtime_task_native_mq_nack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, int requeue);
+static int runtime_task_native_mq_receive(void *user, uint64_t task_id, uint64_t queue_id,
+                                              FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                                              FlatFileTable *destination_files, uint64_t *out_message_id,
+                                              FlatValue *out_payload);
 static int runtime_task_native_mq_try_receive(void *user, uint64_t task_id, uint64_t queue_id,
                                               FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                                               FlatFileTable *destination_files, uint64_t *out_message_id,
@@ -1633,6 +1646,8 @@ static FlatTaskRecord *runtime_find_task(const FlatRuntime *runtime, FlatTaskId 
 static int runtime_task_is_terminal(const FlatTaskRecord *task);
 static int runtime_wait_would_cycle(const FlatRuntime *runtime, FlatTaskId waiter_id,
                                     FlatTaskId target_id);
+static int runtime_wait_mq_would_cycle_locked(const FlatRuntime *runtime, FlatTaskId waiter_id,
+                                               FlatMqId queue_id, int direction);
 static int runtime_task_owns_channel_transaction(FlatRuntime *runtime, FlatTaskId task_id);
 
 static void runtime_mutex_task_cleanup_locked(FlatRuntime *runtime, FlatTaskRecord *task);
@@ -1758,6 +1773,7 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
             task->waiting_wait_group == NULL && task->waiting_on == target_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
             task->waiting_mutex_id = 0;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
@@ -1814,6 +1830,112 @@ static uint64_t runtime_next_sleep_delay_locked(const FlatRuntime *runtime,
     return nearest;
 }
 
+/* MQ blocking operations use the same native retry/yield contract as Channel
+ * contention. Waiter ordering is recorded on task records and protected by
+ * scheduler_mutex; no native worker thread is blocked. */
+static int runtime_task_wait_mq(FlatRuntime *runtime, FlatTaskId task_id,
+                                FlatMqId queue_id, int direction) {
+    FlatTaskRecord *task;
+    FlatRuntimeMqEntry *entry;
+    FlatMqState state;
+    int should_wait = 0;
+    if (!runtime || !task_id || !queue_id || (direction != 1 && direction != 2)) return -1;
+    runtime_lock(runtime);
+    if (runtime_task_owns_channel_transaction(runtime, task_id)) {
+        runtime_unlock(runtime);
+        return -10; /* mq.wait.channel-transaction */
+    }
+    task = runtime_find_task(runtime, task_id);
+    entry = runtime_mq_find_locked(runtime, queue_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING || !entry ||
+        flat_mq_state(entry->queue, &state) != 0) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if ((direction == 1 && (state.send_locked || state.available > 0)) ||
+        (direction == 2 && state.ready > 0)) {
+        runtime_unlock(runtime);
+        return 0; /* Condition changed between operation and waiter registration. */
+    }
+    if (!task->waiting_mq_queue_id &&
+        runtime_wait_mq_would_cycle_locked(runtime, task_id, queue_id, direction)) {
+        runtime_unlock(runtime);
+        return -11; /* mq.deadlock */
+    }
+    if (task->waiting_mq_queue_id &&
+        (task->waiting_mq_queue_id != queue_id || task->waiting_mq_send != direction)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (!task->waiting_mq_queue_id) {
+        if (runtime->next_mq_wait_order == UINT64_MAX) {
+            runtime_unlock(runtime);
+            return -1;
+        }
+        task->waiting_mq_queue_id = queue_id;
+        task->waiting_mq_send = direction;
+        task->waiting_mq_order = ++runtime->next_mq_wait_order;
+    }
+    task->waiting_on = 0;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    should_wait = 1;
+    runtime_unlock(runtime);
+    return should_wait;
+}
+
+/* Caller holds scheduler_mutex. Wake the oldest eligible waiter. A send-lock
+ * transition wakes all senders so their retry observes mq.send-locked. */
+static void runtime_wake_mq_waiters_locked(FlatRuntime *runtime, FlatMqId queue_id,
+                                           int direction, int wake_all) {
+    FlatRuntimeMqEntry *entry;
+    FlatMqState state;
+    FlatTaskRecord *task, *best;
+    if (!runtime || !queue_id || !direction) return;
+    entry = runtime_mq_find_locked(runtime, queue_id);
+    if (!entry || flat_mq_state(entry->queue, &state) != 0) return;
+    for (;;) {
+        best = NULL;
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->cleanup_owned || task->state != FLAT_TASK_WAITING ||
+                task->waiting_mq_queue_id != queue_id || task->waiting_mq_send != direction)
+                continue;
+            if (!best || task->waiting_mq_order < best->waiting_mq_order) best = task;
+        }
+        if (!best) break;
+        if (direction == 1 && !state.send_locked && state.available == 0) break;
+        if (direction == 2 && state.ready == 0) break;
+        best->waiting_mq_queue_id = 0;
+        best->waiting_mq_order = 0;
+        best->waiting_mq_send = 0;
+        best->waiting_on = 0;
+        best->waiting_channel_id = 0;
+        best->waiting_mutex_id = 0;
+        RUNTIME_TASK_SET_STATE(best, FLAT_TASK_RUNNABLE);
+        (void)runtime_dispatch_wake_locked(runtime, best);
+        if (!wake_all) break;
+        if (direction == 1) {
+            if (state.send_locked) {
+                if (!wake_all) break;
+            } else if (state.available) state.available--;
+            else break;
+        } else {
+            if (state.ready) state.ready--;
+            else break;
+        }
+    }
+}
+
+static void runtime_wake_mq_waiters(FlatRuntime *runtime, FlatMqId queue_id,
+                                    int direction, int wake_all) {
+    if (!runtime || !queue_id) return;
+    runtime_lock(runtime);
+    runtime_wake_mq_waiters_locked(runtime, queue_id, direction, wake_all);
+    runtime_unlock(runtime);
+}
+
 /* Caller holds scheduler_mutex. */
 static void runtime_wake_channel_waiters_locked(FlatRuntime *runtime, FlatChannelId channel_id) {
     FlatTaskRecord *task;
@@ -1823,6 +1945,7 @@ static void runtime_wake_channel_waiters_locked(FlatRuntime *runtime, FlatChanne
             task->waiting_channel_id == channel_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
             task->waiting_mutex_id = 0;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
@@ -1837,21 +1960,29 @@ static void runtime_wake_channel_waiters(FlatRuntime *runtime, FlatChannelId cha
     runtime_unlock(runtime);
 }
 
-/* Build a typed wait graph from the scheduler's current dependency records.
- * Task-only waits are represented today; the same graph also admits
- * generation-scoped Barrier vertices, whose hyper-edge semantics are encoded
- * as arrived-task -> generation -> not-yet-arrived-task edges. */
-static int runtime_wait_would_cycle(const FlatRuntime *runtime, FlatTaskId waiter_id,
-                                    FlatTaskId target_id) {
+/* Add the scheduler's current dependencies to a typed wait graph. Caller holds
+ * scheduler_mutex. MQ uses two resource vertices per queue: capacity and READY
+ * message availability. A capacity vertex points to tasks owning IN_FLIGHT
+ * deliveries; a message vertex points to blocked senders only when the queue is
+ * both full and has no READY message. That latter condition is what prevents a
+ * normal empty-queue producer/consumer rendezvous from becoming a false cycle. */
+static int runtime_wait_graph_add_dependencies_locked(const FlatRuntime *runtime,
+                                                       FlatWaitGraph *graph) {
     const FlatTaskRecord *task;
-    FlatWaitGraph *graph;
-    int result = -1;
-    if (!runtime || waiter_id == 0 || target_id == 0) return 0;
-    graph = flat_wait_graph_create();
-    if (!graph) return 1; /* Fail closed: never admit a possibly deadlocking wait. */
+    FlatRuntimeBarrierEntry *barrier;
+    FlatRuntimeMqEntry *mq;
+    int has_mq_waiters = 0;
+    if (!runtime || !graph) return -1;
+
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->state == FLAT_TASK_WAITING && task->waiting_mq_queue_id) {
+            has_mq_waiters = 1;
+            break;
+        }
+    }
     for (task = runtime->tasks; task; task = task->next) {
         if (flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_TASK, task->id) != 0)
-            goto done;
+            return -1;
     }
     for (task = runtime->tasks; task; task = task->next) {
         size_t edge_index;
@@ -1859,39 +1990,129 @@ static int runtime_wait_would_cycle(const FlatRuntime *runtime, FlatTaskId waite
         for (edge_index = 0; edge_index <= task->waiting_resource_blocker_count; ++edge_index) {
             FlatTaskId edge = edge_index == 0 ? task->waiting_on :
                               task->waiting_resource_blockers[edge_index - 1];
-            if (!edge) continue;
-            if (flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_TASK, task->id,
-                                         FLAT_WAIT_VERTEX_TASK, edge) != 0) goto done;
+            if (edge && flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_TASK, task->id,
+                                                  FLAT_WAIT_VERTEX_TASK, edge) != 0)
+                return -1;
         }
     }
-    {
-        FlatRuntimeBarrierEntry *barrier;
-        for (barrier = runtime->barriers; barrier; barrier = barrier->next) {
-            size_t i, n;
-            uint64_t vertex;
-            if (flat_runtime_barrier_state(barrier->state) != FLAT_RUNTIME_BARRIER_ACTIVE) continue;
-            vertex = flat_runtime_barrier_generation_vertex(barrier->state);
-            if (flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_BARRIER_GENERATION,
-                                           vertex) != 0) goto done;
-            n = flat_runtime_barrier_participant_count(barrier->state);
-            for (i = 0; i < n; ++i) {
-                uint64_t participant = flat_runtime_barrier_participant_id(barrier->state, i);
-                int arrived = flat_runtime_barrier_participant_arrived(barrier->state, participant);
-                if (arrived) {
-                    if (flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_TASK, participant,
-                            FLAT_WAIT_VERTEX_BARRIER_GENERATION, vertex) != 0) goto done;
-                } else if (flat_wait_graph_add_edge(graph,
-                            FLAT_WAIT_VERTEX_BARRIER_GENERATION, vertex,
-                            FLAT_WAIT_VERTEX_TASK, participant) != 0) goto done;
+
+    for (barrier = runtime->barriers; barrier; barrier = barrier->next) {
+        size_t i, n;
+        uint64_t vertex;
+        if (flat_runtime_barrier_state(barrier->state) != FLAT_RUNTIME_BARRIER_ACTIVE) continue;
+        vertex = flat_runtime_barrier_generation_vertex(barrier->state);
+        if (flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_BARRIER_GENERATION,
+                                       vertex) != 0) return -1;
+        n = flat_runtime_barrier_participant_count(barrier->state);
+        for (i = 0; i < n; ++i) {
+            uint64_t participant = flat_runtime_barrier_participant_id(barrier->state, i);
+            int arrived = flat_runtime_barrier_participant_arrived(barrier->state, participant);
+            if (arrived) {
+                if (flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_TASK, participant,
+                        FLAT_WAIT_VERTEX_BARRIER_GENERATION, vertex) != 0) return -1;
+            } else if (flat_wait_graph_add_edge(graph,
+                        FLAT_WAIT_VERTEX_BARRIER_GENERATION, vertex,
+                        FLAT_WAIT_VERTEX_TASK, participant) != 0) return -1;
+        }
+    }
+
+    /* With no parked MQ task there is no path into or out of an MQ resource;
+     * avoid scanning every queue and delivery owner for unrelated sync waits. */
+    if (!has_mq_waiters) return 0;
+    for (mq = runtime->mq_queues; mq; mq = mq->next) {
+        FlatMqState state;
+        if (flat_mq_state(mq->queue, &state) != 0) return -1;
+        if (flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_MQ_CAPACITY, mq->id) != 0 ||
+            flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_MQ_MESSAGES, mq->id) != 0)
+            return -1;
+
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->state == FLAT_TASK_WAITING && task->waiting_mq_queue_id == mq->id) {
+                FlatWaitVertexKind target_kind = task->waiting_mq_send == 1 ?
+                    FLAT_WAIT_VERTEX_MQ_CAPACITY : FLAT_WAIT_VERTEX_MQ_MESSAGES;
+                if (flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_TASK, task->id,
+                                             target_kind, mq->id) != 0) return -1;
+                /* A sender waiting on a completely full queue can produce the
+                 * next READY message only after some in-flight owner releases
+                 * capacity. Do not add this edge for an ordinary empty queue. */
+                if (task->waiting_mq_send == 1 && state.ready == 0 && state.available == 0 &&
+                    flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_MQ_MESSAGES, mq->id,
+                                             FLAT_WAIT_VERTEX_TASK, task->id) != 0)
+                    return -1;
+            }
+
+            if (!runtime_task_is_terminal(task)) {
+                uint64_t *message_ids = NULL;
+                size_t message_count = 0;
+                int rc = flat_mq_inflight_ids(mq->queue, task->id,
+                                              &message_ids, &message_count);
+                free(message_ids);
+                if (rc != 0) return -1;
+                if (message_count && flat_wait_graph_add_edge(graph,
+                        FLAT_WAIT_VERTEX_MQ_CAPACITY, mq->id,
+                        FLAT_WAIT_VERTEX_TASK, task->id) != 0) return -1;
             }
         }
     }
+    return 0;
+}
+
+/* Build a typed wait graph from task, Barrier and MQ dependencies. Existing
+ * Mutex/Named Lock/Resource Lock/RWLock callers continue to propose task->task
+ * edges; MQ callers propose task->typed-queue-resource edges. */
+static int runtime_wait_would_cycle(const FlatRuntime *runtime, FlatTaskId waiter_id,
+                                    FlatTaskId target_id) {
+    FlatWaitGraph *graph;
+    int result;
+    if (!runtime || waiter_id == 0 || target_id == 0) return 0;
+    graph = flat_wait_graph_create();
+    if (!graph) return 1; /* Fail closed: never admit a possibly deadlocking wait. */
+    if (runtime_wait_graph_add_dependencies_locked(runtime, graph) != 0) {
+        flat_wait_graph_destroy(graph);
+        return 1;
+    }
     result = flat_wait_graph_would_cycle(graph, FLAT_WAIT_VERTEX_TASK, waiter_id,
                                          FLAT_WAIT_VERTEX_TASK, target_id);
-    if (result < 0) result = 1;
-done:
     flat_wait_graph_destroy(graph);
-    return result;
+    return result < 0 ? 1 : result;
+}
+
+static int runtime_wait_mq_would_cycle_locked(const FlatRuntime *runtime, FlatTaskId waiter_id,
+                                               FlatMqId queue_id, int direction) {
+    FlatWaitGraph *graph;
+    FlatWaitVertexKind target_kind;
+    int result;
+    if (!runtime || !waiter_id || !queue_id || (direction != 1 && direction != 2)) return 1;
+    target_kind = direction == 1 ? FLAT_WAIT_VERTEX_MQ_CAPACITY : FLAT_WAIT_VERTEX_MQ_MESSAGES;
+    graph = flat_wait_graph_create();
+    if (!graph) return 1;
+    if (runtime_wait_graph_add_dependencies_locked(runtime, graph) != 0 ||
+        flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_MQ_CAPACITY, queue_id) != 0 ||
+        flat_wait_graph_add_vertex(graph, FLAT_WAIT_VERTEX_MQ_MESSAGES, queue_id) != 0) {
+        flat_wait_graph_destroy(graph);
+        return 1;
+    }
+    /* A newly blocked sender is also a potential producer for a receiver
+     * waiting on this queue, once capacity becomes available. Publish that
+     * resource-to-task edge before probing the proposed task-to-capacity edge. */
+    if (direction == 1) {
+        FlatRuntimeMqEntry *entry = runtime_mq_find_locked((FlatRuntime *)runtime, queue_id);
+        FlatMqState state;
+        if (!entry || flat_mq_state(entry->queue, &state) != 0) {
+            flat_wait_graph_destroy(graph);
+            return 1;
+        }
+        if (state.ready == 0 && state.available == 0 &&
+            flat_wait_graph_add_edge(graph, FLAT_WAIT_VERTEX_MQ_MESSAGES, queue_id,
+                                     FLAT_WAIT_VERTEX_TASK, waiter_id) != 0) {
+            flat_wait_graph_destroy(graph);
+            return 1;
+        }
+    }
+    result = flat_wait_graph_would_cycle(graph, FLAT_WAIT_VERTEX_TASK, waiter_id,
+                                         target_kind, queue_id);
+    flat_wait_graph_destroy(graph);
+    return result < 0 ? 1 : result;
 }
 
 static void runtime_log_channel(FlatTaskId task_id, FlatChannelId channel_id,
@@ -2990,7 +3211,9 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.channel_destroy = runtime_task_native_channel_destroy;
     bridge.mq_create = runtime_task_native_mq_create;
     bridge.mq_try_send = runtime_task_native_mq_try_send;
+    bridge.mq_send = runtime_task_native_mq_send;
     bridge.mq_try_receive = runtime_task_native_mq_try_receive;
+    bridge.mq_receive = runtime_task_native_mq_receive;
     bridge.mq_ack = runtime_task_native_mq_ack;
     bridge.mq_nack = runtime_task_native_mq_nack;
     bridge.mq_count = runtime_task_native_mq_count;
@@ -3272,6 +3495,7 @@ static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
         if (handler_task) {
             handler_task->mq_delivery_queue_id = queue_id;
             handler_task->mq_delivery_message_id = message_id;
+            handler_task->mq_owned_delivery_count++;
         }
     }
     runtime_unlock(runtime);
@@ -3644,6 +3868,20 @@ static int runtime_task_is_running(FlatRuntime *runtime, FlatTaskId task_id) {
     return running;
 }
 
+static void runtime_task_mq_delivery_adjust(FlatRuntime *runtime, FlatTaskId task_id, int delta) {
+    FlatTaskRecord *task;
+    if (!runtime || !task_id || !delta) return;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (task) {
+        if (delta > 0) task->mq_owned_delivery_count += (size_t)delta;
+        else if (task->mq_owned_delivery_count >= (size_t)(-delta))
+            task->mq_owned_delivery_count -= (size_t)(-delta);
+        else task->mq_owned_delivery_count = 0;
+    }
+    runtime_unlock(runtime);
+}
+
 static int runtime_task_native_mq_create(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id) || !out_queue_id) return -1;
@@ -3656,24 +3894,68 @@ static int runtime_task_native_mq_try_send(void *user, uint64_t task_id, uint64_
     if (!runtime_task_is_running(runtime, task_id)) return -1;
     return flat_runtime_mq_try_send(runtime, queue_id, task_id, payload, source_coll, source_pool, source_files, &message_id);
 }
+static int runtime_task_native_mq_send(void *user, uint64_t task_id, uint64_t queue_id,
+                                       const FlatValue *payload, FlatCollectionPool *source_coll,
+                                       FlatStringPool *source_pool, FlatFileTable *source_files) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    uint64_t message_id = 0;
+    int rc;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    for (;;) {
+        rc = flat_runtime_mq_send(runtime, queue_id, task_id, payload, source_coll, source_pool,
+                                  source_files, &message_id);
+        if (rc != 1) return rc;
+        rc = runtime_task_wait_mq(runtime, task_id, queue_id, 1);
+        if (rc != 0) return rc;
+        /* The queue changed between the failed send and waiter registration. */
+    }
+}
 static int runtime_task_native_mq_try_receive(void *user, uint64_t task_id, uint64_t queue_id,
                                               FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                                               FlatFileTable *destination_files, uint64_t *out_message_id,
                                               FlatValue *out_payload) {
     FlatRuntime *runtime = (FlatRuntime *)user;
+    int rc;
     if (!runtime_task_is_running(runtime, task_id) || !out_message_id || !out_payload) return -1;
-    return flat_runtime_mq_try_receive(runtime, queue_id, task_id, destination_coll, destination_pool,
-                                       destination_files, out_message_id, out_payload);
+    rc = flat_runtime_mq_try_receive(runtime, queue_id, task_id, destination_coll, destination_pool,
+                                     destination_files, out_message_id, out_payload);
+    if (rc == 0) runtime_task_mq_delivery_adjust(runtime, task_id, 1);
+    return rc;
+}
+static int runtime_task_native_mq_receive(void *user, uint64_t task_id, uint64_t queue_id,
+                                          FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                                          FlatFileTable *destination_files, uint64_t *out_message_id,
+                                          FlatValue *out_payload) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    int rc;
+    if (!runtime_task_is_running(runtime, task_id) || !out_message_id || !out_payload) return -1;
+    for (;;) {
+        rc = flat_runtime_mq_receive(runtime, queue_id, task_id, destination_coll, destination_pool,
+                                     destination_files, out_message_id, out_payload);
+        if (rc != 1) {
+            if (rc == 0) runtime_task_mq_delivery_adjust(runtime, task_id, 1);
+            return rc;
+        }
+        rc = runtime_task_wait_mq(runtime, task_id, queue_id, 2);
+        if (rc != 0) return rc;
+        /* A message arrived between the empty receive and waiter registration. */
+    }
 }
 static int runtime_task_native_mq_ack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
+    int rc;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
-    return flat_runtime_mq_ack(runtime, queue_id, message_id, task_id);
+    rc = flat_runtime_mq_ack(runtime, queue_id, message_id, task_id);
+    if (rc == 0) runtime_task_mq_delivery_adjust(runtime, task_id, -1);
+    return rc;
 }
 static int runtime_task_native_mq_nack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, int requeue) {
     FlatRuntime *runtime = (FlatRuntime *)user;
+    int rc;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
-    return flat_runtime_mq_nack(runtime, queue_id, message_id, task_id, requeue);
+    rc = flat_runtime_mq_nack(runtime, queue_id, message_id, task_id, requeue);
+    if (rc == 0) runtime_task_mq_delivery_adjust(runtime, task_id, -1);
+    return rc;
 }
 static int runtime_task_native_mq_count(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count) {
     FlatRuntime *runtime = (FlatRuntime *)user;
@@ -4154,6 +4436,7 @@ static int runtime_named_lock_acquire(FlatRuntime *runtime, FlatTaskId task_id,
             lock->waiters_tail = waiter;
             task->waiting_on = lock->owner_id;
             task->waiting_channel_id = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
             task->waiting_mutex_id = 0;
             task->waiting_named_lock = lock;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
@@ -6457,6 +6740,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
                 target->state == FLAT_TASK_FAILED || target->state == FLAT_TASK_CANCELLED) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
                 RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
@@ -6472,6 +6756,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
             if (!channel || available) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
                 RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
@@ -6486,6 +6771,9 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     task->cancel_requested = 0;
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
+    task->waiting_mq_queue_id = 0;
+    task->waiting_mq_order = 0;
+    task->waiting_mq_send = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, id);
     runtime_mutex_task_cleanup_locked(runtime, task);
@@ -6513,26 +6801,42 @@ static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
                                                         FlatTaskRecord *task) {
     FlatRuntimeEventSubscription *sub;
     if (!runtime || !task) return;
-    /* An MQ delivery is never implicitly ACKed or requeued. Any terminal
-     * handler outcome without explicit settlement moves it to NO_REPLY. */
-    if (task->mq_delivery_queue_id && task->mq_delivery_message_id) {
-        FlatRuntimeMqEntry *entry = runtime_mq_find_locked(runtime, task->mq_delivery_queue_id);
-        if (entry) {
-            FlatMqNoReplyReason reason = FLAT_MQ_NO_REPLY_FAIL;
-            if (task->result.termination == FLAT_TERM_OK || task->result.termination == FLAT_TERM_COMPLETE)
-                reason = FLAT_MQ_NO_REPLY_OK;
-            else if (task->result.termination == FLAT_TERM_PANIC)
-                reason = FLAT_MQ_NO_REPLY_PANIC;
-            else if (task->result.termination == FLAT_TERM_CANCELLED || task->state == FLAT_TASK_CANCELLED)
-                reason = FLAT_MQ_NO_REPLY_CANCEL;
+    /* Every unsettled delivery owned by this task (whether claimed by direct
+     * mq.receive() or by task.spawnFor()) transitions on terminal cleanup. A
+     * task may own more than one delivery, so enumerate the queue-owned set. */
+    if (task->mq_owned_delivery_count || task->mq_delivery_queue_id) {
+      {
+        FlatMqNoReplyReason reason = FLAT_MQ_NO_REPLY_FAIL;
+        FlatRuntimeMqEntry *entry;
+        if (task->result.termination == FLAT_TERM_OK || task->result.termination == FLAT_TERM_COMPLETE)
+            reason = FLAT_MQ_NO_REPLY_OK;
+        else if (task->result.termination == FLAT_TERM_PANIC)
+            reason = FLAT_MQ_NO_REPLY_PANIC;
+        else if (task->result.termination == FLAT_TERM_CANCELLED || task->state == FLAT_TASK_CANCELLED)
+            reason = FLAT_MQ_NO_REPLY_CANCEL;
+        for (entry = runtime->mq_queues; entry; entry = entry->next) {
             FlatRuntimeMqEntry *dlq_entry = entry->dead_letter_queue_id
                 ? runtime_mq_find_locked(runtime, entry->dead_letter_queue_id) : NULL;
-            (void)flat_mq_no_reply_with_dlq(entry->queue,
-                    dlq_entry ? dlq_entry->queue : NULL,
-                    task->mq_delivery_message_id, task->id, reason);
+            uint64_t *message_ids = NULL;
+            size_t message_count = 0, i;
+            if (flat_mq_inflight_ids(entry->queue, task->id, &message_ids, &message_count) != 0)
+                continue;
+            for (i = 0; i < message_count; ++i) {
+                if (flat_mq_no_reply_with_dlq(entry->queue,
+                        dlq_entry ? dlq_entry->queue : NULL,
+                        message_ids[i], task->id, reason) == 0) {
+                    runtime_wake_mq_waiters_locked(runtime, entry->id, 1, 0);
+                    runtime_wake_mq_waiters_locked(runtime, entry->id, 2, 0);
+                    if (dlq_entry)
+                        runtime_wake_mq_waiters_locked(runtime, dlq_entry->id, 2, 0);
+                }
+            }
+            free(message_ids);
         }
         task->mq_delivery_queue_id = 0;
         task->mq_delivery_message_id = 0;
+        task->mq_owned_delivery_count = 0;
+      }
     }
     if (!task->event_handler_accounted || task->event_subscription_id == 0) return;
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
@@ -6552,6 +6856,9 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     runtime_once_remove_waiter_locked(runtime, task);
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
+    task->waiting_mq_queue_id = 0;
+    task->waiting_mq_order = 0;
+    task->waiting_mq_send = 0;
     task->timer_waiting = 0;
     task->wake_at_ms = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
@@ -6640,8 +6947,10 @@ static int runtime_dispatch_one_event_handler(FlatRuntime *runtime) {
     {
         FlatRuntimeMqEntry *mq_entry;
         uint64_t now_ms = runtime_monotonic_ms();
-        for (mq_entry = runtime->mq_queues; mq_entry; mq_entry = mq_entry->next)
-            (void)flat_mq_promote_due(mq_entry->queue, now_ms);
+        for (mq_entry = runtime->mq_queues; mq_entry; mq_entry = mq_entry->next) {
+            size_t promoted = flat_mq_promote_due(mq_entry->queue, now_ms);
+            if (promoted) runtime_wake_mq_waiters_locked(runtime, mq_entry->id, 2, 1);
+        }
     }
     for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
         int has_event = sub->head != NULL;
@@ -8530,7 +8839,7 @@ int flat_runtime_mq_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_id,
     rc = entry ? flat_mq_send(entry->queue, sender_id, payload, source_coll, source_pool,
                               source_files, out_message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 2, 0); runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 int flat_runtime_mq_try_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_id,
@@ -8543,7 +8852,7 @@ int flat_runtime_mq_try_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_
     rc = entry ? flat_mq_try_send(entry->queue, sender_id, payload, source_coll, source_pool,
                                   source_files, out_message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 2, 0); runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 int flat_runtime_mq_receive(FlatRuntime *runtime, FlatMqId id, uint64_t consumer_id,
@@ -8590,7 +8899,7 @@ int flat_runtime_mq_ack(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, 
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_ack(entry->queue, message_id, consumer_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 int flat_runtime_mq_nack(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, uint64_t consumer_id, int requeue) {
@@ -8599,7 +8908,7 @@ int flat_runtime_mq_nack(FlatRuntime *runtime, FlatMqId id, uint64_t message_id,
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_nack(entry->queue, message_id, consumer_id, requeue) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, requeue ? 2 : 1, 0); if (!requeue) runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 int flat_runtime_mq_no_reply(FlatRuntime *runtime, FlatMqId id, uint64_t message_id, uint64_t consumer_id) {
@@ -8654,7 +8963,11 @@ int flat_runtime_mq_dead_letter(FlatRuntime *runtime, FlatMqId source_id,
     rc = (source && target)
         ? flat_mq_dead_letter_no_reply(source->queue, target->queue, message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) {
+        runtime_wake_mq_waiters(runtime, source_id, 1, 0);
+        if (target) runtime_wake_mq_waiters(runtime, target->id, 2, 0);
+        (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    }
     return rc;
 }
 
@@ -8726,7 +9039,7 @@ int flat_runtime_mq_discard_dlq(FlatRuntime *runtime, FlatMqId dlq_id, uint64_t 
     rc = (entry && runtime_mq_is_dlq_locked(runtime, dlq_id))
         ? flat_mq_discard_ready(entry->queue, message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, dlq_id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 
@@ -8761,7 +9074,7 @@ int flat_runtime_mq_requeue(FlatRuntime *runtime, FlatMqId id, uint64_t message_
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_requeue_no_reply(entry->queue, message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 2, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_id) {
@@ -8770,7 +9083,7 @@ int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_discard_no_reply(entry->queue, message_id) : -1;
     runtime_unlock(runtime);
-    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
     return rc;
 }
 
@@ -8816,14 +9129,27 @@ int flat_runtime_mq_drop(FlatRuntime *runtime, FlatMqId id, size_t *out_dropped)
     if (!runtime || !out_dropped) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     if (entry) *out_dropped = flat_mq_drop_ready(entry->queue);
-    runtime_unlock(runtime); return entry ? 0 : -1;
+    runtime_unlock(runtime); if (entry && *out_dropped) runtime_wake_mq_waiters(runtime, id, 1, 1); return entry ? 0 : -1;
 }
 int flat_runtime_mq_state(FlatRuntime *runtime, FlatMqId id, FlatMqState *out_state) {
-    FlatRuntimeMqEntry *entry; int rc;
+    FlatRuntimeMqEntry *entry;
+    FlatTaskRecord *task;
+    int rc;
     if (!runtime || !out_state) return -1;
-    runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
+    runtime_lock(runtime);
+    entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_state(entry->queue, out_state) : -1;
-    runtime_unlock(runtime); return rc;
+    if (rc == 0) {
+        out_state->send_waiters = 0;
+        out_state->receive_waiters = 0;
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->state != FLAT_TASK_WAITING || task->waiting_mq_queue_id != id) continue;
+            if (task->waiting_mq_send == 1) out_state->send_waiters++;
+            else if (task->waiting_mq_send == 2) out_state->receive_waiters++;
+        }
+    }
+    runtime_unlock(runtime);
+    return rc;
 }
 int flat_runtime_mq_consumer_stats(FlatRuntime *runtime, FlatMqId id, uint64_t consumer_id,
                                    FlatMqConsumerStats *out_stats) {
@@ -8852,14 +9178,14 @@ int flat_runtime_mq_send_lock(FlatRuntime *runtime, FlatMqId id, uint64_t owner_
     if (!runtime) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_send_lock(entry->queue, owner_id) : -1;
-    runtime_unlock(runtime); return rc;
+    runtime_unlock(runtime); if (rc == 0) runtime_wake_mq_waiters(runtime, id, 1, 1); return rc;
 }
 int flat_runtime_mq_send_unlock(FlatRuntime *runtime, FlatMqId id, uint64_t owner_id) {
     FlatRuntimeMqEntry *entry; int rc;
     if (!runtime) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_send_unlock(entry->queue, owner_id) : -1;
-    runtime_unlock(runtime); return rc;
+    runtime_unlock(runtime); if (rc == 0) runtime_wake_mq_waiters(runtime, id, 1, 0); return rc;
 }
 int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
     FlatRuntimeMqEntry **link, *entry;
@@ -8868,6 +9194,15 @@ int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
     for (link = &runtime->mq_queues; *link && (*link)->id != id; link = &(*link)->next) { }
     entry = *link;
     if (!entry || flat_mq_can_close(entry->queue) != 0) { runtime_unlock(runtime); return -1; }
+    {
+        FlatTaskRecord *task;
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->state == FLAT_TASK_WAITING && task->waiting_mq_queue_id == id) {
+                runtime_unlock(runtime);
+                return -1;
+            }
+        }
+    }
     {
         FlatRuntimeMqEntry *owner;
         for (owner = runtime->mq_queues; owner; owner = owner->next) {

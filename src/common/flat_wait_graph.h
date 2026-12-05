@@ -7,7 +7,9 @@ typedef struct FlatWaitGraph FlatWaitGraph;
 
 typedef enum FlatWaitVertexKind {
     FLAT_WAIT_VERTEX_TASK = 1,
-    FLAT_WAIT_VERTEX_BARRIER_GENERATION = 2
+    FLAT_WAIT_VERTEX_BARRIER_GENERATION = 2,
+    FLAT_WAIT_VERTEX_MQ_CAPACITY = 3,
+    FLAT_WAIT_VERTEX_MQ_MESSAGES = 4
 } FlatWaitVertexKind;
 
 FlatWaitGraph *flat_wait_graph_create(void);

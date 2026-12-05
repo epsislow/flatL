@@ -107,6 +107,8 @@ int flat_mq_no_reply(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, F
 int flat_mq_no_reply_with_dlq(FlatMq *queue, FlatMq *dead_letter_queue,
                               uint64_t message_id, uint64_t consumer_id,
                               FlatMqNoReplyReason reason);
+/* Snapshot every IN_FLIGHT message currently owned by consumer_id. The caller frees out_ids. */
+int flat_mq_inflight_ids(FlatMq *queue, uint64_t consumer_id, uint64_t **out_ids, size_t *out_count);
 /* Atomically move an existing NO_REPLY message to another queue. Returns
  * 0=transferred, 1=destination full, -1=invalid/not NO_REPLY/copy failure. */
 int flat_mq_dead_letter_no_reply(FlatMq *source, FlatMq *destination,

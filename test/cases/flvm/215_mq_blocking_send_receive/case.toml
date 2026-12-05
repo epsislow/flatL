@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 215
+desc = "MQ blocking send and receive suspend and retry through the scheduler in cooperative and native worker-pool schedulers without blocking native workers"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_blocking_send_receive.fb {root}/test/cases/flvm/215_mq_blocking_send_receive/program.fl && make -s test-mq-blocking-send-receive TEST_BIN={tmp}/mq_blocking_send_receive_test && {tmp}/mq_blocking_send_receive_test {tmp}/mq_blocking_send_receive.fb"
+expect_exit = 0
+stdout_contains = "mq-blocking-send-receive-ok"

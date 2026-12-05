@@ -1,0 +1,57 @@
+use native mq
+use native task
+use native obj
+
+use native list
+#main
+  queue = mq.create(1)
+  consumer = task.spawn(#consumer, queue)
+  task.sleep(2)
+
+  # The consumer is parked in mq.receive(). This send wakes it.
+  mq.send(queue, { sequence: 1 })
+
+  # Capacity is still occupied by the IN_FLIGHT delivery. This send parks
+  # until the consumer ACKs the first message.
+  mq.send(queue, { sequence: 2 })
+
+  task.wait(consumer)
+  mq.close(queue)
+
+  # Direct mq.receive() deliveries also become NO_REPLY if their task exits
+  # without ACK/NACK, just like task.spawnFor() deliveries.
+  queue2 = mq.create(1)
+  mq.send(queue2, { sequence: 9 })
+  abandoned = task.spawn(#abandon, queue2)
+  task.wait(abandoned)
+  mq.getNRs(queue2, 1) -> noReplies
+  list.get(noReplies, 0) -> noReply
+  obj.get(noReply, 'messageId') -> abandonedMessageId
+  obj.get(noReply, 'reason') -> abandonedReason
+  io.outln(abandonedReason)
+  mq.discard(queue2, abandonedMessageId)
+  mq.close(queue2)
+
+  io.outln('mq-blocking-send-receive-ok')
+  OK
+
+#consumer(queue)
+  first = mq.receive(queue)
+  obj.get(first, 'messageId') -> firstId
+  obj.get(first, 'payload') -> firstPayload
+  obj.get(firstPayload, 'sequence') -> firstSequence
+  mq.ack(queue, firstId)
+
+  second = mq.receive(queue)
+  obj.get(second, 'messageId') -> secondId
+  obj.get(second, 'payload') -> secondPayload
+  obj.get(secondPayload, 'sequence') -> secondSequence
+  mq.ack(queue, secondId)
+
+  io.outln(firstSequence)
+  io.outln(secondSequence)
+  OK
+
+#abandon(queue)
+  delivery = mq.receive(queue)
+  OK
