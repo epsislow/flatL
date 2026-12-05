@@ -9751,8 +9751,8 @@ int flat_runtime_wasm_task_history(FlatRuntimeTaskHistoryTelemetry *out_items,
 
 /* One-shot host helper used by environments (such as FLEditor WASM) that need
  * FlatL Task/Channel natives without exposing the full runtime lifecycle API. */
-int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts,
-                               FlatVmResult *out_result) {
+static int runtime_run_managed(const FlatBytecode *bc, const FlatVmOptions *opts,
+                               FlatVmResult *out_result, size_t worker_count) {
     enum { FLAT_RUNTIME_RUN_QUANTUM = 8 };
     FlatRuntime *runtime = NULL;
     FlatTaskId root_id = 0;
@@ -9860,11 +9860,54 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
         }
     }
 #else
-    schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);
-    if (schedule_rc == 0 &&
-        flat_runtime_task_result(runtime, root_id, &root_result) == 0) {
-        have_root_result = 1;
-        rc = root_result.exit_code;
+    if (worker_count != 0) {
+#ifdef FLAT_WASM_BUILD
+        schedule_rc = -1;
+        snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                 "native worker threads are unavailable in this build");
+#else
+        if (flat_runtime_workers_start(runtime, worker_count, FLAT_RUNTIME_RUN_QUANTUM) != 0) {
+            schedule_rc = -1;
+            snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                     "runtime worker pool initialization failed");
+        } else {
+            /* Workers own scheduling. Wait for the root result, then drain the
+             * remaining task tree before joining the pool. */
+            while (flat_runtime_task_result(runtime, root_id, &root_result) != 0) {
+                runtime_idle_wait_ms(1u);
+            }
+            have_root_result = 1;
+            rc = root_result.exit_code;
+            if (flat_runtime_shutdown_request(runtime, FLAT_RUNTIME_SHUTDOWN_DRAIN) != 0) {
+                schedule_rc = -1;
+            } else {
+                for (;;) {
+                    FlatRuntimeShutdownStatus shutdown_status =
+                        flat_runtime_shutdown_status(runtime);
+                    if (shutdown_status == FLAT_RUNTIME_SHUTDOWN_COMPLETE) break;
+                    if (shutdown_status == FLAT_RUNTIME_SHUTDOWN_BLOCKED) {
+                        /* The root has returned; remaining waiters cannot make
+                         * progress without new root-owned work. Cancel them so
+                         * their native cleanup runs on the worker pool. */
+                        if (flat_runtime_shutdown_request(runtime,
+                                FLAT_RUNTIME_SHUTDOWN_CANCEL) != 0) {
+                            schedule_rc = -1;
+                            break;
+                        }
+                    }
+                    runtime_idle_wait_ms(1u);
+                }
+            }
+            if (flat_runtime_workers_join(runtime) != 0) schedule_rc = -1;
+        }
+#endif
+    } else {
+        schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);
+        if (schedule_rc == 0 &&
+            flat_runtime_task_result(runtime, root_id, &root_result) == 0) {
+            have_root_result = 1;
+            rc = root_result.exit_code;
+        }
     }
 #endif
     if (!have_root_result) {
@@ -10003,3 +10046,15 @@ done:
     return rc;
 }
 
+
+
+int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts,
+                               FlatVmResult *out_result) {
+    return runtime_run_managed(bc, opts, out_result, 0);
+}
+
+int flat_runtime_run_workers(const FlatBytecode *bc, const FlatVmOptions *opts,
+                             size_t worker_count, FlatVmResult *out_result) {
+    if (worker_count == 0 || worker_count > 256) return 1;
+    return runtime_run_managed(bc, opts, out_result, worker_count);
+}

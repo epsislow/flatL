@@ -9,6 +9,7 @@
 #include "flat_native_plugin.h"
 #include "flat_time.h"
 #include "vm.h"
+#include "flat_runtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,8 @@ static int top_usage(const char *prog) {
             prog);
     fprintf(stderr, "\n  --mods        list native modules built into this binary (one per line)\n");
     fprintf(stderr, "  --time        print timings on stderr (flatl: time_ms …); FLAT_TIME=1 equivalent\n");
+    fprintf(stderr, "  -r, --runtime    execute with the cooperative FlatRuntime scheduler\n");
+    fprintf(stderr, "  -t, --threads N  execute with N native runtime worker threads (requires -r)\n");
     fprintf(stderr, "  --env KEY=VAL override env for env.get / env.has (repeatable)\n");
     fprintf(stderr, "  --path-sep S  path separator: / or \\ (file.sep / path.*)\n");
     fprintf(stderr, "  -- arg...     program argv for env.args / env.argc\n");
@@ -102,7 +105,8 @@ done:
     return rc;
 }
 
-static int run_fb_path(const char *fb_path, const FlatVmOptions *opts, int report_time, int *exit_out) {
+static int run_fb_path(const char *fb_path, const FlatVmOptions *opts, int report_time,
+                       int runtime_mode, size_t thread_count, int *exit_out) {
     FlatBytecode bc;
     int rc;
     double t0 = 0.0;
@@ -129,7 +133,13 @@ static int run_fb_path(const char *fb_path, const FlatVmOptions *opts, int repor
     if (report_time) {
         t_load = flat_time_monotonic_ms();
     }
-    rc = flat_vm_run_opts(&bc, opts);
+    if (thread_count != 0) {
+        rc = flat_runtime_run_workers(&bc, opts, thread_count, NULL);
+    } else if (runtime_mode) {
+        rc = flat_runtime_run_scheduled(&bc, opts, NULL);
+    } else {
+        rc = flat_vm_run_opts(&bc, opts);
+    }
     flat_fb_free(&bc);
     if (report_time) {
         char body[256];
@@ -147,7 +157,8 @@ static int run_fb_path(const char *fb_path, const FlatVmOptions *opts, int repor
     return rc;
 }
 
-static int parse_run_flags(int *argc, char ***argv, FlatVmOptions *opts, int *report_time) {
+static int parse_run_flags(int *argc, char ***argv, FlatVmOptions *opts, int *report_time,
+                           int *runtime_mode, size_t *thread_count) {
     char **a = *argv;
     int n = *argc;
     int w = 0;
@@ -163,6 +174,25 @@ static int parse_run_flags(int *argc, char ***argv, FlatVmOptions *opts, int *re
     }
     memset(opts, 0, sizeof(*opts));
     for (i = 0; i < n; i++) {
+        if (strcmp(a[i], "-r") == 0 || strcmp(a[i], "--runtime") == 0) {
+            *runtime_mode = 1;
+            continue;
+        }
+        if (strcmp(a[i], "-t") == 0 || strcmp(a[i], "--threads") == 0) {
+            char *end = NULL;
+            unsigned long parsed;
+            if (i + 1 >= n || a[i + 1][0] == '-') {
+                fprintf(stderr, "flatl: %s requires a thread count (1..256)\n", a[i]);
+                return -1;
+            }
+            parsed = strtoul(a[++i], &end, 10);
+            if (!end || *end != '\0' || parsed == 0 || parsed > 256) {
+                fprintf(stderr, "flatl: invalid thread count (expected 1..256)\n");
+                return -1;
+            }
+            *thread_count = (size_t)parsed;
+            continue;
+        }
         if (strcmp(a[i], "--trace") == 0) {
             opts->trace = 1;
             continue;
@@ -218,6 +248,10 @@ static int parse_run_flags(int *argc, char ***argv, FlatVmOptions *opts, int *re
             saw_prog = 1;
         }
         a[w++] = a[i];
+    }
+    if (*thread_count != 0 && !*runtime_mode) {
+        fprintf(stderr, "flatl: --threads requires --runtime\n");
+        return -1;
     }
     *argc = w;
     *argv = a;
@@ -294,9 +328,11 @@ static int cmd_run(int argc, char **argv) {
     FlatVmOptions opts;
     const char *fb_path = NULL;
     int report_time = 0;
+    int runtime_mode = 0;
+    size_t thread_count = 0;
     int i;
 
-    if (parse_run_flags(&argc, &argv, &opts, &report_time) != 0) {
+    if (parse_run_flags(&argc, &argv, &opts, &report_time, &runtime_mode, &thread_count) != 0) {
         return 2;
     }
     for (i = 0; i < argc; i++) {
@@ -314,7 +350,7 @@ static int cmd_run(int argc, char **argv) {
         fprintf(stderr, "flatl run: expected a .fb file (use flatl crun for .fl sources)\n");
         return 2;
     }
-    return run_fb_path(fb_path, &opts, report_time, NULL);
+    return run_fb_path(fb_path, &opts, report_time, runtime_mode, thread_count, NULL);
 }
 
 static int cmd_crun(int argc, char **argv) {
@@ -325,6 +361,8 @@ static int cmd_crun(int argc, char **argv) {
     char err[512];
     char body[512];
     int report_time = 0;
+    int runtime_mode = 0;
+    size_t thread_count = 0;
     int run_rc = 0;
     int i;
     double crun_t0 = 0.0;
@@ -333,7 +371,7 @@ static int cmd_crun(int argc, char **argv) {
     double run_ms = 0.0;
     FlatLinkReport report = {0};
 
-    if (parse_run_flags(&argc, &argv, &opts, &report_time) != 0) {
+    if (parse_run_flags(&argc, &argv, &opts, &report_time, &runtime_mode, &thread_count) != 0) {
         return 2;
     }
     for (i = 0; i < argc; i++) {
@@ -396,7 +434,13 @@ static int cmd_crun(int argc, char **argv) {
             fprintf(stderr, "flatl: failed to load bytecode: %s\n", out_path);
             return 1;
         }
-        run_rc = flat_vm_run_opts(&bc, &opts);
+        if (thread_count != 0) {
+            run_rc = flat_runtime_run_workers(&bc, &opts, thread_count, NULL);
+        } else if (runtime_mode) {
+            run_rc = flat_runtime_run_scheduled(&bc, &opts, NULL);
+        } else {
+            run_rc = flat_vm_run_opts(&bc, &opts);
+        }
         flat_fb_free(&bc);
         if (report_time) {
             double t_end = flat_time_monotonic_ms();

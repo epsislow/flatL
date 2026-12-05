@@ -1,0 +1,13 @@
+suite = "exs_mq"
+id = 1
+desc = "Advanced example: three competing MQ workers consume and ACK one job each"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "workers=3"
+stdout_contains = "ready=0"
+stdout_contains = "inFlight=0"
+stdout_contains = "total=0"

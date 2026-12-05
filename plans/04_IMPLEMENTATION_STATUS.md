@@ -4657,3 +4657,19 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   browser runtime are unavailable here. The telemetry remains scoped to
   `value_storage_only`, not total WASM heap or RSS.
 - See [Plan 164](164_DYNAMIC_POOL_MEMORY_FOOTPRINT_BENCHMARK.md).
+
+## Archive 662 — Runtime-managed native CLI execution
+
+- Added `-r` / `--runtime` and `-t N` / `--threads N` to `flatl run`, `flatl crun`, and `flvm`.
+- Default standalone VM behavior is unchanged; `--threads` requires runtime mode and accepts 1..256.
+- Added one-shot `flat_runtime_run_workers()` using the existing FlatRuntime worker pool and graceful DRAIN/join lifecycle.
+- Added CLI integration cases for cooperative and native worker-thread execution.
+- Documentation: `doc_src/TOOLCHAIN.md`; implementation plan: `plans/163_RUNTIME_CLI_EXECUTION_MODES.md`.
+- Validation: build and focused CLI integration tests passed; broader runtime stress and sanitizer coverage remain follow-up work.
+
+## Archive 663 — Runtime CLI test launcher migration
+
+- Audited runtime-oriented C harnesses from archive 662 and distinguished true CLI-level execution coverage from white-box host/runtime API tests.
+- Added `flvm/022_runtime_cli_channel_integration`: executes a real Task + Channel FlatL program through `flvm -r`, `flvm -r -t 4`, and `flatl crun -r -t 4`, comparing complete output. No C launcher is compiled.
+- Documented why C harnesses for runtime lifecycle, shutdown state transitions, direct Channel ownership/transaction APIs, worker fault injection, and wait-graph inspection remain necessary.
+- Established migration rule: future user-facing MQ/Sync/HTTP scenarios use the public CLI; retain C tests only for white-box/runtime API coverage.

@@ -139,6 +139,9 @@ int flat_runtime_run(FlatRuntime *runtime, const FlatBytecode *bc,
  * is created and destroyed internally. out_result may be NULL. */
 int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts,
                                FlatVmResult *out_result);
+/* One-shot native worker-pool execution. worker_count must be 1..256. */
+int flat_runtime_run_workers(const FlatBytecode *bc, const FlatVmOptions *opts,
+                             size_t worker_count, FlatVmResult *out_result);
 
 #ifdef FLAT_WASM_BUILD
 /* Configure the browser-local virtual network. Called by FLEditor before each

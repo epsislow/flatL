@@ -287,3 +287,9 @@ See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).
 - `sync#031` — deterministic real cycle: one cohort participant owns an RWLock while another waits for that lock; the owner then attempts `brWait`, which must fail with `sync.br.deadlock`. The Barrier becomes permanently BROKEN, the RWLock waiter receives recovery ownership, repairs/unlocks, then observes `brWait == false`. Ten fresh runtimes in cooperative and native worker-pool modes verify the diagnostic and survivor cleanup.
 
 - `sync#033` — a BROKEN Barrier cannot be closed while a registered participant remains live even if it has not arrived or parked; the test checks `sync.br.close-busy` and runs in cooperative and native worker-pool modes.
+
+### Runtime CLI vs C runtime harnesses
+
+Use `flvm -r` / `flatl run -r` / `flatl crun -r` for end-to-end FlatL programs that need the cooperative FlatRuntime scheduler. Add `-t N` to exercise native worker threads. Prefer these public CLI paths for user-visible Task, Channel, MQ, Sync, and HTTP examples; they avoid a bespoke C launcher and validate the same execution path users invoke.
+
+Keep C runtime harnesses when they directly inspect host APIs, lifecycle/task states, wait graphs, ownership internals, test-only fault injection, or worker startup/join failures. Those are white-box tests, not redundant launchers. See [plans/163_RUNTIME_CLI_TEST_LAUNCHER_MIGRATION.md](../plans/163_RUNTIME_CLI_TEST_LAUNCHER_MIGRATION.md) for the audited cases and migration policy.

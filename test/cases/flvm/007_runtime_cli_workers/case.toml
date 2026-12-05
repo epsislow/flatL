@@ -1,0 +1,18 @@
+suite = "flvm"
+id = 7
+desc = "flvm and flatl expose native FlatRuntime worker threads"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/runtime_workers.fb {src}"
+run = "{root}/bin/flvm -r -t 2 {tmp}/runtime_workers.fb"
+expect_exit = 0
+stdout_contains = "main-done"
+
+[flatl]
+run = "{root}/bin/flatl run --runtime --threads 2 {tmp}/runtime_workers.fb"
+expect_exit = 0
+stdout_contains = "main-done"
+crun = "{root}/bin/flatl crun -r -t 2 -o {tmp}/runtime_workers_crun.fb {src}"
+crun_expect_exit = 0
+crun_stdout_contains = "main-done"

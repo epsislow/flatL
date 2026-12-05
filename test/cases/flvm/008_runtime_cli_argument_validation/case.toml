@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 8
+desc = "runtime CLI rejects invalid worker-thread options"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/runtime_cli_invalid.fb {src} && {root}/bin/flvm --threads 2 {tmp}/runtime_cli_invalid.fb >/dev/null 2>/dev/null; a=$?; {root}/bin/flatl run -t 2 {tmp}/runtime_cli_invalid.fb >/dev/null 2>/dev/null; b=$?; {root}/bin/flvm -r --threads 0 {tmp}/runtime_cli_invalid.fb >/dev/null 2>/dev/null; c=$?; test $a -eq 2 -a $b -eq 2 -a $c -eq 2"
+expect_exit = 0
+stdout_contains = ""

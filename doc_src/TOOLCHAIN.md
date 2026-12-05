@@ -123,8 +123,8 @@ Tests: `test/cases/use/` (suite `use`). Normative rules: [SPECIFICATION.md §1.2
 
 ```bash
 flatl compile [--verbose] [--time] -o out.fb program.fl
-flatl run [--trace] [--trace-vars] [--time] program.fb
-flatl crun [--trace] [--trace-vars] [--time] [-o out.fb] program.fl
+flatl run [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] program.fb
+flatl crun [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] [-o out.fb] program.fl
 ```
 
 | Subcommand | Input | Behavior |
@@ -137,6 +137,12 @@ flatl crun [--trace] [--trace-vars] [--time] [-o out.fb] program.fl
 
 - With **`-o path.fb`**: write there, then run that file.
 - Without **`-o`**: write under the same temp search order as `run_tests` (`TMPDIR`, `TEMP`, `TMP`, …, then `{repo}/.flatl_run_tmp`), filename `flatl_<pid>_<tick>.fb`. After a successful compile, prints `flatl: wrote <path>` on **stderr**.
+
+**Runtime execution flags** (for `run` and `crun`, also available on `flvm`):
+
+- `-r`, `--runtime`: execute through a one-shot FlatRuntime with the cooperative scheduler and Task/Channel bridge.
+- `-t N`, `--threads N`: execute through a native FlatRuntime worker pool with N worker threads (1..256); requires `-r`.
+- Without these flags, the existing standalone VM execution remains the default. `-t` is not available in WASM builds.
 
 **Trace flags** (for `run` and `crun`): `--trace`, `--trace-vars` — same meaning as `flvm`.
 
@@ -238,6 +244,8 @@ bin/flvm --trace program.fb
 bin/flvm --time program.fb
 bin/flvm --max-steps 1000000 program.fb          # opcode log → stderr
 bin/flvm --trace-vars program.fb     # opcode + variables → stderr
+bin/flvm -r program.fb               # cooperative FlatRuntime scheduler
+bin/flvm -r -t 4 program.fb          # native worker pool with four threads
 ```
 
 Program output uses **`io.outln(...)`** and **`io.outvar(name)`** on **stdout** (see [LANGUAGE_TYPES.md §8](./LANGUAGE_TYPES.md#8-io-output--debug)).

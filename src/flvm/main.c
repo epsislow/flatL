@@ -7,6 +7,7 @@
 #include "flat_time.h"
 #include "flat_runtime_log.h"
 #include "vm.h"
+#include "flat_runtime.h"
 #include "flat_port.h"
 
 #include <stdio.h>
@@ -23,7 +24,7 @@ static int usage(const char *prog) {
     fprintf(stderr,
             "       %s [--trace] [--trace-vars] [--max-steps N] [--time]\n"
             "           [--show-tasks-log] [--show-channel-log] [--log-buffer-size N]\n"
-            "           [--env KEY=VAL]...\n"
+            "           [-r|--runtime] [-t|--threads N] [--env KEY=VAL]...\n"
             "           program.fb [-- arg...]\n",
             prog);
     fprintf(stderr, "\n  --trace       log each opcode to stderr\n");
@@ -60,6 +61,8 @@ int main(int argc, char **argv) {
     FlatVmOptions opts = {0};
     const char *fb_path = NULL;
     int report_time = 0;
+    int runtime_mode = 0;
+    size_t thread_count = 0;
     uint32_t log_categories = 0;
     size_t log_buffer_size = 0;
     int log_buffer_size_set = 0;
@@ -85,6 +88,25 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--mods") == 0) {
             flat_native_mods_print(stdout);
             return 0;
+        }
+        if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--runtime") == 0) {
+            runtime_mode = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "-t") == 0 || strcmp(argv[i], "--threads") == 0) {
+            char *end = NULL;
+            unsigned long parsed;
+            if (i + 1 >= argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "flvm: %s requires a thread count (1..256)\n", argv[i]);
+                return 2;
+            }
+            parsed = strtoul(argv[++i], &end, 10);
+            if (!end || *end != '\0' || parsed == 0 || parsed > 256) {
+                fprintf(stderr, "flvm: invalid thread count (expected 1..256)\n");
+                return 2;
+            }
+            thread_count = (size_t)parsed;
+            continue;
         }
         if (strcmp(argv[i], "--trace") == 0) {
             opts.trace = 1;
@@ -190,6 +212,10 @@ int main(int argc, char **argv) {
     if (!fb_path) {
         return usage(argv[0]);
     }
+    if (thread_count != 0 && !runtime_mode) {
+        fprintf(stderr, "flvm: --threads requires --runtime\n");
+        return 2;
+    }
 
     if (flat_runtime_log_configure(&(FlatRuntimeLogConfig){
             .categories = log_categories,
@@ -217,7 +243,13 @@ int main(int argc, char **argv) {
         t_load = flat_time_monotonic_ms();
     }
 
-    rc = flat_vm_run_opts(&bc, &opts);
+    if (thread_count != 0) {
+        rc = flat_runtime_run_workers(&bc, &opts, thread_count, NULL);
+    } else if (runtime_mode) {
+        rc = flat_runtime_run_scheduled(&bc, &opts, NULL);
+    } else {
+        rc = flat_vm_run_opts(&bc, &opts);
+    }
     flat_runtime_log_shutdown();
 
     if (report_time) {

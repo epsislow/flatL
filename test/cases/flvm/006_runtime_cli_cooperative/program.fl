@@ -1,0 +1,19 @@
+use native task
+use native math
+
+#main
+  io.outln('main-start')
+  child = task.spawn(#worker)
+  task.sleep(30)
+  io.outln('main-woke')
+  task.wait(child)
+  io.outln('main-done')
+  OK
+
+#worker
+  io.outln('worker-start')
+  task.sleep(5)
+  io.outln('worker-woke')
+  task.sleep(0)
+  io.outln('worker-yield')
+  OK

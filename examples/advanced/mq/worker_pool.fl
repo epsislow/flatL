@@ -1,0 +1,52 @@
+-- Three competing workers consume independent jobs from one bounded MQ queue.
+-- Each delivery is ACKed only after its payload has been inspected and recorded.
+use native mq
+use native task
+use native obj
+use native channel
+
+#main
+  queue = mq.create(8)
+  results = channel.create()
+
+  first = task.spawn(#worker, queue, results, 'worker1')
+  second = task.spawn(#worker, queue, results, 'worker2')
+  third = task.spawn(#worker, queue, results, 'worker3')
+
+  mq.send(queue, { job: 101 })
+  mq.send(queue, { job: 102 })
+  mq.send(queue, { job: 103 })
+
+  task.wait(first)
+  task.wait(second)
+  task.wait(third)
+
+  channel.var(results, 'worker1') -> one
+  channel.var(results, 'worker2') -> two
+  channel.var(results, 'worker3') -> three
+  mq.stats(queue) -> stats
+  obj.get(stats, 'ready') -> ready
+  obj.get(stats, 'inFlight') -> inFlight
+  obj.get(stats, 'total') -> total
+
+  io.outln('workers=')
+  io.outln(one + two + three)
+  io.outln('ready=')
+  io.outln(ready)
+  io.outln('inFlight=')
+  io.outln(inFlight)
+  io.outln('total=')
+  io.outln(total)
+
+  channel.destroy(results)
+  mq.close(queue)
+  OK
+
+#worker(queue, results, name)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'job') -> job
+  channel.set(results, name, 1)
+  mq.ack(queue, messageId)
+  OK
