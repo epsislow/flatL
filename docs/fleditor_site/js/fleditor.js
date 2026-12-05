@@ -138,6 +138,10 @@
   const monitoringView = document.getElementById('monitoringView');
   let activeMonitoringSection = 'mq';
   let monitoringNetworkHasSnapshot = false;
+  let monitoringMemoryHasSnapshot = false;
+  let monitoringMemoryTimeline = [];
+  let monitoringMqHasSnapshot = false;
+  let monitoringMqLastSnapshot = [];
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -4809,15 +4813,14 @@
     if (monitoringSections) monitoringSections.hidden = false;
     if (monitoringView) monitoringView.hidden = false;
     selectMonitoringSection(activeMonitoringSection);
-    if (connected) {
-      refreshMonitoringNetworkStats();
-    } else {
+    if (!connected) {
       const summary = document.getElementById('monitoringNetworkSummary');
       if (summary) {
         summary.textContent = monitoringNetworkHasSnapshot
           ? 'Program disconnected · showing the last available network snapshot.'
           : 'Program disconnected · live network statistics are unavailable; no snapshot has been collected yet.';
       }
+      updateMonitoringMemoryDisconnected();
     }
   }
 
@@ -4837,7 +4840,48 @@
         view.hidden = view.getAttribute('data-monitoring-view') !== section;
       });
     }
+    if (section === 'mq') refreshMonitoringMqStats();
     if (section === 'network') refreshMonitoringNetworkStats();
+    if (section === 'memory') refreshMonitoringMemoryStats();
+  }
+
+  function refreshMonitoringMqStats() {
+    const summary = document.getElementById('monitoringMqSummary');
+    const host = document.getElementById('monitoringMqQueues');
+    if (!running || !wasmModule || !monitoringView) {
+      if (summary) summary.innerHTML = '<strong>Message Queues</strong><span>' +
+        (monitoringMqHasSnapshot ? 'Program disconnected · showing the last queue snapshot.' : 'Program disconnected · no MQ snapshot has been collected yet.') + '</span>';
+      return;
+    }
+    try {
+      const raw = wasmModule.ccall('flat_wasm_mq_stats_json', 'string', [], []);
+      const data = raw ? JSON.parse(raw) : null;
+      if (!data || !data.ok) throw new Error('MQ telemetry is unavailable');
+      monitoringMqLastSnapshot = Array.isArray(data.queues) ? data.queues : [];
+      monitoringMqHasSnapshot = true;
+      if (summary) summary.innerHTML = '<strong>Message Queues</strong><span>' + monitoringMqLastSnapshot.length +
+        ' active queue(s) · live runtime snapshot' + (data.truncated ? ' · display limited to first 64 queues' : '') + '</span>';
+      if (!host) return;
+      if (!monitoringMqLastSnapshot.length) {
+        host.innerHTML = '<p class="fleditor-monitoring-muted">No queues have been created in this run yet.</p>';
+        return;
+      }
+      host.innerHTML = monitoringMqLastSnapshot.map(function (q) {
+        const n = function (v) { return String(Number(v) || 0); };
+        return '<article><h3>Queue #' + n(q.id) + (q.isDlq ? ' · Dead Letter Queue' : '') + '</h3>' +
+          '<dl><dt>Capacity</dt><dd>' + n(q.capacity) + '</dd><dt>Ready</dt><dd>' + n(q.ready) + '</dd>' +
+          '<dt>In flight</dt><dd>' + n(q.inFlight) + '</dd><dt>Delayed retry</dt><dd>' + n(q.delayed) + '</dd>' +
+          '<dt>No reply</dt><dd>' + n(q.noReply) + '</dd><dt>Total / available</dt><dd>' + n(q.total) + ' / ' + n(q.available) + '</dd>' +
+          '<dt>Delivered</dt><dd>' + n(q.delivered) + '</dd><dt>ACK</dt><dd>' + n(q.acked) + '</dd>' +
+          '<dt>NACK</dt><dd>' + n(q.nacked) + '</dd><dt>Failed / panicked</dt><dd>' + n(q.failed) + ' / ' + n(q.panicked) + '</dd>' +
+          '<dt>Cancelled / retried</dt><dd>' + n(q.cancelled) + ' / ' + n(q.retried) + '</dd>' +
+          '<dt>Retry scheduled / promoted / exhausted</dt><dd>' + n(q.retryScheduled) + ' / ' + n(q.retryPromoted) + ' / ' + n(q.retryExhausted) + '</dd>' +
+          (q.isDlq ? '<dt>DLQ received / pending / requeued / discarded</dt><dd>' + n(q.dlqReceived) + ' / ' + n(q.dlqPending) + ' / ' + n(q.dlqRequeued) + ' / ' + n(q.dlqDiscarded) + '</dd>' : '') +
+          '</dl></article>';
+      }).join('');
+    } catch (error) {
+      if (summary) summary.innerHTML = '<strong>Message Queues</strong><span>Unable to read MQ telemetry: ' + String(error && error.message || error) + '</span>';
+    }
   }
 
   function refreshMonitoringNetworkStats() {
@@ -4879,6 +4923,110 @@
       }
     } catch (_e) {
       if (summary) summary.textContent = 'Live network statistics are unavailable.';
+    }
+  }
+
+  function updateMonitoringMemoryDisconnected() {
+    const summary = document.getElementById('monitoringMemorySummary');
+    if (!summary) return;
+    const detail = summary.querySelector('span');
+    if (detail) {
+      detail.textContent = monitoringMemoryHasSnapshot
+        ? 'Program disconnected · showing the last collected snapshot. ' +
+          'Scope: FlatL string-pool payloads and LIST/OBJECT backing arrays; not total WASM heap usage.'
+        : 'Program disconnected · live memory statistics are unavailable; no snapshot has been collected yet. ' +
+          'Scope: FlatL string-pool payloads and LIST/OBJECT backing arrays.';
+    }
+    const label = document.getElementById('monitorMemoryTimelineLabel');
+    if (label && monitoringMemoryHasSnapshot) label.textContent = 'Last run · ' + monitoringMemoryTimeline.length + ' samples';
+  }
+
+  function drawMonitoringMemoryTimeline() {
+    const canvas = document.getElementById('monitorMemoryTimeline');
+    if (!canvas || typeof canvas.getContext !== 'function') return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(240, Math.floor(rect.width || canvas.clientWidth || 480));
+    const height = 120;
+    const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    canvas.style.height = height + 'px';
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(ratio, ratio);
+    ctx.clearRect(0, 0, width, height);
+    const values = monitoringMemoryTimeline.map(function (sample) { return sample.bytes; });
+    if (!values.length) {
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--fl-text-muted').trim() || '#888';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Samples appear while a FlatL program is running', 8, 62);
+      return;
+    }
+    const max = Math.max(1, ...values);
+    const min = Math.min(0, ...values);
+    const plotTop = 8, plotBottom = height - 12, plotHeight = plotBottom - plotTop;
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--fl-border').trim() || '#888';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      const y = plotTop + (plotHeight * i / 2);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+    }
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--fl-accent').trim() || '#b7a77a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    values.forEach(function (value, index) {
+      const x = values.length === 1 ? width : (width * index / (values.length - 1));
+      const y = plotBottom - ((value - min) / (max - min || 1)) * plotHeight;
+      if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  function refreshMonitoringMemoryStats() {
+    const summary = document.getElementById('monitoringMemorySummary');
+    if (!running || !wasmModule || !monitoringView) {
+      if (!running) updateMonitoringMemoryDisconnected();
+      return;
+    }
+    try {
+      if (typeof wasmModule.ccall !== 'function') throw new Error('WASM ccall unavailable');
+      const raw = wasmModule.ccall('flat_wasm_memory_stats_json', 'string', [], []);
+      const stats = raw ? JSON.parse(raw) : null;
+      if (!stats || stats.scope !== 'value_storage_only') throw new Error('Memory stats unavailable');
+      const bytes = Math.max(0, Number(stats.currentBytes) || 0);
+      const stringBytes = Math.max(0, Number(stats.stringBytes) || 0);
+      const collectionBytes = Math.max(0, Number(stats.collectionBytes) || 0);
+      const values = {
+        monitorMemoryCurrent: formatMonitoringBytes(bytes),
+        monitorMemoryPeak: formatMonitoringBytes(stats.peakBytes),
+        monitorMemoryAllocated: formatMonitoringBytes(stats.totalAllocatedBytes),
+        monitorMemoryFreed: formatMonitoringBytes(stats.totalFreedBytes),
+        monitorMemoryStrings: formatMonitoringBytes(stringBytes),
+        monitorMemoryCollections: formatMonitoringBytes(collectionBytes),
+        monitorMemoryOther: formatMonitoringBytes(Math.max(0, bytes - stringBytes - collectionBytes)),
+        monitorMemoryActive: stats.activeAllocations,
+        monitorMemoryPeakActive: stats.peakAllocations,
+        monitorMemoryAllocCount: stats.allocationCount,
+        monitorMemoryFreeCount: stats.freeCount,
+        monitorMemoryFailures: stats.allocationFailures,
+      };
+      Object.keys(values).forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(values[id] == null ? 0 : values[id]);
+      });
+      monitoringMemoryHasSnapshot = true;
+      monitoringMemoryTimeline.push({ at: Date.now(), bytes: bytes });
+      if (monitoringMemoryTimeline.length > 60) monitoringMemoryTimeline.shift();
+      const detail = summary && summary.querySelector('span');
+      if (detail) detail.textContent = 'Live · exact allocator counters for FlatL string-pool payloads and LIST/OBJECT backing arrays. Not total WASM heap usage.';
+      const label = document.getElementById('monitorMemoryTimelineLabel');
+      if (label) label.textContent = monitoringMemoryTimeline.length + ' samples · ' + formatMonitoringBytes(bytes) + ' current';
+      drawMonitoringMemoryTimeline();
+    } catch (_e) {
+      if (summary) {
+        const detail = summary.querySelector('span');
+        if (detail) detail.textContent = 'Live memory statistics are unavailable. The dashboard only reports instrumented FlatL value-storage pools, not total WASM heap usage.';
+      }
     }
   }
 
@@ -5339,6 +5487,10 @@
       if (!wasmModule) return;
     }
     running = true;
+    monitoringMemoryTimeline = [];
+    monitoringMemoryHasSnapshot = false;
+    monitoringMqLastSnapshot = [];
+    monitoringMqHasSnapshot = false;
     updateMonitoringPanel();
     updateRunSaveButtons();
     if (fbDumpBtn) fbDumpBtn.disabled = true;
@@ -5656,8 +5808,14 @@
     }
     updateMonitoringPanel();
     window.setInterval(function () {
-      if (running && activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
+      if (!running) return;
+      if (activeMonitoringSection === 'mq') refreshMonitoringMqStats();
+      if (activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
+      if (activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
     }, 1000);
+    window.addEventListener('resize', function () {
+      if (activeMonitoringSection === 'memory' && monitoringMemoryHasSnapshot) drawMonitoringMemoryTimeline();
+    });
     if (dockResetLayoutBtn) {
       dockResetLayoutBtn.addEventListener('click', resetLayout);
     }

@@ -217,17 +217,8 @@
           </nav>
           <div id="monitoringView" class="fleditor-monitoring-content">
             <section class="fleditor-monitoring-section" data-monitoring-view="mq">
-              <div class="fleditor-monitoring-intro">
-                <strong>Message Queues</strong>
-                <span>MQ counters are available to FlatL programs through the queue statistics APIs. Runtime-wide queue enumeration is not exposed to the editor yet.</span>
-              </div>
-              <div class="fleditor-monitoring-api-grid">
-                <div><strong>Queue</strong><code>mq.stats(queue)</code></div>
-                <div><strong>Consumers</strong><code>mq.consumerStats(queue, taskId)</code></div>
-                <div><strong>Retries</strong><code>mq.retryStats(queue)</code></div>
-                <div><strong>Dead letters</strong><code>mq.dlqStats(queue)</code></div>
-              </div>
-              <p class="fleditor-monitoring-muted">A future runtime telemetry bridge will publish live queue snapshots here without requiring application code to print them.</p>
+              <div id="monitoringMqSummary" class="fleditor-monitoring-intro"><strong>Message Queues</strong><span>Live queue telemetry appears here while the FlatL program is running.</span></div>
+              <div id="monitoringMqQueues" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No queue snapshots collected yet.</p></div>
             </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="network" hidden>
               <div id="monitoringNetworkSummary" class="fleditor-monitoring-intro">Waiting for runtime network statistics…</div>
@@ -240,7 +231,38 @@
             </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="runtime" hidden><div class="fleditor-monitoring-intro"><strong>Runtime</strong><span>Runtime-wide telemetry is not currently exported by the WASM bridge.</span></div></section>
             <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden><div class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots are not currently exported to the editor.</span></div></section>
-            <section class="fleditor-monitoring-section" data-monitoring-view="memory" hidden><div class="fleditor-monitoring-intro"><strong>Memory</strong><span>Runtime memory telemetry is not currently exported to the editor.</span></div></section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="memory" hidden>
+              <div id="monitoringMemorySummary" class="fleditor-monitoring-intro">
+                <strong>FlatL value storage</strong>
+                <span>Waiting for a running program. Measurements cover string-pool payloads and LIST/OBJECT backing arrays, not the complete WASM heap.</span>
+              </div>
+              <div class="fleditor-monitoring-metric-grid" aria-label="Memory overview">
+                <article><span>Current tracked</span><strong id="monitorMemoryCurrent">—</strong><small>Live value-storage bytes</small></article>
+                <article><span>Peak tracked</span><strong id="monitorMemoryPeak">—</strong><small>High-water mark this run</small></article>
+                <article><span>Total allocated</span><strong id="monitorMemoryAllocated">—</strong><small>Cumulative bytes</small></article>
+                <article><span>Total freed</span><strong id="monitorMemoryFreed">—</strong><small>Cumulative bytes</small></article>
+              </div>
+              <div class="fleditor-monitoring-protocol-grid fleditor-monitoring-memory-breakdown">
+                <article><h3>Memory breakdown</h3><dl>
+                  <dt>String Pool</dt><dd id="monitorMemoryStrings">—</dd>
+                  <dt>Collection Pool</dt><dd id="monitorMemoryCollections">—</dd>
+                  <dt>Unclassified / pool overhead</dt><dd id="monitorMemoryOther">—</dd>
+                </dl></article>
+                <article><h3>Allocation statistics</h3><dl>
+                  <dt>Active allocations</dt><dd id="monitorMemoryActive">—</dd>
+                  <dt>Peak allocations</dt><dd id="monitorMemoryPeakActive">—</dd>
+                  <dt>Allocation calls</dt><dd id="monitorMemoryAllocCount">—</dd>
+                  <dt>Free calls</dt><dd id="monitorMemoryFreeCount">—</dd>
+                  <dt>Allocation failures</dt><dd id="monitorMemoryFailures">—</dd>
+                </dl></article>
+              </div>
+              <article class="fleditor-monitoring-chart-card">
+                <div class="fleditor-monitoring-chart-heading"><h3>Memory timeline</h3><span id="monitorMemoryTimelineLabel">No samples yet</span></div>
+                <canvas id="monitorMemoryTimeline" height="120" aria-label="Tracked memory usage over time"></canvas>
+                <div class="fleditor-monitoring-chart-legend"><span><i></i> Current tracked bytes</span><span>Rolling window · 60 samples</span></div>
+              </article>
+              <p class="fleditor-monitoring-muted">Measured scope: string-pool payloads and LIST/OBJECT backing arrays. This is not total WASM heap usage. VM scratch arrays, native-module buffers, network buffers and other libc allocations are not included. Values are exact within the instrumented pools; no subsystem estimates are mixed into these figures.</p>
+            </section>
           </div>
         </section>
       </div>

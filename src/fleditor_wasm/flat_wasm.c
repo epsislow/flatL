@@ -9,6 +9,7 @@
 #include "fgir.h"
 #include "vm.h"
 #include "flat_runtime.h"
+#include "flat_mem_stats.h"
 #include "flat_runtime_tcp.h"
 #include "flat_runtime_virtual_tcp.h"
 #include "flat_runtime_virtual_udp.h"
@@ -29,6 +30,7 @@
 #define FLAT_WASM_FB_PATH "/fleditor_out.fb"
 
 static int g_last_termination;
+static FlatMemAllocatorStats g_memory_stats;
 
 /* FLEditor owns a separate long-lived runtime for its optional Remote Tunnel
  * connection. It is intentionally independent from the short-lived runtime
@@ -527,6 +529,36 @@ int flat_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enable
     return rc;
 }
 
+const char *flat_wasm_mq_stats_json(void) {
+    static char json[65536];
+    FlatRuntimeMqTelemetry items[64];
+    size_t count = 0, i, used = 0;
+    int rc = flat_runtime_wasm_mq_telemetry(items, 64, &count);
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":%s,\"truncated\":%s,\"queues\":[",
+        rc == 0 ? "true" : (rc == -2 ? "true" : "false"), rc == -2 ? "true" : "false");
+    if (count > 64) count = 64;
+    for (i = 0; i < count && used < sizeof json; ++i) {
+        const FlatRuntimeMqTelemetry *q = &items[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%llu,\"capacity\":%llu,\"ready\":%llu,\"inFlight\":%llu,\"delayed\":%llu,\"noReply\":%llu,\"total\":%llu,\"available\":%llu,\"delivered\":%llu,\"acked\":%llu,\"nacked\":%llu,\"failed\":%llu,\"panicked\":%llu,\"cancelled\":%llu,\"retried\":%llu,\"retryScheduled\":%llu,\"retryPromoted\":%llu,\"retryExhausted\":%llu,\"dlqReceived\":%llu,\"dlqPending\":%llu,\"dlqRequeued\":%llu,\"dlqDiscarded\":%llu,\"isDlq\":%s}",
+            i ? "," : "", (unsigned long long)q->id,
+            (unsigned long long)q->capacity, (unsigned long long)q->ready,
+            (unsigned long long)q->in_flight, (unsigned long long)q->delayed,
+            (unsigned long long)q->no_reply, (unsigned long long)q->total,
+            (unsigned long long)q->available, (unsigned long long)q->delivered,
+            (unsigned long long)q->acked, (unsigned long long)q->nacked,
+            (unsigned long long)q->failed, (unsigned long long)q->panicked,
+            (unsigned long long)q->cancelled, (unsigned long long)q->retried,
+            (unsigned long long)q->retry_scheduled, (unsigned long long)q->retry_promoted,
+            (unsigned long long)q->retry_exhausted, (unsigned long long)q->dlq_received,
+            (unsigned long long)q->dlq_pending, (unsigned long long)q->dlq_requeued,
+            (unsigned long long)q->dlq_discarded, q->is_dead_letter_queue ? "true" : "false");
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
+}
+
 const char *flat_wasm_virtual_net_stats_json(void) {
     static char json[768];
     FlatVirtualNetStats stats;
@@ -814,6 +846,8 @@ int flat_wasm_run(const uint8_t *fb, size_t len, char *err, size_t err_sz) {
     FlatVmOptions opts;
     memset(&run_result, 0, sizeof run_result);
     flat_wasm_fill_vm_opts(&opts);
+    flat_mem_allocator_stats_reset(&g_memory_stats);
+    opts.memory_stats = &g_memory_stats;
     g_last_panic_msg[0] = '\0';
     g_run_cancel_requested = 0;
     g_run_active = 1;
@@ -846,6 +880,31 @@ const char *flat_wasm_get_last_panic(void) {
 
 const char *flat_wasm_toolchain_version(void) {
     return FLAT_TOOLCHAIN_VERSION;
+}
+
+/* Snapshot of FlatL value-storage allocations observed by the string and collection pools.
+ * This is intentionally not advertised as total WASM/native heap usage. */
+const char *flat_wasm_memory_stats_json(void) {
+    static _Thread_local char buf[768];
+    snprintf(buf, sizeof buf,
+        "{\"scope\":\"value_storage_only\",\"currentBytes\":%llu,"
+        "\"peakBytes\":%llu,\"totalAllocatedBytes\":%llu,"
+        "\"totalFreedBytes\":%llu,\"activeAllocations\":%llu,"
+        "\"peakAllocations\":%llu,\"allocationCount\":%llu,"
+        "\"freeCount\":%llu,\"allocationFailures\":%llu,"
+        "\"stringBytes\":%llu,\"collectionBytes\":%llu}",
+        (unsigned long long)g_memory_stats.current_bytes,
+        (unsigned long long)g_memory_stats.peak_bytes,
+        (unsigned long long)g_memory_stats.total_allocated_bytes,
+        (unsigned long long)g_memory_stats.total_freed_bytes,
+        (unsigned long long)g_memory_stats.active_allocations,
+        (unsigned long long)g_memory_stats.peak_allocations,
+        (unsigned long long)g_memory_stats.allocation_count,
+        (unsigned long long)g_memory_stats.free_count,
+        (unsigned long long)g_memory_stats.allocation_failures,
+        (unsigned long long)g_memory_stats.string_bytes,
+        (unsigned long long)g_memory_stats.collection_bytes);
+    return buf;
 }
 
 const char *flat_wasm_mods(void) {

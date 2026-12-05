@@ -724,6 +724,35 @@ body.fleditor-resize-active * {
 .fleditor-monitoring-protocol-grid dt { color: var(--fl-text-muted); }
 .fleditor-monitoring-protocol-grid dd { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 .fleditor-monitoring-protocol-grid article > p { margin-bottom: 0; }
+.fleditor-monitoring-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+  margin-top: 0.7rem;
+}
+.fleditor-monitoring-metric-grid article,
+.fleditor-monitoring-chart-card {
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 5px;
+  background: var(--fl-panel-bg, var(--fl-surface));
+}
+.fleditor-monitoring-metric-grid article { display: flex; flex-direction: column; gap: 0.25rem; }
+.fleditor-monitoring-metric-grid article > span,
+.fleditor-monitoring-metric-grid small,
+.fleditor-monitoring-chart-heading span,
+.fleditor-monitoring-chart-legend { color: var(--fl-text-muted); font-size: 0.74rem; }
+.fleditor-monitoring-metric-grid strong { font: 600 1.15rem ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fleditor-monitoring-metric-grid small { line-height: 1.35; }
+.fleditor-monitoring-memory-breakdown { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.fleditor-monitoring-chart-card { margin-top: 0.7rem; }
+.fleditor-monitoring-chart-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 0.7rem; }
+.fleditor-monitoring-chart-heading h3 { margin: 0; font-size: 0.82rem; }
+.fleditor-monitoring-chart-heading span { text-align: right; }
+.fleditor-monitoring-chart-card canvas { display: block; width: 100%; height: 120px; margin-top: 0.45rem; }
+.fleditor-monitoring-chart-legend { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+.fleditor-monitoring-chart-legend i { display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 50%; background: var(--fl-accent, #b7a77a); }
 #fbDumpConnection { margin: 0.4rem 0.55rem; width: fit-content; }
 
 

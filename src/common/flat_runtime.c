@@ -694,6 +694,10 @@ static void runtime_idle_wait_ms(uint64_t delay_ms) {
     }
 #endif
 }
+#ifdef FLAT_WASM_BUILD
+static FlatRuntime *runtime_wasm_active_mq_runtime;
+#endif
+
 static FlatRuntimeMqEntry *runtime_mq_find_locked(FlatRuntime *runtime, FlatMqId id);
 static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode *bc,
                                         const FlatVmOptions *opts, const char *entry_label,
@@ -8853,6 +8857,53 @@ static int runtime_wasm_prune_closed_subscriptions(FlatRuntime *runtime) {
 }
 #endif
 
+#ifdef FLAT_WASM_BUILD
+int flat_runtime_wasm_mq_telemetry(FlatRuntimeMqTelemetry *out_items,
+                                   size_t capacity, size_t *out_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    FlatRuntimeMqEntry *entry;
+    size_t count = 0;
+    if (out_count) *out_count = 0;
+    if (!runtime || !out_count || (capacity && !out_items)) return -1;
+    runtime_lock(runtime);
+    for (entry = runtime->mq_queues; entry; entry = entry->next) {
+        FlatRuntimeMqTelemetry item;
+        FlatMqState state;
+        FlatMqConsumerStats consumers;
+        FlatMqRetryStats retry;
+        FlatMqDlqStats dlq;
+        memset(&item, 0, sizeof item);
+        item.id = entry->id;
+        if (flat_mq_state(entry->queue, &state) == 0) {
+            item.capacity = state.capacity; item.ready = state.ready;
+            item.in_flight = state.in_flight; item.delayed = state.delayed;
+            item.no_reply = state.no_reply; item.total = state.total;
+            item.available = state.available;
+        }
+        if (flat_mq_consumer_stats_total(entry->queue, &consumers) == 0) {
+            item.delivered = consumers.delivered; item.acked = consumers.acked;
+            item.nacked = consumers.nacked; item.failed = consumers.failed;
+            item.panicked = consumers.panicked; item.cancelled = consumers.cancelled;
+            item.retried = consumers.retried;
+        }
+        if (flat_mq_retry_stats(entry->queue, &retry) == 0) {
+            item.retry_scheduled = retry.scheduled; item.retry_promoted = retry.promoted;
+            item.retry_exhausted = retry.exhausted;
+        }
+        if (flat_mq_dlq_stats(entry->queue, &dlq) == 0) {
+            item.dlq_received = dlq.received; item.dlq_pending = dlq.pending;
+            item.dlq_requeued = dlq.requeued; item.dlq_discarded = dlq.discarded;
+        }
+        item.is_dead_letter_queue = runtime_mq_is_dlq_locked(runtime, entry->id);
+        if (count < capacity) out_items[count] = item;
+        ++count;
+    }
+    runtime_unlock(runtime);
+    *out_count = count;
+    return count > capacity ? -2 : 0;
+}
+#endif
+
 /* One-shot host helper used by environments (such as FLEditor WASM) that need
  * FlatL Task/Channel natives without exposing the full runtime lifecycle API. */
 int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts,
@@ -8889,6 +8940,7 @@ int flat_runtime_run_scheduled(const FlatBytecode *bc, const FlatVmOptions *opts
         goto done;
     }
 #ifdef FLAT_WASM_BUILD
+    runtime_wasm_active_mq_runtime = runtime;
     if (runtime_wasm_virtual_net_enabled || runtime_wasm_tcp_remote_attach ||
         runtime_wasm_udp_remote_attach) {
         FlatVirtualNet *network = runtime_wasm_virtual_net_get();
@@ -9073,6 +9125,9 @@ cleanup:
                                        runtime_wasm_udp_remote_context);
         wasm_remote_udp_attached = 0;
     }
+#endif
+#ifdef FLAT_WASM_BUILD
+    if (runtime_wasm_active_mq_runtime == runtime) runtime_wasm_active_mq_runtime = NULL;
 #endif
     if (flat_runtime_destroy(runtime) != 0) {
         cleanup_rc = -1;

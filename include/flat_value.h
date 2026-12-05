@@ -66,9 +66,11 @@ typedef struct {
 typedef struct FlatStringPool FlatStringPool;
 typedef struct FlatCollectionPool FlatCollectionPool;
 typedef struct FlatMemLiveStats FlatMemLiveStats;
+typedef struct FlatMemAllocatorStats FlatMemAllocatorStats;
 
 FlatStringPool *flat_pool_create(void);
 void flat_pool_destroy(FlatStringPool *pool);
+void flat_pool_set_allocator_stats(FlatStringPool *pool, FlatMemAllocatorStats *stats);
 
 int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uint32_t *out_id);
 int flat_pool_alloc_empty(FlatStringPool *pool, uint32_t *out_id);
@@ -113,6 +115,7 @@ void flat_value_release(FlatCollectionPool *coll, FlatStringPool *pool, const Fl
 FlatCollectionPool *flat_coll_create(void);
 void flat_coll_destroy(FlatCollectionPool *pool);
 void flat_coll_set_live_stats(FlatCollectionPool *pool, FlatMemLiveStats *stats);
+void flat_coll_set_allocator_stats(FlatCollectionPool *pool, FlatMemAllocatorStats *stats);
 void flat_coll_reap_idle(FlatCollectionPool *pool, FlatStringPool *str_pool);
 int flat_coll_live_list_count(const FlatCollectionPool *pool);
 int flat_coll_live_object_count(const FlatCollectionPool *pool);

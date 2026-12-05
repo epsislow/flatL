@@ -4261,3 +4261,14 @@ Validation: `make -j2` PASS; `bin/run_tests flvm[179] -e` PASS (1/1).
 - `NO_REPLY` remains part of total capacity and prevents close. `mq.drop()` still removes READY only.
 - Extended `flvm#179` core coverage for the one-shot transition and NO_REPLY capacity accounting.
 - Public NO_REPLY inspection/recovery natives (`getNRs`, `getById`, `requeue`, `discard`) remain pending. Direct `mq.receive()` terminal tracking follows with the blocking receive implementation.
+
+
+## Memory Telemetry Core — Archive 612 (2026-12-05)
+
+- Added shared `FlatMemAllocatorStats` counters and attached them to the VM's string and collection pools. The shared sink is propagated through `FlatVmOptions` and the `FlatVm` handle, so cooperative scheduler tasks contribute to one run snapshot.
+- Instrumented string-pool owner/payload allocations, append growth, release and teardown; instrumented collection-pool owner storage and dynamic LIST/OBJECT backing arrays, growth and teardown.
+- Exported `flat_wasm_memory_stats_json()` and added it to the explicit Emscripten export list. The snapshot reports current/peak tracked bytes, cumulative allocation/free bytes, active/peak allocation counts, allocation/free counts, failures and string/collection breakdown.
+- The snapshot scope is deliberately `value_storage_only`; it does not claim to measure the full WASM heap or all native allocations. The Memory panel now explains this scope. Dashboard rendering and timeline remain the next stage.
+- Added `flvm#212` coverage for string allocation, append/reallocation, release, list/object backing storage, failure counters, balanced teardown, and propagation through the cooperative runtime scheduler.
+
+Validation: `make -s flvm` PASS; `bin/run_tests flvm[212] -v` PASS (1/1); `make -s fleditor-monitoring-smoke` PASS. `emcc` is unavailable in this environment, so the actual WASM rebuild remains pending Emscripten validation.

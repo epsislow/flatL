@@ -1,0 +1,5 @@
+#main
+  message = 'a string value that exceeds the inline string storage threshold'
+  items = [1, 2, 3, 4]
+  metadata = { name: 'memory telemetry', enabled: true }
+  OK

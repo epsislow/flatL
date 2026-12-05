@@ -1,5 +1,6 @@
 #include "flat_number.h"
 #include "flat_value.h"
+#include "flat_mem_stats.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@ struct FlatStringPool {
     int free_n;
     int live_count; /* in_use slots (owned + slice views), always <= FLAT_POOL_MAX_SLOTS */
     size_t total_bytes; /* owned bytes currently live */
+    FlatMemAllocatorStats *allocator_stats;
 };
 
 FlatStringPool *flat_pool_create(void) {
@@ -35,9 +37,17 @@ void flat_pool_destroy(FlatStringPool *pool) {
         PoolSlot *s = &pool->slots[i];
         if (s->in_use && s->parent_id < 0 && s->data) {
             free(s->data);
+            flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, s->len);
         }
     }
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, sizeof *pool);
     free(pool);
+}
+
+void flat_pool_set_allocator_stats(FlatStringPool *pool, FlatMemAllocatorStats *stats) {
+    if (!pool || pool->allocator_stats == stats) return;
+    pool->allocator_stats = stats;
+    flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_STRING, sizeof *pool);
 }
 
 static int pool_slot_active(const FlatStringPool *pool, int id) {
@@ -118,6 +128,7 @@ static void pool_slot_free(FlatStringPool *pool, int id) {
     if (parent < 0) {
         if (s->data) {
             free(s->data);
+            flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, s->len);
         }
         if (pool->total_bytes >= s->len) {
             pool->total_bytes -= s->len;
@@ -162,19 +173,20 @@ int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uin
     if (!pool || !data || !out_id || len == 0) {
         return -1;
     }
-    if (len > FLAT_POOL_MAX_CHUNK || pool->total_bytes + len > FLAT_POOL_MAX_TOTAL) {
-        return -1;
-    }
-    if (pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+    if (len > FLAT_POOL_MAX_CHUNK || pool->total_bytes + len > FLAT_POOL_MAX_TOTAL ||
+        pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     copy = malloc(len);
     if (!copy) {
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     memcpy(copy, data, len);
     if (pool_slot_take(pool, &id) != 0) {
         free(copy);
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     s = &pool->slots[id];
@@ -182,6 +194,7 @@ int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uin
     s->len = len;
     s->refcnt = 0; /* first bind comes from flat_value_retain */
     pool->total_bytes += len;
+    flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, len);
     *out_id = id;
     return 0;
 }
@@ -194,9 +207,11 @@ int flat_pool_alloc_empty(FlatStringPool *pool, uint32_t *out_id) {
         return -1;
     }
     if (pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     if (pool_slot_take(pool, &id) != 0) {
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     s = &pool->slots[id];
@@ -224,6 +239,7 @@ int flat_pool_clear_owned(FlatStringPool *pool, uint32_t id) {
             pool->total_bytes = 0;
         }
         free(s->data);
+        flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, s->len);
         s->data = NULL;
     }
     s->len = 0;
@@ -246,14 +262,16 @@ int flat_pool_append(FlatStringPool *pool, uint32_t id, const void *data, size_t
     }
     grown = realloc(s->data, s->len + len);
     if (!grown) {
+        flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
     memcpy(grown + s->len, data, len);
-    if (!s->data) {
-        pool->total_bytes += len;
-    } else {
-        pool->total_bytes += len;
-    }
+    pool->total_bytes += len;
+    if (!s->data && s->len == 0)
+        flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, len);
+    else
+        flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+                                  s->len, s->len + len);
     s->data = grown;
     s->len += len;
     return 0;

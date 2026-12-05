@@ -10,6 +10,8 @@ const js = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor.js'),
 const layout = fs.readFileSync(path.join(repo, 'docs/fleditor_site/js/fleditor-layout.js'), 'utf8');
 const css = fs.readFileSync(path.join(repo, 'docs/fleditor_site/css/fleditor.css'), 'utf8');
 const doc = fs.readFileSync(path.join(repo, 'doc_src/FLEDITOR.md'), 'utf8');
+const wasmBridge = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), 'utf8');
+const wasmMake = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
 
 function assert(ok, message) {
   if (!ok) throw new Error('monitoring_panel_smoke: ' + message);
@@ -18,6 +20,19 @@ function assert(ok, message) {
 assert((html.match(/id="fbViewerPanel"/g) || []).length === 1, 'there must be exactly one resizable Monitoring panel');
 assert(html.includes('id="monitoringConnection"') && html.includes('id="monitoringConnectionText"'), 'runtime connection LED must exist');
 assert(html.includes('id="monitoringSections"') && html.includes('id="monitoringView"'), 'section selector and content host must exist');
+assert(html.includes('Measured scope: string-pool payloads and LIST/OBJECT backing arrays.'), 'Memory view must disclose the exact telemetry scope');
+for (const id of ['monitorMemoryCurrent', 'monitorMemoryPeak', 'monitorMemoryAllocated', 'monitorMemoryFreed', 'monitorMemoryStrings', 'monitorMemoryCollections', 'monitorMemoryActive', 'monitorMemoryPeakActive', 'monitorMemoryAllocCount', 'monitorMemoryFreeCount', 'monitorMemoryFailures', 'monitorMemoryTimeline']) {
+  assert(html.includes('id=\"' + id + '\"'), 'Memory dashboard is missing ' + id);
+}
+assert(html.includes('id="monitoringMqSummary"') && html.includes('id="monitoringMqQueues"'), 'MQ dashboard must have live summary and queue host');
+assert(!html.includes('mq.stats(queue)') && !html.includes('mq.consumerStats(queue, taskId)'), 'MQ view must not be API documentation');
+assert(js.includes("wasmModule.ccall('flat_wasm_mq_stats_json'"), 'MQ view must read runtime-wide WASM queue snapshots');
+assert(js.includes('monitoringMqLastSnapshot') && js.includes('retryScheduled') && js.includes('dlqReceived'), 'MQ dashboard must retain queue, retry and DLQ telemetry');
+assert(wasmBridge.includes('flat_wasm_mq_stats_json') && wasmMake.includes('_flat_wasm_mq_stats_json'), 'MQ telemetry JSON API must be exported by WASM');
+assert(js.includes("wasmModule.ccall('flat_wasm_memory_stats_json'"), 'Memory view must read live WASM allocator statistics');
+assert(js.includes('monitoringMemoryTimeline.length > 60'), 'Memory timeline must be bounded to 60 samples');
+assert(js.includes('Program disconnected · showing the last collected snapshot.'), 'Memory view must retain and label its last snapshot while stopped');
+assert(wasmBridge.includes('flat_wasm_memory_stats_json') && wasmMake.includes('_flat_wasm_memory_stats_json'), 'Memory telemetry JSON API must be exported by the WASM bridge');
 for (const section of ['mq', 'network', 'runtime', 'tasks', 'memory']) {
   assert(html.includes('data-monitoring-section="' + section + '"'), 'missing ' + section + ' selector');
   assert(html.includes('data-monitoring-view="' + section + '"'), 'missing ' + section + ' view');
@@ -35,6 +50,8 @@ assert(js.includes("setFbViewerOpen(true);"), 'run path must open the monitoring
 assert(js.includes("panelRect.bottom - clientY"), 'panel resize must use the resized panel bounds');
 assert(!layout.includes('if (out.fbViewerOpen) out.terminalOpen = false'), 'terminal and monitoring panels must be independently open');
 assert(css.includes('.fleditor-monitoring-tabs') && css.includes('.fleditor-monitoring-content'), 'monitoring panel styles must exist');
+assert(css.includes('.fleditor-monitoring-metric-grid') && css.includes('.fleditor-monitoring-chart-card'), 'Memory dashboard styles must exist');
 assert(doc.includes('Monitoring never switches to the bytecode dump'), 'FLEditor docs must document independent stopped-state Monitoring');
 assert(doc.includes('opens a separate bytecode-viewer dialog'), 'FLEditor docs must document independent FbDump dialog');
+assert(doc.includes('rolling 60-sample timeline') && doc.includes('does not mix estimates with measured values'), 'FLEditor docs must describe Memory dashboard behavior and measurement scope');
 console.log('OK: FLEditor Monitoring panel contract smoke');

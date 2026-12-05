@@ -802,6 +802,21 @@ int flat_mq_consumer_stats(FlatMq *q, uint64_t consumer_id, FlatMqConsumerStats 
     return 0;
 }
 
+int flat_mq_consumer_stats_total(FlatMq *q, FlatMqConsumerStats *out_stats) {
+    FlatMqConsumerCounter *counter;
+    if (!q || !out_stats) return -1;
+    memset(out_stats, 0, sizeof *out_stats);
+    flat_mutex_lock(&q->mutex);
+    for (counter = q->consumers; counter; counter = counter->next) {
+#define MQ_SUM(field) do { uint64_t v = counter->stats.field; out_stats->field = UINT64_MAX - out_stats->field < v ? UINT64_MAX : out_stats->field + v; } while (0)
+        MQ_SUM(delivered); MQ_SUM(acked); MQ_SUM(nacked); MQ_SUM(failed);
+        MQ_SUM(panicked); MQ_SUM(cancelled); MQ_SUM(no_reply); MQ_SUM(retried);
+#undef MQ_SUM
+    }
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
 int flat_mq_retry_stats(FlatMq *q, FlatMqRetryStats *out_stats) {
     if (!q || !out_stats) return -1;
     flat_mutex_lock(&q->mutex);

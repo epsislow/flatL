@@ -91,6 +91,7 @@ typedef struct {
     uint32_t var_slots_max;
     int var_count;
     FlatMemLiveStats live;
+    FlatMemAllocatorStats *memory_stats;
     CallFrame calls[VM_MAX_CALL];
     int call_sp;
     ForeachFrame loops[VM_MAX_FOREACH];
@@ -263,6 +264,9 @@ static int vm_state_initialize(VmState *st, const FlatBytecode *bc,
     scratch_n = st->var_slots_max > 0 ? st->var_slots_max : 1u;
     st->pool = flat_pool_create();
     st->coll = flat_coll_create();
+    st->memory_stats = opts ? opts->memory_stats : NULL;
+    flat_pool_set_allocator_stats(st->pool, st->memory_stats);
+    flat_coll_set_allocator_stats(st->coll, st->memory_stats);
     flat_mem_stats_init(&st->live);
     st->vcx = flat_vcx_runtime_create(scratch_n);
     st->csv = flat_csv_runtime_create();

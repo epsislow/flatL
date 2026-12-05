@@ -24,3 +24,7 @@ Provide one extensible, resizable Monitoring panel for all runtime observability
 ## Implementation
 
 Implemented the consolidated panel shell, runtime status LED, section navigation, stopped-state FB Dump reuse, Network TCP/UDP live snapshot, independent Terminal/Monitoring layout state, resize handling, docs, and smoke coverage.
+
+## Memory telemetry core update
+
+The first Memory Telemetry Core implementation is documented in `plans/136_MEMORY_TELEMETRY_CORE.md`. The WASM bridge now exports `flat_wasm_memory_stats_json()` with exact counters for FlatL string-pool and LIST/OBJECT backing storage. Its scope is explicitly `value_storage_only`; it is not total WASM heap usage. The Memory UI remains an extension point until the separate dashboard stage renders these counters and their scope.

@@ -129,6 +129,7 @@ int flat_mq_copy_ready_at(FlatMq *queue, size_t index, FlatCollectionPool *desti
 size_t flat_mq_drop_ready(FlatMq *queue);
 int flat_mq_state(FlatMq *queue, FlatMqState *out_state);
 int flat_mq_consumer_stats(FlatMq *queue, uint64_t consumer_id, FlatMqConsumerStats *out_stats);
+int flat_mq_consumer_stats_total(FlatMq *queue, FlatMqConsumerStats *out_stats);
 int flat_mq_retry_stats(FlatMq *queue, FlatMqRetryStats *out_stats);
 int flat_mq_dlq_stats(FlatMq *queue, FlatMqDlqStats *out_stats);
 int flat_mq_send_lock(FlatMq *queue, uint64_t owner_id);

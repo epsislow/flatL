@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 212
+desc = "Tracked value-storage allocator telemetry reports live, peak, cumulative and failure counters"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/memory_telemetry.fb {root}/test/cases/flvm/212_memory_telemetry_core/program.fl && make -s test-memory-telemetry-core TEST_BIN={tmp}/memory_telemetry_test && {tmp}/memory_telemetry_test {tmp}/memory_telemetry.fb"
+expect_exit = 0
+stdout_contains = "memory-telemetry-core-ok"

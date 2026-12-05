@@ -5,12 +5,21 @@
 #include "flat_virtual_net.h"
 #include "vm.h"
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct FlatRuntime FlatRuntime;
+typedef struct FlatRuntimeMqTelemetry {
+    uint64_t id;
+    uint64_t capacity, ready, in_flight, delayed, no_reply, total, available;
+    uint64_t delivered, acked, nacked, failed, panicked, cancelled, retried;
+    uint64_t retry_scheduled, retry_promoted, retry_exhausted;
+    uint64_t dlq_received, dlq_pending, dlq_requeued, dlq_discarded;
+    int is_dead_letter_queue;
+} FlatRuntimeMqTelemetry;
 #ifdef FLAT_WASM_BUILD
 typedef struct FlatRuntimeVirtualTcp FlatRuntimeVirtualTcp;
 typedef struct FlatRuntimeVirtualUdp FlatRuntimeVirtualUdp;
@@ -80,6 +89,8 @@ int flat_runtime_wasm_set_tcp_remote_hooks(
 int flat_runtime_wasm_set_udp_remote_hooks(
         FlatRuntimeWasmUdpRemoteAttach attach,
         FlatRuntimeWasmUdpRemoteDetach detach, void *context);
+int flat_runtime_wasm_mq_telemetry(FlatRuntimeMqTelemetry *out_items,
+                                   size_t capacity, size_t *out_count);
 int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
                                             int *out_enabled, int *out_tcp_enabled,
                                             int *out_udp_enabled);
