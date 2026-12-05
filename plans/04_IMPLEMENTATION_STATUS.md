@@ -4319,3 +4319,21 @@ sanitizer, WASM and portability validation remains pending.
   termination and successful close by the remaining owner.
 
 Validation: `make -j2` PASS; `bin/run_tests flvm[217] -v -e` PASS (1/1).
+
+## MQ V1 — Archive 643: competing-consumer and settlement cleanup regression
+
+- Added `flvm#219`: two producers publish 64 total messages into a bounded
+  capacity-three queue; four competing consumers each receive and ACK 16.
+- Consumers send a completion marker only after all deliveries have been
+  ACKed, then remain alive briefly. The parent consumes all four markers and
+  cancels the consumers, verifying that post-ACK cancellation does not create
+  NO_REPLY records for settled messages.
+- The test verifies all four queue occupancy counters are zero and runs once
+  cooperatively plus eight fresh four-worker native worker-pool runtimes.
+- No runtime implementation or public API change was needed.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[219] -v -e` PASS (1/1).
+This deterministic ACK-before-cancellation ordering does not claim to cover
+simultaneous ACK/cancellation at the exact settlement boundary. Allocation
+fault sweeps, that race, sanitizer coverage for this workload and WASM remain
+pending.

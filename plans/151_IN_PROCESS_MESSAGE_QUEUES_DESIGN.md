@@ -856,3 +856,30 @@ This is focused deterministic regression coverage, not a proof of all possible
 interleavings. ACK-vs-cancellation at the exact settlement boundary,
 receive-vs-receive contention, multi-consumer stress, allocation-fault sweeps,
 ASan/UBSan/TSan and WASM/browser validation remain in Phase C.
+
+## 16. Archive 643 — Phase C2: competing consumers and post-settlement cancellation
+
+Archive 643 adds a focused multi-consumer regression without changing the MQ
+runtime implementation or public API:
+
+- Two producers each publish 32 messages into a bounded capacity-three queue.
+- Four competing consumers each receive and ACK 16 messages.
+- Every consumer reports completion only after all 16 ACKs; the parent waits
+  for all four completion messages before cancelling the still-live consumers.
+- This exercises the terminal cleanup path after successful settlement and
+  verifies that cancellation does not turn already-ACKed deliveries into
+  NO_REPLY.
+- The test requires all consumer tasks to finish their complete receive loops
+  and verifies READY, IN_FLIGHT, NO_REPLY and total occupancy are all zero.
+- The same workload runs once cooperatively and in eight fresh four-worker
+  native worker-pool runtimes.
+
+This covers competing receive operations and the deterministic
+ACK-before-cancellation ordering. It is not a test of simultaneous ACK and
+cancellation at the exact same instruction boundary. Allocation-fault sweeps,
+that exact race, sanitizer runs for this new workload, and WASM/browser
+validation remain outstanding.
+
+Validation: `make -j2` PASS; `bin/run_tests flvm[219] -v -e` PASS. The test
+executes 64 deliveries per runtime, with four consumers and eight repeated
+native worker-pool runs.
