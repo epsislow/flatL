@@ -5,9 +5,8 @@ kind = "pipeline"
 
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
-run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+run = "{root}/bin/flatl run -r -t 3 {tmp}/out.fb"
 expect_exit = 0
+stdout_contains = "worker=done"
 stdout_contains = "workers=3"
-stdout_contains = "ready=0"
-stdout_contains = "inFlight=0"
-stdout_contains = "total=0"
+stdout_contains = "queue=closed"

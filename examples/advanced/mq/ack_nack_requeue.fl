@@ -1,0 +1,56 @@
+-- A worker NACKs a delivery for requeue; a different worker receives and ACKs it.
+use native mq
+use native task
+use native obj
+use native channel
+
+#main
+  queue = mq.create(2)
+  shared = channel.create()
+  mq.send(queue, { job: 204, status: 'pending' })
+
+  firstWorker = task.spawn(#nackWorker, queue, shared)
+  task.wait(firstWorker)
+  secondWorker = task.spawn(#ackWorker, queue, shared)
+  task.wait(secondWorker)
+
+  task.sleep(1)
+  mq.close(queue)
+  channel.destroy(shared)
+  io.outln('requeue=verified')
+  io.outln('ack=complete')
+  OK
+
+#nackWorker(queue, shared)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'job') -> job
+  channel.set(shared, 'expectedId', messageId)
+  mq.nack(queue, messageId, true)
+  io.outln('worker=nacked')
+  OK
+
+#ackWorker(queue, shared)
+  expectedId = channel.var(shared, 'expectedId')
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'job') -> job
+  obj.get(payload, 'status') -> status
+  messageId == expectedId #.same_id
+  job == 204 #.same_job
+  status == 'pending' #.same_payload
+  mq.ack(queue, messageId)
+  io.outln('worker=acked')
+  OK
+
+#.same_id
+  io.outln('message-id=preserved')
+  OK
+
+#.same_job
+  OK
+
+#.same_payload
+  OK

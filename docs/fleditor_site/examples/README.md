@@ -71,3 +71,7 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 | `task_lifecycle/graceful_shutdown.fl` | `task.shutdown()` requests application-wide graceful shutdown |
 
 | `memory_pool_footprint.fl` | staged STRING / LIST / OBJECT allocation and release workload for the FLEditor Memory monitor; inspect each printed phase in the timeline |
+
+| `advanced/mq/worker_pool.fl` | Three competing Task workers consume messages from one MQ queue, inspect OBJECT payloads and ACK each delivery |
+| `advanced/mq/publisher_subscribers.fl` | Broadcasts each event to three independent subscriber queues; each subscriber receives and ACKs both events |
+| `advanced/mq/ack_nack_requeue.fl` | One worker NACKs with requeue and a different worker verifies the same message ID/payload before ACK |

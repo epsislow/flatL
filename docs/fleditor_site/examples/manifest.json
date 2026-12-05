@@ -53,6 +53,9 @@
     "csv_object_roundtrip.fl",
     "mem_resource_audit.fl",
     "io_capture_report.fl",
-    "memory_pool_footprint.fl"
+    "memory_pool_footprint.fl",
+    "advanced/mq/worker_pool.fl",
+    "advanced/mq/publisher_subscribers.fl",
+    "advanced/mq/ack_nack_requeue.fl"
   ]
 }

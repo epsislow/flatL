@@ -4673,3 +4673,23 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added `flvm/022_runtime_cli_channel_integration`: executes a real Task + Channel FlatL program through `flvm -r`, `flvm -r -t 4`, and `flatl crun -r -t 4`, comparing complete output. No C launcher is compiled.
 - Documented why C harnesses for runtime lifecycle, shutdown state transitions, direct Channel ownership/transaction APIs, worker fault injection, and wait-graph inspection remain necessary.
 - Established migration rule: future user-facing MQ/Sync/HTTP scenarios use the public CLI; retain C tests only for white-box/runtime API coverage.
+
+
+## Archive 664 — Advanced MQ Worker Pool
+
+- Added a runnable native example with three competing Task workers consuming
+  messages from one bounded MQ queue and ACKing their own deliveries.
+- Added independent `exs_mq#1` regression, executed through the public
+  `flatl run -r -t 3` CLI after bytecode compilation; no C launcher is used.
+- Added an independent FLEditor copy and registered it in the examples manifest.
+- Added native usage instructions and clarified competing-consumer semantics.
+- Validation: `bin/flatl crun -r -t 3 examples/advanced/mq/worker_pool.fl`;
+  `bin/run_tests exs_mq -v -e`.
+- See `plans/165_ADVANCED_MQ_WORKER_POOL.md`.
+
+## Archive 665 — Advanced MQ subscribers and recovery
+
+- Added a publisher/subscribers example using one independent queue per subscriber, explicitly documenting that a shared MQ queue implements competing consumers rather than broadcast.
+- Added ACK/NACK recovery: a first worker NACKs with requeue; a second worker verifies the preserved message ID and payload and ACKs the delivery.
+- Added independent `exs_mq` public-CLI regressions and FLEditor cooperative examples for both scenarios.
+- See `plans/166_ADVANCED_MQ_PUBLISHER_SUBSCRIBERS_RECOVERY.md`.

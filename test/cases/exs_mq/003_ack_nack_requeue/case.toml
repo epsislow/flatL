@@ -1,0 +1,14 @@
+suite = "exs_mq"
+id = 3
+desc = "Advanced example: NACK requeues the same delivery for another worker to ACK"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 2 {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "worker=nacked"
+stdout_contains = "message-id=preserved"
+stdout_contains = "worker=acked"
+stdout_contains = "requeue=verified"
+stdout_contains = "ack=complete"

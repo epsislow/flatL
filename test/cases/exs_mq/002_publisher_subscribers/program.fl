@@ -1,0 +1,62 @@
+-- Broadcast is implemented with one queue per subscriber.
+-- MQ queues are point-to-point; sharing one queue would create competing consumers.
+use native mq
+use native task
+use native obj
+
+#main
+  queueA = mq.create(4)
+  queueB = mq.create(4)
+  queueC = mq.create(4)
+
+  subA = task.spawn(#subscriberA, queueA)
+  subB = task.spawn(#subscriberB, queueB)
+  subC = task.spawn(#subscriberC, queueC)
+
+  -- Publish each event to every subscriber's independent queue.
+  mq.send(queueA, { event: 1 })
+  mq.send(queueB, { event: 1 })
+  mq.send(queueC, { event: 1 })
+  mq.send(queueA, { event: 2 })
+  mq.send(queueB, { event: 2 })
+  mq.send(queueC, { event: 2 })
+
+  task.wait(subA)
+  task.wait(subB)
+  task.wait(subC)
+
+  mq.close(queueA)
+  mq.close(queueB)
+  mq.close(queueC)
+  io.outln('subscribers=3')
+  io.outln('events-per-subscriber=2')
+  io.outln('broadcast=complete')
+  OK
+
+#subscriberA(queue)
+  call #consume(queue, 'A')
+  OK
+
+#subscriberB(queue)
+  call #consume(queue, 'B')
+  OK
+
+#subscriberC(queue)
+  call #consume(queue, 'C')
+  OK
+
+#consume(queue, subscriber)
+  first = mq.receive(queue)
+  obj.get(first, 'messageId') -> firstId
+  obj.get(first, 'payload') -> firstPayload
+  obj.get(firstPayload, 'event') -> firstEvent
+  mq.ack(queue, firstId)
+  io.outln('subscriber=received')
+
+  second = mq.receive(queue)
+  obj.get(second, 'messageId') -> secondId
+  obj.get(second, 'payload') -> secondPayload
+  obj.get(secondPayload, 'event') -> secondEvent
+  mq.ack(queue, secondId)
+  io.outln('subscriber=received')
+  return
