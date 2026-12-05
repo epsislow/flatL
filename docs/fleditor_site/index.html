@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=29">
+  <link rel="stylesheet" href="css/fleditor.css?v=31">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-1">
 </head>
@@ -196,23 +196,51 @@
           </div>
           <div id="terminalHost"></div>
         </section>
-        <section id="fbViewerPanel" class="fleditor-fbviewer-wrap" hidden>
+        <section id="fbViewerPanel" class="fleditor-fbviewer-wrap fleditor-monitoring-wrap" hidden>
           <div id="fbViewerPanelResize" class="fleditor-panel-label fleditor-panel-label--resize-ns"
-            title="Drag to resize FB Viewer">
-            <span id="fbViewerTitle" class="fleditor-panel-label-text">FB Viewer</span>
+            title="Drag to resize Monitoring">
+            <span id="fbViewerTitle" class="fleditor-panel-label-text">Monitoring</span>
             <div class="fleditor-panel-label-actions">
-              <span id="fbViewerConnection" class="fleditor-fbviewer-connection fleditor-fbviewer-connection--empty" title="No bytecode compiled">
+              <span id="monitoringConnection" class="fleditor-fbviewer-connection fleditor-fbviewer-connection--disconnected" title="Program is not running">
                 <span class="fleditor-fbviewer-led" aria-hidden="true"></span>
-                <span id="fbViewerConnectionText">Not compiled</span>
+                <span id="monitoringConnectionText">Stopped</span>
               </span>
-              <button type="button" id="fbViewerPanelToggle" class="fleditor-panel-toggle" title="Minimize FB Viewer" aria-label="Minimize FB Viewer">[−]</button>
+              <button type="button" id="fbViewerPanelToggle" class="fleditor-panel-toggle" title="Minimize Monitoring" aria-label="Minimize Monitoring">[−]</button>
             </div>
           </div>
-          <div id="fbViewerContent" class="fleditor-fbviewer-content" aria-label="Read-only bytecode disassembly">
-            <div class="fleditor-fbviewer-empty">
-              <strong>No .fl source was compiled</strong>
-              <span>Press FbDump to compile and inspect the bytecode.</span>
-            </div>
+          <nav id="monitoringSections" class="fleditor-monitoring-tabs" aria-label="Monitoring sections">
+            <button type="button" class="fleditor-monitoring-tab is-active" data-monitoring-section="mq" aria-pressed="true">MQ</button>
+            <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="network" aria-pressed="false">Network</button>
+            <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="runtime" aria-pressed="false">Runtime</button>
+            <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="tasks" aria-pressed="false">Tasks</button>
+            <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="memory" aria-pressed="false">Memory</button>
+          </nav>
+          <div id="monitoringView" class="fleditor-monitoring-content">
+            <section class="fleditor-monitoring-section" data-monitoring-view="mq">
+              <div class="fleditor-monitoring-intro">
+                <strong>Message Queues</strong>
+                <span>MQ counters are available to FlatL programs through the queue statistics APIs. Runtime-wide queue enumeration is not exposed to the editor yet.</span>
+              </div>
+              <div class="fleditor-monitoring-api-grid">
+                <div><strong>Queue</strong><code>mq.stats(queue)</code></div>
+                <div><strong>Consumers</strong><code>mq.consumerStats(queue, taskId)</code></div>
+                <div><strong>Retries</strong><code>mq.retryStats(queue)</code></div>
+                <div><strong>Dead letters</strong><code>mq.dlqStats(queue)</code></div>
+              </div>
+              <p class="fleditor-monitoring-muted">A future runtime telemetry bridge will publish live queue snapshots here without requiring application code to print them.</p>
+            </section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="network" hidden>
+              <div id="monitoringNetworkSummary" class="fleditor-monitoring-intro">Waiting for runtime network statistics…</div>
+              <div class="fleditor-monitoring-protocol-grid">
+                <article><h3>TCP</h3><dl><dt>Listeners</dt><dd id="monitorTcpListeners">—</dd><dt>Peers</dt><dd id="monitorTcpPeers">—</dd><dt>Pending accepts</dt><dd id="monitorTcpPending">—</dd><dt>Queued bytes</dt><dd id="monitorTcpBytes">—</dd><dt>Backpressure</dt><dd id="monitorTcpBackpressure">—</dd></dl></article>
+                <article><h3>UDP</h3><dl><dt>Endpoints</dt><dd id="monitorUdpEndpoints">—</dd><dt>Queued datagrams</dt><dd id="monitorUdpDatagrams">—</dd><dt>Queued bytes</dt><dd id="monitorUdpBytes">—</dd><dt>Backpressure</dt><dd id="monitorUdpBackpressure">—</dd></dl></article>
+                <article><h3>HTTP</h3><p class="fleditor-monitoring-muted">No aggregate HTTP counters are currently exported to the editor.</p></article>
+                <article><h3>WebSocket</h3><p class="fleditor-monitoring-muted">No aggregate WebSocket counters are currently exported to the editor.</p></article>
+              </div>
+            </section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="runtime" hidden><div class="fleditor-monitoring-intro"><strong>Runtime</strong><span>Runtime-wide telemetry is not currently exported by the WASM bridge.</span></div></section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden><div class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots are not currently exported to the editor.</span></div></section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="memory" hidden><div class="fleditor-monitoring-intro"><strong>Memory</strong><span>Runtime memory telemetry is not currently exported to the editor.</span></div></section>
           </div>
         </section>
       </div>
@@ -224,13 +252,28 @@
       <button type="button" id="dockRestoreTerminal" class="fleditor-dock-restore" hidden aria-label="Restore terminal panel">
         <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> Terminal
       </button>
-      <button type="button" id="dockRestoreFbViewer" class="fleditor-dock-restore" hidden aria-label="Restore FB Viewer">
-        <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> FB Viewer
+      <button type="button" id="dockRestoreFbViewer" class="fleditor-dock-restore" hidden aria-label="Restore Monitoring">
+        <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> Monitoring
       </button>
       <span class="fleditor-dock-spacer" aria-hidden="true"></span>
       <button type="button" id="dockResetLayoutBtn" class="fleditor-dock-icon" title="Reset layout" aria-label="Reset layout">↺</button>
     </footer>
   </div>
+  <dialog id="fbDumpModal" class="fleditor-fbviewer-modal" aria-labelledby="fbDumpModalTitle">
+    <header class="fleditor-fbviewer-modal-head">
+      <h2 id="fbDumpModalTitle">Bytecode dump</h2>
+      <div class="fleditor-panel-label-actions">
+        <div id="fbDumpConnection" class="fleditor-fbviewer-connection fleditor-fbviewer-connection--empty" title="No bytecode compiled"><span class="fleditor-fbviewer-led" aria-hidden="true"></span><span id="fbDumpConnectionText">Not compiled</span></div>
+        <button type="button" id="fbDumpModalClose" class="fleditor-panel-icon" aria-label="Close bytecode dump">×</button>
+      </div>
+    </header>
+    <div id="fbViewerContent" class="fleditor-fbviewer-content" aria-label="Read-only bytecode disassembly">
+      <div class="fleditor-fbviewer-empty">
+        <strong>No .fl source was compiled</strong>
+        <span>Press FbDump to compile and inspect the bytecode.</span>
+      </div>
+    </div>
+  </dialog>
   <dialog id="ioModal" class="fleditor-io-modal" aria-labelledby="ioModalTitle">
     <form id="ioModalForm" class="fleditor-io-form">
       <h2 id="ioModalTitle" class="fleditor-io-title">Program input</h2>
@@ -865,6 +908,6 @@
   <script src="js/fleditor-settings.js?v=remote-udp-tunnel-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
-  <script src="js/fleditor.js?v=85"></script>
+  <script src="js/fleditor.js?v=86"></script>
 </body>
 </html>

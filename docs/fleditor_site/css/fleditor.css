@@ -334,6 +334,35 @@ body {
   background: var(--fl-surface);
 }
 
+
+.fleditor-fbviewer-modal {
+  width: min(1100px, calc(100vw - 2rem));
+  height: min(86vh, 900px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--fl-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--fl-surface);
+  color: var(--fl-text);
+  box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+  flex-direction: column;
+}
+.fleditor-fbviewer-modal[open] { display: flex; }
+.fleditor-fbviewer-modal::backdrop { background: rgba(10,10,14,0.72); }
+.fleditor-fbviewer-modal-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--fl-border);
+}
+.fleditor-fbviewer-modal-head h2 { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.fleditor-fbviewer-modal .fleditor-fbviewer-content { flex: 1 1 auto; min-height: 0; }
+
 .fleditor-fbviewer-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -610,6 +639,92 @@ body.fleditor-resize-active * {
   text-transform: none;
   letter-spacing: normal;
 }
+
+.fleditor-monitoring-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 0.2rem;
+  padding: 0.3rem 0.55rem 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--fl-border);
+  background: var(--fl-surface-2, var(--fl-surface));
+}
+.fleditor-monitoring-tabs[hidden],
+.fleditor-monitoring-content[hidden],
+.fleditor-monitoring-section[hidden],
+.fleditor-fbviewer-content[hidden] { display: none !important; }
+.fleditor-monitoring-tab {
+  flex: 0 0 auto;
+  padding: 0.42rem 0.72rem;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--fl-text-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.fleditor-monitoring-tab:hover { color: var(--fl-text); background: rgba(127,127,127,0.08); }
+.fleditor-monitoring-tab.is-active {
+  color: var(--fl-text);
+  border-color: var(--fl-border);
+  border-bottom-color: var(--fl-accent, #c4b896);
+  background: var(--fl-surface);
+}
+.fleditor-monitoring-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.8rem;
+  background: var(--fl-surface);
+  color: var(--fl-text);
+}
+.fleditor-monitoring-section { display: block; }
+.fleditor-monitoring-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 5px;
+  background: var(--fl-surface-2, var(--fl-surface));
+  font-size: 0.82rem;
+}
+.fleditor-monitoring-intro span,
+.fleditor-monitoring-muted { color: var(--fl-text-muted); line-height: 1.5; }
+.fleditor-monitoring-muted { font-size: 0.78rem; }
+.fleditor-monitoring-api-grid,
+.fleditor-monitoring-protocol-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.55rem;
+  margin-top: 0.7rem;
+}
+.fleditor-monitoring-api-grid > div,
+.fleditor-monitoring-protocol-grid article {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 5px;
+  background: var(--fl-panel-bg, var(--fl-surface));
+}
+.fleditor-monitoring-api-grid > div { display: flex; flex-direction: column; gap: 0.35rem; }
+.fleditor-monitoring-api-grid strong,
+.fleditor-monitoring-protocol-grid h3 { font-size: 0.8rem; margin: 0; }
+.fleditor-monitoring-api-grid code { color: var(--fl-accent, #c4b896); font-size: 0.74rem; overflow-wrap: anywhere; }
+.fleditor-monitoring-protocol-grid dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.4rem 0.7rem;
+  margin: 0.65rem 0 0;
+  font-size: 0.78rem;
+}
+.fleditor-monitoring-protocol-grid dt { color: var(--fl-text-muted); }
+.fleditor-monitoring-protocol-grid dd { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.fleditor-monitoring-protocol-grid article > p { margin-bottom: 0; }
+#fbDumpConnection { margin: 0.4rem 0.55rem; width: fit-content; }
 
 
 .fleditor-panel-label--editor {

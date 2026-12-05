@@ -128,8 +128,16 @@
   const fbViewerPanelResize = document.getElementById('fbViewerPanelResize');
   const fbViewerPanelToggle = document.getElementById('fbViewerPanelToggle');
   const fbViewerContent = document.getElementById('fbViewerContent');
-  const fbViewerConnection = document.getElementById('fbViewerConnection');
-  const fbViewerConnectionText = document.getElementById('fbViewerConnectionText');
+  const fbDumpConnection = document.getElementById('fbDumpConnection');
+  const fbDumpConnectionText = document.getElementById('fbDumpConnectionText');
+  const fbDumpModal = document.getElementById('fbDumpModal');
+  const fbDumpModalClose = document.getElementById('fbDumpModalClose');
+  const monitoringConnection = document.getElementById('monitoringConnection');
+  const monitoringConnectionText = document.getElementById('monitoringConnectionText');
+  const monitoringSections = document.getElementById('monitoringSections');
+  const monitoringView = document.getElementById('monitoringView');
+  let activeMonitoringSection = 'mq';
+  let monitoringNetworkHasSnapshot = false;
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -507,14 +515,12 @@
 
   function setTerminalOpen(open) {
     layoutState.terminalOpen = !!open;
-    if (layoutState.terminalOpen) layoutState.fbViewerOpen = false;
     persistLayout();
     applyLayout();
   }
 
   function setFbViewerOpen(open) {
     layoutState.fbViewerOpen = !!open;
-    if (layoutState.fbViewerOpen) layoutState.terminalOpen = false;
     persistLayout();
     applyLayout();
   }
@@ -4306,6 +4312,7 @@
     ioCharMode = !!options.charMode;
     ioLineBuffer = '';
     setTerminalOpen(true);
+    setFbViewerOpen(true);
     scheduleLayoutRefresh();
     term.focus();
     if (options.charMode) {
@@ -4747,24 +4754,25 @@
   }
 
   function updateFbViewerConnection() {
-    if (!fbViewerConnection || !fbViewerConnectionText) return;
-    fbViewerConnection.classList.remove(
-      'fleditor-fbviewer-connection--empty',
-      'fleditor-fbviewer-connection--connected',
-      'fleditor-fbviewer-connection--disconnected'
-    );
-    if (!fbDumpText) {
-      fbViewerConnection.classList.add('fleditor-fbviewer-connection--empty');
-      fbViewerConnectionText.textContent = 'Not compiled';
-      fbViewerConnection.title = 'No bytecode compiled';
-    } else if (fbDumpIsConnected()) {
-      fbViewerConnection.classList.add('fleditor-fbviewer-connection--connected');
-      fbViewerConnectionText.textContent = 'Connected';
-      fbViewerConnection.title = 'Source matches the compiled bytecode. Click an instruction to open its source line.';
-    } else {
-      fbViewerConnection.classList.add('fleditor-fbviewer-connection--disconnected');
-      fbViewerConnectionText.textContent = 'Disconnected';
-      fbViewerConnection.title = 'Source changed after compilation. Source navigation is disabled.';
+    if (fbDumpConnection && fbDumpConnectionText) {
+      fbDumpConnection.classList.remove(
+        'fleditor-fbviewer-connection--empty',
+        'fleditor-fbviewer-connection--connected',
+        'fleditor-fbviewer-connection--disconnected'
+      );
+      if (!fbDumpText) {
+        fbDumpConnection.classList.add('fleditor-fbviewer-connection--empty');
+        fbDumpConnectionText.textContent = 'Not compiled';
+        fbDumpConnection.title = 'No bytecode compiled';
+      } else if (fbDumpIsConnected()) {
+        fbDumpConnection.classList.add('fleditor-fbviewer-connection--connected');
+        fbDumpConnectionText.textContent = 'Source matches bytecode';
+        fbDumpConnection.title = 'Source matches the compiled bytecode. Click an instruction to open its source line.';
+      } else {
+        fbDumpConnection.classList.add('fleditor-fbviewer-connection--disconnected');
+        fbDumpConnectionText.textContent = 'Source changed';
+        fbDumpConnection.title = 'Source changed after compilation. Source navigation is disabled.';
+      }
     }
     const connected = fbDumpIsConnected();
     if (fbViewerContent) {
@@ -4777,6 +4785,100 @@
         row.classList.toggle('fleditor-fbviewer-instruction--disconnected', !connected);
         row.title = connected ? row.dataset.sourceTitle : 'Source changed after compilation';
       });
+    }
+  }
+
+
+  function formatMonitoringBytes(value) {
+    const n = Math.max(0, Number(value) || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MiB';
+  }
+
+  function updateMonitoringPanel() {
+    const connected = running;
+    if (monitoringConnection && monitoringConnectionText) {
+      monitoringConnection.classList.toggle('fleditor-fbviewer-connection--connected', connected);
+      monitoringConnection.classList.toggle('fleditor-fbviewer-connection--disconnected', !connected);
+      monitoringConnection.classList.remove('fleditor-fbviewer-connection--empty');
+      monitoringConnectionText.textContent = connected ? 'Connected' : 'Disconnected';
+      monitoringConnection.title = connected ? 'FlatL program is running' : 'FlatL program is not running';
+    }
+    // Monitoring is independent from FbDump and remains visible while stopped.
+    if (monitoringSections) monitoringSections.hidden = false;
+    if (monitoringView) monitoringView.hidden = false;
+    selectMonitoringSection(activeMonitoringSection);
+    if (connected) {
+      refreshMonitoringNetworkStats();
+    } else {
+      const summary = document.getElementById('monitoringNetworkSummary');
+      if (summary) {
+        summary.textContent = monitoringNetworkHasSnapshot
+          ? 'Program disconnected · showing the last available network snapshot.'
+          : 'Program disconnected · live network statistics are unavailable; no snapshot has been collected yet.';
+      }
+    }
+  }
+
+  function selectMonitoringSection(section) {
+    const allowed = ['mq', 'network', 'runtime', 'tasks', 'memory'];
+    if (allowed.indexOf(section) < 0) return;
+    activeMonitoringSection = section;
+    if (monitoringSections) {
+      monitoringSections.querySelectorAll('[data-monitoring-section]').forEach(function (button) {
+        const active = button.getAttribute('data-monitoring-section') === section;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+    if (monitoringView) {
+      monitoringView.querySelectorAll('[data-monitoring-view]').forEach(function (view) {
+        view.hidden = view.getAttribute('data-monitoring-view') !== section;
+      });
+    }
+    if (section === 'network') refreshMonitoringNetworkStats();
+  }
+
+  function refreshMonitoringNetworkStats() {
+    const summary = document.getElementById('monitoringNetworkSummary');
+    if (!running || !wasmModule || !monitoringView) {
+      if (summary && !running) {
+        summary.textContent = monitoringNetworkHasSnapshot
+          ? 'Program disconnected · showing the last available network snapshot.'
+          : 'Program disconnected · live network statistics are unavailable; no snapshot has been collected yet.';
+      }
+      return;
+    }
+    try {
+      if (typeof wasmModule.ccall !== 'function') throw new Error('WASM ccall unavailable');
+      const raw = wasmModule.ccall('flat_wasm_virtual_net_stats_json', 'string', [], []);
+      const stats = raw ? JSON.parse(raw) : null;
+      if (!stats || stats.ok !== true) throw new Error('Network stats unavailable');
+      const values = {
+        monitorTcpListeners: stats.tcpListeners,
+        monitorTcpPeers: stats.tcpPeers,
+        monitorTcpPending: stats.tcpPendingAccepts,
+        monitorTcpBytes: formatMonitoringBytes(stats.tcpQueuedBytes),
+        monitorTcpBackpressure: stats.tcpBackpressure,
+        monitorUdpEndpoints: stats.udpEndpoints,
+        monitorUdpDatagrams: stats.udpQueuedDatagrams,
+        monitorUdpBytes: formatMonitoringBytes(stats.udpQueuedBytes),
+        monitorUdpBackpressure: stats.udpBackpressure,
+      };
+      Object.keys(values).forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(values[id] == null ? 0 : values[id]);
+      });
+      monitoringNetworkHasSnapshot = true;
+      if (summary) {
+        summary.textContent = stats.enabled
+          ? 'Virtual network active · TCP ' + (stats.tcpEnabled ? 'enabled' : 'disabled') +
+            ' · UDP ' + (stats.udpEnabled ? 'enabled' : 'disabled')
+          : 'Virtual network simulator disabled';
+      }
+    } catch (_e) {
+      if (summary) summary.textContent = 'Live network statistics are unavailable.';
     }
   }
 
@@ -4821,12 +4923,6 @@
   function renderFbDump() {
     if (!fbViewerContent) return;
     fbViewerContent.textContent = '';
-    const titleEl = document.getElementById('fbViewerTitle');
-    if (titleEl) {
-      const shortName = fbDumpEntryPath ? fbDumpEntryPath.split('/').pop() : '';
-      titleEl.textContent = shortName ? 'FB Viewer — ' + shortName : 'FB Viewer';
-      titleEl.title = fbDumpEntryPath || 'FB Viewer';
-    }
     if (!fbDumpText) {
       const empty = document.createElement('div');
       empty.className = 'fleditor-fbviewer-empty';
@@ -5145,7 +5241,7 @@
 
   async function onFbDump() {
     if (fbDumping || running || !hasOpenFile() || editorViewMode !== 'flatl' || !/\.fl$/i.test(currentOpenPath())) return;
-    setFbViewerOpen(true);
+    if (fbDumpModal && !fbDumpModal.open) fbDumpModal.showModal();
     if (!wasmModule) {
       wasmModule = await loadWasm();
       if (!wasmModule) return;
@@ -5243,10 +5339,12 @@
       if (!wasmModule) return;
     }
     running = true;
+    updateMonitoringPanel();
     updateRunSaveButtons();
     if (fbDumpBtn) fbDumpBtn.disabled = true;
     setStatus('compiling');
     setTerminalOpen(true);
+    setFbViewerOpen(true);
     scheduleLayoutRefresh();
     if (FleditorSettings.getTerminalPrefs().clearOnRun) {
       term.clear();
@@ -5296,6 +5394,7 @@
         );
       }
       running = false;
+      updateMonitoringPanel();
       updateRunSaveButtons();
       ioPendingWake = null;
       setStatus('idle');
@@ -5464,12 +5563,13 @@
           terminalPanelResize,
           function (_x, clientY) {
             const workRect = workPanel.getBoundingClientRect();
+            const panelRect = terminalPanel.getBoundingClientRect();
             if (stack) {
-              const px = L.clampStackTerminalHeightPx(workRect.bottom - clientY, workRect.height);
+              const px = L.clampStackTerminalHeightPx(panelRect.bottom - clientY, workRect.height);
               layoutState.stackTerminalHeightPx = px;
               terminalPanel.style.flexBasis = px + 'px';
             } else {
-              const frac = L.clampFraction((workRect.bottom - clientY) / workRect.height);
+              const frac = L.clampFraction((panelRect.bottom - clientY) / workRect.height);
               layoutState.terminalFraction = frac;
               const pct = Math.round(frac * 1000) / 10;
               terminalPanel.style.flexBasis = pct + '%';
@@ -5493,7 +5593,8 @@
           fbViewerPanelResize,
           function (_x, clientY) {
             const workRect = workPanel.getBoundingClientRect();
-            const frac = L.clampFraction((workRect.bottom - clientY) / workRect.height);
+            const panelRect = fbViewerPanel.getBoundingClientRect();
+            const frac = L.clampFraction((panelRect.bottom - clientY) / workRect.height);
             layoutState.fbViewerFraction = frac;
             fbViewerPanel.style.flexBasis = (Math.round(frac * 1000) / 10) + '%';
             scheduleLayoutRefresh();
@@ -5530,6 +5631,14 @@
     if (fbViewerPanelToggle) {
       fbViewerPanelToggle.addEventListener('click', () => setFbViewerOpen(false));
     }
+    if (fbDumpModalClose && fbDumpModal) {
+      fbDumpModalClose.addEventListener('click', () => fbDumpModal.close());
+    }
+    if (fbDumpModal) {
+      fbDumpModal.addEventListener('click', function (event) {
+        if (event.target === fbDumpModal) fbDumpModal.close();
+      });
+    }
     if (dockRestoreProject) {
       dockRestoreProject.addEventListener('click', () => setProjectOpen(true));
     }
@@ -5539,6 +5648,16 @@
     if (dockRestoreFbViewer) {
       dockRestoreFbViewer.addEventListener('click', () => setFbViewerOpen(true));
     }
+    if (monitoringSections) {
+      monitoringSections.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-monitoring-section]');
+        if (button) selectMonitoringSection(button.getAttribute('data-monitoring-section'));
+      });
+    }
+    updateMonitoringPanel();
+    window.setInterval(function () {
+      if (running && activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
+    }, 1000);
     if (dockResetLayoutBtn) {
       dockResetLayoutBtn.addEventListener('click', resetLayout);
     }

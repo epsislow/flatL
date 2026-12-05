@@ -69,7 +69,6 @@
     if (typeof raw.fbViewerOpen === 'boolean') {
       out.fbViewerOpen = raw.fbViewerOpen;
     }
-    if (out.fbViewerOpen) out.terminalOpen = false;
     out.terminalFraction = clampFraction(raw.terminalFraction);
     out.fbViewerFraction = clampFraction(raw.fbViewerFraction);
     out.projectWidthPx = clampProjectWidthPx(raw.projectWidthPx);

@@ -42,9 +42,9 @@ if (m.terminalFraction !== 0.6) {
   process.exit(1);
 }
 
-const exclusive = mergeLayout({ terminalOpen: true, fbViewerOpen: true });
-if (exclusive.terminalOpen !== false || exclusive.fbViewerOpen !== true) {
-  console.error('layout_smoke: bottom panels should be mutually exclusive', exclusive);
+const concurrent = mergeLayout({ terminalOpen: true, fbViewerOpen: true });
+if (concurrent.terminalOpen !== true || concurrent.fbViewerOpen !== true) {
+  console.error('layout_smoke: terminal and monitoring panels should be independently open', concurrent);
   process.exit(1);
 }
 
