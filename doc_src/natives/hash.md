@@ -23,6 +23,20 @@ Recoverable failures → **PANIC** **`hash.<fn>…`** unless **`?`** / **`~`**.
 | `hash.digest(algo, data)` | STRING (hex lowercase) | **`hash.digest.args`**, **`hash.digest.algo`**, **`hash.memory`** |
 | `hash.randomBytes(n)` | STRING (raw `n` bytes) | **`hash.randomBytes.args`** if `n` not integer in **1…8192**; **`hash.memory`** |
 
+### `hash.digest(algo, data)`
+
+Computes a digest over the exact bytes in `data` and returns lowercase
+hexadecimal text. The input is a STRING and is binary-safe; it is not decoded
+according to a text encoding before hashing. `algo` is one of the names in the
+algorithm table below. Unknown algorithms fail with `hash.digest.algo`.
+
+```flat
+use native hash
+
+hash.digest('sha256', 'abc') -> checksum
+io.outln(checksum)
+```
+
 ### Algorithms (`algo`)
 
 | Name | Digest hex length |
@@ -34,6 +48,27 @@ Recoverable failures → **PANIC** **`hash.<fn>…`** unless **`?`** / **`~`**.
 | `sha512` | 128 |
 
 No per-algo aliases (`hash.md5` etc.) in H1 — use `digest`.
+
+### `hash.randomBytes(n)`
+
+Returns a STRING containing exactly `n` raw bytes (not hexadecimal text).
+`n` must be a whole NUMBER from `1` through `8192`. Use `str.len()` to check
+the byte count; use `enc.encode('hex', bytes)` only when a printable
+representation is needed.
+
+The function uses the VM-shared `flat_rng`, also used by `math.random()` and
+`math.seed()`. It is deterministic when the VM RNG is seeded and is **not** a
+cryptographically secure random-number generator. Do not use it for keys,
+password-reset tokens or security nonces.
+
+```flat
+use native hash
+use native str
+
+hash.randomBytes(16) -> bytes
+str.len(bytes) -> byteCount
+io.outln(byteCount)
+```
 
 ### Examples
 

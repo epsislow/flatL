@@ -61,7 +61,7 @@ bin/run_tests sync -v -e
 
 ### Message Queue suite (`mq`)
 
-The 40 MQ cases preserve their original IDs (179–211 and 215–221). They cover
+The 41 MQ cases preserve their original IDs (179–211 and 215–222). They cover
 bounded storage, runtime ownership, ACK/NACK and NO_REPLY, retry/DLQ
 administration, statistics, blocking send/receive, typed wait-graph deadlock
 detection, task-held queue references, allocation-failure rollback,

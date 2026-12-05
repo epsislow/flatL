@@ -12,6 +12,43 @@ Writer **`writeCols`** needs **`obj`**. Format is auto-detected on first read; o
 
 **Encoding:** UTF-8, UTF-8-BOM, **UTF-16 LE/BE**. Reader auto-detects BOM; UTF-16 **without** BOM uses a lightweight ASCII-oriented heuristic (use **`setEncoding(rid, 'UTF-16-LE')`** when unsure). Writer emits bytes per **`setEncoding`** (`UTF-8` default when encoding is still auto); UTF-16 and UTF-8-BOM outputs include a BOM at flush.
 
+## Format setters
+
+These four functions configure a reader or writer session (`rid` or `wid`).
+They return no value; invalid session IDs or unsupported settings raise a
+`csv.set*` panic. Configure a reader before consuming rows and a writer before
+serializing output. Passing the empty STRING `""` restores automatic detection
+for that setting.
+
+| Call | Arguments | Returns | Behavior |
+|---|---|---|---|
+| `csv.setSeparator(sess, sep)` | Session ID and one-byte separator, `tab`, `\t`, `comma`, `,`, `semicolon` or `;` | — | Overrides field delimiter; `""` restores automatic detection |
+| `csv.setLineEndings(sess, le)` | Session ID and `LF`, `CRLF` or `CR` | — | Selects the line-ending sequence; `""` restores automatic detection |
+| `csv.setEncoding(sess, enc)` | Session ID and `UTF-8`, `UTF-8-BOM`, `UTF-16-LE` or `UTF-16-BE` | — | Selects reader decoding or writer output encoding; `""` restores automatic mode |
+| `csv.setQuote(sess, quote)` | Session ID and one-character quote | — | Selects the field-quoting character; `""` restores automatic/default quote behavior |
+
+### `csv.setSeparator(sess, sep)`
+
+The separator may be a single byte or one of the named forms `tab`, `comma`
+or `semicolon`. The keyword forms are case-insensitive.
+
+### `csv.setLineEndings(sess, le)`
+
+Selects `LF`, `CRLF` or `CR`. On readers this controls line splitting; on writers
+it controls the bytes emitted between rows.
+
+### `csv.setEncoding(sess, enc)`
+
+Selects UTF-8, UTF-8 with BOM, or UTF-16 little-/big-endian. Readers normally
+auto-detect a BOM; use an explicit setting when a UTF-16 file has no BOM or
+when the source encoding is known. Writers use UTF-8 when encoding remains
+automatic; UTF-8-BOM and UTF-16 output include a BOM when flushed.
+
+### `csv.setQuote(sess, quote)`
+
+Selects a single character used to quote fields containing the separator, a
+line ending or the quote character itself. The default quote is `"`.
+
 ## Reader
 
 | Call | Returns | Panic |

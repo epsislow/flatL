@@ -803,9 +803,9 @@ this increment.
   producer/consumer rendezvous false positives. NO_REPLY capacity without a
   live delivery owner remains an administrative recovery condition, not a
   task-to-task deadlock cycle.
-- Added `flvm#216` for a deterministic two-queue producer/consumer deadlock
+- Added `mq#216` for a deterministic two-queue producer/consumer deadlock
   and extended `sync#019` with MQ typed-vertex and cycle cases. Existing
-  `flvm#215` remains the normal blocking rendezvous regression.
+  `mq#215` remains the normal blocking rendezvous regression.
 
 
 ## Archive 641 — MQ task handle ownership and close-busy lifecycle
@@ -827,7 +827,7 @@ this increment.
   waiter, send-lock and dead-letter-reference checks.
 - Failed close leaves the queue registered and usable. Successful close frees
   the queue and its reference records.
-- Added `flvm#217` for child-task handle retention, terminal reference release
+- Added `mq#217` for child-task handle retention, terminal reference release
   and successful owner close after the child exits. Updated the MQ native
   documentation with the ownership and close contract.
 
@@ -910,14 +910,14 @@ boundaries. They do not simulate every allocator call inside collection/string
 pool internals; those lower-level partial-copy paths retain their own cleanup
 logic and remain candidates for broader allocator instrumentation.
 
-Added `flvm#220` and `make test-mq-allocation-failures`. Validation:
+Added `mq#220` and `make test-mq-allocation-failures`. Validation:
 `make -j2 test-mq-allocation-failures TEST_BIN=/tmp/mq_alloc_test` PASS;
 `bin/run_tests flvm[220] -v -e` PASS (1/1). Full MQ suite, sanitizers and
 WASM/browser validation remain pending.
 
 ## 18. Archive 645 — Phase C4: ACK/cancellation settlement boundary
 
-Archive 645 adds `flvm#221` to exercise both legal orderings between explicit
+Archive 645 adds `mq#221` to exercise both legal orderings between explicit
 ACK and task cancellation while deliveries are owned by native worker tasks:
 
 - Consumer task 2 receives a message and pauses before ACK. The host publishes
@@ -951,3 +951,40 @@ The MQ regression cases have been moved from the general `flvm` suite into
 directories now live under `test/cases/mq/`. Run the full MQ set with
 `bin/run_tests mq -v -e`. The `categ` values are unchanged; this is test-suite
 organization only and does not change MQ runtime behavior or public APIs.
+
+
+## 20. Archive 647 — Phase C5: concurrent settlement correctness stress
+
+Archive 647 adds `mq#222`, a functional concurrency stress regression (not a
+benchmark). Four producers each publish 64 messages to a capacity-7 queue;
+eight competing consumers each receive and ACK a fixed cohort of 32 messages.
+The root waits for all producers and consumers, then checks the queue snapshot
+for zero READY, IN_FLIGHT, NO_REPLY and total messages before closing it.
+
+The scenario runs once with the cooperative scheduler and ten fresh native
+four-worker runtimes. It deliberately does not collect throughput, latency or
+performance measurements. Its purpose is to exercise bounded-capacity
+backpressure, producer contention, consumer competition and concurrent ACK
+settlement while asserting that all expected consumer work completes and no
+message remains unsettled.
+
+Validation: `bin/run_tests mq[222] -v -e` PASS (1/1); `bin/run_tests mq -v -e`
+PASS (41/41); `make -j2` PASS; `make docs` PASS (85 sections).
+Sanitizers and WASM/browser validation remain separate follow-up checks.
+
+## 21. Archive 648 — Phase C6: concurrent NACK/requeue settlement
+
+Added `mq#223` to exercise explicit `mq.nack(queue, messageId, true)` under
+bounded-capacity producer/consumer concurrency. Four producers publish eight
+messages each. Four consumers each perform nine deliveries: each consumer
+NACKs its first delivery for immediate requeue, then ACKs eight deliveries.
+The test verifies per-consumer counters (`delivered=9`, `nacked=1`, `acked=8`)
+and checks that the queue finishes with zero READY, IN_FLIGHT, NO_REPLY and
+total messages. It runs once cooperatively and ten times in fresh native
+four-worker runtimes. This is a correctness regression, not a benchmark; it
+does not collect throughput or latency.
+
+The scenario intentionally allows a requeued message to be claimed by any
+competing consumer. It validates that the aggregate 32 accepted messages are
+ultimately ACKed after four explicit NACK/requeue transitions, without leaving
+an unsettled message behind.

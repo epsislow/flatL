@@ -1,0 +1,96 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(5)
+
+  c1 = task.spawn(#consumer, queue)
+  c2 = task.spawn(#consumer, queue)
+  c3 = task.spawn(#consumer, queue)
+  c4 = task.spawn(#consumer, queue)
+
+  p1 = task.spawn(#producer, queue, 1)
+  p2 = task.spawn(#producer, queue, 2)
+  p3 = task.spawn(#producer, queue, 3)
+  p4 = task.spawn(#producer, queue, 4)
+
+  task.wait(p1)
+  task.wait(p2)
+  task.wait(p3)
+  task.wait(p4)
+  task.wait(c1)
+  task.wait(c2)
+  task.wait(c3)
+  task.wait(c4)
+
+  # Each consumer NACKs exactly its first delivery and ACKs its next eight.
+  mq.consumerStats(queue, c1) -> s1
+  obj.get(s1, 'delivered') -> d1
+  obj.get(s1, 'acked') -> a1
+  obj.get(s1, 'nacked') -> n1
+  io.outln(d1)
+  io.outln(a1)
+  io.outln(n1)
+
+  mq.consumerStats(queue, c2) -> s2
+  obj.get(s2, 'delivered') -> d2
+  obj.get(s2, 'acked') -> a2
+  obj.get(s2, 'nacked') -> n2
+  io.outln(d2)
+  io.outln(a2)
+  io.outln(n2)
+
+  mq.consumerStats(queue, c3) -> s3
+  obj.get(s3, 'delivered') -> d3
+  obj.get(s3, 'acked') -> a3
+  obj.get(s3, 'nacked') -> n3
+  io.outln(d3)
+  io.outln(a3)
+  io.outln(n3)
+
+  mq.consumerStats(queue, c4) -> s4
+  obj.get(s4, 'delivered') -> d4
+  obj.get(s4, 'acked') -> a4
+  obj.get(s4, 'nacked') -> n4
+  io.outln(d4)
+  io.outln(a4)
+  io.outln(n4)
+
+  mq.stats(queue) -> state
+  obj.get(state, 'ready') -> ready
+  obj.get(state, 'inFlight') -> inFlight
+  obj.get(state, 'noReply') -> noReply
+  obj.get(state, 'total') -> total
+  io.outln(ready)
+  io.outln(inFlight)
+  io.outln(noReply)
+  io.outln(total)
+  mq.close(queue)
+  io.outln('mq-concurrent-nack-requeue-ok')
+  OK
+
+#producer(queue, producer)
+  for(8, i, '#send_one')
+  OK
+
+#send_one
+  mq.send(queue, { producer: producer, sequence: i })
+  next
+
+#consumer(queue)
+  call #first_delivery
+  for(8, i, '#ack_delivery')
+  OK
+
+#first_delivery
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.nack(queue, messageId, true)
+  next
+
+#ack_delivery
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+  next

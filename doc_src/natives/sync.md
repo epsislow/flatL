@@ -1,7 +1,6 @@
-# Native `sync` — Mutex (`mx`)
+# Native module `sync` — task synchronization primitives
 
-The `sync` module exposes runtime-owned synchronization handles for FlatL tasks.
-This first implementation stage provides the non-reentrant Mutex primitive.
+The `sync` module exposes runtime-owned synchronization primitives for FlatL tasks. Handles are positive numeric IDs owned by one `FlatRuntime`; they are not VM resource IDs, VCX IDs, pointers or OS synchronization handles.
 Handles are positive numeric IDs owned by one `FlatRuntime`; they are not VM
 resource IDs, VCX IDs, pointers or OS mutex handles. A mutex handle may be
 passed to child tasks as a normal numeric argument to `task.spawn()`.
@@ -25,6 +24,23 @@ use native sync
   sync.mxUnlock(mutex)
   OK
 ```
+
+## Complete API index
+
+The table below is the complete public native surface currently registered for
+`sync`. The sections that follow explain each primitive family, its ownership
+contract, scheduling behavior, failure handling and examples.
+
+| Function family | Calls | Purpose |
+|---|---|---|
+| Mutex (`mx`) | `sync.mxCreate()`, `sync.mxLock(id)`, `sync.mxUnlock(id)`, `sync.mxState(id)`, `sync.mxRecover(id)`, `sync.mxClose(id)` | Non-reentrant exclusive lock with FIFO handoff and owner-failure recovery |
+| Named Lock (`nl`) | `sync.nlLock(name)`, `sync.nlTryLock(name)`, `sync.nlUnlock(name)` | Runtime-wide exclusive lock addressed by a string name |
+| Resource Lock (`rl`) | `sync.rlCreate()`, `sync.rlLock(id, namespace, keys)`, `sync.rlTryLock(id, namespace, keys)`, `sync.rlUnlock(id, namespace, keys)`, `sync.rlIsLocked(id, namespace, key)`, `sync.rlHasLock(id, namespace, key)`, `sync.rlClose(id)` | Atomic acquisition and partial release of namespace/key resource sets |
+| Read/Write Lock (`rw`) | `sync.rwCreate()`, `sync.rwReadLock(id)`, `sync.rwTryReadLock(id)`, `sync.rwReadUnlock(id)`, `sync.rwWriteLock(id)`, `sync.rwTryWriteLock(id)`, `sync.rwWriteUnlock(id)`, `sync.rwState(id)`, `sync.rwRecover(id)`, `sync.rwClose(id)` | Shared readers or one exclusive writer, with FIFO scheduling and poison recovery |
+| WaitGroup (`wg`) | `sync.wgCreate()`, `sync.wgAdd(id, taskIds)`, `sync.wgClose(id)`, `sync.wgWait(id)` | Wait for a registered fixed set of tasks to become terminal |
+| Once (`oc`) | `sync.ocCreate()`, `sync.ocRun(id, #initializer)`, `sync.ocClose(id)` | Run one successful initializer once per handle; failed initialization may be retried |
+| Atomic (`at`) | `sync.atCreate(value)`, `sync.atLoad(id)`, `sync.atStore(id, value)`, `sync.atAdd(id, delta)`, `sync.atExchange(id, value)`, `sync.atCompareExchange(id, expected, desired)`, `sync.atClose(id)` | Runtime-owned sequentially consistent signed 64-bit atomic values |
+| Barrier (`br`) | `sync.brCreate(taskIds)`, `sync.brWait(id)`, `sync.brGen(id)`, `sync.brState(id)`, `sync.brClose(id)` | Fixed-cohort reusable rendezvous with permanent BROKEN state on participant loss |
 
 ## Functions
 

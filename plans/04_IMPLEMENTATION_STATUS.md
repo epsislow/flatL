@@ -4296,8 +4296,8 @@ Validation: `make -s flvm` PASS; `bin/run_tests flvm[212] -v` PASS (1/1); `make 
 - `mq.send()` / `mq.receive()` reject a proposed wait that closes a cycle with
   `mq.deadlock`. Graph construction failure is fail-closed. Waiting while
   owning a Channel transaction reports `mq.wait.channel-transaction`.
-- Added `flvm#216` for a deterministic cross-queue deadlock and expanded
-  `sync#019` typed graph coverage. `flvm#215` remains the normal blocking
+- Added `mq#216` for a deterministic cross-queue deadlock and expanded
+  `sync#019` typed graph coverage. `mq#215` remains the normal blocking
   rendezvous regression.
 
 Validation: `make -j2` PASS; `bin/run_tests flvm[215-216] -v -e` PASS
@@ -4315,14 +4315,14 @@ sanitizer, WASM and portability validation remains pending.
 - `mq.close()` now rejects other live task holders and active MQ event
   subscriptions. Host-side close rejects all task-held references. Existing
   message/waiter/send-lock/dead-letter close checks remain in force.
-- Added `flvm#217` covering child reference retention, release after child
+- Added `mq#217` covering child reference retention, release after child
   termination and successful close by the remaining owner.
 
 Validation: `make -j2` PASS; `bin/run_tests flvm[217] -v -e` PASS (1/1).
 
 ## MQ V1 — Archive 643: competing-consumer and settlement cleanup regression
 
-- Added `flvm#219`: two producers publish 64 total messages into a bounded
+- Added `mq#219`: two producers publish 64 total messages into a bounded
   capacity-three queue; four competing consumers each receive and ACK 16.
 - Consumers send a completion marker only after all deliveries have been
   ACKed, then remain alive briefly. The parent consumes all four markers and
@@ -4397,3 +4397,62 @@ Validation:
   reports `mq` 40, `task` 16, `schedule` 3 and `sync` 36.
 - Case-path audit: no missing case paths in `case.toml` references.
 - The full general `flvm` suite was not run. No benchmark was run or added.
+
+
+## Archive 647 — MQ concurrent settlement correctness stress
+
+- Added `mq#222`: four producers publish 256 messages into a bounded queue;
+  eight competing consumers each receive and ACK 32 messages. The test checks
+  that all task cohorts finish and the queue ends with READY, IN_FLIGHT,
+  NO_REPLY and total all equal to zero.
+- Runs once cooperatively and ten times with a fresh native four-worker pool.
+  This is a functional correctness stress test, not a benchmark; no throughput
+  or latency measurements are collected.
+- Kept `suite = "mq"` and the existing default category. No runtime or public
+  MQ API changes.
+
+Validation: `bin/run_tests mq[222] -v -e` PASS (1/1); `bin/run_tests mq -v -e`
+PASS (41/41); `make -j2` PASS; `make docs` PASS (85 sections).
+Sanitizer and WASM/browser validation remain pending.
+
+## Archive 648 — MQ concurrent NACK/requeue correctness
+
+- Added `mq#223`: four bounded-capacity producers publish 32 messages while
+  four consumers compete for deliveries. Each consumer NACKs its first
+  delivery with requeue enabled, then ACKs eight further deliveries.
+- Asserts per consumer: delivered 9, nacked 1, acked 8; final queue READY,
+  IN_FLIGHT, NO_REPLY and total counts are all zero.
+- Runs cooperatively and in ten fresh native four-worker runtimes. No
+  throughput/latency measurements; `suite = "mq"`, default category.
+- No runtime implementation or public API changes.
+
+
+## Archive 649 — Native documentation API audit (first correction pass)
+
+- Rebuilt `doc_src/natives/task.md` around the complete registered API surface:
+  all 12 task natives now appear in a function summary table and have detailed
+  behavioral documentation. Added task-state/termination enums, task result
+  fields, spawn argument transfer rules, `task.sleep` timer semantics,
+  `spawnFor` event-source and options contracts, and the distinctions between
+  `stopFor`, `cancelFor`, `cancel` and graceful `shutdown`.
+- Added the runnable `examples/task_lifecycle/observe_result.fl` and mirrored
+  it under `docs/fleditor_site/examples/task_lifecycle/`.
+- Added missing `mq.sendLock` / `mq.sendUnlock` entries and explained their
+  producer-gate ownership and explicit-release contract.
+- Added a complete public function-family index to `doc_src/natives/sync.md`.
+- Added the missing executor-facing `vcx.bindCallParams` and
+  `vcx.copyCallReturn` entries and explained their advanced executor contract.
+- Added all four CSV format setter functions to a dedicated table with accepted
+  values and behavior.
+- Expanded `hash.md`, `enc.md` and `json.md` with individual function behavior
+  sections. A registry cross-check found documentation mentions for all 479
+  registered `META_SIG` function entries.
+- Validation: `make docs` PASS (85 sections); `task` 16/16, `mq` 42/42,
+  `csv` 36/36, `vcx` 30/30, `json` 50/50, `hash` 4/4 and `enc` 7/7 PASS;
+  `bin/flc` compiled the new task result example. Direct `bin/flvm` execution
+  of that example is intentionally not claimed because task natives require a
+  runtime-owned scheduler. `make -j2` PASS.
+- The complete native documentation audit is tracked in
+  [Plan 155](155_NATIVE_DOCUMENTATION_API_AUDIT.md); this archive is the first
+  correction pass and does not claim that every native page has been fully
+  re-audited yet.

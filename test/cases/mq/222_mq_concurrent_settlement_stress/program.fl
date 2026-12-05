@@ -1,0 +1,68 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(7)
+
+  c1 = task.spawn(#consumer, queue)
+  c2 = task.spawn(#consumer, queue)
+  c3 = task.spawn(#consumer, queue)
+  c4 = task.spawn(#consumer, queue)
+  c5 = task.spawn(#consumer, queue)
+  c6 = task.spawn(#consumer, queue)
+  c7 = task.spawn(#consumer, queue)
+  c8 = task.spawn(#consumer, queue)
+
+  p1 = task.spawn(#producer, queue, 1)
+  p2 = task.spawn(#producer, queue, 2)
+  p3 = task.spawn(#producer, queue, 3)
+  p4 = task.spawn(#producer, queue, 4)
+
+  task.wait(p1)
+  task.wait(p2)
+  task.wait(p3)
+  task.wait(p4)
+  task.wait(c1)
+  task.wait(c2)
+  task.wait(c3)
+  task.wait(c4)
+  task.wait(c5)
+  task.wait(c6)
+  task.wait(c7)
+  task.wait(c8)
+
+  # All 256 expected receives have been ACKed before these snapshots.
+  mq.stats(queue) -> state
+  obj.get(state, 'ready') -> ready
+  obj.get(state, 'inFlight') -> inFlight
+  obj.get(state, 'noReply') -> noReply
+  obj.get(state, 'total') -> total
+
+  io.outln(256)
+  io.outln(ready)
+  io.outln(inFlight)
+  io.outln(noReply)
+  io.outln(total)
+  mq.close(queue)
+  io.outln('mq-concurrent-settlement-stress-ok')
+  OK
+
+#producer(queue, producer)
+  for(64, i, '#send_one')
+  OK
+
+#send_one
+  mq.send(queue, i)
+  next
+
+#consumer(queue)
+  for(32, i, '#receive_one')
+  OK
+
+#receive_one
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+  next
+

@@ -65,7 +65,9 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 |---|---|---|---|
 | `mq.create(capacity)` | Positive whole NUMBER | NUMBER — queue ID | Creates a bounded queue in the current runtime |
 | `mq.send(queue, payload)` | Queue ID and any existing FlatL value | BOOL | Enqueues a deep copy; if capacity is full, suspends the current FlatL task and retries when capacity is released. It never blocks a native worker thread. Fails while send-locked or when the wait would create a deadlock (`mq.deadlock`). |
-| `mq.trySend(queue, payload)` | Queue ID and any existing FlatL value | BOOL | Enqueues a deep copy when capacity is available; returns false when full |
+| `mq.trySend(queue, payload)` | Queue ID and any existing FlatL value | BOOL | Enqueues a deep copy when capacity is available; returns false when full or send-locked |
+| `mq.sendLock(queue)` | Queue ID | BOOL — `true` | Acquires the queue-wide producer gate for the current task; while held, all sends are rejected and blocked senders are woken to observe the lock |
+| `mq.sendUnlock(queue)` | Queue ID | BOOL — `true` | Releases the producer gate; only the task that acquired it may unlock it |
 | `mq.receive(queue)` | Queue ID | OBJECT `{ messageId, payload }` | Claims the oldest READY message as IN_FLIGHT; if none is READY, suspends the current FlatL task and retries when a message becomes available. It never blocks a native worker thread. Fails with `mq.deadlock` if the wait closes a dependency cycle. |
 | `mq.tryReceive(queue)` | Queue ID | OBJECT `{ messageId, payload }` or NULL | Claims the next READY message as IN_FLIGHT |
 | `mq.ack(queue, messageId)` | Queue ID and message ID | BOOL | Permanently removes the caller-owned IN_FLIGHT delivery |
@@ -89,6 +91,33 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 | `mq.drop(queue)` | Queue ID | NUMBER | Removes READY messages only; IN_FLIGHT, DELAYED and NO_REPLY messages remain |
 | `mq.close(queue)` | Queue ID | BOOL | Closes an empty, unlocked queue only when no other task or MQ event subscription retains its handle; the calling task may close its own handle. |
 
+
+### Producer send gate (`mq.sendLock` / `mq.sendUnlock`)
+
+`mq.sendLock(queue)` temporarily closes the queue to new producer sends. The
+lock is owned by the calling task; a different task cannot acquire an already
+owned send gate. While the gate is held, `mq.send()` fails with
+`mq.send-locked` and `mq.trySend()` returns `false`. The gate does not stop
+receives or settle existing deliveries.
+
+The owner must call `mq.sendUnlock(queue)` to reopen sending. Unlock by a
+different task, or unlocking a queue that the caller does not own, fails. A
+queue cannot be closed while its send gate is held. Keep the lock scope short
+and ensure every successful `sendLock` is paired with `sendUnlock`; do not
+assume task cancellation or termination automatically releases it.
+
+```flat
+use native mq
+
+#main
+  queue = mq.create(8)
+  mq.sendLock(queue)
+  -- Producers are gated while this task owns the send lock.
+  mq.sendUnlock(queue)
+  mq.trySend(queue, { kind: 'ready' }) -> accepted
+  mq.close(queue)
+  OK
+```
 
 ### Concurrency and cancellation
 
@@ -250,3 +279,26 @@ subsequent cancellation does not recreate or reclassify the settled message.
 Applications should therefore ACK only after processing has completed; a
 cancellation request racing with processing may legitimately win before ACK
 commits.
+
+
+### Concurrent correctness stress coverage
+
+The MQ regression suite includes a bounded-capacity multi-producer /
+multi-consumer stress case. Four producers publish 256 messages while eight
+consumers compete for deliveries and explicitly ACK their assigned cohorts.
+The test verifies that all tasks finish and that the queue has no READY,
+IN_FLIGHT or NO_REPLY messages afterward. It runs under both the cooperative
+scheduler and repeated native worker-pool runtimes. This is correctness
+coverage, not a benchmark: it does not measure throughput or latency.
+
+## Concurrent NACK/requeue settlement regression
+
+The MQ correctness suite includes a bounded-capacity multi-producer and
+multi-consumer regression in which four consumers each NACK their first
+claimed delivery with `requeue = true`, then ACK eight further deliveries.
+Four concurrent producers publish 32 messages. The test checks each
+consumer's cumulative counters (`delivered = 9`, `nacked = 1`, `acked = 8`)
+and verifies that READY, IN_FLIGHT, NO_REPLY and total occupancy are all zero
+when the workers finish. This exercises immediate FIFO-head requeue while
+other consumers are competing for work; it is a functional regression, not a
+performance benchmark.

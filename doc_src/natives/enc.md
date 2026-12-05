@@ -23,6 +23,31 @@ Recoverable failures → **PANIC** with reason **`enc.<fn>…`** unless the line
 
 `scheme` must be a non-empty STRING without embedded NUL.
 
+### `enc.encode(scheme, data)`
+
+Converts the raw bytes in `data` to the textual representation selected by
+`scheme`. The input is treated as binary bytes, not as Unicode code points.
+The output is a STRING suitable for text transport or display.
+
+```flat
+enc.encode('hex', 'ABC') -> hexText   -- "414243"
+enc.encode('base64', 'ABC') -> b64Text -- "QUJD"
+```
+
+### `enc.decode(scheme, data)`
+
+Parses the textual representation in `data` and returns the decoded raw bytes
+as a binary-safe STRING. Invalid alphabets, padding or percent escapes are
+reported by scheme-specific decode diagnostics. URL form decoding treats `+`
+as a space; URL component decoding does not.
+
+```flat
+enc.decode('hex', '414243') -> raw
+raw == 'ABC'
+enc.decode('urlform', 'a+b%2Bc') -> formValue
+formValue == 'a b+c'
+```
+
 ### Schemes
 
 | Scheme | Encode | Decode notes |

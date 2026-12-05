@@ -75,6 +75,32 @@ With **`use native vcx with V`**, examples use the alias **`V.*`**; the full nam
 | **`V.destroy(ctx)`** | context ID (not global) | — | **`vcx.destroy.arg`**, **`vcx.destroy.global`**, **`vcx.destroy.isactive`**, **`vcx.destroy.notfound`** |
 | **`V.varsCopyByNames(src, dst, srcNames, dstNames)`** | two IDs; two **LIST**s of **STRING** names | — | **`vcx.varsCopyByNames.arg`**, **`.list`**, **`.length`**, **`.name`**, **`.ctx`**, **`.missing`**, **`.capacity`**, **`.copy`** |
 | **`V.callInstr()`** | — | NUMBER — **instr VCX** for the innermost pending **`OP_CALL_FUNCTION`** frame (used by `blocks/executor.fl`; strategy A falls back to **`__call_instr_vcx`**) | **`vcx.callInstr`** |
+| **`V.bindCallParams(instrCtx, dstCtx)`** | **`instrCtx`** — call-instruction VCX; **`dstCtx`** — callee VCX | — | Binds the current function call's positional source values to the callee's declared parameter names using bytecode metadata; **`vcx.bindCallParams.*`** |
+| **`V.copyCallReturn(srcCtx, dstCtx, instrCtx)`** | **`srcCtx`** — callee VCX; **`dstCtx`** — destination/caller VCX; **`instrCtx`** — call-instruction VCX | — | Copies the callee's declared return value(s) to the caller's requested return variable(s); **`vcx.copyCallReturn.*`** |
+
+### Low-level function-call helpers: `bindCallParams` and `copyCallReturn`
+
+These two functions are public native entries because the FlatL executor
+implementation uses them, but they are **advanced executor-building
+primitives**, not ordinary application APIs. Prefer `def` with the standard
+executor blocks (`blocks/executor.fl` or `blocks/native-exec.fl`) unless you
+are implementing a custom function-call executor.
+
+- `V.bindCallParams(instrCtx, dstCtx)` reads the pending function metadata from
+  the instruction VCX, resolves the declared source and destination parameter
+  names, and deep-copies each argument into the callee context. It also applies
+  the callee's declared parameter and return-slot type metadata. The parameter
+  lists must match the bytecode function signature.
+- `V.copyCallReturn(srcCtx, dstCtx, instrCtx)` reads the return-variable
+  metadata from the same instruction VCX and copies the callee's return value
+  or multiple return values into the caller's destination variables. Typed
+  return declarations are preserved during the copy.
+
+Both calls require a valid pending function-call instruction context and
+metadata produced by the VM's function-call lowering. Passing arbitrary VCX
+IDs or calling them outside that matching call frame is not a supported way
+to copy arbitrary variables; use `V.varsCopy()` or `V.varsCopyByNames()` for
+general-purpose context copying instead.
 
 **`varsCopy` / `varsCopyLike`:** deep copy of **values** into **`dst`** (atomic for the operation). **`src == dst`** is a no-op for **`varsCopy`**. **`varsCopyLike`** applies a **glob** to **variable names** only (`*`, `?`), case-sensitive, **whole** name match.
 

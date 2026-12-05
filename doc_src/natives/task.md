@@ -1,46 +1,326 @@
-# Native task lifecycle
+# Native module `task`
 
-The `task` native module provides task execution and event-subscription
-lifecycle operations. Task IDs and subscription IDs are different handles and
-must not be interchanged.
+The `task` module creates and coordinates runtime-owned FlatL task executions
+and long-lived event subscriptions. It is available only while code is running
+inside a `FlatRuntime` task scheduler; direct one-shot VM execution does not
+provide the task bridge required by these functions.
 
-## Handles
+Declare it in each source file that uses it:
 
-- **`taskId`** identifies one scheduled execution. A child created by
-  `task.spawn()` has one task ID; each event handler execution created by a
-  subscription also has its own task ID.
-- **`subscriptionId`** identifies a long-lived event registration created by
-  `task.spawnFor()`. One subscription can dispatch many handler tasks over its
-  lifetime.
+```flat
+use native task
+```
 
-## Lifecycle operations
+Task execution is cooperative. A task yields at scheduler safe points; a
+synchronous native call that does not yield cannot be preempted. Native hosts
+may run the scheduler with a worker pool, while FLEditor WASM uses the
+cooperative single-thread scheduler. See
+[`TASK_RUNTIME_MODEL.md`](../TASK_RUNTIME_MODEL.md) for the runtime model.
 
-| API | Target | Semantics |
+## Handles and states
+
+A **task ID** identifies one execution. A **subscription ID** identifies a
+long-lived event registration; every handler dispatched by that subscription
+gets a separate task ID. These are runtime-local numeric handles and must not
+be interchanged.
+
+`task.state(taskId)` returns one of these numeric states:
+
+| Numeric value | State | Meaning |
+|---:|---|---|
+| `1` | `CREATED` | Task record exists but has not started |
+| `2` | `RUNNABLE` | Eligible for scheduler execution |
+| `3` | `RUNNING` | Currently owns a scheduler execution turn |
+| `4` | `WAITING` | Suspended on a task, timer, queue, event or synchronization dependency |
+| `5` | `COMPLETED` | Finished successfully (`OK` or normal completion) |
+| `6` | `FAILED` | Finished with `FAIL`, unhandled `PANIC` or runtime error |
+| `7` | `CANCELLED` | Cancellation was committed and task-owned cleanup completed |
+
+Terminal states are `COMPLETED`, `FAILED` and `CANCELLED`. Task IDs are not
+reused during one runtime's lifetime. Completed task records remain available
+for state/result inspection until runtime teardown.
+
+## API summary
+
+| Call | Returns | Behavior |
 |---|---|---|
-| `task.cancel(taskId)` | One task execution | Requests cooperative cancellation of that task. It does not stop sibling tasks or unregister the source subscription. |
-| `task.stopFor(subscriptionId)` | One event subscription | Unregisters the subscription and discards queued events. It is rejected while a handler is active. |
-| `task.cancelFor(subscriptionId)` | One event subscription | Stops future dispatch, discards events that have not been dispatched, and permits handlers already active to finish. |
-| `task.shutdown()` | Entire runtime | Requests graceful runtime shutdown: new work is no longer admitted, subscriptions are cancelled, and active work is drained. |
+| `task.spawn(#block, ...)` | NUMBER — task ID | Creates and starts a child task at a named block, passing deep-copied positional arguments |
+| `task.wait(taskId)` | BOOL — `true` | Waits for a task to reach any terminal state; returns immediately if it already has |
+| `task.sleep(milliseconds)` | BOOL — `true` | Suspends the current task until a monotonic timer expires; zero is a cooperative yield |
+| `task.state(taskId)` | NUMBER — state enum | Reads the current lifecycle state of an existing task |
+| `task.result(taskId)` | OBJECT | Reads terminal result fields: `state`, `exitCode`, `termination`, `diagnostic` |
+| `task.spawnFor(sourceId, sourceKind, eventName, #handler, options?, ...)` | NUMBER — subscription ID | Registers an event handler; each event starts a task with the event value followed by bound arguments |
+| `task.spawnForMode(sourceId, sourceKind, eventName, #handler, mode, ...)` | NUMBER — subscription ID | Compatibility form of `spawnFor` with `parallel` or `serial` dispatch |
+| `task.spawnForLimit(sourceId, sourceKind, eventName, #handler, mode, maxActive, ...)` | NUMBER — subscription ID | Compatibility form with dispatch mode and a maximum number of active handlers |
+| `task.stopFor(subscriptionId)` | BOOL — `true` | Immediately unregisters an idle subscription and discards its queued events; fails while dispatch/handlers are active |
+| `task.cancelFor(subscriptionId)` | BOOL — `true` | Stops future dispatch, discards queued events and lets already-active handlers finish |
+| `task.cancel(taskId)` | BOOL — `true` | Requests cooperative cancellation of one task; does not cancel siblings or its source subscription |
+| `task.shutdown()` | BOOL — `true` | Requests graceful shutdown of the entire runtime and its event subscriptions |
 
-Cancellation is cooperative and observed at runtime safe points. It cannot
-preempt a synchronous native call that does not yield. `task.shutdown()` is an
-explicit application-wide operation; normal completion of `#main` does not
-implicitly cancel independent tasks or subscriptions.
+## Creating and coordinating tasks
 
-## Examples
+### `task.spawn(#block, ...)`
 
-See [`examples/task_lifecycle/`](../../examples/task_lifecycle/):
+Creates a child VM from the current program's bytecode, starts it at the named
+block and returns its task ID. The block's declared parameter count must match
+the supplied argument count exactly:
 
-- `cancel_task.fl`
-- `cancel_subscription.fl`
-- `graceful_shutdown.fl`
+```flat
+use native task
 
-The same runnable samples are mirrored in `docs/fleditor_site/examples/task_lifecycle/`
-for the browser editor.
+#main
+  child = task.spawn(#worker, 21, 'hello')
+  task.wait(child)
+  OK
 
-## Choosing the operation
+#worker(number, text)
+  io.outln(number)
+  io.outln(text)
+  OK
+```
 
-Use `task.cancel(taskId)` when one execution should stop but its event source
-must remain active. Use `task.cancelFor(subscriptionId)` when no new handler
-executions should be created but active handlers should finish. Use
-`task.shutdown()` only when the whole application runtime should drain and stop.
+Arguments are evaluated in the parent and deep-copied into the child's
+independent VM storage. Scalars, strings, LISTs and OBJECTs (including nested
+collections) can be transferred. A FILE handle cannot be transferred because
+file handles belong to one VM's file table. Mutating a copied LIST or OBJECT in
+the child does not mutate the parent's value.
+
+A spawned child is independently scheduled. Finishing `#main` does not
+implicitly cancel it. The parent may wait for it, request cancellation, or
+continue doing other work.
+
+### `task.wait(taskId)`
+
+Registers a scheduler dependency on the target task and suspends the caller
+until the target becomes `COMPLETED`, `FAILED` or `CANCELLED`. It returns `true`
+when the wait is accepted. If the target is already terminal, the call returns
+immediately. It does not return the target's result; use `task.result()` after
+it resumes.
+
+```flat
+child = task.spawn(#worker)
+task.wait(child)
+state = task.state(child)
+```
+
+Self-wait, an unknown task ID and a dependency that would create a wait cycle
+are rejected. A task cannot call `task.wait()` while it owns an open Channel
+transaction, because suspending while holding that transaction could block
+other tasks indefinitely. Waiting does not destroy the target task record.
+
+### `task.sleep(milliseconds)`
+
+Suspends the current task until a scheduler-managed monotonic deadline. It
+does not call an OS sleep function from the VM native handler and does not
+create a thread. Other runnable tasks continue to execute.
+
+- The argument must be a whole NUMBER from `0` through `604800000` ms (seven
+days).
+- `0` yields cooperatively for a scheduler turn.
+- Timer expiry makes the task runnable again; the call returns `true`.
+- A task cannot sleep while it owns an open Channel transaction.
+
+```flat
+#worker
+  task.sleep(250)
+  io.outln('quarter second elapsed')
+  OK
+```
+
+### `task.state(taskId)`
+
+Returns the numeric state from the state table above. It is useful for
+non-blocking observation, but state can change immediately after the call.
+Use `task.wait()` when execution must continue only after a target is terminal.
+
+### `task.result(taskId)`
+
+Returns an OBJECT only after the task reaches a terminal state. Its fields are:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `state` | NUMBER | Terminal task state (`5`, `6` or `7`) |
+| `exitCode` | NUMBER | VM exit code |
+| `termination` | NUMBER | `FlatTermination` value: `1` OK, `2` COMPLETE, `3` FAIL, `4` PANIC, `5` ERROR, `6` CANCELLED; `0` UNKNOWN |
+| `diagnostic` | STRING | VM diagnostic text; empty when there is no diagnostic |
+
+An unknown task ID or a task that is not terminal has no available result.
+
+```flat
+use native task
+use native obj
+
+#main
+  child = task.spawn(#worker, 40)
+  task.wait(child)
+  task.result(child) -> result
+  obj.get(result, 'exitCode') -> exitCode
+  obj.get(result, 'termination') -> termination
+  obj.get(result, 'diagnostic') -> diagnostic
+  io.outln(exitCode)
+  io.outln(termination)
+  io.outln(diagnostic)
+  OK
+
+#worker(value)
+  io.outln(value)
+  OK
+```
+
+## Event subscriptions
+
+### `task.spawnFor(sourceId, sourceKind, eventName, #handler, options?, ...)`
+
+Registers a persistent handler for the event tuple `(sourceId, sourceKind,
+eventName)` and returns a subscription ID. `sourceId` is a positive NUMBER;
+`sourceKind` and `eventName` are non-empty STRINGs. Each dispatched event starts
+an ordinary isolated task. The handler's first parameter receives the event
+value; remaining parameters receive the registration-time bound arguments.
+Those bound values are deep-copied when the subscription is created.
+
+The handler block's parameter count must equal **one event parameter plus the
+number of bound arguments**. For example:
+
+```flat
+use native task
+
+#main
+  options = {
+    mode: 'serial',
+    queueCapacity: 32,
+    overflow: 'wait'
+  }
+  subscription = task.spawnFor(sourceId, 'socket', 'receive', #onData,
+                               options, 'connection-A')
+  OK
+
+#onData(event, connectionName)
+  io.outln(connectionName)
+  -- Inspect the event using the event-source module's documented schema.
+  OK
+```
+
+Built-in event sources include:
+
+| `sourceKind` | `eventName` | Source |
+|---|---|---|
+| `socket` | `open`, `receive`, `connection`, `close`, `error` | TCP/WebSocket socket and listener events; see [`sockets.md`](./sockets.md) for event payloads and applicability |
+| `mq` | `message` | Message Queue delivery; event value is the standard OBJECT envelope `{ messageId, payload }`; see [`mq.md`](./mq.md) |
+
+For `mq`, V1 permits one message subscription per queue so delivery ownership
+and ACK/NACK attribution remain unambiguous. Other event tuples can be used by
+host integrations that publish matching events through the runtime event
+broker; merely registering an arbitrary tuple does not create an event source.
+
+#### `spawnFor` options
+
+The optional options OBJECT accepts only these keys:
+
+| Key | Type / values | Meaning |
+|---|---|---|
+| `mode` | STRING: `parallel` or `serial` | Dispatch handlers concurrently or one at a time |
+| `maxActive` | Positive whole NUMBER | Maximum active handlers in parallel mode; serial mode always permits one |
+| `queueCapacity` | Positive whole NUMBER | Maximum queued events for this subscription; default `256` |
+| `overflow` | STRING: `wait`, `dropOldest`, `dropNewest`, `error` | Policy when the event queue is full |
+
+With no options OBJECT, dispatch defaults to parallel, unlimited active
+handlers, queue capacity `256`, and `wait` overflow. When an options OBJECT is
+provided, omitted fields default to `parallel`, unlimited `maxActive`,
+`queueCapacity = 256`, and `error` overflow. The options parser treats an
+OBJECT containing at least one recognized option key as the options OBJECT;
+an ordinary bound OBJECT without any of those keys remains a bound argument.
+Unknown keys in an options OBJECT are rejected.
+
+- `wait`: the event producer receives backpressure when the subscription queue
+  is full; publication does not silently drop an event.
+- `dropOldest`: discard the oldest queued event to admit the new event.
+- `dropNewest`: discard the new event when the queue is full.
+- `error`: reject publication when the queue is full.
+
+`serial` mode forces one active handler regardless of `maxActive`. In
+`parallel` mode, `maxActive` limits the number of handler tasks running at the
+same time; additional events remain queued according to the overflow policy.
+
+### `task.spawnForMode(...)` and `task.spawnForLimit(...)`
+
+These are compatibility forms retained for existing programs. Prefer the
+options OBJECT on `task.spawnFor()` for new code.
+
+- `task.spawnForMode(sourceId, sourceKind, eventName, #handler, mode, ...boundArgs)`
+  selects `parallel` or `serial` mode.
+- `task.spawnForLimit(sourceId, sourceKind, eventName, #handler, mode, maxActive, ...boundArgs)`
+  also sets a positive maximum number of active handlers (relevant to parallel
+  mode).
+
+Both use the default event queue capacity and wait-on-overflow behavior.
+
+### `task.stopFor(subscriptionId)`
+
+Immediately unregisters the subscription and discards queued events. It is
+intended for an idle subscription: the operation is rejected if a handler is
+active or the subscription is currently dispatching. It does not cancel
+handler tasks.
+
+### `task.cancelFor(subscriptionId)`
+
+Requests graceful cancellation of a subscription. No new events are accepted,
+queued-but-undispatched events are discarded, and handlers already dispatched
+are allowed to finish normally. The runtime reclaims the subscription after
+the final active handler and any in-progress dispatch have drained.
+
+Use `stopFor` when the subscription is idle and can be removed immediately;
+use `cancelFor` when active handlers must be allowed to complete.
+
+## Cancellation and shutdown
+
+### `task.cancel(taskId)`
+
+Requests cooperative cancellation of one task and returns `true` when the
+request is accepted. Repeated requests are idempotent; requesting cancellation
+of an already-terminal task is also accepted as a no-op. The scheduler commits
+cancellation at a safe point and performs task-owned cleanup before publishing
+`CANCELLED` and waking dependants.
+
+Cancellation cannot preempt a synchronous native call that does not yield. A
+long-running native call therefore delays observation of the request. If the
+task completes or fails before the scheduler observes the request, that
+terminal outcome wins. Cancellation does not execute user-level `finally` or
+`defer` blocks. It does not cancel sibling tasks or automatically unregister
+the event subscription that may have created the task.
+
+### `task.shutdown()`
+
+Requests graceful runtime shutdown (DRAIN). New task work is no longer
+admitted, event subscriptions are cancelled and their queued events are
+discarded, while already-started tasks and handlers are allowed to finish.
+It does not force-cancel arbitrary waiting tasks. A host that needs a hard stop
+must use the runtime's host-side cancellation policy. Completion of `#main`
+does not implicitly call `task.shutdown()`.
+
+## Runnable examples
+
+The repository includes these examples under
+[`examples/task_lifecycle/`](../../examples/task_lifecycle/):
+
+- `cancel_task.fl` — request cancellation of one task.
+- `cancel_subscription.fl` — stop future event-handler dispatch while active
+  handlers may finish.
+- `graceful_shutdown.fl` — request runtime-wide DRAIN.
+- `observe_result.fl` — wait for a child and inspect its terminal result.
+
+Socket and MQ subscription examples are also available in
+[`examples/`](../../examples/), including `raw_tcp_server_echo.fl`,
+`websocket_server_multi_client.fl`, `websocket_client_request_ack.fl`, and
+`mq_dead_letter.fl`.
+
+## Diagnostics
+
+Native failures use `task.*` panic details. Common reasons include
+`task.spawn.args`, `task.spawn.value`, `task.spawn.failed`, `task.wait.id`,
+`task.wait.invalid`, `task.sleep.args`, `task.sleep.range`,
+`task.state.invalid`, `task.result.unavailable`, `task.spawnFor.args`,
+`task.spawnFor.source`, `task.spawnFor.handler`, `task.spawnFor.options`,
+`task.stopFor.invalid`, `task.cancelFor.invalid`, `task.cancel.invalid`, and
+`task.shutdown.failed`. A line modifier (`?` or `~`) can handle recoverable
+native failures according to the normal FlatL panic rules; see
+[`SPECIFICATION.md`](../SPECIFICATION.md) §1.2.2.

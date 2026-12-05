@@ -1,0 +1,23 @@
+-- Wait for a child task and inspect its terminal result.
+use native task
+use native obj
+
+#main
+  child = task.spawn(#worker, 42)
+  task.wait(child)
+
+  state = task.state(child)
+  task.result(child) -> result
+  obj.get(result, 'exitCode') -> exitCode
+  obj.get(result, 'termination') -> termination
+  obj.get(result, 'diagnostic') -> diagnostic
+
+  io.outln(state)
+  io.outln(exitCode)
+  io.outln(termination)
+  io.outln(diagnostic)
+  OK
+
+#worker(value)
+  io.outln(value)
+  OK

@@ -29,6 +29,66 @@ Use **`?`** on a line to keep the previous binding when parse fails (former sile
 
 **`io.in_list` / `io.in_object` / `io.in_bools`** read one stdin line then apply the matching parser; invalid input → **PANIC** `io.parse` (or **`io.in_list`**, etc. as native reason). Use **`?`** / **`~`** on those lines if needed. See [IO.md](../IO.md) and [io.md](./io.md).
 
+## Function behavior
+
+### `json.parse(s)`
+
+Parses any valid top-level JSON value and returns its corresponding FlatL
+value: OBJECT, LIST, STRING, NUMBER, BOOL or NULL. Empty input is a special
+case and returns `null`; non-empty invalid JSON raises `json.parse`.
+
+```flat
+json.parse('{"ok":true,"count":3}') -> value
+```
+
+### `json.parse_list(s)`
+
+Parses a JSON array into a LIST. It also accepts the documented simple-line
+list input format used by `io.in_list`. Empty input returns `[]`; invalid input
+raises `json.parse_list`.
+
+### `json.parse_object(s)`
+
+Parses a JSON object into an OBJECT. Empty input returns `{}`. A valid JSON
+scalar or array is not accepted as an object and raises `json.parse_object`.
+
+### `json.parse_bools(s)`
+
+Parses a JSON boolean array or the supported simple boolean tokens into a
+LIST of BOOL values. Empty input returns `[]`; invalid tokens raise
+`json.parse_bools`. Token details are shared with `str.to_bool` and
+`io.in_bools` in [str.md](./str.md) and [io.md](./io.md).
+
+### `json.stringify(v)`
+
+Serializes an existing FlatL value to JSON text. OBJECT keys are emitted in
+sorted order for stable output. Unsupported values or output-buffer limits
+raise `json.stringify`.
+
+```flat
+value = {"ok": true, "items": [1, 2]}
+json.stringify(value) -> text
+```
+
+### `json.check(obj, expression)`
+
+Evaluates a JSON Query expression against an OBJECT or LIST and returns BOOL.
+It returns `true` when at least one resolved value satisfies the expression.
+See the JSON Query section below for syntax and wildcard behavior.
+
+### `json.find(obj, expression, returnPath)`
+
+Evaluates a JSON Query expression and returns a LIST of extracted values for
+matching contexts. `returnPath` chooses which value to return from each match;
+`$` selects the complete source value and `@` selects the wildcard-associated
+element.
+
+### `json.count(obj, expression)`
+
+Evaluates a JSON Query expression and returns the NUMBER of matching contexts.
+It uses the same query syntax and matching rules as `json.check` and
+`json.find`.
+
 ## JSON Query
 
 `json.check`, `json.find` and `json.count` use the FlatL JSON Query expression language. It supports JSON paths, `[*]`, comparisons, inclusive `between ... to ...`, logical operators, string/list predicates, type checks and `len`.

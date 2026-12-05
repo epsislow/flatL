@@ -1,0 +1,7 @@
+suite = "mq"
+id = 222
+desc = "Four bounded-capacity producers and eight competing consumers settle 256 messages; every consumer completes its fixed delivery cohort and the queue must finish empty in cooperative and native worker-pool runs"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_concurrent_settlement_stress.fb {root}/test/cases/mq/222_mq_concurrent_settlement_stress/program.fl && make -s test-mq-concurrent-settlement-stress TEST_BIN={tmp}/mq_concurrent_settlement_stress_test && {tmp}/mq_concurrent_settlement_stress_test {tmp}/mq_concurrent_settlement_stress.fb"
+expect_exit = 0
+stdout_contains = "mq-concurrent-settlement-stress-ok"
