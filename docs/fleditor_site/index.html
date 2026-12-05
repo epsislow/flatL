@@ -581,6 +581,7 @@
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="terminal">Terminal</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="http">HTTP</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="networking">Networking</button>
+        <button type="button" class="fleditor-settings-nav-btn" data-settings-section="monitoring">Monitoring</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="env">Env</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="path">Path</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="about">About</button>
@@ -855,6 +856,14 @@
               <p class="fleditor-settings-hint">The Remote Tunnel uses a dedicated persistent runtime. It does not share or interrupt the runtime used to execute your FlatL program or the local TCP/UDP simulator.</p>
             </section>
           </div>
+          <div id="settingsSectionMonitoring" class="fleditor-settings-section" data-settings-section="monitoring" hidden>
+            <p class="fleditor-settings-hint">Monitoring collects and displays runtime snapshots in the FLEditor Monitoring panel. Disabling it stops dashboard polling and snapshot requests. It does not change FlatL program behavior or disable counters required by runtime features.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsMonitoringEnabled">Enable Monitoring</label>
+              <input type="checkbox" id="settingsMonitoringEnabled" />
+            </div>
+            <p class="fleditor-settings-hint">When disabled, the Monitoring panel remains available but shows that collection is paused. Previously displayed values are retained in the editor until the page is reloaded.</p>
+          </div>
           <div id="settingsSectionEnv" class="fleditor-settings-section" data-settings-section="env" hidden>
             <p id="settingsEnvNoModule" class="fleditor-settings-hint" hidden>
               <strong>No env module in FlatL WASM build.</strong>
@@ -950,7 +959,7 @@
             <div class="fleditor-settings-actions">
               <button type="button" id="settingsResetAllBtn" class="fleditor-io-btn fleditor-io-btn--danger">Reset all settings</button>
             </div>
-            <p class="fleditor-settings-hint">Reset all settings restores theme (Dark), editor, terminal, and HTTP preferences. It does not change your project, panel layout (↺ dock), or open files.</p>
+            <p class="fleditor-settings-hint">Reset all settings restores theme (Dark), editor, terminal, HTTP, Monitoring, and other preferences. It does not change your project, panel layout (↺ dock), or open files.</p>
           </div>
         </div>
         <footer class="fleditor-settings-foot">

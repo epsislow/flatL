@@ -426,3 +426,17 @@ FLEditor Settings → Networking configures the browser-local virtual TCP/UDP si
 ### Channels monitoring
 
 The Monitoring panel includes a Channels view with runtime-wide snapshots for each active shared Channel: its ID, stored variable count, registered participant count, tasks waiting on the Channel, and transaction lock state/owner. Channels are shared key/value stores and are not message queues; message delivery and queue occupancy belong in the MQ view. The WASM snapshot is bounded to 64 Channels and marks truncation when more exist. The view retains and labels its last snapshot after the program stops.
+
+
+## Monitoring Settings
+
+FLEditor provides a persistent Settings → Monitoring → Enable Monitoring preference.
+When disabled, the editor stops periodic dashboard polling and does not request
+new MQ, channel, runtime/task, network or memory snapshots. The Monitoring panel
+remains present and indicates that collection is paused. Previously displayed
+values are not refreshed while monitoring is disabled.
+
+This is an editor-side collection/display switch. It does not alter FlatL program
+semantics, transport behavior, or counters required by runtime features. Native
+runtime telemetry instrumentation and its configuration are separate concerns;
+this setting does not claim to disable native runtime counters.

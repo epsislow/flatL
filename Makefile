@@ -646,7 +646,7 @@ test-remote-tunnel-wasm: all fleditor-wasm
 # Run every standalone FLEditor .mjs regression test in one command.
 # Helper runners under remote_tunnel*/ are invoked by the C integration harness,
 # not standalone tests. WASM suites build the Emscripten module as prerequisites.
-test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-task-monitoring-smoke fleditor-theme-smoke \
+test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-task-monitoring-smoke fleditor-theme-smoke \
 	fleditor-networking-smoke fleditor-remote-tunnel-setup-smoke \
 	fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \
@@ -2167,3 +2167,7 @@ test-memory-telemetry-core: $(FLVM_TEST_COMMON_OBJ)
 test-native-task-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/214_native_task_lifecycle/native_task_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: fleditor-monitoring-settings-smoke
+fleditor-monitoring-settings-smoke:
+	$(NODE) test/fleditor/monitoring_settings_smoke.mjs

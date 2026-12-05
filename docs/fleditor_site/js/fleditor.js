@@ -154,6 +154,7 @@
   let monitoringRuntimeHasSnapshot = false;
   let monitoringRuntimeLastSnapshot = null;
   let monitoringSubscriptionsLastSnapshot = [];
+  let monitoringEnabled = true;
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -4815,7 +4816,11 @@
     return (n / (1024 * 1024)).toFixed(2) + ' MiB';
   }
 
+  function isMonitoringEnabled() { return monitoringEnabled; }
+
   function updateMonitoringPanel() {
+    monitoringEnabled = !window.FleditorSettings || !window.FleditorSettings.getMonitoringPrefs ||
+      window.FleditorSettings.getMonitoringPrefs().enabled !== false;
     const connected = running;
     if (monitoringConnection && monitoringConnectionText) {
       monitoringConnection.classList.toggle('fleditor-fbviewer-connection--connected', connected);
@@ -4825,8 +4830,18 @@
       monitoringConnection.title = connected ? 'FlatL program is running' : 'FlatL program is not running';
     }
     // Monitoring is independent from FbDump and remains visible while stopped.
-    if (monitoringSections) monitoringSections.hidden = false;
+    if (monitoringSections) monitoringSections.hidden = !monitoringEnabled;
     if (monitoringView) monitoringView.hidden = false;
+    if (!monitoringEnabled) {
+      const paused = '<strong>Monitoring paused</strong><span>Enable Monitoring in Settings to resume telemetry collection.</span>';
+      ['monitoringMqSummary', 'monitoringChannelsSummary', 'monitoringRuntimeSummary', 'monitoringTasksSummary', 'monitoringNetworkSummary', 'monitoringMemorySummary'].forEach(function (id) {
+        const el = document.getElementById(id); if (el) el.innerHTML = paused;
+      });
+      if (monitoringView) monitoringView.querySelectorAll('[data-monitoring-view]').forEach(function (view) {
+        view.hidden = view.getAttribute('data-monitoring-view') !== activeMonitoringSection;
+      });
+      return;
+    }
     selectMonitoringSection(activeMonitoringSection);
     if (!connected) {
       const summary = document.getElementById('monitoringNetworkSummary');
@@ -4840,6 +4855,7 @@
   }
 
   function selectMonitoringSection(section) {
+    if (!isMonitoringEnabled()) { activeMonitoringSection = section; return; }
     const allowed = ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory'];
     if (allowed.indexOf(section) < 0) return;
     activeMonitoringSection = section;
@@ -4863,6 +4879,7 @@
   }
 
   function refreshMonitoringMqStats() {
+    if (!isMonitoringEnabled()) return;
     const summary = document.getElementById('monitoringMqSummary');
     const host = document.getElementById('monitoringMqQueues');
     if (!running || !wasmModule || !monitoringView) {
@@ -4902,6 +4919,7 @@
   }
 
   function refreshMonitoringChannelStats() {
+    if (!isMonitoringEnabled()) return;
     const summary = document.getElementById('monitoringChannelsSummary');
     const host = document.getElementById('monitoringChannelsList');
     if (!running || !wasmModule || !monitoringView) {
@@ -4938,6 +4956,7 @@
   }
 
   function refreshMonitoringRuntimeStats() {
+    if (!isMonitoringEnabled()) return;
     const runtimeSummary = document.getElementById('monitoringRuntimeSummary');
     const tasksSummary = document.getElementById('monitoringTasksSummary');
     const tasksHost = document.getElementById('monitoringTasksList');
@@ -5016,6 +5035,7 @@
   }
 
   function refreshMonitoringNetworkStats() {
+    if (!isMonitoringEnabled()) return;
     const summary = document.getElementById('monitoringNetworkSummary');
     if (!running || !wasmModule || !monitoringView) {
       if (summary && !running) {
@@ -5150,6 +5170,7 @@
   }
 
   function refreshMonitoringMemoryStats() {
+    if (!isMonitoringEnabled()) return;
     const summary = document.getElementById('monitoringMemorySummary');
     if (!running || !wasmModule || !monitoringView) {
       if (!running) updateMonitoringMemoryDisconnected();
@@ -6101,14 +6122,14 @@
     }
     updateMonitoringPanel();
     window.setInterval(function () {
-      if (!running) return;
+      if (!running || !isMonitoringEnabled()) return;
       if (activeMonitoringSection === 'mq') refreshMonitoringMqStats();
       if (activeMonitoringSection === 'channels') refreshMonitoringChannelStats();
       if (activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
       if (activeMonitoringSection === 'runtime' || activeMonitoringSection === 'tasks') refreshMonitoringRuntimeStats();
     }, 1000);
     window.setInterval(function () {
-      if (running && activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
+      if (running && isMonitoringEnabled() && activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
     }, 200);
     window.addEventListener('resize', function () {
       if (activeMonitoringSection === 'memory' && monitoringMemoryHasSnapshot) drawMonitoringMemoryTimeline();
@@ -6899,6 +6920,10 @@
       getWasmMods: getWasmMods,
       getWasmModule: function () {
         return wasmModule;
+      },
+      onMonitoringChange: function (enabled) {
+        monitoringEnabled = enabled !== false;
+        updateMonitoringPanel();
       },
     });
     await initEditor();

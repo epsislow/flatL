@@ -22,6 +22,7 @@
   let editingEnvKey = null;
   /** @type {ReturnType<typeof T.loadPathPrefs>} */
   let pathPrefs = T.loadPathPrefs();
+  let monitoringPrefs = T.loadMonitoringPrefs();
 
   /** @type {null | HTMLElement} */
   let appEl = null;
@@ -268,6 +269,7 @@
         env: 'Env',
         path: 'Path',
         about: 'About',
+        monitoring: 'Monitoring',
       };
       title.textContent = labels[sectionId] || 'Settings';
     }
@@ -1243,6 +1245,8 @@
           defaults.envPrefs ||
           Object.assign({}, T.DEFAULT_ENV_PREFS, { entries: [] });
         pathPrefs = defaults.pathPrefs || Object.assign({}, T.DEFAULT_PATH_PREFS);
+        monitoringPrefs = defaults.monitoringPrefs || Object.assign({}, T.DEFAULT_MONITORING_PREFS);
+        if (typeof options.onMonitoringChange === 'function') options.onMonitoringChange(monitoringPrefs.enabled);
         persistThemeAndApply();
         refreshThemeSelect();
         buildTokenCustomizeUI();
@@ -1271,6 +1275,12 @@
       btn.addEventListener('click', function () {
         showSection(btn.dataset.settingsSection || 'display');
       });
+    });
+
+    const monitoringEnabled = document.getElementById('settingsMonitoringEnabled');
+    if (monitoringEnabled) monitoringEnabled.addEventListener('change', function () {
+      monitoringPrefs = T.saveMonitoringPrefs(null, { enabled: monitoringEnabled.checked });
+      if (typeof options.onMonitoringChange === 'function') options.onMonitoringChange(monitoringPrefs.enabled);
     });
 
     if (themeSelect) {
@@ -1608,6 +1618,7 @@
     remoteTunnelPrefs = T.loadRemoteTunnelPrefs();
     envPrefs = T.loadEnvPrefs();
     pathPrefs = T.loadPathPrefs();
+    monitoringPrefs = T.loadMonitoringPrefs();
     applyHttpPrefs();
 
     if (appEl) {
@@ -1622,6 +1633,8 @@
       }, 1000);
     }
   }
+
+  function getMonitoringPrefs() { return T.loadMonitoringPrefs(); }
 
   function getTerminalPrefs() {
     return terminalPrefs;
@@ -1738,6 +1751,7 @@
   global.FleditorSettings = {
     init,
     getTerminalPrefs,
+    getMonitoringPrefs,
     getHttpPrefs,
     getNetworkPrefs,
     applyNetworkingToWasm,

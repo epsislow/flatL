@@ -10,6 +10,7 @@
   const REMOTE_TUNNEL_PREFS_KEY = 'flatl-fleditor-remote-tunnel-prefs';
   const ENV_PREFS_KEY = 'flatl-fleditor-env-prefs';
   const PATH_PREFS_KEY = 'flatl-fleditor-path-prefs';
+  const MONITORING_PREFS_KEY = 'flatl-fleditor-monitoring-prefs';
 
   const CUSTOM_PRESET_ID = 'custom';
   const DEFAULT_PRESET_ID = 'dark';
@@ -283,6 +284,8 @@
     /** Space-separated program argv for env.args / env.argc */
     programArgs: '',
   };
+
+  const DEFAULT_MONITORING_PREFS = { enabled: true };
 
   const DEFAULT_PATH_PREFS = {
     /** 'auto' | '/' | '\\' */
@@ -584,6 +587,7 @@
     store.removeItem(REMOTE_TUNNEL_PREFS_KEY);
     store.removeItem(ENV_PREFS_KEY);
     store.removeItem(PATH_PREFS_KEY);
+    store.removeItem(MONITORING_PREFS_KEY);
     return {
       theme: defaultThemeState(),
       editorPrefs: Object.assign({}, DEFAULT_EDITOR_PREFS),
@@ -593,6 +597,7 @@
       remoteTunnelPrefs: Object.assign({}, DEFAULT_REMOTE_TUNNEL_PREFS),
       envPrefs: Object.assign({}, DEFAULT_ENV_PREFS, { entries: [] }),
       pathPrefs: Object.assign({}, DEFAULT_PATH_PREFS),
+      monitoringPrefs: Object.assign({}, DEFAULT_MONITORING_PREFS),
     };
   }
 
@@ -936,6 +941,23 @@
     return 'auto';
   }
 
+  function loadMonitoringPrefs(storage) {
+    const store = storage || global.localStorage;
+    try {
+      const raw = store.getItem(MONITORING_PREFS_KEY);
+      const p = raw ? JSON.parse(raw) : {};
+      return { enabled: typeof p.enabled === 'boolean' ? p.enabled : DEFAULT_MONITORING_PREFS.enabled };
+    } catch (_e) { return Object.assign({}, DEFAULT_MONITORING_PREFS); }
+  }
+
+  function saveMonitoringPrefs(storage, prefs) {
+    const store = storage || global.localStorage;
+    const merged = loadMonitoringPrefs(store);
+    if (prefs && typeof prefs.enabled === 'boolean') merged.enabled = prefs.enabled;
+    store.setItem(MONITORING_PREFS_KEY, JSON.stringify(merged));
+    return merged;
+  }
+
   function loadPathPrefs(storage) {
     const store = storage || global.localStorage;
     try {
@@ -993,6 +1015,7 @@
     REMOTE_TUNNEL_PREFS_KEY,
     ENV_PREFS_KEY,
     PATH_PREFS_KEY,
+    MONITORING_PREFS_KEY,
     TOKEN_KEYS,
     TOKEN_META,
     GROUP_LABELS,
@@ -1006,6 +1029,7 @@
     DEFAULT_REMOTE_TUNNEL_PREFS,
     DEFAULT_ENV_PREFS,
     DEFAULT_PATH_PREFS,
+    DEFAULT_MONITORING_PREFS,
     isBuiltInPresetId,
     isUserPresetId,
     darkTokens,
@@ -1045,8 +1069,11 @@
     loadEnvPrefs,
     saveEnvPrefs,
     loadPathPrefs,
+    loadMonitoringPrefs,
+    saveMonitoringPrefs,
     savePathPrefs,
     listPresetOptions,
     normalizeThemeState,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+
