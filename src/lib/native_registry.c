@@ -490,6 +490,10 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("mq", "getDLQById", "mq.getDLQById(dlqQueue, messageId) -> payload | null"),
     META_SIG("mq", "requeueFromDLQ", "mq.requeueFromDLQ(dlqQueue, messageId, destinationQueue)"),
     META_SIG("mq", "discardDLQ", "mq.discardDLQ(dlqQueue, messageId)"),
+    META_SIG("mq", "stats", "mq.stats(queue) -> {capacity, ready, inFlight, delayed, noReply, total, available}"),
+    META_SIG("mq", "consumerStats", "mq.consumerStats(queue, consumerTaskId) -> {delivered, acked, nacked, failed, panicked, cancelled, noReply, retried}"),
+    META_SIG("mq", "retryStats", "mq.retryStats(queue) -> {scheduled, pending, promoted, exhausted, failed, panicked}"),
+    META_SIG("mq", "dlqStats", "mq.dlqStats(dlqQueue) -> {received, pending, requeued, discarded}"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -595,7 +599,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
-        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_MQ_DISCARD_DLQ)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_MQ_DLQ_STATS)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

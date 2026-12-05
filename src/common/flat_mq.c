@@ -13,6 +13,12 @@ typedef enum FlatMqMessageState {
     FLAT_MQ_DELAYED = 4
 } FlatMqMessageState;
 
+typedef struct FlatMqConsumerCounter {
+    uint64_t consumer_id;
+    FlatMqConsumerStats stats;
+    struct FlatMqConsumerCounter *next;
+} FlatMqConsumerCounter;
+
 typedef struct FlatMqMessage {
     uint64_t id;
     uint64_t consumer_id;
@@ -38,6 +44,8 @@ struct FlatMq {
     uint64_t retry_delay_ms;
     uint64_t retry_backoff;
     uint64_t retry_max_delay_ms;
+    FlatMqRetryStats retry_stats;
+    FlatMqDlqStats dlq_stats;
     uint64_t send_lock_owner;
     FlatMutex mutex;
     int mutex_ready;
@@ -45,7 +53,26 @@ struct FlatMq {
     FlatStringPool *pool;
     FlatMqMessage *head;
     FlatMqMessage *tail;
+    FlatMqConsumerCounter *consumers;
 };
+
+static void mq_counter_increment(uint64_t *value) {
+    const uint64_t max_exact = UINT64_C(9007199254740991);
+    if (value && *value < max_exact) ++*value;
+}
+
+static FlatMqConsumerCounter *mq_consumer_counter(FlatMq *q, uint64_t consumer_id, int create) {
+    FlatMqConsumerCounter *c;
+    if (!q || !consumer_id) return NULL;
+    for (c = q->consumers; c; c = c->next) if (c->consumer_id == consumer_id) return c;
+    if (!create) return NULL;
+    c = (FlatMqConsumerCounter *)calloc(1, sizeof *c);
+    if (!c) return NULL;
+    c->consumer_id = consumer_id;
+    c->next = q->consumers;
+    q->consumers = c;
+    return c;
+}
 
 static void mq_message_free(FlatMq *q, FlatMqMessage *m) {
     if (!q || !m) return;
@@ -81,7 +108,9 @@ FlatMq *flat_mq_create(uint64_t id, size_t capacity) {
 void flat_mq_destroy(FlatMq *q) {
     FlatMqMessage *m, *next;
     if (!q) return;
+    FlatMqConsumerCounter *c, *cnext;
     for (m = q->head; m; m = next) { next = m->next; mq_message_free(q, m); }
+    for (c = q->consumers; c; c = cnext) { cnext = c->next; free(c); }
     flat_coll_destroy(q->coll);
     flat_pool_destroy(q->pool);
     if (q->mutex_ready) (void)flat_mutex_destroy(&q->mutex);
@@ -139,6 +168,7 @@ static int mq_receive_locked(FlatMq *q, uint64_t consumer_id,
         return -1;
     for (m = q->head; m; m = m->next) if (m->state == FLAT_MQ_READY) break;
     if (!m) return 1;
+    if (!mq_consumer_counter(q, consumer_id, 1)) return -1;
     memset(out_payload, 0, sizeof *out_payload);
     if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
                                      destination_coll, destination_pool, destination_files) != 0)
@@ -148,6 +178,7 @@ static int mq_receive_locked(FlatMq *q, uint64_t consumer_id,
     m->consumer_id = consumer_id;
     m->last_consumer_id = consumer_id;
     m->attempts++;
+    mq_counter_increment(&mq_consumer_counter(q, consumer_id, 0)->stats.delivered);
     q->ready--;
     q->in_flight++;
     *out_id = m->id;
@@ -182,6 +213,11 @@ int flat_mq_transfer_consumer(FlatMq *q, uint64_t message_id,
     for (m = q->head; m; m = m->next) {
         if (m->id != message_id) continue;
         if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == from_consumer) {
+            FlatMqConsumerCounter *from = mq_consumer_counter(q, from_consumer, 0);
+            FlatMqConsumerCounter *to = mq_consumer_counter(q, to_consumer, 1);
+            if (!to) break;
+            if (from && from->stats.delivered) from->stats.delivered--;
+            mq_counter_increment(&to->stats.delivered);
             m->consumer_id = to_consumer;
             rc = 0;
         }
@@ -223,6 +259,7 @@ int flat_mq_ack(FlatMq *q, uint64_t message_id, uint64_t consumer_id) {
             if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
             if (q->in_flight) q->in_flight--;
             if (q->total) q->total--;
+            { FlatMqConsumerCounter *c = mq_consumer_counter(q, consumer_id, 0); if (c) mq_counter_increment(&c->stats.acked); }
             mq_message_free(q, m);
             rc = 0;
         }
@@ -241,6 +278,7 @@ int flat_mq_nack(FlatMq *q, uint64_t message_id, uint64_t consumer_id, int reque
         if (m->id != message_id) continue;
         if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
             if (q->in_flight) q->in_flight--;
+            { FlatMqConsumerCounter *c = mq_consumer_counter(q, consumer_id, 0); if (c) mq_counter_increment(&c->stats.nacked); }
             if (requeue) {
                 m->state = FLAT_MQ_READY; m->consumer_id = 0;
                 /* Requeue at FIFO head while preserving the stable message ID. */
@@ -330,6 +368,7 @@ size_t flat_mq_promote_due(FlatMq *q, uint64_t now_ms) {
         q->tail = m;
         q->delayed--;
         q->ready++;
+        mq_counter_increment(&q->retry_stats.promoted);
         promoted++;
     }
     flat_mutex_unlock(&q->mutex);
@@ -392,6 +431,7 @@ static int mq_dead_letter_locked(FlatMq *source, FlatMq *destination,
         destination->tail = copy;
         destination->ready++;
         destination->total++;
+        mq_counter_increment(&destination->dlq_stats.received);
 
         *link = m->next;
         if (source->tail == m) {
@@ -452,6 +492,14 @@ int flat_mq_no_reply_with_dlq(FlatMq *q, FlatMq *dead_letter_queue,
     for (m = q->head; m; m = m->next) {
         if (m->id != message_id) continue;
         if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
+            FlatMqConsumerCounter *counter = mq_consumer_counter(q, consumer_id, 0);
+            if (counter) {
+                if (reason == FLAT_MQ_NO_REPLY_FAIL) mq_counter_increment(&counter->stats.failed);
+                else if (reason == FLAT_MQ_NO_REPLY_PANIC) mq_counter_increment(&counter->stats.panicked);
+                else if (reason == FLAT_MQ_NO_REPLY_CANCEL) mq_counter_increment(&counter->stats.cancelled);
+            }
+            if (reason == FLAT_MQ_NO_REPLY_FAIL) mq_counter_increment(&q->retry_stats.failed);
+            else if (reason == FLAT_MQ_NO_REPLY_PANIC) mq_counter_increment(&q->retry_stats.panicked);
             m->last_consumer_id = consumer_id;
             m->no_reply_reason = reason;
             m->consumer_id = 0;
@@ -460,12 +508,15 @@ int flat_mq_no_reply_with_dlq(FlatMq *q, FlatMq *dead_letter_queue,
                 q->retry_max_attempts > 0 && m->attempts < q->retry_max_attempts) {
                 uint64_t delay = mq_retry_delay_for_attempt(q, m->attempts);
                 m->no_reply_reason = 0;
+                mq_counter_increment(&q->retry_stats.scheduled);
                 if (delay) {
+                    if (counter) mq_counter_increment(&counter->stats.retried);
                     uint64_t now = mq_now_ms();
                     m->state = FLAT_MQ_DELAYED;
                     m->retry_at_ms = (UINT64_MAX - now < delay) ? UINT64_MAX : now + delay;
                     q->delayed++;
                 } else {
+                    if (counter) mq_counter_increment(&counter->stats.retried);
                     FlatMqMessage **link;
                     m->state = FLAT_MQ_READY;
                     for (link = &q->head; *link && *link != m; link = &(*link)->next) {}
@@ -480,8 +531,12 @@ int flat_mq_no_reply_with_dlq(FlatMq *q, FlatMq *dead_letter_queue,
                     q->ready++;
                 }
             } else {
+                if ((reason == FLAT_MQ_NO_REPLY_FAIL || reason == FLAT_MQ_NO_REPLY_PANIC) &&
+                    q->retry_max_attempts > 0 && m->attempts >= q->retry_max_attempts)
+                    mq_counter_increment(&q->retry_stats.exhausted);
                 m->state = FLAT_MQ_NO_REPLY;
                 q->no_reply++;
+                if (counter) mq_counter_increment(&counter->stats.no_reply);
                 /* Only FAIL/PANIC are eligible for automatic dead lettering.
                  * A full/unavailable DLQ leaves the message in NO_REPLY. */
                 if (dead_letter_queue &&
@@ -648,6 +703,7 @@ static int mq_move_ready_locked(FlatMq *source, FlatMq *destination, uint64_t me
             while (source->tail && source->tail->next) source->tail = source->tail->next;
         }
         source->ready--; source->total--;
+        mq_counter_increment(&source->dlq_stats.requeued);
         mq_message_free(source, m);
         return 0;
     }
@@ -674,6 +730,7 @@ int flat_mq_discard_ready(FlatMq *q, uint64_t message_id) {
             *link = m->next;
             if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
             q->ready--; q->total--;
+            mq_counter_increment(&q->dlq_stats.discarded);
             mq_message_free(q, m);
             rc = 0;
         }
@@ -730,6 +787,35 @@ int flat_mq_state(FlatMq *q, FlatMqState *out) {
     out->no_reply = q->no_reply; out->delayed = q->delayed;
     out->total = q->total; out->available = q->capacity - q->total;
     out->send_locked = q->send_lock_owner != 0; out->send_lock_owner = q->send_lock_owner;
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
+int flat_mq_consumer_stats(FlatMq *q, uint64_t consumer_id, FlatMqConsumerStats *out_stats) {
+    FlatMqConsumerCounter *counter;
+    if (!q || !consumer_id || !out_stats) return -1;
+    flat_mutex_lock(&q->mutex);
+    memset(out_stats, 0, sizeof *out_stats);
+    counter = mq_consumer_counter(q, consumer_id, 0);
+    if (counter) *out_stats = counter->stats;
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
+int flat_mq_retry_stats(FlatMq *q, FlatMqRetryStats *out_stats) {
+    if (!q || !out_stats) return -1;
+    flat_mutex_lock(&q->mutex);
+    *out_stats = q->retry_stats;
+    out_stats->pending = q->delayed;
+    flat_mutex_unlock(&q->mutex);
+    return 0;
+}
+
+int flat_mq_dlq_stats(FlatMq *q, FlatMqDlqStats *out_stats) {
+    if (!q || !out_stats) return -1;
+    flat_mutex_lock(&q->mutex);
+    *out_stats = q->dlq_stats;
+    out_stats->pending = (uint64_t)q->ready;
     flat_mutex_unlock(&q->mutex);
     return 0;
 }

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 206
+desc = "MQ consumer statistics remain cumulative across ACK, NACK, retry, terminal outcomes and delivery ownership transfer"
+kind = "exec"
+cmd = "make -s test-mq-consumer-stats-core TEST_BIN={tmp}/mq_consumer_stats_core_test && {tmp}/mq_consumer_stats_core_test"
+expect_exit = 0
+stdout_contains = "mq-consumer-stats-core-ok"

@@ -42,6 +42,10 @@ use native obj
 | `mq.getById(queue, messageId)` | Queue ID and message ID | Payload copy | Copies a READY, delayed-retry or NO_REPLY payload without changing queue state |
 | `mq.requeue(queue, messageId)` | Queue ID and NO_REPLY message ID | BOOL | Moves the message to READY at FIFO head, preserving ID and payload |
 | `mq.discard(queue, messageId)` | Queue ID and NO_REPLY message ID | BOOL | Permanently deletes the message and releases capacity |
+| `mq.stats(queue)` | Queue ID | OBJECT `{ capacity, ready, inFlight, delayed, noReply, total, available }` | Returns one consistent snapshot of queue occupancy and capacity under the queue lock |
+| `mq.consumerStats(queue, consumerTaskId)` | Queue ID and consumer task ID | OBJECT `{ delivered, acked, nacked, failed, panicked, cancelled, noReply, retried }` | Returns cumulative counters for one consumer task for the lifetime of the queue |
+| `mq.retryStats(queue)` | Queue ID | OBJECT `{ scheduled, pending, promoted, exhausted, failed, panicked }` | Returns queue-wide retry counters and the current delayed-retry count |
+| `mq.dlqStats(dlqQueue)` | DLQ Queue ID | OBJECT `{ received, pending, requeued, discarded }` | Returns dead-letter arrival, pending, recovery and discard statistics |
 | `mq.count(queue)` | Queue ID | NUMBER | Returns the number of READY messages only |
 | `mq.drop(queue)` | Queue ID | NUMBER | Removes READY messages only; IN_FLIGHT, DELAYED and NO_REPLY messages remain |
 | `mq.close(queue)` | Queue ID | BOOL | Closes an empty, unlocked queue |
@@ -80,3 +84,74 @@ A handler that completes normally is not implicitly ACKed. Applications should e
 `mq.requeueFromDLQ(dlqQueue, messageId, destinationQueue)` atomically moves a READY dead-letter message into a different queue as READY. It preserves the message ID, payload, attempts, last consumer and terminal reason. The destination must have capacity and must not already contain the same message ID; because message IDs are queue-local, a collision is rejected rather than silently creating ambiguous IDs. On capacity, allocation or ID-collision failure, the message remains in the DLQ and the function returns `false`. Message IDs are queue-local, so a transfer that would duplicate an existing ID in the destination is rejected rather than remapped. The same collision protection applies to automatic and manual dead-letter transfers. A successful move wakes waiting consumers.
 
 `mq.discardDLQ(dlqQueue, messageId)` permanently removes a READY message from a configured DLQ and releases its capacity. It does not discard IN_FLIGHT messages.
+
+
+## Queue statistics
+
+`mq.stats(queue)` returns a standard FlatL OBJECT snapshot. All fields are read together while holding the queue mutex, so the counts describe one consistent instant even when producers, consumers or the retry scheduler are active. `total` includes READY, IN_FLIGHT, DELAYED and NO_REPLY messages; `available` is `capacity - total`. `mq.count(queue)` remains the READY-only count and is not replaced by `mq.stats`.
+
+```flat
+use native mq
+use native obj
+
+#main
+  queue = mq.create(16)
+  mq.trySend(queue, { kind: 'job' }) -> accepted
+  mq.stats(queue) -> stats
+  obj.get(stats, 'ready') -> ready
+  obj.get(stats, 'available') -> available
+  io.outln(ready)
+  io.outln(available)
+  mq.close(queue)
+  OK
+```
+
+
+## Consumer statistics
+
+`mq.consumerStats(queue, consumerTaskId)` returns a standard FlatL OBJECT containing cumulative counters for one consumer task: `delivered`, `acked`, `nacked`, `failed`, `panicked`, `cancelled`, `noReply` and `retried`. Counters are maintained by the queue under its mutex and remain available after individual messages are ACKed, NACKed, retried or removed. A consumer ID with no recorded deliveries returns an all-zero snapshot. Counters saturate at FlatL's maximum exact integer (`9007199254740991`) rather than wrapping or becoming imprecise.
+
+`delivered` counts successful claims by that consumer. When runtime dispatch transfers a claimed delivery from a dispatcher task to its handler task, the delivery attribution moves to the handler task ID. `acked` and `nacked` count successful explicit settlements. `failed`, `panicked` and `cancelled` count handler terminal outcomes. `retried` counts automatic retry schedules caused by FAIL/PANIC; it does not count explicit `mq.nack(..., true)`. `noReply` counts terminal transitions into NO_REPLY, including a terminal FAIL/PANIC that is subsequently transferred to a configured DLQ. A FAIL/PANIC that is successfully scheduled for retry does not increment `noReply`.
+
+```flat
+use native mq
+use native obj
+use native task
+
+#main
+  queue = mq.create(4)
+  mq.trySend(queue, { kind: 'job' }) -> accepted
+  consumerTaskId = task.spawn(#consume, queue)
+  task.wait(consumerTaskId)
+  mq.consumerStats(queue, consumerTaskId) -> stats
+  obj.get(stats, 'delivered') -> delivered
+  obj.get(stats, 'acked') -> acked
+  io.outln(delivered)
+  io.outln(acked)
+  mq.close(queue)
+  OK
+
+#consume(queue)
+  mq.tryReceive(queue) -> delivery
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+  OK
+```
+
+
+`mq.retryStats(queue)` returns a standard FlatL OBJECT. `scheduled`, `promoted`, `exhausted`, `failed` and `panicked` are cumulative queue-lifetime counters; `pending` is the instantaneous number of messages currently in DELAYED state. `scheduled` increments only when a FAIL/PANIC outcome is successfully scheduled for another attempt, whether immediately or after a delay. `promoted` increments when a delayed retry becomes READY. `exhausted` counts FAIL/PANIC outcomes that reach the configured non-zero `maxAttempts` limit; a disabled retry policy (`maxAttempts = 0`) is not considered exhausted. `failed` and `panicked` count all corresponding terminal handler outcomes, including outcomes that are subsequently retried. Counters saturate at FlatL's maximum exact integer (`9007199254740991`).
+
+```flatL
+retry = mq.retryStats(queue)
+print(retry.scheduled)
+print(retry.pending)
+print(retry.promoted)
+print(retry.exhausted)
+```
+
+
+### Dead-letter queue statistics
+
+`mq.dlqStats(dlqQueue)` returns a standard FlatL OBJECT. `received`, `requeued` and `discarded` are cumulative queue-lifetime counters. `pending` is the current number of READY messages in the DLQ. A message increments `received` only after a dead-letter transfer successfully publishes it into the destination queue. `requeued` increments when a READY DLQ message is successfully moved to a recovery queue, and `discarded` increments when a READY DLQ message is successfully discarded. Failed transfers and failed administrative operations do not change these counters. Counters saturate at FlatL's maximum exact integer (`9007199254740991`).
+
+Example: `examples/mq_dlq_stats.fl`.

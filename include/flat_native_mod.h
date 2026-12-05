@@ -470,3 +470,7 @@ int flat_native_mq_get_dlqs(FlatNativeCtx *ctx);
 int flat_native_mq_get_dlq_by_id(FlatNativeCtx *ctx);
 int flat_native_mq_requeue_from_dlq(FlatNativeCtx *ctx);
 int flat_native_mq_discard_dlq(FlatNativeCtx *ctx);
+int flat_native_mq_stats(FlatNativeCtx *ctx);
+int flat_native_mq_consumer_stats(FlatNativeCtx *ctx);
+int flat_native_mq_retry_stats(FlatNativeCtx *ctx);
+int flat_native_mq_dlq_stats(FlatNativeCtx *ctx);

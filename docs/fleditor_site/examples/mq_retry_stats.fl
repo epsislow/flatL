@@ -1,0 +1,20 @@
+use native mq
+use native obj
+
+#main
+  queue = mq.create(4)
+  mq.retryStats(queue) -> stats
+  obj.get(stats, 'scheduled') -> scheduled
+  obj.get(stats, 'pending') -> pending
+  obj.get(stats, 'promoted') -> promoted
+  obj.get(stats, 'exhausted') -> exhausted
+  obj.get(stats, 'failed') -> failed
+  obj.get(stats, 'panicked') -> panicked
+  io.outln(scheduled)
+  io.outln(pending)
+  io.outln(promoted)
+  io.outln(exhausted)
+  io.outln(failed)
+  io.outln(panicked)
+  mq.close(queue)
+  OK

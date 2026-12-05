@@ -1,0 +1,35 @@
+use native mq
+use native obj
+
+#main
+  queue = mq.create(16)
+  mq.trySend(queue, { kind: 'email', recipient: 'ops@example.test' }) -> accepted
+  mq.trySend(queue, { kind: 'report', reportId: 42 }) -> accepted2
+
+  mq.stats(queue) -> stats
+  obj.get(stats, 'capacity') -> capacity
+  obj.get(stats, 'ready') -> ready
+  obj.get(stats, 'inFlight') -> inFlight
+  obj.get(stats, 'delayed') -> delayed
+  obj.get(stats, 'noReply') -> noReply
+  obj.get(stats, 'total') -> total
+  obj.get(stats, 'available') -> available
+
+  io.outln('capacity:')
+  io.outln(capacity)
+  io.outln('ready:')
+  io.outln(ready)
+  io.outln('in-flight:')
+  io.outln(inFlight)
+  io.outln('delayed:')
+  io.outln(delayed)
+  io.outln('no-reply:')
+  io.outln(noReply)
+  io.outln('total:')
+  io.outln(total)
+  io.outln('available:')
+  io.outln(available)
+
+  mq.drop(queue)
+  mq.close(queue)
+  OK

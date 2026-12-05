@@ -1,0 +1,34 @@
+use native mq
+use native obj
+use native task
+
+#main
+  queue = mq.create(4)
+  mq.trySend(queue, { value: 1 }) -> sent
+  consumerTaskId = task.spawn(#consume, queue)
+  task.wait(consumerTaskId)
+  mq.consumerStats(queue, consumerTaskId) -> stats
+  obj.get(stats, 'delivered') -> delivered
+  obj.get(stats, 'acked') -> acked
+  obj.get(stats, 'nacked') -> nacked
+  obj.get(stats, 'failed') -> failed
+  obj.get(stats, 'panicked') -> panicked
+  obj.get(stats, 'cancelled') -> cancelled
+  obj.get(stats, 'noReply') -> noReply
+  obj.get(stats, 'retried') -> retried
+  io.outln(delivered)
+  io.outln(acked)
+  io.outln(nacked)
+  io.outln(failed)
+  io.outln(panicked)
+  io.outln(cancelled)
+  io.outln(noReply)
+  io.outln(retried)
+  mq.close(queue)
+  OK
+
+#consume(queue)
+  mq.tryReceive(queue) -> delivery
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId) -> acked
+  OK

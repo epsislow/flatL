@@ -70,6 +70,9 @@ int flat_runtime_mq_get(FlatRuntime *runtime, FlatMqId id, size_t index,
                         FlatValue *out_payload);
 int flat_runtime_mq_drop(FlatRuntime *runtime, FlatMqId id, size_t *out_dropped);
 int flat_runtime_mq_state(FlatRuntime *runtime, FlatMqId id, FlatMqState *out_state);
+int flat_runtime_mq_consumer_stats(FlatRuntime *runtime, FlatMqId id, uint64_t consumer_id, FlatMqConsumerStats *out_stats);
+int flat_runtime_mq_retry_stats(FlatRuntime *runtime, FlatMqId id, FlatMqRetryStats *out_stats);
+int flat_runtime_mq_dlq_stats(FlatRuntime *runtime, FlatMqId id, FlatMqDlqStats *out_stats);
 int flat_runtime_mq_send_lock(FlatRuntime *runtime, FlatMqId id, uint64_t owner_id);
 int flat_runtime_mq_send_unlock(FlatRuntime *runtime, FlatMqId id, uint64_t owner_id);
 /* Close only removes an empty, unlocked queue. */

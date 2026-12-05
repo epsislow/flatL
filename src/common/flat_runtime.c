@@ -751,6 +751,10 @@ static int runtime_task_native_mq_get_dlq(void *user, uint64_t task_id, uint64_t
 static int runtime_task_native_mq_get_dlq_by_id(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload);
 static int runtime_task_native_mq_requeue_from_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id, uint64_t destination_id);
 static int runtime_task_native_mq_discard_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id);
+static int runtime_task_native_mq_state(void *user, uint64_t task_id, uint64_t queue_id, FlatMqState *out_state);
+static int runtime_task_native_mq_consumer_stats(void *user, uint64_t task_id, uint64_t queue_id, uint64_t consumer_id, FlatMqConsumerStats *out_stats);
+static int runtime_task_native_mq_retry_stats(void *user, uint64_t task_id, uint64_t queue_id, FlatMqRetryStats *out_stats);
+static int runtime_task_native_mq_dlq_stats(void *user, uint64_t task_id, uint64_t queue_id, FlatMqDlqStats *out_stats);
 static int runtime_task_native_channel_set(void *user, uint64_t task_id, uint64_t channel_id,
                                            const char *name, const FlatValue *value,
                                            FlatCollectionPool *source_coll,
@@ -2853,6 +2857,10 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.mq_get_dlq_by_id = runtime_task_native_mq_get_dlq_by_id;
     bridge.mq_requeue_from_dlq = runtime_task_native_mq_requeue_from_dlq;
     bridge.mq_discard_dlq = runtime_task_native_mq_discard_dlq;
+    bridge.mq_state = runtime_task_native_mq_state;
+    bridge.mq_consumer_stats = runtime_task_native_mq_consumer_stats;
+    bridge.mq_retry_stats = runtime_task_native_mq_retry_stats;
+    bridge.mq_dlq_stats = runtime_task_native_mq_dlq_stats;
     bridge.sync_mx_create = runtime_task_native_sync_mx_create;
     bridge.sync_mx_lock = runtime_task_native_sync_mx_lock;
     bridge.sync_mx_unlock = runtime_task_native_sync_mx_unlock;
@@ -3465,6 +3473,27 @@ static int runtime_task_native_mq_drop(void *user, uint64_t task_id, uint64_t qu
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
     return flat_runtime_mq_drop(runtime, queue_id, out_dropped);
+}
+static int runtime_task_native_mq_state(void *user, uint64_t task_id, uint64_t queue_id, FlatMqState *out_state) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !out_state) return -1;
+    return flat_runtime_mq_state(runtime, queue_id, out_state);
+}
+static int runtime_task_native_mq_consumer_stats(void *user, uint64_t task_id, uint64_t queue_id,
+                                                 uint64_t consumer_id, FlatMqConsumerStats *out_stats) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !out_stats) return -1;
+    return flat_runtime_mq_consumer_stats(runtime, queue_id, consumer_id, out_stats);
+}
+static int runtime_task_native_mq_retry_stats(void *user, uint64_t task_id, uint64_t queue_id, FlatMqRetryStats *out_stats) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !out_stats) return -1;
+    return flat_runtime_mq_retry_stats(runtime, queue_id, out_stats);
+}
+static int runtime_task_native_mq_dlq_stats(void *user, uint64_t task_id, uint64_t queue_id, FlatMqDlqStats *out_stats) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !out_stats) return -1;
+    return flat_runtime_mq_dlq_stats(runtime, queue_id, out_stats);
 }
 static int runtime_task_native_mq_send_lock(void *user, uint64_t task_id, uint64_t queue_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
@@ -8531,6 +8560,28 @@ int flat_runtime_mq_state(FlatRuntime *runtime, FlatMqId id, FlatMqState *out_st
     if (!runtime || !out_state) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_state(entry->queue, out_state) : -1;
+    runtime_unlock(runtime); return rc;
+}
+int flat_runtime_mq_consumer_stats(FlatRuntime *runtime, FlatMqId id, uint64_t consumer_id,
+                                   FlatMqConsumerStats *out_stats) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !consumer_id || !out_stats) return -1;
+    runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
+    rc = entry ? flat_mq_consumer_stats(entry->queue, consumer_id, out_stats) : -1;
+    runtime_unlock(runtime); return rc;
+}
+int flat_runtime_mq_retry_stats(FlatRuntime *runtime, FlatMqId id, FlatMqRetryStats *out_stats) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !out_stats) return -1;
+    runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
+    rc = entry ? flat_mq_retry_stats(entry->queue, out_stats) : -1;
+    runtime_unlock(runtime); return rc;
+}
+int flat_runtime_mq_dlq_stats(FlatRuntime *runtime, FlatMqId id, FlatMqDlqStats *out_stats) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !out_stats) return -1;
+    runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
+    rc = entry ? flat_mq_dlq_stats(entry->queue, out_stats) : -1;
     runtime_unlock(runtime); return rc;
 }
 int flat_runtime_mq_send_lock(FlatRuntime *runtime, FlatMqId id, uint64_t owner_id) {

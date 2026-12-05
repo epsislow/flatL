@@ -450,3 +450,140 @@ int flat_native_mq_dead_letter(FlatNativeCtx *ctx) {
         return flat_value_set_bool(ctx->out, rc == 0);
     }
 }
+
+
+int flat_native_mq_stats(FlatNativeCtx *ctx) {
+    static const char keys[7][FLAT_OBJ_KEY_MAX + 1] = {
+        "capacity", "ready", "inFlight", "delayed", "noReply", "total", "available"
+    };
+    FlatMqState state;
+    FlatValue values[7];
+    uint32_t object_id = 0;
+    uint64_t queue_id = 0;
+    size_t i;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_state ||
+        mq_id(ctx, ctx->inner, &queue_id))
+        return mq_fail(ctx, "mq.stats.args");
+    memset(&state, 0, sizeof state);
+    memset(values, 0, sizeof values);
+    if (ctx->task_bridge->mq_state(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                   queue_id, &state) != 0)
+        return mq_fail(ctx, "mq.stats.queue");
+    {
+        const size_t counts[7] = { state.capacity, state.ready, state.in_flight,
+                                   state.delayed, state.no_reply, state.total, state.available };
+        for (i = 0; i < 7; ++i) {
+            if (flat_value_set_number(&values[i], (double)counts[i]) != 0)
+                return mq_fail(ctx, "mq.stats.memory");
+        }
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 7, &object_id) != 0 ||
+        flat_value_set_object(ctx->out, object_id) != 0)
+        return mq_fail(ctx, "mq.stats.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+
+int flat_native_mq_consumer_stats(FlatNativeCtx *ctx) {
+    static const char keys[8][FLAT_OBJ_KEY_MAX + 1] = {
+        "delivered", "acked", "nacked", "failed", "panicked", "cancelled", "noReply", "retried"
+    };
+    char buf[FGIR_MAX_LINE], *parts[2];
+    FlatMqConsumerStats stats;
+    FlatValue values[8];
+    uint32_t object_id = 0;
+    uint64_t queue_id = 0, consumer_id = 0;
+    uint64_t mutable_counts[8];
+    size_t i;
+    int n = 0;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_consumer_stats)
+        return mq_fail(ctx, "mq.consumerStats.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 ||
+        mq_id(ctx, parts[0], &queue_id) || mq_id(ctx, parts[1], &consumer_id))
+        return mq_fail(ctx, "mq.consumerStats.args");
+    memset(&stats, 0, sizeof stats);
+    memset(values, 0, sizeof values);
+    if (ctx->task_bridge->mq_consumer_stats(ctx->task_bridge->user, ctx->task_bridge->task_id,
+            queue_id, consumer_id, &stats) != 0)
+        return mq_fail(ctx, "mq.consumerStats.queue");
+    mutable_counts[0] = stats.delivered; mutable_counts[1] = stats.acked;
+    mutable_counts[2] = stats.nacked; mutable_counts[3] = stats.failed;
+    mutable_counts[4] = stats.panicked; mutable_counts[5] = stats.cancelled;
+    mutable_counts[6] = stats.no_reply; mutable_counts[7] = stats.retried;
+    for (i = 0; i < 8; ++i) {
+        if (flat_value_set_number(&values[i], (double)mutable_counts[i]) != 0)
+            return mq_fail(ctx, "mq.consumerStats.memory");
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 8, &object_id) != 0 ||
+        flat_value_set_object(ctx->out, object_id) != 0)
+        return mq_fail(ctx, "mq.consumerStats.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+
+int flat_native_mq_retry_stats(FlatNativeCtx *ctx) {
+    static const char keys[6][FLAT_OBJ_KEY_MAX + 1] = {
+        "scheduled", "pending", "promoted", "exhausted", "failed", "panicked"
+    };
+    FlatMqRetryStats stats;
+    FlatValue values[6];
+    uint64_t counts[6];
+    uint32_t object_id = 0;
+    uint64_t queue_id = 0;
+    size_t i;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_retry_stats ||
+        mq_id(ctx, ctx->inner, &queue_id))
+        return mq_fail(ctx, "mq.retryStats.args");
+    memset(&stats, 0, sizeof stats);
+    memset(values, 0, sizeof values);
+    if (ctx->task_bridge->mq_retry_stats(ctx->task_bridge->user, ctx->task_bridge->task_id,
+            queue_id, &stats) != 0)
+        return mq_fail(ctx, "mq.retryStats.queue");
+    counts[0] = stats.scheduled; counts[1] = stats.pending;
+    counts[2] = stats.promoted; counts[3] = stats.exhausted;
+    counts[4] = stats.failed; counts[5] = stats.panicked;
+    for (i = 0; i < 6; ++i) {
+        if (flat_value_set_number(&values[i], (double)counts[i]) != 0)
+            return mq_fail(ctx, "mq.retryStats.memory");
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 6, &object_id) != 0 ||
+        flat_value_set_object(ctx->out, object_id) != 0)
+        return mq_fail(ctx, "mq.retryStats.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+
+int flat_native_mq_dlq_stats(FlatNativeCtx *ctx) {
+    static const char keys[4][FLAT_OBJ_KEY_MAX + 1] = {
+        "received", "pending", "requeued", "discarded"
+    };
+    FlatMqDlqStats stats;
+    FlatValue values[4];
+    uint64_t counts[4];
+    uint32_t object_id = 0;
+    uint64_t queue_id = 0;
+    size_t i;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_dlq_stats ||
+        mq_id(ctx, ctx->inner, &queue_id))
+        return mq_fail(ctx, "mq.dlqStats.args");
+    memset(&stats, 0, sizeof stats);
+    memset(values, 0, sizeof values);
+    if (ctx->task_bridge->mq_dlq_stats(ctx->task_bridge->user, ctx->task_bridge->task_id,
+            queue_id, &stats) != 0)
+        return mq_fail(ctx, "mq.dlqStats.queue");
+    counts[0] = stats.received; counts[1] = stats.pending;
+    counts[2] = stats.requeued; counts[3] = stats.discarded;
+    for (i = 0; i < 4; ++i) {
+        if (flat_value_set_number(&values[i], (double)counts[i]) != 0)
+            return mq_fail(ctx, "mq.dlqStats.memory");
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 4, &object_id) != 0 ||
+        flat_value_set_object(ctx->out, object_id) != 0)
+        return mq_fail(ctx, "mq.dlqStats.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}

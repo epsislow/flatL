@@ -108,6 +108,10 @@ typedef struct FlatTaskNativeBridge {
                             struct FlatFileTable *destination_files, FlatValue *out_payload);
     int (*mq_requeue_from_dlq)(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id, uint64_t destination_id);
     int (*mq_discard_dlq)(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id);
+    int (*mq_state)(void *user, uint64_t task_id, uint64_t queue_id, FlatMqState *out_state);
+    int (*mq_consumer_stats)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t consumer_id, FlatMqConsumerStats *out_stats);
+    int (*mq_retry_stats)(void *user, uint64_t task_id, uint64_t queue_id, FlatMqRetryStats *out_stats);
+    int (*mq_dlq_stats)(void *user, uint64_t task_id, uint64_t queue_id, FlatMqDlqStats *out_stats);
     int (*sync_mx_create)(void *user, uint64_t task_id, uint64_t *out_mutex_id);
     /* mx_lock: 0=acquired healthy, 1=waiting/retry, 2=acquired poisoned, -1=error. */
     int (*sync_mx_lock)(void *user, uint64_t task_id, uint64_t mutex_id);

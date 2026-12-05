@@ -1,0 +1,16 @@
+use native mq
+use native obj
+
+#main
+  dlq = mq.create(8)
+  mq.dlqStats(dlq) -> stats
+  obj.get(stats, 'received') -> received
+  obj.get(stats, 'pending') -> pending
+  obj.get(stats, 'requeued') -> requeued
+  obj.get(stats, 'discarded') -> discarded
+  io.outln(received)
+  io.outln(pending)
+  io.outln(requeued)
+  io.outln(discarded)
+  mq.close(dlq)
+  OK

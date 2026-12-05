@@ -22,6 +22,33 @@ typedef struct FlatMqNoReplyInfo {
     FlatMqNoReplyReason reason;
 } FlatMqNoReplyInfo;
 
+typedef struct FlatMqRetryStats {
+    uint64_t scheduled;
+    uint64_t pending;
+    uint64_t promoted;
+    uint64_t exhausted;
+    uint64_t failed;
+    uint64_t panicked;
+} FlatMqRetryStats;
+
+typedef struct FlatMqDlqStats {
+    uint64_t received;
+    uint64_t pending;
+    uint64_t requeued;
+    uint64_t discarded;
+} FlatMqDlqStats;
+
+typedef struct FlatMqConsumerStats {
+    uint64_t delivered;
+    uint64_t acked;
+    uint64_t nacked;
+    uint64_t failed;
+    uint64_t panicked;
+    uint64_t cancelled;
+    uint64_t no_reply;
+    uint64_t retried;
+} FlatMqConsumerStats;
+
 typedef struct FlatMqState {
     size_t capacity;
     size_t ready;
@@ -101,6 +128,9 @@ int flat_mq_copy_ready_at(FlatMq *queue, size_t index, FlatCollectionPool *desti
                           uint64_t *out_message_id, FlatValue *out_payload);
 size_t flat_mq_drop_ready(FlatMq *queue);
 int flat_mq_state(FlatMq *queue, FlatMqState *out_state);
+int flat_mq_consumer_stats(FlatMq *queue, uint64_t consumer_id, FlatMqConsumerStats *out_stats);
+int flat_mq_retry_stats(FlatMq *queue, FlatMqRetryStats *out_stats);
+int flat_mq_dlq_stats(FlatMq *queue, FlatMqDlqStats *out_stats);
 int flat_mq_send_lock(FlatMq *queue, uint64_t owner_id);
 int flat_mq_send_unlock(FlatMq *queue, uint64_t owner_id);
 /* Close succeeds only for an empty queue with no send-lock owner. */
