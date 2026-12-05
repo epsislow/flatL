@@ -230,3 +230,23 @@ print(retry.exhausted)
 `mq.dlqStats(dlqQueue)` returns a standard FlatL OBJECT. `received`, `requeued` and `discarded` are cumulative queue-lifetime counters. `pending` is the current number of READY messages in the DLQ. A message increments `received` only after a dead-letter transfer successfully publishes it into the destination queue. `requeued` increments when a READY DLQ message is successfully moved to a recovery queue, and `discarded` increments when a READY DLQ message is successfully discarded. Failed transfers and failed administrative operations do not change these counters. Counters saturate at FlatL's maximum exact integer (`9007199254740991`).
 
 Example: `examples/mq_dlq_stats.fl`.
+
+### Allocation failure and queue consistency
+
+MQ operations publish state changes only after the required message storage and
+payload copy have succeeded. If `mq.send()` cannot allocate its message or copy
+the payload, the queue occupancy and next message ID remain unchanged. If
+`mq.receive()` cannot prepare the consumer record or copy the delivery payload,
+the message remains READY and can be received again. Cross-queue DLQ and
+recovery transfers publish the destination copy before removing the source
+message; a failed transfer leaves the source message available for retry.
+
+### ACK and task cancellation
+
+An explicit ACK and terminal task cleanup are serialized by the runtime. If a
+consumer is cancelled while it still owns an IN_FLIGHT delivery, cleanup moves
+that delivery to NO_REPLY with reason `CANCEL`. If ACK has already succeeded,
+subsequent cancellation does not recreate or reclassify the settled message.
+Applications should therefore ACK only after processing has completed; a
+cancellation request racing with processing may legitimately win before ACK
+commits.

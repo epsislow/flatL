@@ -1,4 +1,5 @@
 #include "flat_mq.h"
+#include "flat_mq_test.h"
 #include "flat_sync.h"
 #include "flat_vcx.h"
 #include "flat_time.h"
@@ -54,7 +55,21 @@ struct FlatMq {
     FlatMqMessage *head;
     FlatMqMessage *tail;
     FlatMqConsumerCounter *consumers;
+    FlatMqTestAllocPoint test_fail_alloc_point;
 };
+
+static int mq_test_should_fail(FlatMq *q, FlatMqTestAllocPoint point) {
+    if (!q || q->test_fail_alloc_point != point) return 0;
+    q->test_fail_alloc_point = 0;
+    return 1;
+}
+
+void flat_mq_test_fail_next_alloc(FlatMq *q, FlatMqTestAllocPoint point) {
+    if (!q) return;
+    flat_mutex_lock(&q->mutex);
+    q->test_fail_alloc_point = point;
+    flat_mutex_unlock(&q->mutex);
+}
 
 static void mq_counter_increment(uint64_t *value) {
     const uint64_t max_exact = UINT64_C(9007199254740991);
@@ -127,10 +142,16 @@ static int mq_send_locked(FlatMq *q, uint64_t sender_id, const FlatValue *payloa
     if (q->send_lock_owner) return -2;
     if (q->total >= q->capacity) return 1;
     if (q->next_message_id == 0 || q->next_message_id > UINT64_C(9007199254740991)) return -1;
+    if (mq_test_should_fail(q, FLAT_MQ_TEST_ALLOC_SEND_NODE)) return -1;
     m = (FlatMqMessage *)calloc(1, sizeof *m);
     if (!m) return -1;
-    if (flat_value_deep_copy_between(payload, &m->payload, source_coll, source_pool, source_files,
-                                     q->coll, q->pool, NULL) != 0) { free(m); return -1; }
+    if (mq_test_should_fail(q, FLAT_MQ_TEST_ALLOC_SEND_COPY) ||
+        flat_value_deep_copy_between(payload, &m->payload, source_coll, source_pool, source_files,
+                                     q->coll, q->pool, NULL) != 0) {
+        flat_value_release(q->coll, q->pool, &m->payload);
+        free(m);
+        return -1;
+    }
     flat_value_retain(q->coll, q->pool, &m->payload);
     m->id = q->next_message_id++;
     m->state = FLAT_MQ_READY;
@@ -168,17 +189,35 @@ static int mq_receive_locked(FlatMq *q, uint64_t consumer_id,
         return -1;
     for (m = q->head; m; m = m->next) if (m->state == FLAT_MQ_READY) break;
     if (!m) return 1;
-    if (!mq_consumer_counter(q, consumer_id, 1)) return -1;
-    memset(out_payload, 0, sizeof *out_payload);
-    if (flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
-                                     destination_coll, destination_pool, destination_files) != 0)
-        return -1;
-    flat_value_retain(destination_coll, destination_pool, out_payload);
-    m->state = FLAT_MQ_IN_FLIGHT;
-    m->consumer_id = consumer_id;
-    m->last_consumer_id = consumer_id;
-    m->attempts++;
-    mq_counter_increment(&mq_consumer_counter(q, consumer_id, 0)->stats.delivered);
+    {
+        FlatMqConsumerCounter *counter = mq_consumer_counter(q, consumer_id, 0);
+        int created_counter = 0;
+        if (!counter) {
+            if (mq_test_should_fail(q, FLAT_MQ_TEST_ALLOC_RECEIVE_COUNTER)) return -1;
+            counter = (FlatMqConsumerCounter *)calloc(1, sizeof *counter);
+            if (!counter) return -1;
+            counter->consumer_id = consumer_id;
+            created_counter = 1;
+        }
+        memset(out_payload, 0, sizeof *out_payload);
+        if (mq_test_should_fail(q, FLAT_MQ_TEST_ALLOC_RECEIVE_COPY) ||
+            flat_value_deep_copy_between(&m->payload, out_payload, q->coll, q->pool, NULL,
+                                         destination_coll, destination_pool, destination_files) != 0) {
+            flat_value_release(destination_coll, destination_pool, out_payload);
+            if (created_counter) free(counter);
+            return -1;
+        }
+        flat_value_retain(destination_coll, destination_pool, out_payload);
+        if (created_counter) {
+            counter->next = q->consumers;
+            q->consumers = counter;
+        }
+        m->state = FLAT_MQ_IN_FLIGHT;
+        m->consumer_id = consumer_id;
+        m->last_consumer_id = consumer_id;
+        m->attempts++;
+        mq_counter_increment(&counter->stats.delivered);
+    }
     q->ready--;
     q->in_flight++;
     *out_id = m->id;
@@ -409,11 +448,14 @@ static int mq_dead_letter_locked(FlatMq *source, FlatMq *destination,
             for (existing = destination->head; existing; existing = existing->next)
                 if (existing->id == m->id) return -1;
         }
+        if (mq_test_should_fail(destination, FLAT_MQ_TEST_ALLOC_DLQ_NODE)) return -1;
         copy = (FlatMqMessage *)calloc(1, sizeof *copy);
         if (!copy) return -1;
-        if (flat_value_deep_copy_between(&m->payload, &copy->payload,
+        if (mq_test_should_fail(destination, FLAT_MQ_TEST_ALLOC_DLQ_COPY) ||
+            flat_value_deep_copy_between(&m->payload, &copy->payload,
                 source->coll, source->pool, NULL,
                 destination->coll, destination->pool, NULL) != 0) {
+            flat_value_release(destination->coll, destination->pool, &copy->payload);
             free(copy);
             return -1;
         }
@@ -706,10 +748,13 @@ static int mq_move_ready_locked(FlatMq *source, FlatMq *destination, uint64_t me
         if (destination->total >= destination->capacity || destination->send_lock_owner) return 1;
         for (existing = destination->head; existing; existing = existing->next)
             if (existing->id == m->id) return -1;
+        if (mq_test_should_fail(destination, FLAT_MQ_TEST_ALLOC_MOVE_NODE)) return -1;
         copy = (FlatMqMessage *)calloc(1, sizeof *copy);
         if (!copy) return -1;
-        if (flat_value_deep_copy_between(&m->payload, &copy->payload,
+        if (mq_test_should_fail(destination, FLAT_MQ_TEST_ALLOC_MOVE_COPY) ||
+            flat_value_deep_copy_between(&m->payload, &copy->payload,
                 source->coll, source->pool, NULL, destination->coll, destination->pool, NULL) != 0) {
+            flat_value_release(destination->coll, destination->pool, &copy->payload);
             free(copy); return -1;
         }
         flat_value_retain(destination->coll, destination->pool, &copy->payload);

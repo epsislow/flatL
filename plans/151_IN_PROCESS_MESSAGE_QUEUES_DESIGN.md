@@ -883,3 +883,62 @@ validation remain outstanding.
 Validation: `make -j2` PASS; `bin/run_tests flvm[219] -v -e` PASS. The test
 executes 64 deliveries per runtime, with four consumers and eight repeated
 native worker-pool runs.
+
+## 17. Archive 644 — Phase C3: allocation-failure rollback
+
+Archive 644 adds deterministic, one-shot allocation-failure injection at the
+MQ storage boundary. The hooks live in the internal `flat_mq_test.h` header and
+do not extend the FlatL native API.
+
+Coverage includes:
+
+- `mq.send()` message-node allocation and payload-copy failure. Both failures
+  leave occupancy unchanged and do not consume a message ID; the same queue
+  accepts a later send.
+- `mq.receive()` consumer-counter allocation and payload-copy failure. The
+  message remains READY, no IN_FLIGHT ownership is published, and a later
+  receive succeeds. A newly allocated consumer counter is linked only after
+  payload copying succeeds, so failed receive setup rolls it back.
+- NO_REPLY-to-DLQ transfer node allocation and payload-copy failure. The source
+  NO_REPLY message remains intact and the destination remains empty until a
+  complete copy can be published.
+- READY-to-READY cross-queue transfer node allocation and payload-copy
+  failure. Source and destination occupancy remain unchanged on failure.
+
+The failure points are deterministic test hooks at MQ-owned allocation/copy
+boundaries. They do not simulate every allocator call inside collection/string
+pool internals; those lower-level partial-copy paths retain their own cleanup
+logic and remain candidates for broader allocator instrumentation.
+
+Added `flvm#220` and `make test-mq-allocation-failures`. Validation:
+`make -j2 test-mq-allocation-failures TEST_BIN=/tmp/mq_alloc_test` PASS;
+`bin/run_tests flvm[220] -v -e` PASS (1/1). Full MQ suite, sanitizers and
+WASM/browser validation remain pending.
+
+## 18. Archive 645 — Phase C4: ACK/cancellation settlement boundary
+
+Archive 645 adds `flvm#221` to exercise both legal orderings between explicit
+ACK and task cancellation while deliveries are owned by native worker tasks:
+
+- Consumer task 2 receives a message and pauses before ACK. The host publishes
+  a cancellation request while that delivery is still IN_FLIGHT. Terminal
+  cleanup must settle it as NO_REPLY with reason CANCEL and attribute the
+  cancellation to consumer task 2.
+- Consumer task 3 receives and ACKs its message before pausing. The host then
+  publishes cancellation while the task is still alive. The ACK must remain
+  final; terminal cleanup must not recreate a NO_REPLY record for that message.
+- The root waits for both terminal outcomes. The test verifies one remaining
+  NO_REPLY/CANCEL message, no IN_FLIGHT or READY messages, one cancellation
+  for task 2 and one ACK for task 3.
+- The complete ordering is repeated in 64 fresh four-worker runtimes.
+
+This validates the two sides of the settlement boundary and the runtime's
+serialized queue transition/terminal-cleanup behavior. It does not claim to
+force two threads into the same instruction-level critical-section collision;
+a dedicated synchronization hook would be needed to make that narrower
+interleaving deterministic. Sanitizer and WASM/browser validation remain
+pending.
+
+Validation: `bin/run_tests flvm[221] -v -e` PASS (1/1). The test runs 64
+fresh worker-pool runtimes and checks both ACK-before-cancel and
+cancel-before-ACK outcomes in every runtime.

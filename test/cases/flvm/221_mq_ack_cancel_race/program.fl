@@ -1,0 +1,27 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(4)
+  mq.send(queue, { sequence: 1 })
+  mq.send(queue, { sequence: 2 })
+  cancelConsumer = task.spawn(#cancel_consumer, queue)
+  ackConsumer = task.spawn(#ack_consumer, queue)
+  task.wait(cancelConsumer)
+  task.wait(ackConsumer)
+  OK
+
+#cancel_consumer(queue)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  task.sleep(20)
+  mq.ack(queue, messageId)
+  OK
+
+#ack_consumer(queue)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+  task.sleep(20)
+  OK

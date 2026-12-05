@@ -4337,3 +4337,33 @@ This deterministic ACK-before-cancellation ordering does not claim to cover
 simultaneous ACK/cancellation at the exact settlement boundary. Allocation
 fault sweeps, that race, sanitizer coverage for this workload and WASM remain
 pending.
+
+## MQ V1 — Archive 644: allocation-failure rollback hardening
+
+- Added internal one-shot allocation fault points in `include/flat_mq_test.h`;
+  the public FlatL native MQ API is unchanged.
+- Added `flvm#220` for send node/copy failure, receive consumer-counter/copy
+  failure, NO_REPLY-to-DLQ transfer failure, and READY cross-queue transfer
+  failure. Each failure verifies unchanged source/destination accounting and
+  successful recovery on retry.
+- Fixed receive setup so a newly allocated consumer counter is linked into the
+  queue only after the delivery payload copy succeeds; failed setup frees the
+  uncommitted counter and leaves the message READY.
+
+Validation: `make -j2 test-mq-allocation-failures TEST_BIN=/tmp/mq_alloc_test`
+PASS; `bin/run_tests flvm[220] -v -e` PASS (1/1). Full MQ regression,
+sanitizers and WASM/browser validation remain pending.
+
+## MQ V1 — Archive 645: ACK/cancellation settlement boundary regression
+
+- Added `flvm#221` to verify cancellation of a task holding an IN_FLIGHT
+  delivery transitions it to NO_REPLY/CANCEL, while cancellation after a
+  successful ACK does not rewrite the settled message.
+- The test runs both orderings in 64 fresh four-worker runtimes and checks
+  queue occupancy plus per-consumer ACK/cancellation counters and NO_REPLY
+  metadata. No public MQ API change was needed.
+- This is deterministic ordering coverage around the settlement boundary,
+  not a forced same-instruction critical-section collision.
+
+Validation: `bin/run_tests flvm[221] -v -e` PASS (1/1). Broader MQ regression,
+sanitizer and WASM/browser validation remain pending.
