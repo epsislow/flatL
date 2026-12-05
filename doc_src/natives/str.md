@@ -247,3 +247,43 @@ See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) for pool and REF details.
 ## Tests
 
 Under **`test/cases/str/`** (len, repeat, concat, slice, search, trim, split/join, case, replace). See also **`test/cases/values/001_long_ref`** for **`str.slice`** on REF.
+
+## Byte-oriented behavior and edge cases
+
+FlatL STRING operations in this module are **byte-oriented**, not Unicode-code-point-oriented:
+
+- `len` returns the number of bytes, not the number of UTF-8 characters.
+- `slice(s, start, end)` uses zero-based byte offsets and a half-open interval `[start, end)`. Both offsets must be non-negative; `end` may equal the byte length.
+- `index_of` returns a byte offset or `-1`. `contains`, `starts_with`, and `ends_with` compare byte sequences.
+- `lower` and `upper` transform ASCII letters only. Non-ASCII bytes are copied unchanged; these functions do not perform Unicode case folding.
+- `trim` removes bytes recognized as whitespace by the runtime's C `isspace` helper from both ends; it does not normalize interior whitespace.
+
+`split(s, sep)` treats `sep` as a literal byte sequence, not a regular expression. It preserves empty fields: leading, adjacent, and trailing separators produce empty STRING elements. An empty separator is rejected. Splitting an empty source string produces a one-element LIST containing an empty STRING. `join(sep, list)` requires every list element to be STRING; it does not stringify NUMBER, BOOL, OBJECT, or nested LIST values. Joining an empty list returns an empty STRING.
+
+`replace` replaces the first non-overlapping occurrence. `replace_all` continues from the end of each matched source segment, so matches do not overlap. Both reject an empty `old` string. For example, replacing `aa` in `aaa` globally produces `xa`, not `xxa`.
+
+## Conversion details
+
+`to_num` trims surrounding whitespace and uses the runtime numeric parser. If a numeric result type tag is supplied, parsing is performed against that target numeric slot type and its range/format rules. `to_bool` accepts the documented ASCII tokens after trimming and case folding; other text is an error.
+
+`from_num` accepts only finite NUMBER values and a whole-number decimal count from 0 through 15. It rounds half away from zero before formatting. The decimal separator is always `.`; the optional grouping separator must be either empty (disabled) or exactly one byte. The optional `trim` format tag removes trailing fractional zeroes and then the decimal point if no fractional digits remain.
+
+## Worked example — byte offsets and preserved empty fields
+
+```text
+use native list with L
+
+#main
+  str.len('Aé') -> bytes
+  str.slice('Aé', 1, 3) -> part
+  str.split(',a,,b,', ',') -> fields
+  L.len(fields) -> count
+  str.join('|', fields) -> joined
+  io.outln(bytes)
+  io.outln(part)
+  io.outln(count)
+  io.outln(joined)
+  OK
+```
+
+Assuming the source file is UTF-8, `Aé` occupies three bytes. The slice selects the two UTF-8 bytes for `é`; the split result has five elements, including the empty first, middle, and final fields.

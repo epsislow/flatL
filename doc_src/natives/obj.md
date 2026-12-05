@@ -191,3 +191,40 @@ With **`?`** / **`~`**, missing **`get`** behaves like before (silent / `#or`).
 
 **`test/cases/obj/`** — paths, **`set2`**, expression suffix, **`foreach(o.field, …)`**, literal list **`foreach`**.  
 **`test/cases/math/030_calc_obj_path`** — **`math.calc`** with object paths.
+
+## Nested-path mutation and ordering details
+
+`set(obj, path, value)` creates missing intermediate OBJECT nodes as needed. For example, setting `account.profile.name` on an object without `account` creates the missing OBJECT chain. If an intermediate segment already exists but its value is not an OBJECT, the write fails with a path-type error; the runtime does not replace that existing scalar/list automatically.
+
+`has(obj, path)` returns `false` when a segment is missing or when traversal cannot continue through a non-OBJECT value. `get(obj, path)` instead fails when the path cannot be resolved. `remove(obj, path)` returns a copy unchanged when the leaf is missing; if a parent segment is missing, it likewise returns an unchanged copy. A non-OBJECT intermediate value is an error for nested removal.
+
+OBJECT entries retain insertion order:
+
+- `keys` and `values` return lists in the same order as the object's entries.
+- Setting an existing key replaces its value without moving the key to a new position.
+- Adding a new key appends it to the end.
+- Removing a key preserves the relative order of the remaining entries.
+
+This is the current runtime behavior; code that serializes objects for external protocols should still rely on the documented serialization contract of that protocol rather than treating insertion order as a universal JSON semantic guarantee.
+
+### Path grammar limits
+
+Path STRINGs are a separate small grammar, not general FlatL expressions. A path is one or more identifier or quoted-key segments separated by dots. Whitespace anywhere in the path STRING is rejected. Quoted segments do not define an escape syntax, and list indexes such as `[0]` are not accepted in path STRINGs. Use expression paths (`obj.field[0]`) for list traversal and `set2` for expression-path writes.
+
+## Worked example — create nested objects and preserve old bindings
+
+```text
+use native obj with O
+
+#main
+  original = { id: 7 }
+  O.set(original, 'account.profile.name', 'Ada') -> updated
+  O.keys(updated) -> names
+  O.get(updated, 'account.profile.name') -> name
+  io.outln(name)
+  io.outln(original)
+  io.outln(updated)
+  OK
+```
+
+`updated` contains the newly created nested OBJECT chain. `original` still contains only `id`, because `set` returns a copy-on-write result.

@@ -23,6 +23,19 @@ The module is embedded by default. Disable it with `make rebuild bytes=0` (and `
 | `bytes.len` | `bytes.len(data)` | NUMBER | Return buffer length in bytes |
 | `bytes.writeStr` | `bytes.writeStr(data)` | STRING | Copy a STRING’s bytes as a buffer (variable length; no `;` tag) |
 
+## Error and capacity summary
+
+| Function | Important failure reasons |
+|---|---|
+| `bytes.read` | `bytes.read.args`, `.format`, `.data`, `.offset`, `.range`, `bytes.memory`, `bytes.size` |
+| `bytes.write` | `bytes.write.args`, `.range`, `.length`, `bytes.memory`, `bytes.size` |
+| `bytes.writeStr` | `bytes.writeStr.args`, `bytes.memory`, `bytes.size` |
+| `bytes.concat` | `bytes.concat.args`, `bytes.memory`, `bytes.size` |
+| `bytes.slice` | `bytes.slice.range`, `bytes.memory`, `bytes.size` |
+| `bytes.len` | `bytes.len.args` |
+
+`bytes.memory` indicates that the STRING pool could not allocate the result; `bytes.size` means the result would exceed the 16 MiB per-operation limit.
+
 ## Binary formats
 
 The format is supplied in the native tag section after `;`:
@@ -39,11 +52,11 @@ Supported numeric formats:
 | `u8`, `u16`, `u32`, `u64` | 1, 2, 4, 8 bytes | Unsigned integer |
 | `s8`, `s16`, `s32`, `s64` | 1, 2, 4, 8 bytes | Signed two's-complement integer |
 | `f32`, `f64` | 4, 8 bytes | IEEE-754 floating point |
-| `tX` | X bytes | Fixed-width UTF-8 string |
+| `tX` | X bytes | Fixed-width STRING byte field |
 
 For numeric formats, endianness may be `le` or `be`. It defaults to `le`. Endianness is not applicable to `u8`, `s8`, or `tX`.
 
-`tX` means exactly X bytes, not X Unicode characters. No NUL terminator or padding is added. `bytes.write` requires the input string to contain exactly X bytes; `bytes.read` requires X bytes to be available. The string bytes are preserved as-is; UTF-8 validity is not checked.
+`tX` means exactly X bytes, not X Unicode characters. `X` must be between 1 and **8192**. No NUL terminator or padding is added. `bytes.write` requires the input string to contain exactly X bytes; `bytes.read` requires X bytes to be available. The string bytes are preserved as-is; UTF-8 validity is not checked. All byte offsets and lengths are byte counts, so a multibyte UTF-8 character may be split by a slice.
 
 ## `bytes.read(data, offset ; format)`
 
@@ -59,7 +72,7 @@ use native bytes
   OK
 ```
 
-The function panics with `bytes.read.args` for invalid arguments, `bytes.read.format` for an invalid format, `bytes.read.data` for a non-string buffer, `bytes.read.offset` for an invalid offset, and `bytes.read.range` when the requested bytes are not available.
+The function panics with `bytes.read.args` for invalid argument count, `bytes.read.format` for an invalid format tag, `bytes.read.data` for a non-STRING buffer, `bytes.read.offset` for an invalid offset, and `bytes.read.range` when the requested bytes are not available. Offsets must be finite, non-negative whole numbers no greater than the exactly representable integer limit (`2^53 - 1`). A `tX` read returns exactly X bytes; it never returns a partial field.
 
 ## `bytes.write(value ; format)`
 
@@ -75,7 +88,7 @@ use native bytes
   OK
 ```
 
-The function panics with `bytes.write.args` for invalid arguments/formats, `bytes.write.range` for an out-of-range or incompatible numeric value, and `bytes.write.length` when a `tX` string does not contain exactly X bytes.
+The function panics with `bytes.write.args` for invalid arguments/formats, `bytes.write.range` for an out-of-range or incompatible numeric value, and `bytes.write.length` when a `tX` string does not contain exactly X bytes. Integer formats require an integral value in the selected signed/unsigned range; values are not truncated or wrapped. `f32` / `f64` writes reject NaN and infinity; `f32` conversion rounds to binary32 precision.
 
 ## `bytes.writeStr(data)`
 
@@ -129,7 +142,7 @@ use native bytes
   OK
 ```
 
-Negative, non-integer, or out-of-range offsets/lengths panic with `bytes.slice.range`.
+Negative, non-integer, non-finite, or out-of-range offsets/lengths panic with `bytes.slice.range`. Each index must be exactly representable as a whole NUMBER (at most `2^53 - 1`), and the requested range must fit entirely inside the source buffer. The resulting buffer is limited to 16 MiB.
 
 ## `bytes.len(data)`
 
@@ -182,9 +195,11 @@ use native bytes
 
 ## Safety and limits
 
-- All offsets and lengths are zero-based byte counts and must be non-negative integers.
+- Every STRING is treated as a byte buffer; embedded `0x00` bytes are preserved.
+- Each STRING result produced by this module is limited to **16 MiB**; exceeding this limit reports `bytes.size`.
+- Fixed-width `tX` formats are limited to **8192 bytes**.
+- All offsets and lengths are zero-based byte counts and must be non-negative, finite, exactly representable integers (maximum `2^53 - 1`).
 - Reads never return partial values: insufficient input is an error.
 - Integer writes reject overflow and incompatible numeric values.
 - Fixed-width strings must match the requested byte length exactly.
-- The maximum output buffer size for a single operation is 16 MiB.
 - `bytes.read` / `bytes.write` accept one format tag. For numeric types, at most one endianness token is allowed.

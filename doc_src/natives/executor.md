@@ -63,9 +63,15 @@ Typical begin failures: `executor.begin.nobind`, `executor.begin.callInstr`, `ex
 - **Unique:** `set(calleVcx)`, `copyCallReturn`, destroy child + instr VCX.
 - **Global:** `set(calleVcx)`, destroy instr VCX.
 
-Calling **`*End()`** without a matching **`*Begin()`** on the same call → PANIC **`executor.end.noframe`** (not a silent no-op).
+Calling **`*End()`** without a matching **`*Begin()`** on the same call, or using the wrong end operation for the top frame, → PANIC **`executor.end.noframe`** (not a silent no-op). Begin/end frames are strictly LIFO. The runtime supports at most **32 simultaneously open native executor frames**; exceeding the frame capacity fails the begin operation with **`executor.begin.frame`**.
 
-### PANIC unwind
+### Scope selection and call requirements
+
+The four natives take **no arguments**. They are valid only while executing the executor block for an active `def` call: the VM must have installed the call-instruction VCX and the executor context. Calling them from an ordinary `#main` block, from an unrelated native callback, or through a VM path without the executor bridge is not a supported way to start a scope.
+
+Use **unique** when each invocation needs an isolated callee VCX whose local variables are destroyed at the end. Use **global** when the callee uses the existing caller/callee VCX arrangement and should not allocate a separate unique child context. Both begin calls return the body block ID as a NUMBER; pass that ID to `call block`. The matching end call has no return value.
+
+## PANIC unwind
 
 If the body PANICs before **`*End()`** (or before the FlatL executor block finishes **`V.destroy`**), the VM **drains** open executor state **LIFO** **before** jumping to `#panic.*` / `#panic.any`.
 

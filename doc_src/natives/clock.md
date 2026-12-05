@@ -184,3 +184,52 @@ Do not use `date.now()` to measure short operations: it has second-level granula
 ## Tests
 
 **`test/cases/clock/`** — monotonic readings, unit consistency, stopwatch lifecycle, lap recording, closed-ID (**`clock.elapsed.id`**), lap-on-stopped (**`.stopped`**), empty **`lapLast`**, and out-of-range **`lapGet`**.
+
+## Function behavior in detail
+
+| Function | Exact behavior |
+|----------|----------------|
+| `now()` | Reads the monotonic source and returns milliseconds as NUMBER. The origin is process/runtime-specific and is not a Unix timestamp. |
+| `now_us()` | Reads the same monotonic time base in microseconds. Use differences, not absolute values. |
+| `create()` | Allocates the first free stopwatch slot and returns its numeric ID. At most 64 stopwatches may be live in one VM execution. |
+| `start(id)` | Starts a stopped watch. If already running, it is a no-op; previously accumulated time and lap history are retained. |
+| `stop(id)` | Accumulates the current running interval. If already stopped, it is a no-op. |
+| `reset(id)` | Clears accumulated elapsed time and lap history and leaves the watch stopped. |
+| `elapsed(id)` | Returns accumulated time plus the current interval if the watch is running. It does not stop the watch. |
+| `running(id)` | Reports whether the watch is currently running. |
+| `lap(id)` | Requires a running watch. Stores cumulative elapsed time since the original start/resume timeline and returns the interval since the preceding lap (or since start / the most recent `lapClear`). |
+| `lapCount(id)` | Returns the number of stored lap records. |
+| `lapLast(id)` | Returns the most recent lap interval, not the cumulative elapsed time at that lap. It panics with `.empty` when no lap is stored. |
+| `lapGet(id, index)` | Returns the cumulative elapsed time recorded at the zero-based lap index. |
+| `lapClear(id)` | Drops all lap records without resetting elapsed time or changing running/stopped state. The next lap interval starts at the time `lapClear` is called. |
+| `close(id)` | Releases the slot immediately, including when the watch is still running. The ID is no longer valid afterwards. |
+
+Stopwatch IDs must be integral and in the live ID range. Every operation other than `create`, `now`, and `now_us` validates that the referenced slot is currently live. `lapGet` separately validates the lap index against the current lap count. The lap buffer holds at most 256 records; clear it to record more laps.
+
+## Worked example — pause, resume, and lap reset
+
+```text
+#main
+  sw = clock.create()
+  clock.start(sw)
+  -- First measured section
+  clock.lap(sw) -> first
+  clock.stop(sw)
+
+  -- Work that should not be included in the elapsed measurement
+
+  clock.start(sw)
+  clock.lapClear(sw)
+  -- Second measured section
+  clock.lap(sw) -> second
+  clock.stop(sw)
+
+  total = clock.elapsed(sw)
+  io.outln(first)
+  io.outln(second)
+  io.outln(total)
+  clock.close(sw)
+  OK
+```
+
+The stopped interval is excluded from `total`. Because `lapClear` resets the lap baseline at resume time, `second` measures only the interval since the second `start` (up to the second `lap`).

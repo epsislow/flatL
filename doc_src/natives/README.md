@@ -86,6 +86,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
+| `mq` | [mq.md](./mq.md) — bounded runtime-owned message queues, delivery settlement, retry and dead-letter queues |
 | `sync` | [sync.md](./sync.md) — scheduler-aware Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) |
 
 ## WASM availability

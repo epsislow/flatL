@@ -59,11 +59,11 @@ Common suffixes: **`.args`** (arity/type of non-list args), **`.type`** (operand
 | `rank(list)` | NUMBER | 0 dacă !rect; altfel 1=vector, 2=matrix, … |
 | `is_matrix(list)` | BOOL | rect + rank 2 + numeric omogen |
 | `is_vector(list)` | BOOL | rect + rank 1 + numeric omogen |
-| `values_to(list ; "type all\\any")` | LIST | Tag obligatoriu: tip (`u8`…`f64`, `b`, `tN`/`t255`) + mod `all` sau `any`. Conversie frunze pe arbore LIST (rank ≤4); structură păstrată (COW). **`all`:** prima frunză neconvertibilă → `type.list.values_to.fail`. **`any`:** parțial; zero conversii → `type.list.values_to.none`. Operand non-LIST → `type.list.values_to.not_list`. |
+| `values_to(list ; "type all\\any")` | LIST | Requires a tag with a target type (`u8`…`f64`, `b`, `tN`/`t255`) and mode `all` or `any`. Converts leaves in a LIST tree (rank ≤4) while preserving its nested structure through copy-on-write. **`all`:** the first unconvertible leaf fails with `type.list.values_to.fail`. **`any`:** converts eligible leaves and preserves ineligible ones; zero successful conversions fails with `type.list.values_to.none`. A non-LIST operand fails with `type.list.values_to.not_list`. |
 
-Shape: la assign tipizat / literal cu sufix se pune **stamp** pe `list_id`; altfel **walk** (memo pe id). După mutatori COW (`push`, …) listă nouă fără stamp — walk la primul `list.*`.
+Shape metadata: a typed assignment or typed list literal may stamp the `list_id`; otherwise the runtime walks the nested list and memoizes the result by list ID. A copy-on-write mutator (`push`, etc.) creates a new list ID without the old stamp, so the new list is walked when a shape query first needs its dimensions.
 
-**`range`** follows Python-style half-open bounds (same spirit as **`list.slice`**). Element count is capped at **`FLAT_LIST_MAX_ELEMS` (1024)**. Floating-point NUMBER elements are stored as NUMBER (whole-number arguments only at the API).
+**`range`** follows Python-style half-open bounds (same spirit as **`list.slice`**). Element count is capped at **`FLAT_LIST_MAX_ELEMS` (1024)**. The generated elements are NUMBER values. The `range` arguments themselves must be whole-number NUMBER values.
 
 **`repeat`** does not deep-clone LIST/OBJECT internals beyond normal LIST construction (same element **`FlatValue`** repeated **`n`** times).
 
@@ -127,3 +127,43 @@ There is **no** `unpack` in v2.5; spread at call sites is a future language feat
 | `include/flat_native.h` | IDs `FLAT_NATIVE_LIST_*` |
 
 Build: **`bin/libflat_list.so`** on Unix (`make all`).
+
+## Index, range, and copy semantics
+
+All list indexes are **zero-based**. The handlers convert NUMBER indexes to C integer indexes by truncating the fractional part toward zero; they do not require an integral NUMBER for `get`, `set`, `insert`, `remove_at`, `slice`, or `splice`. For predictable code, pass whole-number indexes. Negative indexes are not interpreted from the end of the list.
+
+| Operation | Valid bounds | Result |
+|-----------|--------------|--------|
+| `get(list, i)` | `0 <= i < len` | Element at `i` |
+| `set(list, i, value)` | `0 <= i < len` | New list with element replaced |
+| `insert(list, i, value)` | `0 <= i <= len` | New list with value inserted before `i`; `len` appends |
+| `remove_at(list, i)` | `0 <= i < len` | New list without element `i` |
+| `slice(list, start, end)` | `0 <= start <= end <= len` | New list containing `[start, end)` |
+| `splice(list, start, count)` | `0 <= start`, `count >= 0`, and `start + count <= len` | New list with that segment removed; it does **not** return the removed segment |
+
+`range` differs from the index-taking functions: its `start`, `stop`, and optional `step` must be whole-number NUMBER values. The stop value is excluded. A positive step with `start >= stop`, or a negative step with `start <= stop`, produces an empty list. A zero step is an error. Negative steps are supported.
+
+`repeat(n, value)` repeats the same `FlatValue` value `n` times. It constructs a new outer LIST, but it does not recursively deep-clone nested LIST or OBJECT values; nested collection values retain their normal shared/COW semantics.
+
+## Shape queries
+
+Shape queries inspect rectangular nesting, independently of whether a list was explicitly typed. `is_rect` reports whether all branches have a consistent rectangular shape. `dims` returns one length per dimension and errors on a ragged/non-rectangular list. `rank` returns zero for a non-rectangular list and otherwise the number of dimensions. `is_vector` and `is_matrix` additionally require numeric homogeneous leaves; a rectangular list of STRINGs is not a numeric vector or matrix.
+
+Typed-list shape metadata can be stamped by typed assignments/literals. Untyped or newly COW-mutated lists may need a shape walk before the runtime can answer a shape query; the result is still based on the current list contents.
+
+## Worked example — splice removes a segment
+
+```text
+use native list with L
+
+#main
+  original = [10, 20, 30, 40, 50]
+  L.slice(original, 1, 4) -> middle
+  L.splice(original, 1, 3) -> remaining
+  io.outln(middle)
+  io.outln(remaining)
+  io.outln(original)
+  OK
+```
+
+`middle` is `[20, 30, 40]`; `remaining` is `[10, 50]`; `original` remains unchanged because these operations use copy-on-write.

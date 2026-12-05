@@ -201,3 +201,44 @@ Output:
 | `include/flat_native.h` | IDs `FLAT_NATIVE_MATH_*` |
 
 Build: **`bin/libflat_math.so`** on Unix (`make all`).
+
+## Semantic details and edge cases
+
+### Scalar operations
+
+All scalar functions accept NUMBER operands; they do not implicitly parse STRING values. `sqrt` rejects values below zero. `log` and `log10` reject values less than or equal to zero. `floor` rounds toward negative infinity, `ceil` toward positive infinity, and `round` uses half-away-from-zero (`round(-1.5)` is `-2`). `mod` uses C `fmod`, so the remainder has the sign of the left operand. `floor_mod(a, b)` computes `a - floor(a / b) * b`; the result follows the divisor's sign and is zero-divisor guarded.
+
+The native handlers do not add a general finite-result check to every libm scalar operation. Domain/overflow behavior beyond the explicit checks above follows the underlying C math library and runtime NUMBER representation. If a finite result is required, validate it at the application boundary.
+
+### List aggregations
+
+`sum`, `min`, and `max` require a non-empty LIST whose elements are all NUMBER values with the **same numeric descriptor/tag**. A list mixing, for example, different typed numeric descriptors is rejected even though every element is numerically represented as NUMBER. The aggregation returns an untagged NUMBER. The operations scan the list in its existing order; `sum` uses ordinary sequential floating-point addition.
+
+### `sum2`, `min2`, and `max2`
+
+These functions accept two NUMBER operands and return their arithmetic result. They also support an optional numeric result tag through the native type-tag syntax; the result is range-checked and converted to that requested numeric type. The list aggregations do not use this two-operand result-tag path.
+
+### Random number generation
+
+The RNG is per VM and shared with `hash.randomBytes` in that VM. `seed(n)` resets that VM's RNG state. A non-negative whole NUMBER in the unsigned 64-bit range is used as the integer seed; other NUMBER bit patterns are copied into the seed state. `random()` returns a unit-interval floating value in `[0, 1)` and accepts only `f32`/`f64` result tags.
+
+`random(min, max)` uses inclusive integer bounds by default and produces a `u32` result, so the resulting value must fit the `u32` range. An integer result tag can request another supported integer type, with its normal range check. A floating result tag (`f32` or `f64`) selects a half-open interval `[min, max)` and requires `min < max`. Integer mode requires whole-number bounds and `min <= max`.
+
+## Worked example — mixed-sign modulo and homogeneous aggregation
+
+```text
+use native math with m
+use native list with L
+
+#main
+  m.mod(-7, 3) -> c_remainder
+  m.floor_mod(-7, 3) -> floor_remainder
+  L.range(-3, 4) -> values
+  m.sum(values) -> total
+  io.outln(c_remainder)
+  io.outln(floor_remainder)
+  io.outln(total)
+  OK
+```
+
+The two remainder functions intentionally differ for negative operands: `mod(-7, 3)` is `-1`, while `floor_mod(-7, 3)` is `2`.

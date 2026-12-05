@@ -4456,3 +4456,70 @@ Sanitizer and WASM/browser validation remain pending.
   [Plan 155](155_NATIVE_DOCUMENTATION_API_AUDIT.md); this archive is the first
   correction pass and does not claim that every native page has been fully
   re-audited yet.
+
+
+## Archive 650 — Native documentation completeness pass
+
+- Re-audited all 30 native module documentation pages against the authoritative
+  `META_SIG` registry: 479 registered function signatures across 30 modules.
+- Completed the `dom.md` API overview with all 46 registered DOM functions.
+  Existing grouped sections provide behavior contracts and practical examples
+  for parsing/selection, metadata/navigation, form controls, node creation,
+  fragments/cloning, tree mutation, attributes/properties, serialization and
+  lifecycle.
+- Added the missing `mq` reference to the native module catalog
+  (`doc_src/natives/README.md`).
+- Automated cross-check: every one of the 479 registered native functions is
+  represented in its module's API table; all 30 modules resolve to a doc page.
+- Documentation-only: no runtime/API behavior or test categorization changed.
+
+
+## Archive 651 — Native documentation semantic audit, batch 1
+
+- Audited `re`, `channel`, `executor`, `enc` and `hash` against native handlers,
+  shared implementation, runtime paths and focused regression tests.
+- `re.md`: clarified byte-oriented PCRE2 behavior, `match` versus `find`,
+  positional captures, global replacement, split empty-field/zero-width
+  behavior and limits.
+- `channel.md`: tightened handle/key contracts and per-function failures;
+  added an example showing that `revert` restores the transaction snapshot
+  without releasing ownership, followed by a later commit.
+- `executor.md`: documented no-argument runtime context requirements, unique
+  versus global scope, LIFO begin/end pairing, the 32-frame limit and panic
+  unwind.
+- `enc.md` / `hash.md`: clarified exact case-sensitive names, URL encoding
+  byte sets, shared RNG advancement and the non-CSPRNG guarantee.
+- Focused validation: `re` 8/8, `hash` 4/4, `enc` 7/7,
+  `flvm[027-029]` 3/3, `flvm[007]` 1/1; `make docs` PASS (85 sections).
+- Documentation-only: no runtime implementation or public API changes.
+- Follow-up work is tracked in
+  [Plan 156](156_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT.md).
+
+
+## Archive 652 — Native documentation semantic audit, batch 2
+
+- Audited `file`, `fs`, `path`, `env` and `bytes` against native handlers,
+  shared runtime implementations, public headers and focused regression cases.
+- `file.md`: documented exact open/create/append/truncate modes, partial reads
+  and EOF, the 127-byte inline `readln` result constraint, cursor semantics,
+  raw-byte vs formatted output, 64 live handle slots and retained CSV handles.
+- `fs.md`: documented `stat`/symlink classification, false-on-stat-failure
+  behavior, one-level mkdir, sorted name-only listing and its 512-entry limit,
+  and non-recursive removal. Reorganized the page into individual function
+  sections with examples.
+- `path.md`: documented lexical-only behavior, Windows drive-relative handling,
+  non-UNC-aware parsing, edge cases and implementation bounds.
+- `env.md`: documented per-VM override/argv staging, empty values, staging
+  limits and process-environment lookup truncation behavior.
+- `bytes.md`: documented raw `tX` bytes, fixed-width and output limits, exact
+  offset requirements, numeric range/float behavior and per-function errors.
+- Focused validation: `file` 21/21, `fs` 15/15, `path` 9/9, `env` 14/14,
+  `bytes` 32/32 PASS; `make docs` PASS (85 sections); `make -j2` PASS.
+- Documentation-only: no runtime implementation or public native API changes.
+- Tracked in [Plan 157](157_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH2.md).
+
+## Archive 653 — Native documentation semantic audit, Batch 3
+
+Completed a source-grounded semantic documentation pass for `date`, `clock`, `str`, `list`, `obj`, and `math`. Clarified conversion thresholds, timezone/run-offset boundaries, monotonic stopwatch lifecycle, byte-oriented STRING behavior, list index/range/COW rules, nested OBJECT path mutation/order, numeric aggregation descriptor constraints, and RNG result/range semantics. Added practical examples and a dedicated audit plan at `plans/156_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH3.md`.
+
+Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. Build/docs validation recorded after final execution. No runtime code or public native API changed.

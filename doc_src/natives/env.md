@@ -8,7 +8,7 @@ use native env
 
 **Availability:** native ✅ · WASM **partial** (Settings map / Program args only). Matrix: [README.md § WASM](./README.md#wasm-availability).
 
-Values are **STRING** only. There is **no** `env.set` in the language: configure the host (`--env`, process env, `case.toml` `[env]`, or FlEditor **Settings → Env**).
+Values are **STRING** only. There is **no** `env.set` in the language: configure the host (`--env`, process env, `case.toml` `[env]`, or FlEditor **Settings → Env**). The runtime stages a per-VM copy of the override map and program arguments when the VM is created; native process-environment fallback is queried through `getenv` when a key is not present in that map.
 
 | Host | How `env.get` / `env.has` see values |
 |------|--------------------------------------|
@@ -84,7 +84,16 @@ bin/flatl crun program.fl -- input.txt --flag
 bin/flvm out.fb input.txt --flag
 ```
 
-`env.args` is **not** the list of environment variable names — it is the program’s positional argv.
+`env.args` is **not** the list of environment variable names — it is the program’s positional argv. Arguments preserve their order and are returned as STRING values. With no arguments, `env.args()` returns an empty LIST and `env.argc()` returns `0`.
+
+### Limits and empty values
+
+- Up to **128** distinct override keys are staged per VM.
+- Each staged override key is limited to **256 bytes**, each staged override value to **8192 bytes**, and there can be at most **128** distinct staged overrides. These limits apply to the override map; `env.get` / `env.has` also query the native process environment when enabled.
+- Up to **64** program arguments are staged.
+- `env.has(name)` is `true` when the key exists even if its value is the empty STRING. Environment names are required to be non-empty STRINGs; the override-key size limit is not a separate read-time validation rule.
+- `env.get(name, default)` returns the empty STRING when the key exists with an empty value; the default is used only when the key is absent. The default argument must itself be a STRING.
+- Environment names are matched case-sensitively by the runtime's string comparison; the host OS may impose its own environment-name conventions. Process-environment values are copied through an 8192-byte result buffer, so values longer than that are truncated by the current native lookup path.
 
 ### Contract (native ↔ FlEditor)
 

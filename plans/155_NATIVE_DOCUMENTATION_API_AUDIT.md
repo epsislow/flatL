@@ -61,3 +61,29 @@ This is the first correction pass, not a claim that every paragraph in every
 native module has been independently re-audited. The remaining native pages
 should be checked against the registry and implementation in subsequent
 focused documentation passes.
+
+
+## Archive 650 — remaining native module inventory pass
+
+- Re-audited all native module pages against `src/lib/native_registry.c`.
+  The registry currently contains 479 `META_SIG` entries across 30 modules.
+- Completed the `dom.md` API overview: it now lists all 46 registered DOM
+  functions, including node metadata aliases, serialization/property access,
+  node creation, tree mutation, attribute/data/property mutation, fragments
+  and cloning. The following reference sections already explain these
+  operations in detail and include practical FlatL snippets.
+- Added the missing `mq` entry to the native module catalog in
+  `doc_src/natives/README.md`, so the catalog now links the MQ reference along
+  with task, channel and synchronization runtime modules.
+- Checked every registered function against a function row in its module's
+  API table. Result: 479/479 entries represented; no missing table rows.
+- Checked all 30 registered module IDs resolve to a corresponding native
+  documentation page (`math.trig` → `math.trig.md`,
+  `math.stats` → `math.stats.md`, `math.mdim` → `math_mdim.md`).
+- This pass is documentation-only; no native implementation, public API,
+  runtime behavior, or test category changed.
+
+
+## Semantic audit continuation
+
+The behavioral audit is tracked separately in [Plan 156](156_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT.md). Archive 651 completes its first focused batch (`re`, `channel`, `executor`, `enc`, `hash`); registry coverage alone is not treated as proof that behavior has been audited.

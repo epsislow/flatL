@@ -21,7 +21,7 @@ Recoverable failures → **PANIC** with reason **`enc.<fn>…`** unless the line
 | `enc.encode(scheme, data)` | STRING (text for the scheme) | **`enc.encode.args`**, **`enc.encode.scheme`**, **`enc.encode.memory`**, or scheme-specific |
 | `enc.decode(scheme, data)` | STRING (raw bytes) | **`enc.decode.args`**, **`enc.decode.scheme`**, **`enc.decode.memory`**, **`enc.decode.percent`**, or lit decode reasons |
 
-`scheme` must be a non-empty STRING without embedded NUL.
+`scheme` must be a non-empty, case-sensitive STRING without embedded NUL. Scheme names are matched exactly (lowercase names shown below); they are not trimmed or case-folded. The data argument is binary-safe for encoding. For decoding, the textual input is passed to the selected decoder as bytes; schemes with textual alphabets reject invalid characters or malformed escapes.
 
 ### `enc.encode(scheme, data)`
 
@@ -60,6 +60,10 @@ formValue == 'a b+c'
 | `base64url` | Base64url (`-`/`_`), no `=` in output | accepts unpadded / `-_` input |
 | `urlform` | `application/x-www-form-urlencoded` (`+` for space) | `+` → space; `%HH` |
 | `urlcomp` | RFC 3986 component (`%20` for space) | `%HH` only (no `+`) |
+
+### URL encoding details
+
+`urlform` leaves ASCII letters, digits, `-`, `_`, `.`, and `*` unchanged; spaces become `+`; other bytes are emitted as uppercase `%HH`. `urlcomp` leaves ASCII letters, digits, `-`, `_`, `.`, and `~` unchanged; spaces become `%20`; other bytes are emitted as uppercase `%HH`. Decoding requires complete valid `%HH` escapes. Only `urlform` maps `+` to a space; `urlcomp` treats `+` as a literal plus byte.
 
 ### Round-trip
 

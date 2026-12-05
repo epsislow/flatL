@@ -35,17 +35,30 @@ A native host must create/start a root `FlatTask` and drive `flat_runtime_schedu
 
 | Call | Arguments | Returns | Behavior |
 |---|---|---|---|
-| `channel.create()` | None | NUMBER — runtime-local Channel ID | Creates an empty Channel owned by the current `FlatRuntime` |
-| `channel.set(channelId, name, value)` | Positive whole Channel ID, string key, supported value | BOOL — `true` | Deep-copies the value into Channel-owned storage; if another task owns a transaction, the native call waits and retries |
-| `channel.var(channelId, name)` | Positive whole Channel ID and string key | Copy of stored value | Deep-copies the value into the current VM's pools; if another task owns a transaction, the native call waits and retries |
-| `channel.lock(channelId)` | Channel ID | BOOL — `true` | Begins a transaction owned by the current task and snapshots the Channel; if another task owns it, the native call waits and retries |
-| `channel.unlock(channelId)` | Channel ID | BOOL — `true` | Commits the current transaction and releases its lock |
-| `channel.revert(channelId)` | Channel ID | BOOL — `true` | Restores the transaction snapshot but keeps the lock held |
-| `channel.destroy(channelId)` | Channel ID | BOOL — `true` | Destroys an unlocked Channel when no other task holds a registered handle reference |
+| `channel.create()` | No arguments | NUMBER — runtime-local Channel ID | Creates an empty Channel owned by the current `FlatRuntime`; requires a runtime-owned task context |
+| `channel.set(channelId, name, value)` | Positive safe-integer NUMBER ID, non-empty STRING key, supported value | BOOL — `true` | Deep-copies the value into Channel-owned storage; waits/retries if another task owns a transaction |
+| `channel.var(channelId, name)` | Positive safe-integer NUMBER ID and non-empty STRING key | Copy of stored value | Deep-copies the value into the current VM's pools; waits/retries if another task owns a transaction |
+| `channel.lock(channelId)` | Positive safe-integer NUMBER ID | BOOL — `true` | Begins a transaction owned by the current task and snapshots the Channel; waits/retries if another task owns it |
+| `channel.unlock(channelId)` | Positive safe-integer NUMBER ID | BOOL — `true` | Commits the current transaction and releases its ownership |
+| `channel.revert(channelId)` | Positive safe-integer NUMBER ID | BOOL — `true` | Restores the transaction snapshot but keeps the transaction locked by the same task |
+| `channel.destroy(channelId)` | Positive safe-integer NUMBER ID | BOOL — `true` | Destroys an unlocked Channel when no other task holds a registered handle reference |
 
 Channel IDs are numeric handles, not a new FlatL value type. They can be passed through `task.spawn(#worker, channelId)` as ordinary NUMBER arguments. The ID is copied; the Channel itself remains owned by the runtime and is shared explicitly by all tasks that receive the handle.
 
-`set` and `var` support NUMBER, BOOL, NULL, STRING, LIST, and OBJECT. LIST and OBJECT graphs are recursively deep-copied, including nested collections. FILE handles are rejected because they belong to a VM-local file table. A failed set leaves the previous value unchanged. Keys must be nonempty and no longer than `FLAT_VAR_NAME_MAX` bytes.
+`set` and `var` support NUMBER, BOOL, NULL, STRING, LIST, and OBJECT. LIST and OBJECT graphs are recursively deep-copied, including nested collections. FILE handles are rejected because they belong to a VM-local file table. A failed set leaves the previous value unchanged. Keys must be nonempty and no longer than `FLAT_VAR_NAME_MAX` bytes. Channel IDs are positive whole NUMBER values no greater than `9007199254740991` (the largest integer exactly representable by the runtime NUMBER representation); they are runtime-local and must not be persisted as globally unique identifiers.
+
+## Per-function failure behavior
+
+| Function | Important failure details |
+|---|---|
+| `channel.create()` | `.context` when called without the runtime task bridge; `.failed` if runtime allocation fails |
+| `channel.set()` | `.args` for malformed arguments; `.context` without a runtime task; `.busy` for a non-scheduler C-API contention result; `.failed` for invalid handle/value or copy/allocation failure |
+| `channel.var()` | `.args` for malformed arguments; `.context` without a runtime task; `.busy` for a non-scheduler C-API contention result; `.missing` for an invalid handle or absent key |
+| `channel.lock()` | `.args` for invalid ID/context/arguments; `.failed` when the transaction cannot be acquired or snapshotted |
+| `channel.unlock()` / `channel.revert()` | `.args` for invalid ID; `.failed` if the current task does not own an active transaction or the operation cannot complete |
+| `channel.destroy()` | `.args` for invalid ID; `.failed` while locked, while another task holds a registered reference, or when the handle is invalid |
+
+These details are panic reasons; use the FlatL `?` or `~` line modifiers when the caller intends to handle a recoverable native failure. The runtime scheduler's contention path is a wait/retry, not a user-visible `.busy` failure.
 
 ## Transaction and scheduler behavior
 

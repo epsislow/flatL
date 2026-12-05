@@ -1,6 +1,6 @@
 # Native module `fs`
 
-Directory / path **existence** helpers on the host filesystem. **Optional** — declare before use:
+Directory and filesystem-kind helpers. **Optional** — declare before use:
 
 ```text
 use native fs
@@ -15,9 +15,9 @@ use native fs
 
 Byte/line I/O stays on core [`file`](./file.md). String path helpers: optional [`path`](./path.md). Separator: [`file.sep`](./file.md).
 
-Recoverable failures → **PANIC** **`fs.<fn>…`** unless **`?`** / **`~`**.
+Recoverable failures → **PANIC** **`fs.<fn>…`** unless the call line has **`?`** / **`~`** ([SPECIFICATION.md](../SPECIFICATION.md) §1.2.2).
 
-**Non-goals:** recursive delete, watchers, permissions UI, glob, symlink resolve.
+**Non-goals:** recursive delete, watchers, permissions UI, glob, symlink resolve. Kind checks use `stat`, so symbolic links are classified by their targets rather than exposed as a separate kind. A failed `stat` is treated as “missing” by `exists` / `isFile` / `isDir`; an inaccessible path can therefore also report `false`.
 
 Build toggle: `make … fs=0`.
 
@@ -25,33 +25,53 @@ Build toggle: `make … fs=0`.
 
 | Call | Returns | Panic (no modifier) |
 |------|---------|---------------------|
-| `fs.exists(path)` | BOOL | **`fs.exists.args`** / **`.empty`** — missing path on disk → `false` (no panic) |
-| `fs.isFile(path)` | BOOL | **`fs.isFile.args`** / **`.empty`** — missing / not file → `false` |
-| `fs.isDir(path)` | BOOL | **`fs.isDir.args`** / **`.empty`** — missing / not dir → `false` |
-| `fs.mkdir(path)` | (null) | **`fs.mkdir.args`** / **`.empty`** / **`fs.mkdir.exists`** / **`fs.mkdir`**; idempotent if already a dir |
-| `fs.listDir(path)` | LIST of STRING | **`fs.listDir.args`** / **`.empty`** / **`.missing`** / **`.not_dir`** / **`.limit`** (&gt;512) / **`pool.full`** / **`list.full`**; names sorted, no `.` / `..` |
-| `fs.remove(path)` | (null) | **`fs.remove.args`** / **`.empty`** / **`.missing`** / **`.not_empty`** / **`fs.remove`** |
+| `fs.exists(path)` | BOOL | **`fs.exists.args`** / **`.empty`** / **`.memory`**; missing or failed `stat` → `false` |
+| `fs.isFile(path)` | BOOL | **`fs.isFile.args`** / **`.empty`** / **`.memory`**; missing / non-file → `false` |
+| `fs.isDir(path)` | BOOL | **`fs.isDir.args`** / **`.empty`** / **`.memory`**; missing / non-directory → `false` |
+| `fs.mkdir(path)` | NULL | **`fs.mkdir.args`** / **`.empty`** / **`.memory`** / **`fs.mkdir.exists`** / **`fs.mkdir`** |
+| `fs.listDir(path)` | LIST of STRING | **`fs.listDir.args`** / **`.empty`** / **`.memory`** / **`.missing`** / **`.not_dir`** / **`.limit`** / **`fs.listDir`** (host enumeration failure) / **`pool.full`** / **`list.full`** |
+| `fs.remove(path)` | NULL | **`fs.remove.args`** / **`.empty`** / **`.memory`** / **`.missing`** / **`.not_empty`** / **`fs.remove`** |
 
-`mkdir` creates **one** level (parent must exist). `remove` deletes a **file** or an **empty** directory (no recursive tree wipe).
+Common rules:
 
----
+- Paths must be non-empty STRING values.
+- `mkdir` creates **one** level (parent must exist); on POSIX the requested mode is `0755`, subject to the process umask. It is idempotent when the target is already a directory.
+- `listDir` returns names only (not full paths), excludes `.` / `..`, sorts names lexicographically by bytewise `strcmp`, and has a hard limit of **512 entries**. It fails instead of returning a partial list when the limit is exceeded.
+- `remove` deletes a regular file or an **empty** directory. It never recursively removes a directory tree.
 
-## `fs.exists` / `fs.isFile` / `fs.isDir`
+## `fs.exists(path)`
+
+Returns `true` when `stat` resolves the path to an existing filesystem object. A regular file, directory, or other stat-able object counts as existing. Missing paths return `false`; OS-level `stat` failures also map to `false` in this API.
 
 ```text
 use native fs
 
 #main
   io.outln(fs.exists('hello.txt'))
-  io.outln(fs.isFile('hello.txt'))
-  io.outln(fs.isDir('subdir'))
   io.outln(fs.exists('missing'))
   OK
 ```
 
----
+## `fs.isFile(path)`
 
-## `fs.mkdir`
+Returns `true` only when the resolved target is a regular file. Directories and other object kinds return `false`. Because the implementation uses `stat`, a symlink to a regular file is treated as a file.
+
+## `fs.isDir(path)`
+
+Returns `true` only when the resolved target is a directory. Missing paths and non-directories return `false`. A symlink to a directory is classified by its target.
+
+```text
+use native fs
+
+#main
+  io.outln(fs.isFile('hello.txt'))
+  io.outln(fs.isDir('subdir'))
+  OK
+```
+
+## `fs.mkdir(path)`
+
+Creates one directory level. The parent directory must already exist. Calling it again for an existing directory succeeds without changing it; an existing non-directory target fails with `fs.mkdir.exists`.
 
 ```text
 use native fs
@@ -63,11 +83,9 @@ use native fs
   OK
 ```
 
-If `out` is already a **file**, panic **`fs.mkdir.exists`**.
+## `fs.listDir(path)`
 
----
-
-## `fs.listDir`
+Returns a LIST of entry-name STRINGs. The result is empty for an empty directory. It does not return file type, size, timestamps or full paths. If the directory has more than 512 entries, the call panics with `fs.listDir.limit` rather than returning a truncated list.
 
 ```text
 use native fs
@@ -83,9 +101,9 @@ use native list
   OK
 ```
 
----
+## `fs.remove(path)`
 
-## `fs.remove`
+Removes a regular file or an empty directory. It does not recurse and does not remove a non-empty directory; that case reports `fs.remove.not_empty`. A missing target reports `fs.remove.missing`.
 
 ```text
 use native fs
@@ -99,10 +117,6 @@ use native fs
   fs.remove('empty')
   OK
 ```
-
-Non-empty directory → **`fs.remove.not_empty`**. Missing path → **`fs.remove.missing`**.
-
----
 
 ## With `path`
 
@@ -122,6 +136,6 @@ use native path
 
 ## Related
 
-- [file.md](./file.md) — open/read/write handles; `file.sep()`  
-- [path.md](./path.md) — `join` / `base` / `dir` / …  
+- [file.md](./file.md) — open/read/write handles; `file.sep()`
+- [path.md](./path.md) — `join` / `base` / `dir` / …
 - Implementation: `src/lib/mod_fs.c`, `src/common/flat_fs.c`

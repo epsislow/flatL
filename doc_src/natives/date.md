@@ -134,3 +134,63 @@ Format tokens (longest match; **`U`** = UTC component):
 ## Tests
 
 **`test/cases/date/`** — format/parse/add/cmp/epoch + panic sub-reasons (`.src` / `.empty` / `.range` / `.type` / `.args` / `.mod`). See [test/README.md](../../test/README.md).
+
+## Semantic details and edge cases
+
+### `parse_auto` and numeric units
+
+`parse_auto` returns an absolute Unix timestamp in **whole seconds UTC**. Its accepted input families are:
+
+- `now`, `+0`, and `-0` — the current instant (or `FLAT_DATE_NOW_SEC` when configured for a test run)
+- relative modifiers such as `+2d`, `-3h`, or `+1month-2d`, anchored at the current instant
+- ISO calendar days (`YYYY-MM-DD`) and ISO datetimes (`YYYY-MM-DDTHH:mm[:ss]`), optionally with an explicit `Z` or numeric offset
+- numeric text or NUMBER values, interpreted as seconds unless the absolute magnitude is at least `100000000000`, in which case they are interpreted as milliseconds
+
+Numeric inputs are converted to integer seconds by truncating the fractional part toward zero. The same seconds-versus-milliseconds threshold is used when a NUMBER is passed to `format`, `add`, `cmp`, or `to_seconds`.
+
+Relative modifier units are `y`/`year`/`years`, `month`/`months`, `d`/`day`/`days`, `h`/`hour`/`hours`, `m`/`min`/`minute`/`minutes`, and `s`/`sec`/`second`/`seconds` (an omitted unit means seconds). Multiple signed modifiers may be concatenated. Month changes are calendar operations: if the target month has fewer days, the day is clamped to that month's last day. Year changes preserve the month/day fields and therefore can fail when that date does not exist in the target year (for example, adding one year to February 29 when the next year is not a leap year). Day/hour/minute/second changes are fixed-duration arithmetic.
+
+```text
+#main
+  date.parse_auto('2024-01-31+1month') -> feb
+  date.format(feb, 'YYYY-MM-DD') -> feb_day
+  date.parse_auto('2024-01-31+1month+2d') -> later
+  date.format(later, 'YYYY-MM-DD') -> later_day
+  io.outln(feb_day)
+  io.outln(later_day)
+  OK
+```
+
+Expected calendar dates: `2024-02-29` and `2024-03-02` (2024 is a leap year).
+
+### Strict `parse` is deliberately not `parse_auto`
+
+`parse(src, fmt)` consumes exactly the tokens `YYYY`, `MM`, `DD`, `HH`, `mm`, and `ss`; every other format character must match the input literally. It does not interpret `Z` or numeric timezone suffixes, and it does not apply the run offset. If the pattern contains only time fields, the date defaults to `1970-01-01`; if it contains only date fields, the time defaults to midnight. Trailing input is rejected apart from trailing whitespace.
+
+### Formatting and offsets
+
+`format` scans known tokens longest-first; characters that do not begin a recognized token are copied literally. The `ISO` token is always UTC and emits milliseconds as `.000` because this module stores whole seconds. Ordinary calendar tokens use the configured run offset; tokens ending in `U` use UTC. `Z` emits the numeric offset in **minutes with the `getTimezoneOffset` sign convention** (UTC minus local), not an RFC 3339 string such as `+03:00`.
+
+The run offset affects local-wall formatting and `today()`. It does not change the stored instant, `now()`, strict parsing, or explicit-offset ISO parsing. Only fixed offsets are supported; there is no IANA timezone database or daylight-saving transition logic.
+
+### Conversion and arithmetic return types
+
+- `add(NUMBER, modifier)` returns NUMBER seconds. `add(STRING, modifier)` returns a normalized ISO UTC STRING ending in `Z`; the original textual offset/format is not preserved.
+- `from_seconds` and `from_ms` return normalized ISO UTC strings with whole-second precision.
+- `to_ms` multiplies the normalized whole-second timestamp by 1000; it does not recover sub-second precision from a date string.
+- `from_ms` truncates milliseconds to whole seconds toward zero before formatting.
+- `cmp` compares normalized instants, so two strings with different offsets can compare equal.
+- `time_to_sec` accepts `HH:mm` or `HH:mm:ss`; `sec_to_time` accepts only the integer range `0..86399`.
+
+## Worked example — normalize offsets before comparing
+
+```text
+#main
+  date.parse_auto('2026-09-30T12:00:00+03:00') -> local_noon
+  date.parse_auto('2026-09-30T09:00:00Z') -> utc_morning
+  date.cmp(local_noon, utc_morning) -> same
+  io.outln(same)
+  OK
+```
+
+The result is `0`: both strings represent the same instant.

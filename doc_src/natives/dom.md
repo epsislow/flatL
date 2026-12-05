@@ -30,6 +30,12 @@ DOM is disabled by default. It is enabled at build time; see [Build](#build).
 | `children(node)` | LIST of NUMBER node handles | `dom.children` |
 | `next(node)` / `prev(node)` | NUMBER node handle or NULL | `dom.next` / `dom.prev` |
 | `closest(node, cssSelector)` | NUMBER node handle or NULL | `dom.closest` |
+| `id(node)` | STRING `id` attribute (missing → `""`) | `dom.id` |
+| `textContent(node)` | STRING descendant text; alias of `text` | `dom.textContent` |
+| `innerText(node)` | STRING approximate rendered text; no browser layout/CSS | `dom.innerText` |
+| `html(node)` | STRING serialized child markup (inner HTML) | `dom.html` |
+| `outerHtml(node)` | STRING serialized element including its own tag | `dom.outerHtml` |
+| `prop(node, name)` | STRING, BOOL, or NULL for supported properties | `dom.prop` |
 | `value(control)` | STRING control value | `dom.value` |
 | `data(node, name)` | STRING `data-*` value (missing → `""`) | `dom.data` |
 | `inputType(input)` | STRING input type | `dom.inputType` |
@@ -38,6 +44,23 @@ DOM is disabled by default. It is enabled at build time; see [Build](#build).
 | `required(control)` | BOOL | `dom.required` |
 | `options(select)` | LIST of option node handles | `dom.options` |
 | `selectedOptions(select)` | LIST of selected option node handles | `dom.selectedOptions` |
+| `createElement(page, tag)` | NUMBER detached element handle | `dom.createElement` |
+| `createText(page, text)` | NUMBER detached text-node handle | `dom.createText` |
+| `createComment(page, text)` | NUMBER detached comment-node handle | `dom.createComment` |
+| `append(parent, child)` | BOOL (`true`) | `dom.append` |
+| `prepend(parent, child)` | BOOL (`true`) | `dom.prepend` |
+| `insertBefore(parent, child, reference)` | BOOL (`true`) | `dom.insertBefore` |
+| `replace(parent, oldNode, newNode)` | BOOL (`true`) | `dom.replace` |
+| `remove(node)` | BOOL (`true`) | `dom.remove` |
+| `clear(node)` | BOOL (`true`) | `dom.clear` |
+| `setAttr(node, name, value)` | BOOL (`true`) | `dom.setAttr` |
+| `removeAttr(node, name)` | BOOL (`true`) | `dom.removeAttr` |
+| `setData(node, name, value)` | BOOL (`true`) | `dom.setData` |
+| `setProp(node, name, value)` | BOOL (`true`) | `dom.setProp` |
+| `setText(node, text)` | BOOL (`true`) | `dom.setText` |
+| `setHtml(node, html)` | BOOL (`true`) | `dom.setHtml` |
+
+The table is the complete public `dom` registry surface (46 functions). Sections below explain the functions individually or in tightly related operation groups; tree mutation, attribute/property mutation, and form inspection rules are described with examples.
 
 Document and node handles are numeric resources. A document owns every node handle obtained from it; `close(page)` invalidates all of them.
 

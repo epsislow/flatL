@@ -22,13 +22,21 @@ Recoverable failures → **PANIC** **`re.<fn>…`** unless **`?`** / **`~`** ([S
 
 ## Functions
 
-| Call | Returns | Notes / panic |
-|------|---------|---------------|
-| `re.test(pattern, subject)` | BOOL | `true` if any match; **`re.test.pattern`** / **`.args`** / **`.limit`** |
-| `re.match(pattern, subject)` | LIST of STRING | First match **only if it starts at offset 0**; capturi; **`.nomatch`** if none / not at start |
-| `re.find(pattern, subject)` | LIST of STRING | First match **anywhere**; **`.nomatch`** if none |
-| `re.replace(pattern, subject, replacement)` | STRING | **All** matches (`$1`… PCRE2 substitution); no match → original subject |
-| `re.split(pattern, subject)` | LIST of STRING | Split on matches; no match → one-element list with subject |
+All arguments are STRING values. `pattern`, `subject`, and `replacement` are consumed as their stored bytes; they are not converted from Unicode code points. A pattern longer than 8192 bytes fails before matching. The PCRE2 engine is compiled with no UTF or UCP options, so character classes and offsets use the byte-oriented PCRE2 defaults.
+
+| Call | Arguments | Returns | Notes / panic |
+|------|-----------|---------|---------------|
+| `re.test(pattern, subject)` | Pattern STRING, subject STRING | BOOL | `true` if any match exists anywhere; `false` only for no-match; malformed pattern, invalid arguments or limits panic |
+| `re.match(pattern, subject)` | Pattern STRING, subject STRING | LIST of STRING | First PCRE2 match must begin at byte offset 0; otherwise **`.nomatch`** |
+| `re.find(pattern, subject)` | Pattern STRING, subject STRING | LIST of STRING | First PCRE2 match anywhere; **`.nomatch`** if none |
+| `re.replace(pattern, subject, replacement)` | Pattern, subject and replacement STRING | STRING | Replaces globally; no match returns the original subject unchanged |
+| `re.split(pattern, subject)` | Pattern STRING, subject STRING | LIST of STRING | Splits on matches; no match returns a one-element list containing the subject |
+
+Common panic details are `re.<function>.args`, `.pattern`, `.nomatch`, `.limit`, `.memory`, and operation-specific `.match` / `.repl` reasons. `re.test` returns `false` for no match rather than panicking. Invalid patterns panic for every operation. The maximum pattern length is 8192 bytes; replace/split are bounded to 1024 substitutions or split parts per call.
+
+### Captures and match selection
+
+`re.match` is not a general substring search: it performs the normal PCRE2 search, then accepts the result only when the first match starts at offset zero. It does not retry a later alternative after finding a match at a nonzero offset. Use `re.find` when a match may occur later in the subject.
 
 ### Captures (O11)
 
@@ -39,7 +47,7 @@ Recoverable failures → **PANIC** **`re.<fn>…`** unless **`?`** / **`~`** ([S
 | `0` | Full match |
 | `1..n` | Numbered groups; unused optional group → `""` |
 
-Named groups are **not** exposed in Re1.
+Named groups are **not** exposed in Re1. The returned list is positional; retrieve captures with `list.get(list, index)`. An unmatched optional capture is represented by an empty STRING, so it is distinct from a missing list slot.
 
 ```text
 use native re
@@ -52,6 +60,14 @@ use native list
   io.outln(list.get(m, 2))
   OK
 ```
+
+### Global replacement
+
+`re.replace` uses PCRE2 substitution with global replacement enabled. Replacement tokens follow PCRE2 substitution syntax (for example `$1` for capture group 1); a reference to a capture that does not exist in the pattern is a replacement error. If the pattern has no match, the original subject is returned unchanged.
+
+### Split edge cases
+
+`re.split` returns the text before each delimiter match and the final remainder. Empty fields are preserved: a delimiter at the beginning, adjacent delimiters, or a delimiter at the end can produce empty STRING elements. An empty subject produces a one-element list containing an empty STRING. A zero-width delimiter is accepted; to prevent an infinite loop, the implementation advances by one byte when the zero-width match is at the current offset. Because this module is byte-oriented, that advance is a byte step, not a Unicode code-point step. The result is limited to 1024 parts.
 
 ### `re.test` / `re.find` / `re.replace` / `re.split`
 
