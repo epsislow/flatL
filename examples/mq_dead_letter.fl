@@ -1,0 +1,38 @@
+-- MQ dead-letter example: a failed delivery is moved to a configured DLQ.
+use native mq
+use native obj
+use native task
+
+#main
+  workQueue = mq.create(16)
+  deadQueue = mq.create(16)
+
+  -- Disable retries: FAIL/PANIC goes directly to the configured DLQ.
+  mq.setRetryPolicy(workQueue, { maxAttempts: 0 })
+  mq.setDeadLetterQueue(workQueue, deadQueue)
+
+  workSub = task.spawnFor(workQueue, 'mq', 'message', #processOrder, { mode: 'serial' })
+  deadSub = task.spawnFor(deadQueue, 'mq', 'message', #inspectDeadLetter, { mode: 'serial' }, deadQueue)
+
+  mq.trySend(workQueue, { orderId: 4201, operation: 'charge' }) -> accepted
+  io.outln(accepted)
+  task.sleep(50)
+
+  ? task.stopFor(workSub)
+  ? task.stopFor(deadSub)
+  mq.close(workQueue)
+  mq.close(deadQueue)
+  OK
+
+#processOrder(message)
+  -- Replace this with the real handler. FAIL triggers automatic DLQ routing.
+  FAIL
+
+#inspectDeadLetter(message, queueId)
+  obj.get(message, 'messageId') -> messageId
+  obj.get(message, 'payload') -> payload
+  obj.get(payload, 'orderId') -> orderId
+  io.outln(orderId)
+  -- A DLQ consumer must ACK after it has safely recorded/handled the message.
+  mq.ack(queueId, messageId)
+  OK

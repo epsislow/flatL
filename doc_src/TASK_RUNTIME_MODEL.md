@@ -595,3 +595,52 @@ archive implements the bounded core policy only: a FlatL-level policy-setting
 native, delayed/backoff scheduling, and configurable retryable reason sets are
 not included yet. `flvm#190` covers retry below/at the attempt limit, stable ID,
 latest consumer metadata, and the non-retryable `OK`/`CANCEL` cases.
+
+## Archive 601 — MQ delayed retry scheduler integration
+
+The MQ retry policy is now exposed through the native `mq.setRetryPolicy`
+options OBJECT. `retryDelay`, `backoff`, and `maxRetryDelay` configure delayed
+retries in milliseconds. A positive retry delay moves a retryable `FAIL` or
+`PANIC` delivery into the internal `DELAYED` state. Delayed messages retain
+queue capacity, are not counted as READY, and do not prevent fresh READY
+messages from being dispatched. When the monotonic deadline expires, the
+scheduler promotes the message to the READY tail. A zero delay retains the
+immediate FIFO-head retry behavior.
+
+## Archive 602 — MQ retry policy edge-case validation
+
+Retry policy updates are validated before replacing the active policy. The
+backoff multiplier must be in the inclusive range 1..1000, and all numeric
+policy values must fit FlatL's exact integer range. Backoff multiplication and
+deadline addition saturate safely rather than wrapping. Updating a policy does
+not rewrite or cancel deadlines already assigned to DELAYED messages; the new
+policy is applied when a subsequent handler delivery reaches a terminal
+outcome. A delayed message cannot be ACKed/NACKed because it has no in-flight
+consumer owner, is not removed by READY-only drop, and continues to prevent
+queue close until it is promoted and settled or otherwise administratively
+resolved. The new focused cases are `flvm#194` and `flvm#195`.
+
+### MQ dead-letter queue core (Phase B4a)
+
+The runtime MQ registry now supports an optional per-source dead-letter queue
+reference through `flat_runtime_mq_set_dead_letter_queue()`. Passing queue ID
+`0` clears the reference. Self-targets, unknown targets, and reference cycles
+are rejected. A queue cannot be closed while another queue references it as a
+DLQ; the source can clear or replace that reference first.
+
+When a handler terminates with `FAIL` or `PANIC`, normal retry policy is
+considered first. If another retry is allowed, the message follows the
+existing READY/DELAYED retry path. If retries are disabled (`maxAttempts = 0`)
+or exhausted, the message first reaches the terminal NO_REPLY decision and is
+atomically transferred to its configured DLQ when that destination has room.
+The transfer preserves the message ID, payload, delivery-attempt count, last
+consumer ID, and terminal reason. The destination receives the message as
+READY and owns an independent payload copy in its own pools.
+
+If no DLQ is configured, behavior remains unchanged and the message stays in
+NO_REPLY. If the destination is full, send-locked, or cannot allocate/copy the
+payload, the source message remains recoverable in NO_REPLY. `OK` and `CANCEL`
+terminal outcomes are never automatically dead-lettered. The runtime also
+provides `flat_runtime_mq_dead_letter()` for an explicit host-side transfer of
+a NO_REPLY message to the configured DLQ. Public FlatL bindings for configuring
+and requesting this transfer are a subsequent phase.

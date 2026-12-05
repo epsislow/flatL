@@ -1,0 +1,6 @@
+#main
+  OK
+
+#onMessage(msg)
+  io.outln('failed-handler')
+  FAIL

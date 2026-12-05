@@ -44,6 +44,22 @@ int flat_runtime_mq_get_by_id(FlatRuntime *runtime, FlatMqId id, uint64_t messag
 int flat_runtime_mq_requeue(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
 int flat_runtime_mq_discard(FlatRuntime *runtime, FlatMqId id, uint64_t message_id);
 int flat_runtime_mq_set_retry_policy(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts);
+/* Configure or clear an automatic dead-letter destination (0 clears it). */
+int flat_runtime_mq_set_dead_letter_queue(FlatRuntime *runtime, FlatMqId source_id,
+                                          FlatMqId dead_letter_queue_id);
+/* Manually transfer a NO_REPLY message to the configured dead-letter queue. */
+int flat_runtime_mq_dead_letter(FlatRuntime *runtime, FlatMqId source_id,
+                                uint64_t message_id);
+/* DLQ administration: metadata is enumerated from READY messages in a queue
+ * currently referenced as a dead-letter destination. */
+int flat_runtime_mq_dlq_count(FlatRuntime *runtime, FlatMqId dlq_id, size_t *out_count);
+int flat_runtime_mq_get_dlq(FlatRuntime *runtime, FlatMqId dlq_id, size_t index, FlatMqNoReplyInfo *out_info);
+int flat_runtime_mq_get_dlq_by_id(FlatRuntime *runtime, FlatMqId dlq_id, uint64_t message_id,
+                                  FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                                  FlatFileTable *destination_files, FlatValue *out_payload);
+int flat_runtime_mq_requeue_from_dlq(FlatRuntime *runtime, FlatMqId dlq_id,
+                                     uint64_t message_id, FlatMqId destination_id);
+int flat_runtime_mq_discard_dlq(FlatRuntime *runtime, FlatMqId dlq_id, uint64_t message_id);
 int flat_runtime_mq_set_retry_policy_ex(FlatRuntime *runtime, FlatMqId id, uint64_t max_attempts,
                                         uint64_t retry_delay_ms, uint64_t backoff,
                                         uint64_t max_retry_delay_ms);

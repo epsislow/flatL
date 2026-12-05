@@ -74,12 +74,28 @@ int flat_mq_set_retry_policy_ex(FlatMq *queue, uint64_t max_attempts, uint64_t r
 size_t flat_mq_promote_due(FlatMq *queue, uint64_t now_ms);
 uint64_t flat_mq_next_retry_delay(FlatMq *queue, uint64_t now_ms);
 int flat_mq_no_reply(FlatMq *queue, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason);
+/* Like flat_mq_no_reply, but atomically transfers terminal FAIL/PANIC messages
+ * to dead_letter_queue when retry is disabled/exhausted. If the DLQ is full or
+ * copying fails, the message remains safely in source NO_REPLY. */
+int flat_mq_no_reply_with_dlq(FlatMq *queue, FlatMq *dead_letter_queue,
+                              uint64_t message_id, uint64_t consumer_id,
+                              FlatMqNoReplyReason reason);
+/* Atomically move an existing NO_REPLY message to another queue. Returns
+ * 0=transferred, 1=destination full, -1=invalid/not NO_REPLY/copy failure. */
+int flat_mq_dead_letter_no_reply(FlatMq *source, FlatMq *destination,
+                                 uint64_t message_id);
 size_t flat_mq_no_reply_count(FlatMq *queue);
 int flat_mq_copy_no_reply_at(FlatMq *queue, size_t index, FlatMqNoReplyInfo *out_info);
 int flat_mq_copy_by_id(FlatMq *queue, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload);
 int flat_mq_requeue_no_reply(FlatMq *queue, uint64_t message_id);
 int flat_mq_discard_no_reply(FlatMq *queue, uint64_t message_id);
 size_t flat_mq_count(FlatMq *queue);
+int flat_mq_copy_ready_info_at(FlatMq *queue, size_t index, FlatMqNoReplyInfo *out_info);
+/* Atomically move a READY message from source to destination, preserving its
+ * message ID, payload, attempts, consumer and terminal reason. */
+int flat_mq_requeue_ready_to(FlatMq *source, FlatMq *destination, uint64_t message_id);
+/* Remove one READY message by ID (used for explicit DLQ discard). */
+int flat_mq_discard_ready(FlatMq *queue, uint64_t message_id);
 int flat_mq_copy_ready_at(FlatMq *queue, size_t index, FlatCollectionPool *destination_coll,
                           FlatStringPool *destination_pool, FlatFileTable *destination_files,
                           uint64_t *out_message_id, FlatValue *out_payload);

@@ -71,6 +71,7 @@ typedef struct FlatRuntimeOpenSocketEvent {
 
 typedef struct FlatRuntimeMqEntry {
     FlatMqId id;
+    FlatMqId dead_letter_queue_id;
     FlatMq *queue;
     struct FlatRuntimeMqEntry *next;
 } FlatRuntimeMqEntry;
@@ -743,6 +744,13 @@ static int runtime_task_native_mq_get_by_id(void *user, uint64_t task_id, uint64
 static int runtime_task_native_mq_requeue(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
 static int runtime_task_native_mq_discard(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
 static int runtime_task_native_mq_set_retry_policy(void *user, uint64_t task_id, uint64_t queue_id, uint64_t max_attempts, uint64_t retry_delay_ms, uint64_t backoff, uint64_t max_retry_delay_ms);
+static int runtime_task_native_mq_set_dead_letter_queue(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t dead_letter_queue_id);
+static int runtime_task_native_mq_dead_letter(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t message_id);
+static int runtime_task_native_mq_dlq_count(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count);
+static int runtime_task_native_mq_get_dlq(void *user, uint64_t task_id, uint64_t queue_id, size_t index, FlatMqNoReplyInfo *out_info);
+static int runtime_task_native_mq_get_dlq_by_id(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload);
+static int runtime_task_native_mq_requeue_from_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id, uint64_t destination_id);
+static int runtime_task_native_mq_discard_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id);
 static int runtime_task_native_channel_set(void *user, uint64_t task_id, uint64_t channel_id,
                                            const char *name, const FlatValue *value,
                                            FlatCollectionPool *source_coll,
@@ -2838,6 +2846,13 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.mq_requeue = runtime_task_native_mq_requeue;
     bridge.mq_discard = runtime_task_native_mq_discard;
     bridge.mq_set_retry_policy = runtime_task_native_mq_set_retry_policy;
+    bridge.mq_set_dead_letter_queue = runtime_task_native_mq_set_dead_letter_queue;
+    bridge.mq_dead_letter = runtime_task_native_mq_dead_letter;
+    bridge.mq_dlq_count = runtime_task_native_mq_dlq_count;
+    bridge.mq_get_dlq = runtime_task_native_mq_get_dlq;
+    bridge.mq_get_dlq_by_id = runtime_task_native_mq_get_dlq_by_id;
+    bridge.mq_requeue_from_dlq = runtime_task_native_mq_requeue_from_dlq;
+    bridge.mq_discard_dlq = runtime_task_native_mq_discard_dlq;
     bridge.sync_mx_create = runtime_task_native_sync_mx_create;
     bridge.sync_mx_lock = runtime_task_native_sync_mx_lock;
     bridge.sync_mx_unlock = runtime_task_native_sync_mx_unlock;
@@ -3495,6 +3510,41 @@ static int runtime_task_native_mq_set_retry_policy(void *user, uint64_t task_id,
     FlatRuntime *runtime = (FlatRuntime *)user;
     if (!runtime_task_is_running(runtime, task_id)) return -1;
     return flat_runtime_mq_set_retry_policy_ex(runtime, queue_id, max_attempts, retry_delay_ms, backoff, max_retry_delay_ms);
+}
+static int runtime_task_native_mq_set_dead_letter_queue(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t dead_letter_queue_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_set_dead_letter_queue(runtime, source_queue_id, dead_letter_queue_id);
+}
+static int runtime_task_native_mq_dead_letter(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t message_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_dead_letter(runtime, source_queue_id, message_id);
+}
+static int runtime_task_native_mq_dlq_count(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_dlq_count(runtime, queue_id, out_count);
+}
+static int runtime_task_native_mq_get_dlq(void *user, uint64_t task_id, uint64_t queue_id, size_t index, FlatMqNoReplyInfo *out_info) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_get_dlq(runtime, queue_id, index, out_info);
+}
+static int runtime_task_native_mq_get_dlq_by_id(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, FlatValue *out_payload) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_get_dlq_by_id(runtime, queue_id, message_id, destination_coll, destination_pool, destination_files, out_payload);
+}
+static int runtime_task_native_mq_requeue_from_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id, uint64_t destination_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_requeue_from_dlq(runtime, dlq_id, message_id, destination_id);
+}
+static int runtime_task_native_mq_discard_dlq(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id)) return -1;
+    return flat_runtime_mq_discard_dlq(runtime, dlq_id, message_id);
 }
 
 static int runtime_task_native_channel_create(void *user, uint64_t task_id,
@@ -6232,7 +6282,11 @@ static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
                 reason = FLAT_MQ_NO_REPLY_PANIC;
             else if (task->result.termination == FLAT_TERM_CANCELLED || task->state == FLAT_TASK_CANCELLED)
                 reason = FLAT_MQ_NO_REPLY_CANCEL;
-            (void)flat_mq_no_reply(entry->queue, task->mq_delivery_message_id, task->id, reason);
+            FlatRuntimeMqEntry *dlq_entry = entry->dead_letter_queue_id
+                ? runtime_mq_find_locked(runtime, entry->dead_letter_queue_id) : NULL;
+            (void)flat_mq_no_reply_with_dlq(entry->queue,
+                    dlq_entry ? dlq_entry->queue : NULL,
+                    task->mq_delivery_message_id, task->id, reason);
         }
         task->mq_delivery_queue_id = 0;
         task->mq_delivery_message_id = 0;
@@ -8260,9 +8314,130 @@ int flat_runtime_mq_no_reply(FlatRuntime *runtime, FlatMqId id, uint64_t message
     FlatRuntimeMqEntry *entry; int rc;
     if (!runtime) return -1;
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
-    rc = entry ? flat_mq_no_reply(entry->queue, message_id, consumer_id, FLAT_MQ_NO_REPLY_FAIL) : -1;
-    runtime_unlock(runtime); return rc;
+    if (entry) {
+        FlatRuntimeMqEntry *dlq_entry = entry->dead_letter_queue_id
+            ? runtime_mq_find_locked(runtime, entry->dead_letter_queue_id) : NULL;
+        rc = flat_mq_no_reply_with_dlq(entry->queue, dlq_entry ? dlq_entry->queue : NULL,
+                                       message_id, consumer_id, FLAT_MQ_NO_REPLY_FAIL);
+    } else rc = -1;
+    runtime_unlock(runtime);
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return rc;
 }
+int flat_runtime_mq_set_dead_letter_queue(FlatRuntime *runtime, FlatMqId source_id,
+                                          FlatMqId dead_letter_queue_id) {
+    FlatRuntimeMqEntry *source, *target, *cursor;
+    if (!runtime || !source_id) return -1;
+    runtime_lock(runtime);
+    source = runtime_mq_find_locked(runtime, source_id);
+    target = dead_letter_queue_id ? runtime_mq_find_locked(runtime, dead_letter_queue_id) : NULL;
+    if (!source || (dead_letter_queue_id && !target) ||
+        (target && (source == target || source->queue == target->queue))) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    /* Reject cycles so automatic forwarding can never recurse through queues. */
+    cursor = target;
+    while (cursor && cursor->dead_letter_queue_id) {
+        if (cursor->dead_letter_queue_id == source_id) {
+            runtime_unlock(runtime);
+            return -1;
+        }
+        cursor = runtime_mq_find_locked(runtime, cursor->dead_letter_queue_id);
+    }
+    source->dead_letter_queue_id = dead_letter_queue_id;
+    runtime_unlock(runtime);
+    return 0;
+}
+
+int flat_runtime_mq_dead_letter(FlatRuntime *runtime, FlatMqId source_id,
+                                uint64_t message_id) {
+    FlatRuntimeMqEntry *source, *target;
+    int rc;
+    if (!runtime || !source_id || !message_id) return -1;
+    runtime_lock(runtime);
+    source = runtime_mq_find_locked(runtime, source_id);
+    target = source && source->dead_letter_queue_id
+        ? runtime_mq_find_locked(runtime, source->dead_letter_queue_id) : NULL;
+    rc = (source && target)
+        ? flat_mq_dead_letter_no_reply(source->queue, target->queue, message_id) : -1;
+    runtime_unlock(runtime);
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return rc;
+}
+
+static int runtime_mq_is_dlq_locked(FlatRuntime *runtime, FlatMqId id) {
+    FlatRuntimeMqEntry *entry;
+    for (entry = runtime ? runtime->mq_queues : NULL; entry; entry = entry->next)
+        if (entry->dead_letter_queue_id == id) return 1;
+    return 0;
+}
+
+int flat_runtime_mq_dlq_count(FlatRuntime *runtime, FlatMqId id, size_t *out_count) {
+    FlatRuntimeMqEntry *entry;
+    if (out_count) *out_count = 0;
+    if (!runtime || !id || !out_count) return -1;
+    runtime_lock(runtime);
+    entry = runtime_mq_find_locked(runtime, id);
+    if (!entry || !runtime_mq_is_dlq_locked(runtime, id)) {
+        runtime_unlock(runtime); return -1;
+    }
+    *out_count = flat_mq_count(entry->queue);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+int flat_runtime_mq_get_dlq(FlatRuntime *runtime, FlatMqId id, size_t index, FlatMqNoReplyInfo *out_info) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !id || !out_info) return -1;
+    runtime_lock(runtime);
+    entry = runtime_mq_find_locked(runtime, id);
+    rc = (entry && runtime_mq_is_dlq_locked(runtime, id))
+        ? flat_mq_copy_ready_info_at(entry->queue, index, out_info) : -1;
+    runtime_unlock(runtime);
+    return rc;
+}
+
+int flat_runtime_mq_get_dlq_by_id(FlatRuntime *runtime, FlatMqId id, uint64_t message_id,
+                                  FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                                  FlatFileTable *destination_files, FlatValue *out_payload) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !id || !message_id || !destination_coll || !destination_pool || !out_payload) return -1;
+    runtime_lock(runtime);
+    entry = runtime_mq_find_locked(runtime, id);
+    rc = (entry && runtime_mq_is_dlq_locked(runtime, id))
+        ? flat_mq_copy_by_id(entry->queue, message_id, destination_coll, destination_pool,
+                             destination_files, out_payload) : -1;
+    runtime_unlock(runtime);
+    return rc;
+}
+
+int flat_runtime_mq_requeue_from_dlq(FlatRuntime *runtime, FlatMqId dlq_id,
+                                     uint64_t message_id, FlatMqId destination_id) {
+    FlatRuntimeMqEntry *source, *destination; int rc;
+    if (!runtime || !dlq_id || !message_id || !destination_id || dlq_id == destination_id) return -1;
+    runtime_lock(runtime);
+    source = runtime_mq_find_locked(runtime, dlq_id);
+    destination = runtime_mq_find_locked(runtime, destination_id);
+    rc = (source && destination && runtime_mq_is_dlq_locked(runtime, dlq_id))
+        ? flat_mq_requeue_ready_to(source->queue, destination->queue, message_id) : -1;
+    runtime_unlock(runtime);
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return rc;
+}
+
+int flat_runtime_mq_discard_dlq(FlatRuntime *runtime, FlatMqId dlq_id, uint64_t message_id) {
+    FlatRuntimeMqEntry *entry; int rc;
+    if (!runtime || !dlq_id || !message_id) return -1;
+    runtime_lock(runtime);
+    entry = runtime_mq_find_locked(runtime, dlq_id);
+    rc = (entry && runtime_mq_is_dlq_locked(runtime, dlq_id))
+        ? flat_mq_discard_ready(entry->queue, message_id) : -1;
+    runtime_unlock(runtime);
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return rc;
+}
+
 int flat_runtime_mq_no_reply_count(FlatRuntime *runtime, FlatMqId id, size_t *out_count) {
     FlatRuntimeMqEntry *entry;
     if (out_count) *out_count = 0;
@@ -8379,6 +8554,15 @@ int flat_runtime_mq_close(FlatRuntime *runtime, FlatMqId id) {
     for (link = &runtime->mq_queues; *link && (*link)->id != id; link = &(*link)->next) { }
     entry = *link;
     if (!entry || flat_mq_can_close(entry->queue) != 0) { runtime_unlock(runtime); return -1; }
+    {
+        FlatRuntimeMqEntry *owner;
+        for (owner = runtime->mq_queues; owner; owner = owner->next) {
+            if (owner != entry && owner->dead_letter_queue_id == id) {
+                runtime_unlock(runtime);
+                return -1;
+            }
+        }
+    }
     *link = entry->next;
     if (runtime->mq_count) runtime->mq_count--;
     runtime_unlock(runtime);

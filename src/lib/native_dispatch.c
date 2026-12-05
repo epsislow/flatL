@@ -82,6 +82,12 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_MQ_REQUEUE) return flat_native_mq_requeue(ctx);
     if (id == FLAT_NATIVE_MQ_DISCARD) return flat_native_mq_discard(ctx);
     if (id == FLAT_NATIVE_MQ_SET_RETRY_POLICY) return flat_native_mq_set_retry_policy(ctx);
+    if (id == FLAT_NATIVE_MQ_SET_DEAD_LETTER_QUEUE) return flat_native_mq_set_dead_letter_queue(ctx);
+    if (id == FLAT_NATIVE_MQ_DEAD_LETTER) return flat_native_mq_dead_letter(ctx);
+    if (id == FLAT_NATIVE_MQ_GET_DLQS) return flat_native_mq_get_dlqs(ctx);
+    if (id == FLAT_NATIVE_MQ_GET_DLQ_BY_ID) return flat_native_mq_get_dlq_by_id(ctx);
+    if (id == FLAT_NATIVE_MQ_REQUEUE_FROM_DLQ) return flat_native_mq_requeue_from_dlq(ctx);
+    if (id == FLAT_NATIVE_MQ_DISCARD_DLQ) return flat_native_mq_discard_dlq(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

@@ -99,6 +99,15 @@ typedef struct FlatTaskNativeBridge {
     int (*mq_requeue)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
     int (*mq_discard)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
     int (*mq_set_retry_policy)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t max_attempts, uint64_t retry_delay_ms, uint64_t backoff, uint64_t max_retry_delay_ms);
+    int (*mq_set_dead_letter_queue)(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t dead_letter_queue_id);
+    int (*mq_dead_letter)(void *user, uint64_t task_id, uint64_t source_queue_id, uint64_t message_id);
+    int (*mq_dlq_count)(void *user, uint64_t task_id, uint64_t queue_id, size_t *out_count);
+    int (*mq_get_dlq)(void *user, uint64_t task_id, uint64_t queue_id, size_t index, FlatMqNoReplyInfo *out_info);
+    int (*mq_get_dlq_by_id)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id,
+                            FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                            struct FlatFileTable *destination_files, FlatValue *out_payload);
+    int (*mq_requeue_from_dlq)(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id, uint64_t destination_id);
+    int (*mq_discard_dlq)(void *user, uint64_t task_id, uint64_t dlq_id, uint64_t message_id);
     int (*sync_mx_create)(void *user, uint64_t task_id, uint64_t *out_mutex_id);
     /* mx_lock: 0=acquired healthy, 1=waiting/retry, 2=acquired poisoned, -1=error. */
     int (*sync_mx_lock)(void *user, uint64_t task_id, uint64_t mutex_id);

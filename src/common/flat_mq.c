@@ -351,11 +351,104 @@ uint64_t flat_mq_next_retry_delay(FlatMq *q, uint64_t now_ms) {
     return nearest;
 }
 
-int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatMqNoReplyReason reason) {
+/* Both queue mutexes must be held. The destination gets an independent payload
+ * copy because every queue owns its own collection/string pools. */
+static int mq_dead_letter_locked(FlatMq *source, FlatMq *destination,
+                                 uint64_t message_id) {
+    FlatMqMessage **link, *m, *copy;
+    if (!source || !destination || source == destination ||
+        source->id == destination->id || !message_id) return -1;
+    for (link = &source->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state != FLAT_MQ_NO_REPLY) return -1;
+        if (destination->total >= destination->capacity || destination->send_lock_owner)
+            return 1;
+        /* Message IDs are queue-local. Refuse a transfer if preserving the
+         * source ID would create an ambiguous duplicate in the destination. */
+        {
+            FlatMqMessage *existing;
+            for (existing = destination->head; existing; existing = existing->next)
+                if (existing->id == m->id) return -1;
+        }
+        copy = (FlatMqMessage *)calloc(1, sizeof *copy);
+        if (!copy) return -1;
+        if (flat_value_deep_copy_between(&m->payload, &copy->payload,
+                source->coll, source->pool, NULL,
+                destination->coll, destination->pool, NULL) != 0) {
+            free(copy);
+            return -1;
+        }
+        flat_value_retain(destination->coll, destination->pool, &copy->payload);
+        copy->id = m->id;
+        copy->last_consumer_id = m->last_consumer_id;
+        copy->attempts = m->attempts;
+        copy->no_reply_reason = m->no_reply_reason;
+        copy->state = FLAT_MQ_READY;
+        copy->next = NULL;
+
+        /* Publish the destination copy only after every allocation/copy succeeds. */
+        if (destination->tail) destination->tail->next = copy;
+        else destination->head = copy;
+        destination->tail = copy;
+        destination->ready++;
+        destination->total++;
+
+        *link = m->next;
+        if (source->tail == m) {
+            source->tail = source->head;
+            while (source->tail && source->tail->next) source->tail = source->tail->next;
+        }
+        if (source->no_reply) source->no_reply--;
+        if (source->total) source->total--;
+        mq_message_free(source, m);
+        return 0;
+    }
+    return -1;
+}
+
+static void mq_lock_pair(FlatMq *a, FlatMq *b) {
+    if (a->id < b->id) {
+        flat_mutex_lock(&a->mutex); flat_mutex_lock(&b->mutex);
+    } else {
+        flat_mutex_lock(&b->mutex); flat_mutex_lock(&a->mutex);
+    }
+}
+
+static void mq_unlock_pair(FlatMq *a, FlatMq *b) {
+    /* Unlock order is immaterial; use reverse acquisition order for clarity. */
+    if (a->id < b->id) {
+        flat_mutex_unlock(&b->mutex); flat_mutex_unlock(&a->mutex);
+    } else {
+        flat_mutex_unlock(&a->mutex); flat_mutex_unlock(&b->mutex);
+    }
+}
+
+int flat_mq_dead_letter_no_reply(FlatMq *source, FlatMq *destination,
+                                 uint64_t message_id) {
+    int rc;
+    if (!source || !destination || source == destination ||
+        source->id == destination->id || !message_id) return -1;
+    mq_lock_pair(source, destination);
+    rc = mq_dead_letter_locked(source, destination, message_id);
+    mq_unlock_pair(source, destination);
+    return rc;
+}
+
+int flat_mq_no_reply_with_dlq(FlatMq *q, FlatMq *dead_letter_queue,
+                              uint64_t message_id, uint64_t consumer_id,
+                              FlatMqNoReplyReason reason) {
     FlatMqMessage *m;
-    int rc = -1;
-    if (!q || !message_id || !consumer_id || reason < FLAT_MQ_NO_REPLY_OK || reason > FLAT_MQ_NO_REPLY_CANCEL) return -1;
-    flat_mutex_lock(&q->mutex);
+    int rc = -1, pair_locked = 0;
+    if (!q || !message_id || !consumer_id ||
+        reason < FLAT_MQ_NO_REPLY_OK || reason > FLAT_MQ_NO_REPLY_CANCEL ||
+        (dead_letter_queue && (dead_letter_queue == q || dead_letter_queue->id == q->id)))
+        return -1;
+    if (dead_letter_queue) {
+        mq_lock_pair(q, dead_letter_queue);
+        pair_locked = 1;
+    } else {
+        flat_mutex_lock(&q->mutex);
+    }
     for (m = q->head; m; m = m->next) {
         if (m->id != message_id) continue;
         if (m->state == FLAT_MQ_IN_FLIGHT && m->consumer_id == consumer_id) {
@@ -373,7 +466,6 @@ int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatM
                     m->retry_at_ms = (UINT64_MAX - now < delay) ? UINT64_MAX : now + delay;
                     q->delayed++;
                 } else {
-                    /* Zero delay preserves immediate retry semantics. */
                     FlatMqMessage **link;
                     m->state = FLAT_MQ_READY;
                     for (link = &q->head; *link && *link != m; link = &(*link)->next) {}
@@ -390,13 +482,24 @@ int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id, FlatM
             } else {
                 m->state = FLAT_MQ_NO_REPLY;
                 q->no_reply++;
+                /* Only FAIL/PANIC are eligible for automatic dead lettering.
+                 * A full/unavailable DLQ leaves the message in NO_REPLY. */
+                if (dead_letter_queue &&
+                    (reason == FLAT_MQ_NO_REPLY_FAIL || reason == FLAT_MQ_NO_REPLY_PANIC))
+                    (void)mq_dead_letter_locked(q, dead_letter_queue, message_id);
             }
             rc = 0;
         }
         break;
     }
-    flat_mutex_unlock(&q->mutex);
+    if (pair_locked) mq_unlock_pair(q, dead_letter_queue);
+    else flat_mutex_unlock(&q->mutex);
     return rc;
+}
+
+int flat_mq_no_reply(FlatMq *q, uint64_t message_id, uint64_t consumer_id,
+                     FlatMqNoReplyReason reason) {
+    return flat_mq_no_reply_with_dlq(q, NULL, message_id, consumer_id, reason);
 }
 
 size_t flat_mq_no_reply_count(FlatMq *q) {
@@ -495,6 +598,89 @@ size_t flat_mq_count(FlatMq *q) {
     if (!q) return 0;
     flat_mutex_lock(&q->mutex); n = q->ready; flat_mutex_unlock(&q->mutex);
     return n;
+}
+
+int flat_mq_copy_ready_info_at(FlatMq *q, size_t index, FlatMqNoReplyInfo *out_info) {
+    FlatMqMessage *m;
+    int rc = -1;
+    if (!q || !out_info) return -1;
+    flat_mutex_lock(&q->mutex);
+    m = mq_find_ready_index(q, index);
+    if (m) {
+        out_info->message_id = m->id;
+        out_info->consumer_task_id = m->last_consumer_id;
+        out_info->attempts = m->attempts;
+        out_info->reason = m->no_reply_reason;
+        rc = 0;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
+}
+
+static int mq_move_ready_locked(FlatMq *source, FlatMq *destination, uint64_t message_id) {
+    FlatMqMessage **link, *m, *copy, *existing;
+    if (!source || !destination || source == destination || source->id == destination->id || !message_id)
+        return -1;
+    for (link = &source->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state != FLAT_MQ_READY) return -1;
+        if (destination->total >= destination->capacity || destination->send_lock_owner) return 1;
+        for (existing = destination->head; existing; existing = existing->next)
+            if (existing->id == m->id) return -1;
+        copy = (FlatMqMessage *)calloc(1, sizeof *copy);
+        if (!copy) return -1;
+        if (flat_value_deep_copy_between(&m->payload, &copy->payload,
+                source->coll, source->pool, NULL, destination->coll, destination->pool, NULL) != 0) {
+            free(copy); return -1;
+        }
+        flat_value_retain(destination->coll, destination->pool, &copy->payload);
+        copy->id = m->id;
+        copy->last_consumer_id = m->last_consumer_id;
+        copy->attempts = m->attempts;
+        copy->no_reply_reason = m->no_reply_reason;
+        copy->state = FLAT_MQ_READY;
+        copy->next = NULL;
+        if (destination->tail) destination->tail->next = copy; else destination->head = copy;
+        destination->tail = copy; destination->ready++; destination->total++;
+        *link = m->next;
+        if (source->tail == m) {
+            source->tail = source->head;
+            while (source->tail && source->tail->next) source->tail = source->tail->next;
+        }
+        source->ready--; source->total--;
+        mq_message_free(source, m);
+        return 0;
+    }
+    return -1;
+}
+
+int flat_mq_requeue_ready_to(FlatMq *source, FlatMq *destination, uint64_t message_id) {
+    int rc;
+    if (!source || !destination || source == destination || source->id == destination->id) return -1;
+    mq_lock_pair(source, destination);
+    rc = mq_move_ready_locked(source, destination, message_id);
+    mq_unlock_pair(source, destination);
+    return rc;
+}
+
+int flat_mq_discard_ready(FlatMq *q, uint64_t message_id) {
+    FlatMqMessage **link, *m;
+    int rc = -1;
+    if (!q || !message_id) return -1;
+    flat_mutex_lock(&q->mutex);
+    for (link = &q->head; (m = *link) != NULL; link = &m->next) {
+        if (m->id != message_id) continue;
+        if (m->state == FLAT_MQ_READY) {
+            *link = m->next;
+            if (q->tail == m) { q->tail = q->head; while (q->tail && q->tail->next) q->tail = q->tail->next; }
+            q->ready--; q->total--;
+            mq_message_free(q, m);
+            rc = 0;
+        }
+        break;
+    }
+    flat_mutex_unlock(&q->mutex);
+    return rc;
 }
 
 int flat_mq_copy_ready_at(FlatMq *q, size_t index, FlatCollectionPool *destination_coll,

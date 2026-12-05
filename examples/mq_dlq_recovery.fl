@@ -1,0 +1,35 @@
+use native mq
+use native obj
+use native list
+use native task
+
+#main
+  source = mq.create(16)
+  dead = mq.create(16)
+  recovered = mq.create(16)
+
+  mq.setRetryPolicy(source, { maxAttempts: 0 })
+  mq.setDeadLetterQueue(source, dead)
+  sub = task.spawnFor(source, 'mq', 'message', #onFailed, { mode: 'serial' })
+  mq.trySend(source, { kind: 'invoice', invoiceId: 812 })
+  task.sleep(25)
+  ? task.stopFor(sub)
+
+  mq.getDLQs(dead, 10) -> failedMessages
+  list.get(failedMessages, 0) -> failedInfo
+  obj.get(failedInfo, 'messageId') -> messageId
+  mq.getDLQById(dead, messageId) -> payload
+
+  -- Inspect the payload, then recover it into a queue with a repaired handler.
+  mq.requeueFromDLQ(dead, messageId, recovered) -> restored
+  mq.tryReceive(recovered) -> delivery
+  obj.get(delivery, 'messageId') -> restoredId
+  mq.ack(recovered, restoredId)
+
+  mq.close(source)
+  mq.close(dead)
+  mq.close(recovered)
+  OK
+
+#onFailed(message)
+  FAIL

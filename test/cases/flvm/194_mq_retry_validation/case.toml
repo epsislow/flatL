@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 194
+desc = "MQ retry policy rejects invalid numeric options and safely handles capped large delays"
+kind = "exec"
+cmd = "make -s test-mq-retry-validation TEST_BIN={tmp}/mq_retry_validation_test && {tmp}/mq_retry_validation_test"
+expect_exit = 0
+stdout_contains = "mq-retry-validation-ok"

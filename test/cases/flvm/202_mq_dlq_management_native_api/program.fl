@@ -1,0 +1,59 @@
+use native mq
+use native obj
+use native list
+use native task
+
+#main
+  source = mq.create(8)
+  dead = mq.create(8)
+  recovered = mq.create(8)
+  mq.setDeadLetterQueue(source, dead) -> configured
+  mq.setRetryPolicy(source, { maxAttempts: 0 }) -> retryDisabled
+  options = { mode: 'serial' }
+  sub = task.spawnFor(source, 'mq', 'message', #onNoReply, options)
+
+  mq.trySend(source, { kind: 'recover', value: 41 }) -> sent1
+  task.sleep(25)
+  ? task.stopFor(sub)
+  mq.getNRs(source, 8) -> nrs1
+  list.get(nrs1, 0) -> firstNR
+  obj.get(firstNR, 'messageId') -> firstId
+  mq.deadLetter(source, firstId) -> moved1
+  mq.getDLQs(dead, 8) -> dlqs1
+  io.outln(list.len(dlqs1))
+  list.get(dlqs1, 0) -> firstDLQ
+  obj.get(firstDLQ, 'messageId') -> listedId
+  obj.get(firstDLQ, 'attempts') -> attempts
+  mq.getDLQById(dead, firstId) -> firstPayload
+  obj.get(firstPayload, 'value') -> firstValue
+  io.outln(listedId)
+  io.outln(attempts)
+  io.outln(firstValue)
+  mq.requeueFromDLQ(dead, firstId, recovered) -> recovered1
+  io.outln(recovered1)
+  io.outln(mq.count(dead))
+  mq.tryReceive(recovered) -> delivery
+  obj.get(delivery, 'messageId') -> recoveredId
+  mq.ack(recovered, recoveredId) -> acked
+  io.outln(recoveredId)
+  io.outln(acked)
+
+  sub2 = task.spawnFor(source, 'mq', 'message', #onNoReply, options)
+  mq.trySend(source, { kind: 'discard', value: 42 }) -> sent2
+  task.sleep(25)
+  ? task.stopFor(sub2)
+  mq.getNRs(source, 8) -> nrs2
+  list.get(nrs2, 0) -> secondNR
+  obj.get(secondNR, 'messageId') -> secondId
+  mq.deadLetter(source, secondId) -> moved2
+  mq.discardDLQ(dead, secondId) -> discarded
+  io.outln(discarded)
+  mq.getDLQs(dead, 8) -> remainingDLQ
+  io.outln(list.len(remainingDLQ))
+  mq.close(source)
+  mq.close(dead)
+  mq.close(recovered)
+  OK
+
+#onNoReply(message)
+  OK

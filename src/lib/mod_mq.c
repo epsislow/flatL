@@ -214,6 +214,102 @@ int flat_native_mq_get_nrs(FlatNativeCtx *ctx) {
     return flat_value_set_list(ctx->out, object_id);
 }
 
+static int mq_admin_message_call(FlatNativeCtx *ctx,
+                                 int (*fn)(void *, uint64_t, uint64_t, uint64_t),
+                                 const char *name);
+
+int flat_native_mq_get_dlqs(FlatNativeCtx *ctx) {
+    static const char keys[4][FLAT_OBJ_KEY_MAX + 1] = {
+        "messageId", "reason", "attempts", "consumerTaskId"
+    };
+    char buf[FGIR_MAX_LINE], *parts[2];
+    uint64_t queue_id, requested;
+    size_t available = 0, count, i;
+    FlatValue *items = NULL;
+    uint32_t object_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_dlq_count ||
+        !ctx->task_bridge->mq_get_dlq)
+        return mq_fail(ctx, "mq.getDLQs.context");
+    {
+        int n = 0;
+        snprintf(buf, sizeof buf, "%s", ctx->inner);
+        if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) ||
+            mq_number(ctx, parts[1], &requested, 1)) return mq_fail(ctx, "mq.getDLQs.args");
+    }
+    if (requested > 100000) return mq_fail(ctx, "mq.getDLQs.count");
+    if (ctx->task_bridge->mq_dlq_count(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                       queue_id, &available) != 0)
+        return mq_fail(ctx, "mq.getDLQs.queue");
+    count = available < (size_t)requested ? available : (size_t)requested;
+    if (count) {
+        items = (FlatValue *)calloc(count, sizeof *items);
+        if (!items) return mq_fail(ctx, "mq.getDLQs.memory");
+    }
+    for (i = 0; i < count; ++i) {
+        FlatMqNoReplyInfo info;
+        FlatValue values[4];
+        const char *reason;
+        memset(&info, 0, sizeof info); memset(values, 0, sizeof values);
+        if (ctx->task_bridge->mq_get_dlq(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                        queue_id, i, &info) != 0) { free(items); return mq_fail(ctx, "mq.getDLQs.read"); }
+        reason = mq_reason_name(info.reason);
+        if (flat_value_set_number(&values[0], (double)info.message_id) != 0 ||
+            flat_value_set_str_inline(&values[1], reason, strlen(reason)) != 0 ||
+            flat_value_set_number(&values[2], (double)info.attempts) != 0 ||
+            flat_value_set_number(&values[3], (double)info.consumer_task_id) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, keys, values, 4, &object_id) != 0 ||
+            flat_value_set_object(&items[i], object_id) != 0) {
+            free(items); return mq_fail(ctx, "mq.getDLQs.memory");
+        }
+    }
+    if (flat_list_build(ctx->coll, ctx->pool, items, (int)count, &object_id) != 0) {
+        free(items); return mq_fail(ctx, "mq.getDLQs.memory");
+    }
+    free(items); *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_list(ctx->out, object_id);
+}
+
+int flat_native_mq_get_dlq_by_id(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    int n = 0;
+    uint64_t queue_id, message_id;
+    FlatValue payload;
+    memset(&payload, 0, sizeof payload);
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_get_dlq_by_id)
+        return mq_fail(ctx, "mq.getDLQById.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) ||
+        mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, "mq.getDLQById.args");
+    if (ctx->task_bridge->mq_get_dlq_by_id(ctx->task_bridge->user, ctx->task_bridge->task_id,
+            queue_id, message_id, ctx->coll, ctx->pool, ctx->file_tbl, &payload) != 0)
+        return mq_fail(ctx, "mq.getDLQById.not-found");
+    *ctx->io_status = FLAT_IO_OK;
+    *ctx->out = payload;
+    return 0;
+}
+
+int flat_native_mq_requeue_from_dlq(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[3];
+    int n = 0, rc;
+    uint64_t dlq_id, message_id, destination_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_requeue_from_dlq)
+        return mq_fail(ctx, "mq.requeueFromDLQ.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 3, &n) || n != 3 || mq_id(ctx, parts[0], &dlq_id) ||
+        mq_id(ctx, parts[1], &message_id) || mq_id(ctx, parts[2], &destination_id))
+        return mq_fail(ctx, "mq.requeueFromDLQ.args");
+    rc = ctx->task_bridge->mq_requeue_from_dlq(ctx->task_bridge->user,
+        ctx->task_bridge->task_id, dlq_id, message_id, destination_id);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+
+int flat_native_mq_discard_dlq(FlatNativeCtx *ctx) {
+    return mq_admin_message_call(ctx, ctx && ctx->task_bridge ? ctx->task_bridge->mq_discard_dlq : NULL,
+                                 "mq.discardDLQ.failed");
+}
+
 int flat_native_mq_get_by_id(FlatNativeCtx *ctx) {
     char buf[FGIR_MAX_LINE], *parts[2];
     int n = 0;
@@ -316,4 +412,41 @@ int flat_native_mq_set_retry_policy(FlatNativeCtx *ctx) {
         return mq_fail(ctx, "mq.setRetryPolicy.failed");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_mq_set_dead_letter_queue(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    int n = 0;
+    uint64_t source_queue_id, dead_letter_queue_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_set_dead_letter_queue)
+        return mq_fail(ctx, "mq.setDeadLetterQueue.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 ||
+        mq_id(ctx, parts[0], &source_queue_id) || mq_id(ctx, parts[1], &dead_letter_queue_id))
+        return mq_fail(ctx, "mq.setDeadLetterQueue.args");
+    if (ctx->task_bridge->mq_set_dead_letter_queue(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, source_queue_id, dead_letter_queue_id) != 0)
+        return mq_fail(ctx, "mq.setDeadLetterQueue.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_mq_dead_letter(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[2];
+    int n = 0;
+    uint64_t source_queue_id, message_id;
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_dead_letter)
+        return mq_fail(ctx, "mq.deadLetter.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 ||
+        mq_id(ctx, parts[0], &source_queue_id) || mq_id(ctx, parts[1], &message_id))
+        return mq_fail(ctx, "mq.deadLetter.args");
+    {
+        int rc = ctx->task_bridge->mq_dead_letter(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, source_queue_id, message_id);
+        /* A full/unavailable DLQ is an expected backpressure result. The source
+         * message remains NO_REPLY, so report false rather than panicking. */
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_bool(ctx->out, rc == 0);
+    }
 }
