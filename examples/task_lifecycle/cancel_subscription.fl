@@ -1,0 +1,16 @@
+-- A subscription is a long-lived event source; each delivery runs as a task.
+use native task
+
+#main
+  subscription = task.spawnFor(17, 'socket', 'receive', #onReceive, { mode: 'serial' })
+  io.outln('subscription created')
+
+  -- Cancel future deliveries. Any handler already running is allowed to finish.
+  cancelled = task.cancelFor(subscription)
+  io.outln('cancelFor accepted:')
+  io.outln(cancelled)
+  OK
+
+#onReceive(event)
+  io.outln('received event')
+  OK

@@ -1,0 +1,14 @@
+-- Cancel one task without stopping its source subscription or sibling tasks.
+use native task
+
+#main
+  worker = task.spawn(#worker)
+  cancelled = task.cancel(worker)
+  io.outln('task cancellation requested:')
+  io.outln(cancelled)
+  OK
+
+#worker
+  task.sleep(10000)
+  io.outln('worker reached end')
+  OK

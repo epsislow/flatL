@@ -1,0 +1,15 @@
+-- Explicitly shut down the runtime after the application has finished its work.
+use native task
+
+#main
+  worker = task.spawn(#worker)
+  io.outln('application work complete; requesting runtime shutdown')
+  shutdown = task.shutdown()
+  io.outln('shutdown accepted:')
+  io.outln(shutdown)
+  OK
+
+#worker
+  task.sleep(10)
+  io.outln('worker finished before shutdown completed')
+  OK
