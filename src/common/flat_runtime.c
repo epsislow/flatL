@@ -349,6 +349,8 @@ typedef struct FlatTaskRecord {
     int cancel_requested;
     FlatEventSubscriptionId event_subscription_id;
     int event_handler_accounted;
+    int history_recorded;
+    uint64_t created_at_ms;
     FlatMqId mq_delivery_queue_id;
     uint64_t mq_delivery_message_id;
     FlatTaskDispatchState dispatch;
@@ -356,8 +358,29 @@ typedef struct FlatTaskRecord {
 } FlatTaskRecord;
 
 #ifdef FLAT_WASM_BUILD
+static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task);
+#endif
+
+#ifdef FLAT_WASM_BUILD
 /* FLEditor's one-shot runs share one in-memory LAN for the lifetime of the
  * loaded WASM module. Each run still owns and closes its own UDP endpoints. */
+#define FLAT_WASM_TASK_HISTORY_CAPACITY 500u
+static int runtime_wasm_monitoring_enabled = 1;
+static FlatRuntimeTaskHistoryTelemetry runtime_wasm_task_history[FLAT_WASM_TASK_HISTORY_CAPACITY];
+static size_t runtime_wasm_task_history_count;
+static size_t runtime_wasm_task_history_next;
+static uint64_t runtime_wasm_task_history_dropped;
+
+void flat_runtime_wasm_monitoring_set_enabled(int enabled) {
+    runtime_wasm_monitoring_enabled = enabled ? 1 : 0;
+}
+
+void flat_runtime_wasm_task_history_reset(void) {
+    runtime_wasm_task_history_count = 0;
+    runtime_wasm_task_history_next = 0;
+    runtime_wasm_task_history_dropped = 0;
+}
+
 static FlatVirtualNet *runtime_wasm_virtual_net;
 static FlatVirtualNetConfig runtime_wasm_virtual_net_config;
 static int runtime_wasm_virtual_net_enabled = 1;
@@ -2892,6 +2915,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
         return -1;
     }
     task->id = id;
+    task->created_at_ms = runtime_monotonic_ms();
     task->state = initial_state;
     flat_task_dispatch_init(&task->dispatch);
     /* Mark the new task as queued before publication; the queue item itself is
@@ -6425,6 +6449,9 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     runtime_release_task_resource_refs_locked(runtime, id);
     runtime_release_task_rw_refs_locked(runtime, id);
     task->state = FLAT_TASK_CANCELLED;
+#ifdef FLAT_WASM_BUILD
+    runtime_wasm_record_task_history_locked(task);
+#endif
     runtime_waitgroup_task_finished_locked(runtime, task);
     runtime_barrier_task_finished_locked(runtime, task);
     runtime_once_task_finished_locked(runtime, task);
@@ -6490,6 +6517,9 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     runtime_release_task_resource_refs_locked(runtime, task->id);
             runtime_release_task_rw_refs_locked(runtime, task->id);
     task->state = FLAT_TASK_CANCELLED;
+#ifdef FLAT_WASM_BUILD
+    runtime_wasm_record_task_history_locked(task);
+#endif
     runtime_waitgroup_task_finished_locked(runtime, task);
     runtime_barrier_task_finished_locked(runtime, task);
     runtime_once_task_finished_locked(runtime, task);
@@ -6504,6 +6534,34 @@ static int runtime_task_is_terminal(const FlatTaskRecord *task) {
                     task->state == FLAT_TASK_FAILED ||
                     task->state == FLAT_TASK_CANCELLED);
 }
+
+#ifdef FLAT_WASM_BUILD
+static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task) {
+    FlatRuntimeTaskHistoryTelemetry *item;
+    uint64_t now;
+    if (!runtime_wasm_monitoring_enabled || !task || task->history_recorded ||
+        !runtime_task_is_terminal(task)) return;
+    task->history_recorded = 1;
+    now = runtime_monotonic_ms();
+    if (runtime_wasm_task_history_count == FLAT_WASM_TASK_HISTORY_CAPACITY) {
+        item = &runtime_wasm_task_history[runtime_wasm_task_history_next];
+        runtime_wasm_task_history_next = (runtime_wasm_task_history_next + 1) % FLAT_WASM_TASK_HISTORY_CAPACITY;
+        runtime_wasm_task_history_dropped++;
+    } else {
+        item = &runtime_wasm_task_history[(runtime_wasm_task_history_next +
+            runtime_wasm_task_history_count) % FLAT_WASM_TASK_HISTORY_CAPACITY];
+        runtime_wasm_task_history_count++;
+    }
+    memset(item, 0, sizeof *item);
+    item->id = task->id;
+    item->state = (int)task->state;
+    item->duration_ms = now >= task->created_at_ms ? now - task->created_at_ms : 0;
+    item->source_subscription_id = task->event_handler_accounted ? task->event_subscription_id : 0;
+    item->waiting_on = task->waiting_on;
+    item->wait_reason = task->timer_waiting ? 1 : (task->mq_delivery_queue_id ? 2 :
+        (task->event_handler_accounted ? 3 : (task->waiting_on ? 4 : 0)));
+}
+#endif
 
 /* Convert one pending event into a normal runnable task. */
 static int runtime_dispatch_one_event_handler(FlatRuntime *runtime) {
@@ -6758,6 +6816,9 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             task->cancel_requested = 0;
         }
         if (runtime_task_is_terminal(task)) {
+#ifdef FLAT_WASM_BUILD
+            runtime_wasm_record_task_history_locked(task);
+#endif
             runtime_waitgroup_task_finished_locked(runtime, task);
             runtime_barrier_task_finished_locked(runtime, task);
             runtime_once_task_finished_locked(runtime, task);
@@ -9163,6 +9224,21 @@ int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
     runtime_unlock(runtime);
     *out_task_count = count;
     return count > task_capacity ? -2 : 0;
+}
+
+int flat_runtime_wasm_task_history(FlatRuntimeTaskHistoryTelemetry *out_items,
+                                   size_t capacity, size_t *out_count, uint64_t *out_dropped) {
+    size_t i;
+    if (out_count) *out_count = 0;
+    if (out_dropped) *out_dropped = runtime_wasm_task_history_dropped;
+    if (!out_count || (capacity && !out_items)) return -1;
+    *out_count = runtime_wasm_task_history_count;
+    if (out_dropped) *out_dropped = runtime_wasm_task_history_dropped;
+    for (i = 0; i < runtime_wasm_task_history_count && i < capacity; ++i) {
+        size_t index = (runtime_wasm_task_history_next + i) % FLAT_WASM_TASK_HISTORY_CAPACITY;
+        out_items[i] = runtime_wasm_task_history[index];
+    }
+    return runtime_wasm_task_history_count > capacity ? -2 : 0;
 }
 #endif
 

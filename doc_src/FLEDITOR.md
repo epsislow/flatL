@@ -440,3 +440,31 @@ This is an editor-side collection/display switch. It does not alter FlatL progra
 semantics, transport behavior, or counters required by runtime features. Native
 runtime telemetry instrumentation and its configuration are separate concerns;
 this setting does not claim to disable native runtime counters.
+
+
+## Task Inspector and bounded history
+
+The Tasks section separates live tasks (Created/Runnable/Running/Waiting) from
+completed and terminated tasks. When FLEditor Monitoring is enabled, terminal
+tasks are recorded in a fixed 500-entry ring buffer. The oldest records are
+evicted first and an eviction counter is exposed to the UI. History records
+contain task ID, terminal state, elapsed runtime duration, source subscription
+ID when available, dependency task ID, and a compact wait-reason code. The
+history buffer uses fixed storage and does not allocate per transition.
+Monitoring OFF prevents new history records from being collected.
+
+
+## Task lifecycle diagnostics
+
+During graceful shutdown, the Stop modal compares the bounded task-history snapshot
+with the history present when shutdown began. It reports tasks that reached a terminal
+state during the shutdown window, including their final state, duration and source
+subscription when available. If Force Stop is requested, the modal takes a second
+baseline so subsequently observed cancellations can be identified as occurring after
+the force request. This is diagnostic correlation, not proof of the exact causal reason
+for a task's cancellation.
+
+Task Inspector entries can be opened from the shutdown report. The inspector shows
+state, duration, source subscription, dependency and wait reason from the retained
+history record. If Monitoring is disabled, detailed completion history is not collected
+and the modal explicitly reports that limitation.

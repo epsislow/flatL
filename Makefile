@@ -318,7 +318,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
+.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -646,7 +646,7 @@ test-remote-tunnel-wasm: all fleditor-wasm
 # Run every standalone FLEditor .mjs regression test in one command.
 # Helper runners under remote_tunnel*/ are invoked by the C integration harness,
 # not standalone tests. WASM suites build the Emscripten module as prerequisites.
-test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-task-monitoring-smoke fleditor-theme-smoke \
+test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-task-inspector-smoke fleditor-task-monitoring-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke \
 	fleditor-networking-smoke fleditor-remote-tunnel-setup-smoke \
 	fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \
@@ -2168,6 +2168,17 @@ test-native-task-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/214_native_task_lifecycle/native_task_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+.PHONY: fleditor-task-inspector-smoke
 .PHONY: fleditor-monitoring-settings-smoke
+fleditor-task-inspector-smoke: all
+	@node test/fleditor/task_inspector_smoke.mjs
+
 fleditor-monitoring-settings-smoke:
 	$(NODE) test/fleditor/monitoring_settings_smoke.mjs
+
+.PHONY: fleditor-task-lifecycle-diagnostics-smoke
+fleditor-task-lifecycle-diagnostics-smoke:
+	@$(call step_begin,fleditor-task-lifecycle-diagnostics-smoke)
+	$(NODE) --check docs/fleditor_site/js/fleditor.js
+	$(NODE) test/fleditor/task_lifecycle_diagnostics_smoke.mjs
+	@$(call step_end)

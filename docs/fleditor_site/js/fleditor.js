@@ -137,6 +137,7 @@
   const shutdownDiagnosticsSummary = document.getElementById('shutdownDiagnosticsSummary');
   const shutdownDiagnosticsTasks = document.getElementById('shutdownDiagnosticsTasks');
   const shutdownDiagnosticsSubscriptions = document.getElementById('shutdownDiagnosticsSubscriptions');
+  const shutdownDiagnosticsFinished = document.getElementById('shutdownDiagnosticsFinished');
   const shutdownForceBtn = document.getElementById('shutdownForceBtn');
   const fbDumpModalClose = document.getElementById('fbDumpModalClose');
   const monitoringConnection = document.getElementById('monitoringConnection');
@@ -154,6 +155,9 @@
   let monitoringRuntimeHasSnapshot = false;
   let monitoringRuntimeLastSnapshot = null;
   let monitoringSubscriptionsLastSnapshot = [];
+  let monitoringTaskHistoryLastSnapshot = [];
+  let monitoringTaskFilter = 'active';
+  let monitoringSelectedTaskId = 0;
   let monitoringEnabled = true;
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
@@ -172,6 +176,8 @@
   let shutdownPollTimer = null;
   let shutdownForced = false;
   let shutdownStartedAt = 0;
+  let shutdownInitialHistoryIds = new Set();
+  let shutdownPreForceHistoryIds = new Set();
   let fbDumping = false;
   let fbDumpText = null;
   let fbDumpEntryPath = null;
@@ -4696,6 +4702,11 @@
         panicDetail: 'virtual network configuration failed',
       };
     }
+    try {
+      const enabled = !FleditorSettings.getMonitoringPrefs || FleditorSettings.getMonitoringPrefs().enabled !== false;
+      Module.ccall('flat_wasm_monitoring_set_enabled', null, ['number'], [enabled ? 1 : 0]);
+      Module.ccall('flat_wasm_task_history_reset', null, [], []);
+    } catch (_monitoringConfigError) { /* older WASM builds remain usable */ }
     setStatus('running');
     const memPath = P.memfsEntryPath(entryPath);
     let runRc = Module.ccall(
@@ -4955,12 +4966,70 @@
     }
   }
 
+  function renderTaskInspector(activeTasks) {
+    const tasksHost = document.getElementById('monitoringTasksList');
+    if (!tasksHost || !wasmModule) return;
+    const states = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting',5:'Completed',6:'Failed',7:'Cancelled'});
+    let history = { tasks: [], dropped: 0, truncated: false };
+    try {
+      const historyRaw = wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []);
+      history = historyRaw ? JSON.parse(historyRaw) : history;
+      if (!history || history.ok !== true) throw new Error('Task history unavailable');
+      monitoringTaskHistoryLastSnapshot = Array.isArray(history.tasks) ? history.tasks : [];
+    } catch (_historyError) { monitoringTaskHistoryLastSnapshot = []; }
+    const done = monitoringTaskHistoryLastSnapshot.filter(function (task) { return Number(task.state) === 5; });
+    const terminated = monitoringTaskHistoryLastSnapshot.filter(function (task) { return Number(task.state) === 6 || Number(task.state) === 7; });
+    const selected = monitoringTaskFilter === 'active' ? (activeTasks || []) :
+      (monitoringTaskFilter === 'completed' ? done : terminated);
+    const historySummary = document.getElementById('monitoringTaskHistorySummary');
+    if (historySummary) historySummary.innerHTML = '<strong>Task history</strong><span>' +
+      monitoringTaskHistoryLastSnapshot.length + ' / 500 retained · ' + Number(history.dropped || 0) +
+      ' older task(s) evicted' + (history.truncated ? ' · snapshot truncated' : '') + '</span>';
+    tasksHost.innerHTML = selected.length ? selected.map(function (task) {
+      const state = states[Number(task.state)] || 'Unknown';
+      const details = [];
+      if (Number(task.waitingOn)) details.push('Waiting on task #' + Number(task.waitingOn));
+      if (task.timerWaiting) details.push('Timer wait');
+      if (task.mqDelivery) details.push('MQ delivery');
+      if (task.eventHandler) details.push('Event handler');
+      if (Number(task.sourceSubscriptionId)) details.push('Source subscription #' + Number(task.sourceSubscriptionId));
+      if (task.cancelRequested) details.push('Cancellation requested');
+      if (task.durationMs != null) details.push('Duration ' + Number(task.durationMs) + ' ms');
+      if (Number(task.waitReason)) details.push(({1:'Timer',2:'MQ delivery',3:'Event handler',4:'Task dependency'})[Number(task.waitReason)] || 'Wait');
+      return '<article class="fleditor-task-inspector-item"><h3>Task #' + Number(task.id) + ' · ' + state + '</h3><p class="fleditor-monitoring-muted">' +
+        (details.length ? details.join(' · ') : 'No additional task metadata') + '</p><button type="button" class="fleditor-io-btn" data-inspect-task-id="' + Number(task.id) + '">Inspect details</button></article>';
+    }).join('') : '<p class="fleditor-monitoring-muted">No tasks in this category.</p>';
+    const detailHost = document.getElementById('monitoringTaskDetails');
+    if (detailHost) {
+      const selectedTask = selected.find(function (task) { return Number(task.id) === Number(monitoringSelectedTaskId); });
+      if (selectedTask) {
+        const reason = ({1:'Timer',2:'MQ delivery',3:'Event handler',4:'Task dependency'})[Number(selectedTask.waitReason)] || 'None';
+        detailHost.hidden = false;
+        detailHost.innerHTML = '<strong>Task #' + Number(selectedTask.id) + ' details</strong><span>' +
+          'Final/current state: ' + (states[Number(selectedTask.state)] || 'Unknown') +
+          ' · Duration: ' + Number(selectedTask.durationMs || 0) + ' ms' +
+          ' · Source subscription: ' + (Number(selectedTask.sourceSubscriptionId) || 'none') +
+          ' · Waiting on: ' + (Number(selectedTask.waitingOn) || 'none') +
+          ' · Wait reason: ' + reason + '</span>';
+      } else {
+        detailHost.hidden = true;
+        detailHost.textContent = '';
+      }
+    }
+    document.querySelectorAll('[data-task-filter]').forEach(function (button) {
+      const selectedFilter = button.getAttribute('data-task-filter') === monitoringTaskFilter;
+      button.classList.toggle('is-active', selectedFilter);
+      button.setAttribute('aria-pressed', selectedFilter ? 'true' : 'false');
+    });
+  }
+
   function refreshMonitoringRuntimeStats() {
     if (!isMonitoringEnabled()) return;
     const runtimeSummary = document.getElementById('monitoringRuntimeSummary');
     const tasksSummary = document.getElementById('monitoringTasksSummary');
     const tasksHost = document.getElementById('monitoringTasksList');
-    if (!running || !wasmModule || !monitoringView) {
+    if (!wasmModule || !monitoringView) return;
+    if (!running) {
       const message = monitoringRuntimeHasSnapshot
         ? 'Program disconnected · showing the last runtime/task snapshot.'
         : 'Program disconnected · runtime/task statistics are unavailable; no snapshot has been collected yet.';
@@ -4969,6 +5038,7 @@
       const subscriptionsSummary = document.getElementById('monitoringSubscriptionsSummary');
       if (subscriptionsSummary) subscriptionsSummary.innerHTML = '<strong>Subscriptions</strong><span>' +
         (monitoringRuntimeHasSnapshot ? 'Program disconnected · showing the last subscription snapshot.' : 'Program disconnected · no subscription snapshot has been collected yet.') + '</span>';
+      renderTaskInspector([]);
       return;
     }
     try {
@@ -5012,21 +5082,7 @@
             '<dt>Pending events</dt><dd>' + Number(sub.queued || 0) + ' / ' + Number(sub.queueCapacity || 0) + '</dd></dl></article>';
         }).join('') : '<p class="fleditor-monitoring-muted">No event subscriptions are currently registered.</p>';
       }
-      if (tasksHost) {
-        const states = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting',5:'Completed',6:'Failed',7:'Cancelled'});
-        const list = Array.isArray(data.taskList) ? data.taskList : [];
-        tasksHost.innerHTML = list.length ? list.map(function (task) {
-          const state = states[Number(task.state)] || 'Unknown';
-          const details = [];
-          if (Number(task.waitingOn)) details.push('Waiting on task #' + Number(task.waitingOn));
-          if (task.timerWaiting) details.push('Timer wait');
-          if (task.mqDelivery) details.push('MQ delivery');
-          if (task.eventHandler) details.push('Event handler');
-          if (Number(task.sourceSubscriptionId)) details.push('Source subscription #' + Number(task.sourceSubscriptionId));
-          if (task.cancelRequested) details.push('Cancellation requested');
-          return '<article><h3>Task #' + Number(task.id) + ' · ' + state + '</h3><p class="fleditor-monitoring-muted">' + (details.length ? details.join(' · ') : 'No pending wait metadata') + '</p></article>';
-        }).join('') : '<p class="fleditor-monitoring-muted">No tasks are currently registered in this run.</p>';
-      }
+      renderTaskInspector(Array.isArray(data.taskList) ? data.taskList.filter(function (task) { return Number(task.state) >= 1 && Number(task.state) <= 4; }) : []);
     } catch (error) {
       const message = 'Unable to read runtime telemetry: ' + String(error && error.message || error);
       if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>' + message + '</span>';
@@ -5717,6 +5773,26 @@
             }).join('') + '</ul>' + (activeSubscriptions.length > 8 ? '<p>Showing first 8 subscriptions.</p>' : '')
           : '<h4>Subscriptions</h4><p>No subscription has active handlers or queued events.</p>';
       }
+      if (shutdownDiagnosticsFinished && isMonitoringEnabled()) {
+        const historyRaw = wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []);
+        const history = historyRaw ? JSON.parse(historyRaw) : null;
+        const finished = history && history.ok && Array.isArray(history.tasks) ? history.tasks.filter(function (task) {
+          return !shutdownInitialHistoryIds.has(Number(task.id)) && [5, 6, 7].includes(Number(task.state));
+        }) : [];
+        const status = function (task) {
+          if (shutdownForced && !shutdownPreForceHistoryIds.has(Number(task.id)) && Number(task.state) === 7) return 'Cancelled after Force Stop';
+          return ({5:'Completed during shutdown',6:'Failed during shutdown',7:'Cancelled during shutdown'})[Number(task.state)] || 'Terminated';
+        };
+        shutdownDiagnosticsFinished.innerHTML = finished.length
+          ? '<h4>Tasks finished during shutdown (' + finished.length + ')</h4><ul>' + finished.slice(-12).reverse().map(function (task) {
+              const source = Number(task.sourceSubscriptionId) ? ' · subscription #' + Number(task.sourceSubscriptionId) : '';
+              return '<li><button type="button" class="fleditor-io-btn" data-shutdown-inspect-task="' + Number(task.id) + '">Task #' + Number(task.id) + '</button> — ' +
+                escapeHtml(status(task)) + ' · ' + Number(task.durationMs || 0) + ' ms' + escapeHtml(source) + '</li>';
+            }).join('') + '</ul>' + (finished.length > 12 ? '<p>Showing the latest 12 task completions.</p>' : '')
+          : '<h4>Task lifecycle</h4><p>No new terminal task records observed during shutdown.</p>';
+      } else if (shutdownDiagnosticsFinished) {
+        shutdownDiagnosticsFinished.textContent = 'Task completion history is paused because Monitoring is disabled.';
+      }
     } catch (_e) {
       shutdownModalTasks.textContent = 'Waiting for runtime status…';
     }
@@ -5730,10 +5806,37 @@
     if (shutdownModal && shutdownModal.open) shutdownModal.close();
     shutdownForced = false;
     shutdownStartedAt = 0;
+    shutdownInitialHistoryIds = new Set();
+    shutdownPreForceHistoryIds = new Set();
+  }
+
+  function readShutdownHistoryIds() {
+    const ids = new Set();
+    if (!wasmModule || !isMonitoringEnabled()) return ids;
+    try {
+      const raw = wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []);
+      const history = raw ? JSON.parse(raw) : null;
+      if (history && history.ok && Array.isArray(history.tasks)) history.tasks.forEach(function (task) { ids.add(Number(task.id)); });
+    } catch (_e) { /* history is optional diagnostics */ }
+    return ids;
+  }
+
+  function openTaskInspectorForTask(taskId) {
+    monitoringSelectedTaskId = Number(taskId) || 0;
+    monitoringTaskFilter = [5].includes(Number((monitoringTaskHistoryLastSnapshot.find(function (t) { return Number(t.id) === monitoringSelectedTaskId; }) || {}).state))
+      ? 'completed' : 'terminated';
+    if (!isMonitoringEnabled()) {
+      shutdownModalMessage.textContent = 'Enable Monitoring in Settings to inspect task history.';
+      return;
+    }
+    if (shutdownModal && shutdownModal.open) shutdownModal.close();
+    selectMonitoringSection('tasks');
+    refreshMonitoringRuntimeStats();
   }
 
   function onForceStop() {
     if (!running || !wasmModule || shutdownForced) return;
+    shutdownPreForceHistoryIds = readShutdownHistoryIds();
     shutdownForced = true;
     shutdownForceBtn.disabled = true;
     shutdownModalMessage.textContent = 'Force Stop requested. Active tasks may be interrupted.';
@@ -5763,6 +5866,8 @@
     runBtn.title = 'Graceful shutdown in progress';
     shutdownForced = false;
     shutdownStartedAt = Date.now();
+    shutdownInitialHistoryIds = readShutdownHistoryIds();
+    shutdownPreForceHistoryIds = new Set(shutdownInitialHistoryIds);
     shutdownForceBtn.disabled = false;
     if (shutdownModal && !shutdownModal.open) shutdownModal.showModal();
     shutdownModalMessage.textContent = 'Stopping new work and waiting for active tasks to finish…';
@@ -6114,6 +6219,30 @@
     if (dockRestoreFbViewer) {
       dockRestoreFbViewer.addEventListener('click', () => setFbViewerOpen(true));
     }
+    const taskListHost = document.getElementById('monitoringTasksList');
+    if (taskListHost) taskListHost.addEventListener('click', function (event) {
+      const inspect = event.target.closest('[data-inspect-task-id]');
+      if (inspect) {
+        monitoringSelectedTaskId = Number(inspect.getAttribute('data-inspect-task-id')) || 0;
+        refreshMonitoringRuntimeStats();
+      }
+    });
+    if (shutdownDiagnosticsFinished) shutdownDiagnosticsFinished.addEventListener('click', function (event) {
+      const inspect = event.target.closest('[data-shutdown-inspect-task]');
+      if (inspect) {
+        const taskId = Number(inspect.getAttribute('data-shutdown-inspect-task')) || 0;
+        const raw = wasmModule && wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []);
+        const history = raw ? JSON.parse(raw) : null;
+        monitoringTaskHistoryLastSnapshot = history && Array.isArray(history.tasks) ? history.tasks : [];
+        openTaskInspectorForTask(taskId);
+      }
+    });
+    document.querySelectorAll('[data-task-filter]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        monitoringTaskFilter = button.getAttribute('data-task-filter') || 'active';
+        refreshMonitoringRuntimeStats();
+      });
+    });
     if (monitoringSections) {
       monitoringSections.addEventListener('click', function (event) {
         const button = event.target.closest('[data-monitoring-section]');
@@ -6923,6 +7052,9 @@
       },
       onMonitoringChange: function (enabled) {
         monitoringEnabled = enabled !== false;
+        if (wasmModule) {
+          try { wasmModule.ccall('flat_wasm_monitoring_set_enabled', null, ['number'], [monitoringEnabled ? 1 : 0]); } catch (_monitoringToggleError) {}
+        }
         updateMonitoringPanel();
       },
     });

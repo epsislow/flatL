@@ -2440,3 +2440,6 @@ body.fleditor-resize-active * {
 .fleditor-shutdown-diagnostics p { margin: .25rem 0; color: var(--muted, inherit); }
 .fleditor-shutdown-diagnostics ul { margin: .25rem 0; padding-left: 1.25rem; }
 .fleditor-shutdown-diagnostics li { margin: .2rem 0; overflow-wrap: anywhere; }
+
+.fleditor-task-inspector-controls { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.fleditor-task-inspector-controls button[aria-pressed="true"] { border-color:var(--fl-accent); background:var(--fl-surface-2); }

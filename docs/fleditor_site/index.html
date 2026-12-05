@@ -255,7 +255,14 @@
             </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden>
               <div id="monitoringTasksSummary" class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots appear while the program runs.</span></div>
+              <div class="fleditor-task-inspector-controls" role="group" aria-label="Task categories">
+                <button type="button" class="fleditor-io-btn is-active" data-task-filter="active" aria-pressed="true">Active</button>
+                <button type="button" class="fleditor-io-btn" data-task-filter="completed" aria-pressed="false">Completed</button>
+                <button type="button" class="fleditor-io-btn" data-task-filter="terminated" aria-pressed="false">Terminated</button>
+              </div>
+              <div id="monitoringTaskHistorySummary" class="fleditor-monitoring-intro"><strong>Task history</strong><span>Last 500 completed or terminated tasks; collected while Monitoring is enabled.</span></div>
               <div id="monitoringTasksList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No task snapshots collected yet.</p></div>
+              <div id="monitoringTaskDetails" class="fleditor-monitoring-intro" hidden><strong>Selected task</strong><span>Select a task to inspect its lifecycle details.</span></div>
               <div id="monitoringSubscriptionsSummary" class="fleditor-monitoring-intro"><strong>Subscriptions</strong><span>Event source subscriptions and their pending work.</span></div>
               <div id="monitoringSubscriptionsList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No subscription snapshots collected yet.</p></div>
             </section>
@@ -548,6 +555,7 @@
         <p id="shutdownDiagnosticsSummary">Collecting task and subscription details…</p>
         <div id="shutdownDiagnosticsTasks"></div>
         <div id="shutdownDiagnosticsSubscriptions"></div>
+        <div id="shutdownDiagnosticsFinished"></div>
       </section>
       <div class="fleditor-io-actions">
         <button type="button" id="shutdownForceBtn" class="fleditor-io-btn fleditor-io-btn--danger">Force Stop</button>

@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const root = new URL('../../', import.meta.url);
+const html = fs.readFileSync(new URL('docs/fleditor_site/index.html', root), 'utf8');
+const js = fs.readFileSync(new URL('docs/fleditor_site/js/fleditor.js', root), 'utf8');
+const inspector = fs.readFileSync(new URL('test/fleditor/task_inspector_smoke.mjs', root), 'utf8');
+assert.match(html, /id="shutdownDiagnosticsFinished"/);
+assert.match(html, /id="monitoringTaskDetails"/);
+assert.match(js, /shutdownInitialHistoryIds/);
+assert.match(js, /shutdownPreForceHistoryIds/);
+assert.match(js, /Completed during shutdown/);
+assert.match(js, /Cancelled after Force Stop/);
+assert.match(js, /data-shutdown-inspect-task/);
+assert.match(js, /data-inspect-task-id/);
+assert.match(js, /openTaskInspectorForTask/);
+assert.match(js, /Task completion history is paused because Monitoring is disabled/);
+assert.match(inspector, /data-task-filter="completed"/);
+console.log('task_lifecycle_diagnostics_smoke: PASS (11 checks)');

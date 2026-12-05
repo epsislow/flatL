@@ -627,6 +627,38 @@ const char *flat_wasm_runtime_stats_json(void) {
     return json;
 }
 
+const char *flat_wasm_task_history_json(void) {
+    static char json[65536];
+    FlatRuntimeTaskHistoryTelemetry items[500];
+    size_t count = 0, i, used = 0;
+    uint64_t dropped = 0;
+    int rc = flat_runtime_wasm_task_history(items, 500, &count, &dropped);
+    if (rc != 0 && rc != -2) return "{\"ok\":false}";
+    if (count > 500) count = 500;
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":true,\"truncated\":%s,\"dropped\":%llu,\"tasks\":[",
+        rc == -2 ? "true" : "false", (unsigned long long)dropped);
+    for (i = 0; i < count && used < sizeof json - 256; ++i) {
+        const FlatRuntimeTaskHistoryTelemetry *t = &items[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%llu,\"state\":%d,\"durationMs\":%llu,\"sourceSubscriptionId\":%llu,\"waitingOn\":%llu,\"waitReason\":%d}",
+            i ? "," : "", (unsigned long long)t->id, t->state,
+            (unsigned long long)t->duration_ms,
+            (unsigned long long)t->source_subscription_id,
+            (unsigned long long)t->waiting_on, t->wait_reason);
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
+}
+
+void flat_wasm_monitoring_set_enabled(int enabled) {
+    flat_runtime_wasm_monitoring_set_enabled(enabled);
+}
+
+void flat_wasm_task_history_reset(void) {
+    flat_runtime_wasm_task_history_reset();
+}
+
 const char *flat_wasm_subscription_stats_json(void) {
     static char json[16384];
     FlatRuntimeSubscriptionTelemetry items[64];
