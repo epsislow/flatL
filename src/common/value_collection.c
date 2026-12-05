@@ -80,7 +80,8 @@ static int list_reserve(FlatCollectionPool *p, int need) {
     newb=(size_t)cap*(sizeof(ListBody *)+sizeof(int)*2+sizeof(unsigned char)*8+sizeof(uint16_t)*FLAT_LIST_TYPED_MAX_RANK);
     free(p->lists);free(p->list_bind);free(p->list_active);free(p->list_free);free(p->list_sh_valid);free(p->list_sh_rect);free(p->list_sh_rank);free(p->list_sh_dims_n);free(p->list_sh_dims);free(p->list_sh_elem_kind);free(p->list_sh_elem_known);free(p->list_sh_source);
     p->lists=lists;p->list_bind=binds;p->list_active=active;p->list_free=free_ids;p->list_sh_valid=valid;p->list_sh_rect=rect;p->list_sh_rank=rank;p->list_sh_dims_n=dims_n;p->list_sh_dims=dims;p->list_sh_elem_kind=kind;p->list_sh_elem_known=known;p->list_sh_source=source;p->list_capacity=cap;
-    flat_mem_allocator_resize(p->allocator_stats,FLAT_MEM_ALLOC_COLLECTION,oldb,newb);
+    if (oldb > 0) flat_mem_allocator_resize(p->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, oldb, newb);
+    else flat_mem_allocator_alloc(p->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, newb);
     return 0;
 fail:
     free(lists);free(binds);free(free_ids);free(active);free(valid);free(rect);free(rank);free(dims_n);free(dims);free(kind);free(known);free(source);
@@ -100,7 +101,9 @@ static int obj_reserve(FlatCollectionPool *p, int need) {
     oldb=(size_t)p->obj_capacity*(sizeof(ObjBody *)+sizeof(int)*2+sizeof(unsigned char));newb=(size_t)cap*(sizeof(ObjBody *)+sizeof(int)*2+sizeof(unsigned char));
     free(p->objects);free(p->obj_bind);free(p->obj_active);free(p->obj_free);
     p->objects=objects;p->obj_bind=binds;p->obj_active=active;p->obj_free=free_ids;p->obj_capacity=cap;
-    flat_mem_allocator_resize(p->allocator_stats,FLAT_MEM_ALLOC_COLLECTION,oldb,newb);return 0;
+    if (oldb > 0) flat_mem_allocator_resize(p->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, oldb, newb);
+    else flat_mem_allocator_alloc(p->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, newb);
+    return 0;
 }
 
 static int list_slot_valid(const FlatCollectionPool *pool, uint32_t id) {
@@ -145,9 +148,9 @@ void flat_coll_set_allocator_stats(FlatCollectionPool *pool, FlatMemAllocatorSta
     if (!pool || pool->allocator_stats == stats) return;
     pool->allocator_stats = stats;
     flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION, sizeof *pool);
-    flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
+    if (pool->list_capacity > 0) flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
         (size_t)pool->list_capacity * (sizeof(ListBody *) + sizeof(int) * 2 + sizeof(unsigned char) * 8 + sizeof(uint16_t) * FLAT_LIST_TYPED_MAX_RANK));
-    flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
+    if (pool->obj_capacity > 0) flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
         (size_t)pool->obj_capacity * (sizeof(ObjBody *) + sizeof(int) * 2 + sizeof(unsigned char)));
     { int i; for (i = 0; i < pool->list_capacity; i++) if (pool->lists[i])
         flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ListBody));

@@ -2162,7 +2162,7 @@ test-mq-dlq-stats-native-api: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-memory-telemetry-core
 test-memory-telemetry-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/212_memory_telemetry_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/212_memory_telemetry_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -Wl,--wrap=malloc -Wl,--wrap=calloc -lm
 
 # Integration test for task.cancel(taskId) and graceful task.shutdown().
 .PHONY: test-native-task-lifecycle

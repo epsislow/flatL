@@ -4629,3 +4629,16 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added `values[010]` regression coverage for string, nested OBJECT, and nested LIST growth.
 - Updated `mem.md` to clarify that slot maximums are ceilings, not startup reservations.
 - Validation: `make -j2`; `bin/run_tests list obj values mem -v -e`.
+
+
+## Archive 660 — Dynamic Pool Metadata Validation
+
+- Hardened telemetry accounting for on-demand String/Collection Pool metadata
+  allocations and zero-capacity attachment.
+- Updated `flvm#212` to verify retained metadata, payload release, balanced
+  allocation/free counters and deterministic failures across String, LIST and
+  OBJECT reserve paths.
+- Focused suites: 44/44 PASS; ASan/UBSan failure-injection harness: 10/10 PASS.
+- Native build/docs and the host-compiler Emscripten single-thread branch pass.
+  Actual Emscripten WASM build/browser validation remains pending (`emcc` absent).
+- See `plans/163_DYNAMIC_POOL_METADATA_VALIDATION.md`.

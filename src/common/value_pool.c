@@ -181,10 +181,20 @@ static int pool_slots_reserve(FlatStringPool *pool, int need) {
     if (pool->free_n > 0) memcpy(free_list, pool->free_list, (size_t)pool->free_n * sizeof(int));
     free(pool->slots);
     free(pool->free_list);
-    flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
-        (size_t)pool->slot_capacity * sizeof(PoolSlot), (size_t)cap * sizeof(PoolSlot));
-    flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
-        (size_t)pool->free_capacity * sizeof(int), (size_t)cap * sizeof(int));
+    if (pool->slot_capacity > 0) {
+        flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+            (size_t)pool->slot_capacity * sizeof(PoolSlot), (size_t)cap * sizeof(PoolSlot));
+    } else {
+        flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+                                 (size_t)cap * sizeof(PoolSlot));
+    }
+    if (pool->free_capacity > 0) {
+        flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+            (size_t)pool->free_capacity * sizeof(int), (size_t)cap * sizeof(int));
+    } else {
+        flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+                                 (size_t)cap * sizeof(int));
+    }
     pool->slots = slots;
     pool->free_list = free_list;
     pool->slot_capacity = cap;
