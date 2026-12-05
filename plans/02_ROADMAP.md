@@ -3042,3 +3042,7 @@ discard releases capacity. FLVM #188 exercises all four APIs and FLVM #187
 continues to cover automatic terminal settlement. Direct `mq.receive()` task
 cleanup will be covered with its scheduler-aware implementation. See
 [Plan 151](151_IN_PROCESS_MESSAGE_QUEUES_DESIGN.md).
+
+### FLEditor Runtime / Tasks Monitoring
+
+Runtime and Tasks telemetry is implemented in Archive 616. The WASM bridge exposes aggregate runtime lifecycle/scheduler counters and bounded per-task lifecycle snapshots; the existing Monitoring sections render these values and retain the last snapshot after disconnect. See `plans/137_RUNTIME_TASKS_TELEMETRY.md`.

@@ -4272,3 +4272,12 @@ Validation: `make -j2` PASS; `bin/run_tests flvm[179] -e` PASS (1/1).
 - Added `flvm#212` coverage for string allocation, append/reallocation, release, list/object backing storage, failure counters, balanced teardown, and propagation through the cooperative runtime scheduler.
 
 Validation: `make -s flvm` PASS; `bin/run_tests flvm[212] -v` PASS (1/1); `make -s fleditor-monitoring-smoke` PASS. `emcc` is unavailable in this environment, so the actual WASM rebuild remains pending Emscripten validation.
+
+### Archive 616 — FLEditor Runtime and Tasks Telemetry
+
+- Added `FlatRuntimeTelemetry` and bounded `FlatRuntimeTaskTelemetry` snapshots to the WASM runtime bridge.
+- Exported `flat_wasm_runtime_stats_json()` with runtime lifecycle, scheduler activity, task-state totals, Channel/MQ/subscription counts, and up to 128 per-task records.
+- Replaced the Runtime and Tasks Monitoring placeholders with live dashboards. Task rows show lifecycle state, wait target, timer wait, MQ delivery, event-handler accounting, and cancellation requests.
+- Runtime and Tasks poll only while selected; the last sampled snapshot remains displayed after the program stops.
+- Added Monitoring smoke assertions for the bridge, WASM export list and both dashboards.
+- Validation: `make -s all`, `node --check docs/fleditor_site/js/fleditor.js`, `make -s fleditor-monitoring-smoke`, and `./bin/run_tests flvm[210-212] --categ=all -e` passed. Emscripten is unavailable in this environment, so a fresh WASM build remains to be verified in the user's Emscripten environment.

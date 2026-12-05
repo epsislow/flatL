@@ -20,6 +20,33 @@ typedef struct FlatRuntimeMqTelemetry {
     uint64_t dlq_received, dlq_pending, dlq_requeued, dlq_discarded;
     int is_dead_letter_queue;
 } FlatRuntimeMqTelemetry;
+
+typedef struct FlatRuntimeTaskTelemetry {
+    uint64_t id;
+    uint64_t waiting_on;
+    int state;
+    int cancel_requested;
+    int timer_waiting;
+    int mq_delivery;
+    int event_handler;
+} FlatRuntimeTaskTelemetry;
+
+typedef struct FlatRuntimeChannelTelemetry {
+    uint64_t id;
+    uint64_t variables;
+    uint64_t participants;
+    uint64_t waiting_tasks;
+    uint64_t transaction_owner;
+    int transaction_locked;
+} FlatRuntimeChannelTelemetry;
+
+typedef struct FlatRuntimeTelemetry {
+    uint64_t task_count, task_created, task_runnable, task_running, task_waiting;
+    uint64_t task_completed, task_failed, task_cancelled;
+    uint64_t channel_count, queue_count, subscription_count;
+    uint64_t active_runs, schedule_active;
+    int lifecycle;
+} FlatRuntimeTelemetry;
 #ifdef FLAT_WASM_BUILD
 typedef struct FlatRuntimeVirtualTcp FlatRuntimeVirtualTcp;
 typedef struct FlatRuntimeVirtualUdp FlatRuntimeVirtualUdp;
@@ -91,6 +118,11 @@ int flat_runtime_wasm_set_udp_remote_hooks(
         FlatRuntimeWasmUdpRemoteDetach detach, void *context);
 int flat_runtime_wasm_mq_telemetry(FlatRuntimeMqTelemetry *out_items,
                                    size_t capacity, size_t *out_count);
+int flat_runtime_wasm_channel_telemetry(FlatRuntimeChannelTelemetry *out_items,
+                                        size_t capacity, size_t *out_count);
+int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
+                                        FlatRuntimeTaskTelemetry *out_tasks,
+                                        size_t task_capacity, size_t *out_task_count);
 int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
                                             int *out_enabled, int *out_tcp_enabled,
                                             int *out_udp_enabled);

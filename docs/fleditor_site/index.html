@@ -213,6 +213,7 @@
             <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="network" aria-pressed="false">Network</button>
             <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="runtime" aria-pressed="false">Runtime</button>
             <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="tasks" aria-pressed="false">Tasks</button>
+            <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="channels" aria-pressed="false">Channels</button>
             <button type="button" class="fleditor-monitoring-tab" data-monitoring-section="memory" aria-pressed="false">Memory</button>
           </nav>
           <div id="monitoringView" class="fleditor-monitoring-content">
@@ -229,8 +230,37 @@
                 <article><h3>WebSocket</h3><p class="fleditor-monitoring-muted">No aggregate WebSocket counters are currently exported to the editor.</p></article>
               </div>
             </section>
-            <section class="fleditor-monitoring-section" data-monitoring-view="runtime" hidden><div class="fleditor-monitoring-intro"><strong>Runtime</strong><span>Runtime-wide telemetry is not currently exported by the WASM bridge.</span></div></section>
-            <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden><div class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots are not currently exported to the editor.</span></div></section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="runtime" hidden>
+              <div id="monitoringRuntimeSummary" class="fleditor-monitoring-intro"><strong>Runtime</strong><span>Waiting for runtime telemetry…</span></div>
+              <div class="fleditor-monitoring-metric-grid" aria-label="Runtime overview">
+                <article><span>Tasks</span><strong id="monitorRuntimeTasks">—</strong><small>Total task records</small></article>
+                <article><span>Channels</span><strong id="monitorRuntimeChannels">—</strong><small>Runtime channels</small></article>
+                <article><span>Message queues</span><strong id="monitorRuntimeQueues">—</strong><small>Runtime MQ queues</small></article>
+                <article><span>Subscriptions</span><strong id="monitorRuntimeSubscriptions">—</strong><small>Event subscriptions</small></article>
+              </div>
+              <div class="fleditor-monitoring-protocol-grid">
+                <article><h3>Scheduler state</h3><dl>
+                  <dt>Active runs</dt><dd id="monitorRuntimeActiveRuns">—</dd>
+                  <dt>Active scheduler turns</dt><dd id="monitorRuntimeScheduleActive">—</dd>
+                  <dt>Lifecycle</dt><dd id="monitorRuntimeLifecycle">—</dd>
+                </dl></article>
+                <article><h3>Task state totals</h3><dl>
+                  <dt>Created</dt><dd id="monitorRuntimeCreated">—</dd>
+                  <dt>Runnable</dt><dd id="monitorRuntimeRunnable">—</dd>
+                  <dt>Running</dt><dd id="monitorRuntimeRunning">—</dd>
+                  <dt>Waiting</dt><dd id="monitorRuntimeWaiting">—</dd>
+                  <dt>Completed / failed / cancelled</dt><dd id="monitorRuntimeTerminal">—</dd>
+                </dl></article>
+              </div>
+            </section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="tasks" hidden>
+              <div id="monitoringTasksSummary" class="fleditor-monitoring-intro"><strong>Tasks</strong><span>Task lifecycle snapshots appear while the program runs.</span></div>
+              <div id="monitoringTasksList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No task snapshots collected yet.</p></div>
+            </section>
+            <section class="fleditor-monitoring-section" data-monitoring-view="channels" hidden>
+              <div id="monitoringChannelsSummary" class="fleditor-monitoring-intro"><strong>Shared Channels</strong><span>Live channel state appears here while the FlatL program is running.</span></div>
+              <div id="monitoringChannelsList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No channel snapshots collected yet.</p></div>
+            </section>
             <section class="fleditor-monitoring-section" data-monitoring-view="memory" hidden>
               <div id="monitoringMemorySummary" class="fleditor-monitoring-intro">
                 <strong>FlatL value storage</strong>

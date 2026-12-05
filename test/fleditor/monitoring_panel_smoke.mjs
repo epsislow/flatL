@@ -24,16 +24,24 @@ assert(html.includes('Measured scope: string-pool payloads and LIST/OBJECT backi
 for (const id of ['monitorMemoryCurrent', 'monitorMemoryPeak', 'monitorMemoryAllocated', 'monitorMemoryFreed', 'monitorMemoryStrings', 'monitorMemoryCollections', 'monitorMemoryActive', 'monitorMemoryPeakActive', 'monitorMemoryAllocCount', 'monitorMemoryFreeCount', 'monitorMemoryFailures', 'monitorMemoryTimeline']) {
   assert(html.includes('id=\"' + id + '\"'), 'Memory dashboard is missing ' + id);
 }
+assert(html.includes('id="monitoringChannelsSummary"') && html.includes('id="monitoringChannelsList"'), 'Channels dashboard must have live summary and channel host');
+assert(js.includes("wasmModule.ccall('flat_wasm_channel_stats_json'"), 'Channels view must read live runtime channel snapshots');
+assert(wasmBridge.includes('flat_wasm_channel_stats_json') && wasmMake.includes('_flat_wasm_channel_stats_json'), 'Channel telemetry JSON API must be exported by WASM');
+assert(html.includes('Channels are shared key/value stores, not message queues.') || js.includes('Channels are shared key/value stores, not message queues.'), 'Channels view must explain channel semantics');
 assert(html.includes('id="monitoringMqSummary"') && html.includes('id="monitoringMqQueues"'), 'MQ dashboard must have live summary and queue host');
 assert(!html.includes('mq.stats(queue)') && !html.includes('mq.consumerStats(queue, taskId)'), 'MQ view must not be API documentation');
 assert(js.includes("wasmModule.ccall('flat_wasm_mq_stats_json'"), 'MQ view must read runtime-wide WASM queue snapshots');
 assert(js.includes('monitoringMqLastSnapshot') && js.includes('retryScheduled') && js.includes('dlqReceived'), 'MQ dashboard must retain queue, retry and DLQ telemetry');
 assert(wasmBridge.includes('flat_wasm_mq_stats_json') && wasmMake.includes('_flat_wasm_mq_stats_json'), 'MQ telemetry JSON API must be exported by WASM');
+assert(js.includes("wasmModule.ccall('flat_wasm_runtime_stats_json'"), 'Runtime and Tasks views must read live WASM runtime snapshots');
+assert(html.includes('id="monitoringRuntimeSummary"') && html.includes('id="monitoringTasksList"'), 'Runtime and Tasks dashboards must have live content hosts');
+assert(js.includes('monitoringRuntimeLastSnapshot') && js.includes('taskList'), 'Runtime telemetry must retain aggregate and per-task snapshots');
+assert(wasmBridge.includes('flat_wasm_runtime_stats_json') && wasmMake.includes('_flat_wasm_runtime_stats_json'), 'Runtime telemetry JSON API must be exported by WASM');
 assert(js.includes("wasmModule.ccall('flat_wasm_memory_stats_json'"), 'Memory view must read live WASM allocator statistics');
 assert(js.includes('monitoringMemoryTimeline.length > 60'), 'Memory timeline must be bounded to 60 samples');
 assert(js.includes('Program disconnected · showing the last collected snapshot.'), 'Memory view must retain and label its last snapshot while stopped');
 assert(wasmBridge.includes('flat_wasm_memory_stats_json') && wasmMake.includes('_flat_wasm_memory_stats_json'), 'Memory telemetry JSON API must be exported by the WASM bridge');
-for (const section of ['mq', 'network', 'runtime', 'tasks', 'memory']) {
+for (const section of ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory']) {
   assert(html.includes('data-monitoring-section="' + section + '"'), 'missing ' + section + ' selector');
   assert(html.includes('data-monitoring-view="' + section + '"'), 'missing ' + section + ' view');
 }

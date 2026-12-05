@@ -8902,6 +8902,83 @@ int flat_runtime_wasm_mq_telemetry(FlatRuntimeMqTelemetry *out_items,
     *out_count = count;
     return count > capacity ? -2 : 0;
 }
+int flat_runtime_wasm_channel_telemetry(FlatRuntimeChannelTelemetry *out_items,
+                                        size_t capacity, size_t *out_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    FlatChannel *channel;
+    size_t count = 0;
+    if (out_count) *out_count = 0;
+    if (!runtime || !out_count || (capacity && !out_items)) return -1;
+    runtime_lock(runtime);
+    for (channel = runtime->channels; channel; channel = channel->next) {
+        FlatRuntimeChannelTelemetry item;
+        FlatChannelEntry *entry;
+        FlatChannelTaskRef *user;
+        FlatTaskRecord *task;
+        memset(&item, 0, sizeof item);
+        item.id = channel->id;
+        flat_channel_lock(channel);
+        for (entry = channel->entries; entry; entry = entry->next) item.variables++;
+        for (user = channel->users; user; user = user->next) item.participants++;
+        item.transaction_locked = channel->transaction_locked ? 1 : 0;
+        item.transaction_owner = channel->transaction_locked ? channel->transaction_owner : 0;
+        flat_channel_unlock(channel);
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->waiting_channel_id == channel->id && task->state == FLAT_TASK_WAITING)
+                item.waiting_tasks++;
+        }
+        if (count < capacity) out_items[count] = item;
+        ++count;
+    }
+    runtime_unlock(runtime);
+    *out_count = count;
+    return count > capacity ? -2 : 0;
+}
+
+int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
+                                        FlatRuntimeTaskTelemetry *out_tasks,
+                                        size_t task_capacity, size_t *out_task_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    FlatTaskRecord *task;
+    size_t count = 0;
+    if (out_task_count) *out_task_count = 0;
+    if (!runtime || !out_stats || !out_task_count || (task_capacity && !out_tasks)) return -1;
+    memset(out_stats, 0, sizeof *out_stats);
+    runtime_lock(runtime);
+    out_stats->channel_count = runtime->channel_count;
+    out_stats->queue_count = runtime->mq_count;
+    out_stats->subscription_count = runtime->event_subscription_count;
+    out_stats->active_runs = runtime->active_runs;
+    out_stats->schedule_active = runtime->schedule_active;
+    out_stats->lifecycle = (int)runtime->lifecycle;
+    for (task = runtime->tasks; task; task = task->next) {
+        FlatRuntimeTaskTelemetry item;
+        memset(&item, 0, sizeof item);
+        item.id = task->id;
+        item.waiting_on = task->waiting_on;
+        item.state = (int)task->state;
+        item.cancel_requested = task->cancel_requested ? 1 : 0;
+        item.timer_waiting = task->timer_waiting ? 1 : 0;
+        item.mq_delivery = task->mq_delivery_queue_id != 0 ? 1 : 0;
+        item.event_handler = task->event_handler_accounted ? 1 : 0;
+        switch (task->state) {
+            case FLAT_TASK_CREATED: out_stats->task_created++; break;
+            case FLAT_TASK_RUNNABLE: out_stats->task_runnable++; break;
+            case FLAT_TASK_RUNNING: out_stats->task_running++; break;
+            case FLAT_TASK_WAITING: out_stats->task_waiting++; break;
+            case FLAT_TASK_COMPLETED: out_stats->task_completed++; break;
+            case FLAT_TASK_FAILED: out_stats->task_failed++; break;
+            case FLAT_TASK_CANCELLED: out_stats->task_cancelled++; break;
+            default: break;
+        }
+        if (count < task_capacity) out_tasks[count] = item;
+        ++count;
+    }
+    out_stats->task_count = count;
+    runtime_unlock(runtime);
+    *out_task_count = count;
+    return count > task_capacity ? -2 : 0;
+}
 #endif
 
 /* One-shot host helper used by environments (such as FLEditor WASM) that need

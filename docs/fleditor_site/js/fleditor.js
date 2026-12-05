@@ -142,6 +142,10 @@
   let monitoringMemoryTimeline = [];
   let monitoringMqHasSnapshot = false;
   let monitoringMqLastSnapshot = [];
+  let monitoringChannelsHasSnapshot = false;
+  let monitoringChannelsLastSnapshot = [];
+  let monitoringRuntimeHasSnapshot = false;
+  let monitoringRuntimeLastSnapshot = null;
   const workPanel = document.getElementById('workPanel');
   const editorWrap = document.getElementById('editorWrap');
   const projectPanelToggle = document.getElementById('projectPanelToggle');
@@ -4825,7 +4829,7 @@
   }
 
   function selectMonitoringSection(section) {
-    const allowed = ['mq', 'network', 'runtime', 'tasks', 'memory'];
+    const allowed = ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory'];
     if (allowed.indexOf(section) < 0) return;
     activeMonitoringSection = section;
     if (monitoringSections) {
@@ -4843,6 +4847,8 @@
     if (section === 'mq') refreshMonitoringMqStats();
     if (section === 'network') refreshMonitoringNetworkStats();
     if (section === 'memory') refreshMonitoringMemoryStats();
+    if (section === 'runtime' || section === 'tasks') refreshMonitoringRuntimeStats();
+    if (section === 'channels') refreshMonitoringChannelStats();
   }
 
   function refreshMonitoringMqStats() {
@@ -4881,6 +4887,93 @@
       }).join('');
     } catch (error) {
       if (summary) summary.innerHTML = '<strong>Message Queues</strong><span>Unable to read MQ telemetry: ' + String(error && error.message || error) + '</span>';
+    }
+  }
+
+  function refreshMonitoringChannelStats() {
+    const summary = document.getElementById('monitoringChannelsSummary');
+    const host = document.getElementById('monitoringChannelsList');
+    if (!running || !wasmModule || !monitoringView) {
+      if (summary) summary.innerHTML = '<strong>Shared Channels</strong><span>' +
+        (monitoringChannelsHasSnapshot ? 'Program disconnected · showing the last channel snapshot.' : 'Program disconnected · no channel snapshot has been collected yet.') + '</span>';
+      return;
+    }
+    try {
+      const raw = wasmModule.ccall('flat_wasm_channel_stats_json', 'string', [], []);
+      const data = raw ? JSON.parse(raw) : null;
+      if (!data || !data.ok) throw new Error('Channel telemetry is unavailable');
+      monitoringChannelsLastSnapshot = Array.isArray(data.channels) ? data.channels : [];
+      monitoringChannelsHasSnapshot = true;
+      if (summary) summary.innerHTML = '<strong>Shared Channels</strong><span>' + monitoringChannelsLastSnapshot.length +
+        ' active channel(s) · live runtime snapshot' + (data.truncated ? ' · display limited to first 64 channels' : '') +
+        ' · Channels are shared key/value stores, not message queues.</span>';
+      if (!host) return;
+      if (!monitoringChannelsLastSnapshot.length) {
+        host.innerHTML = '<p class="fleditor-monitoring-muted">No channels have been created in this run yet.</p>';
+        return;
+      }
+      host.innerHTML = monitoringChannelsLastSnapshot.map(function (c) {
+        const n = function (v) { return String(Number(v) || 0); };
+        return '<article><h3>Channel #' + n(c.id) + '</h3><dl>' +
+          '<dt>Stored variables</dt><dd>' + n(c.variables) + '</dd>' +
+          '<dt>Registered participants</dt><dd>' + n(c.participants) + '</dd>' +
+          '<dt>Waiting tasks</dt><dd>' + n(c.waitingTasks) + '</dd>' +
+          '<dt>Transaction</dt><dd>' + (c.transactionLocked ? 'Locked · owner task #' + n(c.transactionOwner) : 'Unlocked') + '</dd>' +
+          '</dl></article>';
+      }).join('');
+    } catch (error) {
+      if (summary) summary.innerHTML = '<strong>Shared Channels</strong><span>Unable to read channel telemetry: ' + String(error && error.message || error) + '</span>';
+    }
+  }
+
+  function refreshMonitoringRuntimeStats() {
+    const runtimeSummary = document.getElementById('monitoringRuntimeSummary');
+    const tasksSummary = document.getElementById('monitoringTasksSummary');
+    const tasksHost = document.getElementById('monitoringTasksList');
+    if (!running || !wasmModule || !monitoringView) {
+      const message = monitoringRuntimeHasSnapshot
+        ? 'Program disconnected · showing the last runtime/task snapshot.'
+        : 'Program disconnected · runtime/task statistics are unavailable; no snapshot has been collected yet.';
+      if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>' + message + '</span>';
+      if (tasksSummary) tasksSummary.innerHTML = '<strong>Tasks</strong><span>' + message + '</span>';
+      return;
+    }
+    try {
+      const raw = wasmModule.ccall('flat_wasm_runtime_stats_json', 'string', [], []);
+      const data = raw ? JSON.parse(raw) : null;
+      if (!data || !data.ok) throw new Error('Runtime telemetry is unavailable');
+      monitoringRuntimeLastSnapshot = data;
+      monitoringRuntimeHasSnapshot = true;
+      const set = function (id, value) { const el = document.getElementById(id); if (el) el.textContent = String(value == null ? 0 : value); };
+      const t = data.tasks || {};
+      set('monitorRuntimeTasks', t.total); set('monitorRuntimeChannels', data.channels);
+      set('monitorRuntimeQueues', data.queues); set('monitorRuntimeSubscriptions', data.subscriptions);
+      set('monitorRuntimeActiveRuns', data.activeRuns); set('monitorRuntimeScheduleActive', data.scheduleActive);
+      set('monitorRuntimeCreated', t.created); set('monitorRuntimeRunnable', t.runnable);
+      set('monitorRuntimeRunning', t.running); set('monitorRuntimeWaiting', t.waiting);
+      set('monitorRuntimeTerminal', (Number(t.completed) || 0) + ' / ' + (Number(t.failed) || 0) + ' / ' + (Number(t.cancelled) || 0));
+      const lifecycle = ({1:'Running',2:'Draining',3:'Cancelling',4:'Stopped'})[Number(data.lifecycle)] || 'Unknown';
+      set('monitorRuntimeLifecycle', lifecycle);
+      if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>Live runtime snapshot · lifecycle: ' + lifecycle + (data.truncated ? ' · task list limited to first 128 records' : '') + '</span>';
+      if (tasksSummary) tasksSummary.innerHTML = '<strong>Tasks</strong><span>' + (Array.isArray(data.taskList) ? data.taskList.length : 0) + ' task record(s) · live lifecycle snapshot' + (data.truncated ? ' · display limited to first 128 tasks' : '') + '</span>';
+      if (tasksHost) {
+        const states = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting',5:'Completed',6:'Failed',7:'Cancelled'});
+        const list = Array.isArray(data.taskList) ? data.taskList : [];
+        tasksHost.innerHTML = list.length ? list.map(function (task) {
+          const state = states[Number(task.state)] || 'Unknown';
+          const details = [];
+          if (Number(task.waitingOn)) details.push('Waiting on task #' + Number(task.waitingOn));
+          if (task.timerWaiting) details.push('Timer wait');
+          if (task.mqDelivery) details.push('MQ delivery');
+          if (task.eventHandler) details.push('Event handler');
+          if (task.cancelRequested) details.push('Cancellation requested');
+          return '<article><h3>Task #' + Number(task.id) + ' · ' + state + '</h3><p class="fleditor-monitoring-muted">' + (details.length ? details.join(' · ') : 'No pending wait metadata') + '</p></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No tasks are currently registered in this run.</p>';
+      }
+    } catch (error) {
+      const message = 'Unable to read runtime telemetry: ' + String(error && error.message || error);
+      if (runtimeSummary) runtimeSummary.innerHTML = '<strong>Runtime</strong><span>' + message + '</span>';
+      if (tasksSummary) tasksSummary.innerHTML = '<strong>Tasks</strong><span>' + message + '</span>';
     }
   }
 
@@ -5491,6 +5584,8 @@
     monitoringMemoryHasSnapshot = false;
     monitoringMqLastSnapshot = [];
     monitoringMqHasSnapshot = false;
+    monitoringChannelsLastSnapshot = [];
+    monitoringChannelsHasSnapshot = false;
     updateMonitoringPanel();
     updateRunSaveButtons();
     if (fbDumpBtn) fbDumpBtn.disabled = true;
@@ -5810,8 +5905,10 @@
     window.setInterval(function () {
       if (!running) return;
       if (activeMonitoringSection === 'mq') refreshMonitoringMqStats();
+      if (activeMonitoringSection === 'channels') refreshMonitoringChannelStats();
       if (activeMonitoringSection === 'network') refreshMonitoringNetworkStats();
       if (activeMonitoringSection === 'memory') refreshMonitoringMemoryStats();
+      if (activeMonitoringSection === 'runtime' || activeMonitoringSection === 'tasks') refreshMonitoringRuntimeStats();
     }, 1000);
     window.addEventListener('resize', function () {
       if (activeMonitoringSection === 'memory' && monitoringMemoryHasSnapshot) drawMonitoringMemoryTimeline();

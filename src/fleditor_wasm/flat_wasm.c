@@ -559,6 +559,61 @@ const char *flat_wasm_mq_stats_json(void) {
     return json;
 }
 
+const char *flat_wasm_channel_stats_json(void) {
+    static char json[32768];
+    FlatRuntimeChannelTelemetry items[64];
+    size_t count = 0, i, used = 0;
+    int rc = flat_runtime_wasm_channel_telemetry(items, 64, &count);
+    if (rc != 0 && rc != -2) return "{\"ok\":false}";
+    if (count > 64) count = 64;
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":true,\"truncated\":%s,\"channels\":[", rc == -2 ? "true" : "false");
+    for (i = 0; i < count && used < sizeof json - 256; ++i) {
+        const FlatRuntimeChannelTelemetry *c = &items[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%llu,\"variables\":%llu,\"participants\":%llu,\"waitingTasks\":%llu,\"transactionLocked\":%s,\"transactionOwner\":%llu}",
+            i ? "," : "", (unsigned long long)c->id,
+            (unsigned long long)c->variables, (unsigned long long)c->participants,
+            (unsigned long long)c->waiting_tasks, c->transaction_locked ? "true" : "false",
+            (unsigned long long)c->transaction_owner);
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
+}
+
+const char *flat_wasm_runtime_stats_json(void) {
+    static char json[32768];
+    FlatRuntimeTelemetry stats;
+    FlatRuntimeTaskTelemetry tasks[128];
+    size_t count = 0, i, used = 0;
+    int rc = flat_runtime_wasm_runtime_telemetry(&stats, tasks, 128, &count);
+    if (rc != 0 && rc != -2) return "{\"ok\":false}";
+    if (count > 128) count = 128;
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":true,\"truncated\":%s,\"lifecycle\":%d,\"activeRuns\":%llu,\"scheduleActive\":%llu,"
+        "\"tasks\":{\"total\":%llu,\"created\":%llu,\"runnable\":%llu,\"running\":%llu,\"waiting\":%llu,\"completed\":%llu,\"failed\":%llu,\"cancelled\":%llu},"
+        "\"channels\":%llu,\"queues\":%llu,\"subscriptions\":%llu,\"taskList\":[",
+        rc == -2 ? "true" : "false", stats.lifecycle,
+        (unsigned long long)stats.active_runs, (unsigned long long)stats.schedule_active,
+        (unsigned long long)stats.task_count, (unsigned long long)stats.task_created,
+        (unsigned long long)stats.task_runnable, (unsigned long long)stats.task_running,
+        (unsigned long long)stats.task_waiting, (unsigned long long)stats.task_completed,
+        (unsigned long long)stats.task_failed, (unsigned long long)stats.task_cancelled,
+        (unsigned long long)stats.channel_count, (unsigned long long)stats.queue_count,
+        (unsigned long long)stats.subscription_count);
+    for (i = 0; i < count && used < sizeof json - 512; ++i) {
+        const FlatRuntimeTaskTelemetry *t = &tasks[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"id\":%llu,\"state\":%d,\"waitingOn\":%llu,\"cancelRequested\":%s,\"timerWaiting\":%s,\"mqDelivery\":%s,\"eventHandler\":%s}",
+            i ? "," : "", (unsigned long long)t->id, t->state,
+            (unsigned long long)t->waiting_on, t->cancel_requested ? "true" : "false",
+            t->timer_waiting ? "true" : "false", t->mq_delivery ? "true" : "false",
+            t->event_handler ? "true" : "false");
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
+}
+
 const char *flat_wasm_virtual_net_stats_json(void) {
     static char json[768];
     FlatVirtualNetStats stats;
