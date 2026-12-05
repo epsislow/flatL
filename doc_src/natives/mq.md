@@ -98,7 +98,7 @@ threads. Sender and receiver waiters are FIFO. Cancelling a parked sender or
 receiver removes its waiter registration during task terminal cleanup. The
 queue remains usable after either cancellation.
 
-The focused regression `flvm#218` covers a capacity-one queue: cancellation of
+The focused regression `mq#218` covers a capacity-one queue: cancellation of
 a blocked sender, cancellation of a blocked receiver, then two competing
 producers feeding one consumer. It verifies four ACKs and zero remaining
 queue occupancy in cooperative mode and eight fresh four-worker native

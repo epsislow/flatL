@@ -1,0 +1,53 @@
+use native mq
+use native obj
+use native list
+use native task
+
+#main
+  queue = mq.create(2)
+  options = { mode: 'serial' }
+  task.spawnFor(queue, 'mq', 'message', #onMessage, options) -> subscription
+
+  mq.trySend(queue, { kind: 'first', value: 41 }) -> accepted
+  io.outln(accepted)
+  task.sleep(25)
+  mq.getNRs(queue, 10) -> nrs
+  io.outln(list.len(nrs))
+  list.get(nrs, 0) -> info
+  obj.get(info, 'messageId') -> messageId
+  obj.get(info, 'reason') -> reason
+  obj.get(info, 'attempts') -> attempts
+  obj.get(info, 'consumerTaskId') -> consumerTaskId
+  io.outln(reason)
+  io.outln(attempts)
+  io.outln(consumerTaskId)
+  ? task.stopFor(subscription)
+  mq.getById(queue, messageId) -> payload
+  obj.get(payload, 'value') -> payloadValue
+  io.outln(payloadValue)
+  mq.requeue(queue, messageId) -> requeued
+  io.outln(requeued)
+  io.outln(mq.count(queue))
+  mq.tryReceive(queue) -> delivery
+  obj.get(delivery, 'messageId') -> receivedId
+  mq.ack(queue, receivedId) -> acked
+  io.outln(acked)
+
+  task.spawnFor(queue, 'mq', 'message', #onMessage, options) -> subscription2
+  mq.trySend(queue, { kind: 'second', value: 99 }) -> accepted2
+  io.outln(accepted2)
+  task.sleep(25)
+  task.sleep(25)
+  ? task.stopFor(subscription2)
+  mq.getNRs(queue, 10) -> nrs2
+  io.outln(list.len(nrs2))
+  list.get(nrs2, 0) -> info2
+  obj.get(info2, 'messageId') -> messageId2
+  mq.discard(queue, messageId2) -> discarded
+  io.outln(discarded)
+  mq.getNRs(queue, 10) -> nrs3
+  io.outln(list.len(nrs3))
+  OK
+
+#onMessage(msg)
+  OK

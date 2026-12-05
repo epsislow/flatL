@@ -1,0 +1,5 @@
+use native sync
+
+#main
+  sync.nlLock('oneshot:cleanup')
+  OK

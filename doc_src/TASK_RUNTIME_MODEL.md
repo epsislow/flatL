@@ -204,7 +204,7 @@ Archive 276 adds `include/flat_task.h` and extends `FlatRuntime` with an owned t
 
 Task records and VMs remain runtime-owned until `flat_runtime_task_destroy()` is called. Only `CREATED` or terminal tasks may be destroyed. `flat_runtime_destroy()` now returns busy while the registry is non-empty, including when all remaining tasks are terminal. IDs are never reused. Task registry and scheduler operations are single-host-thread APIs; no cross-thread task API safety is claimed.
 
-`flvm[22]` validates two successful tasks interleaving their output with quantum one, a third task failing independently, result/state queries, explicit task destruction, runtime busy behavior, and monotonic non-reused IDs. `flvm[23]` covers C-level wait/wakeup and cancellation. `flvm[24]` covers language-level spawn/wait and wakeup after both successful and failed child completion. Channels and spawn argument binding were added in later milestones; wait-cycle detection is added in archive 282. pthread workers remain out of scope.
+`schedule[22]` validates two successful tasks interleaving their output with quantum one, a third task failing independently, result/state queries, explicit task destruction, runtime busy behavior, and monotonic non-reused IDs. `task[23]` covers C-level wait/wakeup and cancellation. `task[24]` covers language-level spawn/wait and wakeup after both successful and failed child completion. Channels and spawn argument binding were added in later milestones; wait-cycle detection is added in archive 282. pthread workers remain out of scope.
 
 
 ## 13. Archive 277 — task wait/wakeup and cancellation
@@ -221,7 +221,7 @@ int flat_runtime_task_cancel_request(FlatRuntime *, FlatTaskId id);
 
 `flat_runtime_task_cancel()` accepts `CREATED`, `RUNNABLE`, and `WAITING` tasks that are not dispatch-owned, but rejects `RUNNING` and terminal tasks. It remains a synchronous compatibility API. `flat_runtime_task_cancel_request()` publishes intent only. Repeated requests return 0, terminal tasks return 1, and invalid/unknown IDs return -1. It also returns -1 when a nonterminal task is already owned by synchronous cancellation or destruction; when scheduler-owned cancellation is already in progress (`cancel_requested` is set), repeated requests remain idempotent and return 0. For unowned CREATED/RUNNABLE/WAITING tasks, the scheduler claims cleanup before selecting more bytecode. For RUNNING tasks, the current dispatch owner checks the request after `flat_vm_step()` returns. A long native call therefore delays cancellation; the caller never destroys a running VM. VM resources and task-owned Channel state are cleaned before `CANCELLED` is published and dependants are woken. If the VM completed or failed first, that terminal result wins.
 
-`flvm[23]` covers self/unknown wait rejection, WAITING transition, wakeup after successful completion and failure, immediate wait against an already-terminal target, prevention of destroying a task with waiters, cancellation of a never-started task and a WAITING task, cancellation of a waiting target, wakeup after cancellation, cancellation after a yielded quantum, terminal result queries, and rejection of repeated/unknown cancellation. The test uses the existing `bin/run_tests` framework.
+`task[23]` covers self/unknown wait rejection, WAITING transition, wakeup after successful completion and failure, immediate wait against an already-terminal target, prevention of destroying a task with waiters, cancellation of a never-started task and a WAITING task, cancellation of a waiting target, wakeup after cancellation, cancellation after a yielded quantum, terminal result queries, and rejection of repeated/unknown cancellation. The test uses the existing `bin/run_tests` framework.
 
 The initial FlatL native integration is documented in `natives/task.md`. `task.spawn(#block, ...)` creates a child VM from the same bytecode and starts it at the named block. The target block's declared parameter names are retained in the v14 BPAR bytecode section; the positional argument count must match exactly. Values are evaluated in the parent and deep-copied into the child's private VCX and pools. Scalars, strings, LISTs, and OBJECTs are transferable; file handles are not. `task.wait(taskId)` records a scheduler dependency and yields after the native instruction completes; it does not block the OS thread or repeat the native call after wakeup. `task.state(taskId)` returns the numeric lifecycle state so code can distinguish successful, failed, and cancelled targets. These natives require a runtime-owned task context; the non-task one-shot VM APIs do not provide one. Channels, waiting-cycle detection, and pthread workers remain out of scope.
 
@@ -232,7 +232,7 @@ The initial FlatL native integration is documented in `natives/task.md`. `task.s
 
 `task.wait()` is implemented as a scheduler-aware native suspension. The runtime transitions the currently RUNNING task to WAITING; the VM completes the native instruction, advances IP, and returns a dedicated internal wait outcome. The scheduler preserves WAITING rather than treating this as an ordinary quantum yield. When the target reaches COMPLETED, FAILED, or CANCELLED, the existing wakeup path makes the waiter RUNNABLE. The native call is not replayed after resume. `task.wait()` returns BOOL true when the dependency is accepted, and `task.state()` returns the numeric public lifecycle enum.
 
-`flvm[24]` verifies that a root task spawns a child block, suspends in `task.wait`, resumes after child completion, observes the child's COMPLETED state, then waits for a second child that terminates with FAIL and observes FAILED. The test also checks the C task result records. Task natives require a runtime-owned task bridge and therefore fail outside a task scheduler. Argument passing and Channels were added in later milestones; wait-cycle detection was added in archive 282. pthread workers remain future work.
+`task[24]` verifies that a root task spawns a child block, suspends in `task.wait`, resumes after child completion, observes the child's COMPLETED state, then waits for a second child that terminates with FAIL and observes FAILED. The test also checks the C task result records. Task natives require a runtime-owned task bridge and therefore fail outside a task scheduler. Argument passing and Channels were added in later milestones; wait-cycle detection was added in archive 282. pthread workers remain future work.
 
 
 ## 14. Archive 279 — spawn argument binding
@@ -241,7 +241,7 @@ Archive 279 extends the `.fb` format to v14 with a `BPAR` section immediately fo
 
 `task.spawn(#worker, value1, value2, ...)` evaluates its expressions in the parent and requires an exact match with the target block's declared parameter count. The names are taken from the target block header, e.g. `#worker(price, label, items)`. The child receives only these named values in its initial global VCX context. Scalars and strings are copied; LIST and OBJECT values are recursively deep-copied between independent VM pools. Child-side mutation therefore does not affect the parent's value. `VAL_FILE` is deliberately rejected because file handles belong to a VM-local file table.
 
-The new `flvm[25]` integration test transfers a number, a string containing a comma, a LIST, and an OBJECT. The child mutates its LIST and OBJECT and the parent verifies its originals remain unchanged. This validates nested argument parsing, block parameter metadata round-trip, exact value isolation, and task wait/resume around a parameterized child.
+The new `task[25]` integration test transfers a number, a string containing a comma, a LIST, and an OBJECT. The child mutates its LIST and OBJECT and the parent verifies its originals remain unchanged. This validates nested argument parsing, block parameter metadata round-trip, exact value isolation, and task wait/resume around a parameterized child.
 
 
 ## 12. Runtime Channels C API (archive 280)
@@ -261,7 +261,7 @@ FlatL Channel natives and handle transfer are added in archive 281. Archive 282 
 
 ## 14. Archive 282 — wait cycles, Channel references, and logging
 
-The task wait graph has at most one outgoing edge per WAITING task. Before adding `waiter -> target`, the runtime follows `target` and each subsequent `waiting_on` edge. If the chain reaches `waiter`, the request is rejected. This catches two-task and longer cycles without allocating or changing task states. `flvm[23]` now includes a three-task cycle case.
+The task wait graph has at most one outgoing edge per WAITING task. Before adding `waiter -> target`, the runtime follows `target` and each subsequent `waiting_on` edge. If the chain reaches `waiter`, the request is rejected. This catches two-task and longer cycles without allocating or changing task states. `task[23]` now includes a three-task cycle case.
 
 Channel lifetime now tracks task references. During `task.spawn`, each direct numeric argument that exactly matches a currently registered Channel ID adds a task reference before the child is registered. Task-level Channel operations also register the calling task. References are released on completion, failure, cancellation, and task destruction. A Channel destroy from a task is allowed when all remaining references belong to that caller; host-level destroy is rejected while any task reference remains. Since IDs are plain NUMBER values, a coincidental numeric argument can conservatively pin a Channel; nested LIST/OBJECT values are not scanned.
 
@@ -278,7 +278,7 @@ The task bridge now has a distinct `retry_requested` continuation flag. This is 
 
 `task.result(taskId)` is added as a FlatL native returning an OBJECT with numeric `state`, `exitCode`, and `termination` fields plus a `diagnostic` string. It is available only for terminal tasks. The diagnostic in this FlatL object is truncated to `FLAT_INLINE_STR_MAX`; the C API `flat_runtime_task_result()` continues to return the complete `FlatVmResult`. This object is execution metadata, not a user-defined block return value.
 
-`flvm[24]` now exercises `task.result()` for successful and failed children. `flvm[30]` stresses 48 cooperative tasks and 24 independent Channels with 288 stored/read values. These tests use the existing `bin/run_tests` framework. The scheduler remains single-threaded; these changes do not establish pthread worker safety or general runtime thread safety.
+`task[24]` now exercises `task.result()` for successful and failed children. `task[30]` stresses 48 cooperative tasks and 24 independent Channels with 288 stored/read values. These tests use the existing `bin/run_tests` framework. The scheduler remains single-threaded; these changes do not establish pthread worker safety or general runtime thread safety.
 
 
 ## Archive 542 — Scheduler-aware Mutex (`sync.mx*`)
@@ -453,7 +453,7 @@ Only one host thread may drive the public `flat_runtime_schedule()` at a time. A
 
 The C API now exposes `flat_runtime_task_cancel_request()`. It returns `0` when the request is accepted or already pending, `1` when the task is terminal, and `-1` for an invalid/unknown task. The call publishes only `cancel_requested` under `scheduler_mutex`; it never touches VM state. The cooperative scheduler claims unowned requests before normal dispatch, while the current dispatch owner observes a RUNNING task's request after `flat_vm_step()` returns. The caller cannot interrupt a native call. Cancellation commit performs VM cancellation, wait-edge removal, Channel transaction rollback/reference release, terminal publication, and dependent wakeup in that order. Completion/failure wins if already reached.
 
-`flvm[40]` validates CREATED, RUNNABLE, WAITING and RUNNING requests, repeated requests, unknown and terminal IDs, completion precedence, dependent wakeup, and the running-VM safe-point boundary using a held DOM invocation gate. The current implementation scans the task registry for pending unowned requests; a dedicated worker cleanup queue, DRAIN/CANCEL shutdown, join, and pthread worker loop remain future work.
+`task[40]` validates CREATED, RUNNABLE, WAITING and RUNNING requests, repeated requests, unknown and terminal IDs, completion precedence, dependent wakeup, and the running-VM safe-point boundary using a held DOM invocation gate. The current implementation scans the task registry for pending unowned requests; a dedicated worker cleanup queue, DRAIN/CANCEL shutdown, join, and pthread worker loop remain future work.
 
 
 ## 22. Runtime shutdown lifecycle (archive 304)
@@ -515,7 +515,7 @@ This is the broker foundation only. Archive 359 does **not** yet implement FlatL
 
 The runtime subscription owns a parsed bytecode snapshot and deep-copied bound arguments. This allows the registering task and its VM to be destroyed without invalidating the handler. Every matching event is dispatched by the scheduler into a fresh normal task/VM/VCX; the event payload is parameter zero and bound arguments follow. `task.stopFor()` unregisters the subscription and discards queued events, but rejects removal while dispatch is in progress.
 
-`flvm[62]` validates native registration, native unregistration, event-first argument binding, automatic scheduler dispatch, and handler execution after the registering root task has been destroyed. This increment still uses the broker's fixed 256-event queue and parallel task creation. Serial mode, `maxActive`, configurable overflow/backpressure and real source adapters remain future work.
+`task[62]` validates native registration, native unregistration, event-first argument binding, automatic scheduler dispatch, and handler execution after the registering root task has been destroyed. This increment still uses the broker's fixed 256-event queue and parallel task creation. Serial mode, `maxActive`, configurable overflow/backpressure and real source adapters remain future work.
 
 
 ## Event-handler subscriptions and queue policies
@@ -533,7 +533,7 @@ When a queue is full, `wait` returns a backpressure result to the publisher so i
 
 `task.sleep(milliseconds)` adds a timer wait to the existing task lifecycle. The native validates a whole millisecond duration from 0 through seven days, records a monotonic deadline in the current runtime-owned task, marks it WAITING, and yields after the native instruction completes. The scheduler wakes due tasks and resumes them at the next bytecode instruction. Zero milliseconds yields once. Sleeping while holding a Channel transaction is rejected. Cooperative scheduling and the native worker pool use the same runtime-owned timer state; no per-task thread is created.
 
-`flvm#101` validates interleaving of a parent and child with different timers, zero-duration yield, elapsed wall time, invalid negative duration, and the worker-pool path.
+`task#101` validates interleaving of a parent and child with different timers, zero-duration yield, elapsed wall time, invalid negative duration, and the worker-pool path.
 
 
 ## Archive 544 — Runtime-owned Resource Locks (`sync.rl*`)
@@ -593,7 +593,7 @@ capacity, and increment `attempts` only on the next successful delivery. The
 retry decision and state transition are serialized by the queue mutex. This
 archive implements the bounded core policy only: a FlatL-level policy-setting
 native, delayed/backoff scheduling, and configurable retryable reason sets are
-not included yet. `flvm#190` covers retry below/at the attempt limit, stable ID,
+not included yet. `mq#190` covers retry below/at the attempt limit, stable ID,
 latest consumer metadata, and the non-retryable `OK`/`CANCEL` cases.
 
 ## Archive 601 — MQ delayed retry scheduler integration
@@ -618,7 +618,7 @@ policy is applied when a subsequent handler delivery reaches a terminal
 outcome. A delayed message cannot be ACKed/NACKed because it has no in-flight
 consumer owner, is not removed by READY-only drop, and continues to prevent
 queue close until it is promoted and settled or otherwise administratively
-resolved. The new focused cases are `flvm#194` and `flvm#195`.
+resolved. The new focused cases are `mq#194` and `mq#195`.
 
 ### MQ dead-letter queue core (Phase B4a)
 
@@ -648,3 +648,17 @@ and requesting this transfer are a subsequent phase.
 ## Archive 621 — FlatL task cancellation and graceful runtime shutdown natives
 
 `task.cancel(taskId)` exposes the runtime's existing request-only cancellation path to FlatL. The native publishes an idempotent request; scheduler-owned cleanup observes it at a safe point, so a RUNNING VM is never destroyed concurrently from the native caller. `task.shutdown()` requests DRAIN, closes event-subscription admission, cancels all registered event subscriptions, discards undispatched queued events, and lets already-started tasks/handlers finish. It deliberately does not force-cancel arbitrary WAITING tasks: callers may cancel individual tasks, while a host may escalate to runtime CANCEL if a hard stop is required. Completion of `#main` remains distinct from explicit application shutdown.
+
+
+## Archive 646 — runtime subsystem test suites
+
+Focused runtime tests are organized by subsystem instead of being aggregated
+under `flvm`. Use `mq` for Message Queue tests, `task` for task lifecycle and
+API tests, `schedule` for scheduler internals, and `sync` for synchronization
+primitives. The general `flvm` suite remains for VM/runtime integration and
+cross-subsystem behavior. Suite selection is independent of `categ`;
+`categ = "bench"` remains the benchmark marker.
+
+The migration preserves all case IDs and categories. Run `bin/run_tests mq`,
+`bin/run_tests task`, `bin/run_tests schedule`, or `bin/run_tests sync` to run
+one subsystem's functional regressions.

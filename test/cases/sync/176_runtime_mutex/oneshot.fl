@@ -1,0 +1,9 @@
+use native sync
+
+#main
+  mutex = sync.mxCreate()
+  sync.mxLock(mutex)
+  sync.mxUnlock(mutex)
+  -- Deliberately leave the idle runtime-owned handle open. The one-shot
+  -- scheduled adapter must release it during its own runtime teardown.
+  OK

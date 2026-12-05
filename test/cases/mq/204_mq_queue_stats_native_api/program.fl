@@ -1,0 +1,97 @@
+use native mq
+use native obj
+use native list
+use native task
+
+#main
+  queue = mq.create(4)
+  mq.trySend(queue, { value: 10 }) -> sent1
+  mq.trySend(queue, { value: 20 }) -> sent2
+  mq.stats(queue) -> readyStats
+  obj.get(readyStats, 'capacity') -> capacity1
+  obj.get(readyStats, 'ready') -> ready1
+  obj.get(readyStats, 'inFlight') -> inFlight1
+  obj.get(readyStats, 'delayed') -> delayed1
+  obj.get(readyStats, 'noReply') -> noReply1
+  obj.get(readyStats, 'total') -> total1
+  obj.get(readyStats, 'available') -> available1
+  io.outln(capacity1)
+  io.outln(ready1)
+  io.outln(inFlight1)
+  io.outln(delayed1)
+  io.outln(noReply1)
+  io.outln(total1)
+  io.outln(available1)
+
+  mq.tryReceive(queue) -> delivery
+  obj.get(delivery, 'messageId') -> messageId
+  mq.stats(queue) -> flightStats
+  obj.get(flightStats, 'ready') -> ready2
+  obj.get(flightStats, 'inFlight') -> inFlight2
+  obj.get(flightStats, 'total') -> total2
+  io.outln(ready2)
+  io.outln(inFlight2)
+  io.outln(total2)
+  mq.ack(queue, messageId) -> acked
+  mq.stats(queue) -> afterAck
+  obj.get(afterAck, 'ready') -> ready3
+  obj.get(afterAck, 'inFlight') -> inFlight3
+  obj.get(afterAck, 'total') -> total3
+  obj.get(afterAck, 'available') -> available3
+  io.outln(ready3)
+  io.outln(inFlight3)
+  io.outln(total3)
+  io.outln(available3)
+  mq.drop(queue)
+  mq.close(queue)
+
+  noReplyQueue = mq.create(2)
+  mq.setRetryPolicy(noReplyQueue, { maxAttempts: 0 })
+  options = { mode: 'serial' }
+  sub = task.spawnFor(noReplyQueue, 'mq', 'message', #onNoReply, options)
+  mq.trySend(noReplyQueue, { value: 30 }) -> sent3
+  task.sleep(25)
+  task.stopFor(sub)
+  mq.stats(noReplyQueue) -> noReplyStats
+  obj.get(noReplyStats, 'ready') -> ready4
+  obj.get(noReplyStats, 'inFlight') -> inFlight4
+  obj.get(noReplyStats, 'noReply') -> noReply4
+  obj.get(noReplyStats, 'total') -> total4
+  obj.get(noReplyStats, 'available') -> available4
+  io.outln(ready4)
+  io.outln(inFlight4)
+  io.outln(noReply4)
+  io.outln(total4)
+  io.outln(available4)
+  mq.getNRs(noReplyQueue, 1) -> nrs
+  list.get(nrs, 0) -> nr
+  obj.get(nr, 'messageId') -> nrId
+  mq.discard(noReplyQueue, nrId)
+  mq.close(noReplyQueue)
+
+  delayedQueue = mq.create(2)
+  mq.setRetryPolicy(delayedQueue, { maxAttempts: 2, retryDelay: 10000 })
+  delayedSub = task.spawnFor(delayedQueue, 'mq', 'message', #onFail, options)
+  mq.trySend(delayedQueue, { value: 40 }) -> sent4
+  task.sleep(25)
+  task.stopFor(delayedSub)
+  mq.stats(delayedQueue) -> delayedStats
+  obj.get(delayedStats, 'ready') -> ready5
+  obj.get(delayedStats, 'inFlight') -> inFlight5
+  obj.get(delayedStats, 'delayed') -> delayed5
+  obj.get(delayedStats, 'noReply') -> noReply5
+  obj.get(delayedStats, 'total') -> total5
+  obj.get(delayedStats, 'available') -> available5
+  io.outln(ready5)
+  io.outln(inFlight5)
+  io.outln(delayed5)
+  io.outln(noReply5)
+  io.outln(total5)
+  io.outln(available5)
+  OK
+
+#onNoReply(message)
+  OK
+
+#onFail(message)
+  FAIL

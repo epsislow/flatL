@@ -1,0 +1,7 @@
+suite = "mq"
+id = 180
+desc = "MQ runtime registry owns bounded queues and exposes runtime-scoped operations and close lifecycle"
+kind = "exec"
+cmd = "make -s test-mq-runtime TEST_BIN={tmp}/mq_runtime_test && {tmp}/mq_runtime_test"
+expect_exit = 0
+stdout_contains = "mq-runtime-registry-ok"

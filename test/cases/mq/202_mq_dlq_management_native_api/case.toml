@@ -1,0 +1,7 @@
+suite = "mq"
+id = 202
+desc = "FlatL MQ DLQ management APIs list and inspect dead letters, recover into another queue, and discard"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_dlq_management_native_api.fb {root}/test/cases/mq/202_mq_dlq_management_native_api/program.fl && make -s test-mq-dlq-management-native-api TEST_BIN={tmp}/mq_dlq_management_native_api_test && {tmp}/mq_dlq_management_native_api_test {tmp}/mq_dlq_management_native_api.fb"
+expect_exit = 0
+stdout_contains = "mq-dlq-management-native-api-ok"

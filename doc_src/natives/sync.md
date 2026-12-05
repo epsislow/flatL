@@ -549,7 +549,7 @@ the general runtime (`flvm`) suite:
 
 ```bash
 bin/run_tests sync -v
-bin/run_tests 'sync[1-32]' -v -e
+bin/run_tests sync -v -e
 ```
 
 Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
@@ -563,9 +563,12 @@ Cases live under `test/cases/sync/`: `001_mutex`, `002_named_lock`,
 `023_barrier_panic_wake_all`, `024_barrier_cancel_waiter`, and
 `025_barrier_close_active`, `026_barrier_stress_4`, `027_barrier_stress_8`,
 `028_barrier_stress_16`, `029_barrier_multiple_cohorts`,
-`030_barrier_rwlock_wait_chain`, `031_barrier_rwlock_real_cycle`, and
-`032_barrier_wasm_cooperative`. The Barrier tests cover
-the typed wait-graph foundation, isolated state machine, and public
+`030_barrier_rwlock_wait_chain`, `031_barrier_rwlock_real_cycle`,
+`032_barrier_wasm_cooperative`, `033_barrier_close_live_participant`,
+`176_runtime_mutex`,
+`177_runtime_named_lock`, and `178_runtime_resource_lock`. The final three are
+additional runtime integration checks for the Phase I lock primitives. The
+Barrier tests cover the typed wait-graph foundation, isolated state machine, and public
 `brCreate`/`brWait` scheduler rendezvous with two reusable generations in
 cooperative and native worker-pool modes. `sync#022` covers observer probes, participant FAIL, BROKEN propagation and safe close; `sync#023` covers PANIC fan-out to multiple parked waiters; `sync#024` covers cancellation of a participant parked in `brWait` under the native worker-pool; `sync#025` proves an ACTIVE `brClose` failure is non-mutating and reports `sync.br.close-busy`. The suite is extended as new `sync` primitives are implemented.
 

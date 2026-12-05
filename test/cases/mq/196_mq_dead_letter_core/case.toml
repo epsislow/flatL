@@ -1,0 +1,7 @@
+suite = "mq"
+id = 196
+desc = "MQ dead-letter transfer preserves identity and payload and falls back to NO_REPLY when the destination is full"
+kind = "exec"
+cmd = "make -s test-mq-dead-letter-core TEST_BIN={tmp}/mq_dead_letter_core_test && {tmp}/mq_dead_letter_core_test"
+expect_exit = 0
+stdout_contains = "mq-dead-letter-core-ok"

@@ -1,0 +1,7 @@
+suite = "mq"
+id = 182
+desc = "MQ tryReceive returns a messageId/payload envelope and null when empty"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_try_receive.fb {root}/test/cases/mq/182_mq_try_receive/program.fl && make -s test-mq-try-receive TEST_BIN={tmp}/mq_try_receive_test && {tmp}/mq_try_receive_test {tmp}/mq_try_receive.fb"
+expect_exit = 0
+stdout_contains = "true\n1\n2\ncreated\n123\n0"

@@ -399,6 +399,10 @@ bin/run_tests
 bin/run_tests -h
 bin/run_tests --list         # suite names + case counts (no run)
 bin/run_tests flatl -v
+bin/run_tests mq -v -e       # Message Queue regressions
+bin/run_tests task -v -e     # task lifecycle/API regressions
+bin/run_tests schedule -v -e # scheduler regressions
+bin/run_tests sync -v -e     # synchronization primitives
 bin/run_tests e2e[1-7] flc -v -e
 bin/run_tests -w 20          # wrap progress dots (default: 40 per line)
 ```

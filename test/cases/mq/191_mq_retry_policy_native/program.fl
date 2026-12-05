@@ -1,0 +1,10 @@
+use native mq
+
+#main
+  queue = mq.create(2)
+  mq.setRetryPolicy(queue, { maxAttempts: 2, retryDelay: 10, backoff: 2, maxRetryDelay: 50 }) -> configured
+  io.outln(configured)
+  mq.setRetryPolicy(queue, { maxAttempts: 0 }) -> disabled
+  io.outln(disabled)
+  mq.close(queue)
+  OK

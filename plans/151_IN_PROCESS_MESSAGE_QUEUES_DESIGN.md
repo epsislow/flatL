@@ -942,3 +942,12 @@ pending.
 Validation: `bin/run_tests flvm[221] -v -e` PASS (1/1). The test runs 64
 fresh worker-pool runtimes and checks both ACK-before-cancel and
 cancel-before-ACK outcomes in every runtime.
+
+
+## 19. Archive 646 — MQ suite separation
+
+The MQ regression cases have been moved from the general `flvm` suite into
+`mq`. Their case IDs are preserved (179–211 and 215–221), and their case
+directories now live under `test/cases/mq/`. Run the full MQ set with
+`bin/run_tests mq -v -e`. The `categ` values are unchanged; this is test-suite
+organization only and does not change MQ runtime behavior or public APIs.

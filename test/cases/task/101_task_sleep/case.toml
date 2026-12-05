@@ -1,0 +1,7 @@
+suite = "task"
+id = 101
+desc = "task.sleep suspends and resumes tasks through cooperative and worker schedulers"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/task_sleep.fb {root}/test/cases/task/101_task_sleep/program.fl && {root}/bin/flc -o {tmp}/task_sleep_invalid.fb {root}/test/cases/task/101_task_sleep/invalid_sleep.fl && {root}/bin/flc -o {tmp}/task_sleep_channel_locked.fb {root}/test/cases/task/101_task_sleep/sleep_channel_locked.fl && make -s test-task-sleep TEST_BIN={tmp}/task_sleep_test && {tmp}/task_sleep_test {tmp}/task_sleep.fb {tmp}/task_sleep_invalid.fb {tmp}/task_sleep_channel_locked.fb"
+expect_exit = 0
+stdout_contains = "task-sleep-ok"

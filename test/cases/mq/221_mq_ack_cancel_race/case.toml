@@ -1,0 +1,7 @@
+suite = "mq"
+id = 221
+desc = "MQ ACK settlement and task cancellation race preserve exactly one terminal delivery outcome"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_ack_cancel_race.fb {root}/test/cases/mq/221_mq_ack_cancel_race/program.fl && make -s test-mq-ack-cancel-race TEST_BIN={tmp}/mq_ack_cancel_race_test && {tmp}/mq_ack_cancel_race_test {tmp}/mq_ack_cancel_race.fb"
+expect_exit = 0
+stdout_contains = "mq-ack-cancel-race-ok"

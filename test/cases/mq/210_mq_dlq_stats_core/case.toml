@@ -1,0 +1,7 @@
+suite = "mq"
+id = 210
+desc = "MQ DLQ statistics track arrivals, pending entries, requeues and discards"
+kind = "exec"
+cmd = "make -s test-mq-dlq-stats-core TEST_BIN={tmp}/mq_dlq_stats_core_test && {tmp}/mq_dlq_stats_core_test"
+expect_exit = 0
+stdout_contains = "mq-dlq-stats-core-ok"

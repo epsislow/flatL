@@ -1,0 +1,7 @@
+suite = "mq"
+id = 184
+desc = "MQ spawnFor automatically dispatches a standard envelope to its handler"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_spawnfor_delivery.fb {root}/test/cases/mq/184_mq_spawnfor_delivery/program.fl && make -s test-mq-spawnfor-delivery TEST_BIN={tmp}/mq_spawnfor_delivery_test && {tmp}/mq_spawnfor_delivery_test {tmp}/mq_spawnfor_delivery.fb"
+expect_exit = 0
+stdout_contains = "mq-spawnfor-delivery-ok"

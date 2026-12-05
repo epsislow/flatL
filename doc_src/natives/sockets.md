@@ -784,7 +784,7 @@ It creates a `FlatRuntime`, starts a root task and child tasks, checks `sockets.
 bin/run_tests 'flvm[94]' -v -e
 ```
 
-The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-105]` range. Aggregate outbound-budget recovery across multi-peer shutdown is covered by `flvm#104`; deterministic per-peer close-all retry is covered by `flvm#103`; runtime teardown with queued output and an in-flight I/O callback is covered by `flvm#105`. The request/ACK protocol and per-peer Channel cleanup are covered by `flvm#102`; scheduler timers are covered by `flvm#101`. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
+The WebSocket server registry, transport and event bridge are covered by the focused `flvm[85-105]` range. Aggregate outbound-budget recovery across multi-peer shutdown is covered by `flvm#104`; deterministic per-peer close-all retry is covered by `flvm#103`; runtime teardown with queued output and an in-flight I/O callback is covered by `flvm#105`. The request/ACK protocol and per-peer Channel cleanup are covered by `flvm#102`; scheduler timers are covered by `task#101`. These tests run through the repository's `bin/run_tests` framework. A standalone `bin/flvm` or `bin/flatl crun` invocation does not install the runtime socket task bridge.
 
 
 ### Runtime teardown versus graceful WebSocket shutdown

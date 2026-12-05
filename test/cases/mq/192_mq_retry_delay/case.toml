@@ -1,0 +1,7 @@
+suite = "mq"
+id = 192
+desc = "MQ delayed retries use monotonic deadlines, preserve capacity and ID, and do not block fresh READY messages"
+kind = "exec"
+cmd = "make -s test-mq-retry-delay TEST_BIN={tmp}/mq_retry_delay_test && {tmp}/mq_retry_delay_test"
+expect_exit = 0
+stdout_contains = "mq-retry-delay-ok"

@@ -1,0 +1,57 @@
+use native mq
+use native obj
+use native list
+use native task
+
+#main
+  source = mq.create(4)
+  dead = mq.create(1)
+  mq.setDeadLetterQueue(source, dead) -> configured
+  io.outln(configured)
+  mq.setRetryPolicy(source, { maxAttempts: 0 }) -> retryDisabled
+  io.outln(retryDisabled)
+
+  options = { mode: 'serial' }
+  failSub = task.spawnFor(source, 'mq', 'message', #onFail, options)
+  mq.trySend(source, { kind: 'automatic', value: 11 }) -> accepted
+  io.outln(accepted)
+  task.sleep(25)
+  ? task.stopFor(failSub)
+  io.outln(mq.count(source))
+  io.outln(mq.count(dead))
+
+  noReplySub = task.spawnFor(source, 'mq', 'message', #onNoReply, options)
+  mq.trySend(source, { kind: 'manual', value: 22 }) -> accepted2
+  io.outln(accepted2)
+  task.sleep(25)
+  ? task.stopFor(noReplySub)
+  mq.getNRs(source, 10) -> nrs
+  io.outln(list.len(nrs))
+  list.get(nrs, 0) -> info
+  obj.get(info, 'messageId') -> messageId
+  mq.deadLetter(source, messageId) -> blocked
+  io.outln(blocked)
+  mq.getNRs(source, 10) -> remaining
+  io.outln(list.len(remaining))
+
+  mq.tryReceive(dead) -> first
+  obj.get(first, 'messageId') -> firstId
+  mq.ack(dead, firstId) -> ack1
+  mq.deadLetter(source, messageId) -> transferred
+  io.outln(transferred)
+  io.outln(mq.count(source))
+  io.outln(mq.count(dead))
+  mq.tryReceive(dead) -> second
+  obj.get(second, 'messageId') -> secondId
+  mq.ack(dead, secondId) -> ack2
+  io.outln(ack1)
+  io.outln(ack2)
+  mq.close(source)
+  mq.close(dead)
+  OK
+
+#onFail(msg)
+  FAIL
+
+#onNoReply(msg)
+  OK

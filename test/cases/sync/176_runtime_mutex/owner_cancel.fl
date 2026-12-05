@@ -1,0 +1,24 @@
+use native task
+use native sync
+
+#main
+  mutex = sync.mxCreate()
+  owner = task.spawn(#owner, mutex)
+  waiter = task.spawn(#waiter, mutex)
+  task.wait(owner)
+  task.wait(waiter)
+  sync.mxClose(mutex)
+  OK
+
+#owner(mutex)
+  sync.mxLock(mutex)
+  task.sleep(5000)
+  sync.mxUnlock(mutex)
+  OK
+
+#waiter(mutex)
+  sync.mxLock(mutex)
+  state = sync.mxState(mutex)
+  sync.mxRecover(mutex)
+  sync.mxUnlock(mutex)
+  OK

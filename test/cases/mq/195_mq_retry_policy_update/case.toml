@@ -1,0 +1,7 @@
+suite = "mq"
+id = 195
+desc = "MQ policy updates preserve already delayed retries and apply new limits on subsequent terminal outcomes"
+kind = "exec"
+cmd = "make -s test-mq-retry-policy-update TEST_BIN={tmp}/mq_retry_policy_update_test && {tmp}/mq_retry_policy_update_test"
+expect_exit = 0
+stdout_contains = "mq-retry-policy-update-ok"

@@ -1,0 +1,7 @@
+suite = "mq"
+id = 197
+desc = "MQ runtime configures automatic dead-letter targets, rejects cycles, and protects referenced queues"
+kind = "exec"
+cmd = "make -s test-mq-dead-letter-runtime TEST_BIN={tmp}/mq_dead_letter_runtime_test && {tmp}/mq_dead_letter_runtime_test"
+expect_exit = 0
+stdout_contains = "mq-dead-letter-runtime-ok"

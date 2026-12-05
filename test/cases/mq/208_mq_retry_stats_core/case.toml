@@ -1,0 +1,7 @@
+suite = "mq"
+id = 208
+desc = "MQ retry statistics track scheduled, pending, promoted and exhausted retries"
+kind = "exec"
+cmd = "make -s test-mq-retry-stats-core TEST_BIN={tmp}/mq_retry_stats_core_test && {tmp}/mq_retry_stats_core_test"
+expect_exit = 0
+stdout_contains = "mq-retry-stats-core-ok"

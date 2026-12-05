@@ -1,0 +1,7 @@
+suite = "mq"
+id = 217
+desc = "MQ handles passed to child tasks are retained until terminal cleanup and prevent premature close"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_task_handle_refs.fb {root}/test/cases/mq/217_mq_task_handle_refs/program.fl && make -s test-mq-task-handle-refs TEST_BIN={tmp}/mq_task_handle_refs_test && {tmp}/mq_task_handle_refs_test {tmp}/mq_task_handle_refs.fb"
+expect_exit = 0
+stdout_contains = "mq-task-handle-refs-test-ok"

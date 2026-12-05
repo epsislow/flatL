@@ -1,0 +1,7 @@
+suite = "mq"
+id = 220
+desc = "MQ message, payload-copy, consumer-counter and cross-queue transfer allocation failures roll back atomically and preserve queue usability"
+kind = "exec"
+cmd = "make -s test-mq-allocation-failures TEST_BIN={tmp}/mq_allocation_failures_test && {tmp}/mq_allocation_failures_test"
+expect_exit = 0
+stdout_contains = "mq-allocation-failures-ok"

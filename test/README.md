@@ -5,7 +5,7 @@ the general runtime (`flvm`) suite:
 
 ```sh
 bin/run_tests sync -v
-bin/run_tests 'sync[1-32]' -v -e
+bin/run_tests sync -v -e
 ```
 
 | ID | Primitive | Coverage |
@@ -42,21 +42,48 @@ bin/run_tests 'sync[1-32]' -v -e
 | 030 | Barrier/RWLock acyclic wait chain | Cross-cohort dependency chain through an RWLock writer is accepted without false deadlock detection |
 | 031 | Barrier/RWLock real cycle | A real RWLock-owner/Barrier-cohort cycle is rejected with `sync.br.deadlock`; the survivor recovers and completes |
 | 032 | Barrier portability | Two reusable Barrier generations execute through the Emscripten single-thread/no-pthreads shim and runtime teardown |
+| 033 | Barrier close with live participant | A BROKEN Barrier cannot close while a registered participant remains live, even before arrival or parking |
+| 176 | Runtime Mutex integration | Scheduler-aware FIFO handoff, worker-pool contention, poison recovery, task reference lifetime and cancellation cleanup |
+| 177 | Runtime Named Lock integration | Runtime-wide named ownership, FIFO waits, try-lock, ownership checks, Channel transaction guard and cleanup |
+| 178 | Runtime Resource Lock integration | Atomic namespace/key acquisition, conflict-aware FIFO, try-lock, partial unlock, typed keys and worker contention |
 
-## Message Queue suite coverage
+## Runtime subsystem suites
 
-The MQ cases are part of the `flvm` suite and can be run independently:
+Dedicated runtime regressions are grouped by subsystem, independently of the
+`categ` field. Run them with:
 
 ```sh
-bin/run_tests 'flvm[179-218]' -v -e
+bin/run_tests mq -v -e
+bin/run_tests task -v -e
+bin/run_tests schedule -v -e
+bin/run_tests sync -v -e
 ```
 
-The MQ range covers bounded storage, runtime ownership, ACK/NACK and NO_REPLY,
-retry/DLQ administration, statistics, blocking send/receive, typed wait-graph
-deadlock detection, task-held queue references, and the focused concurrency
-hardening case. `flvm#218` exercises blocked sender/receiver cancellation and
-two competing producers against one bounded queue in cooperative mode and
-eight repeated native worker-pool runtimes.
+### Message Queue suite (`mq`)
+
+The 40 MQ cases preserve their original IDs (179–211 and 215–221). They cover
+bounded storage, runtime ownership, ACK/NACK and NO_REPLY, retry/DLQ
+administration, statistics, blocking send/receive, typed wait-graph deadlock
+detection, task-held queue references, allocation-failure rollback,
+competing consumers, and ACK/cancellation settlement.
+
+### Task suite (`task`)
+
+The 16 task cases preserve their original IDs: 23–25, 30, 40, 57, 62, 64,
+66–70, 101, 213 and 214. They cover cooperative wait/cancel, spawn arguments,
+task stress, panic handling in spawned VMs, event subscriptions and dispatch
+options, sleep, cancellation and shutdown.
+
+### Scheduler suite (`schedule`)
+
+The three scheduler cases preserve IDs 22, 37 and 38 and cover cooperative
+scheduling, ready-queue synchronization and scheduler dispatch ownership.
+
+The `sync` suite retains its original 32 primitive tests and includes runtime
+Mutex/Named Lock/Resource Lock integration cases at IDs 176–178. The `flvm`
+suite remains the home for general VM/runtime and cross-subsystem integration
+coverage. `categ` remains orthogonal: benchmark cases use `categ = "bench"`
+regardless of their suite.
 
 # Tests
 

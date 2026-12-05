@@ -4367,3 +4367,33 @@ sanitizers and WASM/browser validation remain pending.
 
 Validation: `bin/run_tests flvm[221] -v -e` PASS (1/1). Broader MQ regression,
 sanitizer and WASM/browser validation remain pending.
+
+
+## Archive 646 — Runtime test suite organization
+
+- Split dedicated runtime subsystem regressions out of the general `flvm`
+  suite without changing runtime implementation or public APIs.
+- Added/used the suites `mq`, `task`, and `schedule`; added the three runtime
+  lock integration cases to the existing `sync` suite.
+- Preserved every original case ID and every `categ` value. MQ cases are now
+  `mq` (40 cases); task cases are `task` (16); scheduler cases are `schedule`
+  (3); synchronization is `sync` (36). General/cross-subsystem tests remain
+  under `flvm`.
+- Moved case directories to match their suite names and updated explicit
+  Makefile source paths. Updated test and runtime documentation.
+- No benchmark was added or moved; `categ = "bench"` remains independent of
+  suite names.
+
+Validation:
+- `bin/run_tests mq -v -e`: PASS (40/40).
+- `bin/run_tests task -v -e`: PASS (16/16).
+- `bin/run_tests schedule -v -e`: PASS (3/3).
+- `sync[1-15]`: PASS (15/15); `sync[16-31]`: PASS (16/16); `sync[32]`:
+  PASS (1/1); `sync[33,176-178]`: PASS (4/4). All 36 synchronization cases
+  passed in bounded runs. A monolithic `bin/run_tests sync` invocation did not
+  finish within the execution window, so no single-run full-suite PASS is
+  claimed.
+- `make -j2`: PASS; `make docs`: PASS (85 sections); `bin/run_tests --list`
+  reports `mq` 40, `task` 16, `schedule` 3 and `sync` 36.
+- Case-path audit: no missing case paths in `case.toml` references.
+- The full general `flvm` suite was not run. No benchmark was run or added.

@@ -1,0 +1,7 @@
+suite = "mq"
+id = 207
+desc = "FlatL mq.consumerStats returns cumulative per-consumer counters"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_consumer_stats.fb {root}/examples/mq_consumer_stats.fl && make -s test-mq-consumer-stats-native-api TEST_BIN={tmp}/mq_consumer_stats_test && {tmp}/mq_consumer_stats_test {tmp}/mq_consumer_stats.fb"
+expect_exit = 0
+stdout_contains = "mq-consumer-stats-native-api-ok"

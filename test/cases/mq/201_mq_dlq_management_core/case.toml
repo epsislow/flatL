@@ -1,0 +1,7 @@
+suite = "mq"
+id = 201
+desc = "MQ DLQ management core lists metadata, inspects payload, atomically recovers to another queue and discards safely"
+kind = "exec"
+cmd = "make -s test-mq-dlq-management-core TEST_BIN={tmp}/mq_dlq_management_core_test && {tmp}/mq_dlq_management_core_test"
+expect_exit = 0
+stdout_contains = "mq-dlq-management-core-ok"

@@ -1,0 +1,20 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(2)
+  child = task.spawn(#child_close, queue)
+  task.wait(child)
+  result = task.result(child)
+  obj.get(result, 'diagnostic') -> diagnostic
+  io.outln(diagnostic)
+  # The child reference must have been released at terminal cleanup.
+  mq.close(queue)
+  io.outln('mq-task-handle-refs-ok')
+  OK
+
+#child_close(queue)
+  # The parent still owns the queue handle, so child close must be busy.
+  mq.close(queue)
+  OK

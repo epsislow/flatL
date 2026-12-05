@@ -1,0 +1,52 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queueA = mq.create(1)
+  queueB = mq.create(1)
+
+  consumerA = task.spawn(#consumer_a, queueA, queueB)
+  consumerB = task.spawn(#consumer_b, queueA, queueB)
+  task.sleep(5)
+
+  # Each consumer claims one message and then waits on the other queue.
+  mq.send(queueA, { initial: 'A' })
+  task.sleep(5)
+  mq.send(queueB, { initial: 'B' })
+  task.sleep(5)
+
+  # These senders wait for capacity held by the two consumers. The second
+  # sender closes the cross-queue dependency cycle and must fail as deadlock.
+  senderA = task.spawn(#blocked_sender, queueA)
+  task.sleep(5)
+  senderB = task.spawn(#blocked_sender, queueB)
+  task.wait(senderB)
+
+  result = task.result(senderB)
+  obj.get(result, 'diagnostic') -> diagnostic
+  io.outln(diagnostic)
+
+  task.cancel(consumerA)
+  task.cancel(consumerB)
+  task.cancel(senderA)
+  task.wait(consumerA)
+  task.wait(consumerB)
+  task.wait(senderA)
+
+  io.outln('mq-wait-graph-deadlock-ok')
+  OK
+
+#consumer_a(queueA, queueB)
+  delivery = mq.receive(queueA)
+  mq.receive(queueB)
+  OK
+
+#consumer_b(queueA, queueB)
+  delivery = mq.receive(queueB)
+  mq.receive(queueA)
+  OK
+
+#blocked_sender(queue)
+  mq.send(queue, { blocked: true })
+  OK
