@@ -177,6 +177,10 @@ Argument lists must be empty `()`. Extra arguments → **`mem.<fn>.args`** (e.g.
 | STRING REF **pool** (shared, all contexts) | `mem.strref_used()`, `mem.strref_max()`, `mem.strref_avail()` |
 | LIST / OBJECT **live** values (shared) | `mem.list_*`, `mem.object_*` |
 
+### Pool metadata allocation
+
+The STRING REF and LIST / OBJECT pools keep their existing maximum live-slot limits, but their slot metadata is allocated **on demand**. A new VM does not reserve all 4096 STRING REF slots, 2048 LIST slots, or 256 OBJECT slots at startup. The internal slot tables grow as needed, while slot IDs remain stable; LIST and OBJECT slot bodies are separately allocated so table growth does not invalidate a body pointer held by an in-progress operation. The maximums below are capacity ceilings, not startup reservations.
+
 Full ceilings: [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) §4–5 (`FLAT_POOL_MAX_TOTAL` **64 MiB** owned string data, **4096** REF slots, **2048** live lists / **256** objects, **1024** list elements each, …). See also [`vcx.md`](./vcx.md) § *VCX capacity vs value payload*.
 
 ### LIST / OBJECT pools

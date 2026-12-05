@@ -1,0 +1,9 @@
+suite = "values"
+id = 10
+desc = "dynamic string and collection pool metadata growth preserves values and stable slot bodies"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "dynamic string slot twelve is longer than inline storage\nstable body pointer\nnested list growth"

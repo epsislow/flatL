@@ -4619,3 +4619,13 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   FLEditor manifest validation PASS.
 - Documentation/examples/tests only: no runtime implementation or public
   native API changed. Details: [Plan 162](162_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH8.md).
+
+## Archive 659 — Dynamic value-pool metadata allocation
+
+- Replaced eager fixed-size STRING REF slot/free-list arrays with dynamically grown metadata tables.
+- Replaced eager fixed-size LIST / OBJECT slot metadata arrays with on-demand tables, preserving existing slot ceilings.
+- LIST / OBJECT bodies are individually allocated to keep body pointers stable when metadata directories grow during nested COW operations.
+- Memory allocator statistics now account for dynamically allocated pool metadata and per-slot body structures.
+- Added `values[010]` regression coverage for string, nested OBJECT, and nested LIST growth.
+- Updated `mem.md` to clarify that slot maximums are ceilings, not startup reservations.
+- Validation: `make -j2`; `bin/run_tests list obj values mem -v -e`.

@@ -24,36 +24,91 @@ typedef struct {
 } ObjBody;
 
 struct FlatCollectionPool {
-    ListBody lists[FLAT_COLL_MAX_LISTS];
-    int list_bind[FLAT_COLL_MAX_LISTS];
-    unsigned char list_active[FLAT_COLL_MAX_LISTS];
-    int list_free[FLAT_COLL_MAX_LISTS];
+    ListBody **lists;
+    int *list_bind;
+    unsigned char *list_active;
+    int *list_free;
     int list_free_n;
-    unsigned char list_sh_valid[FLAT_COLL_MAX_LISTS];
-    unsigned char list_sh_rect[FLAT_COLL_MAX_LISTS];
-    unsigned char list_sh_rank[FLAT_COLL_MAX_LISTS];
-    unsigned char list_sh_dims_n[FLAT_COLL_MAX_LISTS];
-    uint16_t list_sh_dims[FLAT_COLL_MAX_LISTS][FLAT_LIST_TYPED_MAX_RANK];
-    unsigned char list_sh_elem_kind[FLAT_COLL_MAX_LISTS];
-    unsigned char list_sh_elem_known[FLAT_COLL_MAX_LISTS];
-    unsigned char list_sh_source[FLAT_COLL_MAX_LISTS];
+    int list_capacity;
+    unsigned char *list_sh_valid;
+    unsigned char *list_sh_rect;
+    unsigned char *list_sh_rank;
+    unsigned char *list_sh_dims_n;
+    uint16_t (*list_sh_dims)[FLAT_LIST_TYPED_MAX_RANK];
+    unsigned char *list_sh_elem_kind;
+    unsigned char *list_sh_elem_known;
+    unsigned char *list_sh_source;
 
-    ObjBody objects[FLAT_COLL_MAX_OBJECTS];
-    int obj_bind[FLAT_COLL_MAX_OBJECTS];
-    unsigned char obj_active[FLAT_COLL_MAX_OBJECTS];
-    int obj_free[FLAT_COLL_MAX_OBJECTS];
+    ObjBody **objects;
+    int *obj_bind;
+    unsigned char *obj_active;
+    int *obj_free;
     int obj_free_n;
+    int obj_capacity;
 
     FlatMemLiveStats *live;
     FlatMemAllocatorStats *allocator_stats;
 };
 
+static int list_reserve(FlatCollectionPool *p, int need) {
+    int cap = p->list_capacity ? p->list_capacity : 4;
+    ListBody **lists; int *binds, *free_ids;
+    unsigned char *active, *valid, *rect, *rank, *dims_n, *kind, *known, *source;
+    uint16_t (*dims)[FLAT_LIST_TYPED_MAX_RANK];
+    size_t oldb, newb;
+    if (need <= p->list_capacity) return 0;
+    while (cap < need) { if (cap > FLAT_COLL_MAX_LISTS / 2) { cap = FLAT_COLL_MAX_LISTS; break; } cap *= 2; }
+    if (cap < need || cap > FLAT_COLL_MAX_LISTS) return -1;
+    lists=calloc((size_t)cap,sizeof(*lists)); binds=calloc((size_t)cap,sizeof(*binds));
+    free_ids=malloc((size_t)cap*sizeof(*free_ids)); active=calloc((size_t)cap,1);
+    valid=calloc((size_t)cap,1); rect=calloc((size_t)cap,1); rank=calloc((size_t)cap,1);
+    dims_n=calloc((size_t)cap,1); dims=calloc((size_t)cap,sizeof(*dims));
+    kind=calloc((size_t)cap,1); known=calloc((size_t)cap,1); source=calloc((size_t)cap,1);
+    if (!lists||!binds||!free_ids||!active||!valid||!rect||!rank||!dims_n||!dims||!kind||!known||!source) goto fail;
+    if (p->list_capacity) {
+#define CPY(dst,src,type) memcpy((dst),(src),(size_t)p->list_capacity*sizeof(type))
+        CPY(lists,p->lists,ListBody *); CPY(binds,p->list_bind,int); CPY(active,p->list_active,unsigned char);
+        CPY(valid,p->list_sh_valid,unsigned char); CPY(rect,p->list_sh_rect,unsigned char);
+        CPY(rank,p->list_sh_rank,unsigned char); CPY(dims_n,p->list_sh_dims_n,unsigned char);
+        CPY(dims,p->list_sh_dims,uint16_t[FLAT_LIST_TYPED_MAX_RANK]);
+        CPY(kind,p->list_sh_elem_kind,unsigned char); CPY(known,p->list_sh_elem_known,unsigned char);
+        CPY(source,p->list_sh_source,unsigned char);
+#undef CPY
+    }
+    if (p->list_free_n) memcpy(free_ids,p->list_free,(size_t)p->list_free_n*sizeof(int));
+    oldb=(size_t)p->list_capacity*(sizeof(ListBody *)+sizeof(int)*2+sizeof(unsigned char)*8+sizeof(uint16_t)*FLAT_LIST_TYPED_MAX_RANK);
+    newb=(size_t)cap*(sizeof(ListBody *)+sizeof(int)*2+sizeof(unsigned char)*8+sizeof(uint16_t)*FLAT_LIST_TYPED_MAX_RANK);
+    free(p->lists);free(p->list_bind);free(p->list_active);free(p->list_free);free(p->list_sh_valid);free(p->list_sh_rect);free(p->list_sh_rank);free(p->list_sh_dims_n);free(p->list_sh_dims);free(p->list_sh_elem_kind);free(p->list_sh_elem_known);free(p->list_sh_source);
+    p->lists=lists;p->list_bind=binds;p->list_active=active;p->list_free=free_ids;p->list_sh_valid=valid;p->list_sh_rect=rect;p->list_sh_rank=rank;p->list_sh_dims_n=dims_n;p->list_sh_dims=dims;p->list_sh_elem_kind=kind;p->list_sh_elem_known=known;p->list_sh_source=source;p->list_capacity=cap;
+    flat_mem_allocator_resize(p->allocator_stats,FLAT_MEM_ALLOC_COLLECTION,oldb,newb);
+    return 0;
+fail:
+    free(lists);free(binds);free(free_ids);free(active);free(valid);free(rect);free(rank);free(dims_n);free(dims);free(kind);free(known);free(source);
+    flat_mem_allocator_fail(p->allocator_stats); return -1;
+}
+
+static int obj_reserve(FlatCollectionPool *p, int need) {
+    int cap=p->obj_capacity?p->obj_capacity:4; ObjBody **objects; int *binds,*free_ids; unsigned char *active;
+    size_t oldb,newb;
+    if (need<=p->obj_capacity) return 0;
+    while(cap<need){if(cap>FLAT_COLL_MAX_OBJECTS/2){cap=FLAT_COLL_MAX_OBJECTS;break;}cap*=2;}
+    if(cap<need||cap>FLAT_COLL_MAX_OBJECTS)return -1;
+    objects=calloc((size_t)cap,sizeof(*objects));binds=calloc((size_t)cap,sizeof(*binds));free_ids=malloc((size_t)cap*sizeof(*free_ids));active=calloc((size_t)cap,1);
+    if(!objects||!binds||!free_ids||!active){free(objects);free(binds);free(free_ids);free(active);flat_mem_allocator_fail(p->allocator_stats);return -1;}
+    if(p->obj_capacity){memcpy(objects,p->objects,(size_t)p->obj_capacity*sizeof(*objects));memcpy(binds,p->obj_bind,(size_t)p->obj_capacity*sizeof(*binds));memcpy(active,p->obj_active,(size_t)p->obj_capacity);}
+    if(p->obj_free_n)memcpy(free_ids,p->obj_free,(size_t)p->obj_free_n*sizeof(int));
+    oldb=(size_t)p->obj_capacity*(sizeof(ObjBody *)+sizeof(int)*2+sizeof(unsigned char));newb=(size_t)cap*(sizeof(ObjBody *)+sizeof(int)*2+sizeof(unsigned char));
+    free(p->objects);free(p->obj_bind);free(p->obj_active);free(p->obj_free);
+    p->objects=objects;p->obj_bind=binds;p->obj_active=active;p->obj_free=free_ids;p->obj_capacity=cap;
+    flat_mem_allocator_resize(p->allocator_stats,FLAT_MEM_ALLOC_COLLECTION,oldb,newb);return 0;
+}
+
 static int list_slot_valid(const FlatCollectionPool *pool, uint32_t id) {
-    return pool && id < (uint32_t)FLAT_COLL_MAX_LISTS && pool->list_active[id];
+    return pool && id < (uint32_t)pool->list_capacity && pool->list_active[id];
 }
 
 static int obj_slot_valid(const FlatCollectionPool *pool, uint32_t id) {
-    return pool && id < (uint32_t)FLAT_COLL_MAX_OBJECTS && pool->obj_active[id];
+    return pool && id < (uint32_t)pool->obj_capacity && pool->obj_active[id];
 }
 
 static void elem_bind(FlatCollectionPool *pool, FlatStringPool *str_pool, const FlatValue *v) {
@@ -90,6 +145,14 @@ void flat_coll_set_allocator_stats(FlatCollectionPool *pool, FlatMemAllocatorSta
     if (!pool || pool->allocator_stats == stats) return;
     pool->allocator_stats = stats;
     flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION, sizeof *pool);
+    flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
+        (size_t)pool->list_capacity * (sizeof(ListBody *) + sizeof(int) * 2 + sizeof(unsigned char) * 8 + sizeof(uint16_t) * FLAT_LIST_TYPED_MAX_RANK));
+    flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION,
+        (size_t)pool->obj_capacity * (sizeof(ObjBody *) + sizeof(int) * 2 + sizeof(unsigned char)));
+    { int i; for (i = 0; i < pool->list_capacity; i++) if (pool->lists[i])
+        flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ListBody));
+      for (i = 0; i < pool->obj_capacity; i++) if (pool->objects[i])
+        flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ObjBody)); }
 }
 
 static int coll_live_list_slots(const FlatCollectionPool *pool) {
@@ -98,7 +161,7 @@ static int coll_live_list_slots(const FlatCollectionPool *pool) {
     if (!pool) {
         return 0;
     }
-    for (i = 0; i < FLAT_COLL_MAX_LISTS; i++) {
+    for (i = 0; i < pool->list_capacity; i++) {
         if (pool->list_active[i] && pool->list_bind[i] > 0) {
             n++;
         }
@@ -112,7 +175,7 @@ static int coll_live_obj_slots(const FlatCollectionPool *pool) {
     if (!pool) {
         return 0;
     }
-    for (i = 0; i < FLAT_COLL_MAX_OBJECTS; i++) {
+    for (i = 0; i < pool->obj_capacity; i++) {
         if (pool->obj_active[i] && pool->obj_bind[i] > 0) {
             n++;
         }
@@ -148,18 +211,21 @@ static void list_slot_destroy(FlatCollectionPool *pool, FlatStringPool *str_pool
     if (!pool || !list_slot_valid(pool, id)) {
         return;
     }
-    lb = &pool->lists[id];
+    lb = pool->lists[id];
+    if (!lb) return;
     list_body_release_elements(pool, str_pool, lb);
     if (lb->items) {
         free(lb->items);
         flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION,
                                 (size_t)lb->cap * sizeof(FlatValue));
     }
-    memset(lb, 0, sizeof *lb);
+    free(lb);
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ListBody));
+    pool->lists[id] = NULL;
     pool->list_bind[id] = 0;
     pool->list_active[id] = 0;
     flat_coll_shape_slot_clear(pool, id);
-    if (pool->list_free_n < FLAT_COLL_MAX_LISTS) {
+    if (pool->list_free_n < pool->list_capacity) {
         pool->list_free[pool->list_free_n++] = (int)id;
     }
 }
@@ -170,17 +236,20 @@ static void obj_slot_destroy(FlatCollectionPool *pool, FlatStringPool *str_pool,
     if (!pool || !obj_slot_valid(pool, id)) {
         return;
     }
-    ob = &pool->objects[id];
+    ob = pool->objects[id];
+    if (!ob) return;
     obj_body_release_entries(pool, str_pool, ob);
     if (ob->entries) {
         free(ob->entries);
         flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION,
                                 (size_t)ob->cap * sizeof(ObjEntry));
     }
-    memset(ob, 0, sizeof *ob);
+    free(ob);
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ObjBody));
+    pool->objects[id] = NULL;
     pool->obj_bind[id] = 0;
     pool->obj_active[id] = 0;
-    if (pool->obj_free_n < FLAT_COLL_MAX_OBJECTS) {
+    if (pool->obj_free_n < pool->obj_capacity) {
         pool->obj_free[pool->obj_free_n++] = (int)id;
     }
 }
@@ -226,7 +295,7 @@ static void list_reap_idle_slots(FlatCollectionPool *pool, FlatStringPool *str_p
     if (!pool) {
         return;
     }
-    for (i = 0; i < FLAT_COLL_MAX_LISTS; i++) {
+    for (i = 0; i < pool->list_capacity; i++) {
         if (pool->list_active[i] && pool->list_bind[i] == 0) {
             list_slot_destroy(pool, str_pool, (uint32_t)i);
         }
@@ -238,7 +307,7 @@ static void obj_reap_idle_slots(FlatCollectionPool *pool, FlatStringPool *str_po
     if (!pool) {
         return;
     }
-    for (i = 0; i < FLAT_COLL_MAX_OBJECTS; i++) {
+    for (i = 0; i < pool->obj_capacity; i++) {
         if (pool->obj_active[i] && pool->obj_bind[i] == 0) {
             obj_slot_destroy(pool, str_pool, (uint32_t)i);
         }
@@ -252,22 +321,24 @@ static int list_slot_alloc(FlatCollectionPool *pool, FlatStringPool *str_pool, u
         return -1;
     }
     list_reap_idle_slots(pool, str_pool);
-    if (coll_live_list_slots(pool) >= FLAT_COLL_MAX_LISTS) {
-        return -1;
-    }
+    if (coll_live_list_slots(pool) >= FLAT_COLL_MAX_LISTS) return -1;
+    if (pool->list_free_n == 0 && pool->list_capacity < FLAT_COLL_MAX_LISTS &&
+        list_reserve(pool, pool->list_capacity + 1) != 0) return -1;
     if (pool->list_free_n > 0) {
         id = (uint32_t)pool->list_free[--pool->list_free_n];
     } else {
-        for (id = 0; id < (uint32_t)FLAT_COLL_MAX_LISTS; id++) {
+        for (id = 0; id < (uint32_t)pool->list_capacity; id++) {
             if (!pool->list_active[id]) {
                 break;
             }
         }
-        if (id >= (uint32_t)FLAT_COLL_MAX_LISTS) {
+        if (id >= (uint32_t)pool->list_capacity) {
             return -1;
         }
     }
-    memset(&pool->lists[id], 0, sizeof pool->lists[id]);
+    pool->lists[id] = (ListBody *)calloc(1, sizeof(ListBody));
+    if (!pool->lists[id]) { flat_mem_allocator_fail(pool->allocator_stats); return -1; }
+    flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ListBody));
     pool->list_bind[id] = 0;
     pool->list_active[id] = 1;
     flat_coll_shape_slot_clear(pool, id);
@@ -298,9 +369,9 @@ static int list_slot_alloc_avoid(FlatCollectionPool *pool, FlatStringPool *str_p
         return -1;
     }
     list_reap_idle_slots(pool, str_pool);
-    if (coll_live_list_slots(pool) >= FLAT_COLL_MAX_LISTS) {
-        return -1;
-    }
+    if (coll_live_list_slots(pool) >= FLAT_COLL_MAX_LISTS) return -1;
+    if (pool->list_free_n == 0 && pool->list_capacity < FLAT_COLL_MAX_LISTS &&
+        list_reserve(pool, pool->list_capacity + 1) != 0) return -1;
     for (i = pool->list_free_n - 1; i >= 0; i--) {
         id = (uint32_t)pool->list_free[i];
         if (pool->list_active[id]) {
@@ -312,7 +383,7 @@ static int list_slot_alloc_avoid(FlatCollectionPool *pool, FlatStringPool *str_p
         pool->list_free[i] = pool->list_free[--pool->list_free_n];
         goto activate;
     }
-    for (id = 0; id < (uint32_t)FLAT_COLL_MAX_LISTS; id++) {
+    for (id = 0; id < (uint32_t)pool->list_capacity; id++) {
         if (!pool->list_active[id] && !list_id_in_set(id, avoid, avoid_n)) {
             goto activate;
         }
@@ -320,7 +391,9 @@ static int list_slot_alloc_avoid(FlatCollectionPool *pool, FlatStringPool *str_p
     return -1;
 
 activate:
-    memset(&pool->lists[id], 0, sizeof pool->lists[id]);
+    pool->lists[id] = (ListBody *)calloc(1, sizeof(ListBody));
+    if (!pool->lists[id]) { flat_mem_allocator_fail(pool->allocator_stats); return -1; }
+    flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ListBody));
     pool->list_bind[id] = 0;
     pool->list_active[id] = 1;
     flat_coll_shape_slot_clear(pool, id);
@@ -335,22 +408,24 @@ static int obj_slot_alloc(FlatCollectionPool *pool, FlatStringPool *str_pool, ui
         return -1;
     }
     obj_reap_idle_slots(pool, str_pool);
-    if (coll_live_obj_slots(pool) >= FLAT_COLL_MAX_OBJECTS) {
-        return -1;
-    }
+    if (coll_live_obj_slots(pool) >= FLAT_COLL_MAX_OBJECTS) return -1;
+    if (pool->obj_free_n == 0 && pool->obj_capacity < FLAT_COLL_MAX_OBJECTS &&
+        obj_reserve(pool, pool->obj_capacity + 1) != 0) return -1;
     if (pool->obj_free_n > 0) {
         id = (uint32_t)pool->obj_free[--pool->obj_free_n];
     } else {
-        for (id = 0; id < (uint32_t)FLAT_COLL_MAX_OBJECTS; id++) {
+        for (id = 0; id < (uint32_t)pool->obj_capacity; id++) {
             if (!pool->obj_active[id]) {
                 break;
             }
         }
-        if (id >= (uint32_t)FLAT_COLL_MAX_OBJECTS) {
+        if (id >= (uint32_t)pool->obj_capacity) {
             return -1;
         }
     }
-    memset(&pool->objects[id], 0, sizeof pool->objects[id]);
+    pool->objects[id] = (ObjBody *)calloc(1, sizeof(ObjBody));
+    if (!pool->objects[id]) { flat_mem_allocator_fail(pool->allocator_stats); return -1; }
+    flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof(ObjBody));
     pool->obj_bind[id] = 0;
     pool->obj_active[id] = 1;
     *out_id = id;
@@ -379,18 +454,26 @@ void flat_coll_destroy(FlatCollectionPool *pool) {
     if (!pool) {
         return;
     }
-    for (i = 0; i < FLAT_COLL_MAX_LISTS; i++) {
+    for (i = 0; i < pool->list_capacity; i++) {
         if (pool->list_active[i]) {
             pool->list_bind[i] = 1;
             list_slot_destroy(pool, NULL, (uint32_t)i);
         }
     }
-    for (i = 0; i < FLAT_COLL_MAX_OBJECTS; i++) {
+    for (i = 0; i < pool->obj_capacity; i++) {
         if (pool->obj_active[i]) {
             pool->obj_bind[i] = 1;
             obj_slot_destroy(pool, NULL, (uint32_t)i);
         }
     }
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION,
+        (size_t)pool->list_capacity * (sizeof(ListBody *) + sizeof(int) * 2 + sizeof(unsigned char) * 8 + sizeof(uint16_t) * FLAT_LIST_TYPED_MAX_RANK));
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION,
+        (size_t)pool->obj_capacity * (sizeof(ObjBody *) + sizeof(int) * 2 + sizeof(unsigned char)));
+    free(pool->lists); free(pool->list_bind); free(pool->list_active); free(pool->list_free);
+    free(pool->list_sh_valid); free(pool->list_sh_rect); free(pool->list_sh_rank); free(pool->list_sh_dims_n);
+    free(pool->list_sh_dims); free(pool->list_sh_elem_kind); free(pool->list_sh_elem_known); free(pool->list_sh_source);
+    free(pool->objects); free(pool->obj_bind); free(pool->obj_active); free(pool->obj_free);
     flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_COLLECTION, sizeof *pool);
     free(pool);
 }
@@ -461,7 +544,7 @@ int flat_list_len(const FlatCollectionPool *pool, uint32_t list_id, int *out_len
     if (!pool || !out_len || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    *out_len = pool->lists[list_id].len;
+    *out_len = pool->lists[list_id]->len;
     return 0;
 }
 
@@ -470,7 +553,7 @@ int flat_list_get(const FlatCollectionPool *pool, uint32_t list_id, int index, F
     if (!pool || !out || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    lb = &pool->lists[list_id];
+    lb = pool->lists[list_id];
     if (index < 0 || index >= lb->len) {
         return -1;
     }
@@ -488,7 +571,7 @@ static int list_clone_append(FlatCollectionPool *pool, FlatStringPool *str_pool,
     if (!pool || !out_id || !list_slot_valid(pool, src_id)) {
         return -1;
     }
-    src = &pool->lists[src_id];
+    src = pool->lists[src_id];
     flat_value_set_list(&src_pin, src_id);
     cow_pin_ephemeral(&src_pin, pool, str_pool);
     if (extra) {
@@ -508,7 +591,7 @@ static int list_clone_append(FlatCollectionPool *pool, FlatStringPool *str_pool,
         }
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (list_grow(pool, dst, src->len + (extra ? 1 : 0)) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         if (extra) {
@@ -545,7 +628,7 @@ int flat_list_insert_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, ui
     if (!pool || !item || !out_id || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    src = &pool->lists[list_id];
+    src = pool->lists[list_id];
     if (index < 0 || index > src->len) {
         return -1;
     }
@@ -557,7 +640,7 @@ int flat_list_insert_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, ui
         cow_unpin_ephemeral(item, pool, str_pool);
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (list_grow(pool, dst, src->len + 1) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         cow_unpin_ephemeral(item, pool, str_pool);
@@ -594,7 +677,7 @@ int flat_list_set_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint3
     if (!pool || !val || !out_id || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    src = &pool->lists[list_id];
+    src = pool->lists[list_id];
     if (index < 0 || index >= src->len) {
         return -1;
     }
@@ -606,7 +689,7 @@ int flat_list_set_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint3
         cow_unpin_ephemeral(val, pool, str_pool);
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (list_grow(pool, dst, src->len) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         cow_unpin_ephemeral(val, pool, str_pool);
@@ -635,7 +718,7 @@ int flat_list_remove_at_copy(FlatCollectionPool *pool, FlatStringPool *str_pool,
     if (!pool || !out_id || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    src = &pool->lists[list_id];
+    src = pool->lists[list_id];
     if (index < 0 || index >= src->len) {
         return -1;
     }
@@ -645,7 +728,7 @@ int flat_list_remove_at_copy(FlatCollectionPool *pool, FlatStringPool *str_pool,
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (src->len - 1 > 0 && list_grow(pool, dst, src->len - 1) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
@@ -674,7 +757,7 @@ int flat_list_slice_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uin
     if (!pool || !out_id || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    src = &pool->lists[list_id];
+    src = pool->lists[list_id];
     if (start < 0 || end < start || end > src->len) {
         return -1;
     }
@@ -688,7 +771,7 @@ int flat_list_slice_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uin
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (n > 0 && list_grow(pool, dst, n) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
@@ -714,7 +797,7 @@ int flat_list_splice_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, ui
     if (!pool || !out_id || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    src = &pool->lists[list_id];
+    src = pool->lists[list_id];
     if (start < 0 || count < 0 || start + count > src->len) {
         return -1;
     }
@@ -725,7 +808,7 @@ int flat_list_splice_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, ui
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
     }
-    dst = &pool->lists[*out_id];
+    dst = pool->lists[*out_id];
     if (new_len > 0 && list_grow(pool, dst, new_len) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
@@ -752,7 +835,7 @@ int flat_list_index_of(const FlatCollectionPool *pool, const FlatStringPool *str
     if (!pool || !needle || !out_index || !list_slot_valid(pool, list_id)) {
         return -1;
     }
-    lb = &pool->lists[list_id];
+    lb = pool->lists[list_id];
     for (i = 0; i < lb->len; i++) {
         if (flat_value_equals(&lb->items[i], needle, str_pool)) {
             *out_index = i;
@@ -780,7 +863,7 @@ int flat_list_build(FlatCollectionPool *pool, FlatStringPool *str_pool, const Fl
         }
         return -1;
     }
-    lb = &pool->lists[*out_id];
+    lb = pool->lists[*out_id];
     if (count == 0) {
         return 0;
     }
@@ -817,7 +900,7 @@ int flat_list_build_disjoint(FlatCollectionPool *pool, FlatStringPool *str_pool,
         }
         return -1;
     }
-    lb = &pool->lists[*out_id];
+    lb = pool->lists[*out_id];
     if (count == 0) {
         return 0;
     }
@@ -854,7 +937,7 @@ int flat_obj_len(const FlatCollectionPool *pool, uint32_t obj_id, int *out_len) 
     if (!pool || !out_len || !obj_slot_valid(pool, obj_id)) {
         return -1;
     }
-    *out_len = pool->objects[obj_id].len;
+    *out_len = pool->objects[obj_id]->len;
     return 0;
 }
 
@@ -864,7 +947,7 @@ int flat_obj_entry_at(const FlatCollectionPool *pool, uint32_t obj_id, int index
     if (!pool || index < 0 || !obj_slot_valid(pool, obj_id)) {
         return -1;
     }
-    ob = &pool->objects[obj_id];
+    ob = pool->objects[obj_id];
     if (index >= ob->len) {
         return -1;
     }
@@ -885,7 +968,7 @@ int flat_obj_get(const FlatCollectionPool *pool, uint32_t obj_id, const char *ke
     if (!pool || !key || !out || !obj_slot_valid(pool, obj_id)) {
         return -1;
     }
-    ob = &pool->objects[obj_id];
+    ob = pool->objects[obj_id];
     ix = obj_find(ob, key);
     if (ix < 0) {
         return -1;
@@ -908,7 +991,7 @@ int flat_obj_set_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint32
     if (strlen(key) > FLAT_OBJ_KEY_MAX) {
         return -1;
     }
-    src = &pool->objects[obj_id];
+    src = pool->objects[obj_id];
     flat_value_set_object(&src_pin, obj_id);
     cow_pin_ephemeral(&src_pin, pool, str_pool);
     cow_pin_ephemeral(val, pool, str_pool);
@@ -917,7 +1000,7 @@ int flat_obj_set_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint32
         cow_unpin_ephemeral(val, pool, str_pool);
         return -1;
     }
-    dst = &pool->objects[*out_id];
+    dst = pool->objects[*out_id];
     if (obj_grow(pool, dst, src->len + 1) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         cow_unpin_ephemeral(val, pool, str_pool);
@@ -959,14 +1042,14 @@ int flat_obj_clone_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint
     if (!pool || !out_id || !obj_slot_valid(pool, obj_id)) {
         return -1;
     }
-    src = &pool->objects[obj_id];
+    src = pool->objects[obj_id];
     flat_value_set_object(&src_pin, obj_id);
     cow_pin_ephemeral(&src_pin, pool, str_pool);
     if (flat_obj_empty(pool, str_pool, out_id) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
     }
-    dst = &pool->objects[*out_id];
+    dst = pool->objects[*out_id];
     if (src->len > 0 && obj_grow(pool, dst, src->len) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
@@ -995,7 +1078,7 @@ int flat_obj_remove_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uin
     if (strlen(key) > FLAT_OBJ_KEY_MAX) {
         return -1;
     }
-    src = &pool->objects[obj_id];
+    src = pool->objects[obj_id];
     ix = obj_find(src, key);
     if (ix < 0) {
         return flat_obj_clone_copy(pool, str_pool, obj_id, out_id);
@@ -1006,7 +1089,7 @@ int flat_obj_remove_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uin
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
     }
-    dst = &pool->objects[*out_id];
+    dst = pool->objects[*out_id];
     if (src->len - 1 > 0 && obj_grow(pool, dst, src->len - 1) != 0) {
         cow_unpin_ephemeral(&src_pin, pool, str_pool);
         return -1;
@@ -1043,7 +1126,7 @@ int flat_obj_build(FlatCollectionPool *pool, FlatStringPool *str_pool,
         }
         return -1;
     }
-    ob = &pool->objects[*out_id];
+    ob = pool->objects[*out_id];
     if (count == 0) {
         return 0;
     }
@@ -1120,7 +1203,7 @@ int flat_value_set_object(FlatValue *v, uint32_t obj_id) {
 }
 
 void flat_coll_shape_slot_clear(FlatCollectionPool *pool, uint32_t id) {
-    if (!pool || id >= (uint32_t)FLAT_COLL_MAX_LISTS) {
+    if (!pool || id >= (uint32_t)pool->list_capacity) {
         return;
     }
     pool->list_sh_valid[id] = 0;
@@ -1136,7 +1219,7 @@ void flat_coll_shape_slot_clear(FlatCollectionPool *pool, uint32_t id) {
 int flat_coll_shape_slot_read(const FlatCollectionPool *pool, uint32_t id, FlatListShapeInfo *out) {
     int i;
 
-    if (!pool || !out || id >= (uint32_t)FLAT_COLL_MAX_LISTS || !pool->list_sh_valid[id]) {
+    if (!pool || !out || id >= (uint32_t)pool->list_capacity || !pool->list_sh_valid[id]) {
         return -1;
     }
     memset(out, 0, sizeof *out);
@@ -1156,7 +1239,7 @@ int flat_coll_shape_slot_read(const FlatCollectionPool *pool, uint32_t id, FlatL
 void flat_coll_shape_slot_write(FlatCollectionPool *pool, uint32_t id, const FlatListShapeInfo *info) {
     int i;
 
-    if (!pool || !info || id >= (uint32_t)FLAT_COLL_MAX_LISTS) {
+    if (!pool || !info || id >= (uint32_t)pool->list_capacity) {
         return;
     }
     if (!info->valid) {

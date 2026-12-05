@@ -1,0 +1,21 @@
+use native obj with O
+
+#main
+  s1 = 'dynamic string slot one is longer than inline storage'
+  s2 = 'dynamic string slot two is longer than inline storage'
+  s3 = 'dynamic string slot three is longer than inline storage'
+  s4 = 'dynamic string slot four is longer than inline storage'
+  s5 = 'dynamic string slot five is longer than inline storage'
+  s6 = 'dynamic string slot six is longer than inline storage'
+  s7 = 'dynamic string slot seven is longer than inline storage'
+  s8 = 'dynamic string slot eight is longer than inline storage'
+  s9 = 'dynamic string slot nine is longer than inline storage'
+  s10 = 'dynamic string slot ten is longer than inline storage'
+  s11 = 'dynamic string slot eleven is longer than inline storage'
+  s12 = 'dynamic string slot twelve is longer than inline storage'
+  io.outln(s12)
+  nested = { a: { b: { c: { d: { e: 'stable body pointer' } } } } }
+  io.outln(nested.a.b.c.d.e)
+  lists = [[[[['nested list growth']]]]]
+  io.outln(lists[0][0][0][0][0])
+  OK

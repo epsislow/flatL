@@ -15,10 +15,12 @@ typedef struct {
 } PoolSlot;
 
 struct FlatStringPool {
-    PoolSlot slots[FLAT_POOL_MAX_SLOTS];
+    PoolSlot *slots;
     int slot_count; /* high-water mark of slot indices ever used */
-    int free_list[FLAT_POOL_MAX_SLOTS];
+    int slot_capacity;
+    int *free_list;
     int free_n;
+    int free_capacity;
     int live_count; /* in_use slots (owned + slice views), always <= FLAT_POOL_MAX_SLOTS */
     size_t total_bytes; /* owned bytes currently live */
     FlatMemAllocatorStats *allocator_stats;
@@ -40,6 +42,12 @@ void flat_pool_destroy(FlatStringPool *pool) {
             flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, s->len);
         }
     }
+    free(pool->slots);
+    free(pool->free_list);
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+                            (size_t)pool->slot_capacity * sizeof(PoolSlot));
+    flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+                            (size_t)pool->free_capacity * sizeof(int));
     flat_mem_allocator_free(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, sizeof *pool);
     free(pool);
 }
@@ -48,6 +56,10 @@ void flat_pool_set_allocator_stats(FlatStringPool *pool, FlatMemAllocatorStats *
     if (!pool || pool->allocator_stats == stats) return;
     pool->allocator_stats = stats;
     flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_STRING, sizeof *pool);
+    if (pool->slot_capacity > 0) flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_STRING,
+        (size_t)pool->slot_capacity * sizeof(PoolSlot));
+    if (pool->free_capacity > 0) flat_mem_allocator_alloc(stats, FLAT_MEM_ALLOC_STRING,
+        (size_t)pool->free_capacity * sizeof(int));
 }
 
 static int pool_slot_active(const FlatStringPool *pool, int id) {
@@ -145,11 +157,48 @@ static void pool_slot_free(FlatStringPool *pool, int id) {
     }
 }
 
+static int pool_slots_reserve(FlatStringPool *pool, int need) {
+    int cap;
+    PoolSlot *slots;
+    int *free_list;
+    if (need <= pool->slot_capacity && need <= pool->free_capacity) return 0;
+    cap = pool->slot_capacity > pool->free_capacity ? pool->slot_capacity : pool->free_capacity;
+    if (cap < 8) cap = 8;
+    while (cap < need) {
+        if (cap > FLAT_POOL_MAX_SLOTS / 2) { cap = FLAT_POOL_MAX_SLOTS; break; }
+        cap *= 2;
+    }
+    if (cap < need || cap > FLAT_POOL_MAX_SLOTS) return -1;
+    slots = (PoolSlot *)calloc((size_t)cap, sizeof(PoolSlot));
+    free_list = (int *)malloc((size_t)cap * sizeof(int));
+    if (!slots || !free_list) {
+        free(slots);
+        free(free_list);
+        flat_mem_allocator_fail(pool->allocator_stats);
+        return -1;
+    }
+    if (pool->slot_count > 0) memcpy(slots, pool->slots, (size_t)pool->slot_count * sizeof(PoolSlot));
+    if (pool->free_n > 0) memcpy(free_list, pool->free_list, (size_t)pool->free_n * sizeof(int));
+    free(pool->slots);
+    free(pool->free_list);
+    flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+        (size_t)pool->slot_capacity * sizeof(PoolSlot), (size_t)cap * sizeof(PoolSlot));
+    flat_mem_allocator_resize(pool->allocator_stats, FLAT_MEM_ALLOC_STRING,
+        (size_t)pool->free_capacity * sizeof(int), (size_t)cap * sizeof(int));
+    pool->slots = slots;
+    pool->free_list = free_list;
+    pool->slot_capacity = cap;
+    pool->free_capacity = cap;
+    return 0;
+}
+
 static int pool_slot_take(FlatStringPool *pool, uint32_t *out_id) {
     int id;
     if (pool->live_count >= FLAT_POOL_MAX_SLOTS) {
         return -1;
     }
+    if (pool->free_n == 0 && pool->slot_count >= pool->slot_capacity &&
+        pool_slots_reserve(pool, pool->slot_count + 1) != 0) return -1;
     if (pool->free_n > 0) {
         id = pool->free_list[--pool->free_n];
     } else if (pool->slot_count < FLAT_POOL_MAX_SLOTS) {
