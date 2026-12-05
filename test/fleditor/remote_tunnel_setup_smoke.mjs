@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -33,9 +34,20 @@ assert.match(echo, /socket\.write\(data\)/, 'echo server must return exact recei
 assert.match(echo, /127\.0\.0\.1/, 'echo server must default to loopback');
 
 if (fs.existsSync(relay)) {
-  const check = spawnSync(relay, ['--config', config, '--check-config'], { encoding: 'utf8' });
-  assert.equal(check.status, 0, `relay config check failed:\n${check.stdout}\n${check.stderr}`);
-  assert.match(check.stdout, /listen=127\.0\.0\.1:18765/);
+  // The checked-in fixture uses a public dummy token and is intentionally
+  // readable. The relay correctly requires private permissions for configs
+  // containing credentials, so validate an equivalent private temp copy.
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flatl-relay-smoke-'));
+  const privateConfig = path.join(tempDir, 'relay.conf');
+  try {
+    fs.copyFileSync(config, privateConfig);
+    fs.chmodSync(privateConfig, 0o600);
+    const check = spawnSync(relay, ['--config', privateConfig, '--check-config'], { encoding: 'utf8' });
+    assert.equal(check.status, 0, `relay config check failed:\n${check.stdout}\n${check.stderr}`);
+    assert.match(check.stdout, /listen=127\.0\.0\.1:18765/);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 } else {
   console.log('SKIP: relay binary not built; run make flat-tunnel-relay to validate relay.conf');
 }
