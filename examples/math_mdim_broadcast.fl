@@ -1,0 +1,11 @@
+use native math.mdim with D
+
+#main
+  matrix:f64[][] = [[1, 2, 3], [4, 5, 6]]
+  row:f64[] = [10, 20, 30]
+  D.add(matrix, row) -> shifted
+  D.transpose(shifted) -> columns
+  D.matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]]) -> product
+  D.sum(product) -> total
+  io.outln(total)
+  OK

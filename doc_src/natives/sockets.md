@@ -50,7 +50,7 @@ These are all functions currently registered by the `sockets` native module. TCP
 | `sockets.wsListenerPeers(listenerId)` | listener ID NUMBER | LIST of peer ID NUMBERs | Server | Returns a snapshot of live peers belonging to the listener. |
 | `sockets.wsServerCloseAll(listenerId)` | listener ID NUMBER | BOOL | Server | Stops the listener and queues graceful CLOSE for every live peer; returns false if any peer hits backpressure. |
 
-Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Use `wsServerCloseAll()` to stop a listener and gracefully close its current peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues.
+Client socket IDs and server peer IDs are different resource types. `wsSend()`, `wsSendBinary()` and `wsClose()` operate only on client socket IDs; use `wsServerSend()`, `wsServerSendBinary()` and `wsServerClose()` for accepted server peers. Use `wsServerCloseAll()` to stop a listener and gracefully close its current peers. Server sends are nonblocking and use bounded per-peer and per-runtime queues. `tcpConnect(host, port, timeoutMs?)` accepts a hostname or numeric IPv4/IPv6 address; the optional timeout defaults to 10,000 ms and is bounded to 1–300,000 ms. This is also the signature advertised by the native registry. A `tcpConnect()` return value is only a local handle allocation: it does not mean the connection is already open. Subscribe to `open`/`error` and inspect `tcpPeerState()` when lifecycle state matters.
 
 ## Raw TCP API
 
@@ -861,7 +861,7 @@ WebSocket frames. Each successful receive publishes exactly one
 | `sockets.udpClose(socketId)` | Closes the socket and releases its runtime-owned state. |
 | `sockets.udpState(socketId)` | Returns `bound` while the handle is active, otherwise `unknown`. |
 
-A UDP `receive` event is an object containing `transport='udp'`, binary-safe
+`udpBind()` accepts a bind address and port (port `0` asks the OS for an ephemeral port); `udpSource()` returns the event source, and `udpBoundPort()` reports the actual port. `udpState()` returns `bound` while the socket record is active and `unknown` for an ID not active in this runtime. `udpClose()` releases the socket record; it does not retract datagrams already accepted by the OS. A UDP `receive` event is an object containing `transport='udp'`, binary-safe
 `data`, `remoteAddress`, `remotePort`, `localAddress`, and `localPort`. Empty
 datagrams are valid and produce an empty `data` string. Datagram boundaries
 are preserved; the runtime never concatenates packets or splits one packet

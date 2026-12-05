@@ -180,7 +180,7 @@ Extracts successful form controls inside the supplied element into an `OBJECT`, 
 - A single `select` returns its selected option (or its first enabled option when none is explicitly selected). If an option has no `value` attribute, its text content is used.
 - A `multiple` select returns a `LIST` of selected values. No selected options produces an empty list.
 - Repeated field names are represented as a `LIST`, preserving document order.
-- A disabled `fieldset` and its descendants are excluded.
+- `formFields()` skips a disabled `fieldset` as a whole, including its first `legend` subtree. This is intentionally more restrictive than `disabled(control)`, which follows the first-`legend` exception and can return `false` for a control inside that legend. Do not assume the helper and form extraction use identical disabled-fieldset rules.
 
 ```flat
 use native list
@@ -220,7 +220,7 @@ obj.get(fields, '"tag"') -> tags
 - `disabled(control)` checks the `disabled` attribute and inherited disabled state from a disabled `fieldset` or `optgroup`. Inputs inside the first `legend` of a disabled fieldset are not treated as disabled.
 - `required(control)` checks the `required` attribute.
 - `options(select)` returns all descendant `option` elements as node handles, in document order.
-- `selectedOptions(select)` returns selected option node handles. For a single select with no explicit selection, it returns the first enabled option; for a multiple select with no selected options, it returns an empty list.
+- `selectedOptions(select)` returns explicitly selected option node handles in document order (including an explicitly selected disabled option). For a single select with no explicit selection, it returns the first enabled option; for a multiple select with no selected options, it returns an empty list. `options(select)` includes disabled options as well.
 
 These functions inspect the parsed HTML state. FlatL's DOM module does not run browser scripts, perform user interaction, or maintain live form-control state; for example, `checked()` reflects the markup's `checked` attribute.
 
@@ -253,7 +253,7 @@ dom.append(list, frag) -- moves the fragment children into list
 
 Tree operations require all participating nodes to belong to the same document:
 
-- `append(parent, child)` inserts the child at the end of the parent's children.
+- `append(parent, child)` inserts the child at the end of the parent's children. Insertion moves an existing node from its previous parent; it does not clone it, and its numeric node handle remains the same.
 - `prepend(parent, child)` inserts it before the first child.
 - `insertBefore(parent, child, reference)` inserts it immediately before `reference`, which must already be a child of `parent`.
 - `replace(parent, oldNode, newNode)` replaces the existing direct child `oldNode` with `newNode`.

@@ -1,0 +1,15 @@
+use native math.stats with stats
+
+#main
+  readings = [2, 4, 4, 4, 5, 5, 7, 9]
+  stats.mean(readings) -> average
+  stats.median(readings) -> middle
+  stats.var(readings, 8) -> population_variance
+  stats.stdev(readings, 8) -> population_stdev
+  stats.var(readings, 7) -> sample_variance
+  io.outln(average)
+  io.outln(middle)
+  io.outln(population_variance)
+  io.outln(population_stdev)
+  io.outln(sample_variance)
+  OK

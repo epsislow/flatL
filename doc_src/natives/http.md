@@ -178,14 +178,14 @@ Build a `multipart/form-data` body incrementally (no one-shot `http.multipart` i
 | Call | Role |
 |------|------|
 | `http.addPart(id, name, value)` | Text part. `value`: STRING / NUMBER / BOOL / NULL (same rules as `form`). |
-| `http.addFilePart(id, name, dataOrFile, filename?)` | File part. Arg 3 = STRING / STRING REF **or** open `file` handle (bytes read now). `filename` optional → defaults to `name`. |
+| `http.addFilePart(id, name, dataOrFile, filename?)` | File part. Arg 3 = STRING / STRING REF **or** open `file` handle. For a file handle, the complete file is copied from byte offset zero when `addFilePart` is called; the original file position is restored before the call returns. The file handle remains open. `filename` optional → defaults to `name`. |
 | `http.removePart(id, name)` | Removes **all** parts with that `name`. |
 | `http.resetParts(id)` | Clears all parts; request stays live. |
 | `http.partsLoad(id)` | Materializes the wire body + `Content-Type: multipart/form-data; boundary=…`. |
 | `http.partsMax(id)` / `http.partsMax(id, n)` | Getter/setter for part limit (**default 32**, hard max **256**). Cannot set below current `partCount`. |
 | `http.partInfo(id)` | LIST of OBJECT metadata (**no** values/bytes): `name`, `kind` (`"text"`\|`"file"`), `size`, and `filename` (file only, always set). |
 
-`send` calls `partsLoad` automatically when parts are dirty. Wire layout: text parts use `Content-Disposition` only; file parts also get `Content-Type: application/octet-stream`.
+`send` calls `partsLoad` automatically when parts are dirty. A file handle is snapshotted at `addFilePart` time, not at `send` time; later edits to the file do not change the stored part. Wire layout: text parts use `Content-Disposition` only; file parts also get `Content-Type: application/octet-stream`.
 
 ```flat
 use native http
@@ -212,7 +212,7 @@ http.close(req)                            -- frees parts + body
 
 ### `http.send(id)`
 
-Performs the request synchronously. Never panics on HTTP 4xx/5xx or on ordinary transport failure — inspect `status` / `errorCode` / `error`, or call `transportOk` / `statusOk` afterward. Redirects follow `maxRedirects` (see above). Exceeding the redirect limit → **`http.redirect.limit`**. If multipart parts are dirty, **`partsLoad` runs automatically** before the transport call.
+Performs the request synchronously. Never panics on HTTP 4xx/5xx or on ordinary transport failure — inspect `status` / `errorCode` / `error`, or call `transportOk` / `statusOk` afterward. Redirects follow `maxRedirects` (see above). Exceeding the redirect limit → **`http.redirect.limit`**. If multipart parts are dirty, **`partsLoad` runs automatically** before the transport call. The same live request may be sent more than once: each call discards the previous response snapshot and performs a new transport request using the current method, URL, headers, body, timeout, body limit, redirect limit and multipart state. This is a synchronous repeat request, not a response-cache read. Body-setting calls (`requestBody`, `json`, `form`, and multipart part changes) clear the `sent` flag; changing headers or limits does not. Therefore `requestInfo.sent` means a send has occurred since creation or the last body reset, not that every current setting was included in the previous response.
 
 ```flat
 http.send(req)

@@ -1,0 +1,12 @@
+use native math.trig with trig
+
+#main
+  trig.deg_to_rad(180) -> half_turn
+  trig.sin_deg(30) -> s30
+  trig.cos_deg(60) -> c60
+  trig.num_pi() -> pi
+  io.outln(half_turn)
+  io.outln(s30)
+  io.outln(c60)
+  io.outln(pi)
+  OK

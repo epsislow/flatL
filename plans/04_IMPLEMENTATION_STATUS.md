@@ -4523,3 +4523,45 @@ Sanitizer and WASM/browser validation remain pending.
 Completed a source-grounded semantic documentation pass for `date`, `clock`, `str`, `list`, `obj`, and `math`. Clarified conversion thresholds, timezone/run-offset boundaries, monotonic stopwatch lifecycle, byte-oriented STRING behavior, list index/range/COW rules, nested OBJECT path mutation/order, numeric aggregation descriptor constraints, and RNG result/range semantics. Added practical examples and a dedicated audit plan at `plans/156_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH3.md`.
 
 Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. Build/docs validation recorded after final execution. No runtime code or public native API changed.
+
+
+## Archive 654 — Native documentation semantic audit, Batch 4
+
+- Audited `math.trig`, `math.stats`, and `math.mdim` against their C handlers,
+  native registry signatures, shared shape/type definitions, and focused tests.
+- Corrected `math.trig` canonical/alias documentation to match per-file
+  declaration semantics. Documented argument requirements, angle conversion,
+  and libm floating-point behavior.
+- Expanded `math.stats` contracts for direct numeric lists, bounds, mean/median
+  calculation, explicit variance divisors, and non-finite values.
+- Expanded `math.mdim` semantics for rank-4 metadata, trailing broadcasting,
+  reductions, linear algebra constraints, reshape limits, numeric promotion,
+  role tags, singularity tolerance, and errors.
+- Added runnable examples for trigonometry, descriptive statistics, and
+  multidimensional broadcasting/matrix multiplication.
+- Validation: `native` + `math_mdim` 73/73 PASS; all three examples executed
+  successfully; `make -j2` PASS; `make docs` PASS (85 sections).
+- Documentation/examples only: no runtime implementation or public native API
+  changed. Details: [Plan 158](158_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH4.md).
+
+## Archive 655 — Native documentation semantic audit, Batch 5
+
+- Audited `sockets`, `http` and `dom` against native handlers, runtime-owned
+  transport and DOM resource code, registry metadata and focused regression
+  cases.
+- Corrected the `sockets.tcpConnect` registry signature to include the
+  hostname-capable `host` argument and optional `timeoutMs`; reiterated that
+  connection establishment is asynchronous and the returned handle is not an
+  open-connection guarantee.
+- Clarified UDP socket lifecycle and local acceptance semantics.
+- Documented that `http.addFilePart` snapshots an entire file from offset zero
+  at call time and restores the caller's file position; clarified repeated
+  `http.send` and the non-freshness meaning of `requestInfo.sent`.
+- Documented the `dom.formFields` disabled-fieldset behavior separately from
+  the first-legend exception in `dom.disabled`, and clarified disabled-option
+  behavior for `options` / `selectedOptions`.
+- Validation details: [Plan 159](159_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH5.md).
+- Validation: `http` + `dom` 55/55 PASS; socket/runtime regressions
+  `flvm[071-121]` run as focused ranges 50/50 PASS; `make -j2` PASS;
+  `make docs` PASS (85 sections). Restored the executable bit on the directly
+  invoked WASM gate helper in `flvm#084`, fixing a packaging permission issue.
