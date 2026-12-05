@@ -32,6 +32,12 @@ typedef struct FlatRuntimeTaskTelemetry {
     int event_handler;
 } FlatRuntimeTaskTelemetry;
 
+typedef struct FlatRuntimeTaskLifecycleEvent {
+    uint64_t elapsed_ms;
+    int state;
+    int wait_reason;
+} FlatRuntimeTaskLifecycleEvent;
+
 typedef struct FlatRuntimeTaskHistoryTelemetry {
     uint64_t id;
     uint64_t duration_ms;
@@ -39,6 +45,9 @@ typedef struct FlatRuntimeTaskHistoryTelemetry {
     uint64_t waiting_on;
     int state;
     int wait_reason;
+    uint32_t event_count;
+    uint32_t events_dropped;
+    FlatRuntimeTaskLifecycleEvent events[16];
 } FlatRuntimeTaskHistoryTelemetry;
 
 typedef struct FlatRuntimeSubscriptionTelemetry {

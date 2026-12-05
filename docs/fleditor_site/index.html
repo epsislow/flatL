@@ -261,7 +261,13 @@
                 <button type="button" class="fleditor-io-btn" data-task-filter="terminated" aria-pressed="false">Terminated</button>
               </div>
               <div id="monitoringTaskHistorySummary" class="fleditor-monitoring-intro"><strong>Task history</strong><span>Last 500 completed or terminated tasks; collected while Monitoring is enabled.</span></div>
+              <div class="fleditor-task-history-tools" aria-label="Task history filters">
+                <label>Task ID <input id="monitoringTaskIdSearch" type="search" inputmode="numeric" placeholder="Search task ID"></label>
+                <label>Subscription ID <input id="monitoringTaskSubscriptionFilter" type="search" inputmode="numeric" placeholder="Filter subscription"></label>
+                <label>Sort <select id="monitoringTaskHistorySort"><option value="newest">Newest completion</option><option value="oldest">Oldest completion</option><option value="duration-desc">Longest duration</option><option value="duration-asc">Shortest duration</option></select></label>
+              </div>
               <div id="monitoringTasksList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No task snapshots collected yet.</p></div>
+              <div class="fleditor-task-history-pagination"><button type="button" class="fleditor-io-btn" id="monitoringTaskHistoryPrev" disabled>Previous</button><span id="monitoringTaskHistoryPage">Page 1</span><button type="button" class="fleditor-io-btn" id="monitoringTaskHistoryNext" disabled>Next</button></div>
               <div id="monitoringTaskDetails" class="fleditor-monitoring-intro" hidden><strong>Selected task</strong><span>Select a task to inspect its lifecycle details.</span></div>
               <div id="monitoringSubscriptionsSummary" class="fleditor-monitoring-intro"><strong>Subscriptions</strong><span>Event source subscriptions and their pending work.</span></div>
               <div id="monitoringSubscriptionsList" class="fleditor-monitoring-protocol-grid"><p class="fleditor-monitoring-muted">No subscription snapshots collected yet.</p></div>

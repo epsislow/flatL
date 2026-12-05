@@ -350,6 +350,12 @@ typedef struct FlatTaskRecord {
     FlatEventSubscriptionId event_subscription_id;
     int event_handler_accounted;
     int history_recorded;
+#ifdef FLAT_WASM_BUILD
+    uint8_t lifecycle_event_count;
+    uint8_t lifecycle_event_next;
+    uint32_t lifecycle_events_dropped;
+    FlatRuntimeTaskLifecycleEvent lifecycle_events[16];
+#endif
     uint64_t created_at_ms;
     FlatMqId mq_delivery_queue_id;
     uint64_t mq_delivery_message_id;
@@ -695,6 +701,39 @@ static uint64_t runtime_monotonic_ms(void) {
     return value ? value : 1u;
 #endif
 }
+
+#ifdef FLAT_WASM_BUILD
+static void runtime_wasm_record_task_transition(FlatTaskRecord *task, FlatTaskState state) {
+    FlatRuntimeTaskLifecycleEvent *event;
+    uint64_t now;
+    size_t index;
+    if (!runtime_wasm_monitoring_enabled || !task || task->state == state) return;
+    now = runtime_monotonic_ms();
+    if (task->lifecycle_event_count < 16u) {
+        index = (size_t)((task->lifecycle_event_next + task->lifecycle_event_count) % 16u);
+        task->lifecycle_event_count++;
+    } else {
+        index = task->lifecycle_event_next;
+        task->lifecycle_event_next = (uint8_t)((task->lifecycle_event_next + 1u) % 16u);
+        task->lifecycle_events_dropped++;
+    }
+    event = &task->lifecycle_events[index];
+    event->elapsed_ms = now >= task->created_at_ms ? now - task->created_at_ms : 0;
+    event->state = (int)state;
+    event->wait_reason = state == FLAT_TASK_WAITING ?
+        (task->timer_waiting ? 1 : (task->mq_delivery_queue_id ? 2 :
+        (task->event_handler_accounted ? 3 : (task->waiting_on ? 4 : 0)))) : 0;
+}
+#define RUNTIME_TASK_SET_STATE(task_ptr, next_state) do { \
+    FlatTaskRecord *runtime_state_task_ = (task_ptr); \
+    if (runtime_state_task_) { \
+        runtime_wasm_record_task_transition(runtime_state_task_, (next_state)); \
+        runtime_state_task_->state = (next_state); \
+    } \
+} while (0)
+#else
+#define RUNTIME_TASK_SET_STATE(task_ptr, next_state) do { (task_ptr)->state = (next_state); } while (0)
+#endif
 
 /* Called only when the runtime has no runnable task. A short bounded idle
  * wait lets external queue publications/cancellation be observed promptly,
@@ -1714,7 +1753,7 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
             task->waiting_mutex_id = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
     }
@@ -1732,7 +1771,7 @@ static void runtime_wake_sleepers_locked(FlatRuntime *runtime, uint64_t now_ms) 
             task->wake_at_ms <= now_ms) {
             task->timer_waiting = 0;
             task->wake_at_ms = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
     }
@@ -1779,7 +1818,7 @@ static void runtime_wake_channel_waiters_locked(FlatRuntime *runtime, FlatChanne
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
             task->waiting_mutex_id = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
     }
@@ -2916,7 +2955,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     }
     task->id = id;
     task->created_at_ms = runtime_monotonic_ms();
-    task->state = initial_state;
+    RUNTIME_TASK_SET_STATE(task, initial_state);
     flat_task_dispatch_init(&task->dispatch);
     /* Mark the new task as queued before publication; the queue item itself is
      * pushed later under scheduler_mutex together with registry insertion. */
@@ -3526,7 +3565,7 @@ static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t tar
     waiter->waiting_mutex_id = 0;
     waiter->timer_waiting = 0;
     waiter->wake_at_ms = 0;
-    waiter->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(waiter, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, waiter);
     runtime_unlock(runtime);
     return 1;
@@ -3551,7 +3590,7 @@ static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t dela
     task->waiting_mutex_id = 0;
     task->wake_at_ms = now + delay_ms;
     task->timer_waiting = 1;
-    task->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_unlock(runtime);
     return 1;
@@ -3944,7 +3983,7 @@ static int runtime_mutex_wake_next_locked(FlatRuntime *runtime, FlatRuntimeMutex
         task->waiting_on = 0;
         task->waiting_channel_id = 0;
         task->mutex_handoff_id = mutex->id;
-        task->state = FLAT_TASK_RUNNABLE;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
         (void)runtime_dispatch_wake_locked(runtime, task);
         return 1;
     }
@@ -4026,7 +4065,7 @@ static int runtime_named_lock_wake_next_locked(FlatRuntime *runtime,
         task->waiting_channel_id = 0;
         task->waiting_mutex_id = 0;
         task->named_lock_handoff = lock;
-        task->state = FLAT_TASK_RUNNABLE;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
         (void)runtime_dispatch_wake_locked(runtime, task);
         return 1;
     }
@@ -4111,7 +4150,7 @@ static int runtime_named_lock_acquire(FlatRuntime *runtime, FlatTaskId task_id,
             task->waiting_channel_id = 0;
             task->waiting_mutex_id = 0;
             task->waiting_named_lock = lock;
-            task->state = FLAT_TASK_WAITING;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
             runtime_dispatch_dequeue_locked(runtime, task);
             rc = 2; /* Scheduler wait/retry. */
         }
@@ -4238,7 +4277,7 @@ static void runtime_rw_service_waiters_locked(FlatRuntime *runtime,
             free(task->waiting_resource_blockers);
             task->waiting_resource_blockers = NULL;
             task->waiting_resource_blocker_count = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
         free(waiter);
@@ -4264,7 +4303,7 @@ static void runtime_rw_service_waiters_locked(FlatRuntime *runtime,
         task->waiting_resource_blocker_count = 0;
         task->rw_handoff_lock = lock;
         task->rw_handoff_write = 1;
-        task->state = FLAT_TASK_RUNNABLE;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
         free(waiter);
         (void)runtime_dispatch_wake_locked(runtime, task);
         return;
@@ -4292,7 +4331,7 @@ static void runtime_rw_service_waiters_locked(FlatRuntime *runtime,
         task->waiting_resource_blocker_count = 0;
         task->rw_handoff_lock = lock;
         task->rw_handoff_write = 0;
-        task->state = FLAT_TASK_RUNNABLE;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
         free(waiter);
         (void)runtime_dispatch_wake_locked(runtime, task);
     }
@@ -4384,7 +4423,7 @@ static int runtime_rw_acquire(FlatRuntime *runtime, FlatTaskId task_id,
     task->waiting_channel_id = 0;
     task->waiting_mutex_id = 0;
     task->waiting_rw_lock = lock;
-    task->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     if (lock->poisoned && write_mode)
         runtime_rw_service_waiters_locked(runtime, lock);
@@ -4754,7 +4793,7 @@ static void runtime_resource_grant_waiter_locked(FlatRuntime *runtime,
     task->waiting_mutex_id = 0;
     task->resource_handoff_lock = lock;
     task->resource_handoff = waiter;
-    task->state = FLAT_TASK_RUNNABLE;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
     (void)runtime_dispatch_wake_locked(runtime, task);
 }
 
@@ -5030,7 +5069,7 @@ static int runtime_resource_lock_acquire(FlatRuntime *runtime, FlatTaskId task_i
     task->waiting_channel_id = 0;
     task->waiting_mutex_id = 0;
     task->waiting_resource_lock = lock;
-    task->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     rc = 2;
 done:
@@ -5222,7 +5261,7 @@ static void runtime_barrier_wake_waiters_locked(FlatRuntime *runtime,
         if (task->waiting_barrier == barrier && task->state == FLAT_TASK_WAITING &&
             !task->cleanup_owned) {
             task->waiting_on = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_enqueue_locked(runtime, task);
         }
     }
@@ -5365,7 +5404,7 @@ static int runtime_task_native_sync_br_wait(void *user, uint64_t task_id, uint64
         task->waiting_mutex_id = 0;
         task->timer_waiting = 0;
         task->wake_at_ms = 0;
-        task->state = FLAT_TASK_WAITING;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
         runtime_dispatch_dequeue_locked(runtime, task);
         runtime_unlock(runtime);
         return 1;
@@ -5486,7 +5525,7 @@ static void runtime_waitgroup_wake_waiters_locked(FlatRuntime *runtime, FlatRunt
             !task->cleanup_owned) {
             task->waiting_on = 0; task->waiting_channel_id = 0; task->waiting_mutex_id = 0;
             free(task->waiting_resource_blockers); task->waiting_resource_blockers = NULL;
-            task->waiting_resource_blocker_count = 0; task->state = FLAT_TASK_RUNNABLE;
+            task->waiting_resource_blocker_count = 0; RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_enqueue_locked(runtime, task);
         }
         free(w); w = next;
@@ -5637,7 +5676,7 @@ static int runtime_task_native_sync_wg_wait(void *user, uint64_t task_id, uint64
     free(task->waiting_resource_blockers); task->waiting_resource_blockers = blockers;
     task->waiting_resource_blocker_count = count; blockers = NULL;
     task->waiting_channel_id = 0; task->waiting_mutex_id = 0;
-    task->timer_waiting = 0; task->wake_at_ms = 0; task->state = FLAT_TASK_WAITING;
+    task->timer_waiting = 0; task->wake_at_ms = 0; RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task); rc = 1;
 done:
     runtime_unlock(runtime); free(blockers); free(w); return rc;
@@ -5661,7 +5700,7 @@ static void runtime_once_wake_waiters_locked(FlatRuntime *runtime, FlatRuntimeOn
         if (task && task->waiting_once == once && task->state == FLAT_TASK_WAITING &&
             !task->cleanup_owned) {
             task->waiting_on = 0;
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_enqueue_locked(runtime, task);
         } else if (once->active_waiters) {
             once->active_waiters--;
@@ -5783,7 +5822,7 @@ static int runtime_task_native_sync_oc_enter(void *user, uint64_t task_id, uint6
     task->waiting_mutex_id = 0;
     task->timer_waiting = 0;
     task->wake_at_ms = 0;
-    task->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     rc = 2;
 done:
@@ -6194,7 +6233,7 @@ static int runtime_task_native_sync_mx_lock(void *user, uint64_t task_id,
     task->waiting_on = mutex->owner_id;
     task->waiting_channel_id = 0;
     task->waiting_mutex_id = mutex_id;
-    task->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_unlock(runtime);
     return 1;
@@ -6281,9 +6320,9 @@ int flat_runtime_task_start(FlatRuntime *runtime, FlatTaskId id) {
         runtime_unlock(runtime);
         return -1;
     }
-    task->state = FLAT_TASK_RUNNABLE;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
     rc = runtime_dispatch_enqueue_locked(runtime, task);
-    if (rc < 0) task->state = FLAT_TASK_CREATED;
+    if (rc < 0) RUNTIME_TASK_SET_STATE(task, FLAT_TASK_CREATED);
     runtime_unlock(runtime);
     return rc < 0 ? -1 : 0;
 }
@@ -6334,7 +6373,7 @@ int flat_runtime_task_wait(FlatRuntime *runtime, FlatTaskId waiter_id, FlatTaskI
     waiter->waiting_on = target_id;
     waiter->waiting_channel_id = 0;
     waiter->waiting_mutex_id = 0;
-    waiter->state = FLAT_TASK_WAITING;
+    RUNTIME_TASK_SET_STATE(waiter, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, waiter);
     runtime_unlock(runtime);
     return 0;
@@ -6412,7 +6451,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
                 target->state == FLAT_TASK_FAILED || target->state == FLAT_TASK_CANCELLED) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
-                task->state = FLAT_TASK_RUNNABLE;
+                RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
         } else if (previous_state == FLAT_TASK_WAITING && task->waiting_channel_id != 0) {
@@ -6427,7 +6466,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
             if (!channel || available) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
-                task->state = FLAT_TASK_RUNNABLE;
+                RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
         }
@@ -6448,7 +6487,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     runtime_release_task_mutex_refs_locked(runtime, id);
     runtime_release_task_resource_refs_locked(runtime, id);
     runtime_release_task_rw_refs_locked(runtime, id);
-    task->state = FLAT_TASK_CANCELLED;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_CANCELLED);
 #ifdef FLAT_WASM_BUILD
     runtime_wasm_record_task_history_locked(task);
 #endif
@@ -6516,7 +6555,7 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     runtime_release_task_mutex_refs_locked(runtime, task->id);
     runtime_release_task_resource_refs_locked(runtime, task->id);
             runtime_release_task_rw_refs_locked(runtime, task->id);
-    task->state = FLAT_TASK_CANCELLED;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_CANCELLED);
 #ifdef FLAT_WASM_BUILD
     runtime_wasm_record_task_history_locked(task);
 #endif
@@ -6560,6 +6599,15 @@ static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task) {
     item->waiting_on = task->waiting_on;
     item->wait_reason = task->timer_waiting ? 1 : (task->mq_delivery_queue_id ? 2 :
         (task->event_handler_accounted ? 3 : (task->waiting_on ? 4 : 0)));
+    item->event_count = task->lifecycle_event_count;
+    item->events_dropped = task->lifecycle_events_dropped;
+    {
+        size_t event_index;
+        for (event_index = 0; event_index < task->lifecycle_event_count; ++event_index) {
+            size_t source_index = (task->lifecycle_event_next + event_index) % 16u;
+            item->events[event_index] = task->lifecycle_events[source_index];
+        }
+    }
 }
 #endif
 
@@ -6773,7 +6821,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             }
             break;
         }
-        task->state = FLAT_TASK_RUNNING;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNING);
         runtime->last_scheduled_id = task->id;
         runtime_unlock(runtime);
 
@@ -6785,11 +6833,11 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         if (task->state == FLAT_TASK_WAITING && rc == 0 && result.state == FLAT_VM_YIELDED) {
             /* task.wait()/Channel contention changed RUNNING -> WAITING in the native call. */
         } else if (rc == 0 && result.state == FLAT_VM_YIELDED) {
-            task->state = FLAT_TASK_RUNNABLE;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
         } else if (rc == 0 && result.state == FLAT_VM_COMPLETED) {
-            task->state = FLAT_TASK_COMPLETED;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_COMPLETED);
         } else {
-            task->state = FLAT_TASK_FAILED;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_FAILED);
             if (task->result.termination == FLAT_TERM_UNKNOWN)
                 task->result.termination = FLAT_TERM_ERROR;
             task->result.state = FLAT_VM_FAILED;
@@ -7331,7 +7379,7 @@ static int runtime_task_wait_channel(FlatRuntime *runtime, FlatTaskId task_id,
             task->waiting_on = owner_id;
             task->waiting_channel_id = channel_id;
             task->waiting_mutex_id = 0;
-            task->state = FLAT_TASK_WAITING;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
             runtime_dispatch_dequeue_locked(runtime, task);
             rc = 1;
         }
@@ -7447,7 +7495,7 @@ int flat_runtime_channel_lock(FlatRuntime *runtime, FlatChannelId id, FlatTaskId
             owner->waiting_on = transaction_owner;
             owner->waiting_channel_id = id;
             owner->waiting_mutex_id = 0;
-            owner->state = FLAT_TASK_WAITING;
+            RUNTIME_TASK_SET_STATE(owner, FLAT_TASK_WAITING);
             flat_channel_unlock(channel);
             runtime_unlock(runtime);
             runtime_log_channel(owner_id, id, "lock", NULL, NULL, "waiting", "transaction-owned");

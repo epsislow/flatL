@@ -50,5 +50,6 @@ typedef struct {
     int last_error_code;
 } FlatHttpWasmStats;
 void flat_http_wasm_get_stats(FlatHttpWasmStats *out_stats);
+void flat_http_wasm_stats_set_enabled(int enabled);
 #endif
 #endif

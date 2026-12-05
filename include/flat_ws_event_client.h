@@ -16,6 +16,7 @@ typedef struct {
     uint64_t messages_sent, messages_received, bytes_sent, bytes_received;
 } FlatWsWasmStats;
 void flat_ws_event_client_wasm_get_stats(FlatWsWasmStats *out_stats);
+void flat_ws_event_client_wasm_stats_set_enabled(int enabled);
 #endif
 
 /* Connect and start a background reader. socket_id is an ordinary numeric ID

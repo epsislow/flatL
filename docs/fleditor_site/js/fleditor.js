@@ -157,6 +157,7 @@
   let monitoringSubscriptionsLastSnapshot = [];
   let monitoringTaskHistoryLastSnapshot = [];
   let monitoringTaskFilter = 'active';
+  let monitoringTaskHistoryPage = 0;
   let monitoringSelectedTaskId = 0;
   let monitoringEnabled = true;
   let monitoringPollTimer = null;
@@ -5019,13 +5020,37 @@
     } catch (_historyError) { monitoringTaskHistoryLastSnapshot = []; }
     const done = monitoringTaskHistoryLastSnapshot.filter(function (task) { return Number(task.state) === 5; });
     const terminated = monitoringTaskHistoryLastSnapshot.filter(function (task) { return Number(task.state) === 6 || Number(task.state) === 7; });
-    const selected = monitoringTaskFilter === 'active' ? (activeTasks || []) :
-      (monitoringTaskFilter === 'completed' ? done : terminated);
     const historySummary = document.getElementById('monitoringTaskHistorySummary');
     if (historySummary) historySummary.innerHTML = '<strong>Task history</strong><span>' +
       monitoringTaskHistoryLastSnapshot.length + ' / 500 retained · ' + Number(history.dropped || 0) +
-      ' older task(s) evicted' + (history.truncated ? ' · snapshot truncated' : '') + '</span>';
-    tasksHost.innerHTML = selected.length ? selected.map(function (task) {
+      ' older task(s) evicted' + (history.truncated ? ' · snapshot truncated' : '') +
+      ' · showing at most 25 rows per page</span>';
+
+    let selected = monitoringTaskFilter === 'active' ? (activeTasks || []) :
+      (monitoringTaskFilter === 'completed' ? done : terminated);
+    const taskSearch = document.getElementById('monitoringTaskIdSearch');
+    const subscriptionSearch = document.getElementById('monitoringTaskSubscriptionFilter');
+    const sortControl = document.getElementById('monitoringTaskHistorySort');
+    const taskNeedle = taskSearch ? taskSearch.value.trim() : '';
+    const subscriptionNeedle = subscriptionSearch ? subscriptionSearch.value.trim() : '';
+    if (taskNeedle) selected = selected.filter(function (task) { return String(Number(task.id)).includes(taskNeedle); });
+    if (subscriptionNeedle) selected = selected.filter(function (task) {
+      return String(Number(task.sourceSubscriptionId) || 0) === subscriptionNeedle;
+    });
+    if (monitoringTaskFilter !== 'active') {
+      const sortMode = sortControl ? sortControl.value : 'newest';
+      selected = selected.slice();
+      if (sortMode === 'duration-desc') selected.sort(function (a, b) { return Number(b.durationMs || 0) - Number(a.durationMs || 0); });
+      else if (sortMode === 'duration-asc') selected.sort(function (a, b) { return Number(a.durationMs || 0) - Number(b.durationMs || 0); });
+      else if (sortMode !== 'oldest') selected.reverse();
+      // The ring buffer is chronological; oldest keeps insertion order, newest reverses it.
+    }
+    const pageSize = 25;
+    const pageCount = Math.max(1, Math.ceil(selected.length / pageSize));
+    monitoringTaskHistoryPage = Math.max(0, Math.min(monitoringTaskHistoryPage, pageCount - 1));
+    const pageTasks = monitoringTaskFilter === 'active' ? selected :
+      selected.slice(monitoringTaskHistoryPage * pageSize, (monitoringTaskHistoryPage + 1) * pageSize);
+    tasksHost.innerHTML = pageTasks.length ? pageTasks.map(function (task) {
       const state = states[Number(task.state)] || 'Unknown';
       const details = [];
       if (Number(task.waitingOn)) details.push('Waiting on task #' + Number(task.waitingOn));
@@ -5038,19 +5063,46 @@
       if (Number(task.waitReason)) details.push(({1:'Timer',2:'MQ delivery',3:'Event handler',4:'Task dependency'})[Number(task.waitReason)] || 'Wait');
       return '<article class="fleditor-task-inspector-item"><h3>Task #' + Number(task.id) + ' · ' + state + '</h3><p class="fleditor-monitoring-muted">' +
         (details.length ? details.join(' · ') : 'No additional task metadata') + '</p><button type="button" class="fleditor-io-btn" data-inspect-task-id="' + Number(task.id) + '">Inspect details</button></article>';
-    }).join('') : '<p class="fleditor-monitoring-muted">No tasks in this category.</p>';
+    }).join('') : '<p class="fleditor-monitoring-muted">No tasks match the selected category and filters.</p>';
+    const pageLabel = document.getElementById('monitoringTaskHistoryPage');
+    const prev = document.getElementById('monitoringTaskHistoryPrev');
+    const next = document.getElementById('monitoringTaskHistoryNext');
+    if (pageLabel) pageLabel.textContent = monitoringTaskFilter === 'active' ? 'Live tasks' :
+      'Page ' + (monitoringTaskHistoryPage + 1) + ' of ' + pageCount + ' · ' + selected.length + ' matching';
+    if (prev) prev.disabled = monitoringTaskFilter === 'active' || monitoringTaskHistoryPage <= 0;
+    if (next) next.disabled = monitoringTaskFilter === 'active' || monitoringTaskHistoryPage >= pageCount - 1;
+
     const detailHost = document.getElementById('monitoringTaskDetails');
     if (detailHost) {
       const selectedTask = selected.find(function (task) { return Number(task.id) === Number(monitoringSelectedTaskId); });
       if (selectedTask) {
         const reason = ({1:'Timer',2:'MQ delivery',3:'Event handler',4:'Task dependency'})[Number(selectedTask.waitReason)] || 'None';
         detailHost.hidden = false;
+        const timeline = Array.isArray(selectedTask.timeline) ? selectedTask.timeline : [];
+        let waitingMs = 0;
+        timeline.forEach(function (event, index) {
+          if (Number(event.state) === 4 && timeline[index + 1]) {
+            waitingMs += Math.max(0, Number(timeline[index + 1].atMs) - Number(event.atMs));
+          }
+        });
+        const waitReasons = {1:'Timer',2:'MQ delivery',3:'Event handler',4:'Task dependency'};
+        const timelineHtml = timeline.length ? '<h4>Lifecycle timeline</h4><ol class="fleditor-task-lifecycle-timeline">' +
+          timeline.map(function (event) {
+            const eventState = Number(event.state);
+            return '<li><time>+' + Number(event.atMs || 0) + ' ms</time><strong>' +
+              (states[eventState] || 'Unknown') + '</strong>' +
+              (eventState === 4 ? '<span>Waiting · ' + (waitReasons[Number(event.waitReason)] || 'unspecified') + '</span>' : '') +
+              '</li>';
+          }).join('') + '</ol>' +
+          (Number(selectedTask.eventsDropped) ? '<p class="fleditor-monitoring-muted">' + Number(selectedTask.eventsDropped) + ' earlier transition(s) omitted by the per-task history limit.</p>' : '') :
+          '<p class="fleditor-monitoring-muted">No lifecycle transitions were recorded for this task.</p>';
         detailHost.innerHTML = '<strong>Task #' + Number(selectedTask.id) + ' details</strong><span>' +
           'Final/current state: ' + (states[Number(selectedTask.state)] || 'Unknown') +
           ' · Duration: ' + Number(selectedTask.durationMs || 0) + ' ms' +
+          ' · Waiting time: ' + waitingMs + ' ms' +
           ' · Source subscription: ' + (Number(selectedTask.sourceSubscriptionId) || 'none') +
           ' · Waiting on: ' + (Number(selectedTask.waitingOn) || 'none') +
-          ' · Wait reason: ' + reason + '</span>';
+          ' · Current/final wait reason: ' + reason + '</span>' + timelineHtml;
       } else {
         detailHost.hidden = true;
         detailHost.textContent = '';
@@ -5863,6 +5915,7 @@
 
   function openTaskInspectorForTask(taskId) {
     monitoringSelectedTaskId = Number(taskId) || 0;
+    monitoringTaskHistoryPage = 0;
     monitoringTaskFilter = [5].includes(Number((monitoringTaskHistoryLastSnapshot.find(function (t) { return Number(t.id) === monitoringSelectedTaskId; }) || {}).state))
       ? 'completed' : 'terminated';
     if (!isMonitoringEnabled()) {
@@ -6282,8 +6335,30 @@
     document.querySelectorAll('[data-task-filter]').forEach(function (button) {
       button.addEventListener('click', function () {
         monitoringTaskFilter = button.getAttribute('data-task-filter') || 'active';
+        monitoringTaskHistoryPage = 0;
         refreshMonitoringRuntimeStats();
       });
+    });
+    ['monitoringTaskIdSearch', 'monitoringTaskSubscriptionFilter', 'monitoringTaskHistorySort'].forEach(function (id) {
+      const control = document.getElementById(id);
+      if (control) control.addEventListener('input', function () {
+        monitoringTaskHistoryPage = 0;
+        refreshMonitoringRuntimeStats();
+      });
+      if (control && control.tagName === 'SELECT') control.addEventListener('change', function () {
+        monitoringTaskHistoryPage = 0;
+        refreshMonitoringRuntimeStats();
+      });
+    });
+    const taskHistoryPrev = document.getElementById('monitoringTaskHistoryPrev');
+    const taskHistoryNext = document.getElementById('monitoringTaskHistoryNext');
+    if (taskHistoryPrev) taskHistoryPrev.addEventListener('click', function () {
+      monitoringTaskHistoryPage = Math.max(0, monitoringTaskHistoryPage - 1);
+      refreshMonitoringRuntimeStats();
+    });
+    if (taskHistoryNext) taskHistoryNext.addEventListener('click', function () {
+      monitoringTaskHistoryPage += 1;
+      refreshMonitoringRuntimeStats();
     });
     if (monitoringSections) {
       monitoringSections.addEventListener('click', function (event) {

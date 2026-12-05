@@ -33,6 +33,7 @@
 
 static int g_last_termination;
 static FlatMemAllocatorStats g_memory_stats;
+static int g_wasm_monitoring_enabled = 1;
 
 /* FLEditor owns a separate long-lived runtime for its optional Remote Tunnel
  * connection. It is intentionally independent from the short-lived runtime
@@ -628,7 +629,7 @@ const char *flat_wasm_runtime_stats_json(void) {
 }
 
 const char *flat_wasm_task_history_json(void) {
-    static char json[65536];
+    static char json[524288];
     FlatRuntimeTaskHistoryTelemetry items[500];
     size_t count = 0, i, used = 0;
     uint64_t dropped = 0;
@@ -640,12 +641,21 @@ const char *flat_wasm_task_history_json(void) {
         rc == -2 ? "true" : "false", (unsigned long long)dropped);
     for (i = 0; i < count && used < sizeof json - 256; ++i) {
         const FlatRuntimeTaskHistoryTelemetry *t = &items[i];
+        size_t event_index;
         used += (size_t)snprintf(json + used, sizeof json - used,
-            "%s{\"id\":%llu,\"state\":%d,\"durationMs\":%llu,\"sourceSubscriptionId\":%llu,\"waitingOn\":%llu,\"waitReason\":%d}",
+            "%s{\"id\":%llu,\"state\":%d,\"durationMs\":%llu,\"sourceSubscriptionId\":%llu,\"waitingOn\":%llu,\"waitReason\":%d,\"eventsDropped\":%u,\"timeline\":[",
             i ? "," : "", (unsigned long long)t->id, t->state,
             (unsigned long long)t->duration_ms,
             (unsigned long long)t->source_subscription_id,
-            (unsigned long long)t->waiting_on, t->wait_reason);
+            (unsigned long long)t->waiting_on, t->wait_reason, t->events_dropped);
+        for (event_index = 0; event_index < t->event_count && used < sizeof json - 192; ++event_index) {
+            const FlatRuntimeTaskLifecycleEvent *event = &t->events[event_index];
+            used += (size_t)snprintf(json + used, sizeof json - used,
+                "%s{\"atMs\":%llu,\"state\":%d,\"waitReason\":%d}",
+                event_index ? "," : "", (unsigned long long)event->elapsed_ms,
+                event->state, event->wait_reason);
+        }
+        used += (size_t)snprintf(json + used, sizeof json - used, "]}");
     }
     (void)snprintf(json + used, sizeof json - used, "]}");
     return json;
@@ -653,6 +663,9 @@ const char *flat_wasm_task_history_json(void) {
 
 void flat_wasm_monitoring_set_enabled(int enabled) {
     flat_runtime_wasm_monitoring_set_enabled(enabled);
+    flat_mem_allocator_stats_set_enabled(&g_memory_stats, enabled);
+    flat_http_wasm_stats_set_enabled(enabled);
+    flat_ws_event_client_wasm_stats_set_enabled(enabled);
 }
 
 void flat_wasm_task_history_reset(void) {
@@ -999,6 +1012,7 @@ int flat_wasm_run(const uint8_t *fb, size_t len, char *err, size_t err_sz) {
     memset(&run_result, 0, sizeof run_result);
     flat_wasm_fill_vm_opts(&opts);
     flat_mem_allocator_stats_reset(&g_memory_stats);
+    flat_mem_allocator_stats_set_enabled(&g_memory_stats, g_wasm_monitoring_enabled);
     opts.memory_stats = &g_memory_stats;
     g_last_panic_msg[0] = '\0';
     g_run_cancel_requested = 0;
@@ -1038,6 +1052,10 @@ const char *flat_wasm_toolchain_version(void) {
  * This is intentionally not advertised as total WASM/native heap usage. */
 const char *flat_wasm_memory_stats_json(void) {
     static _Thread_local char buf[768];
+    if (!g_memory_stats.enabled) {
+        snprintf(buf, sizeof buf, "{\"enabled\":false,\"scope\":\"value_storage_only\"}");
+        return buf;
+    }
     snprintf(buf, sizeof buf,
         "{\"scope\":\"value_storage_only\",\"currentBytes\":%llu,"
         "\"peakBytes\":%llu,\"totalAllocatedBytes\":%llu,"

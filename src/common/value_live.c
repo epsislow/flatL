@@ -51,7 +51,20 @@ void flat_value_live_replace(FlatMemLiveStats *st, const FlatValue *old_v,
 
 
 void flat_mem_allocator_stats_reset(FlatMemAllocatorStats *st) {
-    if (st) memset(st, 0, sizeof *st);
+    if (st) {
+        memset(st, 0, sizeof *st);
+        st->enabled = 1;
+    }
+}
+
+void flat_mem_allocator_stats_set_enabled(FlatMemAllocatorStats *st, int enabled) {
+    if (!st) return;
+    if (!enabled) {
+        memset(st, 0, sizeof *st);
+        st->enabled = 0;
+        return;
+    }
+    st->enabled = 1;
 }
 
 static uint64_t *allocator_kind_bytes(FlatMemAllocatorStats *st, FlatMemAllocKind kind) {
@@ -62,7 +75,7 @@ static uint64_t *allocator_kind_bytes(FlatMemAllocatorStats *st, FlatMemAllocKin
 
 void flat_mem_allocator_alloc(FlatMemAllocatorStats *st, FlatMemAllocKind kind, size_t bytes) {
     uint64_t *part = allocator_kind_bytes(st, kind);
-    if (!st || !part) return;
+    if (!st || !st->enabled || !part) return;
     st->current_bytes += (uint64_t)bytes;
     *part += (uint64_t)bytes;
     st->total_allocated_bytes += (uint64_t)bytes;
@@ -75,7 +88,7 @@ void flat_mem_allocator_alloc(FlatMemAllocatorStats *st, FlatMemAllocKind kind, 
 void flat_mem_allocator_resize(FlatMemAllocatorStats *st, FlatMemAllocKind kind,
                                size_t old_bytes, size_t new_bytes) {
     uint64_t *part = allocator_kind_bytes(st, kind);
-    if (!st || !part || old_bytes == new_bytes) return;
+    if (!st || !st->enabled || !part || old_bytes == new_bytes) return;
     if (new_bytes > old_bytes) {
         uint64_t delta = (uint64_t)(new_bytes - old_bytes);
         st->current_bytes += delta; *part += delta; st->total_allocated_bytes += delta;
@@ -90,7 +103,7 @@ void flat_mem_allocator_resize(FlatMemAllocatorStats *st, FlatMemAllocKind kind,
 
 void flat_mem_allocator_free(FlatMemAllocatorStats *st, FlatMemAllocKind kind, size_t bytes) {
     uint64_t *part = allocator_kind_bytes(st, kind);
-    if (!st || !part) return;
+    if (!st || !st->enabled || !part) return;
     st->current_bytes = st->current_bytes >= bytes ? st->current_bytes - bytes : 0;
     *part = *part >= bytes ? *part - bytes : 0;
     st->total_freed_bytes += (uint64_t)bytes;
@@ -99,5 +112,5 @@ void flat_mem_allocator_free(FlatMemAllocatorStats *st, FlatMemAllocKind kind, s
 }
 
 void flat_mem_allocator_fail(FlatMemAllocatorStats *st) {
-    if (st) st->allocation_failures++;
+    if (st && st->enabled) st->allocation_failures++;
 }

@@ -66,6 +66,28 @@ int main(int argc, char **argv) {
     CHECK(stats.peak_bytes > 0 && stats.total_allocated_bytes > 0, 27);
     CHECK(stats.current_bytes == 0 && stats.active_allocations == 0, 28);
     CHECK(stats.total_allocated_bytes == stats.total_freed_bytes, 29);
+    flat_mem_allocator_stats_set_enabled(&stats, 0);
+    {
+        uint64_t before_allocations = stats.allocation_count;
+        strings = flat_pool_create();
+        CHECK(strings != NULL, 30);
+        flat_pool_set_allocator_stats(strings, &stats);
+        CHECK(flat_pool_alloc_copy(strings, "off", 3, &string_id) == 0, 31);
+        CHECK(stats.allocation_count == before_allocations, 32);
+        flat_pool_destroy(strings);
+        strings = NULL;
+    }
+    flat_mem_allocator_stats_set_enabled(&stats, 1);
+    strings = flat_pool_create();
+    CHECK(strings != NULL, 33);
+    flat_pool_set_allocator_stats(strings, &stats);
+    {
+        uint64_t before_allocations = stats.allocation_count;
+        CHECK(flat_pool_alloc_copy(strings, "on", 2, &string_id) == 0, 34);
+        CHECK(stats.allocation_count > before_allocations, 35);
+    }
+    flat_pool_destroy(strings);
+    strings = NULL;
     flat_fb_free(&bc);
     puts("memory-telemetry-core-ok");
 done:

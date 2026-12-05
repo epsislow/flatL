@@ -6,6 +6,12 @@
 
 
 static FlatHttpWasmStats flat_http_wasm_stats;
+static int flat_http_wasm_stats_enabled = 1;
+
+void flat_http_wasm_stats_set_enabled(int enabled) {
+    flat_http_wasm_stats_enabled = enabled ? 1 : 0;
+    if (!flat_http_wasm_stats_enabled) memset(&flat_http_wasm_stats, 0, sizeof flat_http_wasm_stats);
+}
 
 void flat_http_wasm_get_stats(FlatHttpWasmStats *out_stats) {
     if (out_stats) *out_stats = flat_http_wasm_stats;
@@ -112,17 +118,21 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     int rc;
     if (!req || !out || !req->url || !req->method || !req->max_body_bytes || req->timeout_ms <= 0) return -1;
     memset(out, 0, sizeof *out);
-    flat_http_wasm_stats.requests++;
-    flat_http_wasm_stats.active++;
-    flat_http_wasm_stats.request_bytes += req->body ? req->body_len : 0;
+    if (flat_http_wasm_stats_enabled) {
+        flat_http_wasm_stats.requests++;
+        flat_http_wasm_stats.active++;
+        flat_http_wasm_stats.request_bytes += req->body ? req->body_len : 0;
+    }
     headers = calloc(headers_cap, 1);
     out->body = malloc(req->max_body_bytes + 1);
     if (!headers || !out->body) {
         free(headers); flat_http_response_free(out);
-        if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
-        flat_http_wasm_stats.failed++;
-        flat_http_wasm_stats.last_status = 0;
-        flat_http_wasm_stats.last_error_code = 23;
+        if (flat_http_wasm_stats_enabled) {
+            if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
+            flat_http_wasm_stats.failed++;
+            flat_http_wasm_stats.last_status = 0;
+            flat_http_wasm_stats.last_error_code = 23;
+        }
         return -1;
     }
     for (i=0; i<req->header_count; ++i) {
@@ -148,9 +158,10 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     }
 done:
     free(headers);
-    if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
-    flat_http_wasm_stats.last_status = out->status;
-    flat_http_wasm_stats.last_error_code = out->error_code;
+    if (flat_http_wasm_stats_enabled) {
+      if (flat_http_wasm_stats.active) flat_http_wasm_stats.active--;
+      flat_http_wasm_stats.last_status = out->status;
+      flat_http_wasm_stats.last_error_code = out->error_code;
     if (rc == 0) {
         flat_http_wasm_stats.succeeded++;
         flat_http_wasm_stats.response_bytes += out->body_len;
@@ -159,6 +170,7 @@ done:
         else if (out->status >= 400 && out->status < 500) flat_http_wasm_stats.status_4xx++;
         else if (out->status >= 500 && out->status < 600) flat_http_wasm_stats.status_5xx++;
     } else flat_http_wasm_stats.failed++;
+    }
     return rc;
 }
 

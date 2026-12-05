@@ -31,7 +31,7 @@ typedef struct FlatVmOptions {
     uint64_t max_jumps; /* 0 = use FLAT_VM_DEFAULT_MAX_JUMPS */
     int no_jump_limit;  /* ignore jump budget (tests / long runs) */
     const struct FlatHostConfig *host_config; /* optional immutable host snapshot */
-    struct FlatMemAllocatorStats *memory_stats; /* optional shared tracked value-storage counters */
+    struct FlatMemAllocatorStats *memory_stats; /* optional allocator telemetry; NULL means OFF */
 } FlatVmOptions;
 
 /* Opaque, heap-stable VM owner with cooperative instruction-budget stepping. */

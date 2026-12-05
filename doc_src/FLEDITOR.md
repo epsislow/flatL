@@ -466,8 +466,13 @@ for a task's cancellation.
 
 Task Inspector entries can be opened from the shutdown report. The inspector shows
 state, duration, source subscription, dependency and wait reason from the retained
-history record. If Monitoring is disabled, detailed completion history is not collected
-and the modal explicitly reports that limitation.
+history record. For tasks with retained transition events, it also shows a lifecycle
+timeline and estimates total waiting time by summing WAITING-to-next-transition
+intervals. Each task retains at most 16 events; if older events were evicted, the UI
+shows the omitted count and the waiting-time total may be incomplete. Timeline times
+are monotonic offsets from task creation, not wall-clock timestamps. If Monitoring is
+disabled, detailed completion history is not collected and the modal explicitly
+reports that limitation.
 
 
 ## Monitoring performance and stress validation
@@ -498,3 +503,28 @@ not a proxy for the FLEditor WASM history recorder. Use
 WASM task-heavy runs with Monitoring OFF/ON and to stress the 500-entry history.
 The benchmark reports medians without fixed thresholds. The native runtime does
 not include the WASM-only task-history ring and no native Monitoring UI exists.
+
+
+## Task Inspector — history navigation
+
+The Tasks section keeps the bounded 500-record terminal task history, while rendering at most 25 history rows per page. Use the Task ID search to narrow by task identifier, the Subscription ID filter to match a source subscription, and the sort selector to order by newest/oldest completion sequence or task duration. The Active, Completed and Terminated categories remain available. Pagination and filters affect the FLEditor view only; they do not change runtime scheduling or the fixed history capacity. Completion ordering follows the runtime history ring insertion order, not wall-clock timestamps.
+
+## Telemetry audit — native/runtime boundary
+
+The native VM/runtime has no Monitoring UI and does not compile the FLEditor
+WASM task-history ring. `FlatVmOptions.memory_stats` is optional allocator
+telemetry for tracked string/collection value storage: a NULL pointer means
+OFF (the default for callers that zero-initialize options). Callers that want
+these counters pass a `FlatMemAllocatorStats` object after
+`flat_mem_allocator_stats_reset()`; `flat_mem_allocator_stats_set_enabled()`
+can pause/resume collection without detaching the pointer.
+
+The scalar live-value counters exposed by the FlatL `mem.bool_used()`,
+`mem.num_used()`, `mem.str_used()` and `mem.null_used()` APIs are different:
+they are observable language functionality, not Monitoring diagnostics, so
+they remain active regardless of the FLEditor Monitoring setting.
+
+FLEditor WASM shares its Monitoring preference with allocator telemetry. When
+Monitoring is OFF, the allocator stats object is disabled and the memory
+snapshot reports `enabled:false`; when ON, allocation counters resume. The
+WASM task-history ring remains compiled only for `FLAT_WASM_BUILD`.
