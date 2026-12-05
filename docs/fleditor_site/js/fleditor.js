@@ -5007,8 +5007,88 @@
     }
   }
 
+  function renderTaskDependencyGraph(activeTasks) {
+    const host = document.getElementById('monitoringTaskDependencyGraph');
+    const summary = document.getElementById('monitoringTaskDependencySummary');
+    if (!host) return;
+    const tasks = Array.isArray(activeTasks) ? activeTasks : [];
+    const byId = new Map();
+    tasks.forEach(function (task) { byId.set(Number(task.id), task); });
+    const edges = tasks.map(function (task) {
+      return { from: Number(task.id), to: Number(task.waitingOn) || 0 };
+    }).filter(function (edge) { return edge.from > 0 && edge.to > 0; });
+
+    // A cycle is a confirmed task deadlock only when every member is actively
+    // WAITING on the next member in that same live cycle. Timer and Barrier
+    // waits have no waitingOn task edge and therefore cannot form this cycle.
+    const visiting = new Set();
+    const visited = new Set();
+    const stack = [];
+    const cycles = [];
+    function visit(id) {
+      if (visiting.has(id)) {
+        const start = stack.indexOf(id);
+        if (start >= 0) {
+          const cycle = stack.slice(start).concat(id);
+          const cycleIds = cycle.slice(0, -1);
+          const isDeadlock = cycleIds.every(function (cycleId) {
+            const member = byId.get(cycleId);
+            return !!member && Number(member.state) === 4 && Number(member.waitReason) === 4 &&
+              Number(member.waitingOn) === cycle[(cycle.indexOf(cycleId) + 1) % cycleIds.length];
+          });
+          const key = cycleIds.slice().sort(function (a, b) { return a - b; }).join(':');
+          if (!cycles.some(function (item) { return item.key === key; }))
+            cycles.push({ key: key, ids: cycle, deadlock: isDeadlock });
+        }
+        return;
+      }
+      if (visited.has(id)) return;
+      visiting.add(id);
+      stack.push(id);
+      const task = byId.get(id);
+      const target = task ? Number(task.waitingOn) || 0 : 0;
+      if (target && byId.has(target)) visit(target);
+      stack.pop();
+      visiting.delete(id);
+      visited.add(id);
+    }
+    tasks.forEach(function (task) { visit(Number(task.id)); });
+
+    if (summary) summary.innerHTML = '<strong>Task dependencies</strong><span>' +
+      tasks.length + ' live task(s) · ' + edges.length + ' wait edge(s) · ' + cycles.length +
+      ' cycle(s) · ' + cycles.filter(function (cycle) { return cycle.deadlock; }).length +
+      ' confirmed deadlock(s) in the live snapshot</span>';
+    if (!tasks.length) {
+      host.innerHTML = '<p class="fleditor-monitoring-muted">No live tasks are available for the dependency graph.</p>';
+      return;
+    }
+    host.innerHTML = tasks.map(function (task) {
+      const id = Number(task.id);
+      const target = Number(task.waitingOn) || 0;
+      const targetKnown = target && byId.has(target);
+      const state = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting'})[Number(task.state)] || 'Active';
+      const relation = !target ? '<p>No task dependency</p>' : (targetKnown ?
+        '<p class="fleditor-task-dependency-edge">Task #' + id + ' → Task #' + target + '</p><button type="button" class="fleditor-io-btn" data-inspect-task-id="' + target + '">Inspect dependency</button>' :
+        '<p class="fleditor-task-dependency-edge">Task #' + id + ' → Task #' + target + ' <span>(outside live snapshot)</span></p>');
+      return '<article class="fleditor-task-dependency-node"><div><strong>Task #' + id + '</strong><span>' + state + '</span></div>' +
+        relation + '<button type="button" class="fleditor-io-btn" data-inspect-task-id="' + id + '">Inspect task</button></article>';
+    }).join('');
+    if (cycles.length) {
+      host.insertAdjacentHTML('beforeend', '<div class="fleditor-task-dependency-cycles' +
+        (cycles.some(function (cycle) { return cycle.deadlock; }) ? ' has-deadlock' : '') +
+        '"><strong>Wait-cycle diagnostics</strong><ul>' +
+        cycles.map(function (cycle) {
+          return '<li><strong class="fleditor-task-dependency-status' +
+            (cycle.deadlock ? ' is-deadlock' : ' is-suspect') + '">' +
+            (cycle.deadlock ? 'DEADLOCK' : 'SUSPECT CYCLE') + '</strong> · ' +
+            cycle.ids.map(function (id) { return 'Task #' + id; }).join(' → ') + '</li>';
+        }).join('') + '</ul></div>');
+    }
+  }
+
   function renderTaskInspector(activeTasks) {
     const tasksHost = document.getElementById('monitoringTasksList');
+    renderTaskDependencyGraph(activeTasks);
     if (!tasksHost || !wasmModule) return;
     const states = ({1:'Created',2:'Runnable',3:'Running',4:'Waiting',5:'Completed',6:'Failed',7:'Cancelled'});
     let history = { tasks: [], dropped: 0, truncated: false };
@@ -6315,12 +6395,15 @@
       dockRestoreFbViewer.addEventListener('click', () => setFbViewerOpen(true));
     }
     const taskListHost = document.getElementById('monitoringTasksList');
-    if (taskListHost) taskListHost.addEventListener('click', function (event) {
+    const taskGraphHost = document.getElementById('monitoringTaskDependencyGraph');
+    [taskListHost, taskGraphHost].forEach(function (host) {
+      if (host) host.addEventListener('click', function (event) {
       const inspect = event.target.closest('[data-inspect-task-id]');
       if (inspect) {
         monitoringSelectedTaskId = Number(inspect.getAttribute('data-inspect-task-id')) || 0;
         refreshMonitoringRuntimeStats();
       }
+      });
     });
     if (shutdownDiagnosticsFinished) shutdownDiagnosticsFinished.addEventListener('click', function (event) {
       const inspect = event.target.closest('[data-shutdown-inspect-task]');

@@ -617,12 +617,12 @@ const char *flat_wasm_runtime_stats_json(void) {
     for (i = 0; i < count && used < sizeof json - 512; ++i) {
         const FlatRuntimeTaskTelemetry *t = &tasks[i];
         used += (size_t)snprintf(json + used, sizeof json - used,
-            "%s{\"id\":%llu,\"state\":%d,\"waitingOn\":%llu,\"cancelRequested\":%s,\"timerWaiting\":%s,\"mqDelivery\":%s,\"eventHandler\":%s,\"sourceSubscriptionId\":%llu}",
+            "%s{\"id\":%llu,\"state\":%d,\"waitingOn\":%llu,\"cancelRequested\":%s,\"timerWaiting\":%s,\"mqDelivery\":%s,\"eventHandler\":%s,\"sourceSubscriptionId\":%llu,\"waitReason\":%d}",
             i ? "," : "", (unsigned long long)t->id, t->state,
             (unsigned long long)t->waiting_on, t->cancel_requested ? "true" : "false",
             t->timer_waiting ? "true" : "false", t->mq_delivery ? "true" : "false",
             t->event_handler ? "true" : "false",
-            (unsigned long long)t->source_subscription_id);
+            (unsigned long long)t->source_subscription_id, t->wait_reason);
     }
     (void)snprintf(json + used, sizeof json - used, "]}");
     return json;

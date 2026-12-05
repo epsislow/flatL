@@ -30,6 +30,7 @@ typedef struct FlatRuntimeTaskTelemetry {
     int timer_waiting;
     int mq_delivery;
     int event_handler;
+    int wait_reason;
 } FlatRuntimeTaskTelemetry;
 
 typedef struct FlatRuntimeTaskLifecycleEvent {

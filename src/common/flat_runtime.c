@@ -9255,6 +9255,9 @@ int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
         item.timer_waiting = task->timer_waiting ? 1 : 0;
         item.mq_delivery = task->mq_delivery_queue_id != 0 ? 1 : 0;
         item.event_handler = task->event_handler_accounted ? 1 : 0;
+        item.wait_reason = task->state == FLAT_TASK_WAITING ?
+            (task->timer_waiting ? 1 : (task->mq_delivery_queue_id ? 2 :
+            (task->event_handler_accounted ? 3 : (task->waiting_on ? 4 : 0)))) : 0;
         switch (task->state) {
             case FLAT_TASK_CREATED: out_stats->task_created++; break;
             case FLAT_TASK_RUNNABLE: out_stats->task_runnable++; break;

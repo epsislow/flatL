@@ -509,6 +509,10 @@ not include the WASM-only task-history ring and no native Monitoring UI exists.
 
 The Tasks section keeps the bounded 500-record terminal task history, while rendering at most 25 history rows per page. Use the Task ID search to narrow by task identifier, the Subscription ID filter to match a source subscription, and the sort selector to order by newest/oldest completion sequence or task duration. The Active, Completed and Terminated categories remain available. Pagination and filters affect the FLEditor view only; they do not change runtime scheduling or the fixed history capacity. Completion ordering follows the runtime history ring insertion order, not wall-clock timestamps.
 
+## Task Inspector — dependency graph
+
+The Tasks section includes a live wait-for graph for the active task snapshot. Each node identifies a live task and its current `waitingOn` target; links to task details reuse the Task Inspector. A directed cycle is classified as `DEADLOCK` only when every member is actively `WAITING`, reports the task/resource-owner dependency wait reason, and points to the next member in that same cycle. Other observed cycles are marked `SUSPECT CYCLE`. Timer waits, MQ delivery waits, event-handler waits and Barrier rendezvous do not expose task-to-task `waitingOn` edges and are not classified as deadlocks by this view. The graph reports only the primary blocker exposed by the current bounded telemetry snapshot; multi-blocker resource waits may require deeper runtime diagnostics. Targets absent from the live snapshot are shown as external to the current view. The graph is rebuilt from the existing bounded runtime task snapshot and does not retain a second history or change scheduling.
+
 ## Telemetry audit — native/runtime boundary
 
 The native VM/runtime has no Monitoring UI and does not compile the FLEditor
