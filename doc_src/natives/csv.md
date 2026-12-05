@@ -61,14 +61,21 @@ line ending or the quote character itself. The default quote is `"`.
 | `cols(rid)` | NUMBER (fields on current row) | `csv.cols` |
 | `getRow(rid)` / `getCol(rid)` | NUMBER | `csv.getRow` / `csv.getCol` |
 | `setRow(rid, row)` | — | `csv.setRow` |
-| `next(rid)` | LIST STRING | `csv.next` (>1024 fields) |
-| `nextCells(rid, len)` | LIST STRING | `csv.nextCells` |
+| `next(rid)` | LIST STRING | `csv.next` (invalid session/read failure or more than 1024 fields) |
+| `nextCells(rid, len)` | LIST STRING | `csv.nextCells` (invalid session, non-positive length, read failure, or range past the current row) |
 | `getCells(rid, x0, y0, xLen, yLen, mode?)` | LIST (rows) or OBJECT | `csv.getCells`, `bounds` (region / field range); product **`xLen*yLen > 1024`** |
 | `setObjHeaders(id, keys)` | — | `csv.setObjHeaders`, `csv.objHeaders.empty`, `csv.objHeaders.duplicate`, `csv.objHeaders.length` |
 | `nextRecord(id)` | OBJECT | `csv.nextRecord` |
 | `getCollection(id, offset, limit)` | OBJECT (column-oriented) | `csv.getCollection`, `csv.objHeaders.length` |
 
-**`getCells`** — rectangle from top-left **`(x0, y0)`** with size **`xLen × yLen`**. Default **`mode`** **`"list"`** → LIST of LIST (row-major). **`"obj"`** → OBJECT with keys **`"0"`…`"xLen-1"`** and LIST values (column-major); requires **`use native obj`** at compile time. Numeric object keys: **`obj.get(grid, '"0"')`** (path DSL, see **`obj.get`**).
+CSV records are read through a **65,536-byte record buffer** (maximum **65,535
+bytes per record**) and the parser accepts up to **1024 fields** in a row. The
+object-shaped APIs (`setObjHeaders`, `nextRecord`, `getCollection`,
+`writeRecords`, and `writeCollection`) are limited by the FlatL OBJECT key
+capacity of **128 columns**; ordinary `next()` rows can contain up to 1024
+fields.
+
+**`getCells`** — rectangle from top-left **`(x0, y0)`** with size **`xLen × yLen`**. Both dimensions must be positive and the requested rectangle may contain at most **1024 cells**; the column range must also fit the CSV field limit. Default **`mode`** **`"list"`** → LIST of LIST (row-major). **`"obj"`** → OBJECT with keys **`"0"`…** and LIST values (column-major); requires **`use native obj`** at compile time. Numeric object keys: **`obj.get(grid, '"0"')`** (path DSL, see **`obj.get`**).
 
 Returned cells are **untyped STRING** values (not `t255` in storage). **Cap and rect** come from the **typed slot on assign** (AM-LIST-LIT + assign check), not from `getCells`:
 
@@ -78,6 +85,13 @@ G:t255[][] = raw          # any tN: t8, t16, t1024, …
 ```
 
 Mismatch shape or `type.assign.string.len` → panic at **`=`**; use **`L.is_rect` / `L.dims`** after assign (see **`list.md`**). Example: `docs/fleditor_site/examples/csv_reader/grid_typed.fl`; tests **`types/218`**, **`265`**, **`266`**.
+
+
+**`nextCells(rid, len)`** reads the next `len` fields from the current record,
+starting at the reader's current column cursor. It advances the column cursor but
+does not advance to the next record; `next(rid)` reads a complete record and resets
+the column cursor. `len` must be positive and the requested field range must fit
+inside the current record.
 
 
 ### Object records and collections

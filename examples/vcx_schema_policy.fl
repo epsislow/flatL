@@ -1,0 +1,15 @@
+-- Allow dynamic schema binds only for the selected schema in this context.
+<stock>:
+  qty: u16
+
+<user>:
+  userId: s16
+
+use native vcx with V
+
+#main
+  V.dSchemaList(1, ['<stock>'])
+  stockSchema = '<stock>'
+  item:/stockSchema = {}
+  io.outln(V.hasVar(1, 'item'))
+  OK

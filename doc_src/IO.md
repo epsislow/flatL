@@ -108,6 +108,8 @@ Pass the query as a **string literal** (recommended): `io.docs('#H')`, `io.docs(
 
 **Optional prompt:** one STRING argument — written to **stdout** before read; omitted = no prompt.
 
+Line-oriented reads remove CR/LF and trim trailing whitespace. `io.inln` preserves leading whitespace; numeric and boolean parsers trim their own input, and collection parsers follow [IO_COLLECTIONS.md](./IO_COLLECTIONS.md). Each read is limited to **4095 input bytes** by its 4096-byte buffer; an overlong line is not accumulated across reads, and remaining bytes may be returned by a later read. `io.inln` stores values longer than the inline STRING limit in a STRING REF, so allocation can fail with **`pool.full`**.
+
 ```text
 io.inln('Name:') -> name
 io.in_num('Price:') -> price

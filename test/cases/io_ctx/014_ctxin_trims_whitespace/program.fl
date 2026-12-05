@@ -1,0 +1,7 @@
+#main
+  io.ctxin('  hello from context  ')
+  io.inln() -> line
+  io.ctxin(tin)
+  line == '  hello from context'
+  io.outln('ctxin-leading-ok')
+  OK

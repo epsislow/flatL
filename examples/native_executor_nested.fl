@@ -1,0 +1,22 @@
+-- Native executor with nested unique def calls and a returned value.
+use "blocks/native-exec.fl" as #ne_
+use native executor with E
+use native vcx with V
+use native math with m
+
+func:executor #ne_executor.unique.scope
+func:callVM 1
+
+def double(value) -> result
+  m.calc('value * 2') -> result
+  return
+
+def combine(value) -> result
+  double(value) -> first
+  double(first) -> result
+  return
+
+#main
+  combine(6) -> answer
+  io.outln(answer)
+  OK

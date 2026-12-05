@@ -4565,3 +4565,57 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   `flvm[071-121]` run as focused ranges 50/50 PASS; `make -j2` PASS;
   `make docs` PASS (85 sections). Restored the executable bit on the directly
   invoked WASM gate helper in `flvm#084`, fixing a packaging permission issue.
+
+
+## Archive 656 — Native documentation semantic audit, Batch 6
+
+- Audited `task`, `sync` and `mq` documentation against the native handlers,
+  runtime bridge and queue state transitions.
+- Corrected `task.spawnFor()` overflow defaults: the new options-based API
+  defaults to `error`, while legacy `spawnForMode` / `spawnForLimit` retain
+  `wait`. Documented the 127-byte inline diagnostic limit in `task.result()`.
+- Removed duplicated introductory text in `sync.md`.
+- Expanded `mq.md` with individual operation contracts and precise eligibility
+  rules for payload inspection, ACK/NACK, requeue/discard, statistics, and
+  queue close. Fixed the MQ event example to bind the queue handle into the
+  isolated handler task.
+- Corrected native registry metadata for `mq.getById` and `mq.getDLQById`:
+  these functions raise `*.not-found` for missing/ineligible messages rather
+  than returning NULL.
+- Validation: `task` 16/16 PASS; `sync` 36/36 PASS in three bounded
+  selections; `mq` 42/42 PASS; `make -j2` PASS; `make docs` PASS (85 sections).
+- Details: [Plan 160](160_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH6.md).
+
+
+## Archive 657 — Native documentation semantic audit, Batch 7
+
+- Audited `vcx`, `executor` and `channel` against native handlers, VCX/executor/channel runtime code, registry metadata and focused tests.
+- `vcx.md`: completed the API table with `dSchemaAllow` / `dSchemaList`; documented per-context defaults, fail-closed whitelist behavior, update atomicity, 32-schema limit, 63-byte schema names, 64-name copy lists, 16-parameter call metadata and exact glob matching.
+- `executor.md`: documented bridge/begin/end failure paths, unique/global teardown differences, panic cleanup vs return propagation, and added a nested native-executor example.
+- `channel.md`: clarified non-reentrant transactions, repeated revert semantics, no-suspend/wait-cycle restrictions, C API busy results, and Channel handle references acquired at spawn and first use.
+- Added VCX context and dynamic-schema examples; updated the FLEditor example manifest and README, including the native executor helper block.
+- Validation: `vcx` 30/30, schema policy tests 4/4, native executor `func[101-105]` 5/5, Channel regressions 8/8; all three new examples compiled and executed; `make -j2` and `make docs` PASS.
+- Documentation/examples only: no runtime implementation or public native API changes. Details: [Plan 161](161_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH7.md).
+
+## Archive 658 — Native documentation semantic audit, Batch 8
+
+- Audited `json`, `csv`, `mem`, `io`, and native-module declaration guidance
+  against native handlers, shared runtime code, registry metadata, constants,
+  and focused regression tests.
+- Corrected `mem.infoResId` documentation to include the `http` resource
+  family, its `request` / `unknown` states, ID range and no-HTTP-build behavior;
+  added a regression test for live and closed HTTP requests.
+- Documented `csv.nextCells` column-cursor behavior and CSV/JSON text, field,
+  object-column and nesting limits.
+- Clarified `io.inln` whitespace behavior, per-read 4095-byte limit and
+  non-accumulation of overlong input; added an I/O context regression test.
+- Clarified that `use native` is a compile-time declaration, not a
+  `native.*` runtime namespace.
+- Added JSON Query, CSV object round-trip, memory resource audit and I/O
+  capture examples; registered them for FLEditor.
+- Validation: `mem` 3/3, `json` 50/50, `csv` 36/36, `io` 53/53,
+  `io_ctx` 14/14, `native` 22/22 — 178/178 focused tests PASS. All four
+  examples compiled and executed; `make -j2`, `make docs` (85 sections), and
+  FLEditor manifest validation PASS.
+- Documentation/examples/tests only: no runtime implementation or public
+  native API changed. Details: [Plan 162](162_NATIVE_DOCUMENTATION_SEMANTIC_AUDIT_BATCH8.md).

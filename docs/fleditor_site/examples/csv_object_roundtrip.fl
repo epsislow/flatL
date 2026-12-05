@@ -1,0 +1,26 @@
+use native csv
+use native obj
+
+#main
+  fp = file.createCtx('inventory.csv')
+  wid = csv.writer(fp)
+  csv.setSeparator(wid, ',')
+  csv.setObjHeaders(wid, ['sku', 'quantity'])
+  records = [{ sku: 'KB-01', quantity: '12', note: 'ignored' }, { sku: 'MS-02', quantity: '25' }]
+  csv.writeRecords(wid, records)
+  csv.close(wid)
+  file.close(fp)
+
+  fp = file.readCtx('inventory.csv')
+  rid = csv.reader(fp)
+  csv.setSeparator(rid, ',')
+  csv.setObjHeaders(rid, ['sku', 'quantity'])
+  first = csv.nextRecord(rid)
+  second = csv.nextRecord(rid)
+  obj.get(first, '"sku"') -> first_sku
+  obj.get(second, '"quantity"') -> second_quantity
+  io.outln(first_sku)
+  io.outln(second_quantity)
+  csv.close(rid)
+  file.close(fp)
+  OK

@@ -42,12 +42,14 @@ Optional **prompt**: one STRING argument written to **stdout** before the read.
 | Call | Reads | Returns | Panic (no modifier) |
 |------|--------|---------|---------------------|
 | `io.in(prompt?)` | One character | STRING (len 1) | **`io.in.args`** (bad prompt); cancel → **`io.user_cancel`**; EOF → **`io.eof`**; context → **`io.context`** |
-| `io.inln(prompt?)` | One line (no `\n` in value) | STRING | **`io.inln.args`** / cancel/EOF/context; long line → **`pool.full`** |
+| `io.inln(prompt?)` | One line (no `\n` in value) | STRING | **`io.inln.args`** / cancel/EOF/context; STRING REF allocation may fail with **`pool.full`** |
 | `io.in_num(prompt?)` | One line + parse | NUMBER | **`io.in_num.args`** / cancel/EOF/context, or **`io.parse`** |
 | `io.in_bool(prompt?)` | One line + parse | BOOL | **`io.in_bool.args`** / cancel/EOF/context, or **`io.parse`** |
 | `io.in_list(prompt?)` | One line + parse | LIST | **`io.in_list.args`** / cancel/EOF/context, or **`io.parse`** |
 | `io.in_object(prompt?)` | One line + parse | OBJECT | **`io.in_object.args`** / cancel/EOF/context, or **`io.parse`** |
 | `io.in_bools(prompt?)` | One line + parse | LIST of BOOL | **`io.in_bools.args`** / cancel/EOF/context, or **`io.parse`** |
+
+Line-oriented reads remove the line ending and trim trailing whitespace. `io.inln` preserves leading whitespace; numeric and boolean parsers trim their own input, while collection parsers apply the rules in [IO_COLLECTIONS.md](../IO_COLLECTIONS.md). Each read uses a **4096-byte buffer** and therefore returns at most **4095 input bytes**; an overlong line is not automatically reassembled, so remaining bytes may be seen by the next read. Text longer than the inline STRING limit uses a STRING REF, whose allocation can fail with **`pool.full`**.
 
 Parsing for NUMBER/BOOL: [str.md](./str.md). JSON-shaped lines: [json.md](./json.md), [IO_COLLECTIONS.md](../IO_COLLECTIONS.md).
 

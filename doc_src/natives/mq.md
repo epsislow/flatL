@@ -10,11 +10,12 @@ use native obj
 #main
   queue = mq.create(16)
   mq.setRetryPolicy(queue, { maxAttempts: 5, retryDelay: 1000, backoff: 2, maxRetryDelay: 30000 })
+  subscription = task.spawnFor(queue, 'mq', 'message', #onOrder,
+                               { mode: 'serial' }, queue)
   mq.trySend(queue, { kind: 'order', orderId: 42 }) -> accepted
-  subscription = task.spawnFor(queue, 'mq', 'message', #onOrder, { mode: 'serial' })
   OK
 
-#onOrder(message)
+#onOrder(message, queue)
   obj.get(message, 'messageId') -> messageId
   obj.get(message, 'payload') -> payload
   -- Process payload, then settle the delivery explicitly.
@@ -76,11 +77,11 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 | `mq.setDeadLetterQueue(sourceQueue, deadQueue)` | Two queue IDs | BOOL | Configures the destination queue for automatic and explicit dead-letter transfers; pass only valid, distinct queues and cycles are rejected |
 | `mq.deadLetter(sourceQueue, messageId)` | Source queue ID and a NO_REPLY message ID | BOOL | Atomically transfers that NO_REPLY message to the configured DLQ; returns false when transfer cannot complete, leaving the message in the source queue |
 | `mq.getDLQs(dlqQueue, count)` | DLQ ID and maximum result count | LIST of metadata OBJECTs | Non-destructively lists READY dead-letter metadata: messageId, reason, attempts and consumerTaskId |
-| `mq.getDLQById(dlqQueue, messageId)` | DLQ ID and message ID | Payload copy | Inspects a READY dead-letter payload without changing queue state |
+| `mq.getDLQById(dlqQueue, messageId)` | DLQ ID and message ID | Payload copy | Inspects a READY dead-letter payload without changing queue state; raises `mq.getDLQById.not-found` when it is not present/eligible |
 | `mq.requeueFromDLQ(dlqQueue, messageId, destinationQueue)` | DLQ ID, message ID and destination queue ID | BOOL | Atomically moves a READY dead letter to another queue, preserving ID, payload and delivery metadata; false means the source remains unchanged |
 | `mq.discardDLQ(dlqQueue, messageId)` | DLQ ID and message ID | BOOL | Permanently removes a READY dead letter and releases its capacity |
 | `mq.getNRs(queue, count)` | Queue ID and maximum result count | LIST of metadata OBJECTs | Non-destructively lists NO_REPLY metadata |
-| `mq.getById(queue, messageId)` | Queue ID and message ID | Payload copy | Copies a READY, delayed-retry or NO_REPLY payload without changing queue state |
+| `mq.getById(queue, messageId)` | Queue ID and message ID | Payload copy | Copies a READY, DELAYED or NO_REPLY payload without changing queue state; IN_FLIGHT messages are not inspectable and missing/ineligible IDs raise `mq.getById.not-found` |
 | `mq.requeue(queue, messageId)` | Queue ID and NO_REPLY message ID | BOOL | Moves the message to READY at FIFO head, preserving ID and payload |
 | `mq.discard(queue, messageId)` | Queue ID and NO_REPLY message ID | BOOL | Permanently deletes the message and releases capacity |
 | `mq.stats(queue)` | Queue ID | OBJECT `{ capacity, ready, inFlight, delayed, noReply, total, available }` | Returns one consistent snapshot of queue occupancy and capacity under the queue lock |
@@ -91,6 +92,137 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 | `mq.drop(queue)` | Queue ID | NUMBER | Removes READY messages only; IN_FLIGHT, DELAYED and NO_REPLY messages remain |
 | `mq.close(queue)` | Queue ID | BOOL | Closes an empty, unlocked queue only when no other task or MQ event subscription retains its handle; the calling task may close its own handle. |
 
+
+## Individual function behavior
+
+The API table above is the quick reference. The following contracts make the
+state transitions and edge cases explicit.
+
+### `mq.create(capacity)`
+
+Creates a queue owned by the current runtime and retains a handle reference for
+the creating task. `capacity` must be a positive whole NUMBER in FlatL's exact
+integer range. Capacity counts every retained message state, not only READY
+messages: IN_FLIGHT, DELAYED and NO_REPLY messages also consume a slot. The
+returned queue ID is runtime-local and is not a process-wide or persistent ID.
+
+### `mq.send(queue, payload)` and `mq.trySend(queue, payload)`
+
+Both operations enqueue an independent deep copy of any existing FlatL value;
+the caller may subsequently mutate its original LIST or OBJECT without
+changing the queued payload. A successful send assigns the next queue-local
+message ID. Failed sends do not consume an ID. `send()` waits through the
+scheduler when capacity is exhausted; `trySend()` never waits and returns
+`false` when full. Both reject sends whenever the producer send gate is held,
+including when it is held by the calling task (`send()` raises
+`mq.send-locked`, while `trySend()` returns `false`).
+
+### `mq.receive(queue)` and `mq.tryReceive(queue)`
+
+A receive claims the oldest READY message, changes it to IN_FLIGHT and assigns
+ownership to the calling task. The returned OBJECT has exactly the standard
+`messageId` and `payload` fields; the payload is an independent copy. Each
+successful claim increments that message's `attempts` and the consumer's
+`delivered` counter. `receive()` waits for READY work through the scheduler;
+`tryReceive()` returns NULL when no READY message is currently available. A
+DELAYED or NO_REPLY message is not directly receivable.
+
+### `mq.ack(queue, messageId)`
+
+ACK succeeds only when the named message is IN_FLIGHT and owned by the calling
+task. Success permanently removes the message, releases one unit of queue
+capacity and increments the caller's `acked` counter. It does not merely mark
+the message as completed for later cleanup. An unknown ID, a non-owner, or a
+message that has already changed state is rejected with `mq.ack.not-owner`.
+
+### `mq.nack(queue, messageId, requeue)`
+
+NACK also requires the caller to own the IN_FLIGHT delivery. With `requeue =
+true`, the same message ID and payload return to READY at the FIFO head; the
+attempt count is preserved, and a future receive increments it again. With
+`requeue = false`, the delivery is permanently discarded and its capacity is
+released. This explicit NACK operation is separate from automatic handler
+retry and does not apply the configured retry delay/backoff policy.
+
+### `mq.count(queue)` and `mq.drop(queue)`
+
+`count()` reports READY messages only. `drop()` removes all READY messages and
+returns the number removed. Neither operation changes IN_FLIGHT, DELAYED or
+NO_REPLY messages. `drop()` is an administrative destructive operation; it
+does not increment ACK/NACK consumer counters.
+
+### `mq.getNRs(queue, count)` and `mq.getDLQs(queue, count)`
+
+These functions return up to `count` metadata OBJECTs for NO_REPLY messages or
+READY messages in a configured DLQ, respectively. A metadata OBJECT contains
+`messageId`, `reason`, `attempts` and `consumerTaskId`. The requested count may
+be zero and is capped at 100000. Listing is non-destructive and does not claim
+the messages. `getDLQs()` requires that the queue is currently registered as a
+DLQ destination.
+
+### `mq.getById(queue, messageId)` and `mq.getDLQById(dlqQueue, messageId)`
+
+These are inspection operations, not receive operations: they return an
+independent payload copy without changing message state, attempt count or
+consumer ownership. `getById()` accepts READY, DELAYED and NO_REPLY messages;
+it does not expose IN_FLIGHT deliveries. `getDLQById()` accepts READY messages
+in a queue currently configured as a DLQ. Missing or ineligible messages raise
+the corresponding `*.not-found` native failure rather than returning NULL.
+
+### `mq.requeue(queue, messageId)` and `mq.discard(queue, messageId)`
+
+Both operate only on NO_REPLY messages. `requeue()` returns the same message to
+READY at the FIFO head and clears its terminal reason; its ID, payload and
+attempt count remain. `discard()` permanently removes it and releases capacity.
+Neither operation can settle an IN_FLIGHT delivery; use ACK/NACK for that.
+
+### `mq.setRetryPolicy(queue, options)`
+
+Requires an OBJECT containing `maxAttempts`; accepted keys are `maxAttempts`,
+`retryDelay`, `backoff` and `maxRetryDelay`. All values are non-negative whole
+NUMBERs within FlatL's exact integer range, except `backoff`, which must be
+between 1 and 1000. Unknown keys, a missing `maxAttempts`, or invalid values
+are rejected. `maxAttempts = 0` disables automatic retry. A policy update does
+not rewrite deadlines already assigned to DELAYED messages.
+
+### `mq.setDeadLetterQueue(sourceQueue, deadQueue)` and `mq.deadLetter(...)`
+
+The DLQ destination must be a different existing queue; self-links and cycles
+are rejected. The source retains a reference to its configured destination
+until the source is closed or the association is cleared through the host
+runtime API. `deadLetter()` transfers only a source NO_REPLY message. The
+transfer is atomic: destination capacity and payload-copy success are checked
+before the source is removed. A failed transfer returns `false` and leaves the
+source message intact.
+
+### `mq.requeueFromDLQ(...)` and `mq.discardDLQ(...)`
+
+`requeueFromDLQ()` moves a READY message from a configured DLQ into a distinct
+destination queue. It preserves the message ID, payload, attempt count, last
+consumer and terminal reason; if destination capacity, allocation or ID
+uniqueness checks fail, it returns `false` without removing the source.
+`discardDLQ()` permanently removes a READY DLQ message and releases its
+capacity. Neither function acts on IN_FLIGHT messages.
+
+### `mq.stats(queue)`, `mq.consumerStats(queue, consumerTaskId)`, `mq.retryStats(queue)` and `mq.dlqStats(queue)`
+
+These functions return snapshots, not live mutable objects. `stats()` reports
+all queue occupancy states and capacity in one consistent snapshot.
+`consumerStats()` reports cumulative counters for the requested task ID (zero
+counters if it has no recorded delivery). `retryStats()` combines cumulative
+retry counters with the current DELAYED count. `dlqStats()` combines cumulative
+DLQ transfer/recovery/discard counters with the current READY count in that
+DLQ. Reading any of these snapshots does not reserve or modify a message.
+
+### `mq.close(queue)`
+
+Close succeeds only when the queue is empty, its producer gate is unlocked,
+there are no blocking send/receive waiters, no other live task or MQ event
+subscription retains its handle, and no other queue references it as a DLQ.
+The current task may close its own final handle reference. A failed close does
+not partially close the queue; it remains usable. A send-gate owner must call
+`mq.sendUnlock()` explicitly: task cancellation/termination does not
+implicitly release this gate.
 
 ### Producer send gate (`mq.sendLock` / `mq.sendUnlock`)
 
@@ -183,7 +315,7 @@ A handler that completes normally is not implicitly ACKed. Applications should e
 
 ## DLQ inspection and recovery
 
-`mq.getDLQs(dlqQueue, count)` lists the READY messages currently held by a queue configured as a dead-letter destination. Each returned object contains `messageId`, `reason`, `attempts` and `consumerTaskId`. `mq.getDLQById(dlqQueue, messageId)` returns an independent payload copy and does not claim or modify the message. These APIs reject queues that are not currently referenced as a DLQ.
+`mq.getDLQs(dlqQueue, count)` lists the READY messages currently held by a queue configured as a dead-letter destination. Each returned object contains `messageId`, `reason`, `attempts` and `consumerTaskId`. `mq.getDLQById(dlqQueue, messageId)` returns an independent payload copy and does not claim or modify the message; it raises `mq.getDLQById.not-found` if the message is absent, is not READY, or the queue is not currently referenced as a DLQ. These APIs reject queues that are not currently referenced as a DLQ.
 
 `mq.requeueFromDLQ(dlqQueue, messageId, destinationQueue)` atomically moves a READY dead-letter message into a different queue as READY. It preserves the message ID, payload, attempts, last consumer and terminal reason. The destination must have capacity and must not already contain the same message ID; because message IDs are queue-local, a collision is rejected rather than silently creating ambiguous IDs. On capacity, allocation or ID-collision failure, the message remains in the DLQ and the function returns `false`. Message IDs are queue-local, so a transfer that would duplicate an existing ID in the destination is rejected rather than remapped. The same collision protection applies to automatic and manual dead-letter transfers. A successful move wakes waiting consumers.
 

@@ -10,7 +10,14 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `io_inln.fl` | `io.inln` prompt (modal stdin) |
 | `use/main.fl` + `use/lib/helper.fl` | Multi-file `use "…" as #Prefix` |
 | `native_list.fl` | `use native list` (static-linked in WASM) |
-| `order_flow.fl` + `blocks/executor.fl` | User `def`, executors, `math`/`str`, guards + `#or` (v0.4) |
+| `order_flow.fl` + `blocks/executor.fl` | User `def`, FlatL executor blocks, `math`/`str`, guards + `#or` (v0.4) |
+| `native_executor_nested.fl` + `blocks/native-exec.fl` | Native executor, nested unique `def` calls and return propagation |
+| `json_query_report.fl` | Parses JSON, filters product objects with JSON Query and serializes the result |
+| `csv_object_roundtrip.fl` | Writes and reads CSV records using object headers and selected columns |
+| `mem_resource_audit.fl` | Inspects CSV, VCX and HTTP resource IDs before and after cleanup |
+| `io_capture_report.fl` | Redirects stdout into a STRING REF buffer and restores the terminal sink |
+| `vcx_context.fl` | Isolated VCX storage, explicit value copies, context switching and cleanup |
+| `vcx_schema_policy.fl` | Per-context dynamic schema whitelist with `vcx.dSchemaList()` |
 | `guess_number/guess_number.fl` | stdin loop, relational guards (`<`/`>`), `math.calc`, score |
 | `csv_reader/grid_row_build.fl` | `csv.next` + `L.push` → `t16[][]`, `call` + `str.to_num`, fără `getCells` |
 | `bytes/binary_file_roundtrip.fl` | `bytes.read` / `bytes.write`, endianness, binary file write/read |

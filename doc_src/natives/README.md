@@ -4,6 +4,12 @@
 
 **Optional natives** extend the VM (for example trigonometry, HTTP, DOM, CSV). Declare them in the **header** of each `.fl` file (before the first `#block`), in the same region as `use "file.fl" as #Prefix`.
 
+`use native` is a compile-time module declaration, not a runtime `native.*`
+namespace. The module name after the directive is the namespace used by calls
+(e.g. `http.create`, `csv.reader`, `list.pack`). Core modules remain callable
+without a declaration; optional modules must be declared in each source file
+that uses them.
+
 ## Syntax
 
 ```text

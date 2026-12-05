@@ -1,0 +1,9 @@
+suite = "io_ctx"
+id = 14
+desc = "io.inln preserves leading whitespace and trims trailing whitespace"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "ctxin-leading-ok"

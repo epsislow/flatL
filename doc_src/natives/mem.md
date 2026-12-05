@@ -49,7 +49,7 @@ Open file ids from **`file.readCtx`** and related calls are **`number`** values 
 |------|------|---------|
 | `infoResId(id, kind)` | NUMBER id, STRING kind | STRING |
 
-**`kind`** selects which **resource namespace** to query (`"csv"`, `"file"`, `"vcx"`, or `"clock"`). File, CSV session, VCX context, and clock stopwatch ids are independent counters; the hint is required so the same numeric id is not ambiguous.
+**`kind`** selects which **resource namespace** to query (`"csv"`, `"file"`, `"vcx"`, `"clock"`, or `"http"`). File, CSV session, VCX context, clock stopwatch, and HTTP request IDs are independent counters; the hint is required so the same numeric id is not ambiguous.
 
 | `kind` | Live id → result |
 |--------|------------------|
@@ -77,9 +77,15 @@ The **same integer** can be live in one family and `unknown` in another (e.g. fi
 | Call problem | Outcome |
 |--------------|---------|
 | One argument only, e.g. `mem.infoResId(1)` | **PANIC** `mem.infoResId.kind` |
-| Invalid **`kind`** (not `csv` / `file` / `vcx` / `clock`) | **PANIC** `mem.infoResId.kind` |
-| **`id`** not a whole number, or out of range for **`kind`** | **PANIC** `mem.infoResId.id` |
+| Invalid **`kind`** (not `csv` / `file` / `vcx` / `clock` / `http`) | **PANIC** `mem.infoResId.kind` |
+| **`id`** not a whole number, or outside the numeric range for **`kind`** | **PANIC** `mem.infoResId.id` |
 | Valid **`kind`** + **`id`**, but nothing live in that table | STRING **`unknown`** |
+
+The `file` family uses slot IDs **0–63**; `clock` uses stopwatch IDs **1–64**;
+`http` uses request IDs **1–16**. `csv` and `vcx` IDs are positive integers.
+The `http` kind is recognized by the argument parser in every build, but live
+HTTP requests exist only when HTTP support is linked. In a build without HTTP
+support, `mem.infoResId(id, 'http')` fails with `mem.infoResId.id`.
 
 #### Examples
 
@@ -203,3 +209,23 @@ Counters update incrementally on assign, `free`, and collection mutations — th
 - When the STRING REF pool is full, `mem.ref_empty` / `mem.ref_from` / long REF assign → **PANIC** **`pool.full`** (use **`?`** / **`~`** to soft-fail). Short literals still use inline STRING.
 - LIST element cap → **`list.elems`**; list/object slot caps → **`list.full`** / **`object.full`**.
 - See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) for retain/release and `free(var)`.
+
+
+### Resource audit example
+
+`mem.infoResId` lets diagnostics distinguish a live resource from a stale or
+wrong-family numeric ID. The optional HTTP family is available only when the
+HTTP module is linked:
+
+```flatL
+use native http
+
+#main
+  req = http.create('GET', 'https://example.com/')
+  mem.infoResId(req, 'http') -> kind
+  io.outln(kind)       # request
+  http.close(req)
+  mem.infoResId(req, 'http') -> closed
+  io.outln(closed)     # unknown
+  OK
+```

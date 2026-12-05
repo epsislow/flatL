@@ -1,0 +1,8 @@
+#main
+  output = mem.ref_empty()
+  io.ctxout(output)
+  io.out('Captured ')
+  io.outln('without writing to the terminal yet')
+  io.ctxout(tout)
+  io.outln(output)
+  OK

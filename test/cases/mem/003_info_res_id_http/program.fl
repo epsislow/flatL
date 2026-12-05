@@ -1,0 +1,11 @@
+use native http
+
+#main
+  req = http.create('GET', 'https://example.com/')
+  mem.infoResId(req, 'http') -> live
+  live == 'request'
+  http.close(req)
+  mem.infoResId(req, 'http') -> closed
+  closed == 'unknown'
+  io.outln('info-res-http-ok')
+  OK

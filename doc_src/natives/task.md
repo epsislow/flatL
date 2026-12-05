@@ -142,7 +142,7 @@ Returns an OBJECT only after the task reaches a terminal state. Its fields are:
 | `state` | NUMBER | Terminal task state (`5`, `6` or `7`) |
 | `exitCode` | NUMBER | VM exit code |
 | `termination` | NUMBER | `FlatTermination` value: `1` OK, `2` COMPLETE, `3` FAIL, `4` PANIC, `5` ERROR, `6` CANCELLED; `0` UNKNOWN |
-| `diagnostic` | STRING | VM diagnostic text; empty when there is no diagnostic |
+| `diagnostic` | STRING | VM diagnostic text, truncated to at most 127 bytes for this inline result; empty when there is no diagnostic |
 
 An unknown task ID or a task that is not terminal has no available result.
 
@@ -223,13 +223,20 @@ The optional options OBJECT accepts only these keys:
 | `queueCapacity` | Positive whole NUMBER | Maximum queued events for this subscription; default `256` |
 | `overflow` | STRING: `wait`, `dropOldest`, `dropNewest`, `error` | Policy when the event queue is full |
 
-With no options OBJECT, dispatch defaults to parallel, unlimited active
-handlers, queue capacity `256`, and `wait` overflow. When an options OBJECT is
-provided, omitted fields default to `parallel`, unlimited `maxActive`,
-`queueCapacity = 256`, and `error` overflow. The options parser treats an
-OBJECT containing at least one recognized option key as the options OBJECT;
-an ordinary bound OBJECT without any of those keys remains a bound argument.
-Unknown keys in an options OBJECT are rejected.
+For `task.spawnFor()` the defaults are `parallel`, unlimited `maxActive`,
+`queueCapacity = 256`, and `error` overflow. This applies both when the
+options OBJECT is omitted and when it is present but omits `overflow`.
+Consequently, a full subscription queue rejects a publication unless
+`overflow: 'wait'` (or a drop policy) is selected explicitly.
+
+The compatibility forms `task.spawnForMode()` and `task.spawnForLimit()` retain
+their legacy `wait` overflow policy and the same default queue capacity of
+`256`. This is an intentional compatibility difference: new `spawnFor()`
+registrations default to `error`, while the legacy forms default to `wait`.
+
+The options parser treats an OBJECT containing at least one recognized option
+key as the options OBJECT; an ordinary bound OBJECT without any of those keys
+remains a bound argument. Unknown keys in an options OBJECT are rejected.
 
 - `wait`: the event producer receives backpressure when the subscription queue
   is full; publication does not silently drop an event.

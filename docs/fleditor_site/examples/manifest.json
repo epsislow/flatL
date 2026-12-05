@@ -44,6 +44,14 @@
     "task_channel/wait_group.fl",
     "task_channel/once.fl",
     "task_channel/atomic_counter.fl",
-    "task_channel/sync_lifecycle.fl"
+    "task_channel/sync_lifecycle.fl",
+    "vcx_context.fl",
+    "vcx_schema_policy.fl",
+    "native_executor_nested.fl",
+    "blocks/native-exec.fl",
+    "json_query_report.fl",
+    "csv_object_roundtrip.fl",
+    "mem_resource_audit.fl",
+    "io_capture_report.fl"
   ]
 }

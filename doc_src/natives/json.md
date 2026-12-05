@@ -89,6 +89,14 @@ Evaluates a JSON Query expression and returns the NUMBER of matching contexts.
 It uses the same query syntax and matching rules as `json.check` and
 `json.find`.
 
+## Limits
+
+The JSON parser and serializer support nesting up to **128 levels**. The native
+wrapper stages input and output text in a **65,536-byte buffer**, so one JSON
+text value is limited to **65,535 bytes** at this API boundary. Exceeding a
+limit is reported through the corresponding `json.parse*` or `json.stringify`
+panic; it is not silently truncated.
+
 ## JSON Query
 
 `json.check`, `json.find` and `json.count` use the FlatL JSON Query expression language. It supports JSON paths, `[*]`, comparisons, inclusive `between ... to ...`, logical operators, string/list predicates, type checks and `len`.

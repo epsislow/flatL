@@ -56,14 +56,14 @@ On **`OP_CALL_FUNCTION`**, the runtime already created an **instr VCX** (`V.call
 - **Unique:** `createAuto(funcVcxSlots)`, `bindCallParams`, sets **`__calle_id`** on the child (parity with `executor.fl`), activates child, returns **`targetBlock`** as NUMBER.
 - **Global:** `bindCallParams` on **calleVcx**, returns **`targetBlock`** (caller context stays active, same as `blocks/executor.fl`).
 
-Typical begin failures: `executor.begin.nobind`, `executor.begin.callInstr`, `executor.begin.calleVcx`, `executor.begin.target`, `executor.begin.frame`.
+Typical begin failures include `executor.begin.nobind`, `executor.begin.callInstr`, `executor.begin.calleVcx`, `executor.begin.target`, and `executor.begin.frame`. A unique begin can also fail while allocating the auto-growing callee context (`vcx.createAuto.*`) or binding typed parameters (`vcx.bindCallParams.*`). The native wrapper reports `executor.context` if the executor bridge is not installed.
 
 ### End (happy path)
 
-- **Unique:** `set(calleVcx)`, `copyCallReturn`, destroy child + instr VCX.
-- **Global:** `set(calleVcx)`, destroy instr VCX.
+- **Unique:** switch back to `calleVcx`, copy the declared return value(s) from the unique callee context into the caller destinations, then destroy the unique callee context and instruction VCX.
+- **Global:** switch to `calleVcx` and destroy the instruction VCX. The global callee already used the shared caller/callee context, so there is no separate unique child context to destroy and no unique-scope return-copy step.
 
-Calling **`*End()`** without a matching **`*Begin()`** on the same call, or using the wrong end operation for the top frame, → PANIC **`executor.end.noframe`** (not a silent no-op). Begin/end frames are strictly LIFO. The runtime supports at most **32 simultaneously open native executor frames**; exceeding the frame capacity fails the begin operation with **`executor.begin.frame`**.
+Calling **`*End()`** without a matching **`*Begin()`** on the same call, or using the wrong end operation for the top frame, → PANIC **`executor.end.noframe`** (not a silent no-op). Begin/end frames are strictly LIFO; a nested call must finish before its caller ends. The runtime supports at most **32 simultaneously open native executor frames**; exceeding the frame capacity fails the begin operation with **`executor.begin.frame`**. End operations can also fail during return copying or context teardown (`vcx.copyCallReturn.*`, `vcx.set.*`, `vcx.destroy.*`).
 
 ### Scope selection and call requirements
 
@@ -73,7 +73,7 @@ Use **unique** when each invocation needs an isolated callee VCX whose local var
 
 ## PANIC unwind
 
-If the body PANICs before **`*End()`** (or before the FlatL executor block finishes **`V.destroy`**), the VM **drains** open executor state **LIFO** **before** jumping to `#panic.*` / `#panic.any`.
+If the function body PANICs before **`*End()`** (or before the FlatL executor block finishes its `V.set` / `V.destroy` teardown), the VM drains open executor state **LIFO** before jumping to `#panic.*` / `#panic.any`. This is cleanup, not a successful return: declared return values are not copied on the panic path.
 
 - On this panic path, **`copyCallReturn` is not run** (only on happy `*End()`).
 - **`#ne_executor.*`:** native **`E.*Begin/End`** frames (`flat_executor_panic_drain`).
@@ -106,6 +106,24 @@ Measured 2026-11-17 on a Linux dev host; `compare_ne_fl_executor.sh .`, 3 rounds
 | nested_two_inner | 1988 | 474 | 24% | ~4.2× |
 
 Expect roughly **3–5×** lower run time for **`#ne_`** on hot **`def`** loops; absolute milliseconds vary by CPU and load. Optional gate: **`FLAT_NE_FL_REQUIRE_FASTER=1`** with **`FLAT_NE_FL_BENCH_SLACK`** (see [test/README.md](../../test/README.md)).
+
+## Runnable example
+
+[`examples/native_executor_nested.fl`](../../examples/native_executor_nested.fl) demonstrates two nested `def` calls using the native unique-scope executor. It uses `func:callVM 1`, imports `blocks/native-exec.fl`, and prints the value returned through both call frames. The source and helper block are also included in the FLEditor example manifest.
+
+## Failure reference
+
+| Operation | Panic details |
+|---|---|
+| Any native call without an installed executor bridge | `executor.context` |
+| Begin without VM binding / active call-instruction context | `executor.begin.nobind`, `executor.begin.callInstr` |
+| Missing or invalid callee context / target block | `executor.begin.calleVcx`, `executor.begin.target` |
+| Unique-scope allocation or parameter binding | `vcx.createAuto.*`, `vcx.bindCallParams.*` (fallback: `executor.begin.createAuto` / `executor.begin.bindCallParams`) |
+| Frame stack exhausted | `executor.begin.frame` |
+| End without the matching top frame | `executor.end.noframe` |
+| Return copy or context cleanup | `vcx.copyCallReturn.*`, `vcx.set.*`, `vcx.destroy.*` |
+
+`?` / `~` can handle a native failure where the caller intentionally provides a recovery path; they do not turn an invalid begin/end sequence into a valid function call.
 
 ## Relation to `vcx`
 

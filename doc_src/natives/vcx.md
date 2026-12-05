@@ -42,6 +42,13 @@ use native vcx with V
 
 Output: **`John`**.
 
+## Runnable examples
+
+- [`examples/vcx_context.fl`](../../examples/vcx_context.fl) — copies selected values into an auto-growing scratch context, mutates the scratch copy, switches back to global storage, and destroys the scratch context.
+- [`examples/vcx_schema_policy.fl`](../../examples/vcx_schema_policy.fl) — enables dynamic schema binding only for the `<stock>` schema in the global context.
+
+Both examples are also included in `docs/fleditor_site/examples/` and the FLEditor example manifest.
+
 ## Syntax
 
 | Form | Example |
@@ -73,6 +80,8 @@ With **`use native vcx with V`**, examples use the alias **`V.*`**; the full nam
 | **`V.varsAvail(ctx)`** | context ID | NUMBER — **`varsMax − varsUsed`** | **`vcx.varsAvail.arg`**, **`vcx.varsAvail.ctx`** |
 | **`V.varsMax(ctx)`** | context ID | NUMBER — **capacity** of that context | **`vcx.varsMax.arg`**, **`vcx.varsMax.ctx`** |
 | **`V.destroy(ctx)`** | context ID (not global) | — | **`vcx.destroy.arg`**, **`vcx.destroy.global`**, **`vcx.destroy.isactive`**, **`vcx.destroy.notfound`** |
+| **`V.dSchemaAllow(ctx, allow)`** | context ID; NUMBER exactly **`0`** or **`1`** | — | **`vcx.dSchemaAllow.arg`**, **`vcx.dSchemaAllow.invalid`** |
+| **`V.dSchemaList(ctx, list)`** | context ID; LIST of schema-name STRINGs | — | **`vcx.dSchemaList.arg`**, **`.invalid`**, **`.limit`**, **`.entry`** |
 | **`V.varsCopyByNames(src, dst, srcNames, dstNames)`** | two IDs; two **LIST**s of **STRING** names | — | **`vcx.varsCopyByNames.arg`**, **`.list`**, **`.length`**, **`.name`**, **`.ctx`**, **`.missing`**, **`.capacity`**, **`.copy`** |
 | **`V.callInstr()`** | — | NUMBER — **instr VCX** for the innermost pending **`OP_CALL_FUNCTION`** frame (used by `blocks/executor.fl`; strategy A falls back to **`__call_instr_vcx`**) | **`vcx.callInstr`** |
 | **`V.bindCallParams(instrCtx, dstCtx)`** | **`instrCtx`** — call-instruction VCX; **`dstCtx`** — callee VCX | — | Binds the current function call's positional source values to the callee's declared parameter names using bytecode metadata; **`vcx.bindCallParams.*`** |
@@ -102,7 +111,7 @@ IDs or calling them outside that matching call frame is not a supported way
 to copy arbitrary variables; use `V.varsCopy()` or `V.varsCopyByNames()` for
 general-purpose context copying instead.
 
-**`varsCopy` / `varsCopyLike`:** deep copy of **values** into **`dst`** (atomic for the operation). **`src == dst`** is a no-op for **`varsCopy`**. **`varsCopyLike`** applies a **glob** to **variable names** only (`*`, `?`), case-sensitive, **whole** name match.
+**`varsCopy` / `varsCopyLike`:** deep copy of **values** into **`dst`** (atomic for the operation). **`src == dst`** is a no-op for **`varsCopy`**. **`varsCopyLike`** applies a byte-oriented glob to **variable names** only (`*` = any byte sequence, `?` = exactly one byte), case-sensitive, **whole** name match. There are no character classes or escape syntax; the pattern must be nonempty and fit the native argument buffer.
 
 **`varsCopyByNames`:** for each index `i`, copies **`src[srcNames[i]]`** → **`dst[dstNames[i]]`** (deep copy, same rules as **`varsCopy`**). **`srcNames`** and **`dstNames`** must be **LIST** values of the **same length**; every element must be a non-empty **STRING** that is a valid variable name (not `null` / `true` / `false`). Missing source name → PANIC. If **`dst`** is a **fixed** `create(N)` context and would overflow, PANIC **`vcx.varsCopyByNames.capacity`** (rolls back **`dst`**). If **`dst`** is **`createAuto`**, capacity grows (up to **`FLAT_MAX_VARS`**) before writes. **`n == 0`** (empty lists) is a no-op.
 
@@ -175,10 +184,12 @@ For **`name:/typeExpr`** where the STRING may name a **`<schema>`** (T4), each V
 
 | Native | Role |
 |--------|------|
-| **`V.dSchemaAllow(ctx, allow)`** | **`allow = 0`** — dynamic STRING with any **`<schema>`** → **`type.assign.dynamic.denied`**. Atomics (`u8`, `t4`, `o`, …) still allowed. **`allow = 1`** — schemas allowed subject to list (default for new contexts). |
-| **`V.dSchemaList(ctx, list)`** | After this call, a **whitelist** is in effect (even when **`list`** is **`[]`**). **`[]`** — **no** schema names are allowed → any dynamic bind to a **`<schema>`** → **`type.assign.dynamic.denied`** (fail-closed). Nonempty — only listed entries (`"<stock>"`, …, angle brackets required); other declared schemas → **`type.assign.dynamic.denied`**. Invalid list entries → **`vcx.dSchemaList.entry`**; the **previous** whitelist is unchanged. Before the first **`dSchemaList`** on a context, dynamic schema binds follow **`dSchemaAllow`** only (any declared schema when allow is 1). |
+| **`V.dSchemaAllow(ctx, allow)`** | **`allow`** must be NUMBER exactly **`0`** or **`1`**. **`0`** denies every dynamic STRING bind to a **`<schema>`**. **`1`** permits schemas subject to the optional whitelist. Atomics (`u8`, `t4`, `o`, …) are not controlled by this switch. New contexts, including global context **1**, default to **allow = 1** with no whitelist active. |
+| **`V.dSchemaList(ctx, list)`** | Replaces the context's schema whitelist. `list` must be a LIST with at most **32** STRING entries. Each entry must be a nonempty schema token in angle brackets, such as **`"<stock>"`**, with a schema name of at most **63 bytes**; surrounding whitespace is accepted. The list setter validates token syntax, not whether the schema is declared; an undeclared schema is rejected later when a dynamic bind tries to resolve it. **`[]`** activates an empty whitelist and therefore denies all dynamic schema binds (fail-closed). If `allow = 0`, the allow switch still denies every schema regardless of the list. |
 
-Context **1** is the initial global context; use **`V.current()`** or literal **`1`** as **`ctx`**.
+A failed **`dSchemaList`** update is atomic: an invalid entry or an oversized list does not partially replace the previous whitelist. Duplicate entries are harmless. Errors are **`vcx.dSchemaList.arg`** (not a LIST / unreadable list), **`.invalid`** (unknown context), **`.limit`** (more than 32 entries), and **`.entry`** (entry is not a valid `<schema>` token). **`dSchemaAllow`** uses **`vcx.dSchemaAllow.arg`** for invalid arguments and **`.invalid`** for an unknown context.
+
+The policy belongs to each VCX context; changing context with **`V.set()`** changes which policy applies to subsequent dynamic binds. Context **1** is the initial global context; use **`V.current()`** or literal **`1`** as **`ctx`**.
 
 ## `mem.*` vs `vcx.*`
 
@@ -216,5 +227,7 @@ Restore **`tout`** / **`terr`** when you need terminal output again; captured te
 | **`destroy`** on global / active / unknown | **`vcx.destroy.global`**, **`vcx.destroy.isactive`**, **`vcx.destroy.notfound`** |
 | **`varsCopyByNames`** bad lists / length / names | **`vcx.varsCopyByNames.list`**, **`.length`**, **`.name`** |
 | **`varsCopyByNames`** missing source / capacity / copy | **`vcx.varsCopyByNames.missing`**, **`.capacity`**, **`.copy`** |
+| **`dSchemaAllow`** invalid allow value / unknown context | **`vcx.dSchemaAllow.arg`**, **`vcx.dSchemaAllow.invalid`** |
+| **`dSchemaList`** invalid list / unknown context / over limit / bad entry | **`vcx.dSchemaList.arg`**, **`.invalid`**, **`.limit`**, **`.entry`** |
 
 Line modifiers **`?`** / **`~`** follow the usual native rules ([SPECIFICATION.md](../SPECIFICATION.md) §1.2.2).

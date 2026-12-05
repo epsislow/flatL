@@ -1,0 +1,24 @@
+use native csv
+use native vcx
+use native http
+
+#main
+  fp = file.createCtx('resource-audit.csv')
+  wid = csv.writer(fp)
+  mem.infoResId(wid, 'csv') -> csv_kind
+  io.outln(csv_kind)
+  csv.close(wid)
+  file.close(fp)
+
+  ctx = vcx.create(8)
+  mem.infoResId(ctx, 'vcx') -> vcx_kind
+  io.outln(vcx_kind)
+  vcx.destroy(ctx)
+
+  req = http.create('GET', 'https://example.com/')
+  mem.infoResId(req, 'http') -> http_kind
+  io.outln(http_kind)
+  http.close(req)
+  mem.infoResId(req, 'http') -> closed_kind
+  io.outln(closed_kind)
+  OK

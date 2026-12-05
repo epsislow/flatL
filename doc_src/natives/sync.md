@@ -1,9 +1,10 @@
 # Native module `sync` — task synchronization primitives
 
-The `sync` module exposes runtime-owned synchronization primitives for FlatL tasks. Handles are positive numeric IDs owned by one `FlatRuntime`; they are not VM resource IDs, VCX IDs, pointers or OS synchronization handles.
-Handles are positive numeric IDs owned by one `FlatRuntime`; they are not VM
-resource IDs, VCX IDs, pointers or OS mutex handles. A mutex handle may be
-passed to child tasks as a normal numeric argument to `task.spawn()`.
+The `sync` module exposes runtime-owned synchronization primitives for FlatL
+tasks. Handles are positive numeric IDs owned by one `FlatRuntime`; they are
+not VM resource IDs, VCX IDs, pointers or OS synchronization handles. A mutex
+handle may be passed to child tasks as a normal numeric argument to
+`task.spawn()`.
 
 ```flat
 use native task

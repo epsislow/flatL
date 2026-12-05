@@ -1,0 +1,23 @@
+-- Separate variable storage for a worker-like calculation.
+-- The scratch context receives explicit copies and cannot overwrite globals.
+use native vcx with V
+
+#main
+  user = 'Ada'
+  startingPrice = 125
+
+  scratch = V.createAuto(2)
+  V.varsCopyByNames(1, scratch, ['user', 'startingPrice'], ['owner', 'price'])
+
+  V.set(scratch)
+  owner = 'Grace'
+  price = 140
+  io.outln(owner)
+  io.outln(price)
+  io.outln(V.hasVar(V.current(), 'user'))
+
+  V.set(1)
+  io.outln(user)
+  io.outln(startingPrice)
+  V.destroy(scratch)
+  OK

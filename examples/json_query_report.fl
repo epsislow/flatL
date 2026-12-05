@@ -1,0 +1,9 @@
+#main
+  data = json.parse_object('{"products":[{"id":1,"name":"Keyboard","price":49},{"id":2,"name":"Mouse","price":19},{"id":3,"name":"Monitor","price":179}]}')
+  matches = json.find(data, '$.products[*].price between 20 to 60', '$.products[@]')
+  count = json.count(data, '$.products[*].price between 20 to 60')
+  encoded = json.stringify(matches)
+  io.outln('Matching products:')
+  io.outln(encoded)
+  io.outln(count)
+  OK

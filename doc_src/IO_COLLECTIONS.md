@@ -102,7 +102,7 @@ This is **not** `json.parse("")`, which yields **NULL** (§1.1).
 
 ## 3. Lists — two input modes
 
-After trim, one line:
+After trim, one line. The line-read buffer holds at most **4095 input bytes** per read; longer input is not automatically reassembled and any remainder can be read by a later call.
 
 ### 3.1 Starts with `[` → JSON array
 

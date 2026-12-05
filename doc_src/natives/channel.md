@@ -52,28 +52,33 @@ Channel IDs are numeric handles, not a new FlatL value type. They can be passed 
 | Function | Important failure details |
 |---|---|
 | `channel.create()` | `.context` when called without the runtime task bridge; `.failed` if runtime allocation fails |
-| `channel.set()` | `.args` for malformed arguments; `.context` without a runtime task; `.busy` for a non-scheduler C-API contention result; `.failed` for invalid handle/value or copy/allocation failure |
-| `channel.var()` | `.args` for malformed arguments; `.context` without a runtime task; `.busy` for a non-scheduler C-API contention result; `.missing` for an invalid handle or absent key |
-| `channel.lock()` | `.args` for invalid ID/context/arguments; `.failed` when the transaction cannot be acquired or snapshotted |
+| `channel.set()` | `.args` for malformed arguments; `.context` without a runtime task; `.failed` for an invalid handle/value, copy/allocation failure, or contention that cannot be converted into a scheduler wait (for example, a wait cycle or attempting to suspend while holding another Channel transaction); `.busy` is a defensive result if contention remains on the immediate retry after a wake-registration race |
+| `channel.var()` | `.args` for malformed arguments; `.context` without a runtime task; `.missing` for an invalid handle, absent key, or a value-copy failure; `.busy` can occur if contention remains on the immediate retry after a wake-registration race |
+| `channel.lock()` | `.args` for invalid ID/context/arguments; `.failed` when the transaction cannot be acquired or snapshotted, or a contention wait is rejected because of a cycle / existing transaction ownership |
 | `channel.unlock()` / `channel.revert()` | `.args` for invalid ID; `.failed` if the current task does not own an active transaction or the operation cannot complete |
 | `channel.destroy()` | `.args` for invalid ID; `.failed` while locked, while another task holds a registered reference, or when the handle is invalid |
 
-These details are panic reasons; use the FlatL `?` or `~` line modifiers when the caller intends to handle a recoverable native failure. The runtime scheduler's contention path is a wait/retry, not a user-visible `.busy` failure.
+These details are panic reasons; use the FlatL `?` or `~` line modifiers when the caller intends to handle a recoverable native failure. In the normal FlatL task bridge, contention is handled as a scheduler wait/retry. The native `.busy` detail is a defensive path for a race where the Channel becomes busy again between waiter registration and the immediate retry. The lower-level `flat_runtime_channel_set()` / `flat_runtime_channel_var()` C APIs return `-2` when a caller without a scheduler continuation encounters a transaction owned by another task.
 
 ## Transaction and scheduler behavior
 
 Each ordinary operation is serialized by the Channel's platform `FlatMutex` gate. A transaction is owned by a nonzero task ID:
 
 - The owner can call `set` and `var` while the transaction is held.
-- A different task accessing that Channel through the FlatL task natives enters `WAITING` on the transaction owner and retries the same native instruction after the owner commits or aborts. The C API continues to return `-2` for a busy operation because it has no implicit scheduler context.
-- `unlock` commits and releases ownership.
-- `revert` restores the original snapshot and keeps ownership, so more edits can be made before commit.
+- A different task accessing that Channel through the FlatL task natives enters `WAITING` on the transaction owner and retries the same native instruction after the owner commits or aborts. This wait is possible only when the scheduler can register a valid dependency without creating a wait cycle. A task may not suspend while it owns **any** Channel transaction: if it contends for another Channel while already holding one, the operation fails instead of waiting. The C API continues to return `-2` for a busy operation because it has no implicit scheduler context.
+- `lock` is **not reentrant**: calling it again while the same task already owns that Channel transaction fails; it does not increase a lock depth.
+- `unlock` commits and releases ownership. Calling it without owning the active transaction fails.
+- `revert` restores the original snapshot and keeps ownership, so more edits can be made before commit. Repeated `revert` calls restore that same snapshot taken by the original `lock`, not a new checkpoint.
 - A Channel cannot be destroyed while a transaction is active.
 - If the owner completes, fails, or is cancelled, its open transactions are automatically rolled back and unlocked.
 
 To keep a transaction atomic across multiple VM instructions, the cooperative scheduler gives runnable transaction owners priority until they release their transactions. A contending task records a dependency on the current transaction owner. This edge participates in the same wait-cycle detection as `task.wait()`, so a transaction owner cannot create a cycle by waiting (directly or indirectly) on a task that is waiting for its Channel. `task.wait()` is rejected while the current task owns any Channel transaction; this avoids suspending a task while it holds a lock. In cooperative mode (including FLEditor WASM), the scheduler is single-threaded. Supported native hosts may separately enable the runtime worker pool; that mode uses the platform synchronization layer and native-module capability gates. This priority rule is not, by itself, a general thread-safety guarantee.
 
-`channel.destroy()` is explicit. A direct numeric Channel ID passed as a `task.spawn()` argument is registered as a child-task reference before the child becomes runnable. References are released when that task completes, fails, is cancelled, or is destroyed. A task may destroy a Channel when it is the only remaining holder; a host-level destroy is rejected while any task reference exists. Since handles are ordinary NUMBER values, any direct numeric spawn argument equal to a live Channel ID is conservatively treated as a handle (even if the caller intended an unrelated number). Nested IDs inside LIST/OBJECT arguments are not discovered. Runtime destruction returns busy while any Channel remains registered.
+`channel.destroy()` is explicit. A direct numeric Channel ID passed as a `task.spawn()` argument is registered as a child-task reference before the child becomes runnable. Creating a Channel does not tie its lifetime to the creating task: Channels remain runtime-owned until explicit `channel.destroy()` or runtime teardown. In addition, a task is registered as a holder when it first accesses a live Channel through `channel.set`, `channel.var`, or `channel.lock`; this also means a handle extracted from a nested LIST/OBJECT argument becomes protected once the task actually uses it through one of those operations. Nested IDs are **not** pre-scanned or pinned at spawn time. References are released when the task completes, fails, is cancelled, or is destroyed. A task may destroy a Channel when it is the only remaining holder (its own reference does not block its destroy); a host-level destroy is rejected while any task reference exists. Since handles are ordinary NUMBER values, any direct numeric spawn argument equal to a live Channel ID is conservatively treated as a handle (even if the caller intended an unrelated number). Runtime destruction returns busy while any Channel remains registered.
+
+## Practical transaction pattern
+
+`examples/task_channel/transaction_rollback.fl` demonstrates the complete lifecycle: the worker locks the Channel, writes a tentative value, calls `revert()` to restore the snapshot while keeping ownership, writes the corrected value, then calls `unlock()` to commit. The parent waits for the worker and reads the committed value. The matching FLEditor copy is under `docs/fleditor_site/examples/task_channel/transaction_rollback.fl`.
 
 ## Event logging
 
