@@ -15,3 +15,18 @@ The FLEditor WASM build uses the cooperative runtime on the browser's JavaScript
 Stop is cooperative. It can be observed while the WASM scheduler yields control to the browser (including its normal Asyncify waits). It cannot forcibly interrupt a synchronous native/WASM call that never yields to the browser event loop. Hard preemption of arbitrary CPU-bound code would require a dedicated Worker that can be terminated and recreated, plus explicit handling for project state and virtual-network resources.
 
 A full Emscripten build and interactive browser test are required to validate the browser integration. They were not performed for this change because `emcc` was unavailable in the build environment.
+
+
+## Shutdown report termination details
+
+The bounded terminal-task history exposed to FLEditor includes the task's actual
+`FlatVmResult.termination` value and diagnostic text, when supplied by the VM.
+The Shutdown Report labels the termination classification (`OK`, `Complete`,
+`Fail`, `Panic`, `Error`, `Cancelled`, or `Unknown`) and displays a non-empty
+diagnostic as escaped text. A missing diagnostic is shown as absent, not replaced
+with an inferred explanation.
+
+The report does not claim that a task was cancelled *because of shutdown* unless
+the runtime records that cause explicitly. Graceful shutdown drains work; task
+termination status and diagnostic are reported independently of the shutdown
+request. The existing 500-entry bounded history remains unchanged in capacity.

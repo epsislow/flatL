@@ -46,6 +46,8 @@ typedef struct FlatRuntimeTaskHistoryTelemetry {
     uint64_t waiting_on;
     int state;
     int wait_reason;
+    int termination;
+    char diagnostic[256];
     uint32_t event_count;
     uint32_t events_dropped;
     FlatRuntimeTaskLifecycleEvent events[16];
@@ -158,6 +160,7 @@ int flat_runtime_wasm_subscription_telemetry(FlatRuntimeSubscriptionTelemetry *o
 int flat_runtime_wasm_task_history(FlatRuntimeTaskHistoryTelemetry *out_items,
                                    size_t capacity, size_t *out_count, uint64_t *out_dropped);
 void flat_runtime_wasm_monitoring_set_enabled(int enabled);
+void flat_runtime_wasm_task_history_set_enabled(int enabled);
 void flat_runtime_wasm_task_history_reset(void);
 int flat_runtime_wasm_runtime_telemetry(FlatRuntimeTelemetry *out_stats,
                                         FlatRuntimeTaskTelemetry *out_tasks,

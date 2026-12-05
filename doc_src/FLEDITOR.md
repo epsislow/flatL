@@ -396,7 +396,7 @@ Monitoring never switches to the bytecode dump. The terminal and Monitoring pane
 
 The **Network** section reads the existing WASM virtual-network snapshot and displays available TCP and UDP listener, peer/endpoint, pending-accept, queue-byte, datagram, and backpressure counters. HTTP and WebSocket are listed as protocol areas, but aggregate counters for those protocols are not currently exported to the editor. The **MQ** section reads live runtime-wide queue snapshots from `flat_wasm_mq_stats_json()` while a program runs. Each queue shows capacity, READY / IN_FLIGHT / DELAYED / NO_REPLY occupancy, total and available capacity, aggregate consumer delivery and settlement counters, retry counters, and DLQ counters where applicable. Queue IDs are runtime-local and are displayed as `Queue #N`; the editor does not require application code to print or query statistics. The snapshot is polled while MQ is selected and the program is running, and the last snapshot remains visible after disconnection. The current bridge exposes up to 64 queues per snapshot. The **Runtime** section reads `flat_wasm_runtime_stats_json()` and reports task-state totals, active scheduler/run counters, runtime lifecycle, Channel count, MQ queue count and event-subscription count. The **Tasks** section displays bounded per-task snapshots with task ID, lifecycle state, wait target, timer-wait, MQ-delivery, event-handler and cancellation-request indicators. Event-handler tasks include their `source subscription ID`, allowing a blocked handler to be traced to the event subscription that created it. The same view lists each subscription with source kind/ID, event name, cancellation/source-closed state, active handler count and pending event count (plus configured concurrency and queue capacity). Subscription snapshots are bounded to 64 records and explicitly mark truncation; task snapshots are bounded to 128 records and explicitly mark truncation. These snapshots are runtime-local and are polled while Runtime or Tasks is selected; the last snapshot remains visible after disconnection. Task records are destroyed during runtime cleanup, so the editor preserves the last sampled snapshot rather than querying a stopped runtime. Memory has a WASM telemetry API for tracked FlatL value storage: string-pool payloads and LIST/OBJECT backing arrays. Its counters include current/peak bytes, cumulative byte growth/releases, active/peak allocations and allocation failures. The Monitoring Memory dashboard reads `flat_wasm_memory_stats_json()` while a program runs and presents an overview, String Pool / Collection Pool breakdown, allocation counters and a rolling 60-sample timeline plotting both sampled current bytes and the allocator high-water mark. Memory is sampled every 200 ms while its section is selected, and a final snapshot is captured before disconnect so short-lived allocation peaks remain visible even after current bytes return to zero. After a run stops, the last collected values remain visible and are explicitly marked as the last snapshot. This is not total WASM heap usage; VM scratch arrays, native-module buffers, network buffers and other libc allocations are outside the current measurement. The dashboard does not mix estimates with measured values.
 
-When the user presses **Stop**, the graceful-shutdown modal also provides live **Shutdown diagnostics**. It reports elapsed shutdown time and the counts of active, waiting, running and ready tasks, then lists a bounded set of active task blockers with their wait reason (timer, MQ delivery, dependency task, event handler or other), cancellation-request state and originating subscription ID. A separate bounded list shows subscriptions that still have active handlers or queued events, including source kind/ID, event name and pending-work counts. This helps identify why draining has not completed without requiring the user to switch to Monitoring. The modal refreshes these details while shutdown is in progress; the lists are diagnostic snapshots, not controls for cancelling individual tasks. If a snapshot is truncated, the modal indicates that only the first records are shown.
+When the user presses **Stop**, the graceful-shutdown modal remains open while the runtime drains. It reports elapsed shutdown time and the counts of active, waiting, running and ready tasks, then lists a bounded set of active task blockers with their wait reason (timer, MQ delivery, dependency task, event handler or other), cancellation-request state and originating subscription ID. A separate bounded list shows subscriptions that still have active handlers or queued events, including source kind/ID, event name and pending-work counts. When the runtime reaches STOPPED and the run call has returned, the same modal becomes a **Shutdown report**: it summarizes completed, failed and cancelled tasks, lists each recorded terminal task with duration and source subscription when available, and replaces the Stop/Force Stop action with **Close Window**. The modal is intentionally not dismissed automatically, so the user can inspect the report before closing it. The bounded task terminal-history ring is enabled for the shutdown interval even when the optional Monitoring dashboard is OFF; this minimal report collection does not turn on the other Monitoring telemetry. Closing the report restores task-history collection to the Monitoring preference. No Force Stop control is exposed in this workflow.
 
 The **FbDump** editor action is independent from Monitoring and opens a separate bytecode-viewer dialog. For an open `.fl` source file, it compiles the project entry point and displays the resulting bytecode disassembly. It uses the same disassembler as the `fbdump` command-line tool and does not execute the program. The bytecode view indicates whether the project source files used by the last successful compilation still match the current project. Its separate source-match indicator enables source navigation for mapped instructions; editing reachable `.fl` source disables that navigation until the next successful FbDump.
 
@@ -451,7 +451,7 @@ evicted first and an eviction counter is exposed to the UI. History records
 contain task ID, terminal state, elapsed runtime duration, source subscription
 ID when available, dependency task ID, and a compact wait-reason code. The
 history buffer uses fixed storage and does not allocate per transition.
-Monitoring OFF prevents new history records from being collected.
+Monitoring OFF prevents dashboard history collection during normal execution; an explicit graceful Stop temporarily enables the same bounded terminal ring for its shutdown report.
 
 
 ## Task lifecycle diagnostics
@@ -459,20 +459,19 @@ Monitoring OFF prevents new history records from being collected.
 During graceful shutdown, the Stop modal compares the bounded task-history snapshot
 with the history present when shutdown began. It reports tasks that reached a terminal
 state during the shutdown window, including their final state, duration and source
-subscription when available. If Force Stop is requested, the modal takes a second
-baseline so subsequently observed cancellations can be identified as occurring after
-the force request. This is diagnostic correlation, not proof of the exact causal reason
-for a task's cancellation.
+subscription when available. The runtime's terminal task history is temporarily enabled
+for this bounded report even if the Monitoring dashboard is disabled; other Monitoring
+telemetry remains off. The modal stays open after the runtime stops and presents the
+final report until the user selects **Close Window**.
 
-Task Inspector entries can be opened from the shutdown report. The inspector shows
-state, duration, source subscription, dependency and wait reason from the retained
-history record. For tasks with retained transition events, it also shows a lifecycle
-timeline and estimates total waiting time by summing WAITING-to-next-transition
-intervals. Each task retains at most 16 events; if older events were evicted, the UI
-shows the omitted count and the waiting-time total may be incomplete. Timeline times
-are monotonic offsets from task creation, not wall-clock timestamps. If Monitoring is
-disabled, detailed completion history is not collected and the modal explicitly
-reports that limitation.
+Task Inspector entries can be opened from the shutdown report when Monitoring is
+enabled. The inspector shows state, duration, source subscription, dependency and wait
+reason from the retained history record. For tasks with retained transition events, it
+also shows a lifecycle timeline and estimates total waiting time by summing
+WAITING-to-next-transition intervals. Each task retains at most 16 events; if older
+events were evicted, the UI shows the omitted count and the waiting-time total may be
+incomplete. Timeline times are monotonic offsets from task creation, not wall-clock
+timestamps.
 
 
 ## Monitoring performance and stress validation

@@ -372,6 +372,7 @@ static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task);
  * loaded WASM module. Each run still owns and closes its own UDP endpoints. */
 #define FLAT_WASM_TASK_HISTORY_CAPACITY 500u
 static int runtime_wasm_monitoring_enabled = 1;
+static int runtime_wasm_task_history_enabled = 1;
 static FlatRuntimeTaskHistoryTelemetry runtime_wasm_task_history[FLAT_WASM_TASK_HISTORY_CAPACITY];
 static size_t runtime_wasm_task_history_count;
 static size_t runtime_wasm_task_history_next;
@@ -379,6 +380,11 @@ static uint64_t runtime_wasm_task_history_dropped;
 
 void flat_runtime_wasm_monitoring_set_enabled(int enabled) {
     runtime_wasm_monitoring_enabled = enabled ? 1 : 0;
+    runtime_wasm_task_history_enabled = enabled ? 1 : 0;
+}
+
+void flat_runtime_wasm_task_history_set_enabled(int enabled) {
+    runtime_wasm_task_history_enabled = enabled ? 1 : 0;
 }
 
 void flat_runtime_wasm_task_history_reset(void) {
@@ -6578,7 +6584,7 @@ static int runtime_task_is_terminal(const FlatTaskRecord *task) {
 static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task) {
     FlatRuntimeTaskHistoryTelemetry *item;
     uint64_t now;
-    if (!runtime_wasm_monitoring_enabled || !task || task->history_recorded ||
+    if (!runtime_wasm_task_history_enabled || !task || task->history_recorded ||
         !runtime_task_is_terminal(task)) return;
     task->history_recorded = 1;
     now = runtime_monotonic_ms();
@@ -6594,6 +6600,9 @@ static void runtime_wasm_record_task_history_locked(FlatTaskRecord *task) {
     memset(item, 0, sizeof *item);
     item->id = task->id;
     item->state = (int)task->state;
+    item->termination = (int)task->result.termination;
+    memcpy(item->diagnostic, task->result.diagnostic, sizeof item->diagnostic - 1);
+    item->diagnostic[sizeof item->diagnostic - 1] = '\0';
     item->duration_ms = now >= task->created_at_ms ? now - task->created_at_ms : 0;
     item->source_subscription_id = task->event_handler_accounted ? task->event_subscription_id : 0;
     item->waiting_on = task->waiting_on;

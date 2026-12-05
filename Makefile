@@ -646,7 +646,7 @@ test-remote-tunnel-wasm: all fleditor-wasm
 # Run every standalone FLEditor .mjs regression test in one command.
 # Helper runners under remote_tunnel*/ are invoked by the C integration harness,
 # not standalone tests. WASM suites build the Emscripten module as prerequisites.
-test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-monitoring-performance-smoke fleditor-telemetry-audit-smoke fleditor-task-inspector-smoke fleditor-task-dependency-graph-smoke fleditor-task-monitoring-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke \
+test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-monitoring-performance-smoke fleditor-telemetry-audit-smoke fleditor-task-inspector-smoke fleditor-task-dependency-graph-smoke fleditor-task-monitoring-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-theme-smoke \
 	fleditor-networking-smoke fleditor-remote-tunnel-setup-smoke \
 	fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \

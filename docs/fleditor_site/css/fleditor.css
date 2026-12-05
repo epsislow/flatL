@@ -1552,7 +1552,7 @@ body.fleditor-resize-active * {
   background: rgba(10, 10, 14, 0.72);
 }
 
-.fleditor-shutdown-modal { width: min(440px, calc(100vw - 2rem)); }
+.fleditor-shutdown-modal { width: min(640px, calc(100vw - 2rem)); max-height: min(88vh, 760px); overflow: auto; }
 .fleditor-shutdown-tasks { margin: 0; color: var(--fl-text-muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .fleditor-io-btn--danger { border-color: var(--fl-error); color: var(--fl-error); }
 .fleditor-io-btn--danger:hover { background: color-mix(in srgb, var(--fl-error) 12%, transparent); }
@@ -2467,3 +2467,6 @@ body.fleditor-resize-active * {
 .fleditor-task-dependency-status.is-deadlock { color:var(--danger, #d33); }
 .fleditor-task-dependency-status.is-suspect { color:var(--warning, #b7791f); }
 .fleditor-task-dependency-edge { font-weight:600; overflow-wrap:anywhere; }
+
+.fleditor-shutdown-task-details { margin: 3px 0 10px 12px; color: var(--muted, #777); font-size: 0.92em; }
+.fleditor-shutdown-task-details p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

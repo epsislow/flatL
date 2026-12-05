@@ -138,7 +138,7 @@
   const shutdownDiagnosticsTasks = document.getElementById('shutdownDiagnosticsTasks');
   const shutdownDiagnosticsSubscriptions = document.getElementById('shutdownDiagnosticsSubscriptions');
   const shutdownDiagnosticsFinished = document.getElementById('shutdownDiagnosticsFinished');
-  const shutdownForceBtn = document.getElementById('shutdownForceBtn');
+  const shutdownCloseBtn = document.getElementById('shutdownCloseBtn');
   const fbDumpModalClose = document.getElementById('fbDumpModalClose');
   const monitoringConnection = document.getElementById('monitoringConnection');
   const monitoringConnectionText = document.getElementById('monitoringConnectionText');
@@ -177,10 +177,8 @@
   let wasmLoadPromise = null;
   let running = false;
   let shutdownPollTimer = null;
-  let shutdownForced = false;
   let shutdownStartedAt = 0;
   let shutdownInitialHistoryIds = new Set();
-  let shutdownPreForceHistoryIds = new Set();
   let fbDumping = false;
   let fbDumpText = null;
   let fbDumpEntryPath = null;
@@ -5885,10 +5883,9 @@
         Number(tasks.running || 0) + Number(tasks.waiting || 0);
       const lifecycle = Number(snapshot.lifecycle);
       const label = lifecycle === 3 ? 'Cancelling' : lifecycle === 4 ? 'Stopped' : 'Draining';
-      shutdownModalMessage.textContent = shutdownForced
-        ? 'Force Stop requested. Waiting for runtime cleanup…'
-        : lifecycle === 3 ? 'Cancellation is being processed…'
-          : 'Stopping new work and waiting for active tasks to finish…';
+      shutdownModalMessage.textContent = lifecycle === 3
+        ? 'Cancellation is being processed…'
+        : 'Stopping new work and waiting for active tasks to finish…';
       shutdownModalTasks.textContent = label + ' · ' + active + ' active task(s) · ' +
         Number(snapshot.subscriptions || 0) + ' subscription(s)';
 
@@ -5945,14 +5942,13 @@
             }).join('') + '</ul>' + (activeSubscriptions.length > 8 ? '<p>Showing first 8 subscriptions.</p>' : '')
           : '<h4>Subscriptions</h4><p>No subscription has active handlers or queued events.</p>';
       }
-      if (shutdownDiagnosticsFinished && isMonitoringEnabled()) {
+      if (shutdownDiagnosticsFinished) {
         const historyRaw = wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []);
         const history = historyRaw ? JSON.parse(historyRaw) : null;
         const finished = history && history.ok && Array.isArray(history.tasks) ? history.tasks.filter(function (task) {
           return !shutdownInitialHistoryIds.has(Number(task.id)) && [5, 6, 7].includes(Number(task.state));
         }) : [];
         const status = function (task) {
-          if (shutdownForced && !shutdownPreForceHistoryIds.has(Number(task.id)) && Number(task.state) === 7) return 'Cancelled after Force Stop';
           return ({5:'Completed during shutdown',6:'Failed during shutdown',7:'Cancelled during shutdown'})[Number(task.state)] || 'Terminated';
         };
         shutdownDiagnosticsFinished.innerHTML = finished.length
@@ -5963,7 +5959,7 @@
             }).join('') + '</ul>' + (finished.length > 12 ? '<p>Showing the latest 12 task completions.</p>' : '')
           : '<h4>Task lifecycle</h4><p>No new terminal task records observed during shutdown.</p>';
       } else if (shutdownDiagnosticsFinished) {
-        shutdownDiagnosticsFinished.textContent = 'Task completion history is paused because Monitoring is disabled.';
+        shutdownDiagnosticsFinished.textContent = 'Collecting the bounded shutdown task report…';
       }
     } catch (_e) {
       shutdownModalTasks.textContent = 'Waiting for runtime status…';
@@ -5976,10 +5972,76 @@
       shutdownPollTimer = null;
     }
     if (shutdownModal && shutdownModal.open) shutdownModal.close();
-    shutdownForced = false;
     shutdownStartedAt = 0;
     shutdownInitialHistoryIds = new Set();
-    shutdownPreForceHistoryIds = new Set();
+    if (shutdownCloseBtn) shutdownCloseBtn.hidden = true;
+    if (wasmModule) {
+      try {
+        wasmModule.ccall('flat_wasm_task_history_set_enabled', null, ['number'], [isMonitoringEnabled() ? 1 : 0]);
+      } catch (_historyCleanupError) { /* older WASM builds remain usable */ }
+    }
+  }
+
+  function completeShutdownModal() {
+    if (!shutdownModal || !shutdownModal.open) return;
+    if (shutdownPollTimer !== null) {
+      window.clearInterval(shutdownPollTimer);
+      shutdownPollTimer = null;
+    }
+    const historyRaw = wasmModule ? wasmModule.ccall('flat_wasm_task_history_json', 'string', [], []) : '';
+    let history = null;
+    try { history = historyRaw ? JSON.parse(historyRaw) : null; } catch (_e) { history = null; }
+    const finished = history && history.ok && Array.isArray(history.tasks) ? history.tasks.filter(function (task) {
+      return !shutdownInitialHistoryIds.has(Number(task.id)) && [5, 6, 7].includes(Number(task.state));
+    }) : [];
+    const counts = {completed:0, failed:0, cancelled:0};
+    finished.forEach(function (task) {
+      if (Number(task.state) === 5) counts.completed++;
+      else if (Number(task.state) === 6) counts.failed++;
+      else if (Number(task.state) === 7) counts.cancelled++;
+    });
+    const elapsedSeconds = shutdownStartedAt ? Math.max(0, Math.floor((Date.now() - shutdownStartedAt) / 1000)) : 0;
+    shutdownModalMessage.textContent = 'Runtime stopped. Review how each task finished before closing this window.';
+    shutdownModalTasks.textContent = 'STOPPED · ' + finished.length + ' task(s) finished during shutdown';
+    if (shutdownDiagnosticsSummary) {
+      shutdownDiagnosticsSummary.textContent = 'Shutdown completed in ' + elapsedSeconds + 's · ' +
+        counts.completed + ' completed · ' + counts.failed + ' failed · ' + counts.cancelled + ' cancelled' +
+        (history && Number(history.dropped || 0) > 0 ? ' · ' + Number(history.dropped) + ' older record(s) dropped' : '');
+    }
+    if (shutdownDiagnosticsTasks) shutdownDiagnosticsTasks.innerHTML = '<h4>Active tasks</h4><p>No active tasks remain.</p>';
+    if (shutdownDiagnosticsSubscriptions) shutdownDiagnosticsSubscriptions.innerHTML = '<h4>Subscriptions</h4><p>Runtime shutdown completed; no subscriptions remain active.</p>';
+    if (shutdownDiagnosticsFinished) {
+      if (finished.length === 0) {
+        shutdownDiagnosticsFinished.innerHTML = '<h4>Task shutdown report</h4><p>No task terminal transitions were recorded during shutdown.</p>';
+      } else {
+        const status = function (task) {
+          return ({5:'Completed',6:'Failed',7:'Cancelled'})[Number(task.state)] || 'Terminated';
+        };
+        const terminationLabel = function (task) {
+          return ({0:'Unknown',1:'OK',2:'Complete',3:'Fail',4:'Panic',5:'Error',6:'Cancelled'})[Number(task.termination)] || 'Unknown';
+        };
+        const escapeHtml = function (value) {
+          return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+            return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch];
+          });
+        };
+        shutdownDiagnosticsFinished.innerHTML = '<h4>Task shutdown report (' + finished.length + ')</h4><ul>' +
+          finished.slice().reverse().map(function (task) {
+            const source = Number(task.sourceSubscriptionId) ? ' · subscription #' + Number(task.sourceSubscriptionId) : '';
+            const label = 'Task #' + Number(task.id) + ' — ' + status(task) + ' · ' + Number(task.durationMs || 0) + ' ms' + source;
+            const termination = 'Termination: ' + terminationLabel(task);
+            const diagnostic = String(task.diagnostic || '').trim();
+            const details = '<div class="fleditor-shutdown-task-details"><span>' + escapeHtml(termination) + '</span>' +
+              (diagnostic ? '<p>' + escapeHtml(diagnostic) + '</p>' : '') + '</div>';
+            return '<li>' + (isMonitoringEnabled()
+              ? '<button type="button" class="fleditor-io-btn" data-shutdown-inspect-task="' + Number(task.id) + '">' + escapeHtml(label) + '</button>'
+              : escapeHtml(label)) + details + '</li>';
+          }).join('') + '</ul>' + (history && Number(history.dropped || 0) > 0 ? '<p>' + Number(history.dropped) + ' older task record(s) were dropped from the bounded history.</p>' : '');
+      }
+    }
+    if (shutdownCloseBtn) shutdownCloseBtn.hidden = false;
+    const title = document.getElementById('shutdownModalTitle');
+    if (title) title.textContent = 'Shutdown report';
   }
 
   function readShutdownHistoryIds() {
@@ -6007,45 +6069,26 @@
     refreshMonitoringRuntimeStats();
   }
 
-  function onForceStop() {
-    if (!running || !wasmModule || shutdownForced) return;
-    shutdownPreForceHistoryIds = readShutdownHistoryIds();
-    shutdownForced = true;
-    shutdownForceBtn.disabled = true;
-    shutdownModalMessage.textContent = 'Force Stop requested. Active tasks may be interrupted.';
-    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
-    if (ioDialog && ioDialog.open) ioDialog.close();
-    try {
-      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [2]);
-      if (rc !== 0) {
-        shutdownForced = false;
-        shutdownForceBtn.disabled = false;
-        shutdownModalMessage.textContent = 'Force Stop request was not accepted. The runtime may already be finishing.';
-      } else if (term) {
-        term.write('\r\n[stop] force cancellation requested…\r\n');
-      }
-    } catch (e) {
-      shutdownForced = false;
-      shutdownForceBtn.disabled = false;
-      shutdownModalMessage.textContent = 'Force Stop failed: ' + (e && e.message ? e.message : String(e));
-    }
-    updateShutdownModal();
-  }
-
   function onStop() {
     if (!running || !wasmModule) return;
     runBtn.disabled = true;
     runBtn.textContent = 'Stopping…';
     runBtn.title = 'Graceful shutdown in progress';
-    shutdownForced = false;
     shutdownStartedAt = Date.now();
     shutdownInitialHistoryIds = readShutdownHistoryIds();
-    shutdownPreForceHistoryIds = new Set(shutdownInitialHistoryIds);
-    shutdownForceBtn.disabled = false;
+    if (shutdownCloseBtn) shutdownCloseBtn.hidden = true;
+    const title = document.getElementById('shutdownModalTitle');
+    if (title) title.textContent = 'Graceful shutdown in progress';
     if (shutdownModal && !shutdownModal.open) shutdownModal.showModal();
     shutdownModalMessage.textContent = 'Stopping new work and waiting for active tasks to finish…';
     shutdownModalTasks.textContent = 'Starting graceful shutdown…';
+    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
+    if (ioDialog && ioDialog.open) ioDialog.close();
     try {
+      /* The shutdown report is independent of the optional Monitoring UI.
+       * Enable only the bounded terminal-task ring while Stop is in progress. */
+      try { wasmModule.ccall('flat_wasm_task_history_set_enabled', null, ['number'], [1]); }
+      catch (_historyCaptureUnavailable) { /* older WASM builds still support graceful Stop */ }
       const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [1]);
       if (rc !== 0) {
         shutdownModalMessage.textContent = 'Graceful shutdown request was not accepted.';
@@ -6137,9 +6180,10 @@
       // Capture the final allocator snapshot before marking the runtime disconnected.
       // This preserves peakBytes when execution finishes between polling ticks.
       try { refreshMonitoringMemoryStats(); } catch (_memoryFinalError) {}
+      if (shutdownModal && shutdownModal.open) updateShutdownModal();
       running = false;
       stopMonitoringTimers();
-      closeShutdownModal();
+      if (shutdownModal && shutdownModal.open) completeShutdownModal();
       updateMonitoringPanel();
       updateRunSaveButtons();
       ioPendingWake = null;
@@ -7259,7 +7303,7 @@
     window.addEventListener('resize', scheduleLayoutRefresh);
     clearBtn.addEventListener('click', () => term.clear());
     runBtn.addEventListener('click', () => { if (running) onStop(); else onRun(); });
-    if (shutdownForceBtn) shutdownForceBtn.addEventListener('click', onForceStop);
+    if (shutdownCloseBtn) shutdownCloseBtn.addEventListener('click', closeShutdownModal);
     if (shutdownModal) shutdownModal.addEventListener('cancel', (event) => event.preventDefault());
     if (fbDumpBtn) fbDumpBtn.addEventListener('click', () => onFbDump());
     if (codeMapBtn) {

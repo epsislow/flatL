@@ -7,12 +7,13 @@ const inspector = fs.readFileSync(new URL('test/fleditor/task_inspector_smoke.mj
 assert.match(html, /id="shutdownDiagnosticsFinished"/);
 assert.match(html, /id="monitoringTaskDetails"/);
 assert.match(js, /shutdownInitialHistoryIds/);
-assert.match(js, /shutdownPreForceHistoryIds/);
 assert.match(js, /Completed during shutdown/);
-assert.match(js, /Cancelled after Force Stop/);
+assert.match(js, /Cancelled during shutdown/);
 assert.match(js, /data-shutdown-inspect-task/);
 assert.match(js, /data-inspect-task-id/);
 assert.match(js, /openTaskInspectorForTask/);
-assert.match(js, /Task completion history is paused because Monitoring is disabled/);
+assert.match(js, /Collecting the bounded shutdown task report/);
+assert.match(js, /completeShutdownModal/);
+assert.match(js, /shutdownCloseBtn/);
 assert.match(inspector, /data-task-filter="completed"/);
 console.log('task_lifecycle_diagnostics_smoke: PASS (11 checks)');

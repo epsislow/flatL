@@ -643,8 +643,25 @@ const char *flat_wasm_task_history_json(void) {
         const FlatRuntimeTaskHistoryTelemetry *t = &items[i];
         size_t event_index;
         used += (size_t)snprintf(json + used, sizeof json - used,
-            "%s{\"id\":%llu,\"state\":%d,\"durationMs\":%llu,\"sourceSubscriptionId\":%llu,\"waitingOn\":%llu,\"waitReason\":%d,\"eventsDropped\":%u,\"timeline\":[",
-            i ? "," : "", (unsigned long long)t->id, t->state,
+            "%s{\"id\":%llu,\"state\":%d,\"termination\":%d,\"diagnostic\":\"",
+            i ? "," : "", (unsigned long long)t->id, t->state, t->termination);
+        {
+            const unsigned char *ch = (const unsigned char *)t->diagnostic;
+            while (*ch && used < sizeof json - 1024) {
+                if (*ch == '\\' || *ch == '\"') {
+                    json[used++] = '\\'; json[used++] = (char)*ch;
+                } else if (*ch == '\n') { json[used++] = '\\'; json[used++] = 'n';
+                } else if (*ch == '\r') { json[used++] = '\\'; json[used++] = 'r';
+                } else if (*ch == '\t') { json[used++] = '\\'; json[used++] = 't';
+                } else if (*ch < 0x20) {
+                    used += (size_t)snprintf(json + used, sizeof json - used, "\\u%04x", (unsigned)*ch);
+                } else { json[used++] = (char)*ch; }
+                ++ch;
+            }
+            json[used] = '\0';
+        }
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "\",\"durationMs\":%llu,\"sourceSubscriptionId\":%llu,\"waitingOn\":%llu,\"waitReason\":%d,\"eventsDropped\":%u,\"timeline\":[",
             (unsigned long long)t->duration_ms,
             (unsigned long long)t->source_subscription_id,
             (unsigned long long)t->waiting_on, t->wait_reason, t->events_dropped);
@@ -670,6 +687,10 @@ void flat_wasm_monitoring_set_enabled(int enabled) {
 
 void flat_wasm_task_history_reset(void) {
     flat_runtime_wasm_task_history_reset();
+}
+
+void flat_wasm_task_history_set_enabled(int enabled) {
+    flat_runtime_wasm_task_history_set_enabled(enabled);
 }
 
 const char *flat_wasm_subscription_stats_json(void) {
