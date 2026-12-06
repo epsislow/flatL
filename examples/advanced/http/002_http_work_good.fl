@@ -1,0 +1,43 @@
+-- Submit a valid work item and verify the service's GOOD response.
+-- The test runner redirects the endpoint to a deterministic loopback fixture.
+use native http
+use native obj
+
+#main
+  req = http.create('POST', 'http://127.0.0.1:0/work')
+  http.timeout(req, 5000)
+  http.header(req, 'Accept', 'application/json')
+  http.json(req, { jobId: 42, operation: 'ship', quantity: 3 })
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+
+  status = http.status(req)
+  status == 200 #.good_status
+  body = http.responseBody(req)
+  response = json.parse_object(body)
+  obj.get(response, 'result') -> result
+  obj.get(response, 'jobId') -> jobId
+  result == 'GOOD' #.good_result
+  jobId == 42 #.good_job
+
+  io.outln('work=accepted')
+  io.outln('result=GOOD')
+  io.outln('job=42')
+  http.close(req)
+  OK
+
+#.good_status
+  io.outln('error=unexpected-good-status')
+  http.close(req)
+  OK
+
+#.good_result
+  io.outln('error=unexpected-work-result')
+  http.close(req)
+  OK
+
+#.good_job
+  io.outln('error=unexpected-job-id')
+  http.close(req)
+  OK

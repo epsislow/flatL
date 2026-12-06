@@ -1,0 +1,24 @@
+-- HTTP health check client.
+-- The test runner replaces the demo URL with a deterministic loopback fixture.
+use native http
+
+#main
+  req = http.create('GET', 'https://httpbin.org/status/200')
+  http.timeout(req, 5000)
+  http.header(req, 'Accept', 'application/json')
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+
+  status = http.status(req)
+  status == 200 #.health_status
+
+  io.outln('health=ok')
+  io.outln('http_status=200')
+  http.close(req)
+  OK
+
+#.health_status
+  io.outln('error=unexpected-health-status')
+  http.close(req)
+  OK

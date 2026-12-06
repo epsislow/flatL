@@ -3,6 +3,7 @@
     "hello.fl",
     "http_get.fl",
     "http_post.fl",
+    "advanced/http/001_http_health.fl",
     "io_inln.fl",
     "use/main.fl",
     "use/lib/helper.fl",
@@ -60,6 +61,12 @@
     "advanced/mq_http/http_to_mq.fl",
     "advanced/mq/request_reply_correlation.fl",
     "advanced/mq/request_reply_timeout.fl",
-    "advanced/sync/parallel_processing.fl"
+    "advanced/sync/parallel_processing.fl",
+    "advanced/sync/resource_locking.fl",
+    "advanced/sync/parallel_pipeline.fl",
+    "advanced/http/002_http_work_good.fl",
+    "advanced/http/003_http_work_bad.fl",
+    "advanced/http/004_http_concurrent.fl",
+    "advanced/http/005_http_stats.fl"
   ]
 }

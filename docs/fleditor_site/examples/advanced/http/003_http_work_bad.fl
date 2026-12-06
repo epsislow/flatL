@@ -1,0 +1,42 @@
+-- Submit invalid work and verify the expected HTTP 422 application response.
+-- HTTP client errors are responses, not transport failures.
+use native http
+use native obj
+
+#main
+  req = http.create('POST', 'http://127.0.0.1:0/work')
+  http.timeout(req, 5000)
+  http.header(req, 'Accept', 'application/json')
+  http.json(req, { jobId: 43, operation: 'ship', quantity: -1 })
+  http.send(req)
+  http.transportOk(req)
+
+  status = http.status(req)
+  status == 422 #.bad_status
+  body = http.responseBody(req)
+  response = json.parse_object(body)
+  obj.get(response, 'result') -> result
+  obj.get(response, 'error') -> error
+  result == 'BAD' #.bad_result
+  error == 'quantity_must_be_positive' #.bad_error
+
+  io.outln('work=rejected')
+  io.outln('http_status=422')
+  io.outln('result=BAD')
+  http.close(req)
+  OK
+
+#.bad_status
+  io.outln('error=unexpected-bad-status')
+  http.close(req)
+  OK
+
+#.bad_result
+  io.outln('error=unexpected-bad-result')
+  http.close(req)
+  OK
+
+#.bad_error
+  io.outln('error=unexpected-validation-error')
+  http.close(req)
+  OK

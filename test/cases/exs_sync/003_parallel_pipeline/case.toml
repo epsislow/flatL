@@ -1,0 +1,17 @@
+suite = "exs_sync"
+id = 3
+desc = "Advanced example: three-stage parallel pipeline with MQ handoff, atomics and WaitGroup"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 4 {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "stages="
+stdout_contains_2 = "3"
+stdout_contains_3 = "prepared="
+stdout_contains_4 = "4"
+stdout_contains_5 = "transformed="
+stdout_contains_6 = "completed="
+stdout_contains_7 = "total="
+stdout_contains_8 = "100"

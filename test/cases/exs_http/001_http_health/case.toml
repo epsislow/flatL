@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 1
+desc = "HTTP health check validates transport and HTTP 2xx status through the public runtime CLI"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_health_check.js"
+expect_exit = 0
+stdout_contains = "PASS http-health-check"

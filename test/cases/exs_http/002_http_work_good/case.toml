@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 2
+desc = "HTTP valid work request returns GOOD"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_workflows.js good"
+expect_exit = 0
+stdout_contains = "PASS http-good"

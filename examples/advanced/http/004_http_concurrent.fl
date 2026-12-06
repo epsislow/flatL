@@ -1,0 +1,68 @@
+-- Run four independent synchronous HTTP requests from four FlatL tasks.
+-- Each task owns and closes its request handle; atomics collect the outcome.
+use native http
+use native task
+use native sync
+
+#main
+  succeeded = sync.atCreate(0:s64)
+  completed = sync.atCreate(0:s64)
+  group = sync.wgCreate()
+
+  first = task.spawn(#request_worker, succeeded, completed)
+  second = task.spawn(#request_worker, succeeded, completed)
+  third = task.spawn(#request_worker, succeeded, completed)
+  fourth = task.spawn(#request_worker, succeeded, completed)
+  sync.wgAdd(group, [first, second, third, fourth])
+  sync.wgClose(group)
+  joined = sync.wgWait(group)
+
+  successCount = sync.atLoad(succeeded)
+  completedCount = sync.atLoad(completed)
+  successCount == 4 #.all_succeeded
+  completedCount == 4 #.all_completed
+  joined.completed == 4 #.all_joined
+
+  io.outln('workers=4')
+  io.outln('completed=4')
+  io.outln('http_success=4')
+
+  sync.atClose(succeeded)
+  sync.atClose(completed)
+  OK
+
+#request_worker(succeeded, completed)
+  req = http.create('GET', 'http://127.0.0.1:0/concurrent')
+  http.timeout(req, 5000)
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+  status = http.status(req)
+  status == 200 #.worker_status
+  sync.atAdd(succeeded, 1:s64)
+  sync.atAdd(completed, 1:s64)
+  http.close(req)
+  OK
+
+#.all_succeeded
+  io.outln('error=not-all-http-requests-succeeded')
+  sync.atClose(succeeded)
+  sync.atClose(completed)
+  OK
+
+#.all_completed
+  io.outln('error=not-all-http-requests-completed')
+  sync.atClose(succeeded)
+  sync.atClose(completed)
+  OK
+
+#.all_joined
+  io.outln('error=not-all-workers-joined')
+  sync.atClose(succeeded)
+  sync.atClose(completed)
+  OK
+
+#.worker_status
+  io.outln('error=unexpected-worker-http-status')
+  http.close(req)
+  OK

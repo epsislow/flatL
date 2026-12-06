@@ -78,4 +78,6 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 | `advanced/mq/request_reply_correlation.fl` | Two concurrent callers route requests through a shared MQ worker queue, use bounded `mq.receiveUntil()` waits on dedicated reply queues, and verify correlation IDs |
 | `advanced/mq/request_reply_timeout.fl` | Two concurrent callers receive correlated replies while a third caller with no responder exits cleanly when its `mq.receiveUntil()` deadline expires |
 | `advanced/sync/parallel_processing.fl` | Four Task workers process independent batches; `sync.at*` aggregates completed work and `sync.wg*` joins the workers |
+| `advanced/sync/resource_locking.fl` | Two concurrent inventory updates reserve overlapping product key sets atomically with `sync.rl*`; Channel protects shared stock values |
+| `advanced/sync/parallel_pipeline.fl` | Three Task stages pass OBJECT jobs through bounded MQ queues; `sync.wg*` joins stages, `sync.at*` counts completions and Channel aggregates the final value |
 | `advanced/mq_http/http_to_mq.fl` | Fetches a JSON job over HTTP, passes the OBJECT through MQ, and ACKs it in a Task using the cooperative browser runtime; configure the endpoint for CORS |

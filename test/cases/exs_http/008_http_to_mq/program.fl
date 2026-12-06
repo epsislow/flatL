@@ -1,0 +1,58 @@
+-- HTTP -> MQ bridge: fetch a JSON job, enqueue it, process and ACK it.
+-- Replace the fixture URL with an application endpoint when adapting this example.
+use native http
+use native mq
+use native task
+use native obj
+
+#main
+  req = http.create('GET', 'http://127.0.0.1:0/job')
+  http.timeout(req, 5000)
+  http.maxBody(req, 65536)
+  http.header(req, 'Accept', 'application/json')
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+
+  body = http.responseBody(req)
+  response = json.parse_object(body)
+  obj.get(response, 'correlationId') -> correlationId
+  obj.get(response, 'jobId') -> jobId
+  obj.get(response, 'value') -> value
+
+  queue = mq.create(4)
+  worker = task.spawn(#processJob, queue, correlationId, jobId, value)
+  mq.send(queue, response)
+  task.wait(worker)
+  mq.close(queue)
+  http.close(req)
+  io.outln('http=received')
+  io.outln('mq=acked')
+  io.outln('correlation=verified')
+  OK
+
+#processJob(queue, expectedCorrelation, expectedJob, expectedValue)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'correlationId') -> correlationId
+  obj.get(payload, 'jobId') -> jobId
+  obj.get(payload, 'value') -> value
+  correlationId == expectedCorrelation #.same_correlation
+  jobId == expectedJob #.same_job
+  value == expectedValue #.same_value
+  mq.ack(queue, messageId)
+  io.outln('worker=processed')
+  OK
+
+#.same_correlation
+  io.outln('error=correlation-mismatch')
+  OK
+
+#.same_job
+  io.outln('error=job-mismatch')
+  OK
+
+#.same_value
+  io.outln('error=value-mismatch')
+  OK

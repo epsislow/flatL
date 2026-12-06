@@ -1,0 +1,64 @@
+-- Two concurrent inventory updates overlap on product 102.
+-- Resource Locks serialize the complete product sets while Channel protects
+-- the shared inventory values themselves.
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  inventory = channel.create()
+  channel.set(inventory, 'stock101', 100)
+  channel.set(inventory, 'stock102', 100)
+  channel.set(inventory, 'stock103', 100)
+
+  locks = sync.rlCreate()
+
+  first = task.spawn(#receive_first, locks, inventory)
+  second = task.spawn(#receive_second, locks, inventory)
+
+  task.wait(first)
+  task.wait(second)
+
+  stock101 = channel.var(inventory, 'stock101')
+  stock102 = channel.var(inventory, 'stock102')
+  stock103 = channel.var(inventory, 'stock103')
+
+  io.outln('stock101=')
+  io.outln(stock101)
+  io.outln('stock102=')
+  io.outln(stock102)
+  io.outln('stock103=')
+  io.outln(stock103)
+
+  sync.rlClose(locks)
+  channel.destroy(inventory)
+  OK
+
+#receive_first(locks, inventory)
+  sync.rlLock(locks, 'product', [101, 102])
+  channel.lock(inventory)
+  stock101 = channel.var(inventory, 'stock101')
+  stock102 = channel.var(inventory, 'stock102')
+  math.calc('stock101 - 3') -> next101
+  math.calc('stock102 - 3') -> next102
+  channel.set(inventory, 'stock101', next101)
+  channel.set(inventory, 'stock102', next102)
+  channel.unlock(inventory)
+  task.sleep(2)
+  sync.rlUnlock(locks, 'product', [101, 102])
+  OK
+
+#receive_second(locks, inventory)
+  sync.rlLock(locks, 'product', [102, 103])
+  channel.lock(inventory)
+  stock102 = channel.var(inventory, 'stock102')
+  stock103 = channel.var(inventory, 'stock103')
+  math.calc('stock102 - 5') -> next102
+  math.calc('stock103 - 5') -> next103
+  channel.set(inventory, 'stock102', next102)
+  channel.set(inventory, 'stock103', next103)
+  channel.unlock(inventory)
+  task.sleep(2)
+  sync.rlUnlock(locks, 'product', [102, 103])
+  OK

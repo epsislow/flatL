@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 8
+desc = "HTTP JSON response is correlated, enqueued in MQ, processed and ACKed through the public runtime CLI"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_mq_integration.js"
+expect_exit = 0
+stdout_contains = "PASS http-to-mq"

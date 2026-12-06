@@ -670,3 +670,27 @@ bin/run_tests -t http -v -e --categ=all
 ```
 
 The mock is test-runner scoped and does not change normal HTTP behavior when `FLAT_HTTP_MOCK_FILE` is not set.
+
+## Practical example
+
+[`examples/advanced/http/001_http_health.fl`](../../examples/advanced/http/001_http_health.fl)
+shows a synchronous health-check client: it distinguishes transport success
+from HTTP status, requires a 2xx response, verifies status `200`, and closes
+the request resource. The corresponding automated example is
+`exs_http#1`; its test runner supplies a deterministic loopback fixture.
+
+The native `http` module is an HTTP **client** API. It does not expose an
+HTTP server listener or route-registration API. For native server-side
+networking, see the server facilities documented in
+[`sockets.md`](./sockets.md).
+
+## Advanced runnable examples
+
+The advanced examples exercise the synchronous HTTP client against
+application-style workflows: [health check](../../examples/advanced/http/001_http_health.fl),
+[valid work request](../../examples/advanced/http/002_http_work_good.fl),
+[invalid work request](../../examples/advanced/http/003_http_work_bad.fl),
+[concurrent requests](../../examples/advanced/http/004_http_concurrent.fl), and
+[response statistics](../../examples/advanced/http/005_http_stats.fl).
+Their `exs_http` regressions use a deterministic loopback fixture; see
+[the examples README](../../examples/advanced/http/README.md).

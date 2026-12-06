@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 3
+desc = "HTTP invalid work request returns BAD"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_workflows.js bad"
+expect_exit = 0
+stdout_contains = "PASS http-bad"

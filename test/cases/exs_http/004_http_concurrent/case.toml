@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 4
+desc = "Concurrent HTTP requests execute in separate FlatL tasks"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_workflows.js concurrent"
+expect_exit = 0
+stdout_contains = "PASS http-concurrent"

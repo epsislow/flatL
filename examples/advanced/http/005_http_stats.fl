@@ -1,0 +1,97 @@
+-- Collect status-class statistics from four HTTP responses.
+-- A 404 and a 503 are valid HTTP responses and do not fail transportOk.
+use native http
+use native sync
+use native math
+
+#main
+  good = sync.atCreate(0:s64)
+  clientErrors = sync.atCreate(0:s64)
+  serverErrors = sync.atCreate(0:s64)
+
+  goodA = http.create('GET', 'http://127.0.0.1:0/stats/ok')
+  http.timeout(goodA, 5000)
+  http.send(goodA)
+  http.transportOk(goodA)
+  http.status(goodA) == 200 #.good_a_status
+  sync.atAdd(good, 1:s64)
+  http.close(goodA)
+
+  goodB = http.create('GET', 'http://127.0.0.1:0/stats/ok')
+  http.timeout(goodB, 5000)
+  http.send(goodB)
+  http.transportOk(goodB)
+  http.status(goodB) == 200 #.good_b_status
+  sync.atAdd(good, 1:s64)
+  http.close(goodB)
+
+  missing = http.create('GET', 'http://127.0.0.1:0/stats/missing')
+  http.timeout(missing, 5000)
+  http.send(missing)
+  http.transportOk(missing)
+  http.status(missing) == 404 #.missing_status
+  sync.atAdd(clientErrors, 1:s64)
+  http.close(missing)
+
+  unavailable = http.create('GET', 'http://127.0.0.1:0/stats/unavailable')
+  http.timeout(unavailable, 5000)
+  http.send(unavailable)
+  http.transportOk(unavailable)
+  http.status(unavailable) == 503 #.unavailable_status
+  sync.atAdd(serverErrors, 1:s64)
+  http.close(unavailable)
+
+  goodCount = sync.atLoad(good)
+  clientCount = sync.atLoad(clientErrors)
+  serverCount = sync.atLoad(serverErrors)
+  math.calc('goodCount + clientCount + serverCount') -> totalCount
+  totalCount == 4 #.stats_total
+  goodCount == 2 #.stats_good
+  clientCount == 1 #.stats_client
+  serverCount == 1 #.stats_server
+
+  io.outln('requests=4')
+  io.outln('good=2')
+  io.outln('client_errors=1')
+  io.outln('server_errors=1')
+
+  sync.atClose(good)
+  sync.atClose(clientErrors)
+  sync.atClose(serverErrors)
+  OK
+
+#.good_a_status
+  io.outln('error=unexpected-first-good-status')
+  http.close(goodA)
+  OK
+
+#.good_b_status
+  io.outln('error=unexpected-second-good-status')
+  http.close(goodB)
+  OK
+
+#.missing_status
+  io.outln('error=unexpected-missing-status')
+  http.close(missing)
+  OK
+
+#.unavailable_status
+  io.outln('error=unexpected-unavailable-status')
+  http.close(unavailable)
+  OK
+
+#.stats_total
+  io.outln('error=unexpected-request-total')
+  OK
+
+#.stats_good
+  io.outln('error=unexpected-good-count')
+  OK
+
+#.stats_client
+  io.outln('error=unexpected-client-error-count')
+  OK
+
+#.stats_server
+  io.outln('error=unexpected-server-error-count')
+  OK

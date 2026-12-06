@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 5
+desc = "HTTP response status classes are aggregated correctly"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_workflows.js stats"
+expect_exit = 0
+stdout_contains = "PASS http-stats"

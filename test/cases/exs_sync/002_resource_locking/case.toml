@@ -1,0 +1,15 @@
+suite = "exs_sync"
+id = 2
+desc = "Advanced example: atomic resource locking for overlapping inventory updates"
+kind = "concurrency"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 4 {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "stock101="
+stdout_contains_2 = "97"
+stdout_contains_3 = "stock102="
+stdout_contains_4 = "92"
+stdout_contains_5 = "stock103="
+stdout_contains_6 = "95"

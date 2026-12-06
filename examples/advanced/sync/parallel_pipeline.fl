@@ -1,0 +1,111 @@
+-- A three-stage pipeline passes OBJECT jobs through bounded MQ queues.
+-- WaitGroup joins the stage tasks; atomics collect per-stage counts and the
+-- final aggregate without sharing mutable VM values between workers.
+use native mq
+use native task
+use native sync
+use native obj
+use native math
+use native channel
+
+#main
+  inputQueue = mq.create(4)
+  preparedQueue = mq.create(4)
+  completedQueue = mq.create(4)
+
+  preparedCount = sync.atCreate(0:s64)
+  transformedCount = sync.atCreate(0:s64)
+  completedCount = sync.atCreate(0:s64)
+  aggregate = channel.create()
+  channel.set(aggregate, 'total', 0)
+  group = sync.wgCreate()
+
+  prepareTask = task.spawn(#prepare_stage, inputQueue, preparedQueue, preparedCount)
+  transformTask = task.spawn(#transform_stage, preparedQueue, completedQueue, transformedCount)
+  aggregateTask = task.spawn(#aggregate_stage, completedQueue, completedCount, aggregate)
+
+  sync.wgAdd(group, [prepareTask, transformTask, aggregateTask])
+  sync.wgClose(group)
+
+  mq.send(inputQueue, { jobId: 101, value: 1 })
+  mq.send(inputQueue, { jobId: 102, value: 2 })
+  mq.send(inputQueue, { jobId: 103, value: 3 })
+  mq.send(inputQueue, { jobId: 104, value: 4 })
+
+  result = sync.wgWait(group)
+
+  prepared = sync.atLoad(preparedCount)
+  transformed = sync.atLoad(transformedCount)
+  completed = sync.atLoad(completedCount)
+  total = channel.var(aggregate, 'total')
+
+  io.outln('stages=')
+  io.outln(result.completed)
+  io.outln('prepared=')
+  io.outln(prepared)
+  io.outln('transformed=')
+  io.outln(transformed)
+  io.outln('completed=')
+  io.outln(completed)
+  io.outln('total=')
+  io.outln(total)
+
+  sync.atClose(preparedCount)
+  sync.atClose(transformedCount)
+  sync.atClose(completedCount)
+  channel.destroy(aggregate)
+  mq.close(inputQueue)
+  mq.close(preparedQueue)
+  mq.close(completedQueue)
+  OK
+
+#prepare_stage(inputQueue, preparedQueue, preparedCount)
+  for(4, i, '#prepare_one')
+  OK
+
+#prepare_one(inputQueue, preparedQueue, preparedCount, i)
+  delivery = mq.receive(inputQueue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'jobId') -> jobId
+  obj.get(payload, 'value') -> value
+  math.calc('value + 10') -> preparedValue
+  mq.send(preparedQueue, { jobId: jobId, value: preparedValue })
+  mq.ack(inputQueue, messageId)
+  sync.atAdd(preparedCount, 1:s64)
+  next
+
+#transform_stage(preparedQueue, completedQueue, transformedCount)
+  for(4, i, '#transform_one')
+  OK
+
+#transform_one(preparedQueue, completedQueue, transformedCount, i)
+  delivery = mq.receive(preparedQueue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'jobId') -> jobId
+  obj.get(payload, 'value') -> value
+  math.calc('value * 2') -> transformedValue
+  mq.send(completedQueue, { jobId: jobId, value: transformedValue })
+  mq.ack(preparedQueue, messageId)
+  sync.atAdd(transformedCount, 1:s64)
+  next
+
+#aggregate_stage(completedQueue, completedCount, aggregate)
+  for(4, i, '#aggregate_one')
+  OK
+
+#aggregate_one(completedQueue, completedCount, aggregate, i)
+  delivery = mq.receive(completedQueue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'jobId') -> jobId
+  obj.get(payload, 'value') -> value
+  channel.lock(aggregate)
+  currentTotal = channel.var(aggregate, 'total')
+  math.calc('currentTotal + value') -> nextTotal
+  channel.set(aggregate, 'total', nextTotal)
+  channel.unlock(aggregate)
+  sync.atAdd(completedCount, 1:s64)
+  mq.ack(completedQueue, messageId)
+  next

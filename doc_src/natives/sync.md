@@ -757,3 +757,14 @@ participants complete two reusable generations, both participants verify
 `brWait == true` for both rounds, the coordinator verifies generation 2, and
 runtime teardown reclaims the still-ACTIVE Barrier. This is a host-compiler
 shim/contract test; it is not an actual `emcc` WASM build or browser run.
+
+## Practical example: resource locking
+
+The runnable example `examples/advanced/sync/resource_locking.fl` models two
+inventory updates whose product sets overlap on product `102`. Each worker
+acquires its entire `[namespace, keys]` set with `sync.rlLock()` before
+updating stock. The Resource Lock coordinates logical ownership of products;
+a Channel transaction separately protects the shared stock values during
+read/modify/write. The final values are `stock101=97`, `stock102=92`, and
+`stock103=95`. The example is mirrored in the FLEditor examples catalog and
+covered by `exs_sync#2`.

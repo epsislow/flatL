@@ -4783,3 +4783,59 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   pool `flatl crun -r -t 4` PASS; `bin/run_tests exs_sync -v -e` PASS (1/1).
 - No runtime implementation changes were required.
 - See [Plan 173](173_EXS_SYNC_PARALLEL_PROCESSING.md).
+
+## Archive 673 — `exs_sync` resource locking
+
+- Added `exs_sync#2`, demonstrating two inventory updates that atomically
+  reserve overlapping product key sets with `sync.rlLock()` and protect the
+  shared stock read/modify/write using a Channel transaction.
+- Added the advanced example, FLEditor copy/catalog entry, README section,
+  native Sync documentation reference and Plan 174.
+- See [Plan 174](174_EXS_SYNC_RESOURCE_LOCKING.md).
+
+## Archive 674 — `exs_sync` parallel pipeline
+
+- Added `exs_sync#3`, a three-stage pipeline with separate Task workers.
+  Bounded MQ queues carry OBJECT jobs between prepare, transform and aggregate
+  stages; `sync.wg*` joins the stages, `sync.at*` counts stage completions,
+  and a Channel transaction aggregates the final numeric value.
+- Four input jobs are prepared (+10), transformed (×2), and aggregated. The
+  expected stage counts are 4/4/4 and the final total is 100.
+- Added the advanced example, independent CLI regression, FLEditor copy and
+  manifest/catalog entry, advanced Sync README and Plan 175.
+- Validation: `bin/flc` compile PASS; cooperative `bin/flatl crun -r` PASS;
+  native worker pool `bin/flatl run -r -t 4` PASS; `bin/run_tests exs_sync
+  -v -e` PASS (3/3).
+- No runtime implementation changes were required.
+- See [Plan 175](175_EXS_SYNC_PARALLEL_PIPELINE.md).
+
+## Advanced HTTP examples — Archive 675
+
+- Added `examples/advanced/http/001_http_health.fl` and the matching FLEditor
+  example. It uses the existing synchronous native HTTP client API, checks
+  transport success, requires a 2xx status, verifies HTTP 200, and closes the
+  request resource.
+- Added `exs_http#1` with a deterministic loopback fixture. The runner compiles
+  the example and executes it through the public `flatl run -r -t 2` CLI.
+- Documented the example and clarified that the current native `http` module is
+  a client API, not an HTTP server/listener API.
+- Validation is recorded in Plan 176.
+
+## Archive 676 — `exs_http` work workflows, concurrency and statistics
+
+- Added `exs_http#2` (`002_http_work_good.fl`) for a valid JSON work request
+  and verified GOOD response.
+- Added `exs_http#3` (`003_http_work_bad.fl`) for validation failure and HTTP
+  422. It explicitly treats this as a successful transport with an application
+  error response, not as a transport failure.
+- Added `exs_http#4` (`004_http_concurrent.fl`) with four Task-owned HTTP
+  request handles, atomic outcome counters and a WaitGroup join.
+- Added `exs_http#5` (`005_http_stats.fl`) to count 2xx, 4xx and 5xx responses;
+  404 and 503 do not fail `http.transportOk`.
+- All four examples use a deterministic dynamic-port loopback fixture via
+  `test/http/run_workflows.js`. No public network access or runtime change is
+  required.
+- Added matching FLEditor copies/catalog entries, advanced HTTP README and
+  native HTTP documentation links. Existing `exs_http#1` and `exs_http#8`
+  remain unchanged.
+- See [Plan 177](177_EXS_HTTP_WORKFLOWS_CONCURRENCY_STATS.md).
