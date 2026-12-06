@@ -1,0 +1,63 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(8)
+
+  c1 = task.spawn(#timed_consumer, queue)
+  c2 = task.spawn(#timed_consumer, queue)
+  c3 = task.spawn(#timed_consumer, queue)
+  c4 = task.spawn(#timed_consumer, queue)
+  c5 = task.spawn(#timed_expirer, queue)
+  c6 = task.spawn(#timed_expirer, queue)
+  c7 = task.spawn(#timed_expirer, queue)
+  c8 = task.spawn(#timed_expirer, queue)
+
+  # Let all eight tasks register their FIFO timed waiters before publishing.
+  task.sleep(30)
+  mq.send(queue, { sequence: 1 })
+  mq.send(queue, { sequence: 2 })
+  mq.send(queue, { sequence: 3 })
+  mq.send(queue, { sequence: 4 })
+
+  task.wait(c1)
+  task.wait(c2)
+  task.wait(c3)
+  task.wait(c4)
+  task.wait(c5)
+  task.wait(c6)
+  task.wait(c7)
+  task.wait(c8)
+
+  # Four receivers must have ACKed; four must have timed out.
+  mq.stats(queue) -> settled
+  obj.get(settled, 'total') -> settledTotal
+  obj.get(settled, 'ready') -> settledReady
+  obj.get(settled, 'inFlight') -> settledInFlight
+  io.outln(settledTotal)
+  io.outln(settledReady)
+  io.outln(settledInFlight)
+
+  # Expired waiters must not be revived by later messages.
+  mq.send(queue, { sequence: 5 })
+  mq.send(queue, { sequence: 6 })
+  mq.send(queue, { sequence: 7 })
+  mq.send(queue, { sequence: 8 })
+  mq.count(queue) -> lateReady
+  io.outln(lateReady)
+  mq.drop(queue)
+  mq.close(queue)
+  io.outln('mq-concurrent-timed-receivers-ok')
+  OK
+
+#timed_consumer(queue)
+  delivery = mq.receiveUntil(queue, 500)
+  obj.get(delivery, 'messageId') -> messageId
+  mq.ack(queue, messageId)
+  OK
+
+#timed_expirer(queue)
+  result = mq.receiveUntil(queue, 80)
+  io.outln(result)
+  OK

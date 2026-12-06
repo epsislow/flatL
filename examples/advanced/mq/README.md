@@ -37,10 +37,11 @@ separate reply queues prevent one caller from consuming another caller's
 response; the correlation ID remains part of the application-level contract
 and makes the routing verifiable. No new FlatL value types are introduced.
 
-This example uses blocking `mq.receive()`: the current MQ API does not expose
-a receive-timeout argument. A timed request/reply helper can be composed from
-`mq.tryReceive()` and `task.sleep()` and will be addressed separately rather
-than implying that a blocking receive has an implicit timeout.
+The caller now uses `mq.receiveUntil(replyQueue, timeoutMs)` so a missing
+reply cannot park the caller indefinitely. The operation returns the standard
+`{ messageId, payload }` envelope when a reply arrives, or `null` when the
+monotonic deadline expires. The request/reply timeout companion demonstrates
+both successful correlated replies and a caller whose request has no responder.
 
 ## Running natively
 
@@ -51,6 +52,7 @@ bin/flatl crun -r worker_pool.fl
 bin/flatl crun -r publisher_subscribers.fl
 bin/flatl crun -r ack_nack_requeue.fl
 bin/flatl crun -r request_reply_correlation.fl
+bin/flatl crun -r ../../mq_request_reply_timeout.fl
 ```
 
 Native worker threads:

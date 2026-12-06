@@ -1,0 +1,14 @@
+suite = "exs_mq"
+id = 5
+desc = "Advanced example: concurrent request/reply callers use bounded waits and a caller with no responder exits on timeout"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 2 {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "reply=corr-A"
+stdout_contains = "reply=corr-B"
+stdout_contains = "reply=timeout"
+stdout_contains = "correlation=verified"
+stdout_contains = "request-reply=complete"

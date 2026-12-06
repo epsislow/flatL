@@ -1,6 +1,6 @@
 suite = "exs_mq"
 id = 4
-desc = "Advanced example: concurrent MQ request/reply uses per-caller reply queues and correlation IDs"
+desc = "Advanced example: concurrent MQ request/reply uses per-caller reply queues, bounded receiveUntil waits and correlation IDs"
 kind = "pipeline"
 
 source = "program.fl"

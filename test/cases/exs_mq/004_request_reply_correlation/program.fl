@@ -29,7 +29,8 @@ use native obj
 
 #caller(requestQueue, replyQueue, correlationId, jobId, value)
   mq.send(requestQueue, { correlationId: correlationId, jobId: jobId, value: value, replyQueue: replyQueue })
-  delivery = mq.receive(replyQueue)
+  delivery = mq.receiveUntil(replyQueue, 5000)
+  delivery != null #.reply_timeout
   obj.get(delivery, 'messageId') -> messageId
   obj.get(delivery, 'payload') -> response
   obj.get(response, 'correlationId') -> receivedCorrelation
@@ -63,4 +64,8 @@ use native obj
 
 #.value_mismatch
   io.outln('error=value-mismatch')
+  OK
+
+#.reply_timeout
+  io.outln('error=reply-timeout')
   OK

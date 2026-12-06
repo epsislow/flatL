@@ -338,6 +338,8 @@ typedef struct FlatTaskRecord {
     FlatMqId waiting_mq_queue_id;
     uint64_t waiting_mq_order;
     int waiting_mq_send; /* 1=sender waiting for capacity, 2=receiver waiting for READY */
+    uint64_t mq_receive_deadline_ms;
+    int mq_receive_timed_out;
     uint64_t mutex_handoff_id;
     FlatRuntimeNamedLock *waiting_named_lock;
     FlatRuntimeNamedLock *named_lock_handoff;
@@ -816,12 +818,14 @@ static int runtime_task_native_result(void *user, uint64_t task_id,
 static int runtime_task_native_channel_create(void *user, uint64_t task_id, uint64_t *out_channel_id);
 static int runtime_task_is_running(FlatRuntime *runtime, FlatTaskId task_id);
 static int runtime_task_wait_mq(FlatRuntime *runtime, FlatTaskId task_id, FlatMqId queue_id, int direction);
+static int runtime_task_wait_mq_until(FlatRuntime *runtime, FlatTaskId task_id, FlatMqId queue_id, uint64_t timeout_ms);
 static void runtime_task_mq_delivery_adjust(FlatRuntime *runtime, FlatTaskId task_id, int delta);
 static int runtime_task_native_mq_create(void *user, uint64_t task_id, size_t capacity, uint64_t *out_queue_id);
 static int runtime_task_native_mq_try_send(void *user, uint64_t task_id, uint64_t queue_id, const FlatValue *payload, FlatCollectionPool *source_coll, FlatStringPool *source_pool, FlatFileTable *source_files);
 static int runtime_task_native_mq_send(void *user, uint64_t task_id, uint64_t queue_id, const FlatValue *payload, FlatCollectionPool *source_coll, FlatStringPool *source_pool, FlatFileTable *source_files);
 static int runtime_task_native_mq_ack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id);
 static int runtime_task_native_mq_nack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id, int requeue);
+static int runtime_task_native_mq_receive_until(void *user, uint64_t task_id, uint64_t queue_id, uint64_t timeout_ms, FlatCollectionPool *destination_coll, FlatStringPool *destination_pool, FlatFileTable *destination_files, uint64_t *out_message_id, FlatValue *out_payload);
 static int runtime_task_native_mq_receive(void *user, uint64_t task_id, uint64_t queue_id,
                                               FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                                               FlatFileTable *destination_files, uint64_t *out_message_id,
@@ -1785,7 +1789,7 @@ static void runtime_wake_waiters_locked(FlatRuntime *runtime, FlatTaskId target_
             task->waiting_wait_group == NULL && task->waiting_on == target_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
-            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0; task->mq_receive_deadline_ms = 0; task->mq_receive_timed_out = 0;
             task->waiting_mutex_id = 0;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
@@ -1808,6 +1812,22 @@ static void runtime_wake_sleepers_locked(FlatRuntime *runtime, uint64_t now_ms) 
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
         }
+        if (task->mq_receive_deadline_ms && !task->mq_receive_timed_out &&
+            task->state == FLAT_TASK_WAITING && !task->cleanup_owned &&
+            !task->dispatch.worker_owned && task->mq_receive_deadline_ms <= now_ms) {
+            /* Timeout wins under scheduler_mutex: unlink the MQ waiter before
+             * publishing RUNNABLE, so a later send cannot wake this receive. */
+            task->waiting_mq_queue_id = 0;
+            task->waiting_mq_order = 0;
+            task->waiting_mq_send = 0;
+            task->mq_receive_deadline_ms = 0;
+            task->mq_receive_timed_out = 1;
+            task->waiting_on = 0;
+            task->waiting_channel_id = 0;
+            task->waiting_mutex_id = 0;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+            (void)runtime_dispatch_wake_locked(runtime, task);
+        }
     }
 }
 
@@ -1821,6 +1841,12 @@ static uint64_t runtime_next_sleep_delay_locked(const FlatRuntime *runtime,
         if (task->timer_waiting && task->state == FLAT_TASK_WAITING &&
             !task->cleanup_owned) {
             uint64_t remaining = task->wake_at_ms > now_ms ? task->wake_at_ms - now_ms : 0;
+            if (remaining < nearest) nearest = remaining;
+        }
+        if (task->mq_receive_deadline_ms && !task->mq_receive_timed_out &&
+            !task->cleanup_owned && task->state == FLAT_TASK_WAITING) {
+            uint64_t remaining = task->mq_receive_deadline_ms > now_ms ?
+                                 task->mq_receive_deadline_ms - now_ms : 0;
             if (remaining < nearest) nearest = remaining;
         }
     }
@@ -1898,6 +1924,73 @@ static int runtime_task_wait_mq(FlatRuntime *runtime, FlatTaskId task_id,
     return should_wait;
 }
 
+/* Timed MQ receive shares the same FIFO waiter list as mq.receive(). The
+ * deadline is retained across spurious wakes and is arbitrated under the same
+ * scheduler mutex as message arrival. */
+static int runtime_task_wait_mq_until(FlatRuntime *runtime, FlatTaskId task_id,
+                                      FlatMqId queue_id, uint64_t timeout_ms) {
+    FlatTaskRecord *task;
+    FlatRuntimeMqEntry *entry;
+    FlatMqState state;
+    uint64_t now = runtime_monotonic_ms();
+    if (!runtime || !task_id || !queue_id || now == 0 || timeout_ms > UINT64_MAX - now)
+        return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    entry = runtime_mq_find_locked(runtime, queue_id);
+    if (!task || task->cleanup_owned ||
+        task->state != FLAT_TASK_RUNNING || !entry ||
+        runtime_task_owns_channel_transaction(runtime, task_id) ||
+        flat_mq_state(entry->queue, &state) != 0) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (task->mq_receive_timed_out) {
+        task->mq_receive_timed_out = 0;
+        runtime_unlock(runtime);
+        return 2;
+    }
+    if (!task->mq_receive_deadline_ms) task->mq_receive_deadline_ms = now + timeout_ms;
+    if (task->mq_receive_deadline_ms <= now) {
+        task->mq_receive_deadline_ms = 0;
+        task->mq_receive_timed_out = 1;
+        runtime_unlock(runtime);
+        return 2;
+    }
+    if (state.ready > 0) {
+        runtime_unlock(runtime);
+        return 0; /* Message arrived between receive and waiter registration. */
+    }
+    if (!task->waiting_mq_queue_id &&
+        runtime_wait_mq_would_cycle_locked(runtime, task_id, queue_id, 2)) {
+        task->mq_receive_deadline_ms = 0;
+        runtime_unlock(runtime);
+        return -11;
+    }
+    if (task->waiting_mq_queue_id &&
+        (task->waiting_mq_queue_id != queue_id || task->waiting_mq_send != 2)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (!task->waiting_mq_queue_id) {
+        if (runtime->next_mq_wait_order == UINT64_MAX) {
+            task->mq_receive_deadline_ms = 0;
+            runtime_unlock(runtime);
+            return -1;
+        }
+        task->waiting_mq_queue_id = queue_id;
+        task->waiting_mq_send = 2;
+        task->waiting_mq_order = ++runtime->next_mq_wait_order;
+    }
+    task->waiting_on = 0;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    runtime_unlock(runtime);
+    return 1;
+}
+
 /* Caller holds scheduler_mutex. Wake the oldest eligible waiter. A send-lock
  * transition wakes all senders so their retry observes mq.send-locked. */
 static void runtime_wake_mq_waiters_locked(FlatRuntime *runtime, FlatMqId queue_id,
@@ -1917,11 +2010,26 @@ static void runtime_wake_mq_waiters_locked(FlatRuntime *runtime, FlatMqId queue_
             if (!best || task->waiting_mq_order < best->waiting_mq_order) best = task;
         }
         if (!best) break;
+        if (direction == 2 && best->mq_receive_deadline_ms &&
+            runtime_monotonic_ms() >= best->mq_receive_deadline_ms) {
+            best->waiting_mq_queue_id = 0;
+            best->waiting_mq_order = 0;
+            best->waiting_mq_send = 0;
+            best->mq_receive_deadline_ms = 0;
+            best->mq_receive_timed_out = 1;
+            best->waiting_on = 0;
+            best->waiting_channel_id = 0;
+            best->waiting_mutex_id = 0;
+            RUNTIME_TASK_SET_STATE(best, FLAT_TASK_RUNNABLE);
+            (void)runtime_dispatch_wake_locked(runtime, best);
+            continue;
+        }
         if (direction == 1 && !state.send_locked && state.available == 0) break;
         if (direction == 2 && state.ready == 0) break;
         best->waiting_mq_queue_id = 0;
         best->waiting_mq_order = 0;
         best->waiting_mq_send = 0;
+        best->mq_receive_timed_out = 0;
         best->waiting_on = 0;
         best->waiting_channel_id = 0;
         best->waiting_mutex_id = 0;
@@ -1957,7 +2065,7 @@ static void runtime_wake_channel_waiters_locked(FlatRuntime *runtime, FlatChanne
             task->waiting_channel_id == channel_id) {
             task->waiting_on = 0;
             task->waiting_channel_id = 0;
-            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0; task->mq_receive_deadline_ms = 0; task->mq_receive_timed_out = 0;
             task->waiting_mutex_id = 0;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
             (void)runtime_dispatch_wake_locked(runtime, task);
@@ -3226,6 +3334,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.mq_send = runtime_task_native_mq_send;
     bridge.mq_try_receive = runtime_task_native_mq_try_receive;
     bridge.mq_receive = runtime_task_native_mq_receive;
+    bridge.mq_receive_until = runtime_task_native_mq_receive_until;
     bridge.mq_ack = runtime_task_native_mq_ack;
     bridge.mq_nack = runtime_task_native_mq_nack;
     bridge.mq_count = runtime_task_native_mq_count;
@@ -3972,6 +4081,74 @@ static int runtime_task_native_mq_receive(void *user, uint64_t task_id, uint64_t
         /* A message arrived between the empty receive and waiter registration. */
     }
 }
+static int runtime_task_native_mq_receive_until(void *user, uint64_t task_id,
+        uint64_t queue_id, uint64_t timeout_ms, FlatCollectionPool *destination_coll,
+        FlatStringPool *destination_pool, FlatFileTable *destination_files,
+        uint64_t *out_message_id, FlatValue *out_payload) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    int rc;
+    if (!runtime_task_is_running(runtime, task_id) || !out_message_id || !out_payload)
+        return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (!task) { runtime_unlock(runtime); return -1; }
+    if (task->mq_receive_timed_out) {
+        task->mq_receive_timed_out = 0;
+        task->mq_receive_deadline_ms = 0;
+        runtime_unlock(runtime);
+        return 2;
+    }
+    runtime_unlock(runtime);
+    for (;;) {
+        FlatRuntimeMqEntry *entry;
+        uint64_t now_ms = runtime_monotonic_ms();
+        runtime_lock(runtime);
+        task = runtime_find_task(runtime, task_id);
+        entry = runtime_mq_find_locked(runtime, queue_id);
+        if (!task || !entry || task->cleanup_owned || task->state != FLAT_TASK_RUNNING) {
+            runtime_unlock(runtime);
+            return -1;
+        }
+        if (task->mq_receive_timed_out ||
+            (task->mq_receive_deadline_ms && now_ms &&
+             task->mq_receive_deadline_ms <= now_ms)) {
+            task->waiting_mq_queue_id = 0;
+            task->waiting_mq_order = 0;
+            task->waiting_mq_send = 0;
+            task->mq_receive_deadline_ms = 0;
+            task->mq_receive_timed_out = 0;
+            runtime_unlock(runtime);
+            return 2;
+        }
+        /* Claim and deadline check share scheduler_mutex with sender wakeups. */
+        rc = flat_mq_receive(entry->queue, task_id, destination_coll,
+                             destination_pool, destination_files,
+                             out_message_id, out_payload);
+        if (rc == 0) task->mq_receive_deadline_ms = 0;
+        runtime_unlock(runtime);
+        if (rc != 1) {
+            if (rc == 0) runtime_task_mq_delivery_adjust(runtime, task_id, 1);
+            return rc;
+        }
+        rc = runtime_task_wait_mq_until(runtime, task_id, queue_id, timeout_ms);
+        if (rc == 0) continue;
+        if (rc == 2) {
+            /* Immediate deadline expiry is returned in this invocation; do
+             * not leave the scheduler-wakeup marker for the next receive. */
+            runtime_lock(runtime);
+            task = runtime_find_task(runtime, task_id);
+            if (task) {
+                task->mq_receive_timed_out = 0;
+                task->mq_receive_deadline_ms = 0;
+            }
+            runtime_unlock(runtime);
+        }
+        /* The native wrapper must yield and retry only after scheduler wake. */
+        return rc;
+    }
+}
+
 static int runtime_task_native_mq_ack(void *user, uint64_t task_id, uint64_t queue_id, uint64_t message_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
     int rc;
@@ -4467,7 +4644,7 @@ static int runtime_named_lock_acquire(FlatRuntime *runtime, FlatTaskId task_id,
             lock->waiters_tail = waiter;
             task->waiting_on = lock->owner_id;
             task->waiting_channel_id = 0;
-            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0; task->mq_receive_deadline_ms = 0; task->mq_receive_timed_out = 0;
             task->waiting_mutex_id = 0;
             task->waiting_named_lock = lock;
             RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
@@ -6771,7 +6948,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
                 target->state == FLAT_TASK_FAILED || target->state == FLAT_TASK_CANCELLED) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
-            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0; task->mq_receive_deadline_ms = 0; task->mq_receive_timed_out = 0;
                 RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
@@ -6787,7 +6964,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
             if (!channel || available) {
                 task->waiting_on = 0;
                 task->waiting_channel_id = 0;
-            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0;
+            task->waiting_mq_queue_id = 0; task->waiting_mq_order = 0; task->waiting_mq_send = 0; task->mq_receive_deadline_ms = 0; task->mq_receive_timed_out = 0;
                 RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
                 (void)runtime_dispatch_enqueue_locked(runtime, task);
             }
@@ -6805,6 +6982,8 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     task->waiting_mq_queue_id = 0;
     task->waiting_mq_order = 0;
     task->waiting_mq_send = 0;
+    task->mq_receive_deadline_ms = 0;
+    task->mq_receive_timed_out = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
     runtime_abort_task_channel_transactions_locked(runtime, id);
     runtime_mutex_task_cleanup_locked(runtime, task);
@@ -6890,6 +7069,8 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     task->waiting_mq_queue_id = 0;
     task->waiting_mq_order = 0;
     task->waiting_mq_send = 0;
+    task->mq_receive_deadline_ms = 0;
+    task->mq_receive_timed_out = 0;
     task->timer_waiting = 0;
     task->wake_at_ms = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
@@ -8922,8 +9103,14 @@ int flat_runtime_mq_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_id,
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_send(entry->queue, sender_id, payload, source_coll, source_pool,
                               source_files, out_message_id) : -1;
+    if (rc == 0) {
+        /* Enqueue and receiver deadline arbitration are one scheduler-mutex
+         * transition: the sender cannot publish READY after a timeout won. */
+        runtime_wake_mq_waiters_locked(runtime, id, 2, 0);
+        runtime_wake_mq_waiters_locked(runtime, id, 1, 0);
+    }
     runtime_unlock(runtime);
-    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 2, 0); runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
     return rc;
 }
 int flat_runtime_mq_try_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_id,
@@ -8935,8 +9122,12 @@ int flat_runtime_mq_try_send(FlatRuntime *runtime, FlatMqId id, uint64_t sender_
     runtime_lock(runtime); entry = runtime_mq_find_locked(runtime, id);
     rc = entry ? flat_mq_try_send(entry->queue, sender_id, payload, source_coll, source_pool,
                                   source_files, out_message_id) : -1;
+    if (rc == 0) {
+        runtime_wake_mq_waiters_locked(runtime, id, 2, 0);
+        runtime_wake_mq_waiters_locked(runtime, id, 1, 0);
+    }
     runtime_unlock(runtime);
-    if (rc == 0) { runtime_wake_mq_waiters(runtime, id, 2, 0); runtime_wake_mq_waiters(runtime, id, 1, 0); (void)flat_ready_queue_wake_all(&runtime->ready_queue); }
+    if (rc == 0) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
     return rc;
 }
 int flat_runtime_mq_receive(FlatRuntime *runtime, FlatMqId id, uint64_t consumer_id,

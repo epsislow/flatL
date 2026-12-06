@@ -4715,3 +4715,71 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added independent `exs_mq` CLI regression and FLEditor example registration.
 - Blocking `mq.receive()` has no timeout argument; timeout/late-reply policy is
   explicitly deferred rather than implied by this example.
+
+## Archive 668 — Timed MQ receive and request/reply timeout
+
+- Added `mq.receiveUntil(queue, timeoutMs) -> {messageId, payload} | null`.
+- The operation shares the existing FIFO MQ receiver waiters and uses the
+  runtime monotonic clock; it parks FlatL tasks without blocking native workers.
+- Timeout expiry unlinks the waiter before resuming the task. Deadline checks,
+  message claims and sender wake arbitration share `scheduler_mutex`, so a late
+  message cannot revive an expired receive.
+- The original deadline survives spurious wakes. Zero timeout still attempts
+  an immediate receive before returning NULL on an empty queue.
+- Added `examples/mq_request_reply_timeout.fl`, the FLEditor copy and catalog
+  entry, plus MQ API documentation and `mq#224` regression coverage.
+- Validation: `bin/run_tests mq -v -e` (43/43 PASS),
+  `make fleditor-examples-smoke`, `make docs`, and the request/reply example
+  through `flatl crun -r`.
+- See [Plan 169](169_MQ_RECEIVE_UNTIL.md).
+
+## Archive 669 — Concurrent timed MQ receiver stress
+
+- Added an eight-waiter `mq.receiveUntil()` stress case on one shared queue:
+  four messages are delivered and ACKed, while four waiters expire to NULL.
+- Verifies that four later messages remain READY after all timed waiters have
+  completed, guarding against stale waiter wakeups and lost queue accounting.
+- Runs once cooperatively and ten times with a four-worker native worker pool.
+- No runtime code change was needed; Archive 668's timeout arbitration passed
+  the expanded concurrency coverage.
+- Validation: `bin/run_tests mq -v -e` (44/44 PASS).
+- See [Plan 170](170_MQ_CONCURRENT_TIMED_RECEIVERS.md).
+
+## Archive 670 — MQ timeout/delivery race stress
+
+- Added `mq#226`, racing eight `receiveUntil(queue, 1)` waiters against eight
+  near-deadline senders on one shared queue.
+- The test accepts either valid arbitration winner: claimed deliveries become
+  `NO_REPLY` through terminal task cleanup, while sends after expiry remain
+  `READY`.
+- Asserts exact accounting (`ready + noReply = 8`, `inFlight = 0`, `total = 8`)
+  in one cooperative run and ten native worker-pool runs.
+- No runtime change was required; existing timeout/delivery arbitration
+  satisfies the tested invariants.
+- See [Plan 171](171_MQ_TIMEOUT_DELIVERY_RACE.md).
+- Archive 671 follow-up: extend `exs_mq` request/reply examples and matching
+  FLEditor examples to use `mq.receiveUntil()` and validate timeout handling.
+
+## Archive 671 — Timed MQ request/reply examples
+
+- Updated `exs_mq#4` and the matching advanced example/FLEditor copy to use
+  `mq.receiveUntil(replyQueue, 5000)` while preserving per-caller reply queues,
+  correlation IDs and the existing OBJECT delivery envelope.
+- Added `exs_mq#5` for two successful correlated callers and a third caller
+  whose request has no responder; that caller exits through the timeout path.
+- Updated advanced MQ documentation and the FLEditor example catalog. Both
+  request/reply examples were already present in the FLEditor manifest.
+- See [Plan 172](172_EXS_MQ_RECEIVE_UNTIL_EXAMPLES.md).
+
+## Archive 672 — `exs_sync` parallel processing
+
+- Started the agreed `exs_sync` example sequence with
+  `001_parallel_processing.fl`.
+- Four Task workers each process five items; `sync.at*` aggregates the twenty
+  completed items and a closed `sync.wg*` WaitGroup joins all four workers.
+- Added the independent CLI regression, advanced Sync README, native Sync
+  documentation reference and matching FLEditor copy/catalog entry.
+- Validation: compile PASS; cooperative `flatl crun -r` PASS; native worker
+  pool `flatl crun -r -t 4` PASS; `bin/run_tests exs_sync -v -e` PASS (1/1).
+- No runtime implementation changes were required.
+- See [Plan 173](173_EXS_SYNC_PARALLEL_PROCESSING.md).

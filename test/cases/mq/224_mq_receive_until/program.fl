@@ -1,0 +1,43 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(2)
+  mq.send(queue, { value: 'arrived' })
+  consumer = task.spawn(#consumer, queue)
+  task.wait(consumer)
+  mq.close(queue)
+
+  timeoutQueue = mq.create(2)
+  waiter = task.spawn(#timeout_waiter, timeoutQueue)
+  task.wait(waiter)
+  mq.send(timeoutQueue, { value: 'late' })
+  count = mq.count(timeoutQueue)
+  io.outln(count)
+  mq.drop(timeoutQueue)
+  mq.close(timeoutQueue)
+  io.outln('mq-receive-until-ok')
+  OK
+
+#consumer(queue)
+  delivery = mq.receiveUntil(queue, 500)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'value') -> value
+  mq.ack(queue, messageId)
+  io.outln(value)
+  OK
+
+#timeout_waiter(queue)
+  result = mq.receiveUntil(queue, 20)
+  io.outln(result)
+  mq.send(queue, { value: 'after-timeout' })
+  delivery = mq.receiveUntil(queue, 100)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'value') -> value
+  mq.ack(queue, messageId)
+  io.outln(value)
+  OK
+

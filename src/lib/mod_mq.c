@@ -150,6 +150,54 @@ int flat_native_mq_receive(FlatNativeCtx *ctx) {
     return 0;
 }
 
+int flat_native_mq_receive_until(FlatNativeCtx *ctx) {
+    static const char keys[2][FLAT_OBJ_KEY_MAX + 1] = { "messageId", "payload" };
+    char buf[FGIR_MAX_LINE], *parts[2];
+    uint64_t queue_id = 0, timeout_ms = 0, message_id = 0;
+    FlatValue payload, values[2];
+    uint32_t envelope_id = 0;
+    int n = 0, rc;
+    memset(&payload, 0, sizeof payload);
+    memset(values, 0, sizeof values);
+    if (!mq_context(ctx) || !ctx->inner || !ctx->task_bridge->mq_receive_until)
+        return mq_fail(ctx, "mq.receiveUntil.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (mq_split(buf, parts, 2, &n) || n != 2 || mq_id(ctx, parts[0], &queue_id) ||
+        mq_number(ctx, parts[1], &timeout_ms, 1))
+        return mq_fail(ctx, "mq.receiveUntil.args");
+    rc = ctx->task_bridge->mq_receive_until(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, queue_id, timeout_ms, ctx->coll, ctx->pool,
+            ctx->file_tbl, &message_id, &payload);
+    if (rc == 1) {
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_null(ctx->out);
+    }
+    if (rc == 2) {
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_null(ctx->out);
+    }
+    if (rc != 0) {
+        if (rc == -10) return mq_fail(ctx, "mq.wait.channel-transaction");
+        if (rc == -11) return mq_fail(ctx, "mq.deadlock");
+        return mq_fail(ctx, "mq.receiveUntil.failed");
+    }
+    if (!message_id || flat_value_set_number(&values[0], (double)message_id) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &payload);
+        return mq_fail(ctx, "mq.receiveUntil.envelope");
+    }
+    values[1] = payload;
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 2, &envelope_id) != 0 ||
+        flat_value_set_object(ctx->out, envelope_id) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &payload);
+        return mq_fail(ctx, "mq.receiveUntil.memory");
+    }
+    flat_value_release(ctx->coll, ctx->pool, &payload);
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
 int flat_native_mq_try_receive(FlatNativeCtx *ctx) {
     static const char keys[2][FLAT_OBJ_KEY_MAX + 1] = { "messageId", "payload" };
     char buf[FGIR_MAX_LINE];

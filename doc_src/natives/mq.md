@@ -70,6 +70,7 @@ Example: `examples/mq_blocking_producer_consumer.fl`.
 | `mq.sendLock(queue)` | Queue ID | BOOL — `true` | Acquires the queue-wide producer gate for the current task; while held, all sends are rejected and blocked senders are woken to observe the lock |
 | `mq.sendUnlock(queue)` | Queue ID | BOOL — `true` | Releases the producer gate; only the task that acquired it may unlock it |
 | `mq.receive(queue)` | Queue ID | OBJECT `{ messageId, payload }` | Claims the oldest READY message as IN_FLIGHT; if none is READY, suspends the current FlatL task and retries when a message becomes available. It never blocks a native worker thread. Fails with `mq.deadlock` if the wait closes a dependency cycle. |
+| `mq.receiveUntil(queue, timeoutMs)` | Queue ID and non-negative whole timeout in milliseconds | OBJECT `{ messageId, payload }` or NULL | Like `receive()`, but returns NULL when the monotonic timeout expires. The timeout covers the entire wait, including spurious wakes; expiry removes the FIFO waiter before the task is resumed. |
 | `mq.tryReceive(queue)` | Queue ID | OBJECT `{ messageId, payload }` or NULL | Claims the next READY message as IN_FLIGHT |
 | `mq.ack(queue, messageId)` | Queue ID and message ID | BOOL | Permanently removes the caller-owned IN_FLIGHT delivery |
 | `mq.nack(queue, messageId, requeue)` | Queue ID, message ID, BOOL | BOOL | Explicitly requeues at FIFO head or discards the caller-owned delivery |
@@ -126,6 +127,25 @@ successful claim increments that message's `attempts` and the consumer's
 `delivered` counter. `receive()` waits for READY work through the scheduler;
 `tryReceive()` returns NULL when no READY message is currently available. A
 DELAYED or NO_REPLY message is not directly receivable.
+
+### `mq.receiveUntil(queue, timeoutMs)`
+
+`receiveUntil()` first attempts to claim the oldest READY message, just like
+`receive()`. If the queue is empty, the current FlatL task is parked in the
+same FIFO receiver-waiter order used by `receive()`. `timeoutMs` is a
+non-negative whole number of milliseconds measured against the runtime's
+monotonic clock. A zero timeout still performs the initial receive attempt,
+then returns NULL immediately if no message is ready.
+
+A successful receive returns the usual OBJECT `{ messageId, payload }` and
+transfers the message to IN_FLIGHT ownership. If the deadline expires first,
+the call returns NULL. Timeout expiry and message arrival are serialized by
+`scheduler_mutex`: whichever transition wins removes or claims the waiter, so
+a late message cannot wake an already timed-out receive. The original deadline
+is retained across spurious wakes and retries. Like `receive()`, this operation
+parks a FlatL task rather than blocking a native worker thread.
+
+Example: `examples/mq_request_reply_timeout.fl`.
 
 ### `mq.ack(queue, messageId)`
 
@@ -434,3 +454,15 @@ and verifies that READY, IN_FLIGHT, NO_REPLY and total occupancy are all zero
 when the workers finish. This exercises immediate FIFO-head requeue while
 other consumers are competing for work; it is a functional regression, not a
 performance benchmark.
+
+### Timed receive deadline-race coverage
+
+The MQ regression suite includes a near-deadline race between eight timed
+receivers and eight independent senders. A delivery claimed before timeout is
+left unsettled so normal task cleanup classifies it as `NO_REPLY`; a receive
+whose deadline wins leaves the subsequently published message `READY`. The
+regression accepts either winner but requires every published message to be
+accounted exactly once (`ready + noReply` equals the send count), with no
+remaining `IN_FLIGHT` delivery. It runs under the cooperative scheduler and
+repeated native worker-pool runtimes. This is a correctness stress test, not a
+latency benchmark.

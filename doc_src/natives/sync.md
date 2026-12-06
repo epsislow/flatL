@@ -559,6 +559,18 @@ The runtime serializes Barrier state transitions under its scheduler mutex. The 
 
 The runtime tracks live Barrier handle references. Every registered cohort participant retains a reference from `brCreate()` until that task reaches a terminal state; a task that receives an existing Barrier ID as a `task.spawn()` argument also retains a reference. Calling `brWait()`, `brGen()`, or `brState()` registers the caller as a user. Task completion, failure, PANIC, cancellation, and spawn rollback release the task's references. `brClose()` is accepted only for a permanently BROKEN barrier, after all parked waiters have left, and when the caller is the only remaining live user. This prevents a coordinator from freeing a BROKEN handle while a registered participant has not yet arrived or while another task may still inspect it. Runtime teardown always reclaims remaining Barrier handles. The handle is not an OS synchronization primitive and does not block a native worker thread.
 
+## Runnable parallel-processing example
+
+The curated example [`examples/advanced/sync/parallel_processing.fl`](../../examples/advanced/sync/parallel_processing.fl) splits twenty work items across four FlatL tasks. Each task processes five items, yields between items, and increments a shared runtime-owned Atomic counter. A closed WaitGroup joins the four task IDs before the main task reads the final count. The expected result is four completed workers and twenty processed items.
+
+Run it cooperatively or with native worker threads:
+
+```sh
+bin/flatl crun -r examples/advanced/sync/parallel_processing.fl
+bin/flatl crun -r -t 4 examples/advanced/sync/parallel_processing.fl
+bin/run_tests exs_sync -v -e
+```
+
 ## Test suite
 
 The synchronization primitives have a dedicated `sync` suite, separate from

@@ -1,0 +1,38 @@
+-- Split a batch into independent ranges and aggregate completed work safely.
+-- Four tasks each process five items. The atomic counter is shared across
+-- task VMs, and the WaitGroup joins every worker before results are read.
+use native task
+use native sync
+
+#main
+  processed = sync.atCreate(0:s64)
+  group = sync.wgCreate()
+
+  first = task.spawn(#worker, processed)
+  second = task.spawn(#worker, processed)
+  third = task.spawn(#worker, processed)
+  fourth = task.spawn(#worker, processed)
+
+  sync.wgAdd(group, [first, second, third, fourth])
+  sync.wgClose(group)
+  result = sync.wgWait(group)
+
+  itemCount = sync.atLoad(processed)
+
+  io.outln('workers=')
+  io.outln(result.completed)
+  io.outln('processed=')
+  io.outln(itemCount)
+
+  sync.atClose(processed)
+  OK
+
+#worker(processed)
+  for(5, i, '#process_item')
+  OK
+
+#process_item(processed, i)
+  -- Yield between work items so other workers can make progress.
+  task.sleep(1)
+  sync.atAdd(processed, 1:s64)
+  next

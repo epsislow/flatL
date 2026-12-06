@@ -1,0 +1,64 @@
+use native mq
+use native task
+use native obj
+
+#main
+  queue = mq.create(8)
+
+  r1 = task.spawn(#timed_receiver, queue)
+  r2 = task.spawn(#timed_receiver, queue)
+  r3 = task.spawn(#timed_receiver, queue)
+  r4 = task.spawn(#timed_receiver, queue)
+  r5 = task.spawn(#timed_receiver, queue)
+  r6 = task.spawn(#timed_receiver, queue)
+  r7 = task.spawn(#timed_receiver, queue)
+  r8 = task.spawn(#timed_receiver, queue)
+
+  s1 = task.spawn(#racing_sender, queue, 1)
+  s2 = task.spawn(#racing_sender, queue, 1)
+  s3 = task.spawn(#racing_sender, queue, 1)
+  s4 = task.spawn(#racing_sender, queue, 1)
+  s5 = task.spawn(#racing_sender, queue, 1)
+  s6 = task.spawn(#racing_sender, queue, 1)
+  s7 = task.spawn(#racing_sender, queue, 1)
+  s8 = task.spawn(#racing_sender, queue, 1)
+
+  task.wait(r1)
+  task.wait(r2)
+  task.wait(r3)
+  task.wait(r4)
+  task.wait(r5)
+  task.wait(r6)
+  task.wait(r7)
+  task.wait(r8)
+  task.wait(s1)
+  task.wait(s2)
+  task.wait(s3)
+  task.wait(s4)
+  task.wait(s5)
+  task.wait(s6)
+  task.wait(s7)
+  task.wait(s8)
+
+  mq.stats(queue) -> stats
+  obj.get(stats, 'ready') -> ready
+  obj.get(stats, 'inFlight') -> inFlight
+  obj.get(stats, 'noReply') -> noReply
+  obj.get(stats, 'total') -> total
+  io.outln(ready)
+  io.outln(inFlight)
+  io.outln(noReply)
+  io.outln(total)
+  io.outln('mq-timeout-delivery-race-ok')
+  OK
+
+#timed_receiver(queue)
+  -- Deliberately leave a claimed delivery unsettled. Task cleanup classifies
+  -- it as NO_REPLY; an expired waiter leaves the later send READY.
+  mq.receiveUntil(queue, 1)
+  OK
+
+#racing_sender(queue, delay)
+  task.sleep(delay)
+  mq.send(queue, { race: 1 })
+  OK

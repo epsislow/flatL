@@ -1,0 +1,7 @@
+suite = "mq"
+id = 224
+desc = "mq.receiveUntil delivers before its monotonic deadline, returns null on timeout, and removes expired waiters before later sends"
+kind = "exec"
+cmd = "{root}/bin/flatl crun -r {root}/test/cases/mq/224_mq_receive_until/program.fl && {root}/bin/flatl crun -r {root}/examples/mq_request_reply_timeout.fl"
+expect_exit = 0
+stdout_contains = "arrived\nnull\nafter-timeout\n1\nmq-receive-until-ok"

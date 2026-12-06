@@ -462,6 +462,7 @@ int flat_native_mq_send_unlock(FlatNativeCtx *ctx);
 int flat_native_mq_close(FlatNativeCtx *ctx);
 int flat_native_mq_try_receive(FlatNativeCtx *ctx);
 int flat_native_mq_receive(FlatNativeCtx *ctx);
+int flat_native_mq_receive_until(FlatNativeCtx *ctx);
 int flat_native_mq_ack(FlatNativeCtx *ctx);
 int flat_native_mq_nack(FlatNativeCtx *ctx);
 int flat_native_mq_get_nrs(FlatNativeCtx *ctx);

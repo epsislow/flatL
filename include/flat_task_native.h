@@ -90,6 +90,11 @@ typedef struct FlatTaskNativeBridge {
                       FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                       struct FlatFileTable *destination_files,
                       uint64_t *out_message_id, FlatValue *out_payload);
+    /* mq_receive_until: 0=delivered, 1=parked/retry, 2=timeout, -1=error. */
+    int (*mq_receive_until)(void *user, uint64_t task_id, uint64_t queue_id, uint64_t timeout_ms,
+                      FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
+                      struct FlatFileTable *destination_files, uint64_t *out_message_id,
+                      FlatValue *out_payload);
     int (*mq_try_receive)(void *user, uint64_t task_id, uint64_t queue_id,
                           FlatCollectionPool *destination_coll, FlatStringPool *destination_pool,
                           struct FlatFileTable *destination_files,
