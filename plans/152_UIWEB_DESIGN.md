@@ -432,3 +432,32 @@ Validation: `make -j2`, `make fleditor-uiweb-smoke`, `make fleditor-smoke`,
 `make fleditor-wasm` was attempted but could not run because `emcc` is not
 installed in this environment. No real WASM build or browser end-to-end run is
 claimed for this archive.
+
+## 16. First FlatL multi-window application — Archive 683
+
+Archive 683 adds `examples/advanced/uiweb/001_two_windows.fl` and its FLEditor
+copy. The program spawns an ordinary child task named `#uiTask` and dedicates
+that task by application convention to UIWeb setup and lifecycle. It creates
+Dashboard and Details popup windows, loads caller-owned HTML into each, starts
+UIWeb, and waits for shutdown.
+
+The Dashboard button calls `flat_emit("dashboard.increment", ...)`. A
+`task.spawnFor(dashboard, "uiweb", "dashboard.increment", ...)` subscription
+runs a FlatL handler task, which calls `uiweb.evaljs(detailsWindow, ...)` to
+update the Details popup. The Details popup's Stop button emits `ui.stop`; its
+handler calls `uiweb.stop(ui)`, waking the UI task from `uiweb.wait(ui)`.
+
+This is a practical end-to-end program for the public API shape, but it does
+not yet enforce a scheduler-level special UI Task role. `#uiTask` is an
+ordinary `task.spawn()` child, intentionally avoiding an invented spawn API.
+The runtime's UI Task role and native desktop backends remain future work.
+
+The first WASM-only module declaration path also needed a compiler whitelist
+entry: `src/common/native_use.c` now accepts `use native uiweb` under
+`FLAT_WASM_BUILD`, matching the WASM-only availability in `native_mods.c`.
+Standard native compiler builds continue to reject/omit `uiweb` until a native
+backend is available.
+
+The FLEditor picker includes `advanced/uiweb/001_two_windows.fl`. Its README
+explains popup permission requirements, the grouped authorization modal,
+Dashboard-to-Details event delivery, and controlled shutdown.

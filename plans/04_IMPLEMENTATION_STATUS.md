@@ -4963,3 +4963,24 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   outstanding. Native desktop WebView backends and dedicated UI-task role
   enforcement are not claimed as implemented.
 - See [Plan 152](152_UIWEB_DESIGN.md), section 15.
+
+## Archive 683 — UIWeb first FlatL two-window application
+
+- Added `examples/advanced/uiweb/001_two_windows.fl` and the matching FLEditor
+  example/manifest entry. An ordinary child task named `#uiTask` is dedicated
+  by application convention to creating two windows, loading their HTML,
+  starting UIWeb and waiting for shutdown.
+- Dashboard emits `dashboard.increment`; `task.spawnFor()` dispatches the
+  event to a FlatL handler task, which updates the explicit Details `windowId`
+  through `uiweb.evaljs()`. Details emits `ui.stop`; its handler calls
+  `uiweb.stop(ui)`, waking the UI task from `uiweb.wait(ui)`.
+- Added advanced UIWeb README run instructions and linked the example from
+  `doc_src/natives/uiweb.md`.
+- Fixed the WASM compiler's `use native` whitelist: `uiweb` is now recognized
+  under `FLAT_WASM_BUILD`, matching its WASM-only native module availability.
+  Native `flc` remains unchanged and does not advertise UIWeb.
+- The scheduler-level special UI Task role is not yet implemented; this
+  example uses the existing `task.spawn()` API and makes the dedicated role
+  explicit by naming/convention only. No new task API is invented.
+- Browser popup interaction still requires a real FLEditor/WASM run. A real
+  Emscripten build/browser end-to-end run is not claimed where `emcc` is absent.

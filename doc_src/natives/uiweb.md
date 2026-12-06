@@ -90,3 +90,24 @@ window does not stop the UI runtime or close other windows.
 
 The WASM build does not link WebView2, WebKitGTK or other native WebView
 libraries. It uses the browser's JavaScript popup and MessageChannel APIs.
+
+## Practical two-window example
+
+The runnable FLEditor example `examples/advanced/uiweb/001_two_windows.fl`
+creates a Dashboard popup and a Details popup from a dedicated application
+task. A button in Dashboard emits `dashboard.increment`; `task.spawnFor()`
+delivers it to a FlatL handler task, which updates Details using
+`uiweb.evaljs(detailsWindow, javascript)`. A button in Details emits `ui.stop`,
+whose handler calls `uiweb.stop(ui)` and wakes the UI task waiting in
+`uiweb.wait(ui)`.
+
+Run the matching FLEditor example `advanced/uiweb/001_two_windows.fl`. Approve
+both popups in the grouped authorization modal, then use the buttons in the
+two windows to exercise event delivery and shutdown. See
+[`examples/advanced/uiweb/README.md`](../../examples/advanced/uiweb/README.md)
+for the complete steps.
+
+In this example, `#uiTask` is a normal `task.spawn()` child dedicated by
+application convention. The scheduler-level special UI Task role remains a
+separate pending implementation item; this example does not claim that role
+is already enforced by the runtime.

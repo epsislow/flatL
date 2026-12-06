@@ -756,6 +756,7 @@ fleditor-uiweb-smoke:
 	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_host_smoke.mjs
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_wasm_bridge_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_example_smoke.mjs
 	@$(call step_end)
 
 fleditor-shutdown-smoke:

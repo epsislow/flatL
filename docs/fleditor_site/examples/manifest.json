@@ -69,6 +69,7 @@
     "advanced/http/004_http_concurrent.fl",
     "advanced/http/005_http_stats.fl",
     "advanced/http/006_http_shutdown.fl",
-    "advanced/http/007_http_shutdown_busy.fl"
+    "advanced/http/007_http_shutdown_busy.fl",
+    "advanced/uiweb/001_two_windows.fl"
   ]
 }

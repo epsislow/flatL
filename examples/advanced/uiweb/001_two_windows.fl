@@ -1,0 +1,62 @@
+-- Two real popup windows controlled from a dedicated application task.
+-- Run this example in FLEditor/WASM, where the uiweb host is available.
+use native task
+use native uiweb
+
+#main
+  uiTask = task.spawn(#uiTask)
+  task.wait(uiTask)
+  io.outln('UIWeb demo finished')
+  OK
+
+#uiTask
+  dashboard = uiweb.create()
+  details = uiweb.create()
+
+  dashboardHtml = '<!doctype html><html><head><meta charset="utf-8">'
+  str.concat(dashboardHtml, '<title>FlatL Dashboard</title>') -> dashboardHtml
+  str.concat(dashboardHtml, '<style>body{font:16px system-ui;margin:2rem;background:#101827;color:#edf2f7}') -> dashboardHtml
+  str.concat(dashboardHtml, 'button{padding:.7rem 1rem;margin:.4rem;border:0;border-radius:6px;cursor:pointer}') -> dashboardHtml
+  str.concat(dashboardHtml, '</style></head><body><h1>Dashboard</h1>') -> dashboardHtml
+  str.concat(dashboardHtml, '<p>This is popup window 1.</p>') -> dashboardHtml
+  str.concat(dashboardHtml, '<button id="increment">Update details window</button>') -> dashboardHtml
+  str.concat(dashboardHtml, '<script>document.getElementById("increment").addEventListener("click",function(){') -> dashboardHtml
+  str.concat(dashboardHtml, 'flat_emit("dashboard.increment",{source:"dashboard"});});</script>') -> dashboardHtml
+  str.concat(dashboardHtml, '</body></html>') -> dashboardHtml
+
+  detailsHtml = '<!doctype html><html><head><meta charset="utf-8">'
+  str.concat(detailsHtml, '<title>FlatL Details</title>') -> detailsHtml
+  str.concat(detailsHtml, '<style>body{font:16px system-ui;margin:2rem;background:#172016;color:#ecfdf5}') -> detailsHtml
+  str.concat(detailsHtml, 'button{padding:.7rem 1rem;margin:.4rem;border:0;border-radius:6px;cursor:pointer}') -> detailsHtml
+  str.concat(detailsHtml, '#count{font-size:3rem;font-weight:700}</style></head><body><h1>Details</h1>') -> detailsHtml
+  str.concat(detailsHtml, '<p>This is popup window 2. Updates arrive from a FlatL task.</p>') -> detailsHtml
+  str.concat(detailsHtml, '<div id="count">Waiting for dashboard events</div>') -> detailsHtml
+  str.concat(detailsHtml, '<button id="stop">Stop UIWeb</button>') -> detailsHtml
+  str.concat(detailsHtml, '<script>document.getElementById("stop").addEventListener("click",function(){') -> detailsHtml
+  str.concat(detailsHtml, 'flat_emit("ui.stop",{source:"details"});});</script>') -> detailsHtml
+  str.concat(detailsHtml, '</body></html>') -> detailsHtml
+
+  uiweb.html(dashboard, dashboardHtml)
+  uiweb.html(details, detailsHtml)
+
+  ui = uiweb.start()
+  incrementSub = task.spawnFor(dashboard, 'uiweb', 'dashboard.increment', #onIncrement, { mode: 'serial' }, details)
+  stopSub = task.spawnFor(details, 'uiweb', 'ui.stop', #onStop, { mode: 'serial' }, ui)
+
+  io.outln('UIWeb started; approve both popup windows in FLEditor')
+  uiweb.wait(ui)
+  state = uiweb.state(ui)
+  io.outln('UIWeb state:')
+  io.outln(state)
+  OK
+
+#onIncrement(event, detailsWindow)
+  str.concat('var node = document.getElementById("count");', 'node.dataset.count = String(Number(node.dataset.count || "0") + 1);', 'node.textContent = node.dataset.count;') -> javascript
+  uiweb.evaljs(detailsWindow, javascript)
+  io.outln('Dashboard event forwarded to details window')
+  OK
+
+#onStop(event, ui)
+  uiweb.stop(ui)
+  io.outln('UIWeb stop requested')
+  OK
