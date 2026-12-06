@@ -9,7 +9,7 @@
 
   const CHANNEL = 'flatl-uiweb';
   const VERSION = 1;
-  const MAX_EVENT_NAME = 256;
+  const MAX_EVENT_NAME = 47;
 
   function makeNonce(random) {
     const bytes = new Uint8Array(16);
@@ -122,14 +122,27 @@
       return true;
     }
 
-    stop() {
+    stop(silent) {
       if (this.stopped) return false;
       this.stopped = true;
       this.started = false;
       this.initialWindows.length = 0;
       this.currentGroup = null;
       this._hideDialog();
-      for (const record of this.windows.values()) this._disposeWindow(record, 'closed');
+      for (const record of this.windows.values()) this._disposeWindow(record, 'closed', !!silent);
+      return true;
+    }
+
+    reset() {
+      this.stop();
+      this.windows.clear();
+      this.initialWindows.length = 0;
+      this.currentGroup = null;
+      this.started = false;
+      this.stopped = false;
+      this.nextWindowId = 1;
+      this.runtimeNonce = makeNonce(this.window && this.window.crypto);
+      this._hideDialog();
       return true;
     }
 
@@ -143,6 +156,10 @@
 
     getWindowState(windowId) {
       return this._getWindow(windowId).state;
+    }
+
+    getRuntimeState() {
+      return this.stopped ? 'stopped' : this.started ? 'running' : 'created';
     }
 
     _getWindow(windowId) {
@@ -366,10 +383,13 @@
       }
     }
 
-    _disposeWindow(record, state) {
+    _disposeWindow(record, state, silent) {
       this._disposePopupOnly(record);
       record.state = state;
       this._notifyState(record);
+      if (!silent && (state === 'closed' || state === 'rejected')) {
+        this.onEvent({ windowId: record.windowId, name: 'close', payload: null });
+      }
       this.initialWindows = this.initialWindows.filter((item) => item !== record);
       if (this.currentGroup) {
         this.currentGroup.records = this.currentGroup.records.filter((item) => item !== record);

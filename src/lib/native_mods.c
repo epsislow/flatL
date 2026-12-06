@@ -59,6 +59,9 @@ static const FlatModEntry BUILT_MODS[] = {
     {FLAT_NATIVE_MODULE_CHANNEL, 1},
     {FLAT_NATIVE_MODULE_SYNC, 1},
     {FLAT_NATIVE_MODULE_MQ, 1},
+#ifdef FLAT_WASM_BUILD
+    {FLAT_NATIVE_MODULE_UIWEB, 1},
+#endif
 };
 
 int flat_native_mod_is_built(const char *mod) {

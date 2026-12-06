@@ -43,7 +43,7 @@ Then use **`kit.push`**, **`kit.get`**, etc. If two modules expose the same func
 
 ## Reserved alias names
 
-The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`. Example: `use native list with math` → error.
+The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `uiweb`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`, `mq`. Example: `use native list with math` → error.
 
 ## Core vs optional
 
@@ -93,6 +93,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
 | `mq` | [mq.md](./mq.md) — bounded runtime-owned message queues, delivery settlement, retry and dead-letter queues |
+| `uiweb` | [uiweb.md](./uiweb.md) — FLEditor popup windows, per-window HTML/JavaScript and event bridge (WASM currently) |
 | `sync` | [sync.md](./sync.md) — scheduler-aware Mutex (`mx`), Named Locks (`nl`) and Resource Locks (`rl`) |
 
 ## WASM availability
@@ -130,8 +131,9 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `csv` | ✅ | ✅ | |
 | `sync` | ✅ | ✅ | runtime-owned Mutex, Named Locks and Resource Locks; cooperative scheduler in WASM — [sync.md](./sync.md) |
 | `mq` | ✅ | partial | runtime-owned bounded queues, ACK/NACK, NO_REPLY recovery and bounded retry policy — [mq.md](./mq.md) |
+| `uiweb` | ❌ | partial | FLEditor popup host and WASM native API; native desktop WebView backend is not implemented yet — [uiweb.md](./uiweb.md) |
 
-**Not shipped yet** (out of this matrix): `net` / `ws`, `ui.*`, pthread task workers — see [native-modules-roadmap](../../.cursor/plans/native-modules-roadmap.plan.md).
+**Not shipped yet** (out of this matrix): `net` / `ws`, future `uiwin` / `uibash` modules, pthread task workers — see [native-modules-roadmap](../../.cursor/plans/native-modules-roadmap.plan.md).
 
 Build toggles and `mods=` test skips: [TOOLCHAIN.md](../TOOLCHAIN.md#optional-modules-http0).
 

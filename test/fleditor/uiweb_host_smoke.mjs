@@ -96,6 +96,8 @@ const host = new FleditorUiWebHost({
   onWindowState: (state) => states.push(state),
 });
 
+assert.equal(host.getRuntimeState(), 'created');
+
 // Initial windows are logical requests only: no popup before start/authorization.
 const first = host.createWindow({ title: 'Dashboard', html: '<!doctype html><h1>Dashboard</h1>' });
 const second = host.createWindow({ title: 'Reports' });
@@ -104,6 +106,7 @@ assert.equal(second, 2);
 assert.equal(popupAttempts.length, 0, 'createWindow must not open popups');
 assert.equal(dialog.open, false, 'start has not been called yet');
 assert.equal(host.start(), true);
+assert.equal(host.getRuntimeState(), 'running');
 assert.equal(dialog.open, true);
 assert.equal(count.textContent, '2 windows requested');
 assert.equal(list.children.length, 2);
@@ -194,6 +197,8 @@ cancelButton.click();
 assert.equal(host.getWindowState(third), 'rejected');
 assert.equal(host.getWindowState(fourth), 'rejected');
 assert.equal(dialog.open, false);
+assert.ok(events.some((event) => event.windowId === third && event.name === 'close'));
+assert.ok(events.some((event) => event.windowId === fourth && event.name === 'close'));
 
 // Popup-blocked requests remain visible and can be retried from a fresh click.
 shouldBlock = true;
@@ -238,16 +243,25 @@ assert.equal(dialog.open, false);
 host.closeWindow(first);
 assert.equal(host.getWindowState(first), 'closed');
 assert.equal(firstPopup.closed, true);
+assert.ok(events.some((event) => event.windowId === first && event.name === 'close'));
 assert.equal(host.windows.get(first).port, null);
 assert.equal(secondPopup.closed, false, 'closing one window must leave the other open');
 assert.equal(host.getWindowState(second), 'open');
 
 // Stop closes remaining windows and rejects further creation.
 host.stop();
+assert.equal(host.getRuntimeState(), 'stopped');
 assert.equal(host.getWindowState(second), 'closed');
 assert.equal(host.getWindowState(fifth), 'closed');
 assert.equal(host.getWindowState(sixth), 'closed');
 assert.throws(() => host.createWindow(), /uiweb\.runtime\.stopped/);
+host.reset();
+assert.equal(host.getRuntimeState(), 'created');
+assert.equal(host.createWindow({ title: 'Fresh run' }), 1);
+const freshId = host.nextWindowId - 1;
+const closeEventsBeforeSilentStop = events.filter((event) => event.windowId === freshId && event.name === 'close').length;
+host.stop(true);
+assert.equal(events.filter((event) => event.windowId === freshId && event.name === 'close').length, closeEventsBeforeSilentStop);
 host.destroy();
 
 // Ensure the popup bootstrap remains a separate static asset and has no opener wildcard trust.
@@ -292,6 +306,7 @@ assert.equal(popupWindow.opener, null, 'caller page must not retain direct acces
 pagePort.onmessage({ data: { channel: 'flatl-uiweb', version: 1, type: 'html', windowId: 77, html: '<h1>Page</h1>' } });
 assert.equal(popupWrites[0], '<h1>Page</h1>');
 assert.equal(popupWindow.flat_emit('page.clicked', { id: 9 }), true);
+assert.equal(popupWindow.flat_emit('close', { spoofed: true }), false, 'page scripts cannot forge source closure');
 assert.deepEqual(JSON.parse(JSON.stringify(popupPortSent.at(-1))), {
   channel: 'flatl-uiweb', version: 1, type: 'event', windowId: 77, name: 'page.clicked', payload: { id: 9 },
 });

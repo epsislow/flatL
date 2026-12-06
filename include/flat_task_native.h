@@ -241,6 +241,16 @@ typedef struct FlatTaskNativeBridge {
     int (*udp_send_to)(void *user, uint64_t socket_id, const char *host, uint16_t port, const void *data, size_t length);
     int (*udp_close)(void *user, uint64_t socket_id);
     int (*udp_state)(void *user, uint64_t socket_id);
+    /* UIWeb browser/native host operations. Return 0 on success; state uses
+     * 0=created, 1=running, 2=stopped. wait returns 0=stopped, 1=still running. */
+    int (*uiweb_create)(void *user, uint64_t task_id, uint64_t *out_window_id);
+    int (*uiweb_start)(void *user, uint64_t task_id, uint64_t *out_ui_id);
+    int (*uiweb_html)(void *user, uint64_t task_id, uint64_t window_id, const char *html);
+    int (*uiweb_evaljs)(void *user, uint64_t task_id, uint64_t window_id, const char *javascript);
+    int (*uiweb_close)(void *user, uint64_t task_id, uint64_t window_id);
+    int (*uiweb_stop)(void *user, uint64_t task_id, uint64_t ui_id);
+    int (*uiweb_wait)(void *user, uint64_t task_id, uint64_t ui_id);
+    int (*uiweb_state)(void *user, uint64_t task_id, uint64_t ui_id, int *out_state);
 } FlatTaskNativeBridge;
 
 #endif

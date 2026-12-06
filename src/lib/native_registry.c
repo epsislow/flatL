@@ -500,6 +500,14 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("mq", "send", "mq.send(queue, payload) — blocking"),
     META_SIG("mq", "receive", "mq.receive(queue) -> {messageId, payload} — blocking"),
     META_SIG("mq", "receiveUntil", "mq.receiveUntil(queue, timeoutMs) -> {messageId, payload} | null — blocking with timeout"),
+    META_SIG("uiweb", "create", "uiweb.create() -> windowId"),
+    META_SIG("uiweb", "start", "uiweb.start() -> ui"),
+    META_SIG("uiweb", "html", "uiweb.html(windowId, html)"),
+    META_SIG("uiweb", "evaljs", "uiweb.evaljs(windowId, javascript)"),
+    META_SIG("uiweb", "close", "uiweb.close(windowId)"),
+    META_SIG("uiweb", "stop", "uiweb.stop(ui)"),
+    META_SIG("uiweb", "wait", "uiweb.wait(ui) — blocking"),
+    META_SIG("uiweb", "state", "uiweb.state(ui) -> created | running | stopped"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -605,7 +613,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
-        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_MQ_RECEIVE_UNTIL)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_STATE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

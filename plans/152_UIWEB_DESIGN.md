@@ -2,7 +2,7 @@
 
 ## Status
 
-**Architecture approved; FLEditor/WASM browser-host first slice implemented (Archive 680).** The host-side popup authorization, per-window MessageChannel transport, popup bootstrap, page command routing and cleanup are implemented and covered by deterministic Node tests. The FlatL native API, WASM native bridge, `task.spawnFor()` event-source integration and native desktop WebView backend are still pending.
+**Architecture approved; FLEditor browser host, WASM event ingress and the first FlatL/WASM native API slice are implemented (Archives 680–682).** The public native calls now route create/start/html/evaljs/close and runtime lifecycle operations to the FLEditor host in WASM. The native desktop WebView backend and dedicated UI-task role enforcement remain pending; a real Emscripten build/browser end-to-end run is also pending.
 
 ## 1. Purpose and module family
 
@@ -344,3 +344,91 @@ an FLEditor host callback; it is **not yet** forwarded into the WASM runtime or
 then verifies it end-to-end.
 
 Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke`.
+
+## 14. WASM-to-runtime event ingress — Archive 681
+
+The second UIWeb slice adds the browser-originated event ingress path, without
+claiming that the public `uiweb` native module is complete yet:
+
+- FLEditor now forwards validated host events through a dedicated
+  `FleditorUiWebWasmBridge` to the active WASM module's
+  `flat_wasm_uiweb_event(windowId, name, payloadJson)` export.
+- The bridge accepts JSON-compatible payloads, uses `null` for an omitted
+  payload, enforces the current `task.spawnFor()` event-name bound (47
+  characters) and a 64 KiB JSON payload limit, and reports unavailable-runtime
+  and queue-full errors rather than silently claiming delivery.
+- The WASM runtime copies event name and JSON bytes into a bounded ingress
+  queue (256 events / 1 MiB aggregate / 64 KiB per payload). The browser
+  callback does not construct VM-owned `FlatValue` objects.
+- The cooperative scheduler drains that queue, parses the JSON payload and
+  publishes an ordinary event with source kind `uiweb` and source ID equal to
+  `windowId`. The handler payload is an object containing `windowId` and the
+  original `payload`; normal `task.spawnFor()` dispatch, queue limits and
+  overflow policies remain authoritative.
+- Popup close, explicit close, rejection and runtime cleanup report the
+  reserved `close` event. Page-authored `flat_emit()` cannot forge `close`.
+  Publishing `uiweb/close` marks that source's subscriptions closed so they can
+  drain and be pruned using the existing runtime lifecycle.
+- No MQ queue or second subscription API is introduced.
+
+This slice makes the browser-to-scheduler event ingress available, but a
+FlatL program cannot yet create a UIWeb window through a public native call:
+the `uiweb` native registrations and WASM-to-host command path (`create`,
+`start`, `html`, `evaljs`, `close`, runtime lifecycle) are the next vertical
+slice. Consequently, the current tests verify the host bridge contract and the
+runtime's WASM-conditional queue compilation, not a complete FlatL popup-to-
+`task.spawnFor()` user program.
+
+Validation for Archive 681:
+
+- `make fleditor-uiweb-smoke` — host lifecycle and WASM bridge tests pass.
+- `make fleditor-smoke` — FLEditor static serve smoke passes.
+- `make docs` — documentation generation passes.
+- `make -j2` — native build passes.
+- Seven targeted existing event-broker/socket adapter cases pass:
+  `bin/run_tests flvm[058-063,065,071] -v -e` (7/7).
+- The `FLAT_WASM_BUILD` runtime translation unit compiles with a local
+  Emscripten-header stub, and `flat_wasm.c` compiles with the same stub and
+  `__EMSCRIPTEN__` feature define. A real `emcc` build and browser execution
+  were not available in this environment and are not claimed.
+
+
+## 15. FlatL/WASM native API bridge — Archive 682
+
+Archive 682 adds the first public `uiweb` native API and the WASM-to-FLEditor
+command path:
+
+- Registered `uiweb.create`, `start`, `html`, `evaljs`, `close`, `stop`,
+  `wait` and `state` in the native registry. The module is advertised by the
+  WASM build only; native `flvm` remains free of WebView dependencies and does
+  not yet advertise the module until a desktop backend exists.
+- Added the task-native bridge callbacks so calls are made through the
+  runtime-owned `FlatTaskNativeBridge`. The public calls therefore require a
+  `FlatRuntime` task and do not directly manipulate browser objects from VM
+  worker code.
+- Added Emscripten host imports for the FLEditor-owned host. `create()` returns
+  its numeric window ID; `start()` returns the UI handle; `html()` and `evaljs()`
+  target only their explicit window ID; `close()` closes only that window.
+- Added runtime `state()` values `created`, `running` and `stopped`. `wait()`
+  parks the caller in a dedicated runtime wait state rather than spinning;
+  `stop()` wakes those waiters after the browser host has closed its windows.
+  Waiting before `start()` is rejected.
+- Added host reset at the beginning of each FLEditor program run, so window IDs
+  are runtime-local and a stopped UIWeb session does not prevent a later program
+  run from using UIWeb. Remaining windows are silently closed on runtime teardown
+  if the program exits without an explicit `uiweb.stop()`.
+- Added `doc_src/natives/uiweb.md` and the WASM availability matrix. The doc
+  explicitly distinguishes the implemented WASM backend from the still-pending
+  Windows WebView2, Linux WebKitGTK and macOS WKWebView backends.
+
+The approved logical UI Task remains the intended place for UI setup and
+lifecycle calls. This slice uses the existing runtime task bridge but does not
+yet introduce a new task-spawn syntax or enforce a dedicated UI-task role.
+That scheduler-level detail remains open for the native backend integration.
+
+Validation: `make -j2`, `make fleditor-uiweb-smoke`, `make fleditor-smoke`,
+`make docs`, `make fleditor-examples-smoke`, and
+`bin/run_tests flvm[058-063,065,071] -v -e` (7/7) passed.
+`make fleditor-wasm` was attempted but could not run because `emcc` is not
+installed in this environment. No real WASM build or browser end-to-end run is
+claimed for this archive.

@@ -35,6 +35,7 @@ setTimeout(() => {
       if (!body.includes('fleditor-theme.js')) fail('missing theme script');
       if (!body.includes('fleditor-settings.js')) fail('missing settings script');
       if (!body.includes('fleditor-uiweb.js')) fail('missing UIWeb browser host script');
+      if (!body.includes('fleditor-uiweb-wasm.js')) fail('missing UIWeb WASM bridge script');
       if (!body.includes('id=\"uiwebAuthModal\"')) fail('missing UIWeb authorization dialog');
       if (!body.includes('id="settingsModal"')) fail('missing settings modal');
       if (!body.includes('id="settingsBtn"')) fail('missing settings button');

@@ -15,7 +15,7 @@
   window.name = '';
 
   function emit(name, payload) {
-    if (!port || typeof name !== 'string' || !name || name.length > 256) return false;
+    if (!port || typeof name !== 'string' || !name || name.length > 47 || name === 'close') return false;
     port.postMessage({ channel: CHANNEL, version: VERSION, type: 'event', windowId, name, payload });
     return true;
   }

@@ -24,6 +24,60 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+EM_JS(int, flat_wasm_uiweb_host_reset, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return 0;
+  try { host.reset(); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_create, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return 0;
+  try { var id = host.createWindow({}); return Number.isSafeInteger(id) && id > 0 && id <= 0x7fffffff ? id : 0; }
+  catch (_e) { return 0; }
+});
+EM_JS(int, flat_wasm_uiweb_host_start, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host || host.stopped) return -1;
+  try { host.start(); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_html, (unsigned int window_id, const char *html), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { host.setHtml(window_id, UTF8ToString(html)); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_evaljs, (unsigned int window_id, const char *javascript), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { host.evalJs(window_id, UTF8ToString(javascript)); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_close, (unsigned int window_id), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { host.closeWindow(window_id); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_shutdown, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return 0;
+  try { host.stop(true); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_stop, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { host.stop(); return 0; } catch (_e) { return -1; }
+});
+EM_JS(int, flat_wasm_uiweb_host_state, (void), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { var state = host.getRuntimeState(); return state === 'created' ? 0 : state === 'running' ? 1 : state === 'stopped' ? 2 : -1; }
+  catch (_e) { return -1; }
+});
+#endif
+
+
+
 #ifdef FLAT_WASM_BUILD
 #include <unistd.h>
 #endif
@@ -1001,6 +1055,16 @@ int flat_wasm_run_source(const char *source, char *err, size_t err_sz) {
     return compile_run_fb(flat_wasm_compile, source, err, err_sz);
 }
 
+int flat_wasm_uiweb_event(double window_id, const char *event_name,
+                          const char *payload_json) {
+    uint64_t id;
+    if (!(window_id >= 1.0) || window_id > 9007199254740991.0 ||
+        window_id != (double)(uint64_t)window_id || !event_name || !payload_json)
+        return -2;
+    id = (uint64_t)window_id;
+    return flat_runtime_wasm_uiweb_event_enqueue(id, event_name, payload_json);
+}
+
 int flat_wasm_run_entry(const char *entry_path, char *err, size_t err_sz) {
     return compile_run_fb(flat_wasm_compile_entry, entry_path, err, err_sz);
 }
@@ -1016,6 +1080,12 @@ int flat_wasm_run(const uint8_t *fb, size_t len, char *err, size_t err_sz) {
         }
         return 1;
     }
+    /* Each program run owns a fresh UIWeb host session. This closes any
+     * windows left by a previous run and resets runtime-local window IDs. */
+#ifdef FLAT_WASM_BUILD
+    if (flat_wasm_uiweb_host_reset() != 0 && err && err_sz)
+        snprintf(err, err_sz, "UIWeb host is unavailable");
+#endif
     /* Belt-and-suspenders: even if JS skipped applyEnvToWasm, never getenv. */
     flat_env_set_use_process(0);
 #ifdef FLAT_WASM_BUILD
@@ -1039,6 +1109,11 @@ int flat_wasm_run(const uint8_t *fb, size_t len, char *err, size_t err_sz) {
     g_run_cancel_requested = 0;
     g_run_active = 1;
     rc = flat_runtime_run_scheduled(&bc, &opts, &run_result);
+#ifdef FLAT_WASM_BUILD
+    /* UIWeb windows are runtime-owned. If the program did not explicitly stop
+     * them, close them silently after the scheduler has completed. */
+    (void)flat_wasm_uiweb_host_shutdown();
+#endif
     g_run_active = 0;
     g_last_termination = (int)run_result.termination;
     if (run_result.diagnostic[0] != '\0') {

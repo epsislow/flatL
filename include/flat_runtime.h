@@ -144,6 +144,10 @@ int flat_runtime_run_workers(const FlatBytecode *bc, const FlatVmOptions *opts,
                              size_t worker_count, FlatVmResult *out_result);
 
 #ifdef FLAT_WASM_BUILD
+/* Queue a browser-originated UIWeb event. JSON bytes are copied into a bounded
+ * runtime queue and converted to FlatValues by the cooperative scheduler. */
+int flat_runtime_wasm_uiweb_event_enqueue(uint64_t window_id, const char *event_name,
+                                          const char *payload_json);
 /* Configure the browser-local virtual network. Called by FLEditor before each
  * run; changes replace the idle network and never mutate active connections. */
 int flat_runtime_wasm_virtual_net_configure(int enabled, int tcp_enabled, int udp_enabled,

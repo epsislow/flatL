@@ -98,6 +98,14 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_MQ_SEND) return flat_native_mq_send(ctx);
     if (id == FLAT_NATIVE_MQ_RECEIVE) return flat_native_mq_receive(ctx);
     if (id == FLAT_NATIVE_MQ_RECEIVE_UNTIL) return flat_native_mq_receive_until(ctx);
+    if (id == FLAT_NATIVE_UIWEB_CREATE) return flat_native_uiweb_create(ctx);
+    if (id == FLAT_NATIVE_UIWEB_START) return flat_native_uiweb_start(ctx);
+    if (id == FLAT_NATIVE_UIWEB_HTML) return flat_native_uiweb_html(ctx);
+    if (id == FLAT_NATIVE_UIWEB_EVALJS) return flat_native_uiweb_evaljs(ctx);
+    if (id == FLAT_NATIVE_UIWEB_CLOSE) return flat_native_uiweb_close(ctx);
+    if (id == FLAT_NATIVE_UIWEB_STOP) return flat_native_uiweb_stop(ctx);
+    if (id == FLAT_NATIVE_UIWEB_WAIT) return flat_native_uiweb_wait(ctx);
+    if (id == FLAT_NATIVE_UIWEB_STATE) return flat_native_uiweb_state(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

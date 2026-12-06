@@ -384,6 +384,15 @@ int flat_native_dom_set_html(FlatNativeCtx *ctx);
 int flat_native_dom_create_comment(FlatNativeCtx *ctx);
 int flat_native_dom_replace(FlatNativeCtx *ctx);
 
+int flat_native_uiweb_create(FlatNativeCtx *ctx);
+int flat_native_uiweb_start(FlatNativeCtx *ctx);
+int flat_native_uiweb_html(FlatNativeCtx *ctx);
+int flat_native_uiweb_evaljs(FlatNativeCtx *ctx);
+int flat_native_uiweb_close(FlatNativeCtx *ctx);
+int flat_native_uiweb_stop(FlatNativeCtx *ctx);
+int flat_native_uiweb_wait(FlatNativeCtx *ctx);
+int flat_native_uiweb_state(FlatNativeCtx *ctx);
+
 int flat_native_task_spawn(FlatNativeCtx *ctx);
 int flat_native_task_wait(FlatNativeCtx *ctx);
 int flat_native_task_sleep(FlatNativeCtx *ctx);

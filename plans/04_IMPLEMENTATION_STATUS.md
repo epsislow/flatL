@@ -4912,3 +4912,54 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   tests and popup bootstrap protocol tests; extended the FLEditor serve smoke.
 - Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke` passed.
 - See [Plan 152](152_UIWEB_DESIGN.md), section 13.
+
+## Archive 681 — UIWeb browser-to-WASM event ingress
+
+- Added `FleditorUiWebWasmBridge`, which forwards host events to the exported
+  `flat_wasm_uiweb_event(windowId, name, payloadJson)` entry point. FLEditor
+  now routes popup `flat_emit()` events and window-close notifications into
+  this bridge instead of leaving them at a debug callback.
+- Added a bounded WASM runtime ingress queue (256 events, 1 MiB aggregate,
+  64 KiB per JSON payload). The browser callback only copies strings; the
+  cooperative scheduler parses JSON, constructs the event envelope and
+  publishes through the existing generic runtime event broker using source
+  kind `uiweb` and numeric source ID `windowId`.
+- Event handler payloads include both `windowId` and the caller's original
+  payload. The reserved `close` event closes the source lifecycle; page-authored
+  `flat_emit()` is not allowed to forge it. Event subscription dispatch still
+  uses the existing `task.spawnFor()` path; no MQ intermediary was added.
+- The public FlatL `uiweb` native functions and WASM-to-host command dispatch
+  are not implemented yet, so a complete FlatL-created popup/event example is
+  still pending. Archive 681 completes only the inbound event-ingress slice.
+- Added `test/fleditor/uiweb_wasm_bridge_smoke.mjs` and extended the host smoke
+  to cover close notifications and the reserved event. `make fleditor-uiweb-smoke`,
+  `make fleditor-smoke`, `make docs`, and `make -j2` passed. Seven targeted
+  runtime event/socket cases passed (`flvm[058-063,065,071]`).
+- The WASM-conditional runtime and export translation units passed compile
+  checks with a local Emscripten-header stub. No real `emcc` build or browser
+  popup validation was available, so neither is claimed.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 14.
+
+
+## Archive 682 — UIWeb FlatL/WASM native API bridge
+
+- Registered the V1 `uiweb` API (`create`, `start`, `html`, `evaljs`, `close`,
+  `stop`, `wait`, `state`) and connected it through the existing
+  `FlatTaskNativeBridge` to FLEditor's browser host. The module is listed by the
+  WASM build only; standard native `flvm` does not acquire a WebView dependency
+  and does not advertise UIWeb until its native desktop backend is implemented.
+- `windowId` remains an explicit positive numeric handle for every window
+  operation. The WASM host returns runtime-local IDs and resets its session at
+  the beginning of each new program run.
+- `uiweb.wait(ui)` now parks a runtime task in a dedicated UIWeb wait state;
+  `uiweb.stop(ui)` closes windows and wakes those waiters. It does not busy-spin.
+  Any remaining windows are silently closed when the FlatL runtime exits.
+- Added native API documentation and updated the module availability matrix.
+- Validation passed: `make -j2`, `make fleditor-uiweb-smoke`,
+  `make fleditor-smoke`, `make docs`, `make fleditor-examples-smoke`, and seven
+  targeted runtime event tests (`flvm[058-063,065,071]`).
+- `make fleditor-wasm` was attempted but Emscripten `emcc` is unavailable in
+  this environment; a real WASM link and browser end-to-end validation remain
+  outstanding. Native desktop WebView backends and dedicated UI-task role
+  enforcement are not claimed as implemented.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 15.
