@@ -1,0 +1,34 @@
+-- Browser/FLEditor variant: cooperative Task scheduling, no native worker threads.
+-- Configure the endpoint to allow the FLEditor origin through CORS.
+use native http
+use native mq
+use native task
+use native obj
+
+#main
+  req = http.create('GET', 'https://jsonplaceholder.typicode.com/todos/1')
+  http.timeout(req, 15000)
+  http.header(req, 'Accept', 'application/json')
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+  body = http.responseBody(req)
+  response = json.parse_object(body)
+
+  queue = mq.create(2)
+  worker = task.spawn(#processJob, queue)
+  mq.send(queue, response)
+  task.wait(worker)
+  mq.close(queue)
+  http.close(req)
+  io.outln('http-to-mq=complete')
+  OK
+
+#processJob(queue)
+  delivery = mq.receive(queue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'title') -> title
+  mq.ack(queue, messageId)
+  io.outln('todo=processed')
+  OK

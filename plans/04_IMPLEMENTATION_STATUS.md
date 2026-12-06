@@ -4693,3 +4693,15 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added ACK/NACK recovery: a first worker NACKs with requeue; a second worker verifies the preserved message ID and payload and ACKs the delivery.
 - Added independent `exs_mq` public-CLI regressions and FLEditor cooperative examples for both scenarios.
 - See `plans/166_ADVANCED_MQ_PUBLISHER_SUBSCRIBERS_RECOVERY.md`.
+
+## Archive 666 — HTTP to MQ job bridge
+
+- Added a runnable HTTP-to-MQ example: fetch a JSON OBJECT, preserve and verify
+  its correlation ID and job fields, process it in a Task and ACK the MQ
+  delivery.
+- Added a deterministic loopback HTTP integration runner. It compiles the
+  FlatL example and executes it through the public `flatl run -r -t 2` CLI;
+  no C launcher or external network dependency is used.
+- Added a separate FLEditor example using cooperative WASM scheduling and
+  registered it in the examples manifest.
+- See `plans/167_HTTP_MQ_JOB_BRIDGE.md`.

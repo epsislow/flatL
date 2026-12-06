@@ -47,3 +47,13 @@ The automated regressions are independent copies under `test/cases/exs_mq/`
 and run through the public `flatl run -r -t N` CLI, not a custom C launcher.
 FLEditor copies run with its cooperative WASM scheduler; they do not start OS
 worker threads.
+
+## HTTP to MQ bridge
+
+The companion `../mq_http/http_to_mq.fl` example fetches a JSON OBJECT over HTTP, extracts its `correlationId`, `jobId` and `value`, then publishes the same OBJECT into MQ. A Task worker validates those fields against the request-side correlation context and ACKs the delivery. The deterministic regression uses a local HTTP fixture and the public native CLI. The FLEditor copy uses a CORS-enabled demo endpoint and cooperative scheduling.
+
+The native example uses a deterministic loopback fixture whose ephemeral port is supplied by the integration runner. Run it with:
+
+```sh
+bin/run_tests exs_http -v -e
+```
