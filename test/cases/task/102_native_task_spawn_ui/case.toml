@@ -1,0 +1,11 @@
+suite = "task"
+id = 102
+desc = "task.spawnUi creates the runtime's dedicated UI-role task while ordinary children remain supported"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 2 {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "ui-role-started"
+stdout_contains = "ordinary-task-started"
+stdout_contains = "task-spawn-ui-ok"

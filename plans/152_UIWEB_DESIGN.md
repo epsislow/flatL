@@ -2,7 +2,7 @@
 
 ## Status
 
-**Architecture approved; FLEditor browser host, WASM event ingress and the first FlatL/WASM native API slice are implemented (Archives 680–682).** The public native calls now route create/start/html/evaljs/close and runtime lifecycle operations to the FLEditor host in WASM. The native desktop WebView backend and dedicated UI-task role enforcement remain pending; a real Emscripten build/browser end-to-end run is also pending.
+**Architecture approved; FLEditor browser host, WASM event ingress, FlatL/WASM native API and the scheduler-level UI Task role are implemented (Archives 680–684).** The public native calls route create/start/html/evaljs/close and runtime lifecycle operations to the FLEditor host in WASM. Native desktop WebView backends remain pending; a real Emscripten build/browser end-to-end run is also pending because `emcc` is unavailable in the current validation environment.
 
 ## 1. Purpose and module family
 
@@ -28,6 +28,7 @@ Potential future siblings such as `uiwin` (native Windows UI) or `uibash` (termi
 uiweb.create() -> windowId
 uiweb.html(windowId, html)
 uiweb.evaljs(windowId, javascript)
+uiweb.title(windowId, title)
 uiweb.close(windowId)
 
 uiweb.start() -> ui
@@ -38,19 +39,20 @@ uiweb.wait(ui)
 
 Semantics:
 
-- `uiweb.create()` creates a logical window request and returns its numeric `windowId`. In WASM it does not call `window.open()` immediately; opening is deferred until the grouped authorization click.
+- `uiweb.create()` creates a logical window request and returns its numeric `windowId`. In Embedded mode it creates a sandboxed iframe when the UI runtime starts; in Popup mode opening is deferred until the grouped authorization click.
 - `uiweb.html(windowId, html)` loads caller-provided HTML into exactly that window.
 - `uiweb.evaljs(windowId, javascript)` schedules JavaScript execution in exactly that window. There is no active-window fallback.
+- `uiweb.title(windowId, title)` sets the visible title for the explicit window; FLEditor uses it in embedded tab/panel labels.
 - `uiweb.close(windowId)` closes only that window; it does not stop the UI runtime or affect other windows.
-- `uiweb.start()` starts the single UIWeb runtime and returns a runtime handle. It is not a blocking `run forever` operation. The initial set of windows created before `start()` is sealed as the initial authorization group.
+- `uiweb.start()` starts the single UIWeb runtime and returns a runtime handle. It is not a blocking `run forever` operation. The presentation mode is snapshotted at `start()`. In Popup mode, the initial set of windows created before `start()` is sealed as the initial authorization group; Embedded mode presents them directly.
 - `uiweb.stop(ui)` explicitly requests shutdown of the whole UI runtime and its windows.
 - `uiweb.wait(ui)` explicitly waits for shutdown completion.
 - `uiweb.state(ui)` reports lifecycle state.
 - Stopping UIWeb does not implicitly stop unrelated FlatL tasks.
 
-The UI Task is the intended FlatL context for creating and starting the UI runtime. The exact scheduler-level mechanism for creating/marking that special task must reuse the existing FlatL task model and will be specified against the current task API during implementation; this plan does not invent a new public spawn function name.
+The UI Task is created explicitly with `task.spawnUi(#block, ...)` and is the intended FlatL context for creating and starting the UI runtime. The scheduler records a single UI-role task per runtime; the API and ownership rules are documented in `doc_src/natives/task.md`.
 
-After `start()`, later `create()` calls create a new pending authorization group. Additional windows requested while that group's dialog is already open join the currently displayed group until the user acts on it. Once the group is approved or rejected, subsequent requests form a new group. Exact error/state names for rejected, blocked and closed windows are implementation-contract details, but operations against those states must fail deterministically rather than hang.
+After `start()`, later `create()` calls use the presentation mode selected for the active session. In Popup mode they create a new pending authorization group; additional requests while that dialog is open join the group until the user acts on it. In Embedded mode, each new window is presented immediately as a new iframe. Exact error/state names for rejected, blocked and closed windows are implementation-contract details, but operations against those states must fail deterministically rather than hang.
 
 ## 4. Page ownership: HTML, CSS and JavaScript
 
@@ -126,7 +128,18 @@ No task receives direct access to WebView objects. All UI operations go through 
 - UI shutdown does not implicitly cancel or stop unrelated FlatL tasks. Their subscriptions and behavior after a source/window closes must follow explicit `task.spawnFor()` source-closure semantics, to be specified and tested.
 - Startup failure, partial window creation, command-queue saturation and shutdown races require deterministic cleanup and error reporting.
 
-## 8. V1 non-goals
+## 8. FLEditor presentation settings (confirmed)
+
+- No automatic presentation mode or automatic fallback is provided.
+- `Embedded` is the default mode. It uses one sandboxed iframe per window and never calls `window.open()`.
+- `Popup` opens separate browser popup windows and retains the grouped user-authorization dialog.
+- Embedded desktop layout is configurable: `tabs` shows one selected iframe, while `panels` displays all windows in a responsive panel grid.
+- Embedded mobile layout always uses horizontally scrollable tabs and one visible iframe.
+- Switching tabs hides other iframes without destroying them, preserving their independent DOM and JavaScript state.
+- `uiweb.title(windowId, title)` provides an explicit title used for tab and panel labels.
+- Presentation preferences are stored in FLEditor settings and apply to the next FlatL run; a running UIWeb session keeps its selected mode.
+
+## 9. V1 non-goals
 
 - Automatic JavaScript generation or control binding.
 - Native FlatL UI controls, widget toolkit or layout API.
@@ -137,7 +150,7 @@ No task receives direct access to WebView objects. All UI operations go through 
 - Direct WebView calls from FlatL worker threads.
 - Blocking GUI callbacks while waiting for FlatL tasks.
 
-## 9. Implementation order and dependency
+## 10. Implementation order and dependency
 
 **Current priority: begin UIWeb V1 now, starting with the FLEditor/WASM browser backend.** This reflects the user's latest direction and supersedes the earlier sequencing rule that UIWeb must wait for all MQ V1 work to finish. UIWeb must remain decoupled from MQ internals: event delivery uses the existing `task.spawnFor()` machinery directly. MQ can continue independently where needed.
 
@@ -147,7 +160,7 @@ No task receives direct access to WebView objects. All UI operations go through 
 4. Treat the native desktop WebView backend as a later backend after the browser contract is proven.
 5. Consider DOM/control helpers only as a separate later design, after the basic WebView, multi-window lifecycle and event bridge are proven.
 
-## 10. Initial proof of concept and validation targets
+## 11. Initial proof of concept and validation targets
 
 The first working proof should demonstrate, on the selected FLEditor/WASM browser backend:
 
@@ -162,7 +175,7 @@ The first working proof should demonstrate, on the selected FLEditor/WASM browse
 
 Tests should cover bounded event handoff, queue overflow behavior, event payload ownership, window/runtime handle lifetime, startup rollback, close/stop races, worker-pool mode and cooperative WASM/native build boundaries where supported. The first native desktop backend and its dependency/build setup must be verified before promising cross-platform parity.
 
-## 11. FLEditor/WASM browser backend
+## 12. FLEditor/WASM browser backend
 
 The browser backend reuses the same public `uiweb` concepts and requests separate
 browser popup windows (not internal tabs or iframes). FLEditor remains a
@@ -278,7 +291,7 @@ FlatL program. The program cannot bypass the user's grouped authorization.
 
 The grouped authorization behavior and batch-sealing rule are confirmed: `uiweb.start()` seals the initial group; later requests form subsequent groups, with additional requests joining an already visible pending dialog until the user acts. A title setter remains unconfirmed and must not be exposed as part of the public API without a separate decision. The dialog still uses deterministic `Window1`…`WindowN` fallback labels in creation order.
 
-## 12. UIWeb browser/WASM proof of concept and validation targets
+## 13. UIWeb browser/WASM proof of concept and validation targets
 
 The FLEditor/WASM implementation should demonstrate:
 
@@ -305,7 +318,7 @@ mechanics, but they must preserve the same FlatL-facing window, event and
 lifecycle contract wherever the host platform supports it.
 
 
-## 13. Browser host implementation checkpoint — Archive 680
+## 14. Browser host implementation checkpoint — Archive 680
 
 The first host-side vertical slice is implemented without exposing a FlatL
 native/API prematurely:
@@ -345,7 +358,7 @@ then verifies it end-to-end.
 
 Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke`.
 
-## 14. WASM-to-runtime event ingress — Archive 681
+## 15. WASM-to-runtime event ingress — Archive 681
 
 The second UIWeb slice adds the browser-originated event ingress path, without
 claiming that the public `uiweb` native module is complete yet:
@@ -393,7 +406,7 @@ Validation for Archive 681:
   were not available in this environment and are not claimed.
 
 
-## 15. FlatL/WASM native API bridge — Archive 682
+## 16. FlatL/WASM native API bridge — Archive 682
 
 Archive 682 adds the first public `uiweb` native API and the WASM-to-FLEditor
 command path:
@@ -433,7 +446,7 @@ Validation: `make -j2`, `make fleditor-uiweb-smoke`, `make fleditor-smoke`,
 installed in this environment. No real WASM build or browser end-to-end run is
 claimed for this archive.
 
-## 16. First FlatL multi-window application — Archive 683
+## 17. First FlatL multi-window application — Archive 683
 
 Archive 683 adds `examples/advanced/uiweb/001_two_windows.fl` and its FLEditor
 copy. The program spawns an ordinary child task named `#uiTask` and dedicates
@@ -461,3 +474,38 @@ backend is available.
 The FLEditor picker includes `advanced/uiweb/001_two_windows.fl`. Its README
 explains popup permission requirements, the grouped authorization modal,
 Dashboard-to-Details event delivery, and controlled shutdown.
+
+## 18. Scheduler-level UI Task role — Archive 684
+
+Archive 684 introduces `task.spawnUi(#block, ...)` as the explicit creator of
+the runtime's single UI Task. It follows the same block lookup, exact argument
+arity and deep-copy semantics as `task.spawn()`, but reserves a runtime-wide
+UI-task slot. A second call is rejected with `task.spawnUi.exists`, even after
+the first UI Task has reached a terminal state.
+
+The runtime records the role on the task record. `uiweb.create()`,
+`uiweb.start()` and `uiweb.wait(ui)` are restricted to that role. Ordinary
+tasks, including `task.spawnFor()` handlers, can still call `uiweb.html()`,
+`uiweb.evaljs()`, `uiweb.close()` and `uiweb.stop(ui)` through the runtime
+bridge. This keeps popup event handlers as ordinary tasks while the UI Task
+owns setup and the long-lived UI lifecycle.
+
+The UI Task is a logical scheduler role, not an OS-thread affinity guarantee.
+The native WebView backend must marshal platform operations to the OS thread
+or event loop required by WebView2, WebKitGTK or WKWebView. FLEditor/WASM
+continues to use the browser host/event loop. The task role does not introduce
+a second scheduler or alter ordinary `task.spawn()` behavior.
+
+The two-window example now uses `task.spawnUi()`. `doc_src/natives/task.md`
+documents the new public API and its lifecycle/ownership rules. Targeted tests
+cover successful coexistence with ordinary tasks and rejection of a second UI
+Task after the first one has completed.
+
+
+## 19. UIWeb presentation modes and window titles — Archive 685
+
+The FLEditor host now supports two explicit modes selected in Settings: `Embedded` (default) or `Popup`. There is deliberately no `Auto` mode or automatic fallback. Embedded mode creates one sandboxed iframe per window. Desktop Embedded layout can be `tabs` or `panels`; mobile always uses horizontally scrollable tabs and only the selected iframe is visible. Hidden iframes are retained, preserving their independent DOM and JavaScript state.
+
+The new `uiweb.title(windowId, title)` native sets the explicit window title. FLEditor uses this value for embedded tabs and panel headers and updates the popup document title in Popup mode. Preferences persist in localStorage and are snapshotted for the next run; changing Settings does not switch the presentation mode of an active session.
+
+Embedded iframes use a sandbox with scripts and forms enabled but without `allow-same-origin`. Their opaque origin is expected; the parent transfers a dedicated `MessageChannel` only to the exact iframe window. The same per-window bridge carries HTML, evaljs, title and `flat_emit` events.

@@ -49,6 +49,10 @@ typedef struct FlatTaskNativeBridge {
                  const char *entry_label, const FlatValue *args, size_t arg_count,
                  FlatCollectionPool *source_coll, FlatStringPool *source_pool,
                  struct FlatFileTable *source_files, uint64_t *out_id);
+    int (*spawn_ui)(void *user, uint64_t parent_id, const FlatBytecode *bc,
+                    const char *entry_label, const FlatValue *args, size_t arg_count,
+                    FlatCollectionPool *source_coll, FlatStringPool *source_pool,
+                    struct FlatFileTable *source_files, uint64_t *out_id);
     int (*spawn_for)(void *user, uint64_t parent_id, const FlatBytecode *bc,
                      uint64_t source_id, const char *source_kind, const char *event_name,
                      const char *handler_label, const FlatValue *args, size_t arg_count,
@@ -246,6 +250,7 @@ typedef struct FlatTaskNativeBridge {
     int (*uiweb_create)(void *user, uint64_t task_id, uint64_t *out_window_id);
     int (*uiweb_start)(void *user, uint64_t task_id, uint64_t *out_ui_id);
     int (*uiweb_html)(void *user, uint64_t task_id, uint64_t window_id, const char *html);
+    int (*uiweb_title)(void *user, uint64_t task_id, uint64_t window_id, const char *title);
     int (*uiweb_evaljs)(void *user, uint64_t task_id, uint64_t window_id, const char *javascript);
     int (*uiweb_close)(void *user, uint64_t task_id, uint64_t window_id);
     int (*uiweb_stop)(void *user, uint64_t task_id, uint64_t ui_id);

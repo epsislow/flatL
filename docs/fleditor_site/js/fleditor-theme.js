@@ -11,6 +11,7 @@
   const ENV_PREFS_KEY = 'flatl-fleditor-env-prefs';
   const PATH_PREFS_KEY = 'flatl-fleditor-path-prefs';
   const MONITORING_PREFS_KEY = 'flatl-fleditor-monitoring-prefs';
+  const UIWEB_PREFS_KEY = 'flatl-fleditor-uiweb-prefs';
 
   const CUSTOM_PRESET_ID = 'custom';
   const DEFAULT_PRESET_ID = 'dark';
@@ -286,6 +287,11 @@
   };
 
   const DEFAULT_MONITORING_PREFS = { enabled: true };
+
+  const DEFAULT_UIWEB_PREFS = {
+    presentationMode: 'embedded', // 'popup' | 'embedded'
+    desktopLayout: 'tabs', // 'tabs' | 'panels'; mobile always uses tabs
+  };
 
   const DEFAULT_PATH_PREFS = {
     /** 'auto' | '/' | '\\' */
@@ -588,6 +594,7 @@
     store.removeItem(ENV_PREFS_KEY);
     store.removeItem(PATH_PREFS_KEY);
     store.removeItem(MONITORING_PREFS_KEY);
+    store.removeItem(UIWEB_PREFS_KEY);
     return {
       theme: defaultThemeState(),
       editorPrefs: Object.assign({}, DEFAULT_EDITOR_PREFS),
@@ -598,6 +605,7 @@
       envPrefs: Object.assign({}, DEFAULT_ENV_PREFS, { entries: [] }),
       pathPrefs: Object.assign({}, DEFAULT_PATH_PREFS),
       monitoringPrefs: Object.assign({}, DEFAULT_MONITORING_PREFS),
+      uiwebPrefs: Object.assign({}, DEFAULT_UIWEB_PREFS),
     };
   }
 
@@ -941,6 +949,32 @@
     return 'auto';
   }
 
+  function loadUiWebPrefs(storage) {
+    const store = storage || global.localStorage;
+    try {
+      const raw = store.getItem(UIWEB_PREFS_KEY);
+      if (!raw) return Object.assign({}, DEFAULT_UIWEB_PREFS);
+      const p = JSON.parse(raw);
+      return {
+        presentationMode: p.presentationMode === 'popup' ? 'popup' : 'embedded',
+        desktopLayout: p.desktopLayout === 'panels' ? 'panels' : 'tabs',
+      };
+    } catch (_e) {
+      return Object.assign({}, DEFAULT_UIWEB_PREFS);
+    }
+  }
+
+  function saveUiWebPrefs(storage, prefs) {
+    const store = storage || global.localStorage;
+    const merged = loadUiWebPrefs(store);
+    if (prefs && Object.prototype.hasOwnProperty.call(prefs, 'presentationMode'))
+      merged.presentationMode = prefs.presentationMode === 'popup' ? 'popup' : 'embedded';
+    if (prefs && Object.prototype.hasOwnProperty.call(prefs, 'desktopLayout'))
+      merged.desktopLayout = prefs.desktopLayout === 'panels' ? 'panels' : 'tabs';
+    store.setItem(UIWEB_PREFS_KEY, JSON.stringify(merged));
+    return merged;
+  }
+
   function loadMonitoringPrefs(storage) {
     const store = storage || global.localStorage;
     try {
@@ -1016,6 +1050,7 @@
     ENV_PREFS_KEY,
     PATH_PREFS_KEY,
     MONITORING_PREFS_KEY,
+    UIWEB_PREFS_KEY,
     TOKEN_KEYS,
     TOKEN_META,
     GROUP_LABELS,
@@ -1030,6 +1065,7 @@
     DEFAULT_ENV_PREFS,
     DEFAULT_PATH_PREFS,
     DEFAULT_MONITORING_PREFS,
+    DEFAULT_UIWEB_PREFS,
     isBuiltInPresetId,
     isUserPresetId,
     darkTokens,
@@ -1071,6 +1107,8 @@
     loadPathPrefs,
     loadMonitoringPrefs,
     saveMonitoringPrefs,
+    loadUiWebPrefs,
+    saveUiWebPrefs,
     savePathPrefs,
     listPresetOptions,
     normalizeThemeState,

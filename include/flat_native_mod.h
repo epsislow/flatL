@@ -392,8 +392,10 @@ int flat_native_uiweb_close(FlatNativeCtx *ctx);
 int flat_native_uiweb_stop(FlatNativeCtx *ctx);
 int flat_native_uiweb_wait(FlatNativeCtx *ctx);
 int flat_native_uiweb_state(FlatNativeCtx *ctx);
+int flat_native_uiweb_title(FlatNativeCtx *ctx);
 
 int flat_native_task_spawn(FlatNativeCtx *ctx);
+int flat_native_task_spawn_ui(FlatNativeCtx *ctx);
 int flat_native_task_wait(FlatNativeCtx *ctx);
 int flat_native_task_sleep(FlatNativeCtx *ctx);
 int flat_native_task_state(FlatNativeCtx *ctx);

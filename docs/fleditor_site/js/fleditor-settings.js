@@ -23,6 +23,7 @@
   /** @type {ReturnType<typeof T.loadPathPrefs>} */
   let pathPrefs = T.loadPathPrefs();
   let monitoringPrefs = T.loadMonitoringPrefs();
+  let uiwebPrefs = T.loadUiWebPrefs();
 
   /** @type {null | HTMLElement} */
   let appEl = null;
@@ -100,6 +101,29 @@
 
   function applyHttpPrefs() {
     global.FLAT_HTTP_ALLOW_CROSS_ORIGIN = httpPrefs.allowCrossOrigin !== false;
+  }
+
+  function syncUiwebSettingsFields() {
+    const presentation = document.getElementById('settingsUiwebPresentation');
+    const layout = document.getElementById('settingsUiwebDesktopLayout');
+    const field = document.getElementById('settingsUiwebDesktopLayoutField');
+    const isEmbedded = !presentation || presentation.value === 'embedded';
+    if (layout) layout.disabled = !isEmbedded;
+    if (field) field.classList.toggle('is-disabled', !isEmbedded);
+  }
+
+  function saveUiwebFromForm() {
+    const presentation = document.getElementById('settingsUiwebPresentation');
+    const layout = document.getElementById('settingsUiwebDesktopLayout');
+    uiwebPrefs = T.saveUiWebPrefs(null, {
+      presentationMode: presentation ? presentation.value : uiwebPrefs.presentationMode,
+      desktopLayout: layout ? layout.value : uiwebPrefs.desktopLayout,
+    });
+    const host = global.fleditorUiWebHost;
+    if (host && typeof host.configure === 'function') host.configure(uiwebPrefs);
+    syncUiwebSettingsFields();
+    const status = document.getElementById('settingsUiwebStatus');
+    if (status) status.textContent = 'Saved. Changes apply to the next FlatL Run.';
   }
 
   function refreshThemeSelect() {
@@ -1142,6 +1166,12 @@
     terminalPrefs = T.loadTerminalPrefs();
     httpPrefs = T.loadHttpPrefs();
     networkPrefs = T.loadNetworkPrefs();
+    uiwebPrefs = T.loadUiWebPrefs();
+    const uiwebPresentation = document.getElementById('settingsUiwebPresentation');
+    const uiwebLayout = document.getElementById('settingsUiwebDesktopLayout');
+    if (uiwebPresentation) uiwebPresentation.value = uiwebPrefs.presentationMode;
+    if (uiwebLayout) uiwebLayout.value = uiwebPrefs.desktopLayout;
+    syncUiwebSettingsFields();
     const editorFont = document.getElementById('settingsEditorFontSize');
     const editorLines = document.getElementById('settingsEditorLineNumbers');
     const editorTab = document.getElementById('settingsEditorTabSize');
@@ -1227,7 +1257,7 @@
       resetAllBtn.addEventListener('click', async function () {
         if (
           !window.confirm(
-            'Reset all settings? Theme, editor, terminal, HTTP, Networking, Env, and Path preferences will return to defaults. Project and panel layout are not affected.'
+            'Reset all settings? Theme, editor, terminal, HTTP, Networking, UIWeb, Env, and Path preferences will return to defaults. Project and panel layout are not affected.'
           )
         ) {
           return;
@@ -1246,6 +1276,9 @@
           Object.assign({}, T.DEFAULT_ENV_PREFS, { entries: [] });
         pathPrefs = defaults.pathPrefs || Object.assign({}, T.DEFAULT_PATH_PREFS);
         monitoringPrefs = defaults.monitoringPrefs || Object.assign({}, T.DEFAULT_MONITORING_PREFS);
+        uiwebPrefs = defaults.uiwebPrefs || Object.assign({}, T.DEFAULT_UIWEB_PREFS);
+        const uiwebHost = global.fleditorUiWebHost;
+        if (uiwebHost && typeof uiwebHost.configure === 'function') uiwebHost.configure(uiwebPrefs);
         if (typeof options.onMonitoringChange === 'function') options.onMonitoringChange(monitoringPrefs.enabled);
         persistThemeAndApply();
         refreshThemeSelect();
@@ -1276,6 +1309,11 @@
         showSection(btn.dataset.settingsSection || 'display');
       });
     });
+
+    const uiwebPresentation = document.getElementById('settingsUiwebPresentation');
+    const uiwebLayout = document.getElementById('settingsUiwebDesktopLayout');
+    if (uiwebPresentation) uiwebPresentation.addEventListener('change', saveUiwebFromForm);
+    if (uiwebLayout) uiwebLayout.addEventListener('change', saveUiwebFromForm);
 
     const monitoringEnabled = document.getElementById('settingsMonitoringEnabled');
     if (monitoringEnabled) monitoringEnabled.addEventListener('change', function () {

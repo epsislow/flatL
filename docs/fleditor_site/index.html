@@ -7,9 +7,9 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=32">
+  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-embedded-1">
   <link rel="stylesheet" href="css/fleditor-cm.css">
-  <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-1">
+  <link rel="stylesheet" href="css/fleditor-settings.css?v=uiweb-embedded-1">
 </head>
 <body>
   <div class="fleditor-app">
@@ -553,6 +553,14 @@
       </div>
     </form>
   </dialog>
+  <section id="uiwebWorkspace" class="fleditor-uiweb-workspace" aria-label="UIWeb windows" hidden>
+    <header class="fleditor-uiweb-workspace-head">
+      <strong>UIWeb windows</strong>
+    </header>
+    <nav id="uiwebWorkspaceTabs" class="fleditor-uiweb-tabs" role="tablist" aria-label="UIWeb windows" hidden></nav>
+    <div id="uiwebWorkspacePanels" class="fleditor-uiweb-panels"></div>
+  </section>
+
   <dialog id="uiwebAuthModal" class="fleditor-io-modal fleditor-uiweb-auth-modal" aria-labelledby="uiwebAuthTitle">
     <div class="fleditor-io-form">
       <h2 id="uiwebAuthTitle" class="fleditor-io-title">UIWeb — authorize popup windows</h2>
@@ -611,6 +619,7 @@
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="http">HTTP</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="networking">Networking</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="monitoring">Monitoring</button>
+        <button type="button" class="fleditor-settings-nav-btn" data-settings-section="uiweb">UIWeb</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="env">Env</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="path">Path</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="about">About</button>
@@ -893,6 +902,25 @@
             </div>
             <p class="fleditor-settings-hint">When disabled, the Monitoring panel remains available but shows that collection is paused. Previously displayed values are retained in the editor until the page is reloaded.</p>
           </div>
+          <div id="settingsSectionUiweb" class="fleditor-settings-section" data-settings-section="uiweb" hidden>
+            <p class="fleditor-settings-hint">Choose exactly how UIWeb windows are presented. The selected mode is used for the next FlatL run; there is no automatic fallback between popup and embedded windows.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsUiwebPresentation">Presentation mode</label>
+              <select id="settingsUiwebPresentation" class="fleditor-settings-select">
+                <option value="embedded">Embedded in FLEditor</option>
+                <option value="popup">Separate popup windows</option>
+              </select>
+            </div>
+            <div class="fleditor-settings-field" id="settingsUiwebDesktopLayoutField">
+              <label for="settingsUiwebDesktopLayout">Embedded desktop layout</label>
+              <select id="settingsUiwebDesktopLayout" class="fleditor-settings-select">
+                <option value="tabs">Tabs — show one window at a time</option>
+                <option value="panels">Window panels — show all windows</option>
+              </select>
+            </div>
+            <p class="fleditor-settings-hint">On mobile, embedded windows always use horizontally scrollable tabs. Switching tabs hides the other iframe without destroying it, so each window keeps its own JavaScript and DOM state. Window titles are used as tab labels.</p>
+            <p id="settingsUiwebStatus" class="fleditor-settings-hint" aria-live="polite">Changes apply to the next Run.</p>
+          </div>
           <div id="settingsSectionEnv" class="fleditor-settings-section" data-settings-section="env" hidden>
             <p id="settingsEnvNoModule" class="fleditor-settings-hint" hidden>
               <strong>No env module in FlatL WASM build.</strong>
@@ -1012,12 +1040,12 @@
   <script src="js/fleditor-project-archive.js?v=1"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
-  <script src="js/fleditor-theme.js?v=remote-udp-tunnel-1"></script>
-  <script src="js/fleditor-settings.js?v=remote-udp-tunnel-1"></script>
+  <script src="js/fleditor-theme.js?v=uiweb-presentation-1"></script>
+  <script src="js/fleditor-settings.js?v=uiweb-presentation-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
-  <script src="js/fleditor-uiweb.js?v=3"></script>
+  <script src="js/fleditor-uiweb.js?v=uiweb-presentation-1"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=88"></script>
+  <script src="js/fleditor.js?v=89"></script>
 </body>
 </html>

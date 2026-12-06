@@ -7274,11 +7274,17 @@
       openButton: document.getElementById('uiwebAuthOpen'),
       cancelButton: document.getElementById('uiwebAuthCancel'),
       popupScriptUrl: 'js/fleditor-uiweb-popup.js',
+      workspace: document.getElementById('uiwebWorkspace'),
+      workspaceTabs: document.getElementById('uiwebWorkspaceTabs'),
+      workspacePanels: document.getElementById('uiwebWorkspacePanels'),
       onEvent: function (event) {
         uiwebWasmBridge.forward(event);
       },
     });
     window.fleditorUiWebHost = uiwebHost;
+    if (window.FleditorTheme && typeof window.FleditorTheme.loadUiWebPrefs === 'function') {
+      uiwebHost.configure(window.FleditorTheme.loadUiWebPrefs());
+    }
     initIoModal();
     initUnsavedModal();
     initDeleteModal();

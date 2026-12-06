@@ -92,6 +92,7 @@ const host = new FleditorUiWebHost({
   document: fakeDocument,
   dialog, list, count, status, openButton, cancelButton,
   MessageChannel: FakeMessageChannel,
+  presentationMode: 'popup',
   onEvent: (event) => events.push(event),
   onWindowState: (state) => states.push(state),
 });
@@ -152,11 +153,14 @@ const transferred = firstPopup.messages[0];
 assert.equal(transferred.message.type, 'connect');
 assert.equal(transferred.transfer.length, 1);
 const popupPort = transferred.transfer[0];
-popupPort.onmessage = (event) => { firstPopup.lastCommand = event.data; };
+const firstCommands = [];
+popupPort.onmessage = (event) => { firstPopup.lastCommand = event.data; firstCommands.push(event.data); };
 popupPort.postMessage({ channel: 'flatl-uiweb', version: 1, type: 'ready', windowId: first });
 assert.equal(host.getWindowState(first), 'open');
-assert.equal(firstPopup.lastCommand.type, 'html');
-assert.equal(firstPopup.lastCommand.html, '<!doctype html><h1>Dashboard</h1>');
+assert.equal(firstCommands[0].type, 'html');
+assert.equal(firstCommands[0].html, '<!doctype html><h1>Dashboard</h1>');
+assert.equal(firstCommands[1].type, 'title');
+assert.equal(firstCommands[1].title, 'Dashboard');
 
 // The second popup gets a distinct port pair and independent command routing.
 const secondRecord = host.windows.get(second);
@@ -167,13 +171,15 @@ dispatchMessage({
 });
 const secondPort = secondPopup.messages[0].transfer[0];
 let secondCommand = null;
-secondPort.onmessage = (event) => { secondCommand = event.data; };
+const secondCommands = [];
+secondPort.onmessage = (event) => { secondCommand = event.data; secondCommands.push(event.data); };
 secondPort.postMessage({ channel: 'flatl-uiweb', version: 1, type: 'ready', windowId: second });
 assert.equal(host.getWindowState(second), 'open');
 assert.notEqual(firstRecord.port, secondRecord.port);
 host.setHtml(second, '');
-assert.equal(secondCommand.type, 'html');
-assert.equal(secondCommand.html, '', 'empty HTML must still clear the popup document');
+assert.equal(secondCommands[0].type, 'html');
+assert.equal(secondCommands[0].html, '', 'empty HTML must still clear the popup document');
+assert.equal(secondCommands[1].type, 'title');
 
 host.evalJs(first, 'document.title = "Updated";', 41);
 assert.equal(firstPopup.lastCommand.type, 'evaljs');
@@ -182,6 +188,11 @@ assert.equal(firstPopup.lastCommand.code, 'document.title = "Updated";');
 host.evalJs(second, 'document.title = "Second";', 42);
 assert.equal(secondCommand.requestId, 42);
 assert.equal(secondCommand.code, 'document.title = "Second";');
+host.setTitle(first, 'Dashboard — Updated');
+assert.equal(firstRecord.title, 'Dashboard — Updated');
+assert.equal(firstPopup.document.title, 'Dashboard — Updated');
+assert.equal(firstPopup.lastCommand.type, 'title');
+assert.equal(firstPopup.lastCommand.title, 'Dashboard — Updated');
 popupPort.postMessage({ channel: 'flatl-uiweb', version: 1, type: 'event', windowId: second, name: 'spoofed.event', payload: {} });
 assert.equal(events.length, 0, 'a mismatched windowId on a channel must be ignored');
 popupPort.postMessage({ channel: 'flatl-uiweb', version: 1, type: 'event', windowId: first, name: 'dashboard.ready', payload: { count: 3 } });

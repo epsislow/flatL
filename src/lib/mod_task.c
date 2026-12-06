@@ -64,7 +64,7 @@ static int task_split_spawn_args(char *buf, char *parts[], int max_parts, int *o
     return 0;
 }
 
-int flat_native_task_spawn(FlatNativeCtx *ctx) {
+static int flat_native_task_spawn_impl(FlatNativeCtx *ctx, int ui_task) {
     char buf[FGIR_MAX_LINE];
     char *parts[FGIR_MAX_PARAMS + 1];
     char label[FGIR_MAX_LABEL];
@@ -75,35 +75,55 @@ int flat_native_task_spawn(FlatNativeCtx *ctx) {
     int parsed = 0;
     int i;
     int rc;
-    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->spawn || !ctx->bc || !ctx->inner ||
+    if (!ctx || !ctx->task_bridge ||
+        (ui_task ? !ctx->task_bridge->spawn_ui : !ctx->task_bridge->spawn) ||
+        !ctx->bc || !ctx->inner ||
         !ctx->out || !ctx->io_status || !ctx->pool || !ctx->coll) {
-        return task_fail(ctx, "task.spawn.context");
+        return task_fail(ctx, ui_task ? "task.spawnUi.context" : "task.spawn.context");
     }
     snprintf(buf, sizeof buf, "%s", ctx->inner);
     if (task_split_spawn_args(buf, parts, FGIR_MAX_PARAMS + 1, &part_count) != 0 ||
-        part_count < 1) return task_fail(ctx, "task.spawn.args");
-    if (strlen(parts[0]) >= sizeof label) return task_fail(ctx, "task.spawn.args");
+        part_count < 1)
+        return task_fail(ctx, ui_task ? "task.spawnUi.args" : "task.spawn.args");
+    if (strlen(parts[0]) >= sizeof label)
+        return task_fail(ctx, ui_task ? "task.spawnUi.args" : "task.spawn.args");
     snprintf(label, sizeof label, "%s", parts[0]);
     if (label[0] != '#' || label[1] == '\0' || strpbrk(label, " \t\r\n"))
-        return task_fail(ctx, "task.spawn.args");
+        return task_fail(ctx, ui_task ? "task.spawnUi.args" : "task.spawn.args");
     arg_count = part_count - 1;
     memset(values, 0, sizeof values);
     for (i = 0; i < arg_count; i++) {
         if (flat_native_parse_rhs(ctx, parts[i + 1], &values[i]) != 0) {
             int j;
             for (j = 0; j < parsed; j++) flat_native_parse_rhs_release(ctx, &values[j]);
-            return task_fail(ctx, "task.spawn.value");
+            return task_fail(ctx, ui_task ? "task.spawnUi.value" : "task.spawn.value");
         }
         parsed++;
     }
-    rc = ctx->task_bridge->spawn(ctx->task_bridge->user, ctx->task_bridge->task_id,
-                                 ctx->bc, label, values, (size_t)arg_count, ctx->coll,
-                                 ctx->pool, ctx->file_tbl, &id);
+    if (ui_task) {
+        rc = ctx->task_bridge->spawn_ui(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                        ctx->bc, label, values, (size_t)arg_count, ctx->coll,
+                                        ctx->pool, ctx->file_tbl, &id);
+    } else {
+        rc = ctx->task_bridge->spawn(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                     ctx->bc, label, values, (size_t)arg_count, ctx->coll,
+                                     ctx->pool, ctx->file_tbl, &id);
+    }
     for (i = 0; i < parsed; i++) flat_native_parse_rhs_release(ctx, &values[i]);
-    if (rc == -2) return task_fail(ctx, "task.spawn.args");
-    if (rc != 0 || id == 0) return task_fail(ctx, "task.spawn.failed");
+    if (rc == -2) return task_fail(ctx, ui_task ? "task.spawnUi.args" : "task.spawn.args");
+    if (rc == -3) return task_fail(ctx, "task.spawnUi.exists");
+    if (rc != 0 || id == 0)
+        return task_fail(ctx, ui_task ? "task.spawnUi.failed" : "task.spawn.failed");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_number(ctx->out, (double)id);
+}
+
+int flat_native_task_spawn(FlatNativeCtx *ctx) {
+    return flat_native_task_spawn_impl(ctx, 0);
+}
+
+int flat_native_task_spawn_ui(FlatNativeCtx *ctx) {
+    return flat_native_task_spawn_impl(ctx, 1);
 }
 
 int flat_native_task_wait(FlatNativeCtx *ctx) {

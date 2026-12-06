@@ -1,0 +1,10 @@
+use native task
+
+#main
+  first = task.spawnUi(#uiOwner)
+  task.wait(first)
+  second = task.spawnUi(#uiOwner)
+  OK
+
+#uiOwner
+  OK

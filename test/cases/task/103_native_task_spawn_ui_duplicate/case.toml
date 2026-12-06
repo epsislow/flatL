@@ -1,0 +1,9 @@
+suite = "task"
+id = 103
+desc = "task.spawnUi rejects a second UI-role task in the same runtime"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flatl run -r -t 2 {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "task.spawnUi.exists"

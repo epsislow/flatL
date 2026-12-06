@@ -7,6 +7,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
         return -1;
     }
     if (id == FLAT_NATIVE_TASK_SPAWN) return flat_native_task_spawn(ctx);
+    if (id == FLAT_NATIVE_TASK_SPAWN_UI) return flat_native_task_spawn_ui(ctx);
     if (id == FLAT_NATIVE_TASK_WAIT) return flat_native_task_wait(ctx);
     if (id == FLAT_NATIVE_TASK_SLEEP) return flat_native_task_sleep(ctx);
     if (id == FLAT_NATIVE_TASK_STATE) return flat_native_task_state(ctx);
@@ -106,6 +107,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_UIWEB_STOP) return flat_native_uiweb_stop(ctx);
     if (id == FLAT_NATIVE_UIWEB_WAIT) return flat_native_uiweb_wait(ctx);
     if (id == FLAT_NATIVE_UIWEB_STATE) return flat_native_uiweb_state(ctx);
+    if (id == FLAT_NATIVE_UIWEB_TITLE) return flat_native_uiweb_title(ctx);
     if (flat_native_is_optional_id(id)) {
         return flat_native_invoke_optional(id, ctx);
     }

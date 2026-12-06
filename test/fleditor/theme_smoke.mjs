@@ -96,6 +96,24 @@ if (T.loadEditorPrefs(store).fontSize !== 16) {
   process.exit(1);
 }
 
+const uiwebDefaults = T.loadUiWebPrefs(store);
+if (uiwebDefaults.presentationMode !== 'embedded' || uiwebDefaults.desktopLayout !== 'tabs') {
+  console.error('theme_smoke: UIWeb presentation defaults', uiwebDefaults);
+  process.exit(1);
+}
+T.saveUiWebPrefs(store, { presentationMode: 'popup', desktopLayout: 'panels' });
+const uiwebSaved = T.loadUiWebPrefs(store);
+if (uiwebSaved.presentationMode !== 'popup' || uiwebSaved.desktopLayout !== 'panels') {
+  console.error('theme_smoke: UIWeb prefs roundtrip', uiwebSaved);
+  process.exit(1);
+}
+T.saveUiWebPrefs(store, { presentationMode: 'invalid', desktopLayout: 'invalid' });
+const uiwebNormalized = T.loadUiWebPrefs(store);
+if (uiwebNormalized.presentationMode !== 'embedded' || uiwebNormalized.desktopLayout !== 'tabs') {
+  console.error('theme_smoke: UIWeb prefs normalization', uiwebNormalized);
+  process.exit(1);
+}
+
 const store2 = new MemStorage();
 T.saveThemeState(store2, T.setActivePreset(T.defaultThemeState(), 'light'));
 T.saveEditorPrefs(store2, { fontSize: 18 });
@@ -143,6 +161,11 @@ if (
   T.loadNetworkPrefs(store2).udpEnabled !== true
 ) {
   console.error('theme_smoke: resetAllSettings networking prefs');
+  process.exit(1);
+}
+if (store2.getItem(T.UIWEB_PREFS_KEY) != null || T.loadUiWebPrefs(store2).presentationMode !== 'embedded' ||
+    T.loadUiWebPrefs(store2).desktopLayout !== 'tabs') {
+  console.error('theme_smoke: resetAllSettings UIWeb prefs');
   process.exit(1);
 }
 const clampedNetworkPrefs = T.saveNetworkPrefs(store2, {

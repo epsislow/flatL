@@ -12,18 +12,20 @@ use native uiweb
 ```
 
 The API requires execution inside a `FlatRuntime` task. It is not available in a
-direct one-shot `flvm` VM invocation. The UI Task ownership/scheduling contract
-is part of the architecture; this checkpoint wires the operations through the
-existing task-native bridge but does not yet add a separate task-spawn syntax
-or enforce a dedicated UI-task role.
+direct one-shot `flvm` VM invocation. Create the runtime's dedicated UI Task
+with `task.spawnUi()`. That task must perform `uiweb.create()`,
+`uiweb.start()` and `uiweb.wait(ui)`. Ordinary tasks, including
+`task.spawnFor()` handlers, may update titles, content, JavaScript and close windows, and request
+`uiweb.stop(ui)` through the runtime bridge.
 
 ## API summary
 
 | Call | Returns | Behavior |
 |---|---|---|
-| `uiweb.create()` | NUMBER — `windowId` | Creates a logical window request; does not open a popup immediately |
-| `uiweb.start()` | NUMBER — UI runtime handle | Starts UIWeb and presents the initial grouped authorization dialog |
+| `uiweb.create()` | NUMBER — `windowId` | Creates a logical window request; presentation begins when the UI runtime starts |
+| `uiweb.start()` | NUMBER — UI runtime handle | Starts UIWeb using the FLEditor presentation mode selected in Settings |
 | `uiweb.html(windowId, html)` | BOOL | Sets or replaces the HTML of exactly the specified window |
+| `uiweb.title(windowId, title)` | BOOL | Sets the window title; FLEditor uses it for popup titles and embedded tab/panel labels |
 | `uiweb.evaljs(windowId, javascript)` | BOOL | Schedules JavaScript in exactly the specified open window |
 | `uiweb.close(windowId)` | BOOL | Closes only the specified window |
 | `uiweb.stop(ui)` | BOOL | Requests shutdown and closes the runtime's windows |
@@ -35,29 +37,40 @@ runtime-local window IDs and a single UI runtime handle (`1`). There is no
 implicit active window: every operation that targets a window requires its
 explicit `windowId`.
 
-## Popup authorization and lifecycle
+## Presentation mode and lifecycle
 
-`create()` creates a logical request. Calls made before `start()` form the
-initial authorization group. `start()` is nonblocking and displays one
-FLEditor-owned modal listing the requested windows. The user must click **Open
-all windows**; FLEditor then calls `window.open()` for each requested popup
-synchronously within that click handler. Popup blockers can still reject
-individual windows. Those windows remain retryable after the user changes
-browser popup permissions and performs another click.
+FLEditor Settings exposes an explicit UIWeb presentation mode. There is no
+`Auto` mode and no automatic fallback between the two choices:
 
-Calls to `create()` after `start()` create a later pending authorization group.
-Additional requests made while its modal is open join that group. Popups are
-real browser popup windows, not internal tabs or iframes.
+- **Embedded** (default) creates one sandboxed iframe per `windowId` inside the
+  FLEditor UIWeb workspace. It does not call `window.open()` and does not show
+  the popup authorization dialog.
+- **Popup** creates real, separate browser popup windows. Calls made before
+  `start()` form the initial authorization group. `start()` is nonblocking and
+  displays one FLEditor-owned modal listing the requested windows. The user
+  must click **Open all windows**; FLEditor then calls `window.open()` for each
+  requested popup synchronously within that click handler. Popup blockers can
+  still reject individual windows. Those windows remain retryable after the
+  user changes browser popup permissions and performs another click.
 
-`html(windowId, html)` may be called before the popup opens; the HTML is retained
+For Embedded mode, desktop layout can be configured as **Tabs** (one visible
+iframe at a time) or **Window panels** (all windows visible in a responsive
+panel grid). On mobile, Embedded mode always uses horizontally scrollable tabs
+and shows one iframe at a time. Switching tabs hides rather than destroys the
+other iframe, preserving each window's DOM and JavaScript state. `title()` sets
+the label used by tabs and panel headers.
+
+Calls to `create()` after `start()` create another window in the already
+selected presentation mode. In Popup mode, later requests create a new pending
+authorization group; requests made while its modal is open join that group.
+Embedded windows require no popup authorization dialog.
+
+`html(windowId, html)` may be called before a window is presented; the HTML is retained
 and sent after the per-window MessageChannel handshake completes. It may also
 replace the page HTML after the window is open. `evaljs()` requires the window
 to be open. It does not choose another window if the requested one is not open.
 
-Each popup has its own `MessageChannel`. The browser host validates the popup
-source, origin and per-window nonce during setup. The popup bridge then clears
-`window.opener`; page-to-host events and host-to-page commands use the dedicated
-channel. The page can emit application events with:
+Each popup or iframe has its own `MessageChannel`. Popup setup validates the popup source, origin and per-window nonce. Embedded iframes use a sandbox without `allow-same-origin`; their opaque origin is expected, and the host transfers the dedicated port only to the exact iframe window. Page-to-host events and host-to-page commands use that per-window channel. The page can emit application events with:
 
 ```javascript
 flat_emit('mail.selected', { id: 123 });
@@ -83,31 +96,33 @@ window does not stop the UI runtime or close other windows.
 
 | Host | Status |
 |---|---|
-| FLEditor/WASM | Implemented browser popup host and FlatL native bridge |
+| FLEditor/WASM | Implemented popup and sandboxed embedded iframe hosts, settings, and FlatL native bridge |
 | Windows native | Planned WebView2 backend; not yet linked |
 | Linux native | Planned WebKitGTK backend; not yet linked |
 | macOS native | Planned WKWebView backend; not yet linked |
 
 The WASM build does not link WebView2, WebKitGTK or other native WebView
-libraries. It uses the browser's JavaScript popup and MessageChannel APIs.
+libraries. It uses the browser's JavaScript, sandboxed iframe, popup and
+MessageChannel APIs.
 
 ## Practical two-window example
 
 The runnable FLEditor example `examples/advanced/uiweb/001_two_windows.fl`
-creates a Dashboard popup and a Details popup from a dedicated application
-task. A button in Dashboard emits `dashboard.increment`; `task.spawnFor()`
+creates a Dashboard window and a Details window from a task created with
+`task.spawnUi()`. A button in Dashboard emits `dashboard.increment`; `task.spawnFor()`
 delivers it to a FlatL handler task, which updates Details using
 `uiweb.evaljs(detailsWindow, javascript)`. A button in Details emits `ui.stop`,
 whose handler calls `uiweb.stop(ui)` and wakes the UI task waiting in
 `uiweb.wait(ui)`.
 
-Run the matching FLEditor example `advanced/uiweb/001_two_windows.fl`. Approve
-both popups in the grouped authorization modal, then use the buttons in the
-two windows to exercise event delivery and shutdown. See
+Run the matching FLEditor example `advanced/uiweb/001_two_windows.fl`. Select
+Embedded or Popup in Settings → UIWeb. In Popup mode, approve both windows in
+the grouped authorization modal. Then use the buttons in the two windows to
+exercise event delivery and shutdown. See
 [`examples/advanced/uiweb/README.md`](../../examples/advanced/uiweb/README.md)
 for the complete steps.
 
-In this example, `#uiTask` is a normal `task.spawn()` child dedicated by
-application convention. The scheduler-level special UI Task role remains a
-separate pending implementation item; this example does not claim that role
-is already enforced by the runtime.
+In this example, `#uiTask` is created with `task.spawnUi()`. The scheduler
+records the dedicated role and enforces one UI Task per runtime. It is a
+logical FlatL task role; platform-specific UI thread affinity remains the
+responsibility of the native WebView backend.

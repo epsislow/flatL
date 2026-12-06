@@ -48,6 +48,11 @@ EM_JS(int, flat_wasm_uiweb_host_html, (unsigned int window_id, const char *html)
   if (!host) return -1;
   try { host.setHtml(window_id, UTF8ToString(html)); return 0; } catch (_e) { return -1; }
 });
+EM_JS(int, flat_wasm_uiweb_host_title, (unsigned int window_id, const char *title), {
+  var host = window.fleditorUiWebHost;
+  if (!host) return -1;
+  try { host.setTitle(window_id, UTF8ToString(title)); return 0; } catch (_e) { return -1; }
+});
 EM_JS(int, flat_wasm_uiweb_host_evaljs, (unsigned int window_id, const char *javascript), {
   var host = window.fleditorUiWebHost;
   if (!host) return -1;

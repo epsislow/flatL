@@ -150,6 +150,26 @@ static int uiweb_window_string_op(FlatNativeCtx *ctx, int is_eval) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+int flat_native_uiweb_title(FlatNativeCtx *ctx) {
+    FlatValue values[2];
+    uint64_t window_id;
+    char *title = NULL;
+    int rc;
+    if (!ctx || !ctx->out || uiweb_context(ctx) != 0 || uiweb_parse(ctx, values, 2) != 0)
+        return uiweb_fail(ctx, "uiweb.title.args");
+    if (uiweb_id(&values[0], &window_id) != 0 || uiweb_string(ctx, &values[1], &title) != 0 || !title || !*title) {
+        uiweb_release(ctx, values, 2); free(title);
+        return uiweb_fail(ctx, "uiweb.title.args");
+    }
+    rc = ctx->task_bridge->uiweb_title
+        ? ctx->task_bridge->uiweb_title(ctx->task_bridge->user, ctx->task_bridge->task_id, window_id, title) : -1;
+    free(title);
+    uiweb_release(ctx, values, 2);
+    if (rc != 0) return uiweb_fail(ctx, "uiweb.title.failed");
+    uiweb_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_uiweb_html(FlatNativeCtx *ctx) { return uiweb_window_string_op(ctx, 0); }
 int flat_native_uiweb_evaljs(FlatNativeCtx *ctx) { return uiweb_window_string_op(ctx, 1); }
 

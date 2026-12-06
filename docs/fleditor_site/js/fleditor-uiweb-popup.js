@@ -41,6 +41,10 @@
       window.addEventListener('pagehide', sendClosed, { once: true });
       return;
     }
+    if (message.type === 'title' && typeof message.title === 'string') {
+      document.title = message.title;
+      return;
+    }
     if (message.type === 'evaljs' && typeof message.code === 'string') {
       let result;
       let ok = true;

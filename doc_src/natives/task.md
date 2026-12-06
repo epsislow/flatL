@@ -45,6 +45,7 @@ for state/result inspection until runtime teardown.
 | Call | Returns | Behavior |
 |---|---|---|
 | `task.spawn(#block, ...)` | NUMBER — task ID | Creates and starts a child task at a named block, passing deep-copied positional arguments |
+| `task.spawnUi(#block, ...)` | NUMBER — task ID | Creates the runtime's single dedicated UI-role task at a named block, passing deep-copied positional arguments |
 | `task.wait(taskId)` | BOOL — `true` | Waits for a task to reach any terminal state; returns immediately if it already has |
 | `task.sleep(milliseconds)` | BOOL — `true` | Suspends the current task until a monotonic timer expires; zero is a cooperative yield |
 | `task.state(taskId)` | NUMBER — state enum | Reads the current lifecycle state of an existing task |
@@ -88,6 +89,48 @@ the child does not mutate the parent's value.
 A spawned child is independently scheduled. Finishing `#main` does not
 implicitly cancel it. The parent may wait for it, request cancellation, or
 continue doing other work.
+
+### `task.spawnUi(#block, ...)`
+
+Creates the runtime's one dedicated **UI Task** and returns its task ID. Its
+block parameter and argument-copying rules are identical to `task.spawn()`:
+the target block's declared parameter count must exactly match the supplied
+arguments, and transferable values are deep-copied into the child VM.
+
+Only one UI Task may be created during a runtime's lifetime. A second call is
+rejected with `task.spawnUi.exists`, even if the first UI Task has already
+finished. The UI Task is a logical scheduler role, not a promise that the FlatL
+block permanently runs on one operating-system thread. Native UI backends are
+responsible for marshalling platform operations to the thread/event loop
+required by their WebView implementation; FLEditor/WASM uses the browser host
+and its event loop.
+
+The UI Task owns UIWeb setup and lifecycle: `uiweb.create()`,
+`uiweb.start()` and `uiweb.wait(ui)` must be called from this task. Other tasks
+may still interact with existing windows through `uiweb.html()`,
+`uiweb.evaljs()`, `uiweb.close()` and `uiweb.stop()`. This allows ordinary
+`task.spawnFor()` handlers to respond to popup events and request UI updates
+without becoming additional UI Tasks.
+
+```flat
+use native task
+use native uiweb
+
+#main
+  uiTask = task.spawnUi(#uiOwner)
+  task.wait(uiTask)
+  OK
+
+#uiOwner
+  window = uiweb.create()
+  uiweb.html(window, '<h1>Hello from the UI Task</h1>')
+  ui = uiweb.start()
+  uiweb.wait(ui)
+  OK
+```
+
+Use `task.spawn()` for all other child work. `task.spawnFor()` handlers are
+ordinary tasks and do not consume the UI Task slot.
 
 ### `task.wait(taskId)`
 
@@ -323,7 +366,10 @@ Socket and MQ subscription examples are also available in
 ## Diagnostics
 
 Native failures use `task.*` panic details. Common reasons include
-`task.spawn.args`, `task.spawn.value`, `task.spawn.failed`, `task.wait.id`,
+`task.spawn.args`, `task.spawn.value`, `task.spawn.failed`,
+`task.spawnUi.context`, `task.spawnUi.args`, `task.spawnUi.value`,
+`task.spawnUi.failed`, `task.spawnUi.exists`,
+`task.wait.id`,
 `task.wait.invalid`, `task.sleep.args`, `task.sleep.range`,
 `task.state.invalid`, `task.result.unavailable`, `task.spawnFor.args`,
 `task.spawnFor.source`, `task.spawnFor.handler`, `task.spawnFor.options`,

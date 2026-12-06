@@ -377,6 +377,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("bytes", "len", "bytes.len(data)"),
     META_SIG("bytes", "writeStr", "bytes.writeStr(data)"),
     META_SIG("task", "spawn", "task.spawn(#block, ...)"),
+    META_SIG("task", "spawnUi", "task.spawnUi(#block, ...)"),
     META_SIG("task", "wait", "task.wait(taskId)"),
     META_SIG("task", "state", "task.state(taskId)"),
     META_SIG("task", "result", "task.result(taskId)"),
@@ -508,6 +509,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uiweb", "stop", "uiweb.stop(ui)"),
     META_SIG("uiweb", "wait", "uiweb.wait(ui) — blocking"),
     META_SIG("uiweb", "state", "uiweb.state(ui) -> created | running | stopped"),
+    META_SIG("uiweb", "title", "uiweb.title(windowId, title)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -613,7 +615,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
-        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_STATE)) return 0;
+        (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

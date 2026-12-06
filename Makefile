@@ -373,7 +373,7 @@ help:
 	@echo "  make fleditor-serve-forced         fleditor-stop, then serve"
 	@echo "  make fleditor-smoke                HTTP smoke (serve)"
 	@echo "  make fleditor-layout-smoke         layout smoke (Node)"
-	@echo "  make fleditor-uiweb-smoke          UIWeb popup/MessageChannel host smoke (Node)"
+	@echo "  make fleditor-uiweb-smoke          UIWeb popup/iframe host smoke (Node)"
 	@echo "  make fleditor-monitoring-smoke     Monitoring panel contract smoke (Node)"
 	@echo "  make fleditor-theme-smoke          theme smoke (Node)"
 	@echo "  make fleditor-project-smoke        project UI smoke (Node)"
@@ -751,10 +751,13 @@ fleditor-layout-smoke:
 fleditor-uiweb-smoke:
 	@$(call step_begin,fleditor-uiweb-smoke)
 	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-uiweb.js
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-settings.js
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-theme.js
 	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-uiweb-popup.js
 	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-uiweb-wasm.js
 	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_host_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_embedded_smoke.mjs
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_wasm_bridge_smoke.mjs
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_example_smoke.mjs
 	@$(call step_end)

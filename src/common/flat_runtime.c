@@ -38,6 +38,7 @@
 extern int flat_wasm_uiweb_host_create(void);
 extern int flat_wasm_uiweb_host_start(void);
 extern int flat_wasm_uiweb_host_html(uint32_t window_id, const char *html);
+extern int flat_wasm_uiweb_host_title(uint32_t window_id, const char *title);
 extern int flat_wasm_uiweb_host_evaljs(uint32_t window_id, const char *javascript);
 extern int flat_wasm_uiweb_host_close(uint32_t window_id);
 extern int flat_wasm_uiweb_host_stop(void);
@@ -350,6 +351,7 @@ typedef struct FlatRuntimeOnce {
 typedef struct FlatTaskRecord {
     FlatTaskId id;
     FlatTaskState state;
+    int is_ui_task;
     FlatVm *vm;
     FlatVmResult result;
     FlatTaskId waiting_on;
@@ -594,6 +596,8 @@ struct FlatRuntime {
     FlatTaskRecord *tasks_tail;
     size_t task_count;
     FlatTaskId next_task_id;
+    FlatTaskId ui_task_id;
+    int ui_task_claimed;
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
 };
@@ -930,7 +934,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
                                         size_t arg_count, FlatCollectionPool *source_coll,
                                         FlatStringPool *source_pool, FlatFileTable *source_files,
                                         FlatEventSubscriptionId event_subscription_id,
-                                        FlatTaskId *out_id);
+                                        int is_ui_task, FlatTaskId *out_id);
 static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
                                                         FlatTaskRecord *task);
 static int runtime_task_native_spawn(void *user, uint64_t parent_id, const FlatBytecode *bc,
@@ -938,6 +942,11 @@ static int runtime_task_native_spawn(void *user, uint64_t parent_id, const FlatB
                                      size_t arg_count, FlatCollectionPool *source_coll,
                                      FlatStringPool *source_pool, FlatFileTable *source_files,
                                      uint64_t *out_id);
+static int runtime_task_native_spawn_ui(void *user, uint64_t parent_id, const FlatBytecode *bc,
+                                        const char *entry_label, const FlatValue *args,
+                                        size_t arg_count, FlatCollectionPool *source_coll,
+                                        FlatStringPool *source_pool, FlatFileTable *source_files,
+                                        uint64_t *out_id);
 static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const FlatBytecode *bc,
                                          uint64_t source_id, const char *source_kind,
                                          const char *event_name, const char *handler_label,
@@ -1017,6 +1026,7 @@ static int runtime_task_native_channel_destroy(void *user, uint64_t task_id, uin
 static int runtime_task_native_uiweb_create(void *user, uint64_t task_id, uint64_t *out_window_id);
 static int runtime_task_native_uiweb_start(void *user, uint64_t task_id, uint64_t *out_ui_id);
 static int runtime_task_native_uiweb_html(void *user, uint64_t task_id, uint64_t window_id, const char *html);
+static int runtime_task_native_uiweb_title(void *user, uint64_t task_id, uint64_t window_id, const char *title);
 static int runtime_task_native_uiweb_evaljs(void *user, uint64_t task_id, uint64_t window_id, const char *javascript);
 static int runtime_task_native_uiweb_close(void *user, uint64_t task_id, uint64_t window_id);
 static int runtime_task_native_uiweb_stop(void *user, uint64_t task_id, uint64_t ui_id);
@@ -3419,7 +3429,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
                                         size_t arg_count, FlatCollectionPool *source_coll,
                                         FlatStringPool *source_pool, FlatFileTable *source_files,
                                         FlatEventSubscriptionId event_subscription_id,
-                                        FlatTaskId *out_id) {
+                                        int is_ui_task, FlatTaskId *out_id) {
     FlatTaskRecord *task;
     FlatVmOptions task_opts;
     FlatTaskNativeBridge bridge;
@@ -3464,6 +3474,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
         return -1;
     }
     task->id = id;
+    task->is_ui_task = is_ui_task ? 1 : 0;
     task->created_at_ms = runtime_monotonic_ms();
     RUNTIME_TASK_SET_STATE(task, initial_state);
     flat_task_dispatch_init(&task->dispatch);
@@ -3476,6 +3487,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.user = runtime;
     bridge.task_id = id;
     bridge.spawn = runtime_task_native_spawn;
+    bridge.spawn_ui = runtime_task_native_spawn_ui;
     bridge.spawn_for = runtime_task_native_spawn_for;
     bridge.stop_for = runtime_task_native_stop_for;
     bridge.cancel_for = runtime_task_native_cancel_for;
@@ -3601,6 +3613,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.uiweb_create = runtime_task_native_uiweb_create;
     bridge.uiweb_start = runtime_task_native_uiweb_start;
     bridge.uiweb_html = runtime_task_native_uiweb_html;
+    bridge.uiweb_title = runtime_task_native_uiweb_title;
     bridge.uiweb_evaljs = runtime_task_native_uiweb_evaljs;
     bridge.uiweb_close = runtime_task_native_uiweb_close;
     bridge.uiweb_stop = runtime_task_native_uiweb_stop;
@@ -3701,6 +3714,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     else runtime->tasks = task;
     runtime->tasks_tail = task;
     runtime->task_count++;
+    if (task->is_ui_task) runtime->ui_task_id = task->id;
     runtime_unlock(runtime);
     *out_id = id;
     return 0;
@@ -3709,7 +3723,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
 int flat_runtime_task_create(FlatRuntime *runtime, const FlatBytecode *bc,
                              const FlatVmOptions *opts, FlatTaskId *out_id) {
     return runtime_task_create_internal(runtime, bc, opts, NULL, FLAT_TASK_CREATED, NULL, 0,
-                                        NULL, NULL, NULL, 0, out_id);
+                                        NULL, NULL, NULL, 0, 0, out_id);
 }
 
 static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
@@ -3776,7 +3790,7 @@ static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
      * from the temporary subscription token to its real task ID before it runs. */
     rc = runtime_task_create_internal(runtime, bc, NULL, handler_label, FLAT_TASK_CREATED,
                                       args, bound_arg_count + 1, tmp_coll, tmp_pool, NULL,
-                                      subscription_id, &task_id);
+                                      subscription_id, 0, &task_id);
     if (rc != 0) goto done;
     rc = flat_runtime_mq_transfer_consumer(runtime, queue_id, message_id,
                                            subscription_id, task_id);
@@ -3913,7 +3927,7 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
 
     rc = runtime_task_create_internal(runtime, bc, NULL, handler_label, FLAT_TASK_RUNNABLE,
                                       args, bound_arg_count + 1, tmp_coll, tmp_pool, NULL, subscription_id,
-                                      &task_id);
+                                      0, &task_id);
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == subscription_id) break;
@@ -3974,7 +3988,58 @@ static int runtime_task_native_spawn(void *user, uint64_t parent_id, const FlatB
     if (arg_count > 0 && (!args || !source_coll || !source_pool)) return -2;
     return runtime_task_create_internal(runtime, bc, NULL, entry_label, FLAT_TASK_RUNNABLE,
                                         args, arg_count, source_coll, source_pool, source_files,
-                                        0, out_id);
+                                        0, 0, out_id);
+}
+
+static int runtime_task_native_spawn_ui(void *user, uint64_t parent_id, const FlatBytecode *bc,
+                                        const char *entry_label, const FlatValue *args,
+                                        size_t arg_count, FlatCollectionPool *source_coll,
+                                        FlatStringPool *source_pool, FlatFileTable *source_files,
+                                        uint64_t *out_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *parent;
+    size_t bi;
+    unsigned expected = 0;
+    int rc;
+    if (!runtime || !bc || !entry_label || !entry_label[0] || !out_id) return -1;
+
+    runtime_lock(runtime);
+    parent = runtime_find_task(runtime, parent_id);
+    if (!parent || parent->cleanup_owned || parent->state != FLAT_TASK_RUNNING) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (runtime->ui_task_claimed || runtime->ui_task_id != 0) {
+        runtime_unlock(runtime);
+        return -3;
+    }
+    /* Reserve the single UI-task slot before allocating the child so two
+     * concurrent callers cannot both pass the uniqueness check. */
+    runtime->ui_task_claimed = 1;
+    runtime_unlock(runtime);
+
+    for (bi = 0; bi < bc->block_count; bi++) {
+        if (bc->block_labels && strcmp(bc->block_labels[bi], entry_label) == 0) {
+            expected = bc->block_params ? bc->block_params[bi].param_count : 0;
+            break;
+        }
+    }
+    if (bi >= bc->block_count || expected != arg_count ||
+        (arg_count > 0 && (!args || !source_coll || !source_pool))) {
+        rc = -2;
+    } else {
+        rc = runtime_task_create_internal(runtime, bc, NULL, entry_label,
+                                          FLAT_TASK_RUNNABLE, args, arg_count,
+                                          source_coll, source_pool, source_files,
+                                          0, 1, out_id);
+    }
+
+    if (rc != 0) {
+        runtime_lock(runtime);
+        if (runtime->ui_task_id == 0) runtime->ui_task_claimed = 0;
+        runtime_unlock(runtime);
+    }
+    return rc;
 }
 
 static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const FlatBytecode *bc,
@@ -8248,8 +8313,20 @@ int flat_runtime_channel_destroy(FlatRuntime *runtime, FlatChannelId id) {
     return runtime_channel_destroy_owned(runtime, id, 0);
 }
 
+static int runtime_task_is_ui_owner(FlatRuntime *runtime, uint64_t task_id) {
+    FlatTaskRecord *task;
+    int result = 0;
+    if (!runtime || !task_id) return 0;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (task && task->is_ui_task && !task->cleanup_owned) result = 1;
+    runtime_unlock(runtime);
+    return result;
+}
+
 static int runtime_task_native_uiweb_create(void *user, uint64_t task_id, uint64_t *out_window_id) {
-    (void)user; (void)task_id;
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_ui_owner(runtime, task_id)) return -1;
 #ifdef FLAT_WASM_BUILD
     int id = flat_wasm_uiweb_host_create();
     if (!out_window_id || id <= 0) return -1;
@@ -8260,7 +8337,8 @@ static int runtime_task_native_uiweb_create(void *user, uint64_t task_id, uint64
 #endif
 }
 static int runtime_task_native_uiweb_start(void *user, uint64_t task_id, uint64_t *out_ui_id) {
-    (void)user; (void)task_id;
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_ui_owner(runtime, task_id)) return -1;
 #ifdef FLAT_WASM_BUILD
     if (!out_ui_id || flat_wasm_uiweb_host_start() != 0) return -1;
     *out_ui_id = 1; return 0;
@@ -8275,6 +8353,15 @@ static int runtime_task_native_uiweb_html(void *user, uint64_t task_id, uint64_t
     return flat_wasm_uiweb_host_html((uint32_t)window_id, html);
 #else
     (void)window_id; (void)html; return -1;
+#endif
+}
+static int runtime_task_native_uiweb_title(void *user, uint64_t task_id, uint64_t window_id, const char *title) {
+    (void)user; (void)task_id;
+#ifdef FLAT_WASM_BUILD
+    if (window_id > UINT32_MAX) return -1;
+    return flat_wasm_uiweb_host_title((uint32_t)window_id, title);
+#else
+    (void)window_id; (void)title; return -1;
 #endif
 }
 static int runtime_task_native_uiweb_evaljs(void *user, uint64_t task_id, uint64_t window_id, const char *javascript) {
@@ -8332,11 +8419,15 @@ static int runtime_task_native_uiweb_wait(void *user, uint64_t task_id, uint64_t
     FlatTaskRecord *task;
     int state;
     if (!runtime || runtime_task_native_uiweb_state(user, task_id, ui_id, &state) != 0) return -1;
-    if (state == 2) return 0;
-    if (state == 0) return -1; /* wait is meaningful only after start(). */
     runtime_lock(runtime);
     task = runtime_find_task(runtime, task_id);
-    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+    if (!task || !task->is_ui_task || task->cleanup_owned) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (state == 2) { runtime_unlock(runtime); return 0; }
+    if (state == 0) { runtime_unlock(runtime); return -1; } /* wait is meaningful only after start(). */
+    if (task->state != FLAT_TASK_RUNNING ||
         task->waiting_uiweb) {
         runtime_unlock(runtime);
         return -1;

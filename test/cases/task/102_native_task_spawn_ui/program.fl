@@ -1,0 +1,17 @@
+use native task
+
+#main
+  uiTask = task.spawnUi(#uiOwner, 'ui-role-started')
+  worker = task.spawn(#ordinaryWorker, 'ordinary-task-started')
+  task.wait(uiTask)
+  task.wait(worker)
+  io.outln('task-spawn-ui-ok')
+  OK
+
+#uiOwner(message)
+  io.outln(message)
+  OK
+
+#ordinaryWorker(message)
+  io.outln(message)
+  OK

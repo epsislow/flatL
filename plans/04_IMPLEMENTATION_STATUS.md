@@ -4911,7 +4911,7 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added `make fleditor-uiweb-smoke` with fake-window/MessageChannel lifecycle
   tests and popup bootstrap protocol tests; extended the FLEditor serve smoke.
 - Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke` passed.
-- See [Plan 152](152_UIWEB_DESIGN.md), section 13.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 14.
 
 ## Archive 681 — UIWeb browser-to-WASM event ingress
 
@@ -4938,7 +4938,7 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - The WASM-conditional runtime and export translation units passed compile
   checks with a local Emscripten-header stub. No real `emcc` build or browser
   popup validation was available, so neither is claimed.
-- See [Plan 152](152_UIWEB_DESIGN.md), section 14.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 15.
 
 
 ## Archive 682 — UIWeb FlatL/WASM native API bridge
@@ -4962,7 +4962,7 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   this environment; a real WASM link and browser end-to-end validation remain
   outstanding. Native desktop WebView backends and dedicated UI-task role
   enforcement are not claimed as implemented.
-- See [Plan 152](152_UIWEB_DESIGN.md), section 15.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 16.
 
 ## Archive 683 — UIWeb first FlatL two-window application
 
@@ -4984,3 +4984,37 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   explicit by naming/convention only. No new task API is invented.
 - Browser popup interaction still requires a real FLEditor/WASM run. A real
   Emscripten build/browser end-to-end run is not claimed where `emcc` is absent.
+
+## Archive 684 — scheduler-level UI Task role
+
+- Added `task.spawnUi(#block, ...)` to the native `task` module. It uses the
+  same block/arity validation and deep-copied positional arguments as
+  `task.spawn()`, while reserving one UI Task slot per runtime. A second UI
+  Task is rejected with `task.spawnUi.exists`, including after the first UI
+  Task has completed.
+- Added a runtime task-record role marker and enforced that
+  `uiweb.create()`, `uiweb.start()` and `uiweb.wait(ui)` are owned by the UI
+  Task. Ordinary tasks and `task.spawnFor()` handlers may still issue window
+  updates, close windows and request `uiweb.stop(ui)`.
+- Documented `task.spawnUi()` in `doc_src/natives/task.md`, including argument
+  semantics, single-instance behavior, role ownership, examples and the
+  distinction between a logical FlatL task role and platform OS UI-thread
+  affinity. Updated `doc_src/natives/uiweb.md` and the advanced two-window
+  example plus its FLEditor copy to use `task.spawnUi()`.
+- Added task suite cases 102 and 103 for successful UI-role creation alongside
+  ordinary tasks and duplicate-role rejection after the first UI Task exits.
+- The native UI backend remains unimplemented. This change does not pin the
+  logical UI Task to a worker thread; future WebView backends must marshal
+  operations to the platform-required UI thread/event loop. A real Emscripten
+  link/browser run remains dependent on an environment with `emcc`.
+
+
+## Archive 685 — UIWeb presentation modes and mobile tabs
+
+- Added persisted FLEditor UIWeb preferences: `Embedded` (default) or `Popup`; no `Auto` mode and no automatic fallback. Settings changes apply to the next FlatL run.
+- Implemented the embedded browser host with one sandboxed iframe and one dedicated `MessageChannel` per `windowId`. Iframes use `sandbox="allow-scripts allow-forms"` without `allow-same-origin`; host commands/events stay on the transferred per-window channel.
+- Added desktop Embedded layouts: `Tabs` shows one selected iframe, while `Window panels` shows all iframe windows. Mobile always uses horizontally scrollable tabs and a single visible iframe; switching tabs preserves each iframe's DOM and JavaScript context.
+- Added `uiweb.title(windowId, title)` across the native registry, task bridge, WASM host call and popup/iframe browser host. The title is used in FLEditor tab/panel labels.
+- Updated the two-window example, FLEditor copy, UIWeb documentation and Plan 152.
+- Added host tests for embedded iframe handshake, sandbox flags, isolated channels, HTML/evaljs/title routing, desktop tabs/panels, mobile tabs, close cleanup, and persisted settings.
+- Browser tests use deterministic fake DOM/MessageChannel objects; no real browser automation or Emscripten link is claimed in this environment.
