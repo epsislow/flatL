@@ -4705,3 +4705,13 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added a separate FLEditor example using cooperative WASM scheduling and
   registered it in the examples manifest.
 - See `plans/167_HTTP_MQ_JOB_BRIDGE.md`.
+
+## Archive 667 — MQ request/reply correlation
+
+- Added concurrent request/reply example with two callers, one shared request
+  queue, two competing workers, and per-caller reply queues.
+- Uses OBJECT payload fields `correlationId`, `jobId`, `value`, and
+  `replyQueue`; standard MQ `{messageId, payload}` envelope is unchanged.
+- Added independent `exs_mq` CLI regression and FLEditor example registration.
+- Blocking `mq.receive()` has no timeout argument; timeout/late-reply policy is
+  explicitly deferred rather than implied by this example.

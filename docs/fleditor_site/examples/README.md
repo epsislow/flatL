@@ -75,4 +75,5 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 | `advanced/mq/worker_pool.fl` | Three competing Task workers consume messages from one MQ queue, inspect OBJECT payloads and ACK each delivery |
 | `advanced/mq/publisher_subscribers.fl` | Broadcasts each event to three independent subscriber queues; each subscriber receives and ACKs both events |
 | `advanced/mq/ack_nack_requeue.fl` | One worker NACKs with requeue and a different worker verifies the same message ID/payload before ACK |
+| `advanced/mq/request_reply_correlation.fl` | Two concurrent callers route requests through a shared MQ worker queue and receive replies on dedicated queues, verified by correlation IDs |
 | `advanced/mq_http/http_to_mq.fl` | Fetches a JSON job over HTTP, passes the OBJECT through MQ, and ACKs it in a Task using the cooperative browser runtime; configure the endpoint for CORS |

@@ -25,6 +25,23 @@ requeued delivery, verifies the same ID and payload, and ACKs it. Explicit
 NACK requeue returns the delivery to the READY head; it does not apply the
 automatic retry delay/backoff policy.
 
+## Request / reply correlation
+
+`request_reply_correlation.fl` demonstrates two concurrent callers sharing one
+request queue and two competing workers. Each request OBJECT carries a
+`correlationId`, `jobId`, `value` and the caller's dedicated `replyQueue` ID. A
+worker claims the request envelope, reads the reply queue ID, ACKs the request,
+and publishes the original OBJECT to that caller's reply queue. Each caller
+validates its own correlation ID and job data before ACKing the reply. The
+separate reply queues prevent one caller from consuming another caller's
+response; the correlation ID remains part of the application-level contract
+and makes the routing verifiable. No new FlatL value types are introduced.
+
+This example uses blocking `mq.receive()`: the current MQ API does not expose
+a receive-timeout argument. A timed request/reply helper can be composed from
+`mq.tryReceive()` and `task.sleep()` and will be addressed separately rather
+than implying that a blocking receive has an implicit timeout.
+
 ## Running natively
 
 Cooperative runtime:
@@ -33,6 +50,7 @@ Cooperative runtime:
 bin/flatl crun -r worker_pool.fl
 bin/flatl crun -r publisher_subscribers.fl
 bin/flatl crun -r ack_nack_requeue.fl
+bin/flatl crun -r request_reply_correlation.fl
 ```
 
 Native worker threads:
@@ -41,6 +59,7 @@ Native worker threads:
 bin/flatl crun -r -t 3 worker_pool.fl
 bin/flatl crun -r -t 3 publisher_subscribers.fl
 bin/flatl crun -r -t 2 ack_nack_requeue.fl
+bin/flatl crun -r -t 2 request_reply_correlation.fl
 ```
 
 The automated regressions are independent copies under `test/cases/exs_mq/`

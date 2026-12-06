@@ -57,6 +57,7 @@
     "advanced/mq/worker_pool.fl",
     "advanced/mq/publisher_subscribers.fl",
     "advanced/mq/ack_nack_requeue.fl",
-    "advanced/mq_http/http_to_mq.fl"
+    "advanced/mq_http/http_to_mq.fl",
+    "advanced/mq/request_reply_correlation.fl"
   ]
 }

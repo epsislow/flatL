@@ -1,0 +1,66 @@
+-- Concurrent MQ request/reply with one reply queue per caller.
+-- Correlation IDs and job data use ordinary fields in existing OBJECT payloads.
+use native mq
+use native task
+use native obj
+
+#main
+  requests = mq.create(4)
+  replyA = mq.create(2)
+  replyB = mq.create(2)
+
+  workerA = task.spawn(#worker, requests)
+  workerB = task.spawn(#worker, requests)
+  callerA = task.spawn(#caller, requests, replyA, 'corr-A', 101, 7)
+  callerB = task.spawn(#caller, requests, replyB, 'corr-B', 202, 9)
+
+  task.wait(callerA)
+  task.wait(callerB)
+  task.wait(workerA)
+  task.wait(workerB)
+
+  mq.close(requests)
+  mq.close(replyA)
+  mq.close(replyB)
+  io.outln('callers=2')
+  io.outln('correlation=verified')
+  io.outln('request-reply=complete')
+  OK
+
+#caller(requestQueue, replyQueue, correlationId, jobId, value)
+  mq.send(requestQueue, { correlationId: correlationId, jobId: jobId, value: value, replyQueue: replyQueue })
+  delivery = mq.receive(replyQueue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> response
+  obj.get(response, 'correlationId') -> receivedCorrelation
+  obj.get(response, 'jobId') -> receivedJob
+  obj.get(response, 'value') -> receivedValue
+  receivedCorrelation == correlationId #.correlation_mismatch
+  receivedJob == jobId #.job_mismatch
+  receivedValue == value #.value_mismatch
+  mq.ack(replyQueue, messageId)
+  io.out('reply=')
+  io.outln(receivedCorrelation)
+  OK
+
+#worker(requestQueue)
+  delivery = mq.receive(requestQueue)
+  obj.get(delivery, 'messageId') -> messageId
+  obj.get(delivery, 'payload') -> payload
+  obj.get(payload, 'replyQueue') -> replyQueue
+  mq.ack(requestQueue, messageId)
+  mq.send(replyQueue, payload)
+  io.outln('worker=replied')
+  OK
+
+#.correlation_mismatch
+  io.outln('error=correlation-mismatch')
+  OK
+
+#.job_mismatch
+  io.outln('error=job-mismatch')
+  OK
+
+#.value_mismatch
+  io.outln('error=value-mismatch')
+  OK
