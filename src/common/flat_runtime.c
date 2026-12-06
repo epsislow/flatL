@@ -9954,6 +9954,9 @@ static int runtime_run_managed(const FlatBytecode *bc, const FlatVmOptions *opts
     int rc = 1;
     int have_root_result = 0;
 #ifdef FLAT_WASM_BUILD
+    /* The browser build always uses the cooperative scheduler below; it has
+     * no native worker pool, so the host-provided worker count is unused. */
+    (void)worker_count;
     FlatRuntimeVirtualTcp *wasm_remote_tcp = NULL;
     FlatRuntimeVirtualUdp *wasm_remote_udp = NULL;
     int wasm_remote_attached = 0;

@@ -1,0 +1,8 @@
+suite = "exs_http"
+id = 6
+desc = "HTTP worker completes before graceful runtime shutdown"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_workflows.js shutdown"
+expect_exit = 0
+stdout_contains = "PASS http-shutdown"

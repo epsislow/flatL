@@ -4839,3 +4839,26 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   native HTTP documentation links. Existing `exs_http#1` and `exs_http#8`
   remain unchanged.
 - See [Plan 177](177_EXS_HTTP_WORKFLOWS_CONCURRENCY_STATS.md).
+
+## Archive 677 — `exs_http` graceful shutdown workflows
+
+- Added `exs_http#6` (`006_http_shutdown.fl`): an HTTP worker completes, its
+  terminal result is checked, and the application then requests graceful
+  runtime shutdown.
+- Added `exs_http#7` (`007_http_shutdown_busy.fl`): graceful DRAIN is requested
+  while a synchronous HTTP request is still in flight; the active worker is
+  allowed to complete and close its request handle.
+- Extended the deterministic local Node fixture with quick and delayed
+  shutdown endpoints. The busy regression verifies shutdown acceptance is
+  printed before the HTTP worker completes.
+- Added matching FLEditor copies/catalog entries, advanced HTTP README and
+  native HTTP documentation links. Existing cases remain unchanged.
+- See [Plan 178](178_EXS_HTTP_SHUTDOWN.md).
+
+
+## Archive 678 — FLEditor WASM warning fix and UIWeb priority
+
+- Fixed the `-Wunused-parameter` warning in `runtime_run_managed()` by explicitly marking `worker_count` unused for `FLAT_WASM_BUILD`; the browser build uses the cooperative scheduler and has no native worker pool. Native behavior is unchanged.
+- `make -j2` passed. An actual `make fleditor-wasm` attempt could not run in this environment because `emcc` is not installed; therefore the warning fix still needs confirmation in the user's Emscripten build.
+- Updated Plan 152 and the plans index to reflect the user's latest direction: UIWeb is now the next focus, beginning with the FLEditor/WASM browser backend. This supersedes the earlier sequencing preference to finish MQ V1 before starting UIWeb. UIWeb event delivery remains directly integrated with `task.spawnFor()` and does not depend on MQ.
+- No UIWeb runtime/API implementation is claimed in this archive; this is the warning fix plus an explicit project-priority checkpoint.

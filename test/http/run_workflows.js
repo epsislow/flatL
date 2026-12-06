@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { performance } = require('node:perf_hooks');
 const { spawn, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
@@ -13,10 +14,12 @@ const sources = {
   good: '002_http_work_good.fl',
   bad: '003_http_work_bad.fl',
   concurrent: '004_http_concurrent.fl',
-  stats: '005_http_stats.fl'
+  stats: '005_http_stats.fl',
+  shutdown: '006_http_shutdown.fl',
+  busy: '007_http_shutdown_busy.fl'
 };
 if (!Object.prototype.hasOwnProperty.call(sources, mode)) {
-  process.stderr.write('usage: node run_workflows.js <good|bad|concurrent|stats>\n');
+  process.stderr.write('usage: node run_workflows.js <good|bad|concurrent|stats|shutdown|busy>\n');
   process.exit(2);
 }
 
@@ -24,6 +27,11 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), `flat-http-${mode}-`));
 const source = path.join(root, 'examples/advanced/http', sources[mode]);
 const program = path.join(temp, sources[mode]);
 let concurrentRequests = 0;
+let slowRequestAt = null;
+let slowResponseAt = null;
+let shutdownOutputAt = null;
+let slowRequestRelease = null;
+const slowStartWaiters = [];
 
 function sendJson(res, status, value) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -67,6 +75,47 @@ const server = http.createServer((req, res) => {
     sendJson(res, 503, { result: 'BAD', error: 'temporarily_unavailable' });
     return;
   }
+  if (req.method === 'GET' && req.url === '/shutdown/quick') {
+    setTimeout(() => sendJson(res, 200, { result: 'GOOD', phase: 'quick' }), 10);
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/shutdown/slow') {
+    slowRequestAt = performance.now();
+    slowRequestRelease = () => {
+      slowResponseAt = performance.now();
+      sendJson(res, 200, { result: 'GOOD', phase: 'drained' });
+      slowRequestRelease = null;
+    };
+    while (slowStartWaiters.length) {
+      const waiter = slowStartWaiters.shift();
+      clearTimeout(waiter.timer);
+      sendJson(waiter.res, 200, { started: true });
+    }
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/shutdown/await-start') {
+    if (slowRequestRelease) {
+      sendJson(res, 200, { started: true });
+    } else {
+      const waiter = { res, timer: null };
+      waiter.timer = setTimeout(() => {
+        const index = slowStartWaiters.indexOf(waiter);
+        if (index >= 0) slowStartWaiters.splice(index, 1);
+        sendJson(res, 504, { started: false });
+      }, 5000);
+      slowStartWaiters.push(waiter);
+    }
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/shutdown/release') {
+    if (!slowRequestRelease) {
+      sendJson(res, 409, { released: false });
+    } else {
+      sendJson(res, 200, { released: true });
+      slowRequestRelease();
+    }
+    return;
+  }
   sendJson(res, 404, { result: 'BAD', error: 'not_found' });
 });
 
@@ -93,9 +142,14 @@ server.listen(0, '127.0.0.1', () => {
   }
 
   const child = spawn(path.join(root, 'bin/flatl'),
-    ['run', '-r', '-t', mode === 'concurrent' ? '4' : '2', output], { cwd: root });
+    ['run', '-r', '-t', mode === 'concurrent' || mode === 'busy' ? '4' : '2', output], { cwd: root });
   let stdout = '', stderr = '';
-  child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    stdout += chunk;
+    if (mode === 'busy' && shutdownOutputAt === null && stdout.includes('shutdown=accepted')) {
+      shutdownOutputAt = performance.now();
+    }
+  });
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
   const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
   child.on('close', code => {
@@ -104,10 +158,16 @@ server.listen(0, '127.0.0.1', () => {
       good: ['work=accepted', 'result=GOOD', 'job=42'],
       bad: ['work=rejected', 'http_status=422', 'result=BAD'],
       concurrent: ['workers=4', 'completed=4', 'http_success=4'],
-      stats: ['requests=4', 'good=2', 'client_errors=1', 'server_errors=1']
+      stats: ['requests=4', 'good=2', 'client_errors=1', 'server_errors=1'],
+      shutdown: ['http_request=completed', 'worker_state=COMPLETED', 'shutdown=accepted'],
+      busy: ['shutdown=accepted', 'active_http=drained', 'worker_state=COMPLETED', 'http_request=completed']
     }[mode];
-    if (code !== 0 || !expected.every(value => stdout.includes(value))) {
-      process.stderr.write(`HTTP ${mode} workflow failed (exit ${code}):\n${stdout}${stderr}`);
+    const orderedBusyDrain = mode !== 'busy' ||
+      (stdout.indexOf('shutdown=accepted') < stdout.indexOf('http_request=completed') &&
+       slowRequestAt !== null && slowResponseAt !== null && shutdownOutputAt !== null &&
+       slowRequestAt < shutdownOutputAt && shutdownOutputAt < slowResponseAt);
+    if (code !== 0 || !expected.every(value => stdout.includes(value)) || !orderedBusyDrain) {
+      process.stderr.write(`HTTP ${mode} workflow failed (exit ${code}; slowRequest=${slowRequestAt}; shutdownOutput=${shutdownOutputAt}; slowResponse=${slowResponseAt}):\n${stdout}${stderr}`);
       process.exitCode = 1;
     } else {
       process.stdout.write(`PASS http-${mode}\n`);

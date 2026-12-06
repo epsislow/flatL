@@ -1,0 +1,43 @@
+-- Finish an HTTP task before requesting graceful runtime shutdown.
+use native http
+use native task
+use native obj
+
+#main
+  worker = task.spawn(#request_worker)
+  task.wait(worker)
+  result = task.result(worker)
+  state = obj.get(result, 'state')
+  state == 5 #.worker_completed
+
+  shutdown = task.shutdown()
+  shutdown == true #.shutdown_accepted
+
+  io.outln('http_request=completed')
+  io.outln('worker_state=COMPLETED')
+  io.outln('shutdown=accepted')
+  OK
+
+#request_worker
+  req = http.create('GET', 'http://127.0.0.1:0/shutdown/quick')
+  http.timeout(req, 5000)
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+  status = http.status(req)
+  status == 200 #.http_status
+  http.close(req)
+  OK
+
+#.worker_completed
+  io.outln('error=http-worker-not-completed')
+  OK
+
+#.shutdown_accepted
+  io.outln('error=shutdown-not-accepted')
+  OK
+
+#.http_status
+  io.outln('error=unexpected-http-status')
+  http.close(req)
+  OK

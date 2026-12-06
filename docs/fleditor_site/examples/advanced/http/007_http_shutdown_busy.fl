@@ -1,0 +1,75 @@
+-- Request graceful shutdown only after the fixture confirms that the HTTP
+-- worker's response is still being held in flight.
+-- DRAIN stops new work but lets this already-started task finish.
+use native http
+use native task
+
+#main
+  worker = task.spawn(#request_worker)
+
+  -- This fixture endpoint responds only after /shutdown/slow is in flight.
+  waitReq = http.create('GET', 'http://127.0.0.1:0/shutdown/await-start')
+  http.timeout(waitReq, 5000)
+  http.send(waitReq)
+  http.transportOk(waitReq)
+  http.statusOk(waitReq)
+  waitStatus = http.status(waitReq)
+  waitStatus == 200 #.wait_status
+  http.close(waitReq)
+
+  shutdown = task.shutdown()
+  shutdown == true #.shutdown_accepted
+  io.outln('shutdown=accepted')
+
+  -- This already-running root task can finish its work after requesting DRAIN.
+  releaseReq = http.create('GET', 'http://127.0.0.1:0/shutdown/release')
+  http.timeout(releaseReq, 5000)
+  http.send(releaseReq)
+  http.transportOk(releaseReq)
+  http.statusOk(releaseReq)
+  releaseStatus = http.status(releaseReq)
+  releaseStatus == 200 #.release_status
+  http.close(releaseReq)
+
+  task.wait(worker)
+  state = task.state(worker)
+  state == 5 #.worker_completed
+
+  io.outln('active_http=drained')
+  io.outln('worker_state=COMPLETED')
+  OK
+
+#request_worker
+  req = http.create('GET', 'http://127.0.0.1:0/shutdown/slow')
+  http.timeout(req, 5000)
+  http.send(req)
+  http.transportOk(req)
+  http.statusOk(req)
+  status = http.status(req)
+  status == 200 #.http_status
+  http.close(req)
+  io.outln('http_request=completed')
+  OK
+
+#.shutdown_accepted
+  io.outln('error=shutdown-not-accepted')
+  OK
+
+#.worker_completed
+  io.outln('error=active-http-worker-did-not-drain')
+  OK
+
+#.wait_status
+  io.outln('error=slow-http-request-not-started')
+  http.close(waitReq)
+  OK
+
+#.release_status
+  io.outln('error=slow-http-request-not-released')
+  http.close(releaseReq)
+  OK
+
+#.http_status
+  io.outln('error=unexpected-http-status')
+  http.close(req)
+  OK

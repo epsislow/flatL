@@ -691,6 +691,8 @@ application-style workflows: [health check](../../examples/advanced/http/001_htt
 [valid work request](../../examples/advanced/http/002_http_work_good.fl),
 [invalid work request](../../examples/advanced/http/003_http_work_bad.fl),
 [concurrent requests](../../examples/advanced/http/004_http_concurrent.fl), and
-[response statistics](../../examples/advanced/http/005_http_stats.fl).
+[response statistics](../../examples/advanced/http/005_http_stats.fl),
+[graceful shutdown after HTTP work](../../examples/advanced/http/006_http_shutdown.fl),
+and [draining an in-flight HTTP request](../../examples/advanced/http/007_http_shutdown_busy.fl).
 Their `exs_http` regressions use a deterministic loopback fixture; see
 [the examples README](../../examples/advanced/http/README.md).

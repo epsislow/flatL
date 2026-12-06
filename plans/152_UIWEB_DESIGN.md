@@ -139,16 +139,17 @@ No task receives direct access to WebView objects. All cross-thread UI operation
 
 ## 9. Implementation order and dependency
 
-**UIWeb implementation must come after MQ V1; it must not be started before MQ.** The next project implementation sequence is:
+**Current priority: begin UIWeb V1 now, starting with the FLEditor/WASM browser backend.** This reflects the user's latest direction and supersedes the earlier sequencing rule that UIWeb must wait for all MQ V1 work to finish. UIWeb must remain decoupled from MQ internals: event delivery uses the existing `task.spawnFor()` machinery directly. MQ can continue independently where needed.
 
-1. Implement the approved `mq` V1 design in Plan 151, including bounded FIFO storage, scheduler-aware send/receive, ACK/NACK, `NO_REPLY` recovery, lifecycle and focused validation.
-2. After MQ V1 is implemented and validated, begin UIWeb V1 using this plan.
-3. Keep UIWeb event delivery integrated with the existing `task.spawnFor()` machinery. MQ may be used by application tasks for their own workflows, but UIWeb's native event bridge should not be made unnecessarily dependent on MQ.
-4. Consider DOM/control helpers only as a separate later design, after the basic WebView, multi-window lifecycle and event bridge are proven.
+1. Prove the browser host/page lifecycle, grouped popup authorization and per-window `MessageChannel` transport in FLEditor.
+2. Add the FlatL/WASM `uiweb` API and event-source bridge in small vertical slices, with deterministic host-side tests.
+3. Prove `flat_emit()` delivery through `task.spawnFor()`, then `html()`/`eval()` routing and close/stop cleanup.
+4. Treat the native desktop WebView backend as a later backend after the browser contract is proven.
+5. Consider DOM/control helpers only as a separate later design, after the basic WebView, multi-window lifecycle and event bridge are proven.
 
 ## 10. Initial proof of concept and validation targets
 
-The first working proof should demonstrate, on the initial supported desktop backend:
+The first working proof should demonstrate, on the selected FLEditor/WASM browser backend:
 
 1. A FlatL program creates at least two windows.
 2. It loads custom HTML containing CSS in `<style>` and user-authored JavaScript.
@@ -281,7 +282,7 @@ fallback labels in creation order when no title is supplied.
 
 ## 12. UIWeb browser/WASM proof of concept and validation targets
 
-After MQ V1, the FLEditor/WASM proof should demonstrate:
+The FLEditor/WASM implementation should demonstrate:
 
 1. A FlatL program requests multiple UIWeb windows without opening tabs before
    the user has authorized them.
