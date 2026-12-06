@@ -2,7 +2,7 @@
 
 ## Status
 
-**Architecture direction approved; design checkpoint only. Implementation is explicitly scheduled after MQ V1.** This plan records the initial `uiweb` scope and the decisions made during the architecture discussion. No UIWeb runtime, native backend, public API or tests are implemented by this plan.
+**Architecture approved; FLEditor/WASM browser-host first slice implemented (Archive 680).** The host-side popup authorization, per-window MessageChannel transport, popup bootstrap, page command routing and cleanup are implemented and covered by deterministic Node tests. The FlatL native API, WASM native bridge, `task.spawnFor()` event-source integration and native desktop WebView backend are still pending.
 
 ## 1. Purpose and module family
 
@@ -10,47 +10,47 @@
 
 Potential future siblings such as `uiwin` (native Windows UI) or `uibash` (terminal UI) are separate ideas and are not part of this plan. The existing `dom` module is a native HTML parser; it is not the live DOM of an embedded browser.
 
-## 2. Core design
+## 2. Core design and UI Task ownership
 
-- One `uiweb` runtime handle owns one GUI event loop/thread and any number of windows.
-- Each window has its own stable `windowId` and WebView/page state.
-- The GUI thread owns all backend WebView objects. FlatL tasks and native workers never call WebView APIs directly.
-- Commands issued by FlatL are queued and executed by the GUI thread. Calls such as `uiweb.html()` and `uiweb.eval()` must not directly manipulate a WebView from the caller's thread.
-- UI lifecycle is explicit. Starting UIWeb must not block the FlatL program or create a hidden FlatL task.
-- The initial backend target is a native desktop WebView (Windows WebView2, Linux WebKitGTK, macOS WKWebView where supported). Backend-specific APIs may differ, but the public FlatL contract should remain consistent.
+- One `uiweb` runtime handle owns one logical UI service and any number of windows.
+- Each window has its own stable numeric `windowId` and page/WebView state. All window-targeting operations require that explicit ID; there is no implicit active window.
+- FlatL exposes a special UI Task execution context. The intended application structure is to spawn this task and perform UI setup/lifecycle operations there, including `uiweb.create()` and `uiweb.start()`.
+- The UI Task is a FlatL-level scheduling concept; it must not be conflated with a guaranteed one-to-one operating-system thread. The backend serializes UI operations and dispatches them onto the thread/event loop required by its platform.
+- FlatL worker tasks must never manipulate native WebView objects or browser-owned objects directly. Commands are handed to the UI backend and executed on its owning UI event loop.
+- On platforms where a dedicated UI thread is supported, the native backend may own one (for example, a Windows WebView2 STA thread with its message pump). Where the platform requires UI work on the process main thread, the backend integrates the UI Task's commands with that main-thread event loop rather than violating the platform rule.
+- In WASM, the UI Task is serviced through the existing WASM/host bridge and the browser's main-thread JavaScript event loop; it does not create a native pthread or browser DOM thread.
+- The public FlatL API and lifecycle concepts remain the same across native and WASM backends. Backend-specific scheduling details remain internal.
+- UIWeb is optional in native `flvm` builds, so a standard build has no WebView dependency. The FLEditor/WASM build includes the browser backend without native WebView libraries or headers.
 
-## 3. Proposed V1 API shape
-
-Names and signatures are a design proposal to be finalized during implementation:
+## 3. Confirmed V1 API shape
 
 ```flat
-uiweb.create() -> win1
-uiweb.create() -> win2
-
-uiweb.html(win1, html)
-uiweb.eval(win1, javascript)
+uiweb.create() -> windowId
+uiweb.html(windowId, html)
+uiweb.evaljs(windowId, javascript)
+uiweb.close(windowId)
 
 uiweb.start() -> ui
 uiweb.state(ui)
 uiweb.stop(ui)
 uiweb.wait(ui)
-
-uiweb.close(win1)
 ```
 
 Semantics:
 
-- `uiweb.create()` creates a window and returns its handle. It does not create a separate UI runtime or event loop.
-- `uiweb.html(windowId, html)` loads caller-provided HTML into that window.
-- `uiweb.eval(windowId, javascript)` schedules JavaScript execution in that window.
-- `uiweb.start()` starts the single UI runtime/event loop on its dedicated GUI thread and returns a runtime handle once startup succeeds. It is a start operation, not a blocking `run forever` call.
+- `uiweb.create()` creates a logical window request and returns its numeric `windowId`. In WASM it does not call `window.open()` immediately; opening is deferred until the grouped authorization click.
+- `uiweb.html(windowId, html)` loads caller-provided HTML into exactly that window.
+- `uiweb.evaljs(windowId, javascript)` schedules JavaScript execution in exactly that window. There is no active-window fallback.
+- `uiweb.close(windowId)` closes only that window; it does not stop the UI runtime or affect other windows.
+- `uiweb.start()` starts the single UIWeb runtime and returns a runtime handle. It is not a blocking `run forever` operation. The initial set of windows created before `start()` is sealed as the initial authorization group.
 - `uiweb.stop(ui)` explicitly requests shutdown of the whole UI runtime and its windows.
 - `uiweb.wait(ui)` explicitly waits for shutdown completion.
 - `uiweb.state(ui)` reports lifecycle state.
-- `uiweb.close(windowId)` closes only that window; it does not stop the whole runtime.
 - Stopping UIWeb does not implicitly stop unrelated FlatL tasks.
 
-The runtime may be started once for multiple windows. Creating a window must not imply creating another event loop. Exact rules for creating/closing windows before and after `start()` will be fixed in the implementation contract. In the browser/WASM backend, `start()` maps to the browser-hosted UI runtime lifecycle; it does not create a native GUI thread.
+The UI Task is the intended FlatL context for creating and starting the UI runtime. The exact scheduler-level mechanism for creating/marking that special task must reuse the existing FlatL task model and will be specified against the current task API during implementation; this plan does not invent a new public spawn function name.
+
+After `start()`, later `create()` calls create a new pending authorization group. Additional windows requested while that group's dialog is already open join the currently displayed group until the user acts on it. Once the group is approved or rejected, subsequent requests form a new group. Exact error/state names for rejected, blocked and closed windows are implementation-contract details, but operations against those states must fail deterministically rather than hang.
 
 ## 4. Page ownership: HTML, CSS and JavaScript
 
@@ -113,13 +113,13 @@ A mail application can create three windows under one UI runtime:
 
 Independent FlatL tasks can subscribe to relevant events from a window and send commands to any window using its handle. For example, a mail-selection event from Window 1 can be handled by a mail task, which loads the selected message and schedules a JavaScript update in Window 2. A dashboard task can independently update Window 3.
 
-No task receives direct access to WebView objects. All cross-thread UI operations go through the UI command queue and GUI thread.
+No task receives direct access to WebView objects. All UI operations go through the UI command queue and the platform-owned UI event loop.
 
 ## 7. Lifecycle and shutdown requirements
 
 - UIWeb owns an explicit runtime handle and explicit window handles.
 - No hidden FlatL task is created to represent the UI loop.
-- The GUI thread is a runtime-managed native service thread, separate from ordinary FlatL worker slots.
+- The logical UI Task is separate from ordinary application work. The native backend owns or integrates with the platform-required UI event loop; it is not required to map the UI Task one-to-one onto a native thread.
 - `stop()` requests orderly UI shutdown; `wait()` joins/awaits completion; `state()` exposes progress.
 - Closing one window must not implicitly close other windows.
 - Stopping the runtime closes all remaining windows and terminates the GUI loop in a controlled manner.
@@ -156,7 +156,7 @@ The first working proof should demonstrate, on the selected FLEditor/WASM browse
 3. `uiweb.start()` returns while FlatL execution continues.
 4. A button listener calls `flat_emit()` and a `task.spawnFor()` handler receives the event with the correct `windowId` and payload.
 5. A native navigation callback observes and applies an allow/block decision without waiting for a FlatL worker.
-6. A FlatL task calls `uiweb.eval()` to update a selected window, with the operation executed on the GUI thread.
+6. A FlatL task calls `uiweb.evaljs()` to update a selected window, with the operation dispatched through the platform UI event loop.
 7. Closing one window leaves the other open.
 8. `uiweb.stop()` followed by `uiweb.wait()` shuts down the UI runtime cleanly while unrelated FlatL tasks follow their own lifecycle.
 
@@ -164,25 +164,25 @@ Tests should cover bounded event handoff, queue overflow behavior, event payload
 
 ## 11. FLEditor/WASM browser backend
 
-The browser backend reuses the same public `uiweb` concepts but maps native windows
-to separate browser tabs. FLEditor remains a static/serverless host page; this path
-must not require a local server, FLT1 relay, WebSocket connection or
+The browser backend reuses the same public `uiweb` concepts and requests separate
+browser popup windows (not internal tabs or iframes). FLEditor remains a
+static/serverless host page; this path must not require a local server, FLT1 relay, WebSocket connection or
 `BroadcastChannel` for communication between the host and UIWeb pages.
 
 ### 11.1 Host and page topology
 
 - FLEditor's JavaScript is the browser UI host; FlatL runs inside its existing
   WASM runtime.
-- Each UIWeb window is opened as a separate browser tab, not an iframe.
-- The host creates a dedicated `MessageChannel` for each child tab and transfers
-  one port to that page. Each window therefore has an isolated communication
+- Each UIWeb window is requested as a separate top-level popup using `window.open()`; UIWeb does not substitute an internal tab or iframe.
+- The host creates a dedicated `MessageChannel` for each popup and transfers
+  one port to that popup page. Each window therefore has an isolated communication
   channel, and messages are routed by the associated `windowId`.
-- Commands such as `uiweb.html()` and `uiweb.eval()` travel from FlatL WASM to
+- Commands such as `uiweb.html()` and `uiweb.evaljs()` travel from FlatL WASM to
   the FLEditor host and then over that window's port. `flat_emit(name, payload)`
   travels in the opposite direction: page → host → WASM bridge → FlatL event
   source → `task.spawnFor()` handlers.
-- The host is responsible for tab creation, port setup, message validation,
-  routing, and cleanup when a tab closes or its runtime stops. No server or
+- The host is responsible for popup creation, port setup, message validation,
+  routing, and cleanup when a popup closes or its runtime stops. No server or
   network transport is introduced for this local host/page bridge.
 
 Only pages created and controlled by UIWeb can expose the `flat_emit()` bridge.
@@ -194,45 +194,54 @@ external pages.
 
 FLEditor's Run action initializes WASM asynchronously, so UIWeb window requests
 may arrive after the original Run click's transient browser user activation has
-expired. The host must not assume it can open tabs at that later point. Instead,
-it collects pending window requests and presents one grouped authorization
-dialog. The user's click on the dialog's **Open all** action is the explicit
-browser user gesture used to call `window.open()` for the pending tabs.
+expired. The host must not assume it can open popups at that later point.
+Instead, it collects pending logical windows and presents one grouped
+authorization dialog. The user's click on **Open all windows** is the explicit
+browser user gesture used to synchronously attempt all pending `window.open()`
+calls.
 
+- The dialog lists the windows that will be opened as separate popup windows;
+  it must not present them as internal FLEditor tabs or embedded iframes.
 - One dialog represents all windows pending at the time it is displayed; the
   user approves or rejects the group in one action, not one window at a time.
-- The list of requested windows is in a vertically scrollable region with a
-  bounded maximum height, so large groups remain usable. The dialog displays
-  the total number of requested windows and an action such as **Open all (N)**.
+- The list is vertically scrollable with a bounded maximum height. The dialog
+  displays the total number of requested windows and one action such as
+  **Open all windows (N)**.
 - If a caller-provided title is supported by the final API, it is shown when
-  present. The proposed `uiweb.title(windowId, title)` name/signature is not yet
-  approved and remains an open API detail. If no title is supplied, use
-  deterministic generic names `Window1`, `Window2`, … `WindowN`, assigned in
-  window-creation order for the runtime. Duplicate custom titles remain separate
-  entries.
-- One approval opens all windows in that pending group. One rejection rejects
-  all windows in that group. Windows requested later form a new pending group
-  and require a new explicit approval.
-- The browser may still block some or all `window.open()` calls due to its own
-  popup policy or settings. The host must detect failed opens, report which
-  windows were blocked, retain enough state for an explicit retry action, and
-  never claim that approval guarantees every tab was opened.
-- A window remains pending until approved/opened or rejected. Commands sent to a
-  rejected or popup-blocked window return a deterministic window-state error;
-  they must not hang the scheduler.
+  present. The proposed `uiweb.title(windowId, title)` setter is not part of the
+  confirmed API yet. If no title is supplied, use deterministic generic names
+  `Window1`, `Window2`, … `WindowN`, assigned in window-creation order. Duplicate
+  custom titles, if supported, remain separate entries.
+- `uiweb.start()` seals the initial group of windows created before runtime
+  start. Windows created after start form a later pending group. If the dialog
+  for that group is already visible, additional pending windows join it until
+  the user approves or rejects it. A later request after that decision opens a
+  new authorization dialog.
+- The approval button's click handler must synchronously call `window.open()`
+  for every popup in the group before awaiting any asynchronous work. Each call
+  requests a popup window (for example, with the browser's popup feature hint),
+  rather than an internal tab.
+- Browser settings may still cause a requested popup to be displayed as a tab
+  or block it entirely; web content cannot override the user's browser policy.
+  The host must detect blocked opens, report each affected `windowId`, retain
+  enough state for an explicit retry action, and never claim that approval
+  guarantees every popup was opened as a separate window.
+- One rejection rejects all windows in that pending group. A rejected or
+  popup-blocked window enters a deterministic state; commands targeting it must
+  fail predictably rather than hang. A retry must be initiated by a fresh user
+  gesture.
 
-The approval dialog is a FLEditor host UI, not an HTML page supplied by the
-FlatL program. The program can supply optional window titles but cannot bypass
-the user's grouped authorization.
+The authorization dialog is FLEditor host UI, not an HTML page supplied by the
+FlatL program. The program cannot bypass the user's grouped authorization.
 
 ### 11.3 Browser-specific lifecycle and security
 
-- Each child tab is initialized with its transferred `MessagePort`; the host
+- Each popup page is initialized with its transferred `MessagePort`; the host
   associates that port with the stable `windowId`. The implementation must
   validate the initial handshake and avoid trusting arbitrary messages from
   unrelated windows.
-- Closing a child tab closes its bridge endpoint and publishes the appropriate
-  UIWeb window/source-closure lifecycle event. Runtime stop closes all owned tabs
+- Closing a popup closes its bridge endpoint and publishes the appropriate
+  UIWeb window/source-closure lifecycle event. Runtime stop closes all owned popups
   where the browser permits it and releases all ports and pending requests.
 - Popup creation and `MessageChannel` transfer must be proven in the actual
   FLEditor deployment mode, including its static `file://`/served-origin use
@@ -243,14 +252,14 @@ the user's grouped authorization.
 
 ### 11.4 Browser runtime lifecycle and lazy behavior
 
-- A program that does not use `uiweb` must not cause FLEditor to open any tab,
+- A program that does not use `uiweb` must not cause FLEditor to open any popup,
   show an authorization dialog, or initialize a visible UIWeb window. Merely
   loading/initializing the WASM runtime must never pre-open browser windows.
 - `uiweb.create()` creates a logical window request/handle. In the browser
   backend it does not call `window.open()` immediately, because the call may
   occur after asynchronous WASM startup and outside transient user activation.
 - HTML/title/initial page setup can be associated with the logical window while
-  it is pending. Actual tab creation is deferred until the user explicitly
+  it is pending. Actual popup creation is deferred until the user explicitly
   approves the grouped request.
 - The FLEditor host uses its own approval-button click handler to synchronously
   attempt the pending `window.open()` calls. It must not defer those calls behind
@@ -267,41 +276,71 @@ the user's grouped authorization.
 
 ### 11.5 Remaining browser design details
 
-The grouped authorization behavior is approved, but the exact batch-sealing
-point is not yet finalized. The dialog must represent one complete group, not
-flash once for every `uiweb.create()` call. `uiweb.start()` is a natural
-possible boundary for the initial set of windows created before runtime start;
-windows requested after the runtime is already active would form a later group.
-Confirm this lifecycle rule before implementation rather than silently
-assuming it.
-
-The title setter is also not final: `uiweb.title(windowId, title)` is a
-proposal only. The confirmed behavior is the grouped list, preserving duplicate
-custom titles as separate windows, and deterministic `Window1`…`WindowN`
-fallback labels in creation order when no title is supplied.
+The grouped authorization behavior and batch-sealing rule are confirmed: `uiweb.start()` seals the initial group; later requests form subsequent groups, with additional requests joining an already visible pending dialog until the user acts. A title setter remains unconfirmed and must not be exposed as part of the public API without a separate decision. The dialog still uses deterministic `Window1`…`WindowN` fallback labels in creation order.
 
 ## 12. UIWeb browser/WASM proof of concept and validation targets
 
 The FLEditor/WASM implementation should demonstrate:
 
-1. A FlatL program requests multiple UIWeb windows without opening tabs before
+1. A FlatL program requests multiple UIWeb windows without opening popups before
    the user has authorized them.
 2. FLEditor displays one grouped dialog for all currently pending windows,
    with a scrollable list, total count, optional custom titles and deterministic
    `Window1`…`WindowN` fallback names.
-3. A single explicit approval action attempts to open all pending tabs; rejection
-   rejects the whole group. Browser-blocked tabs are reported and can be retried
+3. A single explicit approval action attempts to open all pending popup windows; rejection
+   rejects the whole group. Browser-blocked popups are reported and can be retried
    through a fresh user gesture.
-4. Each opened tab receives its own `MessageChannel` port and can exchange
+4. Each opened popup receives its own `MessageChannel` port and can exchange
    messages with the WASM host without a server, WebSocket, FLT1 or
    `BroadcastChannel`.
 5. A page-authored JavaScript listener calls `flat_emit()` and the event reaches
    the correct FlatL `task.spawnFor()` handler with the right `windowId` and
    payload.
-6. FlatL can issue `uiweb.html()`/`uiweb.eval()` commands to the correct tab, and
-   closing a tab or stopping UIWeb releases its bridge resources cleanly.
+6. FlatL can issue `uiweb.html()`/`uiweb.evaljs()` commands to the correct popup, and
+   closing a popup or stopping UIWeb releases its bridge resources cleanly.
 7. External unrelated websites are not treated as bridge-enabled UIWeb pages.
 
 The native desktop backend and browser/WASM backend may have different platform
 mechanics, but they must preserve the same FlatL-facing window, event and
 lifecycle contract wherever the host platform supports it.
+
+
+## 13. Browser host implementation checkpoint — Archive 680
+
+The first host-side vertical slice is implemented without exposing a FlatL
+native/API prematurely:
+
+- `docs/fleditor_site/js/fleditor-uiweb.js` provides the FLEditor browser host
+  owner. It allocates stable numeric window IDs, stores pending HTML, seals the
+  initial group at `start()`, batches later requests while the authorization
+  dialog is visible, and keeps blocked popup requests available for a fresh
+  user-gesture retry.
+- The **Open all windows** button invokes every `window.open('about:blank', …,
+  'popup,…')` synchronously in its click handler. No `await`, timer or deferred
+  callback is inserted before the popup calls. Browser policy may still block
+  individual windows.
+- Each popup receives a runtime/window-specific name token and loads
+  `fleditor-uiweb-popup.js`. The host validates the exact popup `WindowProxy`,
+  origin, nonce and same-origin document access before transferring a dedicated
+  `MessageChannel` port.
+- `docs/fleditor_site/js/fleditor-uiweb-popup.js` accepts a channel only from its
+  opener and only for the matching window ID and nonce. After connecting it
+  clears `window.opener`, so caller-authored page JavaScript cannot directly
+  access the FLEditor window. It supports initial HTML, `evaljs`, structured
+  result messages and page-authored `flat_emit(name, payload)` messages. The
+  page bridge is installed before caller HTML scripts execute.
+- Closing a popup reports source closure; closing one window releases only its
+  own port/window. Runtime stop closes all owned windows and rejects later
+  creation. Popup bootstrap and MessageChannel handshake timeouts are reported
+  as retryable failures. The browser host is instantiated lazily with no popup
+  or dialog side-effect when a FlatL program does not request UIWeb.
+- The authorization UI is a FLEditor-owned modal with a scrollable window list,
+  total count, group rejection and explicit retry for blocked popups. It does
+  not render caller HTML in an internal tab or iframe.
+
+This checkpoint is intentionally host-only. `flat_emit()` currently reaches
+an FLEditor host callback; it is **not yet** forwarded into the WASM runtime or
+`task.spawnFor()`. The next slice adds the FlatL/WASM command and event bridge,
+then verifies it end-to-end.
+
+Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke`.

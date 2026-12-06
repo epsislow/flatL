@@ -531,3 +531,32 @@ FLEditor WASM shares its Monitoring preference with allocator telemetry. When
 Monitoring is OFF, the allocator stats object is disabled and the memory
 snapshot reports `enabled:false`; when ON, allocation counters resume. The
 WASM task-history ring remains compiled only for `FLAT_WASM_BUILD`.
+
+
+## UIWeb browser host (implementation checkpoint)
+
+FLEditor now contains the first UIWeb browser-host slice. It is deliberately
+host-side only; the FlatL `uiweb` native API and WASM bridge are not yet exposed.
+
+The host creates logical numeric window IDs, gathers pre-start requests into
+one initial authorization group, and presents a FLEditor-owned modal listing
+the requested popup windows. The **Open all windows** button attempts every
+`window.open()` synchronously from its click handler. Popup blockers may still
+reject individual windows; blocked requests and popup/channel handshake
+failures remain available for retry from a new user gesture. The host never
+substitutes internal tabs or iframes.
+
+Every accepted popup gets its own `MessageChannel`. The popup bootstrap
+validates its opener and per-window nonce, then clears `window.opener`; the
+transferred channel becomes its only supported bridge back to FLEditor. It
+supports host-to-page HTML and JavaScript commands plus page-to-host
+`flat_emit(name, payload)` messages.
+The host validates the popup source and origin before transferring a port.
+Window close and runtime stop release their associated popup and channel
+resources. Programs that do not request UIWeb do not open windows or display
+the authorization dialog.
+
+Run `make fleditor-uiweb-smoke` for the deterministic browser-host protocol
+and lifecycle tests. At this checkpoint, `flat_emit()` reaches only the
+FLEditor host callback; forwarding events into WASM and `task.spawnFor()` is a
+separate upcoming implementation step.

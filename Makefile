@@ -318,7 +318,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
+.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -373,6 +373,7 @@ help:
 	@echo "  make fleditor-serve-forced         fleditor-stop, then serve"
 	@echo "  make fleditor-smoke                HTTP smoke (serve)"
 	@echo "  make fleditor-layout-smoke         layout smoke (Node)"
+	@echo "  make fleditor-uiweb-smoke          UIWeb popup/MessageChannel host smoke (Node)"
 	@echo "  make fleditor-monitoring-smoke     Monitoring panel contract smoke (Node)"
 	@echo "  make fleditor-theme-smoke          theme smoke (Node)"
 	@echo "  make fleditor-project-smoke        project UI smoke (Node)"
@@ -650,7 +651,7 @@ test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitorin
 	fleditor-networking-smoke fleditor-remote-tunnel-setup-smoke \
 	fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \
-	fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-test \
+	fleditor-examples-smoke fleditor-block-map-smoke fleditor-uiweb-smoke fleditor-wasm-test \
 	fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e
 	@$(call announce,test-mjs: all standalone FLEditor .mjs tests passed)
 	@$(call done_msg,test-mjs)
@@ -745,6 +746,14 @@ fleditor-smoke:
 fleditor-layout-smoke:
 	@$(call step_begin,fleditor-layout-smoke)
 	$(FLEDITOR_TEST_NODE) test/fleditor/layout_smoke.mjs
+	@$(call step_end)
+
+fleditor-uiweb-smoke:
+	@$(call step_begin,fleditor-uiweb-smoke)
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-uiweb.js
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor-uiweb-popup.js
+	$(FLEDITOR_TEST_NODE) --check docs/fleditor_site/js/fleditor.js
+	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_host_smoke.mjs
 	@$(call step_end)
 
 fleditor-shutdown-smoke:

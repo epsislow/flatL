@@ -1553,6 +1553,14 @@ body.fleditor-resize-active * {
 }
 
 .fleditor-shutdown-modal { width: min(640px, calc(100vw - 2rem)); max-height: min(88vh, 760px); overflow: auto; }
+.fleditor-uiweb-auth-modal { width: min(560px, calc(100vw - 2rem)); max-height: min(88vh, 760px); overflow: auto; }
+.fleditor-uiweb-auth-count { margin: 0; color: var(--fl-text); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.fleditor-uiweb-auth-list { display: flex; flex-direction: column; gap: 0.45rem; max-height: min(42vh, 360px); overflow: auto; margin: 0; padding: 0.15rem 0.2rem 0.15rem 1.5rem; }
+.fleditor-uiweb-auth-list li { padding: 0.45rem 0.55rem; border: 1px solid var(--fl-border); border-radius: 5px; background: var(--fl-bg); }
+.fleditor-uiweb-auth-list li strong, .fleditor-uiweb-auth-list li span { display: block; overflow-wrap: anywhere; }
+.fleditor-uiweb-auth-list li strong { font-size: 0.88rem; font-weight: 600; }
+.fleditor-uiweb-auth-list li span { margin-top: 0.12rem; color: var(--fl-text-muted); font-size: 0.75rem; }
+
 .fleditor-shutdown-tasks { margin: 0; color: var(--fl-text-muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .fleditor-io-btn--danger { border-color: var(--fl-error); color: var(--fl-error); }
 .fleditor-io-btn--danger:hover { background: color-mix(in srgb, var(--fl-error) 12%, transparent); }

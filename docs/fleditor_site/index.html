@@ -553,6 +553,19 @@
       </div>
     </form>
   </dialog>
+  <dialog id="uiwebAuthModal" class="fleditor-io-modal fleditor-uiweb-auth-modal" aria-labelledby="uiwebAuthTitle">
+    <div class="fleditor-io-form">
+      <h2 id="uiwebAuthTitle" class="fleditor-io-title">UIWeb — authorize popup windows</h2>
+      <p class="fleditor-io-hint">The FlatL program wants to open these windows in separate browser popups. Your browser may still block some popups according to its settings.</p>
+      <p id="uiwebAuthCount" class="fleditor-uiweb-auth-count" aria-live="polite">0 windows requested</p>
+      <ul id="uiwebAuthList" class="fleditor-uiweb-auth-list" aria-label="Requested popup windows"></ul>
+      <p id="uiwebAuthStatus" class="fleditor-io-hint" aria-live="polite"></p>
+      <div class="fleditor-io-actions">
+        <button type="button" id="uiwebAuthCancel" class="fleditor-io-btn">Reject</button>
+        <button type="button" id="uiwebAuthOpen" class="fleditor-io-btn fleditor-io-btn--primary">Open all windows</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="shutdownModal" class="fleditor-io-modal fleditor-shutdown-modal" aria-labelledby="shutdownModalTitle">
     <div class="fleditor-io-form">
       <h2 id="shutdownModalTitle" class="fleditor-io-title">Graceful shutdown in progress</h2>
@@ -1003,6 +1016,7 @@
   <script src="js/fleditor-settings.js?v=remote-udp-tunnel-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
-  <script src="js/fleditor.js?v=86"></script>
+  <script src="js/fleditor-uiweb.js?v=1"></script>
+  <script src="js/fleditor.js?v=87"></script>
 </body>
 </html>

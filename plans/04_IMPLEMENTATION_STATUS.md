@@ -4158,11 +4158,11 @@ remains unverified in this environment.
   No MQ runtime code or public native API has been implemented yet.
 
 
-## UIWeb architecture checkpoint — Plan 152 (2026-12-04)
+## Historical UIWeb architecture checkpoint — Plan 152 (2026-12-04; superseded by Archives 678–679)
 
 The initial `uiweb` architecture is documented in Plan 152 as a design-only
-checkpoint. The user explicitly decided that UIWeb implementation must come
-after MQ V1 (Plan 151), not before it. No UIWeb runtime, API, backend or tests
+checkpoint. At that checkpoint, the user had decided that UIWeb implementation should come
+after MQ V1 (Plan 151). This sequencing decision was later superseded by Archive 678, which made UIWeb the next focus. No UIWeb runtime, API, backend or tests
 are implemented in this checkpoint.
 
 The approved direction is one explicit UI runtime/thread managing multiple
@@ -4175,7 +4175,7 @@ custom page events. Both are delivered through existing `task.spawnFor()`
 with source kind `uiweb`. Native callbacks hand off copied event data and do not
 execute VM code or synchronously wait for worker tasks.
 
-The Plan 152 checkpoint now also records the FLEditor/WASM browser backend:
+The initial Plan 152 checkpoint also recorded a FLEditor/WASM browser backend:
 separate tabs (not iframes), one `MessageChannel` per tab, and host-mediated
 page ↔ WASM ↔ FlatL event/command routing without a server, FLT1, WebSocket or
 `BroadcastChannel`. Because WASM initialization is asynchronous and the Run
@@ -4188,20 +4188,18 @@ count, uses caller-provided titles when present and otherwise assigns
 reported and retriable; approval does not guarantee every tab opens. External
 unrelated sites are not bridge-enabled.
 
-Next implementation work remains MQ V1 from Plan 151. Only after MQ V1 is
-implemented and validated should UIWeb V1 begin, following the expanded Plan 152.
+That sequencing and the tab-based browser wording are historical only; the
+current approved direction is recorded in Archives 678–679 and the current
+Plan 152.
 
 
 ## UIWeb browser/WASM lifecycle clarification — Archive 586 (2026-12-04)
 
-Plan 152 now distinguishes the native desktop GUI-thread backend from the
-FLEditor/WASM browser backend. The browser backend uses the browser event loop
-and the direct JavaScript ↔ WASM bridge; it must not create a native GUI thread.
-No tab or grouped authorization dialog appears unless the FlatL program actually
-requests UIWeb windows. `uiweb.create()` creates a pending logical window;
-FLEditor opens tabs only from the user's grouped approval click, using that
-click's transient browser activation. Each successful tab receives its own
-`MessageChannel`.
+The initial browser lifecycle clarification distinguished the native desktop
+GUI-thread backend from the FLEditor/WASM browser event loop and direct
+JavaScript ↔ WASM bridge. The then-proposed tab-based popup handling is now
+superseded: current Plan 152 requires separate popup-window requests, one
+`MessageChannel` per popup, and grouped authorization from the user's click.
 
 The grouped approval behavior, scrollable list, total count, optional custom
 titles, deterministic `Window1`…`WindowN` fallback, whole-group rejection and
@@ -4862,3 +4860,55 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - `make -j2` passed. An actual `make fleditor-wasm` attempt could not run in this environment because `emcc` is not installed; therefore the warning fix still needs confirmation in the user's Emscripten build.
 - Updated Plan 152 and the plans index to reflect the user's latest direction: UIWeb is now the next focus, beginning with the FLEditor/WASM browser backend. This supersedes the earlier sequencing preference to finish MQ V1 before starting UIWeb. UIWeb event delivery remains directly integrated with `task.spawnFor()` and does not depend on MQ.
 - No UIWeb runtime/API implementation is claimed in this archive; this is the warning fix plus an explicit project-priority checkpoint.
+
+
+## Archive 679 — UIWeb V1 architecture confirmation
+
+- Confirmed the special logical FlatL UI Task as the intended execution context
+  for UI setup and lifecycle calls such as `uiweb.create()` and `uiweb.start()`.
+  The UI Task is not assumed to be a one-to-one OS thread: native backends must
+  dispatch through the platform-required UI event loop, while WASM uses the
+  browser main-thread host bridge.
+- Confirmed one common FlatL API for native and WASM, with numeric `windowId`
+  handles and explicit targeting for every window operation. The JavaScript
+  execution API is `uiweb.evaljs(windowId, javascript)`; there is no implicit
+  active window.
+- Confirmed that FLEditor/WASM requests separate popup windows via
+  `window.open()`; internal tabs and iframes are not substitutes. FLEditor
+  displays one grouped authorization modal listing all pending windows and an
+  **Open all windows** action that attempts the popup calls synchronously in
+  the click handler. Browser popup policy may still block or redirect opens,
+  so per-window failures and fresh-gesture retry are required.
+- Confirmed authorization batching: `uiweb.start()` seals the initial group;
+  later requests form subsequent groups, with new requests joining an already
+  visible pending dialog until the user acts.
+- Updated Plan 152 and its plans index. This is a design/architecture update
+  only; no UIWeb runtime or backend implementation is claimed.
+
+
+## Archive 680 — UIWeb FLEditor browser host first slice
+
+- Implemented the FLEditor-side UIWeb host owner with numeric per-runtime
+  `windowId` handles, lazy startup, initial authorization-group sealing and
+  later pending-group batching.
+- Added the FLEditor-owned grouped authorization modal. Its **Open all windows**
+  click handler calls `window.open()` synchronously for each requested popup;
+  blocked popups remain pending for an explicit fresh-gesture retry. Rejection
+  rejects the whole current group. Popup bootstrap and channel-handshake timeouts
+  are also surfaced as retryable failures.
+- Added the popup bootstrap and one `MessageChannel` per popup. The host checks
+  the exact popup source, origin, per-window nonce and same-origin document
+  access before transferring the port.
+- Added host-to-popup HTML/`evaljs` routing, page-to-host `flat_emit()` event
+  transport, popup closure handling and runtime cleanup. The popup clears
+  `window.opener` after channel setup so page JavaScript uses only its private
+  MessageChannel to communicate with FLEditor. FLEditor initializes
+  the host without opening anything; programs that do not request UIWeb have no
+  popup/dialog side effects.
+- This is not yet the FlatL `uiweb` API or WASM bridge: host events currently
+  terminate at an FLEditor callback. `task.spawnFor()` delivery, the WASM
+  command bridge and native desktop WebView backend remain future slices.
+- Added `make fleditor-uiweb-smoke` with fake-window/MessageChannel lifecycle
+  tests and popup bootstrap protocol tests; extended the FLEditor serve smoke.
+- Validation: `make fleditor-uiweb-smoke` and `make fleditor-smoke` passed.
+- See [Plan 152](152_UIWEB_DESIGN.md), section 13.

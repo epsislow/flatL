@@ -1,4 +1,4 @@
-/* global FlatLModule, CodeMirror, Terminal, FleditorProject, FleditorProjectArchive, FleditorLayout, FleditorHex, FleditorHexGrid, FleditorTextFormat, FleditorCsvParse, FleditorCsvGrid, FleditorJsonlParse, FleditorJsonlAdvFilter, FleditorJsonlUi, FleditorTheme, FleditorSettings, FleditorBlockAnalyzer, FleditorCodeMap */
+/* global FlatLModule, CodeMirror, Terminal, FleditorProject, FleditorProjectArchive, FleditorLayout, FleditorHex, FleditorHexGrid, FleditorTextFormat, FleditorCsvParse, FleditorCsvGrid, FleditorJsonlParse, FleditorJsonlAdvFilter, FleditorJsonlUi, FleditorTheme, FleditorSettings, FleditorBlockAnalyzer, FleditorCodeMap, FleditorUiWebHost */
 (function () {
   'use strict';
 
@@ -7258,6 +7258,22 @@
   }
 
   async function boot() {
+    const uiwebHost = new FleditorUiWebHost({
+      window: window,
+      document: document,
+      dialog: document.getElementById('uiwebAuthModal'),
+      list: document.getElementById('uiwebAuthList'),
+      count: document.getElementById('uiwebAuthCount'),
+      status: document.getElementById('uiwebAuthStatus'),
+      openButton: document.getElementById('uiwebAuthOpen'),
+      cancelButton: document.getElementById('uiwebAuthCancel'),
+      popupScriptUrl: 'js/fleditor-uiweb-popup.js',
+      onEvent: function (event) {
+        // The FlatL/WASM event-source bridge is added in the next UIWeb slice.
+        if (window.console && console.debug) console.debug('[UIWeb event]', event.windowId, event.name);
+      },
+    });
+    window.fleditorUiWebHost = uiwebHost;
     initIoModal();
     initUnsavedModal();
     initDeleteModal();
