@@ -29,6 +29,9 @@
 #include "flat_sync.h"
 #include "flat_scheduler_sync.h"
 #include "flat_native_plugin.h"
+#ifndef FLAT_WASM_BUILD
+#include "flat_uiweb_native.h"
+#endif
 
 #include <stdlib.h>
 #include <errno.h>
@@ -8333,7 +8336,7 @@ static int runtime_task_native_uiweb_create(void *user, uint64_t task_id, uint64
     *out_window_id = (uint64_t)(unsigned)id;
     return 0;
 #else
-    (void)out_window_id; return -1;
+    return flat_uiweb_native_create(out_window_id);
 #endif
 }
 static int runtime_task_native_uiweb_start(void *user, uint64_t task_id, uint64_t *out_ui_id) {
@@ -8343,7 +8346,8 @@ static int runtime_task_native_uiweb_start(void *user, uint64_t task_id, uint64_
     if (!out_ui_id || flat_wasm_uiweb_host_start() != 0) return -1;
     *out_ui_id = 1; return 0;
 #else
-    (void)out_ui_id; return -1;
+    if (!out_ui_id || flat_uiweb_native_start() != 0) return -1;
+    *out_ui_id = 1; return 0;
 #endif
 }
 static int runtime_task_native_uiweb_html(void *user, uint64_t task_id, uint64_t window_id, const char *html) {
@@ -8352,7 +8356,7 @@ static int runtime_task_native_uiweb_html(void *user, uint64_t task_id, uint64_t
     if (window_id > UINT32_MAX) return -1;
     return flat_wasm_uiweb_host_html((uint32_t)window_id, html);
 #else
-    (void)window_id; (void)html; return -1;
+    return flat_uiweb_native_html(window_id, html);
 #endif
 }
 static int runtime_task_native_uiweb_title(void *user, uint64_t task_id, uint64_t window_id, const char *title) {
@@ -8361,7 +8365,7 @@ static int runtime_task_native_uiweb_title(void *user, uint64_t task_id, uint64_
     if (window_id > UINT32_MAX) return -1;
     return flat_wasm_uiweb_host_title((uint32_t)window_id, title);
 #else
-    (void)window_id; (void)title; return -1;
+    return flat_uiweb_native_title(window_id, title);
 #endif
 }
 static int runtime_task_native_uiweb_evaljs(void *user, uint64_t task_id, uint64_t window_id, const char *javascript) {
@@ -8370,7 +8374,7 @@ static int runtime_task_native_uiweb_evaljs(void *user, uint64_t task_id, uint64
     if (window_id > UINT32_MAX) return -1;
     return flat_wasm_uiweb_host_evaljs((uint32_t)window_id, javascript);
 #else
-    (void)window_id; (void)javascript; return -1;
+    return flat_uiweb_native_evaljs(window_id, javascript);
 #endif
 }
 static int runtime_task_native_uiweb_close(void *user, uint64_t task_id, uint64_t window_id) {
@@ -8379,7 +8383,7 @@ static int runtime_task_native_uiweb_close(void *user, uint64_t task_id, uint64_
     if (window_id > UINT32_MAX) return -1;
     return flat_wasm_uiweb_host_close((uint32_t)window_id);
 #else
-    (void)window_id; return -1;
+    return flat_uiweb_native_close(window_id);
 #endif
 }
 static int runtime_task_native_uiweb_stop(void *user, uint64_t task_id, uint64_t ui_id) {
@@ -8403,7 +8407,25 @@ static int runtime_task_native_uiweb_stop(void *user, uint64_t task_id, uint64_t
     if (woke) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
     return 0;
 #else
-    (void)runtime; return -1;
+    {
+        FlatTaskRecord *task;
+        int woke = 0;
+        int stop_rc = flat_uiweb_native_stop();
+        if (stop_rc != 0 || !runtime) return -1;
+        runtime_lock(runtime);
+        for (task = runtime->tasks; task; task = task->next) {
+            if (task->waiting_uiweb && task->state == FLAT_TASK_WAITING &&
+                !task->cleanup_owned && !task->dispatch.worker_owned) {
+                task->waiting_uiweb = 0;
+                RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+                (void)runtime_dispatch_wake_locked(runtime, task);
+                woke = 1;
+            }
+        }
+        runtime_unlock(runtime);
+        if (woke) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+        return 0;
+    }
 #endif
 }
 static int runtime_task_native_uiweb_state(void *user, uint64_t task_id, uint64_t ui_id, int *out_state) {
@@ -8411,7 +8433,7 @@ static int runtime_task_native_uiweb_state(void *user, uint64_t task_id, uint64_
 #ifdef FLAT_WASM_BUILD
     *out_state = flat_wasm_uiweb_host_state(); return *out_state < 0 ? -1 : 0;
 #else
-    return -1;
+    return flat_uiweb_native_state(out_state);
 #endif
 }
 static int runtime_task_native_uiweb_wait(void *user, uint64_t task_id, uint64_t ui_id) {
@@ -9906,6 +9928,11 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
             runtime->lifecycle != FLAT_RUNTIME_STOPPED);
     runtime_unlock(runtime);
     if (busy) return -1;
+#ifndef FLAT_WASM_BUILD
+    /* The optional native UI backend owns OS threads and WebView instances.
+     * Always stop/join it before releasing the FlatRuntime it may reference. */
+    flat_uiweb_native_shutdown();
+#endif
 
 #ifndef FLAT_RUNTIME_DISABLE_TCP
     if (runtime->virtual_tcp) {

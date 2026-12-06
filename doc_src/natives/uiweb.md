@@ -2,8 +2,9 @@
 
 `uiweb` exposes a small, explicit multi-window WebView interface to FlatL tasks.
 The V1 public API is shared by the planned native desktop backend and the
-FLEditor/WASM backend. **At this implementation checkpoint, only FLEditor/WASM
-is linked; native desktop WebView backends are not implemented yet.**
+FLEditor/WASM backend. **At this implementation checkpoint, FLEditor/WASM is the only complete backend.
+The Windows/WebView2 native backend is being developed as an optional feature;
+Linux/WebKitGTK and macOS/WKWebView remain planned.**
 
 Declare the module in each source file that uses it:
 
@@ -97,9 +98,15 @@ window does not stop the UI runtime or close other windows.
 | Host | Status |
 |---|---|
 | FLEditor/WASM | Implemented popup and sandboxed embedded iframe hosts, settings, and FlatL native bridge |
-| Windows native | Planned WebView2 backend; not yet linked |
+| Windows native | In design/foundation; optional WebView2 backend planned |
 | Linux native | Planned WebKitGTK backend; not yet linked |
 | macOS native | Planned WKWebView backend; not yet linked |
+
+The ordinary native build does not link WebView2, WebKitGTK or other native WebView
+libraries. The planned Windows backend will be opt-in and use the upstream
+`webview/webview` C/C++ abstraction over WebView2. Windows requires a
+C++14-capable toolchain and the Microsoft Edge WebView2 Runtime. See
+[Plan 153](../../plans/153_UIWEB_NATIVE_WINDOWS_WEBVIEW2.md).
 
 The WASM build does not link WebView2, WebKitGTK or other native WebView
 libraries. It uses the browser's JavaScript, sandboxed iframe, popup and
@@ -126,3 +133,33 @@ In this example, `#uiTask` is created with `task.spawnUi()`. The scheduler
 records the dedicated role and enforces one UI Task per runtime. It is a
 logical FlatL task role; platform-specific UI thread affinity remains the
 responsibility of the native WebView backend.
+
+## Native backend status
+
+The native runtime calls an internal platform backend contract declared in
+`include/flat_uiweb_native.h`. The default build links a disabled stub: it does
+not create threads, windows, or GUI resources, and reports that the native
+backend is not enabled. This keeps ordinary `flvm` builds independent of
+WebView2 and C++ dependencies. The Windows adapter is being implemented as an
+optional backend; do not treat native `uiweb` as available until that backend
+is built and enabled. FLEditor/WASM behavior is unchanged.
+
+### Windows adapter implementation status
+
+The optional Windows adapter source now exists at
+`src/platform/flat_uiweb_native_windows.cpp`. It creates each WebView instance
+on its owning thread, runs the WebView message loop there, and uses the
+WebView dispatch mechanism for commands from FlatL tasks. It supports initial
+and dynamic windows, HTML/title/JavaScript updates, close, stop and wait.
+
+The adapter is not yet linked into the normal `flvm` target. The default
+backend remains the disabled stub until the opt-in build integration and
+native runtime event ingress are completed. The native `uiweb.stop(ui)` path
+now joins the native backend and wakes the waiting UI Task; runtime destruction
+also invokes backend shutdown before releasing runtime resources.
+
+The focused `make test-uiweb-native-manager-mock` target tests manager lifecycle
+against a mock WebView API; it does not replace a real MSYS2/WebView2 build or
+GUI test. On Windows, `make uiweb-native-windows-compile` checks the real
+upstream WebView and WebView2 headers and compiles the adapter object without
+linking it into `flvm`.

@@ -509,3 +509,8 @@ The FLEditor host now supports two explicit modes selected in Settings: `Embedde
 The new `uiweb.title(windowId, title)` native sets the explicit window title. FLEditor uses this value for embedded tabs and panel headers and updates the popup document title in Popup mode. Preferences persist in localStorage and are snapshotted for the next run; changing Settings does not switch the presentation mode of an active session.
 
 Embedded iframes use a sandbox with scripts and forms enabled but without `allow-same-origin`. Their opaque origin is expected; the parent transfers a dedicated `MessageChannel` only to the exact iframe window. The same per-window bridge carries HTML, evaljs, title and `flat_emit` events.
+
+
+## 14. Native Windows backend foundation (Archive 686)
+
+Plan 153 selects upstream `webview/webview` as the optional Windows WebView2 abstraction. The FlatL UI Task remains logical; native WebView instances own dedicated UI/STA threads and accept cross-thread commands through the library dispatch API. No native WebView dependency is added to the default build or WASM. The actual C++ adapter, Makefile opt-in and Windows validation are still pending.

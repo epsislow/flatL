@@ -5018,3 +5018,38 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Updated the two-window example, FLEditor copy, UIWeb documentation and Plan 152.
 - Added host tests for embedded iframe handshake, sandbox flags, isolated channels, HTML/evaljs/title routing, desktop tabs/panels, mobile tabs, close cleanup, and persisted settings.
 - Browser tests use deterministic fake DOM/MessageChannel objects; no real browser automation or Emscripten link is claimed in this environment.
+
+
+### Archive 686 — UIWeb Native Windows Backend Foundation
+
+- Established Plan 153 for the optional Windows/WebView2 backend using upstream `webview/webview`.
+- Documented the native thread-affinity model, per-window UI threads, command dispatch, event ingress, dependency boundary and validation plan.
+- Updated `doc_src/natives/uiweb.md` and Plan 152.
+- No WebView dependency or native backend code is linked yet; standard native and WASM builds remain unchanged.
+
+### Archive 687 — UIWeb native backend ABI boundary
+
+- Added a platform-neutral C ABI for native UIWeb backends.
+- Added an inert default stub so ordinary native builds remain free of WebView2/C++ dependencies.
+- Routed non-WASM runtime UIWeb callbacks through the new backend contract.
+- Added focused FLVM case 171 for disabled-backend behavior.
+- Windows WebView2 adapter and real Windows validation remain pending.
+
+### Archive 688 — UIWeb Windows adapter manager
+
+- Added `src/platform/flat_uiweb_native_windows.cpp` using the upstream
+  `webview::webview` API. Each WebView is created, run, dispatched to and
+  destroyed on its owning thread; FlatL commands are marshalled with
+  `dispatch()`.
+- Implemented logical window registration before `start()`, dynamic window
+  creation after start, initial HTML/title, JavaScript evaluation, individual
+  close, stop/wait/join, state and per-window close notifications.
+- Native `uiweb.stop(ui)` now wakes the UI Task after backend stop/join, and
+  `flat_runtime_destroy()` shuts down the native backend before releasing the
+  runtime.
+- Added `test-uiweb-native-manager-mock` for deterministic manager lifecycle
+  coverage and `uiweb-native-windows-compile` for compiling against real
+  WebView/WebView2 headers on Windows.
+- The C++ adapter is not yet linked into `flvm`; opt-in build integration,
+  native FlatRuntime event ingress for `flat_emit()`, and real Windows/MSYS2
+  WebView2 validation remain pending.

@@ -249,7 +249,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_runtime.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_runtime.c src/platform/flat_uiweb_native_stub.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -2279,3 +2279,29 @@ test-mq-concurrent-timed-receivers: $(FLVM_TEST_COMMON_OBJ)
 test-mq-timeout-delivery-race: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/226_mq_timeout_delivery_race/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Backend-manager contract test. The mock WebView implementation exercises
+# thread ownership/lifecycle without requiring Windows or the WebView2 runtime.
+.PHONY: test-uiweb-native-manager-mock
+test-uiweb-native-manager-mock:
+	@mkdir -p $(BINDIR)
+	$(CXX) -std=c++14 -Wall -Wextra -Werror -pthread -Iinclude -Itest/uiweb/mock_webview \
+		-D_WIN32 -DFLAT_UIWEB_WINDOWS_BACKEND \
+		src/platform/flat_uiweb_native_windows.cpp \
+		test/uiweb/native_windows_manager_mock_test.cpp \
+		-o $(BINDIR)/uiweb-native-manager-mock-test
+	$(BINDIR)/uiweb-native-manager-mock-test
+
+# Compile-only check for the optional real Windows adapter. This does not link
+# the adapter into flvm; opt-in runtime wiring is a separate step.
+WEBVIEW_ROOT ?= external/webview
+WEBVIEW2_INCLUDE ?= external/webview2/build/native/include
+.PHONY: uiweb-native-windows-compile
+uiweb-native-windows-compile:
+	@test "$(OS)" = "Windows_NT" || { echo "UIWeb Windows adapter requires a Windows/MSYS2 toolchain" >&2; exit 2; }
+	@test -f "$(WEBVIEW_ROOT)/core/include/webview/webview.h" || { echo "missing webview/webview.h; set WEBVIEW_ROOT to webview/webview 0.12.0" >&2; exit 2; }
+	@test -f "$(WEBVIEW2_INCLUDE)/WebView2.h" || { echo "missing WebView2.h; set WEBVIEW2_INCLUDE to the extracted WebView2 SDK include directory" >&2; exit 2; }
+	@mkdir -p $(BINDIR)
+	$(CXX) -std=c++14 -Wall -Wextra -Werror -Iinclude -I$(WEBVIEW_ROOT)/core/include -I$(WEBVIEW2_INCLUDE) \
+		-D_WIN32 -DFLAT_UIWEB_WINDOWS_BACKEND -c src/platform/flat_uiweb_native_windows.cpp \
+		-o $(BINDIR)/flat_uiweb_native_windows.o

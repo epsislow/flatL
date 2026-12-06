@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 176
+desc = "native UIWeb backend contract is safe and deterministic when optional backend is disabled"
+kind = "exec"
+cmd = "gcc -std=c11 -Wall -Wextra -Werror -I{root}/include -o {tmp}/uiweb_native_backend_contract {root}/test/cases/flvm/171_uiweb_native_backend_contract/native_backend_contract_test.c {root}/src/platform/flat_uiweb_native_stub.c && {tmp}/uiweb_native_backend_contract"
+expect_exit = 0
+stdout_contains = "uiweb-native-backend-contract-ok disabled=clean"
