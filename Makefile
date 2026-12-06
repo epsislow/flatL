@@ -119,7 +119,8 @@ RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mo
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
-MAKE_REC = $(MAKE) V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
+MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
+	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
 	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes)
 
 ifeq ($(V),1)
@@ -154,6 +155,36 @@ PORT_SRC = src/port/flat_port_win.c
 else
 EXEEXT =
 PORT_SRC = src/port/flat_port_posix.c
+endif
+
+# Optional native UIWeb backend. The default build remains C-only and links
+# the disabled stub. The native WebView2 adapter is currently implemented
+# only for Windows/MSYS2; other platforms fail at Makefile evaluation when
+# UIWEB=1 is requested. Both configurations produce the same bin/flvm[.exe]
+# paths; the config stamp below forces relinking when UIWEB changes.
+UIWEB ?= 0
+WEBVIEW_ROOT ?= external/webview
+WEBVIEW2_INCLUDE ?= external/webview2/build/native/include
+UIWEB_STUB_SRC = src/platform/flat_uiweb_native_stub.c
+UIWEB_NATIVE_OBJ =
+UIWEB_NATIVE_LIBS =
+ifeq ($(OS),Windows_NT)
+  UIWEB_PLATFORM = windows
+else
+  UIWEB_PLATFORM = $(shell uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+  ifeq ($(strip $(UIWEB_PLATFORM)),)
+    UIWEB_PLATFORM = unknown
+  endif
+endif
+ifeq ($(UIWEB),1)
+  ifneq ($(OS),Windows_NT)
+    $(error uiweb not yet implemented on platform=$(UIWEB_PLATFORM))
+  endif
+  UIWEB_STUB_SRC =
+  UIWEB_NATIVE_OBJ = $(BINDIR)/flat_uiweb_native_windows.o
+  UIWEB_NATIVE_LIBS = -lstdc++ -ladvapi32 -lole32 -lshell32 -lshlwapi -luser32 -lversion
+else ifneq ($(UIWEB),0)
+  $(error UIWEB must be 0 or 1)
 endif
 STR_SRC = src/common/flat_str.c
 PORT_LIB = $(STR_SRC) $(PORT_SRC)
@@ -249,7 +280,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_runtime.c src/platform/flat_uiweb_native_stub.c src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_runtime.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -271,10 +302,10 @@ VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtim
 FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
-FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC))
+FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC)) $(UIWEB_NATIVE_OBJ)
 FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o
 
 $(FLVM_TEST_OBJDIR):
@@ -328,7 +359,10 @@ help:
 	@echo "  make all          bin/flc, bin/flvm, bin/flatl, bin/run_tests, bin/port_check, … + fixtures"
 	@echo "  make tools        bin/flc, bin/flvm, bin/flatl, bin/mkfb, bin/fbdump"
 	@echo "  make fbdump       bytecode disassembler only"
-	@echo "  make flvm         rebuild VM only"
+	@echo "  make flvm         rebuild VM only (same bin/flvm[.exe] in both modes)"
+	@echo "  make UIWEB=1 flvm enable native Windows WebView2 in that same flvm executable"
+	@echo "  make UIWEB=0 flvm build the standard C-only flvm executable (default)"
+	@echo "  UIWEB=0|1 selects the backend; both modes use the same bin/flvm[.exe] path"
 	@echo "  make flc          rebuild compiler only"
 	@echo "  make flat-tunnel-relay  build standalone native FLT1 WebSocket relay service (POSIX)"
 	@echo "  make raw-tcp-echo-demo  build POSIX two-process TCP echo demonstration host"
@@ -419,7 +453,7 @@ RAW_TCP_DEMO_TARGET = $(BINDIR)/raw_tcp_echo_demo$(EXEEXT)
 raw-tcp-echo-demo: $(RAW_TCP_DEMO_TARGET)
 $(BINDIR)/raw_tcp_echo_demo$(EXEEXT): examples/native_host/raw_tcp_echo_demo_host.c $(FLVM_TEST_COMMON_OBJ) | $(BINDIR)
 	@$(call step_begin,raw-tcp-echo-demo)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 else
 RAW_TCP_DEMO_TARGET =
@@ -433,7 +467,7 @@ RAW_UDP_DEMO_TARGET = $(BINDIR)/raw_udp_request_reply_demo$(EXEEXT)
 raw-udp-request-reply-demo: $(RAW_UDP_DEMO_TARGET)
 $(BINDIR)/raw_udp_request_reply_demo$(EXEEXT): examples/native_host/raw_udp_request_reply_demo_host.c $(FLVM_TEST_COMMON_OBJ) | $(BINDIR)
 	@$(call step_begin,raw-udp-request-reply-demo)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $@ $< $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 else
 RAW_UDP_DEMO_TARGET =
@@ -516,9 +550,15 @@ ensure-libz-1:
 		echo OK; \
 	fi
 
-$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) | $(BINDIR) $(ENSURE_LIBZ_1)
+# Keep one output path for both modes. Update the stamp at Makefile-parse time
+# only when the selected backend changes, so switching UIWEB relinks the same
+# executable without forcing a relink on every ordinary `make flvm` invocation.
+UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
+$(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; if ! cmp -s "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
+
+$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
-	$(CC) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math_trig.so: $(PLUGIN_TRIG_SRCS) | $(BINDIR)
@@ -566,9 +606,9 @@ $(BINDIR)/fbdump$(EXEEXT): $(FBDUMP_SRCS) | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $(FBDUMP_SRCS) $(LDFLAGS) -lm
 	@$(call step_end)
 
-$(BINDIR)/flatl$(EXEEXT): $(FLATL_SRC) | $(BINDIR) $(ENSURE_LIBZ_1)
+$(BINDIR)/flatl$(EXEEXT): $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flatl)
-	$(CC) $(CFLAGS) -o $@ $(FLATL_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $@ $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/mkfb$(EXEEXT): src/mkfb/main.c $(FB_TOOL_SRC) | $(BINDIR)
@@ -920,129 +960,129 @@ test-native-registry-concurrency: $(PLUGIN_TARGET) $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_PLUGIN_DIR)" || (echo "TEST_PLUGIN_DIR is required" >&2; exit 2)
 	@mkdir -p "$(TEST_PLUGIN_DIR)"
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_list.so test/cases/flvm/013_native_registry_concurrency/bad_plugin.c
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/013_native_registry_concurrency/native_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/013_native_registry_concurrency/native_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the public FlatRuntime -> real VM execution boundary.
 .PHONY: test-runtime-run-integration
 test-runtime-run-integration: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/015_runtime_lifecycle/runtime_run_integration_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/015_runtime_lifecycle/runtime_run_integration_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for sequential VM lifecycle reuse within one FlatRuntime.
 .PHONY: test-runtime-reuse
 test-runtime-reuse: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/017_runtime_reuse/runtime_reuse_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/017_runtime_reuse/runtime_reuse_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the owned FlatVm handle and bytecode/config snapshots.
 .PHONY: test-vm-owned-lifecycle
 test-vm-owned-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/018_vm_owned_lifecycle/vm_owned_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/018_vm_owned_lifecycle/vm_owned_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for cooperative FlatVm instruction-budget stepping/resume.
 .PHONY: test-vm-stepping
 test-vm-stepping: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/019_vm_stepping/vm_stepping_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/019_vm_stepping/vm_stepping_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for stepping through nested calls, loops and panic recovery.
 .PHONY: test-vm-stepping-control-flow
 test-vm-stepping-control-flow: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/020_vm_stepping_control_flow/vm_stepping_control_flow_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/020_vm_stepping_control_flow/vm_stepping_control_flow_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatVm terminal failures and destruction at a yield boundary.
 .PHONY: test-vm-failure-lifecycle
 test-vm-failure-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/021_vm_failure_lifecycle/vm_failure_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/021_vm_failure_lifecycle/vm_failure_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the first single-threaded cooperative FlatTask scheduler.
 .PHONY: test-cooperative-task-scheduler
 test-cooperative-task-scheduler: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/schedule/022_cooperative_task_scheduler/cooperative_task_scheduler_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/schedule/022_cooperative_task_scheduler/cooperative_task_scheduler_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for cooperative task wait/wakeup and safe-point cancellation.
 .PHONY: test-task-wait-cancel
 test-task-wait-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/023_task_wait_cancel/task_wait_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/023_task_wait_cancel/task_wait_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL task.spawn / task.wait native calls.
 .PHONY: test-task-native-integration
 test-task-native-integration: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/024_task_native_integration/task_native_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/024_task_native_integration/task_native_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for scheduler-managed task.sleep() and WebSocket request/ACK retries.
 .PHONY: test-task-sleep
 test-task-sleep: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/101_task_sleep/task_sleep_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/101_task_sleep/task_sleep_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Loopback WebSocket request/ACK protocol integration test.
 .PHONY: test-websocket-request-ack
 test-websocket-request-ack: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/102_websocket_request_ack/websocket_request_ack_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/102_websocket_request_ack/websocket_request_ack_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for block-scoped panic .any inside a spawned task VM.
 .PHONY: test-task-panic-any
 test-task-panic-any: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/057_task_panic_block_any/task_panic_any_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/057_task_panic_block_any/task_panic_any_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for task.spawn positional argument binding to named block parameters.
 .PHONY: test-task-spawn-args
 test-task-spawn-args: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/025_task_spawn_arguments/task_spawn_arguments_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/025_task_spawn_arguments/task_spawn_arguments_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for runtime-owned Channel storage, value-copy semantics and transactions.
 .PHONY: test-mq-core
 test-mq-core: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/179_mq_core/mq_core_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/179_mq_core/mq_core_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-runtime
 test-mq-runtime: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/180_mq_runtime_registry/mq_runtime_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/180_mq_runtime_registry/mq_runtime_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-channels
 test-runtime-channels: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/026_runtime_channels/runtime_channels_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/026_runtime_channels/runtime_channels_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for Channel event logging and task-held Channel lifetime.
 .PHONY: test-channel-lifecycle
 test-channel-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/028_channel_lifecycle/channel_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/028_channel_lifecycle/channel_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL Channel natives shared across cooperative tasks.
 .PHONY: test-channel-native
 test-channel-native: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/027_channel_native/channel_native_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/027_channel_native/channel_native_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # One-shot cooperative runner used by FLEditor WASM: root Task + scheduler + cleanup.
 .PHONY: test-runtime-scheduled-execution
 test-runtime-scheduled-execution: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/056_wasm_runtime_task_runner/runtime_scheduled_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/056_wasm_runtime_task_runner/runtime_scheduled_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for a contended Channel lock, scheduler WAITING, and retrying OP_NATIVE.
 .PHONY: test-channel-lock-contention
 test-channel-lock-contention: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/029_channel_lock_contention/channel_lock_contention_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/029_channel_lock_contention/channel_lock_contention_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Stress runtime task scheduling and independent Channel storage.
 .PHONY: test-runtime-task-stress
 test-runtime-task-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/030_runtime_task_stress/runtime_task_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/030_runtime_task_stress/runtime_task_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for worker-mode native module capability preflight.
 .PHONY: test-native-worker-policy
@@ -1052,7 +1092,7 @@ test-native-worker-policy: $(PLUGIN_TARGET) $(FLVM_TEST_COMMON_OBJ)
 	@mkdir -p "$(TEST_PLUGIN_DIR)"
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_list.so test/cases/flvm/034_native_capabilities/serialized_plugin.c
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_obj.so test/cases/flvm/034_native_capabilities/legacy_plugin.c
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/034_native_capabilities/native_worker_policy_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/034_native_capabilities/native_worker_policy_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
 # Verify the cross-platform FlatThread/FlatMutex/FlatCond lifecycle contract.
@@ -1078,90 +1118,90 @@ test-native-invocation-gates: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_list.so test/cases/flvm/034_native_capabilities/serialized_plugin.c
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_obj.so test/cases/flvm/036_native_invocation_gates/concurrent_obj_plugin.c
 	$(CC) $(CFLAGS) -fPIC -shared -o $(TEST_PLUGIN_DIR)/libflat_csv.so test/cases/flvm/036_native_invocation_gates/freeze_race_plugin.c
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/036_native_invocation_gates/native_invocation_gates_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/036_native_invocation_gates/native_invocation_gates_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify FlatRuntime scheduler mutex, task registry queries, and single-driver exclusion.
 .PHONY: test-runtime-scheduler-mutex
 test-runtime-scheduler-mutex: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/schedule/038_runtime_scheduler_mutex/runtime_scheduler_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/schedule/038_runtime_scheduler_mutex/runtime_scheduler_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify request-only cancellation and scheduler-owned cleanup at safe points.
 .PHONY: test-task-cancel-request
 test-task-cancel-request: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/040_task_cancel_request/task_cancel_request_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/040_task_cancel_request/task_cancel_request_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify runtime-owned sync.mx scheduler waits, FIFO handoff, poison recovery and worker cancellation.
 .PHONY: test-runtime-mutex
 test-runtime-mutex: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/001_mutex/runtime_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/001_mutex/runtime_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify runtime-wide sync.nl named locks, FIFO handoff, try-lock, ownership cleanup and worker contention.
 .PHONY: test-runtime-named-lock
 test-runtime-named-lock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/002_named_lock/runtime_named_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/002_named_lock/runtime_named_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify runtime-owned sync.rl atomic namespace/key sets, partial unlock, conflict-aware FIFO and cleanup.
 # Verify task-ID WaitGroup registration, completion accounting and scheduler wakeups.
 .PHONY: test-runtime-wait-group
 test-runtime-wait-group: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/004_wait_group/runtime_wait_group_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/004_wait_group/runtime_wait_group_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify native-to-VM block continuations and scheduler-aware Once initialization.
 .PHONY: test-runtime-once
 test-runtime-once: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/005_once/runtime_once_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/005_once/runtime_once_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-resource-lock
 test-runtime-resource-lock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/003_resource_lock/runtime_resource_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/003_resource_lock/runtime_resource_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # The FLVM aggregate case has a deliberately smaller fixture and a matching harness.
 .PHONY: test-runtime-resource-lock-flvm
 test-runtime-resource-lock-flvm: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/178_runtime_resource_lock/runtime_resource_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/178_runtime_resource_lock/runtime_resource_lock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-resource-lock-cancel
 test-runtime-resource-lock-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/003_resource_lock/resource_lock_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/003_resource_lock/resource_lock_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify that a shared runtime Channel serializes concurrent set/read operations.
 .PHONY: test-channel-mutex-concurrency
 test-channel-mutex-concurrency: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/039_channel_mutex_concurrency/channel_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/039_channel_mutex_concurrency/channel_mutex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify cooperative DRAIN/CANCEL admission, blocked-wait detection and escalation.
 .PHONY: test-runtime-shutdown
 test-runtime-shutdown: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/041_runtime_shutdown/runtime_shutdown_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/041_runtime_shutdown/runtime_shutdown_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify task.wait and Channel transaction contention under the real worker pool.
 .PHONY: test-worker-task-wait-channel
 test-worker-task-wait-channel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/043_worker_task_wait_channel/worker_task_wait_channel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/043_worker_task_wait_channel/worker_task_wait_channel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify the runtime-owned worker pool, concurrent dispatch, DRAIN/CANCEL exit and join.
 .PHONY: test-runtime-worker-pool
 test-runtime-worker-pool: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -o $(TEST_BIN) test/cases/flvm/042_runtime_worker_pool/runtime_worker_pool_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -o $(TEST_BIN) test/cases/flvm/042_runtime_worker_pool/runtime_worker_pool_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify wait-graph chain cancellation and Channel waiter cleanup under workers.
 .PHONY: test-worker-wait-graph-cancel
 test-worker-wait-graph-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/044_worker_wait_graph_cancel/worker_wait_graph_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/044_worker_wait_graph_cancel/worker_wait_graph_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify real libcurl requests from multiple runtime workers after startup preflight.
 # Focused regression for POSIX pclose() signal-status preservation.
@@ -1172,54 +1212,54 @@ test-port-shell-signal:
 .PHONY: test-worker-http
 test-worker-http: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/045_worker_http_transport/worker_http_transport_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/045_worker_http_transport/worker_http_transport_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify isolated DOM documents and VM teardown/cancellation under the serialized Lexbor gate.
 .PHONY: test-worker-dom
 test-worker-dom: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/046_worker_dom_lifecycle/worker_dom_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/046_worker_dom_lifecycle/worker_dom_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-worker-multi-graph-cancel
 test-worker-multi-graph-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/047_worker_multi_graph_cancel/worker_multi_graph_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/047_worker_multi_graph_cancel/worker_multi_graph_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Stress Channel transactions, concurrent cancellation and DRAIN-to-CANCEL under real workers.
 .PHONY: test-worker-channel-shutdown-stress
 test-worker-channel-shutdown-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/048_worker_channel_shutdown_stress/worker_channel_shutdown_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/048_worker_channel_shutdown_stress/worker_channel_shutdown_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Converging wait-graph DAG cancellation regression (archive 322).
 .PHONY: test-worker-dag-cancel
 test-worker-dag-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/049_worker_dag_cancel/worker_dag_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/049_worker_dag_cancel/worker_dag_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Stress deeper wait-graph fan-out with cancellation at RUNNING and WAITING phases.
 .PHONY: test-worker-dag-staged-cancel
 test-worker-dag-staged-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/050_worker_dag_staged_cancel/worker_dag_staged_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/050_worker_dag_staged_cancel/worker_dag_staged_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Reproducible seeded DAG topologies with concurrent request-only cancellation.
 .PHONY: test-worker-seeded-dag-stress
 test-worker-seeded-dag-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/051_worker_seeded_dag_stress/worker_seeded_dag_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/051_worker_seeded_dag_stress/worker_seeded_dag_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Repeated seeded mixed DRAIN/CANCEL escalation and worker-pool cleanup soak.
 .PHONY: test-worker-mixed-shutdown-soak
 test-worker-mixed-shutdown-soak: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/052_worker_mixed_shutdown_soak/worker_mixed_shutdown_soak_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/052_worker_mixed_shutdown_soak/worker_mixed_shutdown_soak_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify worker failure isolation and repeated runtime lifecycle cleanup (archive 326).
 .PHONY: test-worker-failure-isolation-soak
 test-worker-failure-isolation-soak: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/053_worker_failure_isolation_soak/worker_failure_isolation_soak_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/053_worker_failure_isolation_soak/worker_failure_isolation_soak_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Compile the runtime against the single-thread Emscripten synchronization branch
 # using the host compiler. This is a branch/contract test, not an Emscripten WASM build.
@@ -1245,99 +1285,99 @@ test-websocket-transport:
 .PHONY: test-runtime-event-source-broker
 test-runtime-event-source-broker: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/058_runtime_event_source_broker/runtime_event_source_broker_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/058_runtime_event_source_broker/runtime_event_source_broker_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate the shared socket event namespace and lifecycle event names.
 .PHONY: test-runtime-socket-event-adapter
 test-runtime-socket-event-adapter: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/071_runtime_socket_event_adapter/runtime_socket_event_adapter_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/071_runtime_socket_event_adapter/runtime_socket_event_adapter_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for converting one queued event into an ordinary runnable FlatL task.
 .PHONY: test-runtime-event-task-dispatch
 test-runtime-event-task-dispatch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/059_runtime_event_task_dispatch/runtime_event_task_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/059_runtime_event_task_dispatch/runtime_event_task_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for dispatching multiple queued events into independent runnable tasks.
 .PHONY: test-runtime-event-parallel-dispatch
 test-runtime-event-parallel-dispatch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/060_runtime_event_parallel_dispatch/runtime_event_parallel_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/060_runtime_event_parallel_dispatch/runtime_event_parallel_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for persistent event subscriptions automatically dispatched by the scheduler.
 .PHONY: test-runtime-event-auto-dispatch
 test-runtime-event-auto-dispatch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/061_runtime_event_auto_dispatch/runtime_event_auto_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/061_runtime_event_auto_dispatch/runtime_event_auto_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL task.spawnFor()/task.stopFor() native event subscriptions.
 .PHONY: test-native-task-spawn-for
 test-native-task-spawn-for: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/062_native_task_spawn_for/native_task_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/062_native_task_spawn_for/native_task_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for graceful FlatL task.cancelFor() event subscription cancellation.
 .PHONY: test-native-task-cancel-for
 test-native-task-cancel-for: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/213_native_task_cancel_for/native_task_cancel_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/213_native_task_cancel_for/native_task_cancel_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-event-serial-dispatch
 test-runtime-event-serial-dispatch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/063_runtime_event_serial_dispatch/runtime_event_serial_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/063_runtime_event_serial_dispatch/runtime_event_serial_dispatch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL task.spawnForMode() serial event subscriptions.
 .PHONY: test-native-task-spawn-for-mode
 test-native-task-spawn-for-mode: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/064_native_task_spawn_for_mode/native_task_spawn_for_mode_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/064_native_task_spawn_for_mode/native_task_spawn_for_mode_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for bounded parallel event-handler concurrency.
 .PHONY: test-runtime-event-max-active
 test-runtime-event-max-active: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/065_runtime_event_max_active/runtime_event_max_active_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/065_runtime_event_max_active/runtime_event_max_active_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL task.spawnForLimit() bounded parallel subscriptions.
 .PHONY: test-native-task-spawn-for-limit
 test-native-task-spawn-for-limit: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/066_native_task_spawn_for_limit/native_task_spawn_for_limit_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/066_native_task_spawn_for_limit/native_task_spawn_for_limit_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the unified task.spawnFor() options object and queue overflow policies.
 .PHONY: test-native-task-spawn-for-options
 test-native-task-spawn-for-options: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/067_native_task_spawn_for_options/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/067_native_task_spawn_for_options/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-native-task-spawn-for-drop-newest
 test-native-task-spawn-for-drop-newest: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/068_native_task_spawn_for_options_dropnewest/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/068_native_task_spawn_for_options_dropnewest/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-native-task-spawn-for-overflow-wait
 test-native-task-spawn-for-overflow-wait: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/069_native_task_spawn_for_overflow_wait/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/069_native_task_spawn_for_overflow_wait/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-native-task-spawn-for-overflow-error
 test-native-task-spawn-for-overflow-error: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/070_native_task_spawn_for_overflow_error/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/070_native_task_spawn_for_overflow_error/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the native WebSocket reader publishing runtime socket events.
 .PHONY: test-websocket-runtime-event-bridge
 test-websocket-runtime-event-bridge: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/073_websocket_runtime_event_bridge/websocket_runtime_event_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/073_websocket_runtime_event_bridge/websocket_runtime_event_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate FlatRuntime ownership and numeric lifecycle of WebSocket connections (archive 372).
 .PHONY: test-runtime-websocket-registry
 test-runtime-websocket-registry: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/074_runtime_websocket_registry/runtime_websocket_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/074_runtime_websocket_registry/runtime_websocket_registry_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate the native WebSocket server listening-socket foundation.
 .PHONY: test-websocket-server-listener
@@ -1349,26 +1389,26 @@ test-websocket-server-listener:
 .PHONY: test-sockets-native-bridge
 test-sockets-native-bridge: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/075_sockets_native_bridge/sockets_native_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/075_sockets_native_bridge/sockets_native_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate FlatL listener connection event source and task.spawnFor payload.
 .PHONY: test-websocket-listener-connection-event
 test-websocket-listener-connection-event: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/094_native_ws_listener_connection_event/ws_listener_connection_event_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/094_native_ws_listener_connection_event/ws_listener_connection_event_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate FlatL server TEXT/BINARY queued sends and graceful CLOSE flush.
 .PHONY: test-websocket-server-flatl-send-close
 test-websocket-server-flatl-send-close: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/095_native_ws_server_send_close/ws_server_send_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/095_native_ws_server_send_close/ws_server_send_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
 # Validate independent FlatL peer subscriptions and simultaneous WebSocket clients (archive 412).
 .PHONY: test-websocket-server-flatl-multi-client
 test-websocket-server-flatl-multi-client: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/096_native_ws_server_multi_client/ws_server_multi_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/096_native_ws_server_multi_client/ws_server_multi_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Headless browser WebSocket capability/event-loop/echo smoke (Node.js 22+).
 .PHONY: fleditor-wasm-websocket-smoke
@@ -1528,57 +1568,57 @@ test-runtime-ws-event-broker: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-websocket-server-flatl-state
 test-websocket-server-flatl-state: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/097_native_ws_server_state/ws_server_state_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/097_native_ws_server_state/ws_server_state_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate FlatL listener peer enumeration snapshots.
 .PHONY: test-websocket-server-flatl-peers
 test-websocket-server-flatl-peers: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/098_native_ws_listener_peers/ws_listener_peers_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/098_native_ws_listener_peers/ws_listener_peers_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-websocket-server-flatl-close-all
 test-websocket-server-flatl-close-all: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/099_native_ws_server_close_all/ws_server_close_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/099_native_ws_server_close_all/ws_server_close_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Stress listener-wide graceful shutdown with many peers and a remote disconnect.
 .PHONY: test-websocket-server-flatl-close-all-stress
 test-websocket-server-flatl-close-all-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/100_native_ws_server_close_all_stress/ws_server_close_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/100_native_ws_server_close_all_stress/ws_server_close_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministically exercise listener-wide close retry after per-peer queue backpressure.
 .PHONY: test-websocket-server-flatl-close-all-backpressure
 test-websocket-server-flatl-close-all-backpressure: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/103_native_ws_server_close_all_backpressure/ws_server_close_all_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/103_native_ws_server_close_all_backpressure/ws_server_close_all_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Saturate the runtime-wide WebSocket outbound budget across several peers and
 # verify that closing peers releases reservations for subsequent close-all retries.
 .PHONY: test-websocket-server-flatl-global-backpressure
 test-websocket-server-flatl-global-backpressure: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/104_native_ws_server_global_backpressure/ws_server_global_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/104_native_ws_server_global_backpressure/ws_server_global_backpressure_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Verify runtime teardown joins in-flight WebSocket I/O callbacks before freeing
 # the registry and releases queued frames/peer descriptors across repeated cycles.
 .PHONY: test-websocket-server-runtime-destroy
 test-websocket-server-runtime-destroy: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/105_runtime_ws_destroy_lifecycle/runtime_ws_destroy_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/105_runtime_ws_destroy_lifecycle/runtime_ws_destroy_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministically inject outbound allocation failures and verify reservation rollback.
 .PHONY: test-websocket-server-alloc-fault-recovery
 test-websocket-server-alloc-fault-recovery: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/106_native_ws_server_alloc_fault_recovery/ws_alloc_fault_recovery_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/106_native_ws_server_alloc_fault_recovery/ws_alloc_fault_recovery_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-tcp-native-server-bridge
 test-tcp-native-server-bridge: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/109_tcp_native_server_bridge/tcp_native_server_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/109_tcp_native_server_bridge/tcp_native_server_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-tcp-native-echo-spawn-for
 test-tcp-native-echo-spawn-for: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/110_tcp_native_echo_spawn_for/tcp_native_echo_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/flvm/110_tcp_native_echo_spawn_for/tcp_native_echo_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Concurrent UDP producers, per-socket queue isolation and close-with-pending lifecycle.
 .PHONY: test-runtime-udp-concurrency
@@ -1684,13 +1724,13 @@ test-virtual-udp-network:
 .PHONY: test-runtime-virtual-udp-bridge
 test-runtime-virtual-udp-bridge: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/144_runtime_virtual_udp_bridge/runtime_virtual_udp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/144_runtime_virtual_udp_bridge/runtime_virtual_udp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # FlatL-level request/reply test over the runtime's attached virtual UDP backend.
 .PHONY: test-virtual-udp-flatl-e2e
 test-virtual-udp-flatl-e2e: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/145_virtual_udp_flatl_e2e/virtual_udp_flatl_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/145_virtual_udp_flatl_e2e/virtual_udp_flatl_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Snapshot live virtual-network resources and backpressure counters.
 .PHONY: test-virtual-network-stats
@@ -1715,56 +1755,56 @@ test-virtual-tcp-hardening:
 .PHONY: test-runtime-virtual-tcp-bridge
 test-runtime-virtual-tcp-bridge: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/147_runtime_virtual_tcp_bridge/runtime_virtual_tcp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/147_runtime_virtual_tcp_bridge/runtime_virtual_tcp_bridge_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Runtime adapter test: asynchronous external TCP peers, send backpressure,
 # receive delivery, EOF and close using a deterministic transport double.
 .PHONY: test-runtime-remote-virtual-tcp
 test-runtime-remote-virtual-tcp: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/170_runtime_remote_virtual_tcp/runtime_remote_virtual_tcp_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/170_runtime_remote_virtual_tcp/runtime_remote_virtual_tcp_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # FLT1 browser-client adapter for FlatRuntimeVirtualTcp external peers.
 # FLT1 browser-client adapter for FlatRuntimeVirtualUdp external datagram peers.
 .PHONY: test-tunnel-runtime-udp-client
 test-tunnel-runtime-udp-client: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/172_tunnel_runtime_udp_client/tunnel_runtime_udp_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/172_tunnel_runtime_udp_client/tunnel_runtime_udp_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # FLT1 UDP client multiplexing, channel isolation, limits and close cleanup.
 .PHONY: test-tunnel-runtime-udp-multiplex
 test-tunnel-runtime-udp-multiplex: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/173_tunnel_runtime_udp_multiplex/tunnel_runtime_udp_multiplex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/173_tunnel_runtime_udp_multiplex/tunnel_runtime_udp_multiplex_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministic functional stress for simultaneous FLT1 UDP channels and bursts.
 .PHONY: test-tunnel-runtime-udp-stress
 test-tunnel-runtime-udp-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/174_tunnel_runtime_udp_stress/tunnel_runtime_udp_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/174_tunnel_runtime_udp_stress/tunnel_runtime_udp_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Informational native UDP Remote Tunnel adapter performance benchmark.
 .PHONY: test-tunnel-runtime-udp-perf
 test-tunnel-runtime-udp-perf: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/perf/032_udp_tunnel_client/udp_tunnel_perf.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/perf/032_udp_tunnel_client/udp_tunnel_perf.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # FLT1 UDP client reconnect lifecycle and fresh channel rebinding.
 .PHONY: test-tunnel-runtime-udp-reconnect
 test-tunnel-runtime-udp-reconnect: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/175_tunnel_runtime_udp_reconnect/tunnel_runtime_udp_reconnect_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/175_tunnel_runtime_udp_reconnect/tunnel_runtime_udp_reconnect_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-tunnel-runtime-tcp-client
 test-tunnel-runtime-tcp-client: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/171_tunnel_runtime_tcp_client/tunnel_runtime_tcp_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/171_tunnel_runtime_tcp_client/tunnel_runtime_tcp_client_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # FlatL-level TCP echo and bidirectional half-close over the in-memory virtual network.
 .PHONY: test-virtual-tcp-flatl-e2e
 test-virtual-tcp-flatl-e2e: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/148_virtual_tcp_flatl_e2e/virtual_tcp_flatl_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/flvm/148_virtual_tcp_flatl_e2e/virtual_tcp_flatl_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Strict operation-specific payload schemas for the optional FLT1 tunnel.
 .PHONY: test-tunnel-message-payloads
@@ -1895,54 +1935,54 @@ endif
 .PHONY: test-runtime-atomic
 test-runtime-atomic: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/006_atomic/runtime_atomic_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/006_atomic/runtime_atomic_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 # Verify cross-primitive runtime ownership, mixed task use and teardown cleanup.
 .PHONY: test-runtime-sync-lifecycle
 test-runtime-sync-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/007_lifecycle/runtime_sync_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/007_lifecycle/runtime_sync_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Repeated four-worker cross-primitive contention and teardown stress.
 .PHONY: test-runtime-sync-stress
 test-runtime-sync-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/008_stress/runtime_sync_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/008_stress/runtime_sync_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Focused RWLock integration coverage in cooperative and native worker-pool modes.
 .PHONY: test-runtime-rwlock
 test-runtime-rwlock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/010_rwlock/runtime_rwlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/010_rwlock/runtime_rwlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # RWLock cancellation: queued waiter removal and abandoned-reader handoff.
 .PHONY: test-runtime-rwlock-cancel
 test-runtime-rwlock-cancel: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/011_rwlock_cancel/runtime_rwlock_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/011_rwlock_cancel/runtime_rwlock_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # RWLock wait-graph cycle detection in cooperative and native worker-pool modes.
 .PHONY: test-runtime-rwlock-deadlock
 test-runtime-rwlock-deadlock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/012_rwlock_deadlock/runtime_rwlock_deadlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/012_rwlock_deadlock/runtime_rwlock_deadlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministic RWLock contiguous-reader batching after a queued writer.
 .PHONY: test-runtime-rwlock-reader-batch
 test-runtime-rwlock-reader-batch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/013_rwlock_reader_batch/runtime_rwlock_reader_batch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/013_rwlock_reader_batch/runtime_rwlock_reader_batch_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Repeated reader/writer contention and teardown stress in cooperative and native worker-pool modes.
 .PHONY: test-runtime-rwlock-stress
 test-runtime-rwlock-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/015_rwlock_stress/runtime_rwlock_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/015_rwlock_stress/runtime_rwlock_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # RWLock deadlock detection through a non-head active reader in the wait graph.
 .PHONY: test-runtime-rwlock-multi-reader-deadlock
 test-runtime-rwlock-multi-reader-deadlock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/014_rwlock_multi_reader_deadlock/runtime_rwlock_multi_reader_deadlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/014_rwlock_multi_reader_deadlock/runtime_rwlock_multi_reader_deadlock_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Run RWLock reader/writer contention and teardown through the single-thread Emscripten shim.
 .PHONY: test-runtime-rwlock-wasm-branch
@@ -1954,13 +1994,13 @@ test-runtime-rwlock-wasm-branch:
 .PHONY: test-runtime-rwlock-spawn-reference
 test-runtime-rwlock-spawn-reference: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/017_rwlock_spawn_reference/runtime_rwlock_spawn_reference_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/017_rwlock_spawn_reference/runtime_rwlock_spawn_reference_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Keep rwState invalid-handle diagnostics consistent with other RWLock calls.
 .PHONY: test-runtime-rwlock-state-invalid
 test-runtime-rwlock-state-invalid: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/018_rwlock_state_invalid_handle/runtime_rwlock_state_invalid_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/018_rwlock_state_invalid_handle/runtime_rwlock_state_invalid_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Validate typed Task/Barrier-Generation wait-graph traversal independently.
 .PHONY: test-barrier-wait-graph
@@ -1974,40 +2014,40 @@ test-barrier-runtime-state:
 
 .PHONY: test-runtime-barrier-scheduler
 test-runtime-barrier-scheduler: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/021_barrier_scheduler/runtime_barrier_scheduler_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/021_barrier_scheduler/runtime_barrier_scheduler_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-probes-close
 test-runtime-barrier-probes-close: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/022_barrier_probes_close/runtime_barrier_probes_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/022_barrier_probes_close/runtime_barrier_probes_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-panic-wake-all
 test-runtime-barrier-panic-wake-all: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/023_barrier_panic_wake_all/runtime_barrier_panic_wake_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/023_barrier_panic_wake_all/runtime_barrier_panic_wake_all_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-cancel-waiter
 test-runtime-barrier-cancel-waiter: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/024_barrier_cancel_waiter/runtime_barrier_cancel_waiter_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/024_barrier_cancel_waiter/runtime_barrier_cancel_waiter_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-close-active
 test-runtime-barrier-close-active: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/025_barrier_close_active/runtime_barrier_close_active_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/025_barrier_close_active/runtime_barrier_close_active_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-stress
 test-runtime-barrier-stress: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/026_barrier_stress_4/runtime_barrier_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/026_barrier_stress_4/runtime_barrier_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-multiple-cohorts
 test-runtime-barrier-multiple-cohorts: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/029_barrier_multiple_cohorts/runtime_barrier_multiple_cohorts_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/029_barrier_multiple_cohorts/runtime_barrier_multiple_cohorts_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-rwlock-wait-chain
 test-runtime-barrier-rwlock-wait-chain: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/030_barrier_rwlock_wait_chain/runtime_barrier_rwlock_wait_chain_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/030_barrier_rwlock_wait_chain/runtime_barrier_rwlock_wait_chain_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
 .PHONY: test-runtime-barrier-rwlock-real-cycle
 test-runtime-barrier-rwlock-real-cycle: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/031_barrier_rwlock_real_cycle/runtime_barrier_rwlock_real_cycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/031_barrier_rwlock_real_cycle/runtime_barrier_rwlock_real_cycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Run Barrier fixed-cohort rendezvous and reusable generations through the single-thread Emscripten shim.
 .PHONY: test-runtime-barrier-wasm-branch
@@ -2017,173 +2057,173 @@ test-runtime-barrier-wasm-branch:
 
 .PHONY: test-runtime-barrier-close-live-participant
 test-runtime-barrier-close-live-participant: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/033_barrier_close_live_participant/runtime_barrier_close_live_participant_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/sync/033_barrier_close_live_participant/runtime_barrier_close_live_participant_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-native-nonblocking
 test-mq-native-nonblocking: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/181_mq_native_nonblocking/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/181_mq_native_nonblocking/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-try-receive
 test-mq-try-receive: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/182_mq_try_receive/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/mq/182_mq_try_receive/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-spawnfor-subscription
 test-mq-spawnfor-subscription: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/183_mq_spawnfor_subscription/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/183_mq_spawnfor_subscription/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-spawnfor-delivery
 test-mq-spawnfor-delivery: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/184_mq_spawnfor_delivery/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/184_mq_spawnfor_delivery/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-spawnfor-native-api
 test-mq-spawnfor-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/185_mq_spawnfor_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/185_mq_spawnfor_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-ack-nack
 test-mq-ack-nack: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/186_mq_ack_nack/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/186_mq_ack_nack/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-terminal-no-reply
 test-mq-terminal-no-reply: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/187_mq_terminal_no_reply/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/187_mq_terminal_no_reply/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-no-reply-management
 test-mq-no-reply-management: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/188_mq_no_reply_management/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/188_mq_no_reply_management/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-no-reply-lifecycle
 test-mq-no-reply-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/189_mq_no_reply_lifecycle/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/189_mq_no_reply_lifecycle/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-policy
 test-mq-retry-policy: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/190_mq_retry_policy/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/190_mq_retry_policy/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-scheduler-delay
 test-mq-retry-scheduler-delay: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/193_mq_retry_scheduler_delay/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/193_mq_retry_scheduler_delay/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-delay
 test-mq-retry-delay: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/192_mq_retry_delay/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/192_mq_retry_delay/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-policy-native
 test-mq-retry-policy-native: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/191_mq_retry_policy_native/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/191_mq_retry_policy_native/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-validation
 test-mq-retry-validation: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/194_mq_retry_validation/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/194_mq_retry_validation/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-policy-update
 test-mq-retry-policy-update: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/195_mq_retry_policy_update/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/195_mq_retry_policy_update/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dead-letter-core
 test-mq-dead-letter-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/196_mq_dead_letter_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/196_mq_dead_letter_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dead-letter-runtime
 test-mq-dead-letter-runtime: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/197_mq_dead_letter_runtime/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/197_mq_dead_letter_runtime/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dead-letter-dispatch
 test-mq-dead-letter-dispatch: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/198_mq_dead_letter_dispatch/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/198_mq_dead_letter_dispatch/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dead-letter-native-api
 test-mq-dead-letter-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/199_mq_dead_letter_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/199_mq_dead_letter_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dlq-management-core
 test-mq-dlq-management-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/201_mq_dlq_management_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/201_mq_dlq_management_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dlq-management-native-api
 test-mq-dlq-management-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/202_mq_dlq_management_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/202_mq_dlq_management_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-consumer-stats-core
 test-mq-consumer-stats-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/206_mq_consumer_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/206_mq_consumer_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-consumer-stats-native-api
 test-mq-consumer-stats-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/207_mq_consumer_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/207_mq_consumer_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-stats-example
 test-mq-stats-example: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/205_mq_queue_stats_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/205_mq_queue_stats_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-queue-stats-native-api
 test-mq-queue-stats-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/204_mq_queue_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/204_mq_queue_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dlq-recovery-example
 test-mq-dlq-recovery-example: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/203_mq_dlq_recovery_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/203_mq_dlq_recovery_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dead-letter-example
 test-mq-dead-letter-example: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/200_mq_dead_letter_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/200_mq_dead_letter_example/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-stats-core
 test-mq-retry-stats-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/208_mq_retry_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/208_mq_retry_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-retry-stats-native-api
 test-mq-retry-stats-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/209_mq_retry_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/209_mq_retry_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dlq-stats-core
 test-mq-dlq-stats-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/210_mq_dlq_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/210_mq_dlq_stats_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-dlq-stats-native-api
 test-mq-dlq-stats-native-api: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/211_mq_dlq_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/211_mq_dlq_stats_native_api/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-memory-telemetry-core
 test-memory-telemetry-core: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/212_memory_telemetry_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -Wl,--wrap=malloc -Wl,--wrap=calloc -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/212_memory_telemetry_core/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -Wl,--wrap=malloc -Wl,--wrap=calloc -lm
 
 # Integration test for task.cancel(taskId) and graceful task.shutdown().
 .PHONY: test-native-task-lifecycle
 test-native-task-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/214_native_task_lifecycle/native_task_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/214_native_task_lifecycle/native_task_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: fleditor-monitoring-performance-smoke fleditor-monitoring-perf
 fleditor-monitoring-performance-smoke:
@@ -2220,65 +2260,65 @@ fleditor-telemetry-audit-smoke:
 .PHONY: test-mq-blocking-send-receive
 test-mq-blocking-send-receive: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/215_mq_blocking_send_receive/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/215_mq_blocking_send_receive/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-wait-graph-deadlock
 test-mq-wait-graph-deadlock: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/216_mq_wait_graph_deadlock/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/216_mq_wait_graph_deadlock/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-mq-task-handle-refs
 test-mq-task-handle-refs: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/217_mq_task_handle_refs/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/217_mq_task_handle_refs/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministic bounded-capacity MQ producer/consumer concurrency regression.
 .PHONY: test-mq-concurrent-producer-consumer
 test-mq-concurrent-producer-consumer: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/218_mq_concurrent_producer_consumer/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/218_mq_concurrent_producer_consumer/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Multi-consumer MQ delivery uniqueness and settlement regression.
 .PHONY: test-mq-competing-consumers
 test-mq-competing-consumers: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/219_mq_competing_consumers/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/219_mq_competing_consumers/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Deterministic MQ allocation-failure rollback and recovery regression.
 .PHONY: test-mq-allocation-failures
 test-mq-allocation-failures: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/220_mq_allocation_failures/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/220_mq_allocation_failures/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # MQ ACK settlement versus asynchronous task-cancellation race regression.
 .PHONY: test-mq-ack-cancel-race
 test-mq-ack-cancel-race: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/221_mq_ack_cancel_race/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/221_mq_ack_cancel_race/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Concurrent MQ correctness stress: bounded multi-producer/multi-consumer settlement.
 .PHONY: test-mq-concurrent-settlement-stress
 test-mq-concurrent-settlement-stress: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/222_mq_concurrent_settlement_stress/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/222_mq_concurrent_settlement_stress/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Concurrent MQ NACK/requeue followed by ACK settlement correctness regression.
 .PHONY: test-mq-concurrent-nack-requeue
 test-mq-concurrent-nack-requeue: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/223_mq_concurrent_nack_requeue/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/223_mq_concurrent_nack_requeue/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Concurrent timed MQ receivers: multiple FIFO waiters, partial delivery and expiry.
 .PHONY: test-mq-concurrent-timed-receivers
 test-mq-concurrent-timed-receivers: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/225_mq_concurrent_timed_receivers/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/225_mq_concurrent_timed_receivers/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Timed MQ receiver/send deadline race: every send must be accounted exactly once.
 .PHONY: test-mq-timeout-delivery-race
 test-mq-timeout-delivery-race: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/226_mq_timeout_delivery_race/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mq/226_mq_timeout_delivery_race/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Backend-manager contract test. The mock WebView implementation exercises
 # thread ownership/lifecycle without requiring Windows or the WebView2 runtime.
@@ -2292,16 +2332,16 @@ test-uiweb-native-manager-mock:
 		-o $(BINDIR)/uiweb-native-manager-mock-test
 	$(BINDIR)/uiweb-native-manager-mock-test
 
-# Compile-only check for the optional real Windows adapter. This does not link
-# the adapter into flvm; opt-in runtime wiring is a separate step.
-WEBVIEW_ROOT ?= external/webview
-WEBVIEW2_INCLUDE ?= external/webview2/build/native/include
-.PHONY: uiweb-native-windows-compile
-uiweb-native-windows-compile:
+# Optional Windows adapter object. The upstream webview C++ API is header based;
+# its documented Windows system libraries and the C++ runtime are linked only
+# when UIWEB=1. The default build never probes these paths or invokes CXX.
+$(BINDIR)/flat_uiweb_native_windows.o: src/platform/flat_uiweb_native_windows.cpp include/flat_uiweb_native.h $(WEBVIEW_ROOT)/core/include/webview/webview.h $(WEBVIEW2_INCLUDE)/WebView2.h
 	@test "$(OS)" = "Windows_NT" || { echo "UIWeb Windows adapter requires a Windows/MSYS2 toolchain" >&2; exit 2; }
-	@test -f "$(WEBVIEW_ROOT)/core/include/webview/webview.h" || { echo "missing webview/webview.h; set WEBVIEW_ROOT to webview/webview 0.12.0" >&2; exit 2; }
+	@test -f "$(WEBVIEW_ROOT)/core/include/webview/webview.h" || { echo "missing webview/webview.h; install webview/webview 0.12.0 under $(WEBVIEW_ROOT)" >&2; exit 2; }
 	@test -f "$(WEBVIEW2_INCLUDE)/WebView2.h" || { echo "missing WebView2.h; set WEBVIEW2_INCLUDE to the extracted WebView2 SDK include directory" >&2; exit 2; }
 	@mkdir -p $(BINDIR)
 	$(CXX) -std=c++14 -Wall -Wextra -Werror -Iinclude -I$(WEBVIEW_ROOT)/core/include -I$(WEBVIEW2_INCLUDE) \
-		-D_WIN32 -DFLAT_UIWEB_WINDOWS_BACKEND -c src/platform/flat_uiweb_native_windows.cpp \
-		-o $(BINDIR)/flat_uiweb_native_windows.o
+		-D_WIN32 -DFLAT_UIWEB_WINDOWS_BACKEND -c $< -o $@
+
+.PHONY: uiweb-native-windows-compile
+uiweb-native-windows-compile: $(BINDIR)/flat_uiweb_native_windows.o

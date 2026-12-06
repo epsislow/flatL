@@ -98,7 +98,7 @@ window does not stop the UI runtime or close other windows.
 | Host | Status |
 |---|---|
 | FLEditor/WASM | Implemented popup and sandboxed embedded iframe hosts, settings, and FlatL native bridge |
-| Windows native | In design/foundation; optional WebView2 backend planned |
+| Windows native | Optional WebView2 adapter and build selection implemented; real Windows runtime validation pending |
 | Linux native | Planned WebKitGTK backend; not yet linked |
 | macOS native | Planned WKWebView backend; not yet linked |
 
@@ -140,9 +140,42 @@ The native runtime calls an internal platform backend contract declared in
 `include/flat_uiweb_native.h`. The default build links a disabled stub: it does
 not create threads, windows, or GUI resources, and reports that the native
 backend is not enabled. This keeps ordinary `flvm` builds independent of
-WebView2 and C++ dependencies. The Windows adapter is being implemented as an
-optional backend; do not treat native `uiweb` as available until that backend
-is built and enabled. FLEditor/WASM behavior is unchanged.
+WebView2 and C++ dependencies. The Windows adapter is available as an optional build backend; native `uiweb`
+is enabled only in binaries built with `UIWEB=1` and only when the WebView2
+Runtime can be initialized. FLEditor/WASM behavior is unchanged.
+
+### Optional Windows build
+
+The Windows adapter can be selected explicitly at build time. There is only
+one VM executable name and output path: `bin/flvm` on POSIX or `bin/flvm.exe`
+on Windows. `UIWEB` selects which implementation is linked into that executable;
+it does not create a second runtime or a `flvm-uiweb` binary.
+
+The default remains `UIWEB=0`, which links the disabled C stub and does not
+invoke a C++ compiler or require WebView headers. On Windows/MSYS2 UCRT64,
+install the upstream `webview/webview` 0.12.0 headers and the Microsoft WebView2
+SDK, then build with:
+
+```sh
+make UIWEB=1 flvm   # same bin/flvm.exe, with native WebView2 enabled
+make UIWEB=0 flvm   # same bin/flvm.exe, standard build (default)
+```
+
+Switching `UIWEB` updates a build-configuration stamp and relinks the same
+output path, preventing Make from accidentally leaving the executable from the
+previous mode. `make clean` also removes that stamp.
+
+The Makefile compiles `src/platform/flat_uiweb_native_windows.cpp`, excludes
+the disabled stub, and links the C++ runtime plus the Windows libraries listed
+by upstream webview. `WEBVIEW_ROOT` and `WEBVIEW2_INCLUDE` can override the
+default dependency paths. `UIWEB=1` is rejected on non-Windows hosts. The
+WASM build remains on its browser host and never includes the native adapter.
+
+This is build selection and link integration, not proof of a real WebView2
+runtime launch: that still requires a Windows/MSYS2 build and a machine with
+the WebView2 Runtime installed. The mock adapter test remains useful for
+manager lifecycle and callback behavior, but cannot validate browser rendering
+or the installed runtime.
 
 ### Windows adapter implementation status
 
@@ -152,14 +185,37 @@ on its owning thread, runs the WebView message loop there, and uses the
 WebView dispatch mechanism for commands from FlatL tasks. It supports initial
 and dynamic windows, HTML/title/JavaScript updates, close, stop and wait.
 
-The adapter is not yet linked into the normal `flvm` target. The default
-backend remains the disabled stub until the opt-in build integration and
-native runtime event ingress are completed. The native `uiweb.stop(ui)` path
-now joins the native backend and wakes the waiting UI Task; runtime destruction
-also invokes backend shutdown before releasing runtime resources.
+The adapter now binds the JavaScript `flat_emit(name, payload)` function in
+each native WebView. The binding validates the event name and payload shape,
+then forwards the JSON payload through the configured `FlatUiWebNativeConfig`
+callback. The callback runs on the WebView thread and must only enqueue/copy
+the event; it must not execute FlatL tasks or call the scheduler directly.
+WebView commands are dispatched to the owning UI thread, and the manager no
+longer holds its global registry mutex while calling WebView operations.
+
+The runtime now configures the native adapter callback for each native run.
+The callback copies event name and JSON payload into the same bounded ingress
+queue used by the browser host. The queue is limited to 256 events, 1 MiB of
+queued payload data, and 64 KiB per payload. Overflow or shutdown rejects the
+new event; the callback never constructs FlatValues or invokes FlatL code.
+
+The scheduler drains this queue before dispatching ordinary event handlers.
+It parses the JSON payload and publishes the event through the standard
+`task.spawnFor(windowId, 'uiweb', eventName, ...)` event path. A final-window
+`close` event also wakes a UI Task blocked in `uiweb.wait(ui)`. Explicit
+`uiweb.stop(ui)` continues to stop/join the backend and wake the waiting UI
+Task. Runtime destruction joins the native backend before releasing runtime
+resources and frees any remaining queued events.
+
+The adapter is still not linked into the normal `flvm` target. The default
+build remains independent of WebView2 and continues to use the disabled stub;
+the runtime callback is configured only when the optional native backend
+reports itself available. The opt-in Windows build integration and real
+WebView2 validation remain separate work.
 
 The focused `make test-uiweb-native-manager-mock` target tests manager lifecycle
-against a mock WebView API; it does not replace a real MSYS2/WebView2 build or
-GUI test. On Windows, `make uiweb-native-windows-compile` checks the real
-upstream WebView and WebView2 headers and compiles the adapter object without
-linking it into `flvm`.
+and the `flat_emit` callback contract against a mock WebView API; it does not
+replace a real MSYS2/WebView2 build or GUI test. On Windows,
+`make uiweb-native-windows-compile` checks the real upstream WebView and
+WebView2 headers and compiles the adapter object without linking it into
+`flvm`.

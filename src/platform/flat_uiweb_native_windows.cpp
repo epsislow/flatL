@@ -42,6 +42,57 @@ std::string g_error;
 
 void set_error_locked(const std::string &message) { g_error = message; }
 
+std::string json_array_value(const std::string &json, size_t wanted, bool decode_string) {
+  size_t i = 0;
+  size_t index = 0;
+  if (json.empty() || json[i++] != '[') return {};
+  while (i < json.size()) {
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t' ||
+           json[i] == '\r' || json[i] == '\n' || json[i] == ',')) ++i;
+    if (i >= json.size() || json[i] == ']') return {};
+    const size_t start = i;
+    bool in_string = false;
+    bool escaped = false;
+    int depth = 0;
+    for (; i < json.size(); ++i) {
+      const char c = json[i];
+      if (in_string) {
+        if (escaped) escaped = false;
+        else if (c == '\\') escaped = true;
+        else if (c == '"') in_string = false;
+      } else if (c == '"') in_string = true;
+      else if (c == '{' || c == '[') ++depth;
+      else if (c == '}' || c == ']') {
+        if (depth == 0) break;
+        --depth;
+      } else if (c == ',' && depth == 0) break;
+    }
+    std::string value = json.substr(start, i - start);
+    if (index++ == wanted) {
+      if (!decode_string || value.size() < 2 || value.front() != '"') return value;
+      std::string decoded;
+      for (size_t j = 1; j + 1 < value.size(); ++j) {
+        char c = value[j];
+        if (c == '\\' && j + 2 < value.size()) {
+          c = value[++j];
+          switch (c) {
+            case 'n': decoded += '\n'; break;
+            case 'r': decoded += '\r'; break;
+            case 't': decoded += '\t'; break;
+            case 'b': decoded += '\b'; break;
+            case 'f': decoded += '\f'; break;
+            default: decoded += c; break;
+          }
+        } else decoded += c;
+      }
+      return decoded;
+    }
+    if (i < json.size() && json[i] == ',') ++i;
+  }
+  return {};
+}
+
+
 void notify_window_closed(WindowRecord *record) {
   FlatUiWebNativeConfig config;
   {
@@ -64,15 +115,46 @@ void window_main(WindowRecord *record) {
   try {
     webview::webview view(false, nullptr);
     {
-      /* Publish the initial document atomically with the OPEN transition.
-       * html()/title() calls made during STARTING update these stored values. */
-      std::lock_guard<std::mutex> lock(g_mutex);
-      view.set_title(record->title.empty() ? "FlatL UIWeb" : record->title);
+      std::string initial_title;
+      std::string initial_html;
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        initial_title = record->title.empty() ? "FlatL UIWeb" : record->title;
+        initial_html = record->html;
+      }
+      /* WebView methods stay on this window's UI thread and outside g_mutex. */
+      view.set_title(initial_title);
       view.set_size(960, 680, WEBVIEW_HINT_NONE);
-      if (!record->html.empty()) view.set_html(record->html);
-      record->view = &view;
-      record->state = WINDOW_OPEN;
-      record->changed.notify_all();
+      if (!initial_html.empty()) view.set_html(initial_html);
+      view.bind("flat_emit", [record](const std::string &sequence,
+                                      const std::string &request, void *) {
+        std::string event_name = json_array_value(request, 1, true);
+        std::string payload_json = json_array_value(request, 2, false);
+        FlatUiWebNativeConfig config;
+        {
+          std::lock_guard<std::mutex> callback_lock(g_mutex);
+          config = g_config;
+        }
+        int callback_rc = -1;
+        if (!event_name.empty() && event_name.size() < 48 &&
+            !payload_json.empty() && config.on_event) {
+          callback_rc = config.on_event(config.event_user, record->id,
+                                        event_name.c_str(), payload_json.c_str());
+        }
+        /* Resolve the JS promise on the WebView thread. The callback only
+         * copies data into the runtime queue; it never runs FlatL code here. */
+        if (callback_rc == 0) {
+          record->view->resolve(sequence, 0, "null");
+        } else {
+          record->view->resolve(sequence, 1, "\"flat_emit rejected\"");
+        }
+      }, nullptr).ensure_ok();
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        record->view = &view;
+        record->state = WINDOW_OPEN;
+        record->changed.notify_all();
+      }
     }
     view.run();
     {
@@ -138,18 +220,22 @@ int wait_window_ready(WindowRecord *record) {
 }
 
 int dispatch_window(uint64_t id, const std::string &operation, const std::string &value) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  WindowRecord *record = find_window_locked(id);
-  if (!record || record->state != WINDOW_OPEN || !record->view) return -1;
-  webview::webview *view = record->view;
+  WindowRecord *record = nullptr;
+  webview::webview *view = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    record = find_window_locked(id);
+    if (!record || record->state != WINDOW_OPEN || !record->view) return -1;
+    view = record->view;
+  }
   try {
-    view->dispatch([record, view, operation, value] {
-      (void)record;
+    view->dispatch([view, operation, value] {
       if (operation == "html") view->set_html(value);
       else if (operation == "title") view->set_title(value);
       else if (operation == "evaljs") view->eval(value);
     });
   } catch (const std::exception &exception) {
+    std::lock_guard<std::mutex> lock(g_mutex);
     set_error_locked(exception.what());
     return -1;
   }
@@ -248,29 +334,33 @@ extern "C" int flat_uiweb_native_evaljs(uint64_t id, const char *javascript) {
 }
 extern "C" int flat_uiweb_native_close(uint64_t id) {
   WindowRecord *record;
+  webview::webview *view = nullptr;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     record = find_window_locked(id);
     if (!record) return -1;
-    if (record->view) record->view->terminate();
-    else if (record->state == WINDOW_PENDING) record->state = WINDOW_CLOSED;
+    view = record->view;
+    if (!view && record->state == WINDOW_PENDING) record->state = WINDOW_CLOSED;
   }
+  if (view) view->terminate();
   join_window(record);
   return 0;
 }
 extern "C" int flat_uiweb_native_stop(void) {
   std::vector<WindowRecord *> records;
+  std::vector<webview::webview *> views;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_state == UI_STOPPED) return 0;
     g_state = UI_STOPPED;
     for (auto &entry : g_windows) {
       WindowRecord *record = entry.second.get();
-      if (record->view) record->view->terminate();
+      if (record->view) views.push_back(record->view);
       else if (record->state == WINDOW_PENDING) record->state = WINDOW_CLOSED;
       records.push_back(record);
     }
   }
+  for (webview::webview *view : views) view->terminate();
   for (WindowRecord *record : records) join_window(record);
   return 0;
 }

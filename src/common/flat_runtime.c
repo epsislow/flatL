@@ -88,7 +88,6 @@ typedef struct FlatRuntimeMqTaskRef {
     struct FlatRuntimeMqTaskRef *next;
 } FlatRuntimeMqTaskRef;
 
-#ifdef FLAT_WASM_BUILD
 typedef struct FlatRuntimeUiWebEvent {
     uint64_t window_id;
     char event_name[48];
@@ -96,7 +95,6 @@ typedef struct FlatRuntimeUiWebEvent {
     size_t payload_length;
     struct FlatRuntimeUiWebEvent *next;
 } FlatRuntimeUiWebEvent;
-#endif
 
 typedef struct FlatRuntimeMqEntry {
     FlatMqId id;
@@ -544,13 +542,11 @@ struct FlatRuntime {
     size_t ws_test_paused_peer_writes_count;
 #endif
 #endif
-#ifdef FLAT_WASM_BUILD
     FlatRuntimeUiWebEvent *uiweb_events_head;
     FlatRuntimeUiWebEvent *uiweb_events_tail;
     size_t uiweb_event_count;
     size_t uiweb_event_bytes;
     int uiweb_event_dispatching;
-#endif
     FlatReadyQueue ready_queue;
     unsigned active_runs;
     unsigned schedule_active;
@@ -814,23 +810,24 @@ static void runtime_idle_wait_ms(uint64_t delay_ms) {
 #ifdef FLAT_WASM_BUILD
 static FlatRuntime *runtime_wasm_active_mq_runtime;
 static FlatRuntime *runtime_wasm_active_uiweb_runtime;
+#endif
+static FlatRuntime *runtime_native_active_uiweb_runtime;
 #define FLAT_RUNTIME_UIWEB_EVENT_MAX 256u
 #define FLAT_RUNTIME_UIWEB_EVENT_BYTES_MAX (1024u * 1024u)
 #define FLAT_RUNTIME_UIWEB_EVENT_PAYLOAD_MAX (64u * 1024u)
-#endif
 
-#ifdef FLAT_WASM_BUILD
+static void runtime_uiweb_wake_waiters(FlatRuntime *runtime);
+
 static void runtime_uiweb_event_free(FlatRuntimeUiWebEvent *event) {
     if (!event) return;
     free(event->payload_json);
     free(event);
 }
 
-/* Called by the browser host callback. It only copies bounded JSON bytes;
- * FlatValues are constructed later by the cooperative runtime scheduler. */
-int flat_runtime_wasm_uiweb_event_enqueue(uint64_t window_id, const char *event_name,
-                                          const char *payload_json) {
-    FlatRuntime *runtime = runtime_wasm_active_uiweb_runtime;
+/* Browser and native WebView callbacks only copy bounded JSON bytes;
+ * FlatValues are constructed later by the runtime scheduler. */
+static int runtime_uiweb_event_enqueue(FlatRuntime *runtime, uint64_t window_id,
+                                       const char *event_name, const char *payload_json) {
     FlatRuntimeUiWebEvent *event;
     size_t name_length, payload_length;
     if (!runtime || !window_id || !event_name || !payload_json) return -1;
@@ -925,8 +922,24 @@ static int runtime_uiweb_dispatch_event(FlatRuntime *runtime) {
         event = NULL;
     }
     runtime_unlock(runtime);
+    if (rc >= 0 && strcmp(event ? event->event_name : "", "close") == 0)
+        runtime_uiweb_wake_waiters(runtime);
     runtime_uiweb_event_free(event);
     return rc == -2 ? 0 : (rc < 0 ? -1 : 1);
+}
+
+#ifdef FLAT_WASM_BUILD
+int flat_runtime_wasm_uiweb_event_enqueue(uint64_t window_id, const char *event_name,
+                                          const char *payload_json) {
+    return runtime_uiweb_event_enqueue(runtime_wasm_active_uiweb_runtime, window_id,
+                                       event_name, payload_json);
+}
+#else
+static int runtime_native_uiweb_event_callback(void *user, uint64_t window_id,
+                                                const char *event_name,
+                                                const char *payload_json) {
+    return runtime_uiweb_event_enqueue((FlatRuntime *)user, window_id, event_name,
+                                       payload_json);
 }
 #endif
 
@@ -1813,6 +1826,31 @@ static int runtime_dispatch_wake_locked(FlatRuntime *runtime, FlatTaskRecord *ta
         return -1;
     }
     return 1;
+}
+
+static void runtime_uiweb_wake_waiters(FlatRuntime *runtime) {
+    FlatTaskRecord *task;
+    int state = -1;
+    int woke = 0;
+    if (!runtime) return;
+#ifdef FLAT_WASM_BUILD
+    state = flat_wasm_uiweb_host_state();
+#else
+    (void)flat_uiweb_native_state(&state);
+#endif
+    if (state != 2) return;
+    runtime_lock(runtime);
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->waiting_uiweb && task->state == FLAT_TASK_WAITING &&
+            !task->cleanup_owned && !task->dispatch.worker_owned) {
+            task->waiting_uiweb = 0;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+            (void)runtime_dispatch_wake_locked(runtime, task);
+            woke = 1;
+        }
+    }
+    runtime_unlock(runtime);
+    if (woke) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
 }
 
 static void runtime_dispatch_dequeue_locked(FlatRuntime *runtime, FlatTaskRecord *task) {
@@ -3286,17 +3324,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         }
         runtime->host.path = config->path;
         if (runtime->host.path.sep != '/' && runtime->host.path.sep != '\\') {
-        #ifdef FLAT_WASM_BUILD
-    while (runtime->uiweb_events_head) {
-        FlatRuntimeUiWebEvent *next = runtime->uiweb_events_head->next;
-        runtime_uiweb_event_free(runtime->uiweb_events_head);
-        runtime->uiweb_events_head = next;
-    }
-    runtime->uiweb_events_tail = NULL;
-    runtime->uiweb_event_count = 0;
-    runtime->uiweb_event_bytes = 0;
-#endif
-    flat_host_config_destroy(&runtime->host);
+            flat_host_config_destroy(&runtime->host);
             (void)flat_ready_queue_close(&runtime->ready_queue);
             (void)flat_ready_queue_destroy(&runtime->ready_queue);
 #if FLAT_WITH_WS_SERVER
@@ -7494,6 +7522,10 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
 #endif
         /* Reclaim graceful event cancellations after their active handlers drain. */
         if (runtime_event_prune_cancelled(runtime) != 0) { scheduler_error = 1; break; }
+        /* Native WebView callbacks only enqueue bounded JSON. Construct FlatValues
+         * and publish the event here, on a scheduler thread, never on the UI thread. */
+        rc = runtime_uiweb_dispatch_event(runtime);
+        if (rc < 0) { scheduler_error = 1; break; }
         /* Convert one pending external event into a normal runnable task. */
         rc = runtime_dispatch_one_event_handler(runtime);
         if (rc < 0) { scheduler_error = 1; break; }
@@ -9933,6 +9965,14 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
      * Always stop/join it before releasing the FlatRuntime it may reference. */
     flat_uiweb_native_shutdown();
 #endif
+    while (runtime->uiweb_events_head) {
+        FlatRuntimeUiWebEvent *next = runtime->uiweb_events_head->next;
+        runtime_uiweb_event_free(runtime->uiweb_events_head);
+        runtime->uiweb_events_head = next;
+    }
+    runtime->uiweb_events_tail = NULL;
+    runtime->uiweb_event_count = 0;
+    runtime->uiweb_event_bytes = 0;
 
 #ifndef FLAT_RUNTIME_DISABLE_TCP
     if (runtime->virtual_tcp) {
@@ -10367,6 +10407,19 @@ static int runtime_run_managed(const FlatBytecode *bc, const FlatVmOptions *opts
                  "runtime initialization failed");
         goto done;
     }
+#ifndef FLAT_WASM_BUILD
+    runtime_native_active_uiweb_runtime = runtime;
+    if (flat_uiweb_native_available()) {
+        FlatUiWebNativeConfig uiweb_config;
+        uiweb_config.on_event = runtime_native_uiweb_event_callback;
+        uiweb_config.event_user = runtime;
+        if (flat_uiweb_native_configure(&uiweb_config) != 0) {
+            snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                     "native UIWeb event bridge initialization failed");
+            goto cleanup;
+        }
+    }
+#endif
 #ifdef FLAT_WASM_BUILD
     runtime_wasm_active_mq_runtime = runtime;
     runtime_wasm_active_uiweb_runtime = runtime;
@@ -10431,12 +10484,6 @@ static int runtime_run_managed(const FlatBytecode *bc, const FlatVmOptions *opts
             }
             schedule_rc = flat_runtime_schedule(runtime, FLAT_RUNTIME_RUN_QUANTUM, 0, NULL);
             if (schedule_rc != 0) break;
-            if (runtime_uiweb_dispatch_event(runtime) < 0) {
-                schedule_rc = -1;
-                snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
-                         "UIWeb event dispatch failed");
-                break;
-            }
             if (!have_root_result && flat_runtime_task_result(runtime, root_id, &root_result) == 0) {
                 have_root_result = 1;
                 rc = root_result.exit_code;
@@ -10608,6 +10655,10 @@ cleanup:
                                        runtime_wasm_udp_remote_context);
         wasm_remote_udp_attached = 0;
     }
+#endif
+#ifndef FLAT_WASM_BUILD
+    if (runtime_native_active_uiweb_runtime == runtime)
+        runtime_native_active_uiweb_runtime = NULL;
 #endif
 #ifdef FLAT_WASM_BUILD
     if (runtime_wasm_active_mq_runtime == runtime) runtime_wasm_active_mq_runtime = NULL;
