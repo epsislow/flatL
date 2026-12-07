@@ -17,7 +17,7 @@ const runtimeSource = fs.readFileSync(path.join(repo, 'src/common/flat_runtime.c
 const wasmMakefile = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
 for (const [label, condition] of [
   ['Run button switches to Stop', editorSource.includes("runBtn.textContent = running ? 'Stop' : 'Run'")],
-  ['Stop invokes graceful WASM shutdown', editorSource.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [1])")],
+  ['Stop invokes graceful WASM shutdown', editorSource.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [2])")],
   ['shutdown report replaces Force Stop with Close Window', editorSource.includes('completeShutdownModal();') && editorSource.includes('shutdownCloseBtn') && editorSource.includes('onForceStop')],
   ['WASM exports legacy cancellation request', wasmMakefile.includes('_flat_wasm_request_cancel')],
   ['WASM exports graceful/forced shutdown request', wasmMakefile.includes('_flat_wasm_request_shutdown')],
