@@ -1,9 +1,11 @@
 #include "flat_uiweb_native.h"
 #include <webview/webview.h>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 
 static std::mutex event_mutex;
 static unsigned close_events;
@@ -53,5 +55,49 @@ int main() {
   }
   flat_uiweb_native_shutdown();
   assert(flat_uiweb_native_state(&state) == 0 && state == 0);
+
+  /* close() while the WebView constructor is still running must request
+   * cancellation instead of joining a UI thread that will enter run(). */
+  FlatUiWebNativeConfig race_config{};
+  race_config.on_event = on_event;
+  uint64_t closing_during_start = 0;
+  assert(flat_uiweb_native_configure(&race_config) == 0);
+  assert(flat_uiweb_native_create(&closing_during_start) == 0);
+  webview::webview::test_block_next_constructor();
+  int start_rc = 0;
+  std::thread starter([&] { start_rc = flat_uiweb_native_start(); });
+  webview::webview::test_wait_constructor_entered();
+  int close_rc = -1;
+  std::thread closer([&] {
+    close_rc = flat_uiweb_native_close(closing_during_start);
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  webview::webview::test_release_constructor();
+  closer.join();
+  starter.join();
+  assert(close_rc == 0);
+  assert(start_rc == -1);
+  assert(flat_uiweb_native_wait() == 0);
+  flat_uiweb_native_shutdown();
+
+  /* stop() racing the same startup window must also cancel startup and
+   * join cleanly. */
+  uint64_t stopping_during_start = 0;
+  assert(flat_uiweb_native_configure(&race_config) == 0);
+  assert(flat_uiweb_native_create(&stopping_during_start) == 0);
+  webview::webview::test_block_next_constructor();
+  start_rc = 0;
+  std::thread second_starter([&] { start_rc = flat_uiweb_native_start(); });
+  webview::webview::test_wait_constructor_entered();
+  int stop_rc = -1;
+  std::thread stopper([&] { stop_rc = flat_uiweb_native_stop(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  webview::webview::test_release_constructor();
+  stopper.join();
+  second_starter.join();
+  assert(stop_rc == 0);
+  assert(start_rc == -1);
+  assert(flat_uiweb_native_wait() == 0);
+  flat_uiweb_native_shutdown();
   return 0;
 }

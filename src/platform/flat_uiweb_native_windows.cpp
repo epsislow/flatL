@@ -26,11 +26,13 @@ struct WindowRecord {
   std::string title;
   std::string html;
   std::string error;
-  webview::webview *view = nullptr; // valid only while protected by g_mutex
+  webview::webview *view = nullptr; // guarded by view_mutex and g_mutex
+  std::mutex view_mutex; // keeps the WebView alive during cross-thread calls
   std::thread thread;
+  std::mutex join_mutex;
   std::condition_variable changed;
   WindowState state = WINDOW_PENDING;
-  bool joined = false;
+  bool stop_requested = false;
 };
 
 std::mutex g_mutex;
@@ -149,15 +151,30 @@ void window_main(WindowRecord *record) {
           record->view->resolve(sequence, 1, "\"flat_emit rejected\"");
         }
       }, nullptr).ensure_ok();
-      {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        record->view = &view;
-        record->state = WINDOW_OPEN;
-        record->changed.notify_all();
-      }
+      view.dispatch([record, &view] {
+        bool terminate = false;
+        {
+          /* This callback is executing on the live WebView message loop.
+           * Publish the pointer only now, never during construction. */
+          std::lock_guard<std::mutex> view_lock(record->view_mutex);
+          std::lock_guard<std::mutex> lock(g_mutex);
+          if (record->stop_requested || g_state == UI_STOPPED) {
+            record->state = WINDOW_CLOSED;
+            terminate = true;
+          } else {
+            record->view = &view;
+            record->state = WINDOW_OPEN;
+          }
+          record->changed.notify_all();
+        }
+        /* This callback runs on the WebView UI thread after run() has entered
+         * its message loop, so termination cannot be lost before run starts. */
+        if (terminate) view.terminate();
+      });
     }
     view.run();
     {
+      std::lock_guard<std::mutex> view_lock(record->view_mutex);
       std::lock_guard<std::mutex> lock(g_mutex);
       record->view = nullptr;
       record->state = WINDOW_CLOSED;
@@ -198,10 +215,11 @@ int launch_window_locked(WindowRecord *record) {
 
 void join_window(WindowRecord *record) {
   if (!record) return;
+  /* close() and stop() can race. std::thread::join is not safe when two
+   * callers attempt it concurrently, so serialize joins per window. */
+  std::lock_guard<std::mutex> join_lock(record->join_mutex);
   if (record->thread.joinable() && record->thread.get_id() != std::this_thread::get_id())
     record->thread.join();
-  std::lock_guard<std::mutex> lock(g_mutex);
-  record->joined = true;
 }
 
 WindowRecord *find_window_locked(uint64_t id) {
@@ -214,18 +232,24 @@ int wait_window_ready(WindowRecord *record) {
   std::unique_lock<std::mutex> lock(g_mutex);
   record->changed.wait(lock, [record] {
     return record->state == WINDOW_OPEN || record->state == WINDOW_FAILED ||
-           record->state == WINDOW_CLOSED;
+           record->state == WINDOW_CLOSED || record->stop_requested;
   });
   return record->state == WINDOW_OPEN ? 0 : -1;
 }
 
 int dispatch_window(uint64_t id, const std::string &operation, const std::string &value) {
   WindowRecord *record = nullptr;
-  webview::webview *view = nullptr;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     record = find_window_locked(id);
-    if (!record || record->state != WINDOW_OPEN || !record->view) return -1;
+    if (!record) return -1;
+  }
+  /* Keep the native object alive until dispatch() has safely queued the work. */
+  std::lock_guard<std::mutex> view_lock(record->view_mutex);
+  webview::webview *view = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (record->state != WINDOW_OPEN || !record->view) return -1;
     view = record->view;
   }
   try {
@@ -334,33 +358,65 @@ extern "C" int flat_uiweb_native_evaljs(uint64_t id, const char *javascript) {
 }
 extern "C" int flat_uiweb_native_close(uint64_t id) {
   WindowRecord *record;
-  webview::webview *view = nullptr;
+  bool notify_closed = false;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     record = find_window_locked(id);
     if (!record) return -1;
-    view = record->view;
-    if (!view && record->state == WINDOW_PENDING) record->state = WINDOW_CLOSED;
   }
-  if (view) view->terminate();
+  {
+    /* The UI thread takes this same lock before clearing the pointer and
+     * destroying its stack-owned WebView. */
+    std::lock_guard<std::mutex> view_lock(record->view_mutex);
+    webview::webview *view = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      if (record->state == WINDOW_OPEN) view = record->view;
+      if (record->state == WINDOW_PENDING) {
+        record->state = WINDOW_CLOSED;
+        notify_closed = true;
+        record->changed.notify_all();
+      } else if (record->state == WINDOW_STARTING) {
+        /* Do not terminate before the message loop is alive. The dispatched
+         * UI-thread startup callback consumes this request and exits it. */
+        record->stop_requested = true;
+        record->changed.notify_all();
+      }
+    }
+    if (view) view->terminate();
+  }
+  if (notify_closed) notify_window_closed(record);
   join_window(record);
   return 0;
 }
 extern "C" int flat_uiweb_native_stop(void) {
   std::vector<WindowRecord *> records;
-  std::vector<webview::webview *> views;
+  std::vector<WindowRecord *> open_records;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_state == UI_STOPPED) return 0;
     g_state = UI_STOPPED;
     for (auto &entry : g_windows) {
       WindowRecord *record = entry.second.get();
-      if (record->view) views.push_back(record->view);
-      else if (record->state == WINDOW_PENDING) record->state = WINDOW_CLOSED;
+      if (record->state == WINDOW_OPEN) open_records.push_back(record);
+      else if (record->state == WINDOW_PENDING) {
+        record->state = WINDOW_CLOSED;
+        record->changed.notify_all();
+      } else if (record->state == WINDOW_STARTING) {
+        record->stop_requested = true;
+        record->changed.notify_all();
+      }
       records.push_back(record);
     }
   }
-  for (webview::webview *view : views) view->terminate();
+  for (WindowRecord *record : open_records) {
+    std::lock_guard<std::mutex> view_lock(record->view_mutex);
+    webview::webview *view = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      if (record->state == WINDOW_OPEN) view = record->view;
+    }
+    if (view) view->terminate();
+  }
   for (WindowRecord *record : records) join_window(record);
   return 0;
 }

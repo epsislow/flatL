@@ -207,13 +207,24 @@ It parses the JSON payload and publishes the event through the standard
 Task. Runtime destruction joins the native backend before releasing runtime
 resources and frees any remaining queued events.
 
+The Windows adapter treats window startup as a lifecycle transition rather
+than considering a window open as soon as its WebView object is constructed.
+It publishes `WINDOW_OPEN` only from a callback dispatched through the WebView
+message loop. This prevents `close()` or `stop()` from calling `terminate()`
+before the native message loop has started, which could otherwise lose the
+termination request and leave a join blocked indefinitely. A close/stop request
+received during `WINDOW_STARTING` is recorded and consumed by that UI-thread
+callback. Per-window joins are serialized so concurrent `close()` and `stop()`
+requests cannot call `std::thread::join()` simultaneously.
+
 The adapter is still not linked into the normal `flvm` target. The default
 build remains independent of WebView2 and continues to use the disabled stub;
 the runtime callback is configured only when the optional native backend
 reports itself available. The opt-in Windows build integration and real
 WebView2 validation remain separate work.
 
-The focused `make test-uiweb-native-manager-mock` target tests manager lifecycle
+The focused `make test-uiweb-native-manager-mock` target tests manager lifecycle,
+including close/stop racing WebView construction and concurrent join attempts,
 and the `flat_emit` callback contract against a mock WebView API; it does not
 replace a real MSYS2/WebView2 build or GUI test. On Windows,
 `make uiweb-native-windows-compile` checks the real upstream WebView and
