@@ -5,6 +5,18 @@
 #include <stdio.h>
 #include <string.h>
 
+
+/* TCP/UDP are disabled for this focused lifecycle test. flat_runtime.c still
+ * references their shutdown hooks, so satisfy those references with no-ops. */
+int flat_runtime_tcp_close_all(FlatRuntime *runtime) {
+    (void)runtime;
+    return 0;
+}
+int flat_runtime_udp_close_all(FlatRuntime *runtime) {
+    (void)runtime;
+    return 0;
+}
+
 static atomic_int g_vm_started = ATOMIC_VAR_INIT(0);
 static atomic_int g_vm_release = ATOMIC_VAR_INIT(0);
 static atomic_int g_vm_bad_config = ATOMIC_VAR_INIT(0);

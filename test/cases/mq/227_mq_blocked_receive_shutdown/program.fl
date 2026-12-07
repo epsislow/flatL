@@ -1,0 +1,7 @@
+use native mq
+
+#main
+  queue = mq.create(1)
+  # Block indefinitely until runtime cancellation wakes this task.
+  mq.receive(queue)
+  OK

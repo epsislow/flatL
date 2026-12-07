@@ -4623,7 +4623,7 @@
       if (typeof FlatLModule !== 'function') {
         try {
           /* bust browser cache when wasm toolchain is rebuilt */
-          await loadScript('wasm/flatl.js?v=remote-udp-tunnel-1');
+          await loadScript('wasm/flatl.js?v=remote-udp-tunnel-2');
         } catch (_e) {
           showBanner('WASM not built. Run: make -f Makefile.wasm fleditor-wasm');
           return null;

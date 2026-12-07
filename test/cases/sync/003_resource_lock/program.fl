@@ -104,10 +104,15 @@ use native math
   sync.rlUnlock(locks, 'channel-guard', [1])
 
   -- Two incremental acquisitions form a wait cycle; one is rejected.
-  cycleA = task.spawn(#cycle_a, locks)
-  cycleB = task.spawn(#cycle_b, locks)
+  channel.lock(shared)
+  cycleA = task.spawn(#cycle_a, locks, shared)
+  cycleB = task.spawn(#cycle_b, locks, shared)
+  cycleBarrier = sync.brCreate([cycleA, cycleB])
+  channel.set(shared, 'cycle_barrier', cycleBarrier)
+  channel.unlock(shared)
   task.wait(cycleA)
   task.wait(cycleB)
+  sync.brClose(cycleBarrier)
 
   -- Eight simultaneous workers serialize only on the shared product key.
   w1 = task.spawn(#counter_worker, locks, shared)
@@ -224,17 +229,23 @@ use native math
   channel.unlock(shared)
   OK
 
-#cycle_a(locks)
+#cycle_a(locks, shared)
+  channel.lock(shared)
+  barrier = channel.var(shared, 'cycle_barrier')
+  channel.unlock(shared)
   sync.rlLock(locks, 'cycle', [1])
-  task.sleep(5)
+  sync.brWait(barrier)
   sync.rlLock(locks, 'cycle', [2])
   sync.rlUnlock(locks, 'cycle', [2])
   sync.rlUnlock(locks, 'cycle', [1])
   OK
 
-#cycle_b(locks)
+#cycle_b(locks, shared)
+  channel.lock(shared)
+  barrier = channel.var(shared, 'cycle_barrier')
+  channel.unlock(shared)
   sync.rlLock(locks, 'cycle', [2])
-  task.sleep(5)
+  sync.brWait(barrier)
   sync.rlLock(locks, 'cycle', [1])
   sync.rlUnlock(locks, 'cycle', [1])
   sync.rlUnlock(locks, 'cycle', [2])

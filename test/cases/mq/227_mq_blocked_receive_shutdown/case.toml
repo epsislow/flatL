@@ -1,0 +1,7 @@
+suite = "mq"
+id = 227
+desc = "Runtime CANCEL wakes a worker task blocked indefinitely in mq.receive, records cancellation, and joins workers cleanly"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/mq_blocked_receive_shutdown.fb {root}/test/cases/mq/227_mq_blocked_receive_shutdown/program.fl && make -s test-mq-blocked-receive-shutdown TEST_BIN={tmp}/mq_blocked_receive_shutdown_test && {tmp}/mq_blocked_receive_shutdown_test {tmp}/mq_blocked_receive_shutdown.fb"
+expect_exit = 0
+stdout_contains = "mq-blocked-receive-shutdown-ok"
