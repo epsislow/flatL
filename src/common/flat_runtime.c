@@ -811,7 +811,9 @@ static void runtime_idle_wait_ms(uint64_t delay_ms) {
 static FlatRuntime *runtime_wasm_active_mq_runtime;
 static FlatRuntime *runtime_wasm_active_uiweb_runtime;
 #endif
+#ifndef FLAT_WASM_BUILD
 static FlatRuntime *runtime_native_active_uiweb_runtime;
+#endif
 #define FLAT_RUNTIME_UIWEB_EVENT_MAX 256u
 #define FLAT_RUNTIME_UIWEB_EVENT_BYTES_MAX (1024u * 1024u)
 #define FLAT_RUNTIME_UIWEB_EVENT_PAYLOAD_MAX (64u * 1024u)
