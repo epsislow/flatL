@@ -344,4 +344,9 @@ pagePort.onmessage({ data: { channel: 'flatl-uiweb', version: 1, type: 'evaljs',
 assert.equal(popupPortSent.at(-1).type, 'result');
 assert.equal(popupPortSent.at(-1).result, 42);
 
+// Dock status updates must target the marker span, not the button's leading
+// whitespace text node (otherwise the old [+] remains beside the new marker).
+const uiwebSource = fs.readFileSync(path.join(root, 'docs/fleditor_site/js/fleditor-uiweb.js'), 'utf8');
+assert.match(uiwebSource, /querySelector\(['"]\.fleditor-dock-restore-mark['"]\)/);
+
 console.log('OK: UIWeb browser host (grouped popup authorization, per-window channel, page bridge, routing, rejection, retry, cleanup)');

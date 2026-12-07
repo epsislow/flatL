@@ -35,6 +35,7 @@ class FakeElement {
   }
   removeChild(child) { const i = this.children.indexOf(child); if (i >= 0) { this.children.splice(i, 1); this.removeCount += 1; } child.parentNode = null; return child; }
   get firstChild() { return this.children[0] || null; }
+  querySelector(selector) { return selector === '.fleditor-dock-restore-mark' ? (this.children.find((child) => child.className === 'fleditor-dock-restore-mark') || this.children[0] || null) : null; }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   getAttribute(name) { return this.attributes.get(name) || null; }
   set srcdoc(value) { this._srcdoc = value; }
@@ -78,7 +79,9 @@ function makeHost({ mobile = false, layout = 'tabs' } = {}) {
   showWindowsButton.hidden = true;
   const dockRestoreButton = new FakeElement('button');
   dockRestoreButton.hidden = true;
-  dockRestoreButton.appendChild(new FakeElement('span'));
+  const dockMark = new FakeElement('span');
+  dockMark.className = 'fleditor-dock-restore-mark';
+  dockRestoreButton.appendChild(dockMark);
   const events = [];
   const host = new FleditorUiWebHost({
     window: fakeWindow, document: fakeDocument, workspace, workspaceTabs, workspacePanels,

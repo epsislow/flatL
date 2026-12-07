@@ -6107,21 +6107,31 @@
     const title = document.getElementById('shutdownModalTitle');
     if (title) title.textContent = 'Graceful shutdown in progress';
     if (shutdownModal && !shutdownModal.open) shutdownModal.showModal();
-    shutdownModalMessage.textContent = 'Stopping new work and waiting for active tasks to finish…';
+    shutdownModalMessage.textContent = 'Stopping new work, closing runtime resources and allowing every task to clean up…';
     shutdownModalTasks.textContent = 'Starting graceful shutdown…';
     if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
     if (ioDialog && ioDialog.open) ioDialog.close();
+    /* UIWeb belongs to this runtime session. Close every window before runtime-wide
+     * cancellation so close events can wake UI tasks and release browser resources.
+     * The host forwards those events synchronously into the active WASM runtime. */
+    try {
+      const uiwebHost = window.fleditorUiWebHost;
+      if (uiwebHost && typeof uiwebHost.stop === 'function') uiwebHost.stop();
+    } catch (uiwebStopError) {
+      if (term) term.write('\r\n[stop] UIWeb shutdown warning: ' +
+        (uiwebStopError && uiwebStopError.message ? uiwebStopError.message : String(uiwebStopError)) + '\r\n');
+    }
     try {
       /* The shutdown report is independent of the optional Monitoring UI.
        * Enable only the bounded terminal-task ring while Stop is in progress. */
       try { wasmModule.ccall('flat_wasm_task_history_set_enabled', null, ['number'], [1]); }
       catch (_historyCaptureUnavailable) { /* older WASM builds still support graceful Stop */ }
-      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [1]);
+      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [2]);
       if (rc !== 0) {
         shutdownModalMessage.textContent = 'Graceful shutdown request was not accepted.';
         shutdownModalTasks.textContent = 'The runtime may already be finishing.';
       } else if (term) {
-        term.write('\r\n[stop] graceful shutdown requested…\r\n');
+        term.write('\r\n[stop] graceful runtime-wide task cleanup requested…\r\n');
       }
       updateShutdownModal();
       if (shutdownPollTimer === null) shutdownPollTimer = window.setInterval(updateShutdownModal, 250);

@@ -16,6 +16,8 @@ int flat_runtime_udp_send_to(FlatRuntime *runtime, uint64_t socket_id,
                              const char *host, uint16_t port,
                              const void *data, size_t length);
 int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t socket_id);
+/* Close every active UDP socket during runtime cancellation. */
+int flat_runtime_udp_close_all(FlatRuntime *runtime);
 int flat_runtime_udp_state(FlatRuntime *runtime, uint64_t socket_id);
 void flat_runtime_udp_event_consumed(FlatRuntimeUdp *udp, uint64_t source_id);
 #ifdef FLAT_RUNTIME_TESTING

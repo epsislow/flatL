@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 181
+desc = "runtime CANCEL interrupts an active synchronous HTTP transfer at a libcurl progress safe point"
+kind = "exec"
+cmd = "printf '[stage:flc-program]\\n' >&2 && {root}/bin/flc -o {tmp}/worker_http_cancel.fb {root}/test/cases/flvm/181_worker_http_cancel/program.fl && printf '[stage:make-harness]\\n' >&2 && make -s test-worker-http-cancel TEST_BIN={tmp}/worker_http_cancel_test && printf '[stage:run-harness]\\n' >&2 && {tmp}/worker_http_cancel_test {tmp}/worker_http_cancel.fb"
+expect_exit = 0
+stdout_contains = "worker-http-cancel-ok"

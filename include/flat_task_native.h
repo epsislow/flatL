@@ -43,6 +43,8 @@ typedef struct FlatTaskNativeBridge {
      * yield_requested alone, this keeps the VM IP on the OP_NATIVE instruction. */
     int retry_requested;
     int call_block_requested;
+    /* True when this task has a pending cooperative cancellation request. */
+    int (*is_cancelled)(void *user, uint64_t task_id);
     uint32_t call_block_id;
     uint64_t call_block_token;
     int (*spawn)(void *user, uint64_t parent_id, const FlatBytecode *bc,

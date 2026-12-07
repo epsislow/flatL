@@ -6,6 +6,8 @@
 #define FLAT_HTTP_STATUS_CHAIN_MAX 64u
 #define FLAT_HTTP_DEFAULT_MAX_REDIRECTS 10L
 
+typedef int (*FlatHttpCancelCheck)(void *user);
+
 typedef struct {
     const char *method;
     const char *url;
@@ -17,6 +19,9 @@ typedef struct {
     size_t max_body_bytes;
     /* -1 = unlimited, 0 = do not follow, >=1 = max hops. Default at create: 10. */
     long max_redirects;
+    /* Optional cooperative cancellation check, polled by the transport. */
+    FlatHttpCancelCheck is_cancelled;
+    void *cancel_user;
 } FlatHttpRequest;
 
 typedef struct {
@@ -51,5 +56,7 @@ typedef struct {
 } FlatHttpWasmStats;
 void flat_http_wasm_get_stats(FlatHttpWasmStats *out_stats);
 void flat_http_wasm_stats_set_enabled(int enabled);
+/* Abort all browser Fetch requests owned by the active FLEditor runtime. */
+void flat_http_wasm_cancel_all(void);
 #endif
 #endif

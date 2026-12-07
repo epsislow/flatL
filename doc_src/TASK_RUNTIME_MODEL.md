@@ -662,3 +662,29 @@ cross-subsystem behavior. Suite selection is independent of `categ`;
 The migration preserves all case IDs and categories. Run `bin/run_tests mq`,
 `bin/run_tests task`, `bin/run_tests schedule`, or `bin/run_tests sync` to run
 one subsystem's functional regressions.
+
+
+## Archive 703 — cooperative cancellation inside native HTTP transfers
+
+The task-native bridge exposes an internal cancellation query to native
+operations. The native libcurl HTTP transport uses it from `CURLOPT_XFERINFOFUNCTION`
+so a running task blocked in `http.send` can return to a scheduler safe point
+after runtime CANCEL. Curl handles and request headers are released before the
+task's scheduler-owned cancellation cleanup is committed. The FLEditor/WASM host-wide CANCEL bridge also aborts active browser Fetch
+requests through `AbortController` before scheduler cleanup. This is global to the
+active FLEditor run, not a per-task Fetch cancellation API. Cancellation still
+does not asynchronously interrupt arbitrary native handlers and does not yet
+cover raw TCP/UDP, WebSocket, or DNS resolver operations.
+
+
+## Runtime-wide CANCEL and raw socket shutdown
+
+A runtime-wide `FLAT_RUNTIME_SHUTDOWN_CANCEL` closes runtime-owned raw TCP peers,
+stops TCP listeners, and closes runtime-owned UDP sockets before waking the ready
+queue. The normal socket CLOSE events are published through the existing event
+broker, allowing blocked socket consumers to resume and run their task cleanup.
+This does not destroy the transport registries immediately; ordinary runtime
+teardown remains responsible for reactor and registry destruction. DRAIN semantics
+are unchanged. Virtual transports, WebSocket, tunnel, resolver, and MQ cancellation
+are separate lifecycle integrations and must not be assumed covered by raw socket
+shutdown.

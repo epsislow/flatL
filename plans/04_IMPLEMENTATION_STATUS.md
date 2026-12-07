@@ -1,3 +1,22 @@
+## FLEditor runtime-wide Stop — Archive 702 (2026-12-07)
+
+- FLEditor Stop now closes UIWeb first and requests runtime-wide cooperative
+  CANCEL rather than DRAIN. DRAIN remains the programmatic `task.shutdown()`
+  behavior for applications that want accepted work to finish naturally.
+- The WASM runtime shutdown bridge now closes event admission and cancels queued
+  event deliveries/subscriptions for both DRAIN and CANCEL. CANCEL also requests
+  scheduler-owned cleanup for every nonterminal task, including CREATED,
+  RUNNABLE, RUNNING and WAITING tasks.
+- Cancellation cleanup remains safe-point/owner controlled. It releases VM state,
+  wait registrations, Channel transactions/references, synchronization ownership,
+  MQ delivery ownership and event-handler accounting before publishing CANCELLED.
+- A synchronous native C call that does not return to a scheduler safe point cannot
+  be asynchronously interrupted; diagnostics must keep shutdown visibly in progress.
+- Validation: `make fleditor-shutdown-smoke fleditor-uiweb-smoke` PASS;
+  `bin/run_tests flvm[41] -v -e` PASS (1/1); `bin/run_tests task[213-214] -v -e`
+  PASS (2/2); `bin/run_tests mq[222] -v -e` PASS (1/1). Emscripten/WASM rebuild
+  unavailable in this environment; full suite not run.
+
 ## MQ V1 Phase B3c — delayed retry and exponential backoff — Archive 601 (2026-12-04)
 
 - Extended `mq.setRetryPolicy` with optional `retryDelay`, `backoff` and
@@ -5053,3 +5072,20 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - The C++ adapter is not yet linked into `flvm`; opt-in build integration,
   native FlatRuntime event ingress for `flat_emit()`, and real Windows/MSYS2
   WebView2 validation remain pending.
+
+## Archive 703 — Native HTTP cancellation safe points
+
+- Added a task-native cancellation query so synchronous native operations can
+  observe request state without taking VM ownership or performing cleanup.
+- Native libcurl HTTP now polls the owning task cancellation request with
+  `CURLOPT_XFERINFOFUNCTION`; active transfers abort and release curl resources
+  before scheduler-owned task cancellation completes.
+- FLEditor/WASM host-wide CANCEL now aborts active Fetch requests through a
+  runtime-owned `AbortController` registry before scheduler cleanup.
+- Added `http[33]` transport cancellation coverage and `flvm[181]` worker/runtime
+  cancellation coverage; retained `flvm[45]` concurrent HTTP regression.
+- Focused FLEditor shutdown modal (25 checks), diagnostics (15 checks), and UIWeb
+  smoke tests pass. Emscripten is unavailable in this environment, so WASM
+  compilation/browser execution remains to be verified on the user's toolchain.
+- Remaining native cancellation work: raw TCP/UDP, WebSocket, and DNS resolver
+  operations require transport-specific interruption/ownership contracts.

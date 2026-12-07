@@ -1237,6 +1237,36 @@ int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id) {
     tcp_peer_free(p); (void)tcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE); return 0;
 }
 
+int flat_runtime_tcp_close_all(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    uint64_t id;
+    int failed = 0;
+    if (!tcp) return 0;
+    /* Close peers outside the registry lock: close publishes a terminal socket
+     * event and may enter the runtime event broker. */
+    for (;;) {
+        TcpPeer *peer;
+        flat_mutex_lock(&tcp->mutex);
+        peer = tcp->peers;
+        id = peer ? peer->id : 0;
+        flat_mutex_unlock(&tcp->mutex);
+        if (!id) break;
+        if (flat_runtime_tcp_close(runtime, id) != 0) { failed = 1; break; }
+    }
+    /* Stop listeners after peers. A listener stop is idempotence-checked and
+     * leaves its inactive registry record for normal runtime destruction. */
+    for (;;) {
+        TcpListener *listener;
+        flat_mutex_lock(&tcp->mutex);
+        for (listener = tcp->listeners; listener && !listener->active; listener = listener->next) {}
+        id = listener ? listener->id : 0;
+        flat_mutex_unlock(&tcp->mutex);
+        if (!id) break;
+        if (flat_runtime_tcp_stop(runtime, id) != 0) { failed = 1; break; }
+    }
+    return failed ? -1 : 0;
+}
+
 void flat_runtime_tcp_event_consumed(FlatRuntimeTcp *tcp, uint64_t source_id) {
     TcpPeer *peer;
     int publish_rc;

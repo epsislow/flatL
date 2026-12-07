@@ -8,6 +8,18 @@
 static FlatHttpWasmStats flat_http_wasm_stats;
 static int flat_http_wasm_stats_enabled = 1;
 
+EM_JS(void, flat_http_wasm_abort_active_fetches, (void), {
+    const active = globalThis.__flatHttpActiveControllers;
+    if (!active) return;
+    for (const controller of Array.from(active)) {
+        try { controller.abort(); } catch (_e) {}
+    }
+});
+
+void flat_http_wasm_cancel_all(void) {
+    flat_http_wasm_abort_active_fetches();
+}
+
 void flat_http_wasm_stats_set_enabled(int enabled) {
     flat_http_wasm_stats_enabled = enabled ? 1 : 0;
     if (!flat_http_wasm_stats_enabled) memset(&flat_http_wasm_stats, 0, sizeof flat_http_wasm_stats);
@@ -56,7 +68,11 @@ EM_ASYNC_JS(int, flat_http_fetch_sync_js,
       body = HEAPU8.slice(bodyp, bodyp + body_len);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout_ms);
+    let timedOut = false;
+    if (!globalThis.__flatHttpActiveControllers)
+      globalThis.__flatHttpActiveControllers = new Set();
+    globalThis.__flatHttpActiveControllers.add(controller);
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeout_ms);
     try {
       const response = await fetch(url, {
         method, headers, body,
@@ -86,13 +102,16 @@ EM_ASYNC_JS(int, flat_http_fetch_sync_js,
       setValue(error_code_out, 0, "i32");
       return 0;
     } catch (e) {
-      const timeout = e && (e.name === "AbortError" || e.name === "TimeoutError");
-      stringToUTF8(String(e && e.message ? e.message : e), error_out, error_cap);
-      setValue(error_code_out, timeout ? 28 : 7, "i32");
+      const cancelled = !timedOut && controller.signal.aborted;
+      const timeout = timedOut || (e && e.name === "TimeoutError");
+      stringToUTF8(cancelled ? "HTTP request cancelled" : String(e && e.message ? e.message : e), error_out, error_cap);
+      setValue(error_code_out, cancelled ? 42 : (timeout ? 28 : 7), "i32");
       setValue(status_out, 0, "i32");
       return -1;
     } finally {
       clearTimeout(timer);
+      if (globalThis.__flatHttpActiveControllers)
+        globalThis.__flatHttpActiveControllers.delete(controller);
     }
 });
 

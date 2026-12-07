@@ -552,7 +552,9 @@ int flat_wasm_request_shutdown(int mode) {
                           mode != FLAT_RUNTIME_SHUTDOWN_CANCEL)) return -1;
     if (mode == FLAT_RUNTIME_SHUTDOWN_CANCEL) {
         g_run_cancel_requested = 1;
-        return 0;
+        /* Fetch is awaiting in JavaScript, so abort active requests before the
+         * cooperative scheduler processes task-owned cancellation cleanup. */
+        flat_http_wasm_cancel_all();
     }
     return flat_runtime_wasm_shutdown_request((FlatRuntimeShutdownMode)mode);
 }

@@ -210,6 +210,24 @@ http.transportOk(req)
 http.close(req)                            -- frees parts + body
 ```
 
+### Runtime cancellation of an active request
+
+In native worker runtimes, `http.send` remains synchronous, but its libcurl
+transport now polls the owning task's cooperative cancellation request through
+libcurl's progress callback. When runtime CANCEL is requested while a request is
+in flight, the transport aborts the transfer at a progress safe point, releases
+its curl handle and header list, returns to the scheduler, and lets the normal
+task-owned cancellation cleanup publish `CANCELLED`. The transport reports
+`HTTP request cancelled` internally; the pending runtime cancellation remains
+the authoritative task outcome.
+
+This is cooperative: cancellation is not an asynchronous interruption of
+arbitrary native C code. The progress callback must be reached, so DNS resolver
+behavior and a platform's libcurl backend can affect latency. In FLEditor/WASM, the host-wide runtime CANCEL path aborts all active Fetch
+requests through their `AbortController`s before the scheduler processes task
+cleanup. This is intentionally a runtime-wide operation: it does not yet expose
+per-task Fetch cancellation independently of FLEditor Stop.
+
 ### `http.send(id)`
 
 Performs the request synchronously. Never panics on HTTP 4xx/5xx or on ordinary transport failure — inspect `status` / `errorCode` / `error`, or call `transportOk` / `statusOk` afterward. Redirects follow `maxRedirects` (see above). Exceeding the redirect limit → **`http.redirect.limit`**. If multipart parts are dirty, **`partsLoad` runs automatically** before the transport call. The same live request may be sent more than once: each call discards the previous response snapshot and performs a new transport request using the current method, URL, headers, body, timeout, body limit, redirect limit and multipart state. This is a synchronous repeat request, not a response-cache read. Body-setting calls (`requestBody`, `json`, `form`, and multipart part changes) clear the `sent` flag; changing headers or limits does not. Therefore `requestInfo.sent` means a send has occurred since creation or the last body reset, not that every current setting was included in the previous response.

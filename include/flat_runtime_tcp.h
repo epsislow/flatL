@@ -31,6 +31,8 @@ int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
                           const void *data, size_t length);
 int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id);
 int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id);
+/* Close every active TCP peer and stop every listener during runtime cancellation. */
+int flat_runtime_tcp_close_all(FlatRuntime *runtime);
 int flat_runtime_tcp_listener_state(FlatRuntime *runtime, uint64_t listener_id);
 int flat_runtime_tcp_peer_state(FlatRuntime *runtime, uint64_t socket_id);
 /* Notify the TCP registry that a socket receive event was consumed; resumes a

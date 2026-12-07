@@ -293,3 +293,9 @@ See [FLEditor Remote Tunnel test services](fleditor/remote_tunnel/README.md).
 Use `flvm -r` / `flatl run -r` / `flatl crun -r` for end-to-end FlatL programs that need the cooperative FlatRuntime scheduler. Add `-t N` to exercise native worker threads. Prefer these public CLI paths for user-visible Task, Channel, MQ, Sync, and HTTP examples; they avoid a bespoke C launcher and validate the same execution path users invoke.
 
 Keep C runtime harnesses when they directly inspect host APIs, lifecycle/task states, wait graphs, ownership internals, test-only fault injection, or worker startup/join failures. Those are white-box tests, not redundant launchers. See [plans/163_RUNTIME_CLI_TEST_LAUNCHER_MIGRATION.md](../plans/163_RUNTIME_CLI_TEST_LAUNCHER_MIGRATION.md) for the audited cases and migration policy.
+
+Core shutdown coordinator smoke test:
+
+```sh
+test/core/shutdown_coordinator_smoke.sh
+```

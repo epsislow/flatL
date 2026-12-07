@@ -1,0 +1,9 @@
+use native http
+use native env
+
+#main
+  url = env.get('FLAT_HTTP_TEST_URL')
+  req = http.create('GET', url)
+  http.send(req)
+#hold
+  jump #hold

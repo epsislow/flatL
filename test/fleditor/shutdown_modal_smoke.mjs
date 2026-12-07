@@ -11,10 +11,12 @@ const wasm = fs.readFileSync(path.join(repo, 'src/fleditor_wasm/flat_wasm.c'), '
 const common = fs.readFileSync(path.join(repo, 'src/common/flat_runtime.c'), 'utf8');
 const header = fs.readFileSync(path.join(repo, 'include/flat_wasm.h'), 'utf8');
 const makefile = fs.readFileSync(path.join(repo, 'Makefile.wasm'), 'utf8');
+const fetchTransport = fs.readFileSync(path.join(repo, 'src/http/flat_http_fetch.c'), 'utf8');
 
 const checks = [
   ['Stop opens graceful shutdown modal', editor.includes("shutdownModal.showModal()")],
-  ['graceful Stop sends DRAIN mode', editor.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [1])")],
+  ['Stop requests runtime-wide cooperative task cancellation', editor.includes("ccall('flat_wasm_request_shutdown', 'number', ['number'], [2])")],
+  ['Stop closes UIWeb before requesting runtime-wide cancellation', editor.includes('uiwebHost.stop()') && editor.indexOf('uiwebHost.stop()', editor.indexOf('function onStop()')) < editor.indexOf("ccall('flat_wasm_request_shutdown', 'number', ['number'], [2])", editor.indexOf('function onStop()'))],
   ['modal reports live task and subscription counts', editor.includes("snapshot.subscriptions") && editor.includes("tasks.waiting")],
   ['modal cannot be dismissed with Escape while running', editor.includes("shutdownModal.addEventListener('cancel', (event) => event.preventDefault())")],
   ['shutdown report remains open after run finalization', editor.includes('completeShutdownModal();')],
@@ -24,9 +26,12 @@ const checks = [
   ['Force Stop remains available only while shutdown is in progress', editor.includes("shutdownForceBtn.addEventListener('click', onForceStop)") && editor.includes('shutdownForceBtn.hidden = true') && editor.includes('shutdownForceBtn.hidden = false')],
   ['Close Window is shown only after shutdown completes', editor.includes('shutdownCloseBtn.hidden = false') && editor.includes('shutdownCloseBtn.hidden = true')],
   ['modal has visible shutdown status styles', css.includes('.fleditor-shutdown-tasks')],
+  ['WASM Stop aborts active Fetch requests before runtime cancellation', wasm.includes('flat_http_wasm_cancel_all()') && wasm.indexOf('flat_http_wasm_cancel_all()') < wasm.indexOf('flat_runtime_wasm_shutdown_request((FlatRuntimeShutdownMode)mode)')],
+  ['Fetch transport registers and removes active AbortControllers', fetchTransport.includes('__flatHttpActiveControllers.add(controller)') && fetchTransport.includes('__flatHttpActiveControllers.delete(controller)')],
+  ['Fetch cancellation is distinguished from request timeout', fetchTransport.includes('HTTP request cancelled') && fetchTransport.includes('cancelled ? 42')],
   ['WASM wrapper exposes graceful shutdown', wasm.includes('int flat_wasm_request_shutdown(int mode)')],
   ['runtime bridge forwards shutdown mode to active run', common.includes('flat_runtime_wasm_shutdown_request(FlatRuntimeShutdownMode mode)')],
-  ['cancelled subscriptions no longer keep graceful drain alive', common.includes('(!sub->source_closed && !sub->cancel_requested)')],
+  ['runtime-wide shutdown cancels queued event subscriptions for both DRAIN and CANCEL', common.includes('return runtime_event_cancel_all(runtime);')],
   ['WASM header declares shutdown request', header.includes('int flat_wasm_request_shutdown(int mode);')],
   ['WASM linker exports shutdown request', makefile.includes('_flat_wasm_request_shutdown')],
   ['bounded task history can be enabled for shutdown report independently', editor.includes('flat_wasm_task_history_set_enabled') && wasm.includes('flat_wasm_task_history_set_enabled')],

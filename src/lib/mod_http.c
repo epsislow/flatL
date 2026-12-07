@@ -20,6 +20,12 @@ static int http_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && why) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", why);
     return -1;
 }
+static int http_task_cancelled(void *user) {
+    FlatNativeCtx *ctx = (FlatNativeCtx *)user;
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->is_cancelled) return 0;
+    return ctx->task_bridge->is_cancelled(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id);
+}
 static int http_ok(FlatNativeCtx *ctx) { if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_OK; return 0; }
 static char *dup_n(const char *s, size_t n) { char *p = malloc(n + 1); if (!p) return NULL; memcpy(p,s,n); p[n]='\0'; return p; }
 static int make_string_value(FlatNativeCtx *ctx, const char *data, size_t len, FlatValue *out) {
@@ -411,6 +417,10 @@ int flat_native_http_send(FlatNativeCtx *ctx){
     r.timeout_ms = s->timeout_ms;
     r.max_body_bytes = s->max_body_bytes;
     r.max_redirects = s->max_redirects;
+    if (ctx->task_bridge && ctx->task_bridge->is_cancelled) {
+        r.is_cancelled = http_task_cancelled;
+        r.cancel_user = ctx;
+    }
     flat_http_perform(&r, &s->response);
     s->sent = 1;
     if (s->response.redirect_limit_hit) return http_fail(ctx, "http.redirect.limit");

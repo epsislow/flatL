@@ -343,9 +343,19 @@ the event subscription that may have created the task.
 Requests graceful runtime shutdown (DRAIN). New task work is no longer
 admitted, event subscriptions are cancelled and their queued events are
 discarded, while already-started tasks and handlers are allowed to finish.
-It does not force-cancel arbitrary waiting tasks. A host that needs a hard stop
-must use the runtime's host-side cancellation policy. Completion of `#main`
-does not implicitly call `task.shutdown()`.
+Unresolved waits can therefore keep DRAIN blocked; this is intentional for a
+programmatic request to finish accepted work naturally.
+
+FLEditor's **Stop** button has a different intent: it stops the entire program.
+It closes UIWeb windows, then requests runtime-wide cooperative cancellation
+(CANCEL), which schedules cleanup for every nonterminal task, including tasks
+waiting on `task.wait`, MQ, synchronization primitives, timers or event work.
+The scheduler owns VM teardown and task-owned resource cleanup; it does not
+asynchronously kill a running native C call and does not execute user-level
+`finally`/`defer` blocks. A native call that does not return to a scheduler safe
+point can delay completion. Force Stop remains an escalation control for a
+shutdown that cannot make progress. Completion of `#main` does not implicitly
+call `task.shutdown()`.
 
 ## Runnable examples
 

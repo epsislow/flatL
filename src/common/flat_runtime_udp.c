@@ -587,6 +587,22 @@ int flat_runtime_udp_close(FlatRuntime *runtime, uint64_t id) {
     { FlatCollectionPool *c = flat_coll_create(); FlatStringPool *p = flat_pool_create(); FlatValue v; int rc = -1; memset(&v, 0, sizeof v); if (c && p && flat_value_set_null(&v) == 0) rc = flat_runtime_socket_event_publish(runtime, source, FLAT_SOCKET_EVENT_CLOSE, &v, c, p, NULL); if (c) flat_coll_destroy(c); if (p) flat_pool_destroy(p); return rc < 0 ? -1 : 0; }
 }
 int flat_runtime_udp_state(FlatRuntime *runtime, uint64_t id) { FlatRuntimeUdp *u = flat_runtime_udp_get(runtime); UdpSocket *s; int rc; if (!u) return -1; flat_mutex_lock(&u->mutex); s = udp_find(u, id); rc = s && !s->closed ? 1 : 0; flat_mutex_unlock(&u->mutex); return rc; }
+int flat_runtime_udp_close_all(FlatRuntime *runtime) {
+    FlatRuntimeUdp *u = flat_runtime_udp_get(runtime);
+    uint64_t id;
+    if (!u) return 0;
+    for (;;) {
+        UdpSocket *socket;
+        flat_mutex_lock(&u->mutex);
+        socket = u->sockets;
+        id = socket ? socket->id : 0;
+        flat_mutex_unlock(&u->mutex);
+        if (!id) break;
+        if (flat_runtime_udp_close(runtime, id) != 0) return -1;
+    }
+    return 0;
+}
+
 void flat_runtime_udp_event_consumed(FlatRuntimeUdp *u, uint64_t source) {
     UdpSocket *s; int rc;
     if (!u || !source) return;

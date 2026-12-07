@@ -1,4 +1,5 @@
 #include "flat_runtime.h"
+#include "flat_shutdown_coordinator.h"
 #include "flat_wait_graph.h"
 #include "flat_runtime_barrier.h"
 #include "flat_runtime_event.h"
@@ -49,6 +50,7 @@ extern int flat_wasm_uiweb_host_state(void);
 #endif
 
 #ifdef FLAT_WASM_BUILD
+extern void flat_http_wasm_cancel_all(void);
 extern int flat_wasm_cancel_requested(void);
 #endif
 #include <math.h>
@@ -599,6 +601,7 @@ struct FlatRuntime {
     int ui_task_claimed;
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
+    FlatShutdownCoordinator *shutdown_coordinator;
 };
 
 static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
@@ -979,6 +982,7 @@ static int runtime_task_native_cancel_for(void *user, uint64_t parent_id,
                                           uint64_t subscription_id);
 static int runtime_task_native_cancel_task(void *user, uint64_t parent_id, uint64_t target_id);
 static int runtime_task_native_shutdown(void *user, uint64_t parent_id);
+static int runtime_task_native_is_cancelled(void *user, uint64_t task_id);
 static int runtime_event_cancel_all(FlatRuntime *runtime);
 static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t target_id);
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms);
@@ -3253,6 +3257,38 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     return 1;
 }
 
+static int runtime_shutdown_raw_transport_request(void *context) {
+    FlatRuntime *runtime = (FlatRuntime *)context;
+    int tcp_rc = flat_runtime_tcp_close_all(runtime);
+    int udp_rc = flat_runtime_udp_close_all(runtime);
+    return (tcp_rc == 0 && udp_rc == 0) ? 0 : -1;
+}
+
+static int runtime_shutdown_raw_transport_poll(void *context) {
+    (void)context;
+    return 0;
+}
+
+static int runtime_shutdown_http_request(void *context) {
+    (void)context;
+#ifdef FLAT_WASM_BUILD
+    /* Browser Fetch requests are process-hosted rather than runtime-owned C
+     * handles. Abort the active Fetch set after task cancellation is marked. */
+    flat_http_wasm_cancel_all();
+#endif
+    /* Native libcurl requests observe their owning task's cancel_requested
+     * flag through FlatTaskNativeBridge::is_cancelled and the transfer
+     * progress callback. No global curl handle registry is required. */
+    return 0;
+}
+
+static int runtime_shutdown_http_poll(void *context) {
+    (void)context;
+    /* The transport abort is synchronous; native requests finish their own
+     * cleanup on the cancelling worker before their task becomes terminal. */
+    return 0;
+}
+
 FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     FlatRuntime *runtime = (FlatRuntime *)calloc(1, sizeof *runtime);
     if (!runtime) return NULL;
@@ -3355,6 +3391,70 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         free(runtime);
         return NULL;
     }
+    runtime->shutdown_coordinator = flat_shutdown_coordinator_create();
+    if (!runtime->shutdown_coordinator) {
+        flat_host_config_destroy(&runtime->host);
+        (void)flat_ready_queue_close(&runtime->ready_queue);
+        (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+        (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+        (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+        (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+        (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+        free(runtime);
+        return NULL;
+    }
+    {
+        static const FlatShutdownParticipantOps raw_ops = {
+            runtime_shutdown_raw_transport_request,
+            runtime_shutdown_raw_transport_poll
+        };
+        if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
+                "raw-transport", 10, &raw_ops, runtime) != 0) {
+            flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+            runtime->shutdown_coordinator = NULL;
+            flat_host_config_destroy(&runtime->host);
+            (void)flat_ready_queue_close(&runtime->ready_queue);
+            (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+            (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+            (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+            (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+            (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+            free(runtime);
+            return NULL;
+        }
+    }
+    {
+        static const FlatShutdownParticipantOps http_ops = {
+            runtime_shutdown_http_request,
+            runtime_shutdown_http_poll
+        };
+        if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
+                "http", 20, &http_ops, runtime) != 0) {
+            flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+            runtime->shutdown_coordinator = NULL;
+            flat_host_config_destroy(&runtime->host);
+            (void)flat_ready_queue_close(&runtime->ready_queue);
+            (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+            (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+            (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+            (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+            (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+            free(runtime);
+            return NULL;
+        }
+    }
     return runtime;
 }
 
@@ -3385,6 +3485,22 @@ int flat_runtime_shutdown_request(FlatRuntime *runtime, FlatRuntimeShutdownMode 
         runtime->lifecycle = FLAT_RUNTIME_DRAINING;
     }
     runtime_refresh_lifecycle_locked(runtime);
+    runtime_unlock(runtime);
+
+    /* A runtime-wide CANCEL must release transport waits before the scheduler
+     * is asked to make progress. Closing outside runtime->mutex is essential:
+     * close publishes socket terminal events back into this runtime. */
+    if (mode == FLAT_RUNTIME_SHUTDOWN_CANCEL) {
+        /* Core coordinates native cleanup through registered participants.
+         * begin/poll run outside scheduler_mutex because callbacks may publish
+         * socket close events back into this runtime. */
+        if (runtime->shutdown_coordinator) {
+            (void)flat_shutdown_coordinator_begin(runtime->shutdown_coordinator);
+            (void)flat_shutdown_coordinator_poll(runtime->shutdown_coordinator);
+        }
+    }
+
+    runtime_lock(runtime);
     (void)flat_ready_queue_wake_all(&runtime->ready_queue);
     runtime_unlock(runtime);
     return 0;
@@ -3519,6 +3635,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     memset(&bridge, 0, sizeof bridge);
     bridge.user = runtime;
     bridge.task_id = id;
+    bridge.is_cancelled = runtime_task_native_is_cancelled;
     bridge.spawn = runtime_task_native_spawn;
     bridge.spawn_ui = runtime_task_native_spawn_ui;
     bridge.spawn_for = runtime_task_native_spawn_for;
@@ -4143,6 +4260,20 @@ static int runtime_task_native_cancel_task(void *user, uint64_t parent_id, uint6
     runtime_unlock(runtime);
     rc = flat_runtime_task_cancel_request(runtime, target_id);
     return rc < 0 ? -1 : 0; /* already-terminal targets are an idempotent success */
+}
+
+static int runtime_task_native_is_cancelled(void *user, uint64_t task_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    int cancelled = 1;
+    if (!runtime || !task_id) return 1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (task) cancelled = task->cancel_requested ||
+        runtime->lifecycle == FLAT_RUNTIME_CANCELLING ||
+        runtime->lifecycle == FLAT_RUNTIME_STOPPED;
+    runtime_unlock(runtime);
+    return cancelled;
 }
 
 static int runtime_task_native_shutdown(void *user, uint64_t parent_id) {
@@ -9962,6 +10093,10 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
             runtime->lifecycle != FLAT_RUNTIME_STOPPED);
     runtime_unlock(runtime);
     if (busy) return -1;
+    if (runtime->shutdown_coordinator) {
+        flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+        runtime->shutdown_coordinator = NULL;
+    }
 #ifndef FLAT_WASM_BUILD
     /* The optional native UI backend owns OS threads and WebView instances.
      * Always stop/join it before releasing the FlatRuntime it may reference. */
@@ -10268,12 +10403,10 @@ int flat_runtime_wasm_shutdown_request(FlatRuntimeShutdownMode mode) {
     FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
     if (!runtime) return -1;
     if (flat_runtime_shutdown_request(runtime, mode) != 0) return -1;
-    if (mode == FLAT_RUNTIME_SHUTDOWN_DRAIN) {
-        /* Match task.shutdown(): stop event admission and discard queued events,
-         * while already-dispatched handlers are allowed to finish. */
-        return runtime_event_cancel_all(runtime);
-    }
-    return 0;
+    /* Both shutdown modes close event admission and discard queued deliveries.
+     * DRAIN lets already-dispatched handlers finish; CANCEL also requests
+     * scheduler-owned cancellation/cleanup for every nonterminal task. */
+    return runtime_event_cancel_all(runtime);
 }
 
 int flat_runtime_wasm_subscription_telemetry(FlatRuntimeSubscriptionTelemetry *out_items,

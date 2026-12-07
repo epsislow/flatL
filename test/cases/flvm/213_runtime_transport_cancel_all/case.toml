@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 213
+desc = "runtime CANCEL closes all raw TCP peers/listeners and UDP sockets before returning"
+kind = "exec"
+cmd = "make -s test-runtime-transport-cancel-all TEST_BIN={tmp}/runtime_transport_cancel_all_test && {tmp}/runtime_transport_cancel_all_test"
+expect_exit = 0
+stdout_contains = "runtime-transport-cancel-all-ok"

@@ -336,7 +336,9 @@
       if (this.showWindowsButton) this.showWindowsButton.hidden = true;
       if (this.dockRestoreButton) {
         this.dockRestoreButton.hidden = false;
-        const mark = this.dockRestoreButton.firstChild;
+        const mark = this.dockRestoreButton.querySelector
+          ? this.dockRestoreButton.querySelector('.fleditor-dock-restore-mark')
+          : null;
         if (mark) mark.textContent = this.workspaceVisible ? '[−]' : '[+]';
         this.dockRestoreButton.setAttribute('aria-label', this.workspaceVisible ? 'Minimize UIWeb windows' : 'Restore UIWeb windows');
         this.dockRestoreButton.setAttribute('title', this.workspaceVisible ? 'Return to editor' : 'Restore UIWeb windows');

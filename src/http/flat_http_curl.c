@@ -9,6 +9,7 @@
 
 typedef struct {
     FlatHttpResponse *response;
+    const FlatHttpRequest *request;
     size_t max_body;
     int overflow;
 } Transfer;
@@ -330,6 +331,16 @@ int flat_http_prepare(void) {
     return ensure_curl_global(NULL);
 }
 
+static int transfer_progress(void *user, curl_off_t download_total,
+                             curl_off_t download_now, curl_off_t upload_total,
+                             curl_off_t upload_now) {
+    Transfer *transfer = (Transfer *)user;
+    (void)download_total; (void)download_now;
+    (void)upload_total; (void)upload_now;
+    return transfer && transfer->request && transfer->request->is_cancelled &&
+           transfer->request->is_cancelled(transfer->request->cancel_user) ? 1 : 0;
+}
+
 int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     CURL *curl;
     CURLcode result;
@@ -345,6 +356,7 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     curl = curl_easy_init();
     if (!curl) { snprintf(out->error, sizeof out->error, "curl init failed"); return -1; }
     transfer.response = out;
+    transfer.request = req;
     transfer.max_body = req->max_body_bytes;
     transfer.overflow = 0;
     curl_easy_setopt(curl, CURLOPT_URL, req->url);
@@ -374,6 +386,11 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_body);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
+    if (req->is_cancelled) {
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transfer_progress);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
+    }
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, write_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &transfer);
     if (req->body) {
@@ -400,6 +417,7 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     }
     if (result != CURLE_OK)
         snprintf(out->error, sizeof out->error, "%s",
+                 result == CURLE_ABORTED_BY_CALLBACK ? "HTTP request cancelled" :
                  transfer.overflow ? "response body exceeds configured limit"
                                    : (curl_error[0] ? curl_error : curl_easy_strerror(result)));
     finalize_status_chain(out);

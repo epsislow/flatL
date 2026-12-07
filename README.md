@@ -222,3 +222,18 @@ Archive 312 adds explicit stage markers to the seven worker/runtime regression c
 
 
 Archive 313 improves the remaining Termux worker-test diagnostics: POSIX shell capture now preserves signal termination separately from normal exit codes, and `bin/run_tests` reports `terminated by signal N` instead of flattening a signal death into `exit 1`. See [`plans/25_SIGNAL_AWARE_TEST_PROCESS_STATUS.md`](plans/25_SIGNAL_AWARE_TEST_PROCESS_STATUS.md). No runtime or worker-pool behavior changed.
+
+Archive 702 makes FLEditor Stop a runtime-wide cooperative cancellation boundary: UIWeb windows close first, queued event deliveries/subscriptions are cancelled, and scheduler-owned cleanup is requested for every nonterminal task. `task.shutdown()` remains DRAIN for programs that want accepted work to finish naturally. See `plans/157_RUNTIME_WIDE_GRACEFUL_TASK_TERMINATION.md`.
+
+
+## Archive 704 — Runtime raw transport cancellation
+
+Runtime-wide CANCEL now closes runtime-owned raw TCP peers/listeners and UDP sockets before waking blocked event consumers. See `plans/180_RUNTIME_CANCEL_RAW_TRANSPORT_SHUTDOWN.md` and FLVM case #213. Virtual transports, WebSocket, tunnel, resolver, and MQ cancellation remain follow-up work.
+
+
+Archive 705 adds the native-agnostic Core Shutdown Coordinator. See `plans/157_CORE_SHUTDOWN_COORDINATOR.md`.
+
+Archive 707 adds HTTP to the Core Shutdown Coordinator. Native HTTP transfers
+observe task cancellation through the existing libcurl progress callback; the
+WASM participant aborts active browser Fetch requests. See
+`plans/159_RUNTIME_HTTP_SHUTDOWN_PARTICIPANT.md`.
