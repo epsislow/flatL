@@ -1664,6 +1664,10 @@ body.fleditor-resize-active * {
 .fleditor-io-btn--danger:hover {
   background: rgba(240, 113, 120, 0.32);
 }
+.fleditor-io-btn--danger:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 
 .fleditor-io-btn:hover {
   filter: brightness(1.06);

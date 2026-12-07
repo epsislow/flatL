@@ -141,6 +141,7 @@
   const shutdownDiagnosticsSubscriptions = document.getElementById('shutdownDiagnosticsSubscriptions');
   const shutdownDiagnosticsFinished = document.getElementById('shutdownDiagnosticsFinished');
   const shutdownCloseBtn = document.getElementById('shutdownCloseBtn');
+  const shutdownForceBtn = document.getElementById('shutdownForceBtn');
   const monitoringConnection = document.getElementById('monitoringConnection');
   const monitoringConnectionText = document.getElementById('monitoringConnectionText');
   const monitoringSections = document.getElementById('monitoringSections');
@@ -5973,6 +5974,7 @@
     shutdownStartedAt = 0;
     shutdownInitialHistoryIds = new Set();
     if (shutdownCloseBtn) shutdownCloseBtn.hidden = true;
+    if (shutdownForceBtn) { shutdownForceBtn.hidden = true; shutdownForceBtn.disabled = false; shutdownForceBtn.textContent = 'Force Stop'; }
     if (wasmModule) {
       try {
         wasmModule.ccall('flat_wasm_task_history_set_enabled', null, ['number'], [isMonitoringEnabled() ? 1 : 0]);
@@ -6037,6 +6039,7 @@
           }).join('') + '</ul>' + (history && Number(history.dropped || 0) > 0 ? '<p>' + Number(history.dropped) + ' older task record(s) were dropped from the bounded history.</p>' : '');
       }
     }
+    if (shutdownForceBtn) shutdownForceBtn.hidden = true;
     if (shutdownCloseBtn) shutdownCloseBtn.hidden = false;
     const title = document.getElementById('shutdownModalTitle');
     if (title) title.textContent = 'Shutdown report';
@@ -6067,6 +6070,31 @@
     refreshMonitoringRuntimeStats();
   }
 
+  function onForceStop() {
+    if (!running || !wasmModule || !shutdownModal || !shutdownModal.open) return;
+    if (shutdownForceBtn) {
+      shutdownForceBtn.disabled = true;
+      shutdownForceBtn.textContent = 'Force Stop requested…';
+    }
+    shutdownModalMessage.textContent = 'Force Stop requested. Cancelling active tasks; work may be interrupted…';
+    if (ioPendingWake) finishIoWake('', IO_PANIC_CANCEL);
+    if (ioDialog && ioDialog.open) ioDialog.close();
+    try {
+      const rc = wasmModule.ccall('flat_wasm_request_shutdown', 'number', ['number'], [2]);
+      if (rc !== 0) {
+        shutdownModalMessage.textContent = 'Force Stop request was not accepted.';
+        if (shutdownForceBtn) { shutdownForceBtn.disabled = false; shutdownForceBtn.textContent = 'Retry Force Stop'; }
+        return;
+      }
+      if (term) term.write('\r\n[stop] force stop requested; active work may be interrupted…\r\n');
+      updateShutdownModal();
+      if (shutdownPollTimer === null) shutdownPollTimer = window.setInterval(updateShutdownModal, 250);
+    } catch (e) {
+      shutdownModalMessage.textContent = 'Force Stop failed: ' + (e && e.message ? e.message : String(e));
+      if (shutdownForceBtn) { shutdownForceBtn.disabled = false; shutdownForceBtn.textContent = 'Retry Force Stop'; }
+    }
+  }
+
   function onStop() {
     if (!running || !wasmModule) return;
     runBtn.disabled = true;
@@ -6075,6 +6103,7 @@
     shutdownStartedAt = Date.now();
     shutdownInitialHistoryIds = readShutdownHistoryIds();
     if (shutdownCloseBtn) shutdownCloseBtn.hidden = true;
+    if (shutdownForceBtn) { shutdownForceBtn.hidden = false; shutdownForceBtn.disabled = false; shutdownForceBtn.textContent = 'Force Stop'; }
     const title = document.getElementById('shutdownModalTitle');
     if (title) title.textContent = 'Graceful shutdown in progress';
     if (shutdownModal && !shutdownModal.open) shutdownModal.showModal();
@@ -7314,6 +7343,7 @@
     clearBtn.addEventListener('click', () => term.clear());
     runBtn.addEventListener('click', () => { if (running) onStop(); else onRun(); });
     if (shutdownCloseBtn) shutdownCloseBtn.addEventListener('click', closeShutdownModal);
+    if (shutdownForceBtn) shutdownForceBtn.addEventListener('click', onForceStop);
     if (shutdownModal) shutdownModal.addEventListener('cancel', (event) => event.preventDefault());
     if (fbDumpBtn) fbDumpBtn.addEventListener('click', () => onFbDump());
     if (codeMapBtn) {

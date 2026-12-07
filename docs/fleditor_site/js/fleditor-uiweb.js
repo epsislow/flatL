@@ -506,14 +506,35 @@
       this._disposeEmbeddedOnly(record);
       record.state = state;
       this._notifyState(record);
-      if (!silent && (state === 'closed' || state === 'rejected')) this.onEvent({ windowId: record.windowId, name: 'close', payload: null });
       this.initialWindows = this.initialWindows.filter((item) => item !== record);
       if (this.currentGroup) {
         this.currentGroup.records = this.currentGroup.records.filter((item) => item !== record);
         if (!this.currentGroup.records.length) { this.currentGroup = null; this._hideDialog(); }
         else this._renderGroup();
       }
+      /* Closing the final UIWeb window is equivalent to stopping the host.
+       * The queued close event is dispatched by the FlatL scheduler; at that
+       * point getRuntimeState() must already report stopped so uiweb.wait()
+       * can be woken by runtime_uiweb_wake_waiters(). */
+      if (this.started && !this.stopped) {
+        let hasLiveWindow = false;
+        for (const item of this.windows.values()) {
+          if (item.state !== 'closed' && item.state !== 'rejected') { hasLiveWindow = true; break; }
+        }
+        if (!hasLiveWindow) {
+          this.started = false;
+          this.stopped = true;
+          this.initialWindows.length = 0;
+          this.currentGroup = null;
+          this._hideDialog();
+        }
+      }
       this._renderEmbedded();
+      /* Publish the close event only after the final-window transition. The
+       * WASM bridge queues it for scheduler delivery; making the host state
+       * terminal first also guarantees any synchronous observer sees STOPPED. */
+      if (!silent && (state === 'closed' || state === 'rejected'))
+        this.onEvent({ windowId: record.windowId, name: 'close', payload: null });
     }
 
     _notifyState(record) {

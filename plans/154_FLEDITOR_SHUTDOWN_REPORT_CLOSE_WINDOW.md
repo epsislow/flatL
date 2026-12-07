@@ -2,7 +2,7 @@
 
 ## Goal
 
-Keep the Stop dialog open after graceful shutdown so users can inspect how tasks terminated. Replace the former Force Stop action with a Close Window action that becomes available only after the runtime has stopped and the asynchronous run call has returned.
+Keep the Stop dialog open after graceful shutdown so users can inspect how tasks terminated. Keep Force Stop available as an explicit escalation during graceful drain. Close Window becomes available only after the runtime has stopped and the asynchronous run call has returned.
 
 ## UI behavior
 
@@ -12,7 +12,7 @@ Keep the Stop dialog open after graceful shutdown so users can inspect how tasks
 4. Each retained task record shows its final state, duration and source subscription when available.
 5. Close Window closes the report dialog; it does not attempt to close the browser tab.
 6. Escape cannot dismiss the dialog while the runtime is still running.
-7. No Force Stop control is exposed in this workflow.
+7. Force Stop remains available during graceful drain and escalates to `FLAT_RUNTIME_SHUTDOWN_CANCEL`; it is hidden only after the run call returns and the report is finalized.
 
 ## Monitoring boundary
 

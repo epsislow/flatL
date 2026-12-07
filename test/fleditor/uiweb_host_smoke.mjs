@@ -275,6 +275,31 @@ host.stop(true);
 assert.equal(events.filter((event) => event.windowId === freshId && event.name === 'close').length, closeEventsBeforeSilentStop);
 host.destroy();
 
+// Closing the final live window after start implicitly stops the host so the
+// runtime can observe state=stopped when it dispatches the close event.
+const lastCloseEvents = [];
+let lastCloseObservedState = null;
+let lastCloseHost;
+lastCloseHost = new FleditorUiWebHost({
+  window: fakeWindow, document: fakeDocument, MessageChannel: FakeMessageChannel,
+  presentationMode: 'popup', onEvent: (event) => {
+    lastCloseEvents.push(event);
+    if (event.name === 'close') lastCloseObservedState = lastCloseHost.getRuntimeState();
+  },
+});
+const lastA = lastCloseHost.createWindow({ title: 'A' });
+const lastB = lastCloseHost.createWindow({ title: 'B' });
+lastCloseHost.start();
+assert.equal(lastCloseHost.getRuntimeState(), 'running');
+lastCloseHost.closeWindow(lastA);
+assert.equal(lastCloseHost.getRuntimeState(), 'running', 'closing one of multiple windows must keep UIWeb running');
+lastCloseHost.closeWindow(lastB);
+assert.equal(lastCloseHost.getRuntimeState(), 'stopped', 'closing the last window must stop UIWeb');
+assert.ok(lastCloseEvents.some((event) => event.windowId === lastB && event.name === 'close'));
+assert.equal(lastCloseObservedState, 'stopped', 'close event observers must see the final host already stopped');
+assert.throws(() => lastCloseHost.createWindow(), /uiweb\.runtime\.stopped/);
+lastCloseHost.destroy();
+
 // Ensure the popup bootstrap remains a separate static asset and has no opener wildcard trust.
 const popupJs = fs.readFileSync(path.join(root, 'docs/fleditor_site/js/fleditor-uiweb-popup.js'), 'utf8');
 assert.match(popupJs, /event\.source !== opener/);
