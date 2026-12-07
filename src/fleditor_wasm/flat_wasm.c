@@ -28,53 +28,53 @@
 #include <emscripten.h>
 
 EM_JS(int, flat_wasm_uiweb_host_reset, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return 0;
   try { host.reset(); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_create, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return 0;
   try { var id = host.createWindow({}); return Number.isSafeInteger(id) && id > 0 && id <= 0x7fffffff ? id : 0; }
   catch (_e) { return 0; }
 });
 EM_JS(int, flat_wasm_uiweb_host_start, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host || host.stopped) return -1;
   try { host.start(); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_html, (unsigned int window_id, const char *html), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { host.setHtml(window_id, UTF8ToString(html)); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_title, (unsigned int window_id, const char *title), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { host.setTitle(window_id, UTF8ToString(title)); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_evaljs, (unsigned int window_id, const char *javascript), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { host.evalJs(window_id, UTF8ToString(javascript)); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_close, (unsigned int window_id), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { host.closeWindow(window_id); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_shutdown, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return 0;
   try { host.stop(true); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_stop, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { host.stop(); return 0; } catch (_e) { return -1; }
 });
 EM_JS(int, flat_wasm_uiweb_host_state, (void), {
-  var host = window.fleditorUiWebHost;
+  var host = (typeof window !== 'undefined') ? window.fleditorUiWebHost : null;
   if (!host) return -1;
   try { var state = host.getRuntimeState(); return state === 'created' ? 0 : state === 'running' ? 1 : state === 'stopped' ? 2 : -1; }
   catch (_e) { return -1; }
