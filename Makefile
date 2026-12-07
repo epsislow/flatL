@@ -800,6 +800,8 @@ fleditor-uiweb-smoke:
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_embedded_smoke.mjs
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_wasm_bridge_smoke.mjs
 	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_example_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_wait_shutdown_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/uiweb_wait_contract_smoke.mjs
 	@$(call step_end)
 
 fleditor-shutdown-smoke:
@@ -2362,3 +2364,12 @@ $(BINDIR)/flat_uiweb_native_windows.o: src/platform/flat_uiweb_native_windows.cp
 
 .PHONY: uiweb-native-windows-compile
 uiweb-native-windows-compile: $(BINDIR)/flat_uiweb_native_windows.o
+
+# TLS engine foundation: memory-BIO state machine only; no FlatL native API or
+# TCP transport integration is exposed in this stage.
+.PHONY: test-tls-foundation
+test-tls-foundation:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/001_memory_bio_foundation/tls_foundation_test.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
