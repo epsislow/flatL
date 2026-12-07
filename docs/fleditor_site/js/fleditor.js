@@ -126,11 +126,13 @@
   const terminalPanel = document.getElementById('terminalPanel');
   const fbViewerPanel = document.getElementById('fbViewerPanel');
   const fbViewerPanelResize = document.getElementById('fbViewerPanelResize');
+  const fbDumpPanel = document.getElementById('fbDumpPanel');
+  const fbDumpPanelResize = document.getElementById('fbDumpPanelResize');
+  const fbDumpPanelToggle = document.getElementById('fbDumpPanelToggle');
   const fbViewerPanelToggle = document.getElementById('fbViewerPanelToggle');
   const fbViewerContent = document.getElementById('fbViewerContent');
   const fbDumpConnection = document.getElementById('fbDumpConnection');
   const fbDumpConnectionText = document.getElementById('fbDumpConnectionText');
-  const fbDumpModal = document.getElementById('fbDumpModal');
   const shutdownModal = document.getElementById('shutdownModal');
   const shutdownModalMessage = document.getElementById('shutdownModalMessage');
   const shutdownModalTasks = document.getElementById('shutdownModalTasks');
@@ -139,7 +141,6 @@
   const shutdownDiagnosticsSubscriptions = document.getElementById('shutdownDiagnosticsSubscriptions');
   const shutdownDiagnosticsFinished = document.getElementById('shutdownDiagnosticsFinished');
   const shutdownCloseBtn = document.getElementById('shutdownCloseBtn');
-  const fbDumpModalClose = document.getElementById('fbDumpModalClose');
   const monitoringConnection = document.getElementById('monitoringConnection');
   const monitoringConnectionText = document.getElementById('monitoringConnectionText');
   const monitoringSections = document.getElementById('monitoringSections');
@@ -169,6 +170,7 @@
   const dockRestoreProject = document.getElementById('dockRestoreProject');
   const dockRestoreTerminal = document.getElementById('dockRestoreTerminal');
   const dockRestoreFbViewer = document.getElementById('dockRestoreFbViewer');
+  const dockRestoreFbDump = document.getElementById('dockRestoreFbDump');
   const dockResetLayoutBtn = document.getElementById('dockResetLayoutBtn');
   const projectManageBtn = document.getElementById('projectManageBtn');
   const editorEmptyOverlay = document.getElementById('editorEmptyOverlay');
@@ -373,6 +375,9 @@
     if (dockRestoreFbViewer) {
       dockRestoreFbViewer.hidden = layoutState.fbViewerOpen;
     }
+    if (dockRestoreFbDump) {
+      dockRestoreFbDump.hidden = layoutState.fbDumpOpen;
+    }
   }
 
   const stackLayoutMq = window.matchMedia('(max-aspect-ratio: 1/1)');
@@ -395,72 +400,58 @@
     return h > 0 ? h : 480;
   }
 
-  function stackTerminalHeightPx() {
+  function panelHeightPx(panel, stackKey, fractionKey) {
     const workH = workPanelHeightPx();
-    if (typeof layoutState.stackTerminalHeightPx === 'number') {
-      return L.clampStackTerminalHeightPx(layoutState.stackTerminalHeightPx, workH);
+    const stored = layoutState[stackKey];
+    if (typeof stored === 'number') {
+      return L.clampStackTerminalHeightPx(stored, workH);
     }
-    return L.clampStackTerminalHeightPx(layoutState.terminalFraction * workH, workH);
+    return L.clampStackTerminalHeightPx(layoutState[fractionKey] * workH, workH);
   }
 
-  function captureStackTerminalHeightFromDom() {
-    if (!terminalPanel || !layoutState.terminalOpen) {
-      return;
-    }
-    const h = terminalPanel.getBoundingClientRect().height;
-    if (h > 8) {
-      layoutState.stackTerminalHeightPx = L.clampStackTerminalHeightPx(h, workPanelHeightPx());
-    }
+  function captureStackPanelHeight(panel, stackKey) {
+    if (!panel || panel.hidden) return;
+    const h = panel.getBoundingClientRect().height;
+    if (h > 8) layoutState[stackKey] = L.clampStackTerminalHeightPx(h, workPanelHeightPx());
   }
 
-  function syncLayoutModeTerminalSizing(fromStack, toStack) {
-    if (!layoutState.terminalOpen || !terminalPanel || !workPanel) {
-      return;
-    }
-    if (toStack && !fromStack) {
-      captureStackTerminalHeightFromDom();
-    } else if (!toStack && fromStack) {
-      const workH = workPanelHeightPx();
-      const px =
-        typeof layoutState.stackTerminalHeightPx === 'number'
-          ? layoutState.stackTerminalHeightPx
-          : terminalPanel.getBoundingClientRect().height;
-      layoutState.terminalFraction = L.clampFraction(px / workH);
-    }
-  }
-
-  function applyTerminalPanelSizing(stack) {
-    if (!terminalPanel || !workPanel) {
-      return;
-    }
-    if (layoutState.terminalOpen) {
-      if (stack) {
-        const px = stackTerminalHeightPx();
-        terminalPanel.style.flexBasis = px + 'px';
+  function syncLayoutModePanelSizing(fromStack, toStack) {
+    if (fromStack === toStack || !workPanel) return;
+    const panels = [
+      [terminalPanel, 'stackTerminalHeightPx', 'terminalFraction'],
+      [fbViewerPanel, 'stackFbViewerHeightPx', 'fbViewerFraction'],
+      [fbDumpPanel, 'stackFbDumpHeightPx', 'fbDumpFraction'],
+    ];
+    panels.forEach(function (item) {
+      const panel = item[0];
+      const stackKey = item[1];
+      const fractionKey = item[2];
+      if (!panel || panel.hidden) return;
+      if (toStack) {
+        captureStackPanelHeight(panel, stackKey);
       } else {
-        const pct = Math.round(layoutState.terminalFraction * 1000) / 10;
-        terminalPanel.style.flexBasis = pct + '%';
+        const px = typeof layoutState[stackKey] === 'number'
+          ? layoutState[stackKey]
+          : panel.getBoundingClientRect().height;
+        layoutState[fractionKey] = L.clampFraction(px / workPanelHeightPx());
       }
-      terminalPanel.style.flexGrow = '0';
-      terminalPanel.style.flexShrink = '0';
-    } else {
-      terminalPanel.style.flexBasis = '';
-      terminalPanel.style.flexGrow = '';
-      terminalPanel.style.flexShrink = '';
-    }
+    });
   }
 
-  function applyFbViewerPanelSizing() {
-    if (!fbViewerPanel) return;
-    if (layoutState.fbViewerOpen) {
-      const pct = Math.round(layoutState.fbViewerFraction * 1000) / 10;
-      fbViewerPanel.style.flexBasis = pct + '%';
-      fbViewerPanel.style.flexGrow = '0';
-      fbViewerPanel.style.flexShrink = '0';
+  function applyPanelSizing(panel, open, stack, stackKey, fractionKey) {
+    if (!panel) return;
+    if (open) {
+      if (stack) {
+        panel.style.flexBasis = panelHeightPx(panel, stackKey, fractionKey) + 'px';
+      } else {
+        panel.style.flexBasis = (Math.round(layoutState[fractionKey] * 1000) / 10) + '%';
+      }
+      panel.style.flexGrow = '0';
+      panel.style.flexShrink = '0';
     } else {
-      fbViewerPanel.style.flexBasis = '';
-      fbViewerPanel.style.flexGrow = '';
-      fbViewerPanel.style.flexShrink = '';
+      panel.style.flexBasis = '';
+      panel.style.flexGrow = '';
+      panel.style.flexShrink = '';
     }
   }
 
@@ -494,10 +485,12 @@
     if (terminalPanel && workPanel) {
       terminalPanel.hidden = !layoutState.terminalOpen;
       if (fbViewerPanel) fbViewerPanel.hidden = !layoutState.fbViewerOpen;
-      const anyBottomPanel = layoutState.terminalOpen || layoutState.fbViewerOpen;
+      if (fbDumpPanel) fbDumpPanel.hidden = !layoutState.fbDumpOpen;
+      const anyBottomPanel = layoutState.terminalOpen || layoutState.fbViewerOpen || layoutState.fbDumpOpen;
       workPanel.classList.toggle('fleditor-work--no-terminal', !anyBottomPanel);
-      applyTerminalPanelSizing(stack);
-      applyFbViewerPanelSizing();
+      applyPanelSizing(terminalPanel, layoutState.terminalOpen, stack, 'stackTerminalHeightPx', 'terminalFraction');
+      applyPanelSizing(fbViewerPanel, layoutState.fbViewerOpen, stack, 'stackFbViewerHeightPx', 'fbViewerFraction');
+      applyPanelSizing(fbDumpPanel, layoutState.fbDumpOpen, stack, 'stackFbDumpHeightPx', 'fbDumpFraction');
     }
     syncDock();
     scheduleLayoutRefresh();
@@ -548,6 +541,12 @@
 
   function setFbViewerOpen(open) {
     layoutState.fbViewerOpen = !!open;
+    persistLayout();
+    applyLayout();
+  }
+
+  function setFbDumpOpen(open) {
+    layoutState.fbDumpOpen = !!open;
     persistLayout();
     applyLayout();
   }
@@ -4339,7 +4338,6 @@
     ioCharMode = !!options.charMode;
     ioLineBuffer = '';
     setTerminalOpen(true);
-    setFbViewerOpen(true);
     scheduleLayoutRefresh();
     term.focus();
     if (options.charMode) {
@@ -5804,7 +5802,7 @@
 
   async function onFbDump() {
     if (fbDumping || running || !hasOpenFile() || editorViewMode !== 'flatl' || !/\.fl$/i.test(currentOpenPath())) return;
-    if (fbDumpModal && !fbDumpModal.open) fbDumpModal.showModal();
+    setFbDumpOpen(true);
     if (!wasmModule) {
       wasmModule = await loadWasm();
       if (!wasmModule) return;
@@ -6128,7 +6126,9 @@
     if (fbDumpBtn) fbDumpBtn.disabled = true;
     setStatus('compiling');
     setTerminalOpen(true);
-    setFbViewerOpen(true);
+    const monitoringPrefs = FleditorSettings && FleditorSettings.getMonitoringPrefs
+      ? FleditorSettings.getMonitoringPrefs() : null;
+    if (monitoringPrefs && monitoringPrefs.autoOpenOnRun === true) setFbViewerOpen(true);
     scheduleLayoutRefresh();
     if (FleditorSettings.getTerminalPrefs().clearOnRun) {
       term.clear();
@@ -6312,10 +6312,16 @@
           return;
         }
         e.preventDefault();
-        if (layoutState.terminalOpen) {
-          captureStackTerminalHeightFromDom();
-        }
-        const lockedTerminalPx = layoutState.terminalOpen ? stackTerminalHeightPx() : null;
+        const lockedPanelHeights = [
+          [terminalPanel, 'stackTerminalHeightPx'],
+          [fbViewerPanel, 'stackFbViewerHeightPx'],
+          [fbDumpPanel, 'stackFbDumpHeightPx'],
+        ].filter(function (item) {
+          return item[0] && !item[0].hidden;
+        }).map(function (item) {
+          captureStackPanelHeight(item[0], item[1]);
+          return [item[0], layoutState[item[1]]];
+        });
         const mainRect = mainLayout.getBoundingClientRect();
         startPointerDrag(
           e,
@@ -6327,11 +6333,11 @@
             if (projectPanel) {
               projectPanel.style.flexBasis = stackPct + '%';
             }
-            if (lockedTerminalPx != null && terminalPanel) {
-              terminalPanel.style.flexBasis = lockedTerminalPx + 'px';
-              terminalPanel.style.flexGrow = '0';
-              terminalPanel.style.flexShrink = '0';
-            }
+            lockedPanelHeights.forEach(function (item) {
+              item[0].style.flexBasis = item[1] + 'px';
+              item[0].style.flexGrow = '0';
+              item[0].style.flexShrink = '0';
+            });
             scheduleLayoutRefresh();
           },
           function () {
@@ -6341,52 +6347,29 @@
       });
     }
 
-    if (terminalPanelResize && workPanel && terminalPanel) {
-      terminalPanelResize.addEventListener('pointerdown', function (e) {
-        if (e.button !== 0 || !layoutState.terminalOpen || isInteractiveTarget(e.target)) {
-          return;
-        }
+    function initBottomPanelResizer(handle, panel, openKey, stackKey, fractionKey) {
+      if (!handle || !panel || !workPanel) return;
+      handle.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || !layoutState[openKey] || isInteractiveTarget(e.target) ||
+            (e.target.closest && e.target.closest('.fleditor-fbviewer-connection'))) return;
         e.preventDefault();
         const stack = isStackLayout();
         startPointerDrag(
           e,
-          terminalPanelResize,
+          handle,
           function (_x, clientY) {
             const workRect = workPanel.getBoundingClientRect();
-            const panelRect = terminalPanel.getBoundingClientRect();
+            const panelRect = panel.getBoundingClientRect();
+            const requested = panelRect.bottom - clientY;
             if (stack) {
-              const px = L.clampStackTerminalHeightPx(panelRect.bottom - clientY, workRect.height);
-              layoutState.stackTerminalHeightPx = px;
-              terminalPanel.style.flexBasis = px + 'px';
+              const px = L.clampStackTerminalHeightPx(requested, workRect.height);
+              layoutState[stackKey] = px;
+              panel.style.flexBasis = px + 'px';
             } else {
-              const frac = L.clampFraction((panelRect.bottom - clientY) / workRect.height);
-              layoutState.terminalFraction = frac;
-              const pct = Math.round(frac * 1000) / 10;
-              terminalPanel.style.flexBasis = pct + '%';
+              const frac = L.clampFraction(requested / workRect.height);
+              layoutState[fractionKey] = frac;
+              panel.style.flexBasis = (Math.round(frac * 1000) / 10) + '%';
             }
-            scheduleLayoutRefresh();
-          },
-          function () {
-            persistLayout();
-          }
-        );
-      });
-    }
-
-    if (fbViewerPanelResize && workPanel && fbViewerPanel) {
-      fbViewerPanelResize.addEventListener('pointerdown', function (e) {
-        if (e.button !== 0 || !layoutState.fbViewerOpen || isInteractiveTarget(e.target) ||
-            (e.target.closest && e.target.closest('.fleditor-fbviewer-connection'))) return;
-        e.preventDefault();
-        startPointerDrag(
-          e,
-          fbViewerPanelResize,
-          function (_x, clientY) {
-            const workRect = workPanel.getBoundingClientRect();
-            const panelRect = fbViewerPanel.getBoundingClientRect();
-            const frac = L.clampFraction((panelRect.bottom - clientY) / workRect.height);
-            layoutState.fbViewerFraction = frac;
-            fbViewerPanel.style.flexBasis = (Math.round(frac * 1000) / 10) + '%';
             scheduleLayoutRefresh();
           },
           function () { persistLayout(); }
@@ -6394,16 +6377,20 @@
       });
     }
 
+    initBottomPanelResizer(terminalPanelResize, terminalPanel, 'terminalOpen', 'stackTerminalHeightPx', 'terminalFraction');
+    initBottomPanelResizer(fbViewerPanelResize, fbViewerPanel, 'fbViewerOpen', 'stackFbViewerHeightPx', 'fbViewerFraction');
+    initBottomPanelResizer(fbDumpPanelResize, fbDumpPanel, 'fbDumpOpen', 'stackFbDumpHeightPx', 'fbDumpFraction');
+
     if (typeof stackLayoutMq.addEventListener === 'function') {
       stackLayoutMq.addEventListener('change', function () {
         const nowStack = isStackLayout();
-        syncLayoutModeTerminalSizing(!nowStack, nowStack);
+        syncLayoutModePanelSizing(!nowStack, nowStack);
         applyLayout();
       });
     } else if (typeof stackLayoutMq.addListener === 'function') {
       stackLayoutMq.addListener(function () {
         const nowStack = isStackLayout();
-        syncLayoutModeTerminalSizing(!nowStack, nowStack);
+        syncLayoutModePanelSizing(!nowStack, nowStack);
         applyLayout();
       });
     }
@@ -6421,14 +6408,7 @@
     if (fbViewerPanelToggle) {
       fbViewerPanelToggle.addEventListener('click', () => setFbViewerOpen(false));
     }
-    if (fbDumpModalClose && fbDumpModal) {
-      fbDumpModalClose.addEventListener('click', () => fbDumpModal.close());
-    }
-    if (fbDumpModal) {
-      fbDumpModal.addEventListener('click', function (event) {
-        if (event.target === fbDumpModal) fbDumpModal.close();
-      });
-    }
+    if (fbDumpPanelToggle) fbDumpPanelToggle.addEventListener('click', () => setFbDumpOpen(false));
     if (dockRestoreProject) {
       dockRestoreProject.addEventListener('click', () => setProjectOpen(true));
     }
@@ -6437,6 +6417,9 @@
     }
     if (dockRestoreFbViewer) {
       dockRestoreFbViewer.addEventListener('click', () => setFbViewerOpen(true));
+    }
+    if (dockRestoreFbDump) {
+      dockRestoreFbDump.addEventListener('click', () => setFbDumpOpen(true));
     }
     const taskListHost = document.getElementById('monitoringTasksList');
     const taskGraphHost = document.getElementById('monitoringTaskDependencyGraph');

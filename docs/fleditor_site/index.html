@@ -55,7 +55,7 @@
               <button type="button" id="jsonlViewToggleBtn" class="fleditor-jsonl-view-toggle" hidden title="Open records editor" aria-label="Open records editor">Records</button>
               <button type="button" id="textFormatBtn" hidden title="Line endings and encoding">Format…</button>
               <button type="button" id="runBtn" class="btn-run" title="Run">Run</button>
-              <button type="button" id="fbDumpBtn" class="btn-fbdump" title="Compile and inspect bytecode" disabled>FbDump</button>
+              <button type="button" id="fbDumpBtn" class="btn-fbdump" title="Compile and inspect bytecode" disabled>fbDump</button>
             </div>
           </div>
           <div id="csvTableBar" class="fleditor-csv-bar" hidden>
@@ -312,6 +312,22 @@
             </section>
           </div>
         </section>
+  <section id="fbDumpPanel" class="fleditor-fbviewer-wrap fleditor-fbdump-wrap" hidden>
+    <div id="fbDumpPanelResize" class="fleditor-panel-label fleditor-panel-label--resize-ns"
+      title="Drag to resize fbDump">
+      <span class="fleditor-panel-label-text">fbDump</span>
+      <div class="fleditor-panel-label-actions">
+        <div id="fbDumpConnection" class="fleditor-fbviewer-connection fleditor-fbviewer-connection--empty" title="No bytecode compiled"><span class="fleditor-fbviewer-led" aria-hidden="true"></span><span id="fbDumpConnectionText">Not compiled</span></div>
+        <button type="button" id="fbDumpPanelToggle" class="fleditor-panel-toggle" title="Minimize fbDump" aria-label="Minimize fbDump">[−]</button>
+      </div>
+    </div>
+    <div id="fbViewerContent" class="fleditor-fbviewer-content" aria-label="Read-only fb bytecode disassembly">
+      <div class="fleditor-fbviewer-empty">
+        <strong>No .fl source was compiled</strong>
+        <span>Press fbDump to compile and inspect the bytecode.</span>
+      </div>
+    </div>
+  </section>
       </div>
     </div>
     <footer class="fleditor-dock" id="panelDock" aria-label="Panel dock">
@@ -324,25 +340,13 @@
       <button type="button" id="dockRestoreFbViewer" class="fleditor-dock-restore" hidden aria-label="Restore Monitoring">
         <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> Monitoring
       </button>
+      <button type="button" id="dockRestoreFbDump" class="fleditor-dock-restore" hidden aria-label="Restore fbDump">
+        <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> fbDump
+      </button>
       <span class="fleditor-dock-spacer" aria-hidden="true"></span>
       <button type="button" id="dockResetLayoutBtn" class="fleditor-dock-icon" title="Reset layout" aria-label="Reset layout">↺</button>
     </footer>
   </div>
-  <dialog id="fbDumpModal" class="fleditor-fbviewer-modal" aria-labelledby="fbDumpModalTitle">
-    <header class="fleditor-fbviewer-modal-head">
-      <h2 id="fbDumpModalTitle">Bytecode dump</h2>
-      <div class="fleditor-panel-label-actions">
-        <div id="fbDumpConnection" class="fleditor-fbviewer-connection fleditor-fbviewer-connection--empty" title="No bytecode compiled"><span class="fleditor-fbviewer-led" aria-hidden="true"></span><span id="fbDumpConnectionText">Not compiled</span></div>
-        <button type="button" id="fbDumpModalClose" class="fleditor-panel-icon" aria-label="Close bytecode dump">×</button>
-      </div>
-    </header>
-    <div id="fbViewerContent" class="fleditor-fbviewer-content" aria-label="Read-only bytecode disassembly">
-      <div class="fleditor-fbviewer-empty">
-        <strong>No .fl source was compiled</strong>
-        <span>Press FbDump to compile and inspect the bytecode.</span>
-      </div>
-    </div>
-  </dialog>
   <dialog id="ioModal" class="fleditor-io-modal" aria-labelledby="ioModalTitle">
     <form id="ioModalForm" class="fleditor-io-form">
       <h2 id="ioModalTitle" class="fleditor-io-title">Program input</h2>
@@ -900,7 +904,12 @@
               <label for="settingsMonitoringEnabled">Enable Monitoring</label>
               <input type="checkbox" id="settingsMonitoringEnabled" />
             </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsMonitoringAutoOpenOnRun">Open Monitoring automatically on Run</label>
+              <input type="checkbox" id="settingsMonitoringAutoOpenOnRun" />
+            </div>
             <p class="fleditor-settings-hint">When disabled, the Monitoring panel remains available but shows that collection is paused. Previously displayed values are retained in the editor until the page is reloaded.</p>
+            <p class="fleditor-settings-hint">Automatic opening only controls panel visibility. You can always open or minimize Monitoring from the panel dock.</p>
           </div>
           <div id="settingsSectionUiweb" class="fleditor-settings-section" data-settings-section="uiweb" hidden>
             <p class="fleditor-settings-hint">Choose exactly how UIWeb windows are presented. The selected mode is used for the next FlatL run; there is no automatic fallback between popup and embedded windows.</p>

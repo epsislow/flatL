@@ -286,7 +286,7 @@
     programArgs: '',
   };
 
-  const DEFAULT_MONITORING_PREFS = { enabled: true };
+  const DEFAULT_MONITORING_PREFS = { enabled: true, autoOpenOnRun: false };
 
   const DEFAULT_UIWEB_PREFS = {
     presentationMode: 'embedded', // 'popup' | 'embedded'
@@ -980,7 +980,10 @@
     try {
       const raw = store.getItem(MONITORING_PREFS_KEY);
       const p = raw ? JSON.parse(raw) : {};
-      return { enabled: typeof p.enabled === 'boolean' ? p.enabled : DEFAULT_MONITORING_PREFS.enabled };
+      return {
+        enabled: typeof p.enabled === 'boolean' ? p.enabled : DEFAULT_MONITORING_PREFS.enabled,
+        autoOpenOnRun: typeof p.autoOpenOnRun === 'boolean' ? p.autoOpenOnRun : DEFAULT_MONITORING_PREFS.autoOpenOnRun,
+      };
     } catch (_e) { return Object.assign({}, DEFAULT_MONITORING_PREFS); }
   }
 
@@ -988,6 +991,7 @@
     const store = storage || global.localStorage;
     const merged = loadMonitoringPrefs(store);
     if (prefs && typeof prefs.enabled === 'boolean') merged.enabled = prefs.enabled;
+    if (prefs && typeof prefs.autoOpenOnRun === 'boolean') merged.autoOpenOnRun = prefs.autoOpenOnRun;
     store.setItem(MONITORING_PREFS_KEY, JSON.stringify(merged));
     return merged;
   }

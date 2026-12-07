@@ -51,13 +51,18 @@ for (const section of ['mq', 'network', 'runtime', 'tasks', 'channels', 'memory'
   assert(html.includes('data-monitoring-section="' + section + '"'), 'missing ' + section + ' selector');
   assert(html.includes('data-monitoring-view="' + section + '"'), 'missing ' + section + ' view');
 }
-assert(html.includes('id="fbDumpModal"') && html.includes('id="fbViewerContent"') && html.includes('id="fbDumpConnection"'), 'FbDump must have an independent dialog');
+assert(html.includes('id="fbDumpPanel"') && html.includes('id="fbViewerContent"') && html.includes('id="fbDumpConnection"'), 'fbDump must have an independent panel');
+assert(html.includes('id="dockRestoreFbDump"') && html.includes('id="fbDumpPanelResize"'), 'fbDump must be independently restorable and resizable');
+assert(!html.includes('fbDumpModal'), 'fbDump must not use a dialog');
 assert(!html.slice(html.indexOf('<section id="fbViewerPanel"'), html.indexOf('</section>', html.indexOf('<section id="fbViewerPanel"'))).includes('fbViewerContent'), 'Monitoring panel must not contain FbDump content');
 assert(!html.includes('id="monitoringSections" class="fleditor-monitoring-tabs" aria-label="Monitoring sections" hidden'), 'section selector must remain visible while stopped');
 assert(!html.includes('id="monitoringView" class="fleditor-monitoring-content" hidden'), 'section content must remain visible while stopped');
 assert(js.includes("monitoringConnectionText.textContent = connected ? 'Connected' : 'Disconnected'"), 'Connected indicator must reflect runtime execution');
 assert(js.includes('Monitoring is independent from FbDump and remains visible while stopped.'), 'Monitoring must not switch to FbDump when stopped');
-assert(js.includes('fbDumpModal.showModal()'), 'FbDump must open independently of the Monitoring panel');
+assert(js.includes('setFbDumpOpen(true);'), 'fbDump action must open its own panel');
+assert(js.includes('initBottomPanelResizer(fbDumpPanelResize, fbDumpPanel'), 'fbDump must have its own resize handle');
+assert(js.includes('initBottomPanelResizer(fbViewerPanelResize, fbViewerPanel'), 'Monitoring must have its own resize handle');
+assert(js.includes('initBottomPanelResizer(terminalPanelResize, terminalPanel'), 'Terminal must have its own resize handle');
 assert(js.includes('Program disconnected · showing the last available network snapshot.'), 'stopped network view must identify retained snapshot values');
 assert(js.includes("wasmModule.ccall('flat_wasm_virtual_net_stats_json'"), 'Network view must read live WASM virtual-network stats');
 assert(js.includes("wasmModule.ccall('flat_wasm_http_stats_json'"), 'Network view must read live HTTP transport counters');
@@ -71,12 +76,14 @@ assert(html.includes('HTTP 4xx/5xx are completed responses, not transport failur
 assert(html.includes('Native server-side WebSocket telemetry is not included in this WASM snapshot.'), 'WebSocket dashboard must disclose browser-client-only measurement scope');
 assert(httpFetch.includes('flat_http_wasm_stats.requests++') && httpFetch.includes('status_4xx++') && httpFetch.includes('status_5xx++'), 'HTTP transport must count requests and response status classes');
 assert(wsClient.includes('flat_ws_wasm_stats.messages_sent++') && wsClient.includes('flat_ws_wasm_stats.messages_received++') && wsClient.includes('flat_ws_wasm_mark_closed'), 'WebSocket client must count sent/received messages and connection lifecycle');
-assert(js.includes("setFbViewerOpen(true);"), 'run path must open the monitoring panel');
+assert(js.includes('monitoringPrefs.autoOpenOnRun === true'), 'Monitoring auto-open must be controlled by its Settings preference');
+assert(js.includes('if (monitoringPrefs && monitoringPrefs.autoOpenOnRun === true) setFbViewerOpen(true);'), 'Run must not force-open Monitoring unless opted in');
+assert(!js.slice(js.indexOf('function openTerminalIo'), js.indexOf('function openTerminalIo') + 700).includes('setFbViewerOpen(true)'), 'program I/O must not force-open Monitoring');
 assert(js.includes("panelRect.bottom - clientY"), 'panel resize must use the resized panel bounds');
 assert(!layout.includes('if (out.fbViewerOpen) out.terminalOpen = false'), 'terminal and monitoring panels must be independently open');
 assert(css.includes('.fleditor-monitoring-tabs') && css.includes('.fleditor-monitoring-content'), 'monitoring panel styles must exist');
 assert(css.includes('.fleditor-monitoring-metric-grid') && css.includes('.fleditor-monitoring-chart-card'), 'Memory dashboard styles must exist');
-assert(doc.includes('Monitoring never switches to the bytecode dump'), 'FLEditor docs must document independent stopped-state Monitoring');
-assert(doc.includes('opens a separate bytecode-viewer dialog'), 'FLEditor docs must document independent FbDump dialog');
+assert(doc.includes('Monitoring never switches to fbDump'), 'FLEditor docs must document independent stopped-state Monitoring');
+assert(doc.includes('opens the dedicated fbDump panel'), 'FLEditor docs must document fbDump panel');
 assert(doc.includes('rolling 60-sample timeline') && doc.includes('does not mix estimates with measured values'), 'FLEditor docs must describe Memory dashboard behavior and measurement scope');
 console.log('OK: FLEditor Monitoring panel contract smoke');

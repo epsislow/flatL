@@ -9,7 +9,9 @@
     terminalOpen: false,
     terminalFraction: 0.35,
     fbViewerOpen: false,
-    fbViewerFraction: 0.35,
+    fbViewerFraction: 0.30,
+    fbDumpOpen: false,
+    fbDumpFraction: 0.30,
     projectWidthPx: 240,
     stackProjectFraction: 0.28,
   };
@@ -53,9 +55,13 @@
       terminalFraction: DEFAULT_LAYOUT.terminalFraction,
       fbViewerOpen: DEFAULT_LAYOUT.fbViewerOpen,
       fbViewerFraction: DEFAULT_LAYOUT.fbViewerFraction,
+      fbDumpOpen: DEFAULT_LAYOUT.fbDumpOpen,
+      fbDumpFraction: DEFAULT_LAYOUT.fbDumpFraction,
       projectWidthPx: DEFAULT_LAYOUT.projectWidthPx,
       stackProjectFraction: DEFAULT_LAYOUT.stackProjectFraction,
       stackTerminalHeightPx: null,
+      stackFbViewerHeightPx: null,
+      stackFbDumpHeightPx: null,
     };
     if (!raw || typeof raw !== 'object') {
       return out;
@@ -69,12 +75,22 @@
     if (typeof raw.fbViewerOpen === 'boolean') {
       out.fbViewerOpen = raw.fbViewerOpen;
     }
+    if (typeof raw.fbDumpOpen === 'boolean') {
+      out.fbDumpOpen = raw.fbDumpOpen;
+    }
     out.terminalFraction = clampFraction(raw.terminalFraction);
     out.fbViewerFraction = clampFraction(raw.fbViewerFraction);
+    out.fbDumpFraction = clampFraction(raw.fbDumpFraction);
     out.projectWidthPx = clampProjectWidthPx(raw.projectWidthPx);
     out.stackProjectFraction = clampStackProjectFraction(raw.stackProjectFraction);
     if (typeof raw.stackTerminalHeightPx === 'number' && !Number.isNaN(raw.stackTerminalHeightPx)) {
       out.stackTerminalHeightPx = clampStackTerminalHeightPx(raw.stackTerminalHeightPx, 480);
+    }
+    if (typeof raw.stackFbViewerHeightPx === 'number' && !Number.isNaN(raw.stackFbViewerHeightPx)) {
+      out.stackFbViewerHeightPx = clampStackTerminalHeightPx(raw.stackFbViewerHeightPx, 480);
+    }
+    if (typeof raw.stackFbDumpHeightPx === 'number' && !Number.isNaN(raw.stackFbDumpHeightPx)) {
+      out.stackFbDumpHeightPx = clampStackTerminalHeightPx(raw.stackFbDumpHeightPx, 480);
     }
     return out;
   }

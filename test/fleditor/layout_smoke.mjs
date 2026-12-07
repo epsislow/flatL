@@ -42,8 +42,8 @@ if (m.terminalFraction !== 0.6) {
   process.exit(1);
 }
 
-const concurrent = mergeLayout({ terminalOpen: true, fbViewerOpen: true });
-if (concurrent.terminalOpen !== true || concurrent.fbViewerOpen !== true) {
+const concurrent = mergeLayout({ terminalOpen: true, fbViewerOpen: true, fbDumpOpen: true });
+if (concurrent.terminalOpen !== true || concurrent.fbViewerOpen !== true || concurrent.fbDumpOpen !== true) {
   console.error('layout_smoke: terminal and monitoring panels should be independently open', concurrent);
   process.exit(1);
 }
@@ -55,9 +55,9 @@ if (w.projectWidthPx !== 560 || w.stackProjectFraction !== 0.55) {
 }
 
 const store = new MemStorage();
-saveLayout(store, { projectOpen: false, terminalOpen: false, fbViewerOpen: true, fbViewerFraction: 0.42 });
+saveLayout(store, { projectOpen: false, terminalOpen: false, fbViewerOpen: true, fbViewerFraction: 0.42, fbDumpOpen: true, fbDumpFraction: 0.31, stackFbViewerHeightPx: 146, stackFbDumpHeightPx: 122 });
 const loaded = loadLayout(store);
-if (loaded.projectOpen !== false || loaded.terminalOpen !== false || loaded.fbViewerOpen !== true || loaded.fbViewerFraction !== 0.42) {
+if (loaded.projectOpen !== false || loaded.terminalOpen !== false || loaded.fbViewerOpen !== true || loaded.fbViewerFraction !== 0.42 || loaded.fbDumpOpen !== true || loaded.fbDumpFraction !== 0.31 || loaded.stackFbViewerHeightPx !== 146 || loaded.stackFbDumpHeightPx !== 122) {
   console.error('layout_smoke: roundtrip failed', loaded);
   process.exit(1);
 }
@@ -67,7 +67,7 @@ if (store.getItem('flatl-fleditor-layout') != null) {
   console.error('layout_smoke: reset should remove key');
   process.exit(1);
 }
-if (after.terminalOpen !== DEFAULT_LAYOUT.terminalOpen || after.fbViewerOpen !== DEFAULT_LAYOUT.fbViewerOpen) {
+if (after.terminalOpen !== DEFAULT_LAYOUT.terminalOpen || after.fbViewerOpen !== DEFAULT_LAYOUT.fbViewerOpen || after.fbDumpOpen !== DEFAULT_LAYOUT.fbDumpOpen) {
   console.error('layout_smoke: reset defaults wrong', after);
   process.exit(1);
 }

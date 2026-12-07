@@ -1183,6 +1183,11 @@
     const termMaxSteps = document.getElementById('settingsTerminalMaxSteps');
     const termNoJumpLimit = document.getElementById('settingsTerminalNoJumpLimit');
     const httpCross = document.getElementById('settingsHttpAllowCrossOrigin');
+    const monitoringEnabled = document.getElementById('settingsMonitoringEnabled');
+    const monitoringAutoOpen = document.getElementById('settingsMonitoringAutoOpenOnRun');
+    monitoringPrefs = T.loadMonitoringPrefs();
+    if (monitoringEnabled) monitoringEnabled.checked = monitoringPrefs.enabled !== false;
+    if (monitoringAutoOpen) monitoringAutoOpen.checked = monitoringPrefs.autoOpenOnRun === true;
     if (editorFont) {
       editorFont.value = String(editorPrefs.fontSize);
     }
@@ -1276,6 +1281,10 @@
           Object.assign({}, T.DEFAULT_ENV_PREFS, { entries: [] });
         pathPrefs = defaults.pathPrefs || Object.assign({}, T.DEFAULT_PATH_PREFS);
         monitoringPrefs = defaults.monitoringPrefs || Object.assign({}, T.DEFAULT_MONITORING_PREFS);
+        const monitoringEnabledInput = document.getElementById('settingsMonitoringEnabled');
+        const monitoringAutoOpenInput = document.getElementById('settingsMonitoringAutoOpenOnRun');
+        if (monitoringEnabledInput) monitoringEnabledInput.checked = monitoringPrefs.enabled !== false;
+        if (monitoringAutoOpenInput) monitoringAutoOpenInput.checked = monitoringPrefs.autoOpenOnRun === true;
         uiwebPrefs = defaults.uiwebPrefs || Object.assign({}, T.DEFAULT_UIWEB_PREFS);
         const uiwebHost = global.fleditorUiWebHost;
         if (uiwebHost && typeof uiwebHost.configure === 'function') uiwebHost.configure(uiwebPrefs);
@@ -1319,6 +1328,10 @@
     if (monitoringEnabled) monitoringEnabled.addEventListener('change', function () {
       monitoringPrefs = T.saveMonitoringPrefs(null, { enabled: monitoringEnabled.checked });
       if (typeof options.onMonitoringChange === 'function') options.onMonitoringChange(monitoringPrefs.enabled);
+    });
+    const monitoringAutoOpen = document.getElementById('settingsMonitoringAutoOpenOnRun');
+    if (monitoringAutoOpen) monitoringAutoOpen.addEventListener('change', function () {
+      monitoringPrefs = T.saveMonitoringPrefs(null, { autoOpenOnRun: monitoringAutoOpen.checked });
     });
 
     if (themeSelect) {

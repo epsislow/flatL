@@ -317,7 +317,8 @@ body {
 }
 
 .fleditor-terminal-wrap,
-.fleditor-fbviewer-wrap {
+.fleditor-fbviewer-wrap,
+.fleditor-fbdump-wrap {
   flex: 0 0 35%;
   display: flex;
   flex-direction: column;
@@ -334,34 +335,6 @@ body {
   background: var(--fl-surface);
 }
 
-
-.fleditor-fbviewer-modal {
-  width: min(1100px, calc(100vw - 2rem));
-  height: min(86vh, 900px);
-  max-width: none;
-  max-height: none;
-  padding: 0;
-  border: 1px solid var(--fl-border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--fl-surface);
-  color: var(--fl-text);
-  box-shadow: 0 12px 40px rgba(0,0,0,0.45);
-  flex-direction: column;
-}
-.fleditor-fbviewer-modal[open] { display: flex; }
-.fleditor-fbviewer-modal::backdrop { background: rgba(10,10,14,0.72); }
-.fleditor-fbviewer-modal-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.55rem 0.75rem;
-  border-bottom: 1px solid var(--fl-border);
-}
-.fleditor-fbviewer-modal-head h2 { margin: 0; font-size: 0.95rem; font-weight: 600; }
-.fleditor-fbviewer-modal .fleditor-fbviewer-content { flex: 1 1 auto; min-height: 0; }
 
 .fleditor-fbviewer-content {
   flex: 1 1 auto;
@@ -551,7 +524,8 @@ button.fleditor-fbviewer-line--linked:not(:disabled):hover {
   color: var(--fl-success);
 }
 
-.fleditor-fbviewer-wrap[hidden] { display: none !important; }
+.fleditor-fbviewer-wrap[hidden],
+.fleditor-fbdump-wrap[hidden] { display: none !important; }
 
 .fleditor-splitter--east {
   position: absolute;
@@ -583,12 +557,14 @@ button.fleditor-fbviewer-line--linked:not(:disabled):hover {
 }
 
 .fleditor-layout--stack .fleditor-terminal-wrap .fleditor-panel-label--resize-ns,
-.fleditor-layout--stack .fleditor-fbviewer-wrap .fleditor-panel-label--resize-ns {
+.fleditor-layout--stack .fleditor-fbviewer-wrap .fleditor-panel-label--resize-ns,
+.fleditor-layout--stack .fleditor-fbdump-wrap .fleditor-panel-label--resize-ns {
   cursor: ns-resize;
 }
 
 .fleditor-layout--row .fleditor-terminal-wrap .fleditor-panel-label--resize-ns,
-.fleditor-layout--row .fleditor-fbviewer-wrap .fleditor-panel-label--resize-ns {
+.fleditor-layout--row .fleditor-fbviewer-wrap .fleditor-panel-label--resize-ns,
+.fleditor-layout--row .fleditor-fbdump-wrap .fleditor-panel-label--resize-ns {
   cursor: ns-resize;
 }
 
@@ -635,7 +611,8 @@ body.fleditor-resize-active * {
 
 /* FB Viewer follows the editor label casing instead of the generic panel's
    uppercase treatment. */
-#fbViewerPanelResize {
+#fbViewerPanelResize,
+#fbDumpPanelResize {
   text-transform: none;
   letter-spacing: normal;
 }
@@ -1706,7 +1683,8 @@ body.fleditor-resize-active * {
   }
 
   .fleditor-terminal-wrap,
-  .fleditor-fbviewer-wrap {
+  .fleditor-fbviewer-wrap,
+  .fleditor-fbdump-wrap {
     flex: 0 0 32%;
   }
 }
