@@ -39,6 +39,7 @@
       this.workspacePanels = opts.workspacePanels || null;
       this.returnEditorButton = opts.returnEditorButton || null;
       this.showWindowsButton = opts.showWindowsButton || null;
+      this.dockRestoreButton = opts.dockRestoreButton || null;
       this.workspaceVisible = true;
       this.popupScriptUrl = opts.popupScriptUrl || 'js/fleditor-uiweb-popup.js';
       this.MessageChannel = opts.MessageChannel || (this.window && this.window.MessageChannel) ||
@@ -63,6 +64,7 @@
       this._boundCancel = this.rejectCurrentGroup.bind(this);
       this._boundReturnEditor = () => this.showEditor();
       this._boundShowWindows = () => this.showWindows();
+      this._boundToggleWorkspace = () => this.workspaceVisible ? this.showEditor() : this.showWindows();
       this._boundDialogCancel = (event) => {
         if (event && typeof event.preventDefault === 'function') event.preventDefault();
         this.rejectCurrentGroup();
@@ -75,6 +77,7 @@
       if (this.cancelButton && this.cancelButton.addEventListener) this.cancelButton.addEventListener('click', this._boundCancel);
       if (this.returnEditorButton && this.returnEditorButton.addEventListener) this.returnEditorButton.addEventListener('click', this._boundReturnEditor);
       if (this.showWindowsButton && this.showWindowsButton.addEventListener) this.showWindowsButton.addEventListener('click', this._boundShowWindows);
+      if (this.dockRestoreButton && this.dockRestoreButton.addEventListener) this.dockRestoreButton.addEventListener('click', this._boundToggleWorkspace);
       if (this.dialog && this.dialog.addEventListener) this.dialog.addEventListener('cancel', this._boundDialogCancel);
     }
 
@@ -232,6 +235,7 @@
       if (this.cancelButton && this.cancelButton.removeEventListener) this.cancelButton.removeEventListener('click', this._boundCancel);
       if (this.returnEditorButton && this.returnEditorButton.removeEventListener) this.returnEditorButton.removeEventListener('click', this._boundReturnEditor);
       if (this.showWindowsButton && this.showWindowsButton.removeEventListener) this.showWindowsButton.removeEventListener('click', this._boundShowWindows);
+      if (this.dockRestoreButton && this.dockRestoreButton.removeEventListener) this.dockRestoreButton.removeEventListener('click', this._boundToggleWorkspace);
       if (this.dialog && this.dialog.removeEventListener) this.dialog.removeEventListener('cancel', this._boundDialogCancel);
     }
 
@@ -323,12 +327,20 @@
       if (!records.length) {
         this.workspace.hidden = true;
         if (this.showWindowsButton) this.showWindowsButton.hidden = true;
+        if (this.dockRestoreButton) this.dockRestoreButton.hidden = true;
         while (this.workspaceTabs.firstChild) this.workspaceTabs.removeChild(this.workspaceTabs.firstChild);
         while (this.workspacePanels.firstChild) this.workspacePanels.removeChild(this.workspacePanels.firstChild);
         return;
       }
       this.workspace.hidden = !this.workspaceVisible;
-      if (this.showWindowsButton) this.showWindowsButton.hidden = this.workspaceVisible;
+      if (this.showWindowsButton) this.showWindowsButton.hidden = true;
+      if (this.dockRestoreButton) {
+        this.dockRestoreButton.hidden = false;
+        const mark = this.dockRestoreButton.firstChild;
+        if (mark) mark.textContent = this.workspaceVisible ? '[−]' : '[+]';
+        this.dockRestoreButton.setAttribute('aria-label', this.workspaceVisible ? 'Minimize UIWeb windows' : 'Restore UIWeb windows');
+        this.dockRestoreButton.setAttribute('title', this.workspaceVisible ? 'Return to editor' : 'Restore UIWeb windows');
+      }
       if (!records.some((r) => r.windowId === this.selectedWindowId)) this.selectedWindowId = records[0].windowId;
       const mobile = this._isMobile();
       const useTabs = mobile || this.sessionDesktopLayout !== 'panels';

@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-embedded-1">
+  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-dock-1">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=uiweb-embedded-1">
 </head>
@@ -54,7 +54,6 @@
               <button type="button" id="csvViewToggleBtn" class="fleditor-csv-view-toggle" hidden title="Open table editor" aria-label="Open table editor">▦</button>
               <button type="button" id="jsonlViewToggleBtn" class="fleditor-jsonl-view-toggle" hidden title="Open records editor" aria-label="Open records editor">Records</button>
               <button type="button" id="textFormatBtn" hidden title="Line endings and encoding">Format…</button>
-              <button type="button" id="uiwebShowWindowsBtn" class="fleditor-io-btn" title="Return to UIWeb windows" hidden>UIWeb windows</button>
               <button type="button" id="runBtn" class="btn-run" title="Run">Run</button>
               <button type="button" id="fbDumpBtn" class="btn-fbdump" title="Compile and inspect bytecode" disabled>fbDump</button>
             </div>
@@ -343,6 +342,9 @@
       </button>
       <button type="button" id="dockRestoreFbDump" class="fleditor-dock-restore" hidden aria-label="Restore fbDump">
         <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> fbDump
+      </button>
+      <button type="button" id="dockRestoreUiWeb" class="fleditor-dock-restore" hidden aria-label="Restore UIWeb windows" title="Restore UIWeb windows">
+        <span class="fleditor-dock-restore-mark" aria-hidden="true">[+]</span> UIWeb
       </button>
       <span class="fleditor-dock-spacer" aria-hidden="true"></span>
       <button type="button" id="dockResetLayoutBtn" class="fleditor-dock-icon" title="Reset layout" aria-label="Reset layout">↺</button>
@@ -1056,7 +1058,7 @@
   <script src="js/fleditor-settings.js?v=uiweb-presentation-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
-  <script src="js/fleditor-uiweb.js?v=uiweb-presentation-1"></script>
+  <script src="js/fleditor-uiweb.js?v=uiweb-dock-1"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
   <script src="js/fleditor.js?v=89"></script>
 </body>

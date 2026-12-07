@@ -31,6 +31,8 @@ setTimeout(() => {
       if (!body.includes('flatL fleditor')) fail('unexpected body');
       if (!body.includes('id="panelDock"')) fail('missing panel dock');
       if (!body.includes('id="dockResetLayoutBtn"')) fail('missing dock reset layout');
+      if (!body.includes('id="dockRestoreUiWeb"')) fail('missing UIWeb dock toggle');
+      if (body.includes('id="uiwebShowWindowsBtn"')) fail('legacy UIWeb editor-toolbar launcher should be removed');
       if (!body.includes('fleditor-layout.js')) fail('missing layout script');
       if (!body.includes('fleditor-theme.js')) fail('missing theme script');
       if (!body.includes('fleditor-settings.js')) fail('missing settings script');

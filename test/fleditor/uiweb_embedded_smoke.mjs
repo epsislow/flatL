@@ -76,14 +76,17 @@ function makeHost({ mobile = false, layout = 'tabs' } = {}) {
   const returnEditorButton = new FakeElement('button');
   const showWindowsButton = new FakeElement('button');
   showWindowsButton.hidden = true;
+  const dockRestoreButton = new FakeElement('button');
+  dockRestoreButton.hidden = true;
+  dockRestoreButton.appendChild(new FakeElement('span'));
   const events = [];
   const host = new FleditorUiWebHost({
     window: fakeWindow, document: fakeDocument, workspace, workspaceTabs, workspacePanels,
-    returnEditorButton, showWindowsButton,
+    returnEditorButton, showWindowsButton, dockRestoreButton,
     MessageChannel: FakeMessageChannel, presentationMode: 'embedded', desktopLayout: layout,
     onEvent: (event) => events.push(event),
   });
-  return { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, events, popupAttempts };
+  return { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, dockRestoreButton, events, popupAttempts };
 }
 
 function connectFrame(record) {
@@ -102,7 +105,7 @@ function connectFrame(record) {
 
 // Embedded desktop tabs preserve each iframe and its independent channel.
 {
-  const { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, events, popupAttempts } = makeHost({ layout: 'tabs' });
+  const { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, dockRestoreButton, events, popupAttempts } = makeHost({ layout: 'tabs' });
   const one = host.createWindow();
   const two = host.createWindow();
   host.setTitle(one, 'Dashboard');
@@ -111,7 +114,9 @@ function connectFrame(record) {
   host.setHtml(two, '<h1>Reports</h1>');
   host.start();
   assert.equal(workspace.hidden, false);
-  assert.equal(showWindowsButton.hidden, true, 'launcher is hidden while UIWeb workspace is visible');
+  assert.equal(showWindowsButton.hidden, true, 'legacy editor-header launcher remains hidden');
+  assert.equal(dockRestoreButton.hidden, false, 'UIWeb dock toggle remains available while workspace is visible');
+  assert.equal(dockRestoreButton.children[0].textContent, '[−]', 'visible workspace exposes a minimize control in the dock');
   assert.equal(popupAttempts.length, 0, 'Embedded mode must never call window.open');
   assert.equal(workspaceTabs.hidden, false);
   assert.equal(workspaceTabs.children.length, 2);
@@ -124,12 +129,23 @@ function connectFrame(record) {
   const secondChannel = connectFrame(second);
   returnEditorButton.click();
   assert.equal(workspace.hidden, true, 'Back to editor hides the UIWeb overlay');
-  assert.equal(showWindowsButton.hidden, false, 'editor exposes a way back to UIWeb windows');
+  assert.equal(showWindowsButton.hidden, true, 'restore entry is not duplicated in the editor toolbar');
+  assert.equal(dockRestoreButton.hidden, false, 'editor dock keeps the UIWeb restore control visible');
+  assert.equal(dockRestoreButton.children[0].textContent, '[+]', 'minimized workspace exposes a restore control in the dock');
   assert.equal(first.panel.parentNode, workspacePanels, 'hiding workspace keeps the iframe panel mounted');
   assert.equal(first.iframe.parentNode, first.panel, 'hiding workspace preserves iframe DOM and JS context');
-  showWindowsButton.click();
+  dockRestoreButton.click();
   assert.equal(workspace.hidden, false, 'UIWeb windows button restores the workspace');
-  assert.equal(showWindowsButton.hidden, true, 'launcher hides again while workspace is visible');
+  assert.equal(showWindowsButton.hidden, true, 'legacy launcher remains hidden');
+  assert.equal(dockRestoreButton.hidden, false, 'dock toggle remains available while workspace is visible');
+  assert.equal(dockRestoreButton.children[0].textContent, '[−]');
+  dockRestoreButton.click();
+  assert.equal(workspace.hidden, true, 'dock [−] minimizes UIWeb without closing its windows');
+  assert.equal(dockRestoreButton.children[0].textContent, '[+]');
+  assert.equal(first.iframe.parentNode, first.panel, 'dock minimize keeps iframe mounted');
+  dockRestoreButton.click();
+  assert.equal(workspace.hidden, false, 'dock [+] restores the same UIWeb workspace');
+  assert.equal(dockRestoreButton.children[0].textContent, '[−]');
   assert.equal(firstChannel.receivedMessages[0].type, 'html');
   assert.equal(firstChannel.receivedMessages[0].html, '<h1>Dashboard</h1>');
   assert.equal(firstChannel.receivedMessages[1].type, 'title');
@@ -160,6 +176,7 @@ function connectFrame(record) {
   assert.equal(first.panel.hidden, false);
   host.stop();
   assert.equal(workspace.hidden, true);
+  assert.equal(dockRestoreButton.hidden, true, 'stopping UIWeb removes its dock entry');
 }
 
 // Desktop panels show all iframes; mobile always switches to tab navigation.
