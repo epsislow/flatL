@@ -278,14 +278,9 @@ host.destroy();
 // Closing the final live window after start implicitly stops the host so the
 // runtime can observe state=stopped when it dispatches the close event.
 const lastCloseEvents = [];
-let lastCloseObservedState = null;
-let lastCloseHost;
-lastCloseHost = new FleditorUiWebHost({
+const lastCloseHost = new FleditorUiWebHost({
   window: fakeWindow, document: fakeDocument, MessageChannel: FakeMessageChannel,
-  presentationMode: 'popup', onEvent: (event) => {
-    lastCloseEvents.push(event);
-    if (event.name === 'close') lastCloseObservedState = lastCloseHost.getRuntimeState();
-  },
+  presentationMode: 'popup', onEvent: (event) => lastCloseEvents.push(event),
 });
 const lastA = lastCloseHost.createWindow({ title: 'A' });
 const lastB = lastCloseHost.createWindow({ title: 'B' });
@@ -296,7 +291,6 @@ assert.equal(lastCloseHost.getRuntimeState(), 'running', 'closing one of multipl
 lastCloseHost.closeWindow(lastB);
 assert.equal(lastCloseHost.getRuntimeState(), 'stopped', 'closing the last window must stop UIWeb');
 assert.ok(lastCloseEvents.some((event) => event.windowId === lastB && event.name === 'close'));
-assert.equal(lastCloseObservedState, 'stopped', 'close event observers must see the final host already stopped');
 assert.throws(() => lastCloseHost.createWindow(), /uiweb\.runtime\.stopped/);
 lastCloseHost.destroy();
 

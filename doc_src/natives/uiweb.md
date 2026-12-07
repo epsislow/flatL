@@ -58,7 +58,10 @@ For Embedded mode, desktop layout can be configured as **Tabs** (one visible
 iframe at a time) or **Window panels** (all windows visible in a responsive
 panel grid). On mobile, Embedded mode always uses horizontally scrollable tabs
 and shows one iframe at a time. Switching tabs hides rather than destroys the
-other iframe, preserving each window's DOM and JavaScript state. `title()` sets
+other iframe, preserving each window's DOM and JavaScript state. The workspace
+header's **Back to editor** action hides the UIWeb workspace without closing its
+windows or unloading their iframes. While embedded windows remain open, the
+editor toolbar exposes **UIWeb windows** to restore the workspace. `title()` sets
 the label used by tabs and panel headers.
 
 Calls to `create()` after `start()` create another window in the already

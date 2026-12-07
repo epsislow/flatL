@@ -73,13 +73,17 @@ function makeHost({ mobile = false, layout = 'tabs' } = {}) {
   const workspace = new FakeElement('section');
   const workspaceTabs = new FakeElement('nav');
   const workspacePanels = new FakeElement('div');
+  const returnEditorButton = new FakeElement('button');
+  const showWindowsButton = new FakeElement('button');
+  showWindowsButton.hidden = true;
   const events = [];
   const host = new FleditorUiWebHost({
     window: fakeWindow, document: fakeDocument, workspace, workspaceTabs, workspacePanels,
+    returnEditorButton, showWindowsButton,
     MessageChannel: FakeMessageChannel, presentationMode: 'embedded', desktopLayout: layout,
     onEvent: (event) => events.push(event),
   });
-  return { host, workspace, workspaceTabs, workspacePanels, events, popupAttempts };
+  return { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, events, popupAttempts };
 }
 
 function connectFrame(record) {
@@ -98,7 +102,7 @@ function connectFrame(record) {
 
 // Embedded desktop tabs preserve each iframe and its independent channel.
 {
-  const { host, workspace, workspaceTabs, workspacePanels, events, popupAttempts } = makeHost({ layout: 'tabs' });
+  const { host, workspace, workspaceTabs, workspacePanels, returnEditorButton, showWindowsButton, events, popupAttempts } = makeHost({ layout: 'tabs' });
   const one = host.createWindow();
   const two = host.createWindow();
   host.setTitle(one, 'Dashboard');
@@ -107,6 +111,7 @@ function connectFrame(record) {
   host.setHtml(two, '<h1>Reports</h1>');
   host.start();
   assert.equal(workspace.hidden, false);
+  assert.equal(showWindowsButton.hidden, true, 'launcher is hidden while UIWeb workspace is visible');
   assert.equal(popupAttempts.length, 0, 'Embedded mode must never call window.open');
   assert.equal(workspaceTabs.hidden, false);
   assert.equal(workspaceTabs.children.length, 2);
@@ -117,6 +122,14 @@ function connectFrame(record) {
   assert.match(first.iframe.srcdoc, /window\.flat_emit=emit/);
   const firstChannel = connectFrame(first);
   const secondChannel = connectFrame(second);
+  returnEditorButton.click();
+  assert.equal(workspace.hidden, true, 'Back to editor hides the UIWeb overlay');
+  assert.equal(showWindowsButton.hidden, false, 'editor exposes a way back to UIWeb windows');
+  assert.equal(first.panel.parentNode, workspacePanels, 'hiding workspace keeps the iframe panel mounted');
+  assert.equal(first.iframe.parentNode, first.panel, 'hiding workspace preserves iframe DOM and JS context');
+  showWindowsButton.click();
+  assert.equal(workspace.hidden, false, 'UIWeb windows button restores the workspace');
+  assert.equal(showWindowsButton.hidden, true, 'launcher hides again while workspace is visible');
   assert.equal(firstChannel.receivedMessages[0].type, 'html');
   assert.equal(firstChannel.receivedMessages[0].html, '<h1>Dashboard</h1>');
   assert.equal(firstChannel.receivedMessages[1].type, 'title');

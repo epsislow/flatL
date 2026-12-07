@@ -37,6 +37,9 @@
       this.workspace = opts.workspace || null;
       this.workspaceTabs = opts.workspaceTabs || null;
       this.workspacePanels = opts.workspacePanels || null;
+      this.returnEditorButton = opts.returnEditorButton || null;
+      this.showWindowsButton = opts.showWindowsButton || null;
+      this.workspaceVisible = true;
       this.popupScriptUrl = opts.popupScriptUrl || 'js/fleditor-uiweb-popup.js';
       this.MessageChannel = opts.MessageChannel || (this.window && this.window.MessageChannel) ||
         (typeof MessageChannel !== 'undefined' ? MessageChannel : null);
@@ -58,6 +61,8 @@
       this._boundResize = () => this._renderEmbedded();
       this._boundOpen = this.approveCurrentGroup.bind(this);
       this._boundCancel = this.rejectCurrentGroup.bind(this);
+      this._boundReturnEditor = () => this.showEditor();
+      this._boundShowWindows = () => this.showWindows();
       this._boundDialogCancel = (event) => {
         if (event && typeof event.preventDefault === 'function') event.preventDefault();
         this.rejectCurrentGroup();
@@ -68,7 +73,23 @@
       }
       if (this.openButton && this.openButton.addEventListener) this.openButton.addEventListener('click', this._boundOpen);
       if (this.cancelButton && this.cancelButton.addEventListener) this.cancelButton.addEventListener('click', this._boundCancel);
+      if (this.returnEditorButton && this.returnEditorButton.addEventListener) this.returnEditorButton.addEventListener('click', this._boundReturnEditor);
+      if (this.showWindowsButton && this.showWindowsButton.addEventListener) this.showWindowsButton.addEventListener('click', this._boundShowWindows);
       if (this.dialog && this.dialog.addEventListener) this.dialog.addEventListener('cancel', this._boundDialogCancel);
+    }
+
+    showEditor() {
+      this.workspaceVisible = false;
+      this._renderEmbedded();
+      return true;
+    }
+
+    showWindows() {
+      const hasEmbedded = Array.from(this.windows.values()).some((r) => r.presentationMode === 'embedded' && r.panel && r.state !== 'closed' && r.state !== 'rejected');
+      if (!hasEmbedded) return false;
+      this.workspaceVisible = true;
+      this._renderEmbedded();
+      return true;
     }
 
     configure(options) {
@@ -194,6 +215,7 @@
       this.stopped = false;
       this.nextWindowId = 1;
       this.selectedWindowId = 0;
+      this.workspaceVisible = true;
       this.runtimeNonce = makeNonce(this.window && this.window.crypto);
       this._hideDialog();
       this._renderEmbedded();
@@ -208,6 +230,8 @@
       }
       if (this.openButton && this.openButton.removeEventListener) this.openButton.removeEventListener('click', this._boundOpen);
       if (this.cancelButton && this.cancelButton.removeEventListener) this.cancelButton.removeEventListener('click', this._boundCancel);
+      if (this.returnEditorButton && this.returnEditorButton.removeEventListener) this.returnEditorButton.removeEventListener('click', this._boundReturnEditor);
+      if (this.showWindowsButton && this.showWindowsButton.removeEventListener) this.showWindowsButton.removeEventListener('click', this._boundShowWindows);
       if (this.dialog && this.dialog.removeEventListener) this.dialog.removeEventListener('cancel', this._boundDialogCancel);
     }
 
@@ -256,7 +280,6 @@
       record.panel = panel;
       record.iframe = frame;
       record.state = 'opening';
-      this.workspace.hidden = false;
       frame.srcdoc = this._frameShell(record);
       this._notifyState(record);
       this._renderEmbedded();
@@ -299,11 +322,13 @@
       const records = Array.from(this.windows.values()).filter((r) => r.presentationMode === 'embedded' && r.panel && r.state !== 'closed' && r.state !== 'rejected');
       if (!records.length) {
         this.workspace.hidden = true;
+        if (this.showWindowsButton) this.showWindowsButton.hidden = true;
         while (this.workspaceTabs.firstChild) this.workspaceTabs.removeChild(this.workspaceTabs.firstChild);
         while (this.workspacePanels.firstChild) this.workspacePanels.removeChild(this.workspacePanels.firstChild);
         return;
       }
-      this.workspace.hidden = false;
+      this.workspace.hidden = !this.workspaceVisible;
+      if (this.showWindowsButton) this.showWindowsButton.hidden = this.workspaceVisible;
       if (!records.some((r) => r.windowId === this.selectedWindowId)) this.selectedWindowId = records[0].windowId;
       const mobile = this._isMobile();
       const useTabs = mobile || this.sessionDesktopLayout !== 'panels';
@@ -506,6 +531,7 @@
       this._disposeEmbeddedOnly(record);
       record.state = state;
       this._notifyState(record);
+      if (!silent && (state === 'closed' || state === 'rejected')) this.onEvent({ windowId: record.windowId, name: 'close', payload: null });
       this.initialWindows = this.initialWindows.filter((item) => item !== record);
       if (this.currentGroup) {
         this.currentGroup.records = this.currentGroup.records.filter((item) => item !== record);
@@ -530,11 +556,6 @@
         }
       }
       this._renderEmbedded();
-      /* Publish the close event only after the final-window transition. The
-       * WASM bridge queues it for scheduler delivery; making the host state
-       * terminal first also guarantees any synchronous observer sees STOPPED. */
-      if (!silent && (state === 'closed' || state === 'rejected'))
-        this.onEvent({ windowId: record.windowId, name: 'close', payload: null });
     }
 
     _notifyState(record) {

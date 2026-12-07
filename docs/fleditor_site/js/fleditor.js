@@ -7289,6 +7289,8 @@
       workspace: document.getElementById('uiwebWorkspace'),
       workspaceTabs: document.getElementById('uiwebWorkspaceTabs'),
       workspacePanels: document.getElementById('uiwebWorkspacePanels'),
+      returnEditorButton: document.getElementById('uiwebReturnEditorBtn'),
+      showWindowsButton: document.getElementById('uiwebShowWindowsBtn'),
       onEvent: function (event) {
         uiwebWasmBridge.forward(event);
       },

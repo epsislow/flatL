@@ -2481,6 +2481,8 @@ body.fleditor-resize-active * {
 .fleditor-uiweb-workspace-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   min-height: 2.5rem;
   padding: 0.45rem 0.8rem;
   border-bottom: 1px solid var(--fl-border);
