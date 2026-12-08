@@ -5101,3 +5101,25 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Strengthened `sync#006` to assert both `atSwapIf` outcomes and the old-value
   result from `atSwap` in cooperative and native-worker modes.
 - See [Plan 198](198_SYNC_ATOMIC_SWAP_NAMING.md).
+
+
+## Archive 759 — TLS Client Runtime Readiness Review
+
+- Audited the public `tls.connect()` path for context/stream ownership, SNI and
+  hostname verification, trust roots, DNS/address fallback, shared deadline,
+  cancellation, event lifecycle, graceful `close_notify`, and plain TCP
+  compatibility. No production TLS runtime defect was found in the reviewed
+  paths.
+- Fixed the standalone TLS listener/peer-stream test link setup by adding a
+  test-only stub for the outbound TCP attachment symbol omitted by those unit
+  targets. Production runtime behavior is unchanged.
+- Aligned the Phase I sync plan with the Archive 758 public names
+  `sync.atSwap` / `sync.atSwapIf`.
+- Validation: TLS-enabled and TLS-disabled FLVM builds passed; full native
+  `make -j2` and `make docs` passed (85 sections); all 10 TLS cases registered
+  in `bin/run_tests 'tls[1-21]'` passed; direct focused targets for TLS engine,
+  stream, bridge, loopback, ownership, handshake, publication, records and
+  shutdown passed. The focused `tls[14-21]` sweep passed 8/8.
+- Windows/MSYS2, Termux/Android and real Emscripten/WASM builds were not run
+  in this environment. No claim is made for those platforms.
+- See [Plan 199](199_TLS_CLIENT_RUNTIME_READINESS_REVIEW.md).

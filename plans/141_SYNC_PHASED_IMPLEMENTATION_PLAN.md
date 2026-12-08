@@ -305,8 +305,8 @@ sync.atCreate(initialValue) -> atomicId
 sync.atLoad(atomicId) -> s64
 sync.atStore(atomicId, value) -> BOOL
 sync.atAdd(atomicId, delta) -> s64  # new value
-sync.atExchange(atomicId, value) -> s64  # previous value
-sync.atCompareExchange(atomicId, expected, desired) -> BOOL
+sync.atSwap(atomicId, value) -> s64  # previous value
+sync.atSwapIf(atomicId, expected, desired) -> BOOL
 sync.atClose(atomicId) -> BOOL
 ```
 
@@ -316,8 +316,9 @@ Contract:
   numeric values that fit `INT64_MIN..INT64_MAX`; use explicit FlatL integer
   suffixes such as `0:s64`. Untyped numeric literals are `f64` and are rejected.
 - `atStore` returns true after storing; `atAdd` returns the new value;
-  `atExchange` returns the previous value. Strong `atCompareExchange` returns
-  true only when the expected value matched and the desired value was stored.
+  `atSwap` returns the previous value. Strong `atSwapIf` returns true only
+  when the expected value matched and the desired value was stored. The public
+  names `atExchange` and `atCompareExchange` were superseded in Archive 758.
 - `atAdd` checks overflow and raises `sync.atAdd.overflow` without modifying
   the value. No wrapping or saturation is performed.
 - Every operation is linearized under the runtime scheduler mutex, providing

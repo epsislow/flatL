@@ -2472,7 +2472,7 @@ test-tls-context-ownership:
 test-tls-runtime-listener:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/006_runtime_listener_policy/runtime_tls_listener_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/006_runtime_listener_policy/runtime_tls_listener_test.c test/cases/tls/tls_listener_link_stubs.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
 
 # Create a caller-owned server TLS stream from an accepted peer's policy snapshot.
@@ -2480,7 +2480,7 @@ test-tls-runtime-listener:
 test-tls-runtime-peer-stream:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/007_runtime_peer_stream/runtime_tls_peer_stream_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/007_runtime_peer_stream/runtime_tls_peer_stream_test.c test/cases/tls/tls_listener_link_stubs.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
 
 # Runtime-owned accepted-peer TLS stream attachment and deterministic teardown.
@@ -2488,7 +2488,7 @@ test-tls-runtime-peer-stream:
 test-tls-peer-stream-ownership:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/008_peer_stream_ownership/runtime_tls_peer_ownership_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/008_peer_stream_ownership/runtime_tls_peer_ownership_test.c test/cases/tls/tls_listener_link_stubs.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
 
 # Runtime-owned peer handshake stepping and explicit ciphertext I/O primitives.
@@ -2496,7 +2496,7 @@ test-tls-peer-stream-ownership:
 test-tls-peer-handshake-step:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/009_peer_handshake_step/runtime_tls_handshake_step_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/009_peer_handshake_step/runtime_tls_handshake_step_test.c test/cases/tls/tls_listener_link_stubs.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
 
 # Determine the precise next TCP readiness interest for cooperative TLS handshake.
@@ -2510,7 +2510,7 @@ test-tls-peer-handshake-interest:
 .PHONY: test-tls-auto-server-handshake
 test-tls-auto-server-handshake:
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/010_auto_server_handshake/runtime_tls_auto_handshake_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/010_auto_server_handshake/runtime_tls_auto_handshake_test.c test/cases/tls/tls_listener_link_stubs.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/010_auto_server_handshake/server-cert.pem test/cases/tls/010_auto_server_handshake/server-key.pem
 
 # Do not publish TLS peers until handshake ciphertext has left both bounded queues.
