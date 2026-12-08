@@ -2552,7 +2552,7 @@ test-runtime-tls-client-connect: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/017_runtime_client_connect/runtime_tls_client_connect_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
 
-# Runtime TLS client cancellation during DNS and real-socket certificate/hostname rejection.
+# Runtime TLS client cancellation across DNS and nonblocking TCP completion; real-socket certificate/hostname rejection.
 .PHONY: test-runtime-tls-client-connect-hardening
 test-runtime-tls-client-connect-hardening: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/018_runtime_client_connect_hardening/runtime_tls_client_connect_hardening_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm

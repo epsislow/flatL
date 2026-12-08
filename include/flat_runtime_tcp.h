@@ -101,6 +101,12 @@ int flat_runtime_tcp_test_resolver_pause(FlatRuntime *runtime, int paused);
 /* Hold resolver workers after dequeue and before getaddrinfo; test-only. */
 int flat_runtime_tcp_test_resolver_active_pause(FlatRuntime *runtime, int paused);
 int flat_runtime_tcp_test_resolver_active_count(FlatRuntime *runtime);
+/* Pause after getaddrinfo completes but before candidates attach to the peer. */
+int flat_runtime_tcp_test_resolver_attach_pause(FlatRuntime *runtime, int paused);
+int flat_runtime_tcp_test_resolver_attach_count(FlatRuntime *runtime);
+/* Pause a completed nonblocking connect callback before peer state changes. */
+int flat_runtime_tcp_test_connect_event_pause(FlatRuntime *runtime, int paused);
+int flat_runtime_tcp_test_connect_event_count(FlatRuntime *runtime);
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id);
 int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,

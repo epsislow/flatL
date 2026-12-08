@@ -103,6 +103,10 @@ struct FlatRuntimeTcp {
     int resolver_test_paused;
     int resolver_test_active_paused;
     unsigned resolver_test_active_count;
+    int resolver_test_attach_paused;
+    unsigned resolver_test_attach_count;
+    int connect_test_event_paused;
+    unsigned connect_test_event_count;
 #endif
     int timer_started, timer_stopping;
     TcpResolveJob *resolver_head, *resolver_tail;
@@ -648,6 +652,28 @@ static int tcp_tls_handshake_io_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
 static void tcp_io_callback(void *context, const FlatIoEvent *event) {
     FlatRuntimeTcp *tcp = (FlatRuntimeTcp *)context;
     if (!tcp || !event || !event->token) return;
+#ifdef FLAT_RUNTIME_TESTING
+    /* Hold a completed nonblocking connect notification before normal peer
+     * processing. The condition wait releases tcp->mutex, allowing a test to
+     * race tcpClose() against the completion callback without OS timing luck. */
+    if ((event->token & TCP_PEER_TOKEN) &&
+        (event->events & (FLAT_IO_EVENT_WRITE | FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))) {
+        uint64_t test_peer_id = event->token & ~TCP_PEER_TOKEN;
+        if (flat_mutex_lock(&tcp->mutex) == 0) {
+            TcpPeer *test_peer = tcp_find_peer(tcp, test_peer_id);
+            if (test_peer && test_peer->connecting && tcp->connect_test_event_paused) {
+                tcp->connect_test_event_count++;
+                (void)flat_cond_broadcast(&tcp->resolver_cond);
+                while (!tcp->destroying && tcp->connect_test_event_paused) {
+                    if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) break;
+                }
+                if (tcp->connect_test_event_count) tcp->connect_test_event_count--;
+                (void)flat_cond_broadcast(&tcp->resolver_cond);
+            }
+            flat_mutex_unlock(&tcp->mutex);
+        }
+    }
+#endif
     if (!(event->token & TCP_PEER_TOKEN)) {
         uint64_t listener_id = event->token;
         unsigned accepted = 0;
@@ -1231,6 +1257,23 @@ static void *tcp_resolver_worker(void *opaque) {
             }
         }
         if (results) freeaddrinfo(results);
+#ifdef FLAT_RUNTIME_TESTING
+        /* Pause after DNS has completed but before the resolved candidates are
+         * attached to the peer. The worker deliberately waits without holding
+         * tcp->mutex so tcpClose() can win this race deterministically. */
+        if (flat_mutex_lock(&tcp->mutex) == 0) {
+            tcp->resolver_test_attach_count++;
+            (void)flat_cond_broadcast(&tcp->resolver_cond);
+            while (!tcp->resolver_stopping && tcp->resolver_test_attach_paused)
+                if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) {
+                    tcp->resolver_stopping = 1;
+                    break;
+                }
+            if (tcp->resolver_test_attach_count) tcp->resolver_test_attach_count--;
+            (void)flat_cond_broadcast(&tcp->resolver_cond);
+            flat_mutex_unlock(&tcp->mutex);
+        }
+#endif
         if (addresses && address_count && flat_mutex_lock(&tcp->mutex) == 0) {
             peer = tcp_find_peer(tcp, job->peer_id);
             if (!tcp->destroying && peer && !peer->closed && peer->resolving) {
@@ -1554,6 +1597,52 @@ int flat_runtime_tcp_test_resolver_active_count(FlatRuntime *runtime) {
     int count;
     if (!tcp || flat_mutex_lock(&tcp->mutex) != 0) return -1;
     count = (int)tcp->resolver_test_active_count;
+    flat_mutex_unlock(&tcp->mutex);
+    return count;
+}
+
+int flat_runtime_tcp_test_resolver_attach_pause(FlatRuntime *runtime, int paused) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    if (!tcp || (paused != 0 && paused != 1) || flat_mutex_lock(&tcp->mutex) != 0)
+        return -1;
+    if (tcp->destroying) {
+        flat_mutex_unlock(&tcp->mutex);
+        return -1;
+    }
+    tcp->resolver_test_attach_paused = paused;
+    (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    return 0;
+}
+
+int flat_runtime_tcp_test_resolver_attach_count(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    int count;
+    if (!tcp || flat_mutex_lock(&tcp->mutex) != 0) return -1;
+    count = (int)tcp->resolver_test_attach_count;
+    flat_mutex_unlock(&tcp->mutex);
+    return count;
+}
+
+int flat_runtime_tcp_test_connect_event_pause(FlatRuntime *runtime, int paused) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    if (!tcp || (paused != 0 && paused != 1) || flat_mutex_lock(&tcp->mutex) != 0)
+        return -1;
+    if (tcp->destroying) {
+        flat_mutex_unlock(&tcp->mutex);
+        return -1;
+    }
+    tcp->connect_test_event_paused = paused;
+    (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    return 0;
+}
+
+int flat_runtime_tcp_test_connect_event_count(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    int count;
+    if (!tcp || flat_mutex_lock(&tcp->mutex) != 0) return -1;
+    count = (int)tcp->connect_test_event_count;
     flat_mutex_unlock(&tcp->mutex);
     return count;
 }

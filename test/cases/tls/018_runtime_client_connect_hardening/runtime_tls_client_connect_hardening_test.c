@@ -90,6 +90,94 @@ done:
 }
 
 
+static int test_cancel_after_dns(void) {
+    FlatRuntime *rt = NULL;
+    FlatTlsContext *ctx = NULL;
+    uint64_t socket_id = 0, source_id = 0, error_sub = 0, close_sub = 0, open_sub = 0;
+    int rc = -1, i;
+    rt = flat_runtime_create(NULL);
+    ctx = flat_tls_client_context_create(0, NULL);
+    if (!rt || !ctx) goto done;
+    if (flat_runtime_tcp_test_resolver_attach_pause(rt, 1) != 0) goto done;
+    if (flat_runtime_tls_connect(rt, "localhost", 443, 300000, ctx, "localhost",
+            &socket_id, &source_id) != 0 || !socket_id || !source_id) goto done;
+    if (flat_runtime_event_subscribe(rt, source_id, "socket", "error", &error_sub) != 0 ||
+        flat_runtime_event_subscribe(rt, source_id, "socket", "close", &close_sub) != 0 ||
+        flat_runtime_event_subscribe(rt, source_id, "socket", "open", &open_sub) != 0) goto done;
+    for (i = 0; i < 1000 && flat_runtime_tcp_test_resolver_attach_count(rt) < 1; ++i)
+        pause_ms(5);
+    if (flat_runtime_tcp_test_resolver_attach_count(rt) != 1) goto done;
+    if (flat_runtime_tcp_close(rt, socket_id) != 0 || wait_pending(rt, close_sub, 1) != 0)
+        goto done;
+    if (flat_runtime_tcp_test_resolver_attach_pause(rt, 0) != 0) goto done;
+    pause_ms(250);
+    if (flat_runtime_event_pending(rt, error_sub) != 0 ||
+        flat_runtime_event_pending(rt, open_sub) != 0 ||
+        flat_runtime_event_pending(rt, close_sub) != 1) goto done;
+    rc = 0;
+done:
+    if (rt) {
+        (void)flat_runtime_tcp_test_resolver_attach_pause(rt, 0);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(rt, error_sub);
+        if (close_sub) (void)flat_runtime_event_unsubscribe(rt, close_sub);
+        if (open_sub) (void)flat_runtime_event_unsubscribe(rt, open_sub);
+        (void)flat_runtime_destroy(rt);
+    }
+    if (ctx) flat_tls_context_destroy(ctx);
+    return rc;
+}
+
+static int test_cancel_connect_completion(void) {
+    FlatRuntime *server = NULL, *client = NULL;
+    FlatTlsContext *client_ctx = NULL;
+    uint64_t listener = 0, listener_source = 0, client_socket = 0, client_source = 0;
+    uint64_t connection_sub = 0, error_sub = 0, close_sub = 0, open_sub = 0;
+    uint16_t port = 0;
+    int rc = -1, i;
+    server = flat_runtime_create(NULL);
+    client = flat_runtime_create(NULL);
+    client_ctx = flat_tls_client_context_create(0, NULL);
+    if (!server || !client || !client_ctx) goto done;
+    if (flat_runtime_tcp_listen(server, "127.0.0.1", 0, 4,
+            &listener, &listener_source, &port) != 0 || !port) goto done;
+    if (flat_runtime_event_subscribe(server, listener_source, "socket", "connection",
+            &connection_sub) != 0) goto done;
+    if (flat_runtime_tcp_test_connect_event_pause(client, 1) != 0) goto done;
+    if (flat_runtime_tls_connect(client, "127.0.0.1", port, 5000, client_ctx,
+            "localhost", &client_socket, &client_source) != 0) goto done;
+    if (flat_runtime_event_subscribe(client, client_source, "socket", "error", &error_sub) != 0 ||
+        flat_runtime_event_subscribe(client, client_source, "socket", "close", &close_sub) != 0 ||
+        flat_runtime_event_subscribe(client, client_source, "socket", "open", &open_sub) != 0)
+        goto done;
+    for (i = 0; i < 1000 && flat_runtime_tcp_test_connect_event_count(client) < 1; ++i)
+        pause_ms(5);
+    if (flat_runtime_tcp_test_connect_event_count(client) != 1) goto done;
+    if (flat_runtime_tcp_close(client, client_socket) != 0 ||
+        wait_pending(client, close_sub, 1) != 0) goto done;
+    if (flat_runtime_tcp_test_connect_event_pause(client, 0) != 0) goto done;
+    pause_ms(150);
+    if (flat_runtime_event_pending(client, error_sub) != 0 ||
+        flat_runtime_event_pending(client, open_sub) != 0 ||
+        flat_runtime_event_pending(client, close_sub) != 1) goto done;
+    rc = 0;
+done:
+    if (client) {
+        (void)flat_runtime_tcp_test_connect_event_pause(client, 0);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(client, error_sub);
+        if (close_sub) (void)flat_runtime_event_unsubscribe(client, close_sub);
+        if (open_sub) (void)flat_runtime_event_unsubscribe(client, open_sub);
+        if (client_socket) (void)flat_runtime_tcp_close(client, client_socket);
+        (void)flat_runtime_destroy(client);
+    }
+    if (server) {
+        if (connection_sub) (void)flat_runtime_event_unsubscribe(server, connection_sub);
+        if (listener) (void)flat_runtime_tcp_stop(server, listener);
+        (void)flat_runtime_destroy(server);
+    }
+    if (client_ctx) flat_tls_context_destroy(client_ctx);
+    return rc;
+}
+
 static int test_handshake_terminal(int cancel_manually) {
     FlatRuntime *server = NULL, *client = NULL;
     FlatTlsContext *client_ctx = NULL;
@@ -211,6 +299,12 @@ int main(int argc, char **argv) {
     }
     if (test_cancel_dns(argv[1], 1) != 0) {
         fprintf(stderr, "TLS client active-DNS cancellation failed\n"); return 1;
+    }
+    if (test_cancel_after_dns() != 0) {
+        fprintf(stderr, "TLS client cancellation after DNS completion failed\n"); return 1;
+    }
+    if (test_cancel_connect_completion() != 0) {
+        fprintf(stderr, "TLS client cancellation during TCP connect completion failed\n"); return 1;
     }
     if (test_handshake_terminal(1) != 0) {
         fprintf(stderr, "TLS client handshake cancellation failed\n"); return 1;
