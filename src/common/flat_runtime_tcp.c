@@ -268,6 +268,7 @@ static void tcp_peer_unlink_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
     if (tcp->queued_bytes >= peer->queued_bytes) tcp->queued_bytes -= peer->queued_bytes;
     else tcp->queued_bytes = 0;
 }
+static uint64_t tcp_now_ms(void);
 static int tcp_resolver_try_next_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
                                         int *publish_open);
 
@@ -824,10 +825,16 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
                             flat_mutex_unlock(&tcp->mutex);
                             return;
                         }
-                        tcp_peer_unlink_locked(tcp, peer); peer->closed = 1;
-                        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
-                        (void)tcp_publish_error(tcp, source_id, "tls-connect", "io",
+                        {
+                            int timed_out = peer->connect_deadline_ms &&
+                                tcp_now_ms() >= peer->connect_deadline_ms;
+                            tcp_peer_unlink_locked(tcp, peer); peer->closed = 1;
+                            flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                            (void)tcp_publish_error(tcp, source_id, "tls-connect",
+                                    timed_out ? "timeout" : "io",
+                                    timed_out ? "TLS TCP connection deadline expired" :
                                                 "all TLS TCP address attempts failed");
+                        }
                         (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
                         return;
                     }
@@ -885,12 +892,18 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
                         flat_mutex_unlock(&tcp->mutex);
                         return;
                     }
-                    tcp_peer_unlink_locked(tcp, peer);
-                    peer->closed = 1;
-                    flat_mutex_unlock(&tcp->mutex);
-                    tcp_peer_free(peer);
-                    (void)tcp_publish_error(tcp, source_id, "connect", "io",
+                    {
+                        int timed_out = peer->connect_deadline_ms &&
+                            tcp_now_ms() >= peer->connect_deadline_ms;
+                        tcp_peer_unlink_locked(tcp, peer);
+                        peer->closed = 1;
+                        flat_mutex_unlock(&tcp->mutex);
+                        tcp_peer_free(peer);
+                        (void)tcp_publish_error(tcp, source_id, "connect",
+                                timed_out ? "timeout" : "io",
+                                timed_out ? "TCP connection deadline expired" :
                                             "all resolved TCP addresses failed to connect");
+                    }
                     (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
                     return;
                 }
@@ -1046,7 +1059,7 @@ static void *tcp_connect_timer_worker(void *opaque) {
     for (;;) {
         TcpPeer *expired = NULL;
         uint64_t source_id = 0, now = tcp_now_ms();
-        int tls_handshake_expired = 0;
+        int tls_handshake_expired = 0, tls_connect_expired = 0;
         TcpPeer *peer;
         if (flat_mutex_lock(&tcp->mutex) != 0) return NULL;
         if (tcp->timer_stopping || tcp->destroying) {
@@ -1061,6 +1074,8 @@ static void *tcp_connect_timer_worker(void *opaque) {
                     source_id = peer->source_id;
                     tls_handshake_expired = peer->tls_transport &&
                         peer->tls_handshake_pending && !peer->resolving && !peer->connecting;
+                    tls_connect_expired = peer->tls_transport &&
+                        (peer->resolving || peer->connecting);
                     if (peer->registered)
                         (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
                     peer->registered = 0;
@@ -1077,6 +1092,9 @@ static void *tcp_connect_timer_worker(void *opaque) {
             if (tls_handshake_expired)
                 (void)tcp_publish_error(tcp, source_id, "tls-handshake", "timeout",
                                         "TLS handshake deadline expired");
+            else if (tls_connect_expired)
+                (void)tcp_publish_error(tcp, source_id, "tls-connect", "timeout",
+                                        "TLS TCP connection deadline expired");
             else
                 (void)tcp_publish_error(tcp, source_id, "connect", "timeout",
                                         "TCP connection deadline expired");
@@ -1165,7 +1183,11 @@ static int tcp_resolver_try_next_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
     if (!tcp || !peer || !publish_open) return -1;
     *publish_open = 0;
     while (peer->next_address_index < peer->resolved_address_count) {
-        const FlatTcpAddress *address =
+        uint64_t now = tcp_now_ms();
+        const FlatTcpAddress *address;
+        if (peer->connect_deadline_ms && now && now >= peer->connect_deadline_ms)
+            return -1;
+        address =
             &peer->resolved_addresses[peer->next_address_index++];
         if (tcp_resolver_attach_locked(tcp, peer, address, publish_open) == 0)
             return 0;
@@ -1181,7 +1203,8 @@ static void *tcp_resolver_worker(void *opaque) {
         FlatTcpAddress *addresses = NULL;
         size_t address_count = 0;
         char service[8];
-        int gai_rc, attached = 0, publish_open = 0;
+        int gai_rc, attached = 0, publish_open = 0, deadline_expired = 0;
+        int deadline_tls_transport = 0;
         uint64_t source_id = 0;
         TcpPeer *peer;
         if (flat_mutex_lock(&tcp->mutex) != 0) return NULL;
@@ -1297,6 +1320,9 @@ static void *tcp_resolver_worker(void *opaque) {
                 peer = tcp_find_peer(tcp, job->peer_id);
                 if (peer && peer->resolving && !tcp->destroying) {
                     source_id = peer->source_id;
+                    deadline_expired = peer->connect_deadline_ms &&
+                        tcp_now_ms() >= peer->connect_deadline_ms;
+                    deadline_tls_transport = peer->tls_transport;
                     tcp_peer_unlink_locked(tcp, peer);
                     peer->closed = 1;
                     removed = 1;
@@ -1304,11 +1330,18 @@ static void *tcp_resolver_worker(void *opaque) {
                 flat_mutex_unlock(&tcp->mutex);
             }
             if (removed) {
-                (void)tcp_publish_error(tcp, source_id,
-                        gai_rc == 0 ? "connect" : "resolve",
-                        gai_rc == 0 ? "io" : "dns",
-                        gai_rc == 0 ? "all resolved TCP addresses failed to connect" :
-                                      "TCP hostname resolution failed");
+                if (deadline_expired && deadline_tls_transport)
+                    (void)tcp_publish_error(tcp, source_id, "tls-connect", "timeout",
+                                            "TLS TCP connection deadline expired");
+                else if (deadline_expired)
+                    (void)tcp_publish_error(tcp, source_id, "connect", "timeout",
+                                            "TCP connection deadline expired");
+                else
+                    (void)tcp_publish_error(tcp, source_id,
+                            gai_rc == 0 ? "connect" : "resolve",
+                            gai_rc == 0 ? "io" : "dns",
+                            gai_rc == 0 ? "all resolved TCP addresses failed to connect" :
+                                          "TCP hostname resolution failed");
                 (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
                 tcp_peer_free(peer);
             }
@@ -1646,6 +1679,7 @@ int flat_runtime_tcp_test_connect_event_count(FlatRuntime *runtime) {
     flat_mutex_unlock(&tcp->mutex);
     return count;
 }
+
 
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id) {

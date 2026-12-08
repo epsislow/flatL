@@ -292,6 +292,54 @@ done:
     return rc;
 }
 
+
+static int test_tls_dns_timeout(void) {
+    FlatRuntime *rt = NULL;
+    FlatTlsContext *ctx = NULL;
+    FlatCollectionPool *coll = NULL;
+    FlatStringPool *pool = NULL;
+    FlatValue error_event;
+    uint64_t socket_id = 0, source_id = 0, error_sub = 0, close_sub = 0, open_sub = 0;
+    int rc = -1;
+    memset(&error_event, 0, sizeof error_event);
+    rt = flat_runtime_create(NULL);
+    ctx = flat_tls_client_context_create(0, NULL);
+    coll = flat_coll_create();
+    pool = flat_pool_create();
+    CHECK(rt && ctx && coll && pool);
+    CHECK(flat_runtime_tcp_test_resolver_pause(rt, 1) == 0);
+    CHECK(flat_runtime_tls_connect(rt, "localhost", 443, 150, ctx, "localhost",
+            &socket_id, &source_id) == 0);
+    CHECK(flat_runtime_event_subscribe(rt, source_id, "socket", "error", &error_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(rt, source_id, "socket", "close", &close_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(rt, source_id, "socket", "open", &open_sub) == 0);
+    CHECK(wait_pending(rt, error_sub, 1) == 0);
+    CHECK(wait_pending(rt, close_sub, 1) == 0);
+    CHECK(flat_runtime_tcp_test_resolver_pause(rt, 0) == 0);
+    pause_ms(150);
+    CHECK(flat_runtime_event_pending(rt, error_sub) == 1);
+    CHECK(flat_runtime_event_pending(rt, close_sub) == 1);
+    CHECK(flat_runtime_event_pending(rt, open_sub) == 0);
+    CHECK(flat_runtime_event_next(rt, error_sub, coll, pool, NULL, &error_event) == 1);
+    CHECK(event_string_is(coll, pool, &error_event, "operation", "tls-connect"));
+    CHECK(event_string_is(coll, pool, &error_event, "category", "timeout"));
+    rc = 0;
+done:
+    if (rt) {
+        (void)flat_runtime_tcp_test_resolver_pause(rt, 0);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(rt, error_sub);
+        if (close_sub) (void)flat_runtime_event_unsubscribe(rt, close_sub);
+        if (open_sub) (void)flat_runtime_event_unsubscribe(rt, open_sub);
+        if (socket_id) (void)flat_runtime_tcp_close(rt, socket_id);
+        (void)flat_runtime_destroy(rt);
+    }
+    flat_value_release(coll, pool, &error_event);
+    if (ctx) flat_tls_context_destroy(ctx);
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
+    return rc;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     if (test_cancel_dns(argv[1], 0) != 0) {
@@ -305,6 +353,9 @@ int main(int argc, char **argv) {
     }
     if (test_cancel_connect_completion() != 0) {
         fprintf(stderr, "TLS client cancellation during TCP connect completion failed\n"); return 1;
+    }
+    if (test_tls_dns_timeout() != 0) {
+        fprintf(stderr, "TLS client DNS deadline classification failed\n"); return 1;
     }
     if (test_handshake_terminal(1) != 0) {
         fprintf(stderr, "TLS client handshake cancellation failed\n"); return 1;
