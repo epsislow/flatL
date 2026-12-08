@@ -155,14 +155,17 @@ on Windows. `UIWEB` selects which implementation is linked into that executable;
 it does not create a second runtime or a `flvm-uiweb` binary.
 
 The default remains `UIWEB=0`, which links the disabled C stub and does not
-invoke a C++ compiler or require WebView headers. On Windows/MSYS2 UCRT64,
-install the upstream `webview/webview` 0.12.0 headers and the Microsoft WebView2
-SDK, then build with:
+invoke a C++ compiler or require WebView headers. On Windows/MSYS2 UCRT64, fetch the upstream headers once (requires `curl` and
+`unzip` on `PATH`), then build:
 
 ```sh
-make UIWEB=1 flvm   # same bin/flvm.exe, with native WebView2 enabled
-make UIWEB=0 flvm   # same bin/flvm.exe, standard build (default)
+make fetch-uiweb-deps   # webview 0.12.0 + Microsoft.Web.WebView2 NuGet headers
+make UIWEB=1 flvm       # same bin/flvm.exe, with native WebView2 enabled
+make UIWEB=0 flvm       # same bin/flvm.exe, standard build (default)
 ```
+
+`make rebuild UIWEB=1` runs `fetch-uiweb-deps` automatically when the adapter
+object is built.
 
 Switching `UIWEB` updates a build-configuration stamp and relinks the same
 output path, preventing Make from accidentally leaving the executable from the

@@ -165,6 +165,10 @@ endif
 UIWEB ?= 0
 WEBVIEW_ROOT ?= external/webview
 WEBVIEW2_INCLUDE ?= external/webview2/build/native/include
+WEBVIEW_TAG ?= 0.12.0
+WEBVIEW2_NUGET_VERSION ?= 1.0.3650.58
+WEBVIEW_HEADER = $(WEBVIEW_ROOT)/core/include/webview/webview.h
+WEBVIEW2_HEADER = $(WEBVIEW2_INCLUDE)/WebView2.h
 UIWEB_STUB_SRC = src/platform/flat_uiweb_native_stub.c
 UIWEB_NATIVE_OBJ =
 UIWEB_NATIVE_LIBS =
@@ -183,6 +187,8 @@ ifeq ($(UIWEB),1)
   UIWEB_STUB_SRC =
   UIWEB_NATIVE_OBJ = $(BINDIR)/flat_uiweb_native_windows.o
   UIWEB_NATIVE_LIBS = -lstdc++ -ladvapi32 -lole32 -lshell32 -lshlwapi -luser32 -lversion
+  # Fetch header-only deps before compiling the C++ adapter (needs curl + unzip on PATH).
+  $(BINDIR)/flat_uiweb_native_windows.o: | fetch-uiweb-deps
 else ifneq ($(UIWEB),0)
   $(error UIWEB must be 0 or 1)
 endif
@@ -202,7 +208,7 @@ NATIVE_VM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_ma
                  src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c \
                  src/lib/mod_list_values_to.c src/lib/mod_obj.c \
                  src/lib/mod_csv.c
-VM_EXTRA_LIBS =
+VM_EXTRA_LIBS = -lws2_32
 PLUGIN_TARGET =
 else
 CFLAGS += -pthread
@@ -570,7 +576,7 @@ ensure-libz-1:
 # only when the selected backend changes, so switching UIWEB relinks the same
 # executable without forcing a relink on every ordinary `make flvm` invocation.
 UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
-$(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; if ! cmp -s "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
+$(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
 
 $(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
@@ -2372,15 +2378,43 @@ test-uiweb-native-manager-mock:
 		-o $(BINDIR)/uiweb-native-manager-mock-test
 	$(BINDIR)/uiweb-native-manager-mock-test
 
+# Optional UIWeb dependencies (not vendored in-repo). Run once: make fetch-uiweb-deps
+.PHONY: fetch-uiweb-deps
+fetch-uiweb-deps: $(WEBVIEW_HEADER) $(WEBVIEW2_HEADER)
+
+$(WEBVIEW_HEADER):
+	@echo "fetch-uiweb: webview/webview $(WEBVIEW_TAG) -> $(WEBVIEW_ROOT)"
+	@mkdir -p external
+	@tmp=$$(mktemp -d); \
+	curl -fsSL -o "$$tmp/webview.zip" "https://github.com/webview/webview/archive/refs/tags/$(WEBVIEW_TAG).zip"; \
+	unzip -q "$$tmp/webview.zip" -d "$$tmp"; \
+	rm -rf "$(WEBVIEW_ROOT)"; \
+	mv "$$tmp"/webview-* "$(WEBVIEW_ROOT)"; \
+	rm -rf "$$tmp"
+	@test -f "$@"
+
+$(WEBVIEW2_HEADER):
+	@echo "fetch-uiweb: Microsoft.Web.WebView2 $(WEBVIEW2_NUGET_VERSION) -> external/webview2"
+	@mkdir -p external
+	@tmp=$$(mktemp -d); \
+	ver="$(WEBVIEW2_NUGET_VERSION)"; ver_lc=$$(printf '%s' "$$ver" | tr '[:upper:]' '[:lower:]'); \
+	curl -fsSL -o "$$tmp/webview2.nupkg" \
+	  "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$$ver_lc/microsoft.web.webview2.$$ver_lc.nupkg"; \
+	rm -rf external/webview2; \
+	mkdir -p external/webview2; \
+	unzip -q "$$tmp/webview2.nupkg" -d external/webview2; \
+	rm -rf "$$tmp"
+	@test -f "$@"
+
 # Optional Windows adapter object. The upstream webview C++ API is header based;
 # its documented Windows system libraries and the C++ runtime are linked only
 # when UIWEB=1. The default build never probes these paths or invokes CXX.
-$(BINDIR)/flat_uiweb_native_windows.o: src/platform/flat_uiweb_native_windows.cpp include/flat_uiweb_native.h $(WEBVIEW_ROOT)/core/include/webview/webview.h $(WEBVIEW2_INCLUDE)/WebView2.h
+$(BINDIR)/flat_uiweb_native_windows.o: src/platform/flat_uiweb_native_windows.cpp include/flat_uiweb_native.h $(WEBVIEW_HEADER) $(WEBVIEW2_HEADER)
 	@test "$(OS)" = "Windows_NT" || { echo "UIWeb Windows adapter requires a Windows/MSYS2 toolchain" >&2; exit 2; }
-	@test -f "$(WEBVIEW_ROOT)/core/include/webview/webview.h" || { echo "missing webview/webview.h; install webview/webview 0.12.0 under $(WEBVIEW_ROOT)" >&2; exit 2; }
-	@test -f "$(WEBVIEW2_INCLUDE)/WebView2.h" || { echo "missing WebView2.h; set WEBVIEW2_INCLUDE to the extracted WebView2 SDK include directory" >&2; exit 2; }
+	@test -f "$(WEBVIEW_HEADER)" || { echo "missing $(WEBVIEW_HEADER); run: make fetch-uiweb-deps" >&2; exit 2; }
+	@test -f "$(WEBVIEW2_HEADER)" || { echo "missing $(WEBVIEW2_HEADER); run: make fetch-uiweb-deps" >&2; exit 2; }
 	@mkdir -p $(BINDIR)
-	$(CXX) -std=c++14 -Wall -Wextra -Werror -Iinclude -I$(WEBVIEW_ROOT)/core/include -I$(WEBVIEW2_INCLUDE) \
+	$(CXX) -std=c++14 -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -I$(WEBVIEW_ROOT)/core/include -I$(WEBVIEW2_INCLUDE) \
 		-D_WIN32 -DFLAT_UIWEB_WINDOWS_BACKEND -c $< -o $@
 
 .PHONY: uiweb-native-windows-compile
