@@ -830,7 +830,7 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
                     flat_mutex_unlock(&tcp->mutex);
                     tcp_peer_free(peer);
                     (void)tcp_publish_error(tcp, source_id, "tls-handshake", "tls",
-                                            "TLS server handshake or socket I/O failed");
+                                            "TLS handshake or socket I/O failed");
                     (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
                     return;
                 }
@@ -1020,6 +1020,7 @@ static void *tcp_connect_timer_worker(void *opaque) {
     for (;;) {
         TcpPeer *expired = NULL;
         uint64_t source_id = 0, now = tcp_now_ms();
+        int tls_handshake_expired = 0;
         TcpPeer *peer;
         if (flat_mutex_lock(&tcp->mutex) != 0) return NULL;
         if (tcp->timer_stopping || tcp->destroying) {
@@ -1028,9 +1029,12 @@ static void *tcp_connect_timer_worker(void *opaque) {
         }
         if (now) {
             for (peer = tcp->peers; peer; peer = peer->next) {
-                if ((peer->resolving || peer->connecting) &&
+                if ((peer->resolving || peer->connecting ||
+                     (peer->tls_transport && peer->tls_handshake_pending)) &&
                     peer->connect_deadline_ms && now >= peer->connect_deadline_ms) {
                     source_id = peer->source_id;
+                    tls_handshake_expired = peer->tls_transport &&
+                        peer->tls_handshake_pending && !peer->resolving && !peer->connecting;
                     if (peer->registered)
                         (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
                     peer->registered = 0;
@@ -1044,8 +1048,12 @@ static void *tcp_connect_timer_worker(void *opaque) {
         flat_mutex_unlock(&tcp->mutex);
         if (expired) {
             tcp_peer_free(expired);
-            (void)tcp_publish_error(tcp, source_id, "connect", "timeout",
-                                    "TCP connection deadline expired");
+            if (tls_handshake_expired)
+                (void)tcp_publish_error(tcp, source_id, "tls-handshake", "timeout",
+                                        "TLS handshake deadline expired");
+            else
+                (void)tcp_publish_error(tcp, source_id, "connect", "timeout",
+                                        "TCP connection deadline expired");
             (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
         }
         tcp_timer_sleep();
@@ -1462,7 +1470,8 @@ int flat_runtime_tcp_connect_with_attachment(FlatRuntime *runtime, const char *h
     peer->tls_handshake_pending = attachment != NULL;
     peer->remote_address = address;
     peer->connecting = connect_rc == 1;
-    if (peer->connecting) peer->connect_deadline_ms = tcp_now_ms() + timeout_ms;
+    if (peer->connecting || peer->tls_handshake_pending)
+        peer->connect_deadline_ms = tcp_now_ms() + timeout_ms;
     connecting = peer->connecting;
     if (!peer->connecting && flat_tcp_socket_get_local_address(descriptor, &local) != 0) {
         peer->attachment = NULL; peer->release_attachment = NULL;
@@ -1470,7 +1479,8 @@ int flat_runtime_tcp_connect_with_attachment(FlatRuntime *runtime, const char *h
     }
     if (!peer->connecting) peer->local_address = local;
     flat_mutex_lock(&tcp->mutex);
-    if (peer->connecting && tcp_timer_start_locked(tcp) != 0) {
+    if ((peer->connecting || peer->tls_handshake_pending) &&
+        tcp_timer_start_locked(tcp) != 0) {
         flat_mutex_unlock(&tcp->mutex); peer->attachment = NULL;
         peer->release_attachment = NULL; tcp_peer_free(peer);
         flat_tcp_socket_close(descriptor); return -1;

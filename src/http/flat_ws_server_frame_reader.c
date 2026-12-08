@@ -129,10 +129,7 @@ static int frame_length_ready(FlatWsServerFrameReader *r, char *e, unsigned long
 }
 FlatWsServerFrameReader *flat_ws_server_frame_reader_create(unsigned long max) {
     FlatWsServerFrameReader *r;
-    if (!max) return NULL;
-#if ULONG_MAX > SIZE_MAX
-    if (max > (unsigned long)SIZE_MAX) return NULL;
-#endif
+    if (!max || (uint64_t)max > (uint64_t)SIZE_MAX) return NULL;
     r = (FlatWsServerFrameReader *)calloc(1, sizeof *r);
     if (r) r->max_message = max;
     return r;

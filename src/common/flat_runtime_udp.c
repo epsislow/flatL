@@ -1,10 +1,3 @@
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#endif
 #include "flat_runtime_udp.h"
 #include "flat_runtime_tcp.h"
 #include "flat_runtime_event.h"
@@ -17,8 +10,15 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
 #include <netdb.h>
+#endif
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #endif
 

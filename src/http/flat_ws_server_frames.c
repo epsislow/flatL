@@ -1,10 +1,3 @@
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#endif
 #include "flat_ws_server_transport.h"
 #include "flat_ws_server_frames_internal.h"
 #include <stdlib.h>
@@ -12,6 +5,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #ifdef _WIN32
+#include <winsock2.h>
 typedef SOCKET WsFd;
 #else
 #include <errno.h>

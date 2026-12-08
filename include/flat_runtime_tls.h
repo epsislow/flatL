@@ -11,7 +11,8 @@ extern "C" {
  * publishes connection/open only after the handshake flight is fully flushed;
  * application receive events contain plaintext and tcp_send encrypts it. */
 /* Create an outbound TLS connection. The TLS handshake is automatic; the
- * socket source publishes open only after certificate/hostname verification. */
+ * socket source publishes open only after certificate/hostname verification.
+ * timeout_ms bounds DNS resolution, TCP connection, and the TLS handshake. */
 int flat_runtime_tls_connect(FlatRuntime *runtime, const char *host, uint16_t port,
                             uint32_t timeout_ms, const FlatTlsContext *context,
                             const char *peer_hostname, uint64_t *out_socket_id,

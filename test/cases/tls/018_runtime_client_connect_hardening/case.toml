@@ -1,0 +1,7 @@
+suite = "tls"
+id = 18
+desc = "runtime TLS client cancellation during queued/active DNS and real-socket hostname/trust rejection"
+kind = "exec"
+cmd = "make -s test-runtime-tls-client-connect-hardening TEST_BIN={tmp}/runtime_tls_client_connect_hardening_test"
+expect_exit = 0
+stdout_contains = "runtime-tls-client-connect-hardening-ok"
