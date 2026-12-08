@@ -230,6 +230,10 @@ typedef struct FlatTaskNativeBridge {
     /* Raw TCP server operations: send returns 0=queued, 1=backpressure, -1=error. */
     int (*tcp_connect)(void *user, const char *host, uint16_t port, uint32_t timeout_ms,
                        uint64_t *out_socket_id, uint64_t *out_source_id);
+    /* TLS connect performs DNS, TCP connect, and the verified TLS handshake automatically. */
+    int (*tls_connect)(void *user, const char *host, uint16_t port, uint32_t timeout_ms,
+                       const char *peer_hostname, const char *ca_file,
+                       uint64_t *out_socket_id, uint64_t *out_source_id);
     int (*tcp_peer_source)(void *user, uint64_t socket_id, uint64_t *out_source_id);
     int (*tcp_listen)(void *user, const char *host, uint16_t port, int backlog,
                       uint64_t *out_listener_id, uint64_t *out_source_id, uint16_t *out_bound_port);

@@ -107,6 +107,8 @@ struct FlatRuntimeTcp {
     unsigned resolver_test_attach_count;
     int connect_test_event_paused;
     unsigned connect_test_event_count;
+    int connect_test_transition_paused;
+    unsigned connect_test_transition_count;
 #endif
     int timer_started, timer_stopping;
     TcpResolveJob *resolver_head, *resolver_tail;
@@ -820,6 +822,28 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
                         peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
                         peer->registered = 0;
                         peer->connecting = 0;
+#ifdef FLAT_RUNTIME_TESTING
+                        /* Deterministically expose the boundary between a failed
+                         * TLS candidate and the next candidate. The condition wait
+                         * releases the registry mutex so tcpClose() can win. */
+                        if (peer->next_address_index < peer->resolved_address_count &&
+                            tcp->connect_test_transition_paused) {
+                            uint64_t transition_peer_id = peer->id;
+                            tcp->connect_test_transition_count++;
+                            (void)flat_cond_broadcast(&tcp->resolver_cond);
+                            while (!tcp->destroying && tcp->connect_test_transition_paused) {
+                                if (flat_cond_wait(&tcp->resolver_cond, &tcp->mutex) != 0) break;
+                            }
+                            if (tcp->connect_test_transition_count)
+                                tcp->connect_test_transition_count--;
+                            (void)flat_cond_broadcast(&tcp->resolver_cond);
+                            peer = tcp_find_peer(tcp, transition_peer_id);
+                            if (!peer || peer->closed) {
+                                flat_mutex_unlock(&tcp->mutex);
+                                return;
+                            }
+                        }
+#endif
                         if (peer->resolved_addresses &&
                             tcp_resolver_try_next_locked(tcp, peer, &next_open) == 0) {
                             flat_mutex_unlock(&tcp->mutex);
@@ -1073,9 +1097,11 @@ static void *tcp_connect_timer_worker(void *opaque) {
                     peer->connect_deadline_ms && now >= peer->connect_deadline_ms) {
                     source_id = peer->source_id;
                     tls_handshake_expired = peer->tls_transport &&
-                        peer->tls_handshake_pending && !peer->resolving && !peer->connecting;
+                        peer->tls_handshake_pending && !peer->resolving && !peer->connecting &&
+                        peer->descriptor != FLAT_TCP_INVALID_DESCRIPTOR;
                     tls_connect_expired = peer->tls_transport &&
-                        (peer->resolving || peer->connecting);
+                        (peer->resolving || peer->connecting ||
+                         peer->descriptor == FLAT_TCP_INVALID_DESCRIPTOR);
                     if (peer->registered)
                         (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
                     peer->registered = 0;
@@ -1681,6 +1707,26 @@ int flat_runtime_tcp_test_connect_event_count(FlatRuntime *runtime) {
 }
 
 
+int flat_runtime_tcp_test_candidate_transition_pause(FlatRuntime *runtime, int paused) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    if (!tcp || (paused != 0 && paused != 1) || flat_mutex_lock(&tcp->mutex) != 0)
+        return -1;
+    if (tcp->destroying) { flat_mutex_unlock(&tcp->mutex); return -1; }
+    tcp->connect_test_transition_paused = paused;
+    (void)flat_cond_broadcast(&tcp->resolver_cond);
+    flat_mutex_unlock(&tcp->mutex);
+    return 0;
+}
+
+int flat_runtime_tcp_test_candidate_transition_count(FlatRuntime *runtime) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    int count;
+    if (!tcp || flat_mutex_lock(&tcp->mutex) != 0) return -1;
+    count = (int)tcp->connect_test_transition_count;
+    flat_mutex_unlock(&tcp->mutex);
+    return count;
+}
+
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
@@ -1716,19 +1762,27 @@ int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout
     *out_source_id = source_id;
     return 0;
 }
-int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,
-                                           uint16_t second_port, uint32_t timeout_ms,
+int flat_runtime_tcp_test_connect_fallback_addresses(FlatRuntime *runtime,
+                                           const char *first_host, uint16_t first_port,
+                                           const char *second_host, uint16_t second_port,
+                                           uint32_t timeout_ms, void *attachment,
+                                           void (*release_attachment)(void *),
                                            uint64_t *out_socket_id, uint64_t *out_source_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
     TcpPeer *peer;
     uint64_t source_id = 0, socket_id = 0;
     int publish_open = 0;
+    FlatTcpAddress first_address, second_address;
     if (out_socket_id) *out_socket_id = 0;
     if (out_source_id) *out_source_id = 0;
-    if (!tcp || !out_socket_id || !out_source_id || !first_port || !second_port ||
-        timeout_ms < 1u || timeout_ms > TCP_CONNECT_TIMEOUT_MAX_MS) return -1;
+    if (!tcp || !first_host || !second_host || !out_socket_id || !out_source_id ||
+        !first_port || !second_port || timeout_ms < 1u ||
+        timeout_ms > TCP_CONNECT_TIMEOUT_MAX_MS ||
+        flat_tcp_address_parse(first_host, first_port, &first_address) != 0 ||
+        flat_tcp_address_parse(second_host, second_port, &second_address) != 0) return -1;
     peer = (TcpPeer *)calloc(1, sizeof *peer);
     if (!peer || !(peer->output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX)) ||
+        (attachment && !(peer->tls_plain_output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX))) ||
         !(peer->resolved_addresses = (FlatTcpAddress *)calloc(2, sizeof *peer->resolved_addresses)) ||
         flat_runtime_allocate_socket_source_id(runtime, &source_id) != 0) {
         if (peer) tcp_peer_free(peer);
@@ -1736,19 +1790,19 @@ int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_
     }
     peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
     peer->source_id = source_id;
+    peer->attachment = attachment;
+    peer->release_attachment = release_attachment;
+    peer->tls_transport = attachment != NULL;
+    peer->tls_handshake_pending = attachment != NULL;
     peer->resolved_address_count = 2;
-    peer->resolved_addresses[0].family = 4;
-    peer->resolved_addresses[0].port = first_port;
-    peer->resolved_addresses[0].address[0] = 127;
-    peer->resolved_addresses[0].address[1] = 0;
-    peer->resolved_addresses[0].address[2] = 0;
-    peer->resolved_addresses[0].address[3] = 1;
-    peer->resolved_addresses[1] = peer->resolved_addresses[0];
-    peer->resolved_addresses[1].port = second_port;
+    peer->resolved_addresses[0] = first_address;
+    peer->resolved_addresses[1] = second_address;
     peer->connect_deadline_ms = tcp_now_ms() + timeout_ms;
     flat_mutex_lock(&tcp->mutex);
     if (tcp->destroying || tcp_timer_start_locked(tcp) != 0 || !(socket_id = tcp_next_id(tcp))) {
         flat_mutex_unlock(&tcp->mutex);
+        peer->attachment = NULL;
+        peer->release_attachment = NULL;
         tcp_peer_free(peer);
         return -1;
     }
@@ -1759,6 +1813,8 @@ int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_
     if (tcp_resolver_try_next_locked(tcp, peer, &publish_open) != 0) {
         tcp_peer_unlink_locked(tcp, peer);
         flat_mutex_unlock(&tcp->mutex);
+        peer->attachment = NULL;
+        peer->release_attachment = NULL;
         tcp_peer_free(peer);
         return -1;
     }
@@ -1767,6 +1823,23 @@ int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_
     *out_socket_id = socket_id;
     *out_source_id = source_id;
     return 0;
+}
+
+int flat_runtime_tcp_test_connect_fallback_attachment(FlatRuntime *runtime,
+                                           uint16_t first_port, uint16_t second_port,
+                                           uint32_t timeout_ms, void *attachment,
+                                           void (*release_attachment)(void *),
+                                           uint64_t *out_socket_id, uint64_t *out_source_id) {
+    return flat_runtime_tcp_test_connect_fallback_addresses(runtime, "127.0.0.1", first_port,
+            "127.0.0.1", second_port, timeout_ms, attachment, release_attachment,
+            out_socket_id, out_source_id);
+}
+
+int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,
+                                           uint16_t second_port, uint32_t timeout_ms,
+                                           uint64_t *out_socket_id, uint64_t *out_source_id) {
+    return flat_runtime_tcp_test_connect_fallback_attachment(runtime, first_port,
+            second_port, timeout_ms, NULL, NULL, out_socket_id, out_source_id);
 }
 #endif
 

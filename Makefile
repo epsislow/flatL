@@ -284,7 +284,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -311,7 +311,7 @@ ifeq ($(strip $(TLS_LIBS)),)
 $(error TLS is enabled (tls=1) but OpenSSL was not found by pkg-config; install OpenSSL development files or build with tls=0)
 endif
 CPPFLAGS += -DFLAT_WITH_TLS=1 $(TLS_CFLAGS)
-VM_SRC += src/tls/flat_tls.c src/tls/flat_tls_stream.c
+VM_SRC += src/tls/flat_tls.c src/tls/flat_tls_stream.c src/tls/flat_runtime_tls_listener.c
 VM_EXTRA_LIBS += $(TLS_LIBS)
 else
 CPPFLAGS += -DFLAT_WITH_TLS=0
@@ -328,7 +328,7 @@ FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(L
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC)) $(UIWEB_NATIVE_OBJ)
-FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o
+FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o
 
 $(FLVM_TEST_OBJDIR):
 	@mkdir -p "$@"
@@ -349,7 +349,11 @@ $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o: src/common/flat_runti
 	@mkdir -p "$(@D)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
--include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d
+$(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o: src/tls/flat_runtime_tls_listener.c | $(FLVM_TEST_OBJDIR)
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+
+-include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.d
 
 FLAT_TIME_SRC = src/common/flat_time.c
 FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/flat_func.c \
@@ -2535,25 +2539,30 @@ test-tls-shutdown:
 # Real TCP socket end-to-end validation for the runtime TLS server path.
 .PHONY: test-runtime-tls-socket-e2e
 test-runtime-tls-socket-e2e: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/014_runtime_socket_e2e/runtime_tls_socket_e2e_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/014_runtime_socket_e2e/runtime_tls_socket_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 .PHONY: test-runtime-tls-backpressure-e2e
 test-runtime-tls-backpressure-e2e: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/015_runtime_backpressure_e2e/runtime_tls_backpressure_e2e_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/015_runtime_backpressure_e2e/runtime_tls_backpressure_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 # Real-socket TLS outbound backpressure and exact retry/acceptance semantics.
 .PHONY: test-runtime-tls-outbound-backpressure-e2e
 test-runtime-tls-outbound-backpressure-e2e: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/016_runtime_outbound_backpressure_e2e/runtime_tls_outbound_backpressure_e2e_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/016_runtime_outbound_backpressure_e2e/runtime_tls_outbound_backpressure_e2e_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 # Runtime TLS client connect: async DNS, automatic verified handshake and records.
 .PHONY: test-runtime-tls-client-connect
 test-runtime-tls-client-connect: $(FLVM_TEST_COMMON_OBJ)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/017_runtime_client_connect/runtime_tls_client_connect_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/017_runtime_client_connect/runtime_tls_client_connect_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Public FlatL tls.connect() native integration through the runtime-owned TLS client path.
+.PHONY: test-runtime-tls-native-connect
+test-runtime-tls-native-connect: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/019_public_native_connect/runtime_tls_native_connect_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 # Runtime TLS client cancellation across DNS and nonblocking TCP completion; real-socket certificate/hostname rejection.
 .PHONY: test-runtime-tls-client-connect-hardening
 test-runtime-tls-client-connect-hardening: $(FLVM_TEST_COMMON_OBJ_TESTING)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/018_runtime_client_connect_hardening/runtime_tls_client_connect_hardening_test.c src/tls/flat_runtime_tls_listener.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
-	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/018_runtime_client_connect_hardening/runtime_tls_client_connect_hardening_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem test/cases/tls/018_runtime_client_connect_hardening/fixtures/expired-cert.pem test/cases/tls/018_runtime_client_connect_hardening/fixtures/expired-key.pem

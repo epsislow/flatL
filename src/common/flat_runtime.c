@@ -12,6 +12,9 @@
 #include "flat_runtime_virtual_tcp.h"
 #include "flat_native_mods.h"
 #include "flat_runtime_ws_server.h"
+#if FLAT_WITH_TLS
+#include "flat_runtime_tls.h"
+#endif
 #if FLAT_WITH_WS_SERVER
 #include "flat_io_service.h"
 #include "flat_ws_server_registry.h"
@@ -1078,6 +1081,10 @@ static int runtime_task_native_socket_listener_peers(void *user, uint64_t listen
 static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_t port,
                                             uint32_t timeout_ms,
                                             uint64_t *socket_id, uint64_t *source_id);
+static int runtime_task_native_tls_connect(void *user, const char *host, uint16_t port,
+                                            uint32_t timeout_ms, const char *peer_hostname,
+                                            const char *ca_file, uint64_t *socket_id,
+                                            uint64_t *source_id);
 static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, uint64_t *source_id);
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
                                           uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port);
@@ -3751,6 +3758,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_server_listener_state = runtime_task_native_socket_listener_state;
     bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
     bridge.tcp_connect = runtime_task_native_tcp_connect;
+    bridge.tls_connect = runtime_task_native_tls_connect;
     bridge.tcp_peer_source = runtime_task_native_tcp_peer_source;
     bridge.tcp_listen = runtime_task_native_tcp_listen;
     bridge.tcp_listener_source = runtime_task_native_tcp_listener_source;
@@ -8809,6 +8817,28 @@ static int runtime_task_native_tcp_connect(void *user, const char *host, uint16_
     return -1;
 #else
     return flat_runtime_tcp_connect(runtime, host, port, timeout_ms, socket_id, source_id);
+#endif
+}
+static int runtime_task_native_tls_connect(void *user, const char *host, uint16_t port,
+                                            uint32_t timeout_ms, const char *peer_hostname,
+                                            const char *ca_file, uint64_t *socket_id,
+                                            uint64_t *source_id) {
+#if FLAT_WITH_TLS && !defined(FLAT_WASM_BUILD)
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTlsContext *context;
+    int rc;
+    if (!runtime || runtime->virtual_tcp || !host || !peer_hostname) return -1;
+    context = flat_tls_client_context_create(1, ca_file);
+    if (!context) return -1;
+    rc = flat_runtime_tls_connect(runtime, host, port, timeout_ms, context,
+                                  peer_hostname, socket_id, source_id);
+    /* The TLS stream's SSL object retains its SSL_CTX reference. */
+    flat_tls_context_destroy(context);
+    return rc;
+#else
+    (void)user; (void)host; (void)port; (void)timeout_ms;
+    (void)peer_hostname; (void)ca_file; (void)socket_id; (void)source_id;
+    return -1;
 #endif
 }
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port,

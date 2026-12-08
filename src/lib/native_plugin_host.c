@@ -1,5 +1,6 @@
 #include "flat_native_plugin.h"
 #include "flat_sockets_native.h"
+#include "flat_tls_native.h"
 #include "flat_native.h"
 #include "flat_native_mod.h"
 #include "flat_native_mods.h"
@@ -299,6 +300,7 @@ static void register_embedded_dom(void) {
 #endif
 
 static void register_embedded_tcp_sockets(void) {
+    flat_native_plugin_register(FLAT_NATIVE_TLS_CONNECT, flat_native_tls_connect);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CONNECT, flat_native_sockets_tcp_connect);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_SOURCE, flat_native_sockets_tcp_peer_source);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTEN, flat_native_sockets_tcp_listen);

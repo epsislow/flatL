@@ -107,10 +107,24 @@ int flat_runtime_tcp_test_resolver_attach_count(FlatRuntime *runtime);
 /* Pause a completed nonblocking connect callback before peer state changes. */
 int flat_runtime_tcp_test_connect_event_pause(FlatRuntime *runtime, int paused);
 int flat_runtime_tcp_test_connect_event_count(FlatRuntime *runtime);
+/* Pause after one TLS address candidate fails and before the next is tried. */
+int flat_runtime_tcp_test_candidate_transition_pause(FlatRuntime *runtime, int paused);
+int flat_runtime_tcp_test_candidate_transition_count(FlatRuntime *runtime);
 int flat_runtime_tcp_test_pending_timeout(FlatRuntime *runtime, uint32_t timeout_ms,
                                           uint64_t *out_socket_id, uint64_t *out_source_id);
 int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_port,
                                            uint16_t second_port, uint32_t timeout_ms,
+                                           uint64_t *out_socket_id, uint64_t *out_source_id);
+int flat_runtime_tcp_test_connect_fallback_attachment(FlatRuntime *runtime,
+                                           uint16_t first_port, uint16_t second_port,
+                                           uint32_t timeout_ms, void *attachment,
+                                           void (*release_attachment)(void *),
+                                           uint64_t *out_socket_id, uint64_t *out_source_id);
+int flat_runtime_tcp_test_connect_fallback_addresses(FlatRuntime *runtime,
+                                           const char *first_host, uint16_t first_port,
+                                           const char *second_host, uint16_t second_port,
+                                           uint32_t timeout_ms, void *attachment,
+                                           void (*release_attachment)(void *),
                                            uint64_t *out_socket_id, uint64_t *out_source_id);
 #endif
 

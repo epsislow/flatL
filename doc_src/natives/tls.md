@@ -11,8 +11,9 @@ buffered data is continued by subsequent event-consumption notifications.
 
 ## Current implementation status
 
-The TLS work is currently an internal native C foundation, not yet a public
-FlatL native module. HTTPS in `http` remains independent and unchanged.
+The TLS transport now exposes the public FlatL client native `tls.connect()`
+when built with TLS enabled. The native uses the existing runtime TCP transport
+and automatic TLS handshake. HTTPS in `http` remains independent and unchanged.
 
 ### TLS engine
 
@@ -99,12 +100,83 @@ as a TLS truncation/error, not as a clean application EOF. `tcp.close()` remains
 an immediate abort/teardown operation; callers that need an orderly half-close
 must use `tcp.shutdown_write()` first.
 
-## Not implemented yet
+## Public FlatL client API
 
-The public `tls.connect()` client API and TLS client connect/handshake path,
-WSS, and platform-specific OpenSSL packaging remain future work. HTTPS in `http` remains
-independent and unchanged. TLS is still an internal C/runtime transport path,
-not yet a complete public FlatL `tls` native module.
+### `tls.connect(host, port, timeoutMs?, peerHostname?, caFile?)`
+
+Starts an asynchronous TLS client connection and returns a positive `socketId`
+immediately. The runtime resolves the destination, connects TCP, and performs
+the TLS handshake automatically. The native returns only after the runtime has
+created and registered the client peer; it does not mean the TLS connection is
+already open. Subscribe to `open` and `error` before waiting for completion.
+
+| Argument | Type | Default | Meaning |
+|---|---|---:|---|
+| `host` | STRING | — | Non-empty hostname or numeric IPv4/IPv6 address used for TCP destination resolution. |
+| `port` | NUMBER | — | Whole number from `1` to `65535`. |
+| `timeoutMs` | NUMBER | `10000` | Whole milliseconds from `1` to `300000`; one deadline covers DNS, every TCP candidate, and the TLS handshake. |
+| `peerHostname` | STRING | `host` | Expected peer DNS hostname, used for SNI and certificate hostname verification. It is independent of the TCP destination. |
+| `caFile` | STRING | system trust store | Filesystem path to a PEM CA certificate bundle used to verify the server. This is a path, not a FlatL `filePointer` ID. |
+
+When `caFile` is omitted, OpenSSL's configured system default trust paths are
+used. When supplied, the specified CA file is loaded as the trust source for
+this client context. The path is interpreted by the host process and is
+relative to its current working directory unless absolute. The file is read
+internally while the TLS context is created; FlatL does not need to open it
+through the `file` native module. The current API accepts a CA file, not a CA
+directory or a `filePointer`.
+
+`peerHostname` defaults to `host`, which is appropriate for the common case
+where the DNS name used for the TCP destination is also the certificate name.
+Pass it explicitly when connecting to an IP address, proxy, or alternate
+network destination while validating a different DNS identity.
+
+The returned `socketId` is the same client peer handle used by the existing
+`sockets` TCP operations. Obtain its stable event source with
+`sockets.tcpPeerSource(socketId)`. Use `task.spawnFor()` to subscribe to
+`open`, `receive`, `error`, and `close`; use `sockets.tcpSend()` to send
+plaintext and `sockets.tcpClose()` to abort the connection. No TLS ciphertext
+is exposed to the FlatL application. A terminal connection failure publishes
+`error` followed by `close`; `open` is published only after certificate and
+hostname verification and the final handshake flight has been flushed.
+
+The native is available on native builds compiled with `tls=1`. It is not
+available over the virtual TCP simulator or browser WASM. HTTPS in `http`
+remains independent and unchanged.
+
+```flat
+use native tls
+use native sockets
+use native task
+
+#main
+  socketId = tls.connect('api.example.com', 443, 10000)
+  peerSource = sockets.tcpPeerSource(socketId)
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, socketId)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError)
+  OK
+
+#onOpen(event, socketId)
+  ? sockets.tcpSend(socketId, 'hello over verified TLS')
+  OK
+
+#onError(event)
+  io.outln(event.message)
+  OK
+```
+
+For a private CA, pass its PEM file as the fifth argument. If the default
+`peerHostname` is desired, pass `host` explicitly as the fourth argument:
+
+```flat
+socketId = tls.connect('127.0.0.1', 8443, 5000,
+                       'service.example.test', 'certs/private-ca.pem')
+```
+
+The end-to-end public native test is `test/cases/tls/019_public_native_connect/`;
+run it with `bin/run_tests 'tls[19]'`. The test uses a real TLS listener and
+verifies that the FlatL native can connect, complete certificate validation,
+and send application plaintext through the existing TCP socket API.
 
 
 ### Accepted-peer policy ownership (stage 725)
@@ -295,6 +367,6 @@ published, and exchanges plaintext in both directions. Run it with
 `bin/run_tests 'tls[17]'`. The existing server socket tests remain covered by
 `bin/run_tests 'tls[14-16]'`.
 
-This is the runtime C foundation for the client path. It does not yet register
-the public FlatL native `tls.connect()` function; native argument parsing,
-context configuration, and practical FlatL examples remain a separate stage.
+At the time of stage 748 this was the runtime C foundation only; the public
+FlatL native binding, argument parsing, CA-path configuration, and runnable
+FlatL example were added later (see the Public FlatL client API section).

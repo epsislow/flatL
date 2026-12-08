@@ -31,6 +31,28 @@ int flat_runtime_tls_connect(FlatRuntime *runtime, const char *host, uint16_t po
     if (rc != 0) flat_tls_stream_destroy(stream);
     return rc;
 }
+#ifdef FLAT_RUNTIME_TESTING
+int flat_runtime_tls_test_connect_fallback(FlatRuntime *runtime,
+                            uint16_t first_port, uint16_t second_port,
+                            uint32_t timeout_ms, FlatTlsStream *stream,
+                            uint64_t *out_socket_id, uint64_t *out_source_id) {
+    if (!stream) return -1;
+    return flat_runtime_tcp_test_connect_fallback_attachment(runtime,
+            first_port, second_port, timeout_ms, stream,
+            flat_runtime_tls_release_client_stream, out_socket_id, out_source_id);
+}
+int flat_runtime_tls_test_connect_fallback_addresses(FlatRuntime *runtime,
+                            const char *first_host, uint16_t first_port,
+                            const char *second_host, uint16_t second_port,
+                            uint32_t timeout_ms, FlatTlsStream *stream,
+                            uint64_t *out_socket_id, uint64_t *out_source_id) {
+    if (!stream) return -1;
+    return flat_runtime_tcp_test_connect_fallback_addresses(runtime, first_host, first_port,
+            second_host, second_port, timeout_ms, stream,
+            flat_runtime_tls_release_client_stream, out_socket_id, out_source_id);
+}
+#endif
+
 int flat_runtime_tls_listen(FlatRuntime *runtime, const char *host,
                             uint16_t port, int backlog,
                             const FlatTlsContext *context,

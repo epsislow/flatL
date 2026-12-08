@@ -17,6 +17,19 @@ int flat_runtime_tls_connect(FlatRuntime *runtime, const char *host, uint16_t po
                             uint32_t timeout_ms, const FlatTlsContext *context,
                             const char *peer_hostname, uint64_t *out_socket_id,
                             uint64_t *out_source_id);
+#ifdef FLAT_RUNTIME_TESTING
+/* Test-only deterministic two-candidate TLS connect. Ownership of stream is
+ * transferred only when the call succeeds. Both candidates target loopback. */
+int flat_runtime_tls_test_connect_fallback(FlatRuntime *runtime,
+                            uint16_t first_port, uint16_t second_port,
+                            uint32_t timeout_ms, FlatTlsStream *stream,
+                            uint64_t *out_socket_id, uint64_t *out_source_id);
+int flat_runtime_tls_test_connect_fallback_addresses(FlatRuntime *runtime,
+                            const char *first_host, uint16_t first_port,
+                            const char *second_host, uint16_t second_port,
+                            uint32_t timeout_ms, FlatTlsStream *stream,
+                            uint64_t *out_socket_id, uint64_t *out_source_id);
+#endif
 
 int flat_runtime_tls_listen(FlatRuntime *runtime, const char *host,
                             uint16_t port, int backlog,

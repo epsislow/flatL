@@ -1,0 +1,20 @@
+use native tls
+use native sockets
+use native task
+
+#main
+  socket = tls.connect('localhost', 35443, 5000, 'localhost', 'test/cases/tls/001_memory_bio_foundation/server-cert.pem')
+  source = sockets.tcpPeerSource(socket)
+  openSub = task.spawnFor(source, 'socket', 'open', #onOpen, socket)
+  errorSub = task.spawnFor(source, 'socket', 'error', #onError)
+  io.outln('public-tls-connect-api-started')
+  OK
+
+#onOpen(event, socket)
+  sent = sockets.tcpSend(socket, 'flatl-public-tls-connect-ping')
+  io.outln('public-tls-connect-api-open')
+  OK
+
+#onError(event)
+  io.outln('public-tls-connect-api-error')
+  FAIL

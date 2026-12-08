@@ -1,6 +1,6 @@
 suite = "tls"
 id = 18
-desc = "runtime TLS client cancellation across DNS, TCP connect completion and real-socket verification"
+desc = "runtime TLS client cancellation, cross-family address fallback, deadline preservation and certificate verification"
 kind = "exec"
 cmd = "make -s test-runtime-tls-client-connect-hardening TEST_BIN={tmp}/runtime_tls_client_connect_hardening_test"
 expect_exit = 0

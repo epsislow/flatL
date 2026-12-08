@@ -274,6 +274,10 @@ static int test_verification_failure(const char *cert, const char *key,
     if (flat_runtime_event_pending(client, open_sub) != 0 ||
         flat_runtime_event_pending(client, error_sub) != 1 ||
         flat_runtime_event_pending(client, close_sub) != 1) goto done;
+    pause_ms(100);
+    if (flat_runtime_event_pending(client, open_sub) != 0 ||
+        flat_runtime_event_pending(client, error_sub) != 1 ||
+        flat_runtime_event_pending(client, close_sub) != 1) goto done;
     rc = 0;
 done:
     if (client) {
@@ -340,8 +344,286 @@ done:
     return rc;
 }
 
+static int reserve_closed_loopback_port(FlatRuntime *rt, uint16_t *out_port) {
+    uint64_t listener = 0, source = 0;
+    if (!rt || !out_port || flat_runtime_tcp_listen(rt, "127.0.0.1", 0, 2,
+            &listener, &source, out_port) != 0 || !*out_port) return -1;
+    if (flat_runtime_tcp_stop(rt, listener) != 0) return -1;
+    return 0;
+}
+
+static int reserve_closed_family_port(FlatRuntime *rt, const char *host, uint16_t *out_port) {
+    uint64_t listener = 0, source = 0;
+    if (!rt || !host || !out_port || flat_runtime_tcp_listen(rt, host, 0, 2,
+            &listener, &source, out_port) != 0 || !*out_port) return -1;
+    if (flat_runtime_tcp_stop(rt, listener) != 0) return -1;
+    return 0;
+}
+
+typedef struct TlsStreamIdentityCheck {
+    FlatTlsStream *expected;
+    int same;
+    FlatTlsState state;
+} TlsStreamIdentityCheck;
+
+static int check_tls_stream_identity(FlatTlsStream *stream, void *opaque) {
+    TlsStreamIdentityCheck *check = (TlsStreamIdentityCheck *)opaque;
+    check->same = stream == check->expected;
+    check->state = flat_tls_stream_state(stream);
+    return 0;
+}
+
+static int wait_candidate_transition(FlatRuntime *rt) {
+    int i;
+    for (i = 0; i < 1000; ++i) {
+        if (flat_runtime_tcp_test_candidate_transition_count(rt) == 1) return 0;
+        pause_ms(5);
+    }
+    return -1;
+}
+
+static int test_tls_candidate_fallback(const char *cert, const char *key) {
+    FlatRuntime *server = NULL, *client = NULL;
+    FlatTlsContext *server_ctx = NULL, *client_ctx = NULL;
+    FlatTlsStream *stream = NULL;
+    TlsStreamIdentityCheck identity;
+    uint64_t listener = 0, listener_source = 0, connection_sub = 0;
+    uint64_t client_socket = 0, client_source = 0, open_sub = 0, error_sub = 0;
+    uint16_t tls_port = 0, rejected_port = 0;
+    int rc = -1;
+    memset(&identity, 0, sizeof identity);
+    server = flat_runtime_create(NULL);
+    client = flat_runtime_create(NULL);
+    server_ctx = flat_tls_server_context_create(cert, key, 0, NULL);
+    client_ctx = flat_tls_client_context_create(1, cert);
+    CHECK(server && client && server_ctx && client_ctx);
+    CHECK(flat_runtime_tls_listen(server, "127.0.0.1", 0, 4, server_ctx,
+            &listener, &listener_source, &tls_port) == 0 && tls_port);
+    CHECK(flat_runtime_event_subscribe(server, listener_source, "socket", "connection",
+            &connection_sub) == 0);
+    CHECK(reserve_closed_loopback_port(client, &rejected_port) == 0);
+    stream = flat_tls_client_stream_create(client_ctx, "localhost", 32768u, 32768u);
+    CHECK(stream != NULL);
+    identity.expected = stream;
+    CHECK(flat_runtime_tls_test_connect_fallback(client, rejected_port, tls_port, 5000,
+            stream, &client_socket, &client_source) == 0);
+    stream = NULL; /* peer owns the exact stream across both candidates */
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "open", &open_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "error", &error_sub) == 0);
+    CHECK(wait_pending(client, open_sub, 1) == 0);
+    CHECK(wait_pending(server, connection_sub, 1) == 0);
+    CHECK(flat_runtime_tls_peer_stream_access(client, client_socket,
+            check_tls_stream_identity, &identity) == 0);
+    CHECK(identity.same && identity.state == FLAT_TLS_STATE_OPEN);
+    CHECK(flat_runtime_event_pending(client, error_sub) == 0);
+    rc = 0;
+done:
+    if (client) {
+        if (open_sub) (void)flat_runtime_event_unsubscribe(client, open_sub);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(client, error_sub);
+        if (client_socket) (void)flat_runtime_tcp_close(client, client_socket);
+        (void)flat_runtime_destroy(client);
+    }
+    if (server) {
+        if (connection_sub) (void)flat_runtime_event_unsubscribe(server, connection_sub);
+        if (listener) (void)flat_runtime_tcp_stop(server, listener);
+        (void)flat_runtime_tcp_close_all(server);
+        (void)flat_runtime_destroy(server);
+    }
+    if (stream) flat_tls_stream_destroy(stream);
+    if (server_ctx) flat_tls_context_destroy(server_ctx);
+    if (client_ctx) flat_tls_context_destroy(client_ctx);
+    return rc;
+}
+
+static int test_tls_family_fallback(const char *cert, const char *key,
+                                    const char *first_host, const char *second_host) {
+    FlatRuntime *server = NULL, *client = NULL;
+    FlatTlsContext *server_ctx = NULL, *client_ctx = NULL;
+    FlatTlsStream *stream = NULL;
+    TlsStreamIdentityCheck identity;
+    uint64_t listener = 0, listener_source = 0, client_socket = 0, client_source = 0;
+    uint64_t connection_sub = 0, open_sub = 0, error_sub = 0;
+    uint16_t tls_port = 0, rejected_port = 0;
+    int rc = -1;
+    memset(&identity, 0, sizeof identity);
+    server = flat_runtime_create(NULL);
+    client = flat_runtime_create(NULL);
+    server_ctx = flat_tls_server_context_create(cert, key, 0, NULL);
+    client_ctx = flat_tls_client_context_create(1, cert);
+    if (!server || !client || !server_ctx || !client_ctx) goto done;
+    /* IPv6 may be disabled in the host/container. Treat only inability to bind
+     * the requested family as an environmental skip, not as a passing test. */
+    if (flat_runtime_tls_listen(server, second_host, 0, 4, server_ctx,
+            &listener, &listener_source, &tls_port) != 0 || !tls_port) {
+        rc = (strcmp(second_host, "::1") == 0) ? 1 : -1;
+        goto done;
+    }
+    if (reserve_closed_family_port(client, first_host, &rejected_port) != 0) {
+        rc = (strcmp(first_host, "::1") == 0) ? 1 : -1;
+        goto done;
+    }
+    stream = flat_tls_client_stream_create(client_ctx, "localhost", 32768u, 32768u);
+    if (!stream) goto done;
+    identity.expected = stream;
+    if (flat_runtime_tls_test_connect_fallback_addresses(client, first_host, rejected_port,
+            second_host, tls_port, 5000, stream, &client_socket, &client_source) != 0)
+        goto done;
+    stream = NULL; /* ownership transferred */
+    if (flat_runtime_event_subscribe(server, listener_source, "socket", "connection",
+            &connection_sub) != 0 ||
+        flat_runtime_event_subscribe(client, client_source, "socket", "open", &open_sub) != 0 ||
+        flat_runtime_event_subscribe(client, client_source, "socket", "error", &error_sub) != 0)
+        goto done;
+    if (wait_pending(client, open_sub, 1) != 0 || wait_pending(server, connection_sub, 1) != 0)
+        goto done;
+    if (flat_runtime_tls_peer_stream_access(client, client_socket,
+            check_tls_stream_identity, &identity) != 0 || !identity.same ||
+        identity.state != FLAT_TLS_STATE_OPEN || flat_runtime_event_pending(client, error_sub) != 0)
+        goto done;
+    rc = 0;
+done:
+    if (client) {
+        if (open_sub) (void)flat_runtime_event_unsubscribe(client, open_sub);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(client, error_sub);
+        if (client_socket) (void)flat_runtime_tcp_close(client, client_socket);
+        (void)flat_runtime_destroy(client);
+    }
+    if (server) {
+        if (connection_sub) (void)flat_runtime_event_unsubscribe(server, connection_sub);
+        if (listener) (void)flat_runtime_tcp_stop(server, listener);
+        (void)flat_runtime_tcp_close_all(server);
+        (void)flat_runtime_destroy(server);
+    }
+    if (stream) flat_tls_stream_destroy(stream);
+    if (server_ctx) flat_tls_context_destroy(server_ctx);
+    if (client_ctx) flat_tls_context_destroy(client_ctx);
+    return rc;
+}
+
+static int test_tls_candidate_transition_cancel(const char *cert, const char *key) {
+    FlatRuntime *server = NULL, *client = NULL;
+    FlatTlsContext *server_ctx = NULL, *client_ctx = NULL;
+    FlatTlsStream *stream = NULL;
+    uint64_t listener = 0, listener_source = 0, client_socket = 0, client_source = 0;
+    uint64_t close_sub = 0, error_sub = 0, open_sub = 0;
+    uint16_t tls_port = 0, rejected_port = 0;
+    int rc = -1;
+    server = flat_runtime_create(NULL);
+    client = flat_runtime_create(NULL);
+    server_ctx = flat_tls_server_context_create(cert, key, 0, NULL);
+    client_ctx = flat_tls_client_context_create(1, cert);
+    CHECK(server && client && server_ctx && client_ctx);
+    CHECK(flat_runtime_tls_listen(server, "127.0.0.1", 0, 4, server_ctx,
+            &listener, &listener_source, &tls_port) == 0 && tls_port);
+    CHECK(reserve_closed_loopback_port(client, &rejected_port) == 0);
+    stream = flat_tls_client_stream_create(client_ctx, "localhost", 32768u, 32768u);
+    CHECK(stream != NULL);
+    CHECK(flat_runtime_tcp_test_candidate_transition_pause(client, 1) == 0);
+    CHECK(flat_runtime_tls_test_connect_fallback(client, rejected_port, tls_port, 5000,
+            stream, &client_socket, &client_source) == 0);
+    stream = NULL;
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "close", &close_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "error", &error_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "open", &open_sub) == 0);
+    CHECK(wait_candidate_transition(client) == 0);
+    CHECK(flat_runtime_tcp_close(client, client_socket) == 0);
+    CHECK(wait_pending(client, close_sub, 1) == 0);
+    CHECK(flat_runtime_tcp_test_candidate_transition_pause(client, 0) == 0);
+    pause_ms(150);
+    CHECK(flat_runtime_event_pending(client, close_sub) == 1);
+    CHECK(flat_runtime_event_pending(client, error_sub) == 0);
+    CHECK(flat_runtime_event_pending(client, open_sub) == 0);
+    rc = 0;
+done:
+    if (client) {
+        (void)flat_runtime_tcp_test_candidate_transition_pause(client, 0);
+        if (close_sub) (void)flat_runtime_event_unsubscribe(client, close_sub);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(client, error_sub);
+        if (open_sub) (void)flat_runtime_event_unsubscribe(client, open_sub);
+        if (client_socket) (void)flat_runtime_tcp_close(client, client_socket);
+        (void)flat_runtime_destroy(client);
+    }
+    if (server) {
+        if (listener) (void)flat_runtime_tcp_stop(server, listener);
+        (void)flat_runtime_tcp_close_all(server);
+        (void)flat_runtime_destroy(server);
+    }
+    if (stream) flat_tls_stream_destroy(stream);
+    if (server_ctx) flat_tls_context_destroy(server_ctx);
+    if (client_ctx) flat_tls_context_destroy(client_ctx);
+    return rc;
+}
+
+static int test_tls_candidate_transition_timeout(const char *cert, const char *key) {
+    FlatRuntime *server = NULL, *client = NULL;
+    FlatTlsContext *server_ctx = NULL, *client_ctx = NULL;
+    FlatTlsStream *stream = NULL;
+    FlatCollectionPool *coll = NULL;
+    FlatStringPool *pool = NULL;
+    FlatValue error_event;
+    uint64_t listener = 0, listener_source = 0, client_socket = 0, client_source = 0;
+    uint64_t close_sub = 0, error_sub = 0, open_sub = 0;
+    uint16_t tls_port = 0, rejected_port = 0;
+    int rc = -1;
+    memset(&error_event, 0, sizeof error_event);
+    server = flat_runtime_create(NULL);
+    client = flat_runtime_create(NULL);
+    server_ctx = flat_tls_server_context_create(cert, key, 0, NULL);
+    client_ctx = flat_tls_client_context_create(1, cert);
+    coll = flat_coll_create();
+    pool = flat_pool_create();
+    CHECK(server && client && server_ctx && client_ctx && coll && pool);
+    CHECK(flat_runtime_tls_listen(server, "127.0.0.1", 0, 4, server_ctx,
+            &listener, &listener_source, &tls_port) == 0 && tls_port);
+    CHECK(reserve_closed_loopback_port(client, &rejected_port) == 0);
+    stream = flat_tls_client_stream_create(client_ctx, "localhost", 32768u, 32768u);
+    CHECK(stream != NULL);
+    CHECK(flat_runtime_tcp_test_candidate_transition_pause(client, 1) == 0);
+    CHECK(flat_runtime_tls_test_connect_fallback(client, rejected_port, tls_port, 150,
+            stream, &client_socket, &client_source) == 0);
+    stream = NULL;
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "close", &close_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "error", &error_sub) == 0);
+    CHECK(flat_runtime_event_subscribe(client, client_source, "socket", "open", &open_sub) == 0);
+    CHECK(wait_candidate_transition(client) == 0);
+    CHECK(wait_pending(client, error_sub, 1) == 0);
+    CHECK(wait_pending(client, close_sub, 1) == 0);
+    CHECK(flat_runtime_tcp_test_candidate_transition_pause(client, 0) == 0);
+    pause_ms(100);
+    CHECK(flat_runtime_event_pending(client, close_sub) == 1);
+    CHECK(flat_runtime_event_pending(client, error_sub) == 1);
+    CHECK(flat_runtime_event_pending(client, open_sub) == 0);
+    CHECK(flat_runtime_event_next(client, error_sub, coll, pool, NULL, &error_event) == 1);
+    CHECK(event_string_is(coll, pool, &error_event, "operation", "tls-connect"));
+    CHECK(event_string_is(coll, pool, &error_event, "category", "timeout"));
+    rc = 0;
+done:
+    if (client) {
+        (void)flat_runtime_tcp_test_candidate_transition_pause(client, 0);
+        if (close_sub) (void)flat_runtime_event_unsubscribe(client, close_sub);
+        if (error_sub) (void)flat_runtime_event_unsubscribe(client, error_sub);
+        if (open_sub) (void)flat_runtime_event_unsubscribe(client, open_sub);
+        if (client_socket) (void)flat_runtime_tcp_close(client, client_socket);
+        (void)flat_runtime_destroy(client);
+    }
+    if (server) {
+        if (listener) (void)flat_runtime_tcp_stop(server, listener);
+        (void)flat_runtime_tcp_close_all(server);
+        (void)flat_runtime_destroy(server);
+    }
+    flat_value_release(coll, pool, &error_event);
+    if (stream) flat_tls_stream_destroy(stream);
+    if (server_ctx) flat_tls_context_destroy(server_ctx);
+    if (client_ctx) flat_tls_context_destroy(client_ctx);
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
+    return rc;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    int family_rc;
+    if (argc != 5) return 2;
     if (test_cancel_dns(argv[1], 0) != 0) {
         fprintf(stderr, "TLS client queued-DNS cancellation failed\n"); return 1;
     }
@@ -368,6 +650,26 @@ int main(int argc, char **argv) {
     }
     if (test_verification_failure(argv[1], argv[2], "localhost", NULL) != 0) {
         fprintf(stderr, "TLS client untrusted certificate failure was not handled correctly\n"); return 1;
+    }
+    if (test_verification_failure(argv[3], argv[4], "localhost", argv[3]) != 0) {
+        fprintf(stderr, "TLS client expired certificate was not rejected correctly\n"); return 1;
+    }
+    family_rc = test_tls_family_fallback(argv[1], argv[2], "::1", "127.0.0.1");
+    if (family_rc < 0) { fprintf(stderr, "TLS IPv6-to-IPv4 candidate fallback failed\n"); return 1; }
+    if (family_rc == 1) puts("tls-family-ipv6-to-ipv4:SKIP");
+    else puts("tls-family-ipv6-to-ipv4:PASS");
+    family_rc = test_tls_family_fallback(argv[1], argv[2], "127.0.0.1", "::1");
+    if (family_rc < 0) { fprintf(stderr, "TLS IPv4-to-IPv6 candidate fallback failed\n"); return 1; }
+    if (family_rc == 1) puts("tls-family-ipv4-to-ipv6:SKIP");
+    else puts("tls-family-ipv4-to-ipv6:PASS");
+    if (test_tls_candidate_fallback(argv[1], argv[2]) != 0) {
+        fprintf(stderr, "TLS client did not preserve its stream across address fallback\n"); return 1;
+    }
+    if (test_tls_candidate_transition_cancel(argv[1], argv[2]) != 0) {
+        fprintf(stderr, "TLS client candidate-transition cancellation failed\n"); return 1;
+    }
+    if (test_tls_candidate_transition_timeout(argv[1], argv[2]) != 0) {
+        fprintf(stderr, "TLS client candidate-transition deadline was not preserved\n"); return 1;
     }
     puts("runtime-tls-client-connect-hardening-ok");
     return 0;
