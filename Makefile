@@ -2458,3 +2458,10 @@ test-tls-auto-server-handshake:
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/010_auto_server_handshake/runtime_tls_auto_handshake_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/010_auto_server_handshake/server-cert.pem test/cases/tls/010_auto_server_handshake/server-key.pem
+
+# Do not publish TLS peers until handshake ciphertext has left both bounded queues.
+.PHONY: test-tls-publication-flush-barrier
+test-tls-publication-flush-barrier:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/011_publication_flush_barrier/runtime_tls_publication_barrier_test.c src/tls/flat_runtime_tls_runtime.c $(LDFLAGS)
+	$(TEST_BIN)

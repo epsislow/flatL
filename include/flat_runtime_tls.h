@@ -58,6 +58,9 @@ int flat_runtime_tls_peer_handshake_io(FlatRuntime *runtime,
                             const void *input, size_t input_length,
                             void *output, size_t output_capacity,
                             size_t *output_length, int *out_events);
+/* Publish the accepted peer's connection/open events after its TLS stream
+ * reaches OPEN. Returns 0 on first publication, 1 if already published. */
+int flat_runtime_tls_peer_publish_ready(FlatRuntime *runtime, uint64_t socket_id);
 /* Return the next readiness mask after a handshake step: WRITE while TLS
  * ciphertext is queued, otherwise READ. Returns 0 once handshake is open,
  * and -1 for an invalid/non-TLS peer. */

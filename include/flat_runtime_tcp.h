@@ -30,6 +30,13 @@ int flat_runtime_tcp_listen_with_policy(FlatRuntime *runtime, const char *host,
                             void (*release_policy)(void *),
                             uint64_t *out_listener_id, uint64_t *out_source_id,
                             uint16_t *out_bound_port);
+/* Publish connection/open only after a policy-protected transport (such as
+ * TLS) has completed its handshake. Policy peers are withheld automatically at
+ * accept time; returns 0 on first publication, 1 if already published. */
+int flat_runtime_tcp_peer_publish_ready(FlatRuntime *runtime, uint64_t socket_id);
+/* Snapshot bytes still queued for the peer socket; zero means fully flushed. */
+int flat_runtime_tcp_peer_output_pending(FlatRuntime *runtime, uint64_t socket_id,
+                                         size_t *out_pending_bytes);
 int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
                                  uint64_t *out_source_id);
 /* Return an independently owned clone of the immutable listener policy that

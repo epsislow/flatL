@@ -58,6 +58,8 @@ typedef struct TcpPeer {
     void *(*clone_policy)(const void *);
     void *attachment;
     void (*release_attachment)(void *);
+    FlatTcpAddress remote_address, local_address;
+    int events_published;
     FlatTcpBuffer *output;
     size_t queued_bytes;
     int read_eof, write_closing, registered, read_paused, closed, connecting, resolving;
@@ -307,6 +309,7 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             }
             peer->id = socket_id; peer->source_id = socket_source;
             peer->listener_id = listener_id; peer->descriptor = fd;
+            peer->remote_address = remote; peer->local_address = local;
             if (listener->policy) {
                 peer->policy = listener->clone_policy ? listener->clone_policy(listener->policy) : NULL;
                 if (!peer->policy) {
@@ -327,19 +330,25 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             }
             peer->registered = 1;
             {
+                /* A listener with an immutable transport policy (TLS, etc.) is
+                 * not application-visible until its transport has authenticated
+                 * and completed its own setup. Raw TCP keeps the legacy path. */
                 uint64_t listener_source = listener->source_id;
-                int publish_rc = tcp_publish_connection(tcp, listener_source, listener_id,
-                                              socket_id, socket_source, &remote, &local);
-                if (publish_rc < 0 || tcp_publish_simple(tcp, socket_source,
-                                                          FLAT_SOCKET_EVENT_OPEN) < 0) {
-                    (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
-                    tcp_peer_unlink_locked(tcp, peer);
-                    peer->closed = 1;
-                    flat_mutex_unlock(&tcp->mutex);
-                    tcp_peer_free(peer);
-                    (void)tcp_publish_error(tcp, listener_source, "accept", "overflow",
-                                            "TCP connection event could not be queued");
-                    continue;
+                if (!peer->policy) {
+                    int publish_rc = tcp_publish_connection(tcp, listener_source, listener_id,
+                                                  socket_id, socket_source, &remote, &local);
+                    if (publish_rc < 0 || tcp_publish_simple(tcp, socket_source,
+                                                              FLAT_SOCKET_EVENT_OPEN) < 0) {
+                        (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                        tcp_peer_unlink_locked(tcp, peer);
+                        peer->closed = 1;
+                        flat_mutex_unlock(&tcp->mutex);
+                        tcp_peer_free(peer);
+                        (void)tcp_publish_error(tcp, listener_source, "accept", "overflow",
+                                                "TCP connection event could not be queued");
+                        continue;
+                    }
+                    peer->events_published = 1;
                 }
                 flat_mutex_unlock(&tcp->mutex);
             }
@@ -1245,6 +1254,47 @@ int flat_runtime_tcp_peer_attachment_access(FlatRuntime *runtime, uint64_t socke
     }
     flat_mutex_unlock(&tcp->mutex);
     return rc;
+}
+
+int flat_runtime_tcp_peer_publish_ready(FlatRuntime *runtime, uint64_t socket_id) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    TcpListener *listener;
+    int rc = -1;
+    if (!tcp || !socket_id) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed && peer->policy) {
+        if (peer->events_published) rc = 1;
+        else if ((listener = tcp_find_listener(tcp, peer->listener_id)) != NULL) {
+            if (tcp_publish_connection(tcp, listener->source_id, peer->listener_id,
+                    peer->id, peer->source_id, &peer->remote_address,
+                    &peer->local_address) == 0 &&
+                tcp_publish_simple(tcp, peer->source_id, FLAT_SOCKET_EVENT_OPEN) == 0) {
+                peer->events_published = 1;
+                rc = 0;
+            }
+        }
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return rc;
+}
+
+int flat_runtime_tcp_peer_output_pending(FlatRuntime *runtime, uint64_t socket_id,
+                                         size_t *out_pending_bytes) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    int found = 0;
+    if (out_pending_bytes) *out_pending_bytes = 0;
+    if (!tcp || !socket_id || !out_pending_bytes) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed) {
+        *out_pending_bytes = peer->queued_bytes;
+        found = 1;
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return found ? 0 : -1;
 }
 
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
