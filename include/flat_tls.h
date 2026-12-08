@@ -37,6 +37,11 @@ FlatTlsContext *flat_tls_server_context_create(const char *certificate_file,
                                                 const char *private_key_file,
                                                 int require_client_certificate,
                                                 const char *ca_file);
+/* Create an independently owned handle to the same immutable policy. The
+ * underlying OpenSSL context remains alive until every handle/connection is
+ * released. Useful when a runtime listener takes ownership of a policy while
+ * the caller keeps its own handle. */
+FlatTlsContext *flat_tls_context_clone(const FlatTlsContext *context);
 void flat_tls_context_destroy(FlatTlsContext *context);
 
 /* Connections use memory BIOs: callers feed ciphertext received from TCP and
@@ -57,6 +62,7 @@ FlatTlsResult flat_tls_write_plaintext(FlatTlsConnection *connection,
 FlatTlsResult flat_tls_read_plaintext(FlatTlsConnection *connection,
                                       void *buffer, size_t capacity,
                                       size_t *read_bytes);
+size_t flat_tls_connection_pending_input(const FlatTlsConnection *connection);
 FlatTlsState flat_tls_connection_state(const FlatTlsConnection *connection);
 const char *flat_tls_connection_version(const FlatTlsConnection *connection);
 const char *flat_tls_connection_cipher(const FlatTlsConnection *connection);

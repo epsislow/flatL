@@ -1,45 +1,62 @@
-# TLS module — implementation status
+# TLS
 
-TLS is under development. The current foundation is an internal C engine, not a
-registered FlatL native module. There is no public `tls.client()`,
-`tls.server()`, `tls.handshake()`, or TLS socket API in this stage.
+## Current implementation status
 
-## Foundation implemented
+The TLS work is currently an internal native C foundation, not yet a public
+FlatL native module. HTTPS in `http` remains independent and unchanged.
 
-- OpenSSL-backed TLS contexts for client and server roles.
-- TLS 1.2 minimum protocol version; OpenSSL negotiates a supported newer version
-  when available.
-- Client peer verification can use the platform default trust paths or an
-  explicitly supplied CA file. Hostname verification and SNI are configured
-  per client connection.
-- Server certificate chain and private-key loading, including key-pair
-  consistency validation.
-- Optional client-certificate verification (mTLS server policy) when a CA file
-  is supplied.
-- Per-connection memory BIOs. The caller feeds received ciphertext and drains
-  generated ciphertext; plaintext read/write and handshake report `WANT_IO`
-  rather than blocking.
-- No sockets, threads, event loops, or FlatL tasks are created by the TLS engine.
+### TLS engine
 
-## Deliberately not implemented yet
+`flat_tls.h` / `src/tls/flat_tls.c` provide OpenSSL contexts and a TLS
+connection backed by Memory BIOs. The engine does not create sockets, threads,
+or perform blocking network I/O. It exposes handshake, ciphertext feed/drain,
+plaintext read/write, state, negotiated version, cipher, and error accessors.
 
-- No integration with `FlatRuntimeTcp`, `FlatRuntime` socket event sources,
-  `task.spawnFor()`, bounded TCP queues, or backpressure.
-- No FlatL native module registration or user-visible TLS handles.
-- No TLS close-notify lifecycle or certificate-inspection API.
-- No WASM TLS backend. The existing browser Fetch/HTTPS path remains separate.
+### Bounded stream adapter
 
-The intended integration is to attach one TLS connection state machine to each
-existing TCP peer. Ciphertext from the TCP `receive` path will be fed into the
-TLS read BIO; drained TLS output will be queued through the existing bounded
-TCP send path. Only decrypted application bytes will become FlatL `receive`
-events. Handshake progress must be cooperative and must not block the I/O
-thread or FlatL scheduler.
+`flat_tls_stream.h` / `src/tls/flat_tls_stream.c` add a bounded adapter suitable
+for integration with the existing TCP event loop:
 
-## Validation
+- TCP receive chunks can be fed as arbitrary fragments; TLS record boundaries
+  are handled by OpenSSL.
+- `flat_tls_stream_pump()` advances handshake/decryption without waiting for
+  network I/O.
+- `flat_tls_stream_write()` encrypts plaintext and reports bounded-output
+  backpressure with `FLAT_TLS_WANT_IO`.
+- `flat_tls_stream_drain()` exposes ciphertext for the existing TCP send queue.
+- `flat_tls_stream_read()` exposes decrypted application bytes.
 
-Run `make test-tls-foundation TEST_BIN=bin/tls_foundation_test` on a native build
-with the OpenSSL development package and `pkg-config` available. The test uses
-an intentionally self-signed localhost certificate fixture under
-`test/cases/tls/001_memory_bio_foundation/`; it is test-only and must never be
-used by applications.
+The adapter bounds both queued plaintext and ciphertext, including encrypted
+input waiting in the TLS engine. `flat_tls_stream_feed()` returns `1` when its
+bounded encrypted-input budget is full; the caller must retain that TCP chunk
+and retry after pumping. The caller must also pause TCP reads when plaintext
+capacity is exhausted and resume pumping after draining either queue. The
+adapter owns no TCP socket and is not yet attached to `FlatRuntimeTcp`.
+
+## Design constraints
+
+- TLS is layered over the existing TCP transport; it must not create a second
+  socket abstraction.
+- Handshake and record processing are cooperative and nonblocking.
+- TCP event callbacks remain responsible for bounded queues, backpressure,
+  event publication, and socket lifetime.
+- Application `receive` events must contain plaintext only after runtime
+  integration is complete.
+- Server-side accepted connections must be configured for TLS before raw
+  application bytes can be published; the runtime integration must therefore
+  attach TLS policy at listener creation, not race after the connection event.
+- TLS contexts must outlive all connections created from them.
+
+## Tests
+
+- `make test-tls-foundation TEST_BIN=/tmp/flatl_tls_foundation`
+- `make test-tls-stream TEST_BIN=/tmp/flatl_tls_stream`
+
+The stream test exchanges the handshake in tiny fragments and verifies a
+plaintext round trip through encrypted TCP-style byte chunks.
+
+## Not implemented yet
+
+The public `tls.client()` / `tls.server()` native APIs, listener-level TLS
+configuration, automatic per-peer TLS ownership, event-loop integration,
+TLS close-notify, and platform-specific OpenSSL packaging remain future work.

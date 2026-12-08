@@ -46,3 +46,42 @@ Integrate the TLS state machine with the existing runtime TCP peer registry:
 feed ciphertext from receive events, drain ciphertext through bounded send
 queues, and translate decrypted plaintext to existing receive events. The
 handshake must be resumable without blocking the I/O thread or scheduler.
+
+# Stage 717 — bounded TLS stream adapter
+
+## Goal
+
+Prepare the TLS Memory-BIO engine for the existing event-driven TCP transport
+without introducing blocking sockets, worker threads, or a parallel socket API.
+
+## Changes
+
+- Added `FlatTlsStream`, a bounded adapter around `FlatTlsConnection`.
+- Added separate bounded plaintext and ciphertext queues, including a limit on
+  encrypted input buffered inside the TLS engine.
+- Added cooperative pump, plaintext write/read, ciphertext feed/drain APIs.
+- Added a fragmented-handshake and plaintext round-trip test.
+- Documented backpressure and the remaining listener-level integration issue.
+
+## Contract
+
+`FLAT_TLS_WANT_IO` is a normal backpressure/readiness result, not a fatal error.
+`flat_tls_stream_feed()` returns `1` when its bounded encrypted-input budget is
+full; the caller must retain that TCP chunk and retry after pumping. The runtime
+must pause reads when plaintext capacity is exhausted and resume pumping after
+either queue is drained. The adapter owns no socket.
+
+## Explicitly deferred
+
+No public FlatL `tls` module or `FlatRuntimeTcp` peer/listener integration is
+claimed in this stage. Accepted server peers need TLS policy attached before
+the runtime can publish raw receive data; configuring TLS only after the
+connection event would be racy. The next stage must solve this at listener
+creation and client-connect creation, then test through the actual runtime
+event loop.
+
+## Validation
+
+- `make test-tls-foundation TEST_BIN=/tmp/flatl717-foundation` — PASS
+- `make test-tls-stream TEST_BIN=/tmp/flatl717-stream` — PASS
+- Strict `-Wall -Wextra -Werror` compile of the stream test and both TLS sources — PASS

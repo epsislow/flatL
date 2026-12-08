@@ -2373,3 +2373,37 @@ test-tls-foundation:
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/001_memory_bio_foundation/tls_foundation_test.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Bounded nonblocking adapter between the TLS Memory-BIO engine and TCP event loops.
+.PHONY: test-tls-stream
+test-tls-stream:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/002_bounded_stream_adapter/tls_stream_test.c src/tls/flat_tls.c src/tls/flat_tls_stream.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Callback bridge between TLS stream and FlatRuntimeTcp event/queue adapters.
+.PHONY: test-tls-tcp-bridge
+test-tls-tcp-bridge:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/003_tcp_bridge/tls_tcp_bridge_test.c src/tls/flat_tls.c src/tls/flat_tls_stream.c src/tls/flat_tls_tcp_bridge.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# End-to-end TLS over real nonblocking TCP sockets using the existing
+# FlatTcpTransport and the bounded TLS bridge. This is a transport-level
+# integration test; FlatRuntimeTcp event publication is integrated separately.
+.PHONY: test-tls-tcp-loopback
+test-tls-tcp-loopback:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/004_loopback_tcp_e2e/tls_loopback_test.c src/net/flat_tcp_transport.c src/tls/flat_tls.c src/tls/flat_tls_stream.c src/tls/flat_tls_tcp_bridge.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl) -pthread
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Independent immutable TLS policy handles for runtime listener ownership.
+.PHONY: test-tls-context-ownership
+test-tls-context-ownership:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/005_context_ownership/tls_context_ownership_test.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem

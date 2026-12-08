@@ -103,6 +103,20 @@ FlatTlsContext *flat_tls_server_context_create(const char *certificate_file,
     return context;
 }
 
+FlatTlsContext *flat_tls_context_clone(const FlatTlsContext *context) {
+    FlatTlsContext *copy;
+    if (!context || !context->ssl || SSL_CTX_up_ref(context->ssl) != 1)
+        return NULL;
+    copy = (FlatTlsContext *)calloc(1, sizeof *copy);
+    if (!copy) {
+        SSL_CTX_free(context->ssl);
+        return NULL;
+    }
+    copy->ssl = context->ssl;
+    copy->role = context->role;
+    return copy;
+}
+
 void flat_tls_context_destroy(FlatTlsContext *context) {
     if (!context) return;
     SSL_CTX_free(context->ssl);
@@ -235,6 +249,11 @@ FlatTlsResult flat_tls_read_plaintext(FlatTlsConnection *connection,
     rc = SSL_read_ex(connection->ssl, buffer, capacity, &n);
     if (rc == 1) { *read_bytes = n; return FLAT_TLS_DONE; }
     return tls_map_result(connection, rc, "tls.read");
+}
+
+size_t flat_tls_connection_pending_input(const FlatTlsConnection *connection) {
+    if (!connection || !connection->read_bio) return 0;
+    return (size_t)BIO_ctrl_pending(connection->read_bio);
 }
 
 FlatTlsState flat_tls_connection_state(const FlatTlsConnection *connection) {
