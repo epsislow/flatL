@@ -299,8 +299,26 @@ static void register_embedded_dom(void) {
 }
 #endif
 
+#if defined(FLAT_WASM_BUILD) && !FLAT_WITH_TLS
+/*
+ * Browser/WASM builds intentionally disable the native OpenSSL transport.
+ * Keep the public native ID registered without creating a link-time dependency
+ * on mod_tls.c: some embedded/WASM link configurations compile the plugin host
+ * independently from the optional native TLS module.
+ */
+static int flat_native_tls_connect_wasm_disabled(FlatNativeCtx *ctx) {
+    if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
+    if (ctx) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "tls.disabled");
+    return -1;
+}
+#endif
+
 static void register_embedded_tcp_sockets(void) {
+#if defined(FLAT_WASM_BUILD) && !FLAT_WITH_TLS
+    flat_native_plugin_register(FLAT_NATIVE_TLS_CONNECT, flat_native_tls_connect_wasm_disabled);
+#else
     flat_native_plugin_register(FLAT_NATIVE_TLS_CONNECT, flat_native_tls_connect);
+#endif
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CONNECT, flat_native_sockets_tcp_connect);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_SOURCE, flat_native_sockets_tcp_peer_source);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_LISTEN, flat_native_sockets_tcp_listen);
