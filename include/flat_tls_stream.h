@@ -34,6 +34,7 @@ int flat_tls_stream_read(FlatTlsStream *stream, void *buffer, size_t capacity,
                          size_t *read_bytes);
 int flat_tls_stream_drain(FlatTlsStream *stream, void *buffer, size_t capacity,
                           size_t *written);
+size_t flat_tls_stream_pending_ciphertext(const FlatTlsStream *stream);
 FlatTlsState flat_tls_stream_state(const FlatTlsStream *stream);
 const char *flat_tls_stream_last_error(const FlatTlsStream *stream);
 

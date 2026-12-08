@@ -76,3 +76,17 @@ This is ownership groundwork only. It does not yet create a `FlatTlsStream`
 for the peer, implement a FlatL `tls.handshake()` native, suspend/resume a
 handler task, or encrypt/decrypt the runtime TCP data path. The explicit
 connection-handler handshake contract from stage 724 remains the target.
+
+### Cooperative handshake readiness (internal C API)
+
+The runtime-owned peer adapter exposes
+`flat_runtime_tls_peer_handshake_events()`. After each handshake step it
+returns `FLAT_IO_EVENT_WRITE` while the stream has outgoing ciphertext queued,
+then `FLAT_IO_EVENT_READ` once that ciphertext has been drained and the peer
+response is needed. It returns `0` when the handshake reaches OPEN and `-1` for
+an invalid or failed stream. The caller must invoke `tcp_wait_io` only after
+this function returns, outside the TCP peer attachment callback/registry lock.
+
+This is scheduler-integration groundwork, not a public FlatL native yet. The
+runtime still does not feed accepted-peer TCP receive bytes into TLS or route
+TLS ciphertext into the TCP output queue automatically.

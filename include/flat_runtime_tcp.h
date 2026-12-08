@@ -38,6 +38,20 @@ int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
 int flat_runtime_tcp_peer_policy_clone(FlatRuntime *runtime, uint64_t socket_id,
                                        void **out_policy,
                                        void (**out_release_policy)(void *));
+/* Attach one runtime-owned opaque object to a live peer. Ownership transfers
+ * only on return 0. Return 1 if an attachment already exists, -1 if invalid.
+ * The attachment release callback runs exactly once during peer teardown. */
+int flat_runtime_tcp_peer_attachment_set(FlatRuntime *runtime, uint64_t socket_id,
+                                         void *attachment,
+                                         void (*release_attachment)(void *));
+/* Access a peer attachment while the TCP registry mutex protects its lifetime.
+ * The callback runs under the registry mutex: it must not re-enter FlatRuntimeTcp,
+ * invoke scheduler operations, or retain the borrowed attachment pointer.
+ * Returns 0 when called, 1 when no attachment exists, -1 for invalid peer. */
+typedef int (*FlatRuntimeTcpPeerAttachmentFn)(void *attachment, void *context);
+int flat_runtime_tcp_peer_attachment_access(FlatRuntime *runtime, uint64_t socket_id,
+                                         FlatRuntimeTcpPeerAttachmentFn callback,
+                                         void *context);
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
                                      uint64_t *out_source_id);
 int flat_runtime_tcp_listener_port(FlatRuntime *runtime, uint64_t listener_id,

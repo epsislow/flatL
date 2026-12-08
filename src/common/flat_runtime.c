@@ -6,6 +6,7 @@
 #include "flat_runtime_socket_event.h"
 #include "flat_runtime_socket.h"
 #include "flat_runtime_tcp.h"
+#include "flat_io_reactor.h"
 #include "flat_runtime_udp.h"
 #include "flat_runtime_virtual_udp.h"
 #include "flat_runtime_virtual_tcp.h"
@@ -364,6 +365,8 @@ typedef struct FlatTaskRecord {
     uint64_t waiting_mq_order;
     int waiting_mq_send; /* 1=sender waiting for capacity, 2=receiver waiting for READY */
     int waiting_uiweb; /* waiting for uiweb.stop(ui) */
+    uint64_t waiting_tcp_socket_id;
+    unsigned waiting_tcp_events;
     uint64_t mq_receive_deadline_ms;
     int mq_receive_timed_out;
     uint64_t mutex_handoff_id;
@@ -1085,6 +1088,8 @@ static int runtime_task_native_tcp_send(void *user, uint64_t peer_id, const void
 static int runtime_task_native_tcp_shutdown_write(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_close(void *user, uint64_t peer_id);
 static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id);
+static int runtime_task_native_tcp_wait_io(void *user, uint64_t task_id,
+                                           uint64_t peer_id, unsigned events);
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id);
 static int runtime_task_native_udp_bind(void *user, const char *host, uint16_t port, uint64_t *id, uint64_t *source, uint16_t *bound);
 static int runtime_task_native_udp_source(void *user, uint64_t id, uint64_t *source);
@@ -1097,6 +1102,8 @@ static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, Flat
                                                        FlatTaskId owner_id);
 static int runtime_task_wait_channel(FlatRuntime *runtime, FlatTaskId task_id,
                                      FlatChannelId channel_id);
+static int runtime_task_wait_tcp(FlatRuntime *runtime, FlatTaskId task_id,
+                                 uint64_t socket_id, unsigned events);
 static int runtime_channel_add_user_locked(FlatChannel *channel, FlatTaskId task_id);
 static void runtime_release_task_channel_refs(FlatRuntime *runtime, FlatTaskId task_id);
 static void runtime_abort_task_channel_transactions_locked(FlatRuntime *runtime, FlatTaskId task_id);
@@ -3753,6 +3760,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.tcp_shutdown_write = runtime_task_native_tcp_shutdown_write;
     bridge.tcp_close = runtime_task_native_tcp_close;
     bridge.tcp_peer_state = runtime_task_native_tcp_peer_state;
+    bridge.tcp_wait_io = runtime_task_native_tcp_wait_io;
     bridge.tcp_listener_state = runtime_task_native_tcp_listener_state;
     bridge.udp_bind = runtime_task_native_udp_bind;
     bridge.udp_source = runtime_task_native_udp_source;
@@ -7382,6 +7390,8 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     task->waiting_mq_queue_id = 0;
     task->waiting_mq_order = 0;
     task->waiting_mq_send = 0;
+    task->waiting_tcp_socket_id = 0;
+    task->waiting_tcp_events = 0;
     task->mq_receive_deadline_ms = 0;
     task->mq_receive_timed_out = 0;
     runtime_dispatch_dequeue_locked(runtime, task);
@@ -8275,6 +8285,104 @@ static FlatChannel *runtime_channel_acquire_for_owner(FlatRuntime *runtime, Flat
     return channel;
 }
 
+/* Park a running task until the TCP I/O service reports matching readiness.
+ * The reactor is level-triggered, so readiness that races registration remains
+ * observable on the next poll; callers retry the native after wake. */
+static int runtime_task_wait_tcp(FlatRuntime *runtime, FlatTaskId task_id,
+                                 uint64_t socket_id, unsigned events) {
+    FlatTaskRecord *task;
+    if (!runtime || !task_id || !socket_id || !events) return -1;
+    runtime_lock(runtime);
+    if (runtime_task_owns_channel_transaction(runtime, task_id)) {
+        runtime_unlock(runtime);
+        return -10; /* tcp.wait.channel-transaction */
+    }
+    task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+        task->waiting_tcp_socket_id) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    task->waiting_tcp_socket_id = socket_id;
+    task->waiting_tcp_events = events;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    runtime_unlock(runtime);
+    return 1;
+}
+
+int flat_runtime_tcp_notify_io(FlatRuntime *runtime, uint64_t socket_id,
+                               unsigned events) {
+    FlatTaskRecord *task;
+    int woke = 0;
+    if (!runtime || !socket_id || !events) return -1;
+    runtime_lock(runtime);
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->state == FLAT_TASK_WAITING && !task->cleanup_owned &&
+            task->waiting_tcp_socket_id == socket_id &&
+            ((task->waiting_tcp_events & events) ||
+             (events & (FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP)))) {
+            task->waiting_tcp_socket_id = 0;
+            task->waiting_tcp_events = 0;
+            RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+            if (runtime_dispatch_wake_locked(runtime, task) < 0) {
+                runtime_unlock(runtime);
+                return -1;
+            }
+            woke++;
+        }
+    }
+    runtime_unlock(runtime);
+    if (woke) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return woke;
+}
+
+#ifdef FLAT_RUNTIME_TESTING
+int flat_runtime_test_tcp_wait_roundtrip(FlatRuntime *runtime, uint64_t socket_id,
+                                         unsigned wait_events, unsigned wrong_events) {
+    FlatTaskRecord *task, **link;
+    FlatTaskId task_id;
+    int rc = -1;
+    if (!runtime || !socket_id || !wait_events || !wrong_events ||
+        (wait_events & wrong_events)) return -1;
+    task = (FlatTaskRecord *)calloc(1, sizeof *task);
+    if (!task) return -1;
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING || runtime->next_task_id == 0) {
+        runtime_unlock(runtime); free(task); return -1;
+    }
+    task_id = runtime->next_task_id++;
+    task->id = task_id;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNING);
+    flat_task_dispatch_init(&task->dispatch);
+    task->next = runtime->tasks;
+    runtime->tasks = task;
+    runtime_unlock(runtime);
+
+    if (runtime_task_wait_tcp(runtime, task_id, socket_id, wait_events) != 1 ||
+        flat_runtime_tcp_notify_io(runtime, socket_id, wrong_events) != 0) goto cleanup;
+    runtime_lock(runtime);
+    if (task->state != FLAT_TASK_WAITING ||
+        task->waiting_tcp_socket_id != socket_id) {
+        runtime_unlock(runtime); goto cleanup;
+    }
+    runtime_unlock(runtime);
+    if (flat_runtime_tcp_notify_io(runtime, socket_id, wait_events) != 1) goto cleanup;
+    runtime_lock(runtime);
+    if (task->state == FLAT_TASK_RUNNABLE && task->waiting_tcp_socket_id == 0 &&
+        task->dispatch.queued) rc = 0;
+    runtime_unlock(runtime);
+cleanup:
+    runtime_lock(runtime);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    for (link = &runtime->tasks; *link && *link != task; link = &(*link)->next) { }
+    if (*link == task) *link = task->next;
+    runtime_unlock(runtime);
+    free(task);
+    return rc;
+}
+#endif
+
 /* Register a scheduler dependency on the task that currently owns a Channel
  * transaction. Return 1 when the caller must yield/retry, 0 if the lock was
  * released before registration (caller may retry immediately), or -1 on an
@@ -8792,6 +8900,10 @@ static int runtime_task_native_tcp_peer_state(void *user, uint64_t peer_id) {
 #else
     return flat_runtime_tcp_peer_state(runtime, peer_id);
 #endif
+}
+static int runtime_task_native_tcp_wait_io(void *user, uint64_t task_id,
+                                           uint64_t peer_id, unsigned events) {
+    return runtime_task_wait_tcp((FlatRuntime *)user, task_id, peer_id, events);
 }
 static int runtime_task_native_tcp_listener_state(void *user, uint64_t listener_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;

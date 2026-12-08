@@ -52,3 +52,13 @@ The existing isolated TLS tests were rerun successfully:
 - `make test-tls-tcp-loopback TEST_BIN=/tmp/tlsl720`
 
 These tests validate the TLS engine, stream, callback bridge, and raw TCP loopback only. They do **not** validate `FlatRuntimeTcp` integration. No runtime TLS behavior is claimed by this archive.
+
+## Stage 732 — bridge handshake-ready gate
+
+`flat_tls_tcp_bridge_create_ex()` accepts an optional one-shot handshake-ready
+callback. The bridge invokes it after TLS reaches OPEN and exposes
+`flat_tls_tcp_bridge_is_open()` only after successful callback completion.
+This is the event-publication boundary for the eventual runtime adapter.
+The existing `flat_tls_tcp_bridge_create()` remains compatible. The bridge is
+now tested with a complete client/server handshake and an encrypted plaintext
+round-trip. `FlatRuntimeTcp` is not yet wired to this gate in this stage.

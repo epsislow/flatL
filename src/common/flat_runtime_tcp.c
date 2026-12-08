@@ -56,6 +56,8 @@ typedef struct TcpPeer {
     void *policy;
     void (*release_policy)(void *);
     void *(*clone_policy)(const void *);
+    void *attachment;
+    void (*release_attachment)(void *);
     FlatTcpBuffer *output;
     size_t queued_bytes;
     int read_eof, write_closing, registered, read_paused, closed, connecting, resolving;
@@ -254,6 +256,8 @@ static void tcp_peer_free(TcpPeer *peer) {
     if (!peer) return;
     if (peer->descriptor != FLAT_TCP_INVALID_DESCRIPTOR) (void)flat_tcp_socket_close(peer->descriptor);
     if (peer->output) flat_tcp_buffer_destroy(peer->output);
+    if (peer->attachment && peer->release_attachment)
+        peer->release_attachment(peer->attachment);
     if (peer->policy && peer->release_policy) peer->release_policy(peer->policy);
     free(peer->pending_receive);
     free(peer->resolved_addresses);
@@ -344,6 +348,9 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
     }
     {
         uint64_t peer_id = event->token & ~TCP_PEER_TOKEN;
+        /* Scheduler notification runs before transport processing and without
+         * the TCP registry mutex held. */
+        (void)flat_runtime_tcp_notify_io(tcp->runtime, peer_id, event->events);
         unsigned char buffer[TCP_READ_CHUNK];
         for (;;) {
             TcpPeer *peer;
@@ -1202,6 +1209,44 @@ int flat_runtime_tcp_peer_policy_clone(FlatRuntime *runtime, uint64_t socket_id,
     return rc;
 }
 
+int flat_runtime_tcp_peer_attachment_set(FlatRuntime *runtime, uint64_t socket_id,
+                                         void *attachment,
+                                         void (*release_attachment)(void *)) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    int rc = -1;
+    if (!tcp || !socket_id || !attachment || !release_attachment) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed) {
+        if (peer->attachment) rc = 1;
+        else {
+            peer->attachment = attachment;
+            peer->release_attachment = release_attachment;
+            rc = 0;
+        }
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return rc;
+}
+
+int flat_runtime_tcp_peer_attachment_access(FlatRuntime *runtime, uint64_t socket_id,
+                                         FlatRuntimeTcpPeerAttachmentFn callback,
+                                         void *context) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    int rc = -1;
+    if (!tcp || !socket_id || !callback) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed) {
+        if (!peer->attachment) rc = 1;
+        else rc = callback(peer->attachment, context);
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return rc;
+}
+
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
                                      uint64_t *out_source_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpListener *l;
@@ -1301,6 +1346,7 @@ int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id) {
     source = p->source_id; p->closed = 1;
     if (p->registered) (void)flat_io_service_remove(tcp->service, (intptr_t)p->descriptor);
     tcp_peer_unlink_locked(tcp, p); flat_mutex_unlock(&tcp->mutex);
+    (void)flat_runtime_tcp_notify_io(runtime, socket_id, FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP | FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE);
     tcp_peer_free(p); (void)tcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE); return 0;
 }
 

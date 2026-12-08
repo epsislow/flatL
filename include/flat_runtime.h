@@ -12,6 +12,12 @@ extern "C" {
 #endif
 
 typedef struct FlatRuntime FlatRuntime;
+/* Internal TCP reactor hook: wake tasks parked by the native TCP I/O bridge. */
+int flat_runtime_tcp_notify_io(FlatRuntime *runtime, uint64_t socket_id, unsigned events);
+#ifdef FLAT_RUNTIME_TESTING
+int flat_runtime_test_tcp_wait_roundtrip(FlatRuntime *runtime, uint64_t socket_id,
+                                         unsigned wait_events, unsigned wrong_events);
+#endif
 typedef struct FlatRuntimeMqTelemetry {
     uint64_t id;
     uint64_t capacity, ready, in_flight, delayed, no_reply, total, available;

@@ -4,6 +4,14 @@ static void *captured_policy;
 static void (*captured_release)(void *);
 static void *(*captured_clone)(const void *);
 static int fail_listener;
+int flat_runtime_tcp_peer_attachment_set(FlatRuntime *runtime, uint64_t socket_id,
+        void *attachment, void (*release_attachment)(void *)) {
+    (void)runtime; (void)socket_id; (void)attachment; (void)release_attachment; return -1;
+}
+int flat_runtime_tcp_peer_attachment_access(FlatRuntime *runtime, uint64_t socket_id,
+        FlatRuntimeTcpPeerAttachmentFn callback, void *context) {
+    (void)runtime; (void)socket_id; (void)callback; (void)context; return -1;
+}
 int flat_runtime_tcp_peer_policy_clone(FlatRuntime *runtime, uint64_t socket_id,
         void **out_policy, void (**out_release_policy)(void *)) {
     (void)runtime; (void)socket_id;

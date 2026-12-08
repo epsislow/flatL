@@ -7,14 +7,16 @@ struct FlatTlsTcpBridge {
     FlatTlsStream *stream;
     FlatTlsTcpEnqueueCipher enqueue_cipher;
     FlatTlsTcpDeliverPlain deliver_plain;
+    FlatTlsTcpHandshakeReady handshake_ready;
     void *context;
+    int open_notified;
     unsigned char *cipher_pending, *plain_pending;
     size_t limit, cipher_length, plain_length;
 };
 
-FlatTlsTcpBridge *flat_tls_tcp_bridge_create(FlatTlsStream *stream,
+FlatTlsTcpBridge *flat_tls_tcp_bridge_create_ex(FlatTlsStream *stream,
         FlatTlsTcpEnqueueCipher enqueue_cipher, FlatTlsTcpDeliverPlain deliver_plain,
-        void *context, size_t pending_limit) {
+        FlatTlsTcpHandshakeReady handshake_ready, void *context, size_t pending_limit) {
     FlatTlsTcpBridge *b;
     if (!stream || !enqueue_cipher || !deliver_plain || pending_limit < BRIDGE_CHUNK) return NULL;
     b = (FlatTlsTcpBridge *)calloc(1, sizeof *b);
@@ -25,8 +27,18 @@ FlatTlsTcpBridge *flat_tls_tcp_bridge_create(FlatTlsStream *stream,
         free(b->cipher_pending); free(b->plain_pending); free(b); return NULL;
     }
     b->stream = stream; b->enqueue_cipher = enqueue_cipher;
-    b->deliver_plain = deliver_plain; b->context = context; b->limit = pending_limit;
+    b->deliver_plain = deliver_plain; b->handshake_ready = handshake_ready;
+    b->context = context; b->limit = pending_limit;
     return b;
+}
+FlatTlsTcpBridge *flat_tls_tcp_bridge_create(FlatTlsStream *stream,
+        FlatTlsTcpEnqueueCipher enqueue_cipher, FlatTlsTcpDeliverPlain deliver_plain,
+        void *context, size_t pending_limit) {
+    return flat_tls_tcp_bridge_create_ex(stream, enqueue_cipher, deliver_plain,
+                                         NULL, context, pending_limit);
+}
+int flat_tls_tcp_bridge_is_open(const FlatTlsTcpBridge *b) {
+    return b && b->open_notified;
 }
 void flat_tls_tcp_bridge_destroy(FlatTlsTcpBridge *b) {
     if (!b) return;
@@ -81,6 +93,11 @@ FlatTlsResult flat_tls_tcp_bridge_pump(FlatTlsTcpBridge *b) {
     tls = flat_tls_stream_pump(b->stream);
     cipher = bridge_flush_cipher(b);
     if (cipher == FLAT_TLS_ERROR || tls == FLAT_TLS_ERROR) return FLAT_TLS_ERROR;
+    if (!b->open_notified && flat_tls_stream_state(b->stream) == FLAT_TLS_STATE_OPEN) {
+        if (b->handshake_ready && b->handshake_ready(b->context) != 0)
+            return FLAT_TLS_ERROR;
+        b->open_notified = 1;
+    }
     plain = bridge_flush_plain(b);
     if (plain == FLAT_TLS_ERROR) return plain;
     if (cipher == FLAT_TLS_WANT_IO || plain == FLAT_TLS_WANT_IO || tls == FLAT_TLS_WANT_IO)

@@ -240,6 +240,9 @@ typedef struct FlatTaskNativeBridge {
     int (*tcp_shutdown_write)(void *user, uint64_t peer_id);
     int (*tcp_close)(void *user, uint64_t peer_id);
     int (*tcp_peer_state)(void *user, uint64_t peer_id);
+    /* tcp_wait_io: 1=parked, 0=not parked, -1=invalid, -10=Channel transaction held.
+     * ERROR/HANGUP wake any waiter regardless of its requested readiness mask. */
+    int (*tcp_wait_io)(void *user, uint64_t task_id, uint64_t peer_id, unsigned events);
     int (*tcp_listener_state)(void *user, uint64_t listener_id);
     int (*udp_bind)(void *user, const char *host, uint16_t port, uint64_t *out_socket_id, uint64_t *out_source_id, uint16_t *out_bound_port);
     int (*udp_source)(void *user, uint64_t socket_id, uint64_t *out_source_id);

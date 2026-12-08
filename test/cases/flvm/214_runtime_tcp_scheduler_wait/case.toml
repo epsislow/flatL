@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 214
+desc = "cooperative TCP I/O wait registration, event filtering and scheduler wakeup"
+kind = "exec"
+cmd = "make -s test-runtime-tcp-scheduler-wait TEST_BIN={tmp}/runtime_tcp_scheduler_wait_test && {tmp}/runtime_tcp_scheduler_wait_test"
+expect_exit = 0
+stdout_contains = "runtime-tcp-scheduler-wait-ok"

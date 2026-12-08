@@ -1467,6 +1467,11 @@ test-runtime-tcp-multi-client: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/113_runtime_tcp_multi_client/runtime_tcp_multi_client_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
 # Deterministic TCP resolver queue saturation and recovery.
+# Scheduler wakeup bridge for cooperative TCP I/O waiters.
+.PHONY: test-runtime-tcp-scheduler-wait
+test-runtime-tcp-scheduler-wait: $(FLVM_TEST_COMMON_OBJ_TESTING)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/214_runtime_tcp_scheduler_wait/runtime_tcp_scheduler_wait_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 .PHONY: test-runtime-tcp-resolver-queue
 test-runtime-tcp-resolver-queue: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/114_runtime_tcp_resolver_queue/runtime_tcp_resolver_queue_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
@@ -2423,3 +2428,33 @@ test-tls-runtime-peer-stream:
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/007_runtime_peer_stream/runtime_tls_peer_stream_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Runtime-owned accepted-peer TLS stream attachment and deterministic teardown.
+.PHONY: test-tls-peer-stream-ownership
+test-tls-peer-stream-ownership:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/008_peer_stream_ownership/runtime_tls_peer_ownership_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Runtime-owned peer handshake stepping and explicit ciphertext I/O primitives.
+.PHONY: test-tls-peer-handshake-step
+test-tls-peer-handshake-step:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/009_peer_handshake_step/runtime_tls_handshake_step_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Determine the precise next TCP readiness interest for cooperative TLS handshake.
+.PHONY: test-tls-peer-handshake-interest
+test-tls-peer-handshake-interest:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/009_peer_handshake_step/runtime_tls_handshake_step_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+.PHONY: test-tls-auto-server-handshake
+test-tls-auto-server-handshake:
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/010_auto_server_handshake/runtime_tls_auto_handshake_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/010_auto_server_handshake/server-cert.pem test/cases/tls/010_auto_server_handshake/server-key.pem

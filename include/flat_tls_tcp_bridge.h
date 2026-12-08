@@ -12,10 +12,18 @@ typedef struct FlatTlsTcpBridge FlatTlsTcpBridge;
  * backpressure (the bridge retains it and retries), and -1 for fatal failure. */
 typedef int (*FlatTlsTcpEnqueueCipher)(void *context, const void *data, size_t length);
 typedef int (*FlatTlsTcpDeliverPlain)(void *context, const void *data, size_t length);
+/* Called exactly once, after the TLS handshake has reached OPEN. */
+typedef int (*FlatTlsTcpHandshakeReady)(void *context);
 
 FlatTlsTcpBridge *flat_tls_tcp_bridge_create(FlatTlsStream *stream,
         FlatTlsTcpEnqueueCipher enqueue_cipher, FlatTlsTcpDeliverPlain deliver_plain,
         void *context, size_t pending_limit);
+/* Extended constructor with an optional one-shot handshake-ready callback. */
+FlatTlsTcpBridge *flat_tls_tcp_bridge_create_ex(FlatTlsStream *stream,
+        FlatTlsTcpEnqueueCipher enqueue_cipher, FlatTlsTcpDeliverPlain deliver_plain,
+        FlatTlsTcpHandshakeReady handshake_ready, void *context, size_t pending_limit);
+/* True only after the handshake-ready callback has completed successfully. */
+int flat_tls_tcp_bridge_is_open(const FlatTlsTcpBridge *bridge);
 void flat_tls_tcp_bridge_destroy(FlatTlsTcpBridge *bridge);
 /* Feed one ciphertext chunk received from TCP. 1 means retry after progress. */
 int flat_tls_tcp_bridge_receive(FlatTlsTcpBridge *bridge, const void *data, size_t length);

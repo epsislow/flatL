@@ -4,6 +4,14 @@
 
 static FlatTlsContext *g_context;
 static int g_peer_mode;
+int flat_runtime_tcp_peer_attachment_set(FlatRuntime *runtime, uint64_t socket_id,
+        void *attachment, void (*release_attachment)(void *)) {
+    (void)runtime; (void)socket_id; (void)attachment; (void)release_attachment; return -1;
+}
+int flat_runtime_tcp_peer_attachment_access(FlatRuntime *runtime, uint64_t socket_id,
+        FlatRuntimeTcpPeerAttachmentFn callback, void *context) {
+    (void)runtime; (void)socket_id; (void)callback; (void)context; return -1;
+}
 int flat_runtime_tcp_listen_with_policy(FlatRuntime *runtime, const char *host,
         uint16_t port, int backlog, void *policy,
         void *(*clone_policy)(const void *), void (*release_policy)(void *),

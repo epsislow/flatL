@@ -167,6 +167,9 @@ int flat_tls_stream_drain(FlatTlsStream *stream, void *buffer, size_t capacity,
     return queue_drain(stream->cipher, &stream->cipher_offset, &stream->cipher_length,
                        buffer, capacity, written);
 }
+size_t flat_tls_stream_pending_ciphertext(const FlatTlsStream *stream) {
+    return stream ? stream->cipher_length : 0;
+}
 FlatTlsState flat_tls_stream_state(const FlatTlsStream *stream) {
     return stream ? flat_tls_connection_state(stream->connection) : FLAT_TLS_STATE_FAILED;
 }

@@ -337,3 +337,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [171 — TLS Runtime Listener Policy Ownership](171_TLS_RUNTIME_LISTENER_POLICY_OWNERSHIP.md): stage 722 adds an opaque, atomically installed listener policy with explicit transfer-on-success and exactly-once release semantics; TLS handshake/data-path integration remains pending.
 
 - [172 — TLS Explicit Handler Handshake Contract](172_TLS_EXPLICIT_HANDLER_HANDSHAKE_CONTRACT.md)
+
+- [177 — TLS Server Handshake I/O Pump](177_TLS_SERVER_HANDSHAKE_IO_PUMP.md)

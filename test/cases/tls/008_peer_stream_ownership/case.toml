@@ -1,0 +1,3 @@
+name = "TLS peer stream ownership"
+category = "tls"
+description = "Verifies runtime-owned per-peer TLS stream attachment, borrowing, duplicate ensure, and teardown cleanup."
