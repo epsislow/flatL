@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include <arpa/inet.h>
 
 struct FlatTunnelDestinationPolicy {
     char **hosts;

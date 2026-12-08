@@ -178,8 +178,10 @@ Same workflow as Linux; pipeline tests behave like CI.
 2. Open **MSYS2 UCRT64** (or MINGW64) and install tools:
 
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc make
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc make mingw-w64-ucrt-x86_64-curl
 ```
+
+(`curl` is required for the default **`http*`** build; use **`make rebuild http=0`** if you only need the compiler/VM without native HTTP.)
 
 3. From the repo root (path like `/c/Users/you/flatL`):
 

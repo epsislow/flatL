@@ -202,7 +202,7 @@ NATIVE_VM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_ma
                  src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c \
                  src/lib/mod_list_values_to.c src/lib/mod_obj.c \
                  src/lib/mod_csv.c
-VM_EXTRA_LIBS =
+VM_EXTRA_LIBS = -lws2_32
 PLUGIN_TARGET =
 else
 CFLAGS += -pthread
@@ -570,7 +570,7 @@ ensure-libz-1:
 # only when the selected backend changes, so switching UIWEB relinks the same
 # executable without forcing a relink on every ordinary `make flvm` invocation.
 UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
-$(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; if ! cmp -s "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
+$(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
 
 $(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
