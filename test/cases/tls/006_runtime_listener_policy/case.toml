@@ -1,0 +1,7 @@
+suite = "tls"
+id = 6
+desc = "TLS runtime listener clones the immutable server context and releases it on failed transfer"
+kind = "exec"
+cmd = "make -s test-tls-runtime-listener TEST_BIN={tmp}/tls_runtime_listener_test"
+expect_exit = 0
+stdout_contains = "TLS runtime listener policy clone and failure ownership: PASS"

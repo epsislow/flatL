@@ -1,0 +1,7 @@
+suite = "tls"
+id = 7
+desc = "TLS accepted peer creates a server stream from its policy snapshot with independent context lifetime"
+kind = "exec"
+cmd = "make -s test-tls-runtime-peer-stream TEST_BIN={tmp}/tls_runtime_peer_stream_test"
+expect_exit = 0
+stdout_contains = "TLS accepted peer stream creation and policy lifetime: PASS"

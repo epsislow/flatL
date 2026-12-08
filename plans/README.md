@@ -333,3 +333,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [157 — Runtime-wide Graceful Task Termination](157_RUNTIME_WIDE_GRACEFUL_TASK_TERMINATION.md): FLEditor Stop uses cooperative runtime-wide cancellation, closes UIWeb and cancels event subscriptions/queued deliveries before waiting for scheduler-owned task cleanup.
 
 - [179 — Native HTTP Cooperative Cancellation](./179_NATIVE_HTTP_COOPERATIVE_CANCELLATION.md)
+
+- [171 — TLS Runtime Listener Policy Ownership](171_TLS_RUNTIME_LISTENER_POLICY_OWNERSHIP.md): stage 722 adds an opaque, atomically installed listener policy with explicit transfer-on-success and exactly-once release semantics; TLS handshake/data-path integration remains pending.
+
+- [172 — TLS Explicit Handler Handshake Contract](172_TLS_EXPLICIT_HANDLER_HANDSHAKE_CONTRACT.md)

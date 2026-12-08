@@ -44,12 +44,18 @@ typedef struct TcpListener {
     FlatTcpDescriptor descriptor;
     uint16_t bound_port;
     int active;
+    void *policy;
+    void *(*clone_policy)(const void *);
+    void (*release_policy)(void *);
     struct TcpListener *next;
 } TcpListener;
 
 typedef struct TcpPeer {
     uint64_t id, source_id, listener_id;
     FlatTcpDescriptor descriptor;
+    void *policy;
+    void (*release_policy)(void *);
+    void *(*clone_policy)(const void *);
     FlatTcpBuffer *output;
     size_t queued_bytes;
     int read_eof, write_closing, registered, read_paused, closed, connecting, resolving;
@@ -248,6 +254,7 @@ static void tcp_peer_free(TcpPeer *peer) {
     if (!peer) return;
     if (peer->descriptor != FLAT_TCP_INVALID_DESCRIPTOR) (void)flat_tcp_socket_close(peer->descriptor);
     if (peer->output) flat_tcp_buffer_destroy(peer->output);
+    if (peer->policy && peer->release_policy) peer->release_policy(peer->policy);
     free(peer->pending_receive);
     free(peer->resolved_addresses);
     free(peer);
@@ -296,6 +303,15 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             }
             peer->id = socket_id; peer->source_id = socket_source;
             peer->listener_id = listener_id; peer->descriptor = fd;
+            if (listener->policy) {
+                peer->policy = listener->clone_policy ? listener->clone_policy(listener->policy) : NULL;
+                if (!peer->policy) {
+                    flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                    (void)flat_tcp_socket_close(fd); continue;
+                }
+                peer->clone_policy = listener->clone_policy;
+                peer->release_policy = listener->release_policy;
+            }
             if (flat_tcp_socket_get_local_address(fd, &local) != 0) {
                 flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); continue;
             }
@@ -877,6 +893,7 @@ int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp) {
     while ((l = tcp->listeners) != NULL) {
         tcp->listeners = l->next;
         if (l->descriptor != FLAT_TCP_INVALID_DESCRIPTOR) (void)flat_tcp_socket_close(l->descriptor);
+        if (l->policy && l->release_policy) l->release_policy(l->policy);
         free(l);
     }
     while ((p = tcp->peers) != NULL) {
@@ -1079,9 +1096,11 @@ int flat_runtime_tcp_test_connect_fallback(FlatRuntime *runtime, uint16_t first_
 }
 #endif
 
-int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
-                            int backlog, uint64_t *out_listener_id,
-                            uint64_t *out_source_id, uint16_t *out_bound_port) {
+static int tcp_listen_internal(FlatRuntime *runtime, const char *host, uint16_t port,
+                            int backlog, void *policy, void *(*clone_policy)(const void *),
+                            void (*release_policy)(void *),
+                            uint64_t *out_listener_id, uint64_t *out_source_id,
+                            uint16_t *out_bound_port) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
     FlatTcpAddress address, bound;
     FlatTcpDescriptor descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
@@ -1091,6 +1110,7 @@ int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t por
     if (out_source_id) *out_source_id = 0;
     if (out_bound_port) *out_bound_port = 0;
     if (!tcp || !out_listener_id || !out_source_id || !out_bound_port || backlog < 1 ||
+        (policy && (!release_policy || !clone_policy)) ||
         flat_tcp_address_parse(host, port, &address) != 0 ||
         flat_tcp_socket_listen(&address, backlog, &descriptor, &bound) != 0) return -1;
     listener = (TcpListener *)calloc(1, sizeof *listener);
@@ -1104,7 +1124,12 @@ int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t por
     }
     listener->source_id = source_id; listener->descriptor = descriptor;
     listener->bound_port = bound.port; listener->active = 1;
+    /* Install the policy before registering the descriptor: the I/O callback
+     * can never observe a TLS listener without its immutable policy. */
+    listener->policy = policy; listener->clone_policy = clone_policy;
+    listener->release_policy = release_policy;
     if (flat_io_service_add(tcp->service, (intptr_t)descriptor, FLAT_IO_EVENT_READ, listener->id) != 0) {
+        listener->policy = NULL; listener->clone_policy = NULL; listener->release_policy = NULL;
         flat_mutex_unlock(&tcp->mutex); free(listener); flat_tcp_socket_close(descriptor); return -1;
     }
     listener->next = tcp->listeners; tcp->listeners = listener;
@@ -1112,12 +1137,31 @@ int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t por
         if (flat_io_service_start(tcp->service) != 0) {
             (void)flat_io_service_remove(tcp->service, (intptr_t)descriptor);
             tcp->listeners = listener->next;
+            listener->policy = NULL; listener->clone_policy = NULL; listener->release_policy = NULL;
             flat_mutex_unlock(&tcp->mutex); free(listener); flat_tcp_socket_close(descriptor); return -1;
         }
         tcp->service_started = 1;
     }
     *out_listener_id = listener->id; *out_source_id = source_id; *out_bound_port = bound.port;
     flat_mutex_unlock(&tcp->mutex); return 0;
+}
+
+int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
+                            int backlog, uint64_t *out_listener_id,
+                            uint64_t *out_source_id, uint16_t *out_bound_port) {
+    return tcp_listen_internal(runtime, host, port, backlog, NULL, NULL, NULL,
+                               out_listener_id, out_source_id, out_bound_port);
+}
+
+int flat_runtime_tcp_listen_with_policy(FlatRuntime *runtime, const char *host,
+                            uint16_t port, int backlog, void *policy,
+                            void *(*clone_policy)(const void *),
+                            void (*release_policy)(void *),
+                            uint64_t *out_listener_id, uint64_t *out_source_id,
+                            uint16_t *out_bound_port) {
+    if (!policy || !clone_policy || !release_policy) return -1;
+    return tcp_listen_internal(runtime, host, port, backlog, policy, clone_policy, release_policy,
+                               out_listener_id, out_source_id, out_bound_port);
 }
 
 int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
@@ -1135,6 +1179,27 @@ int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
     }
     flat_mutex_unlock(&tcp->mutex);
     return found ? 0 : -1;
+}
+
+int flat_runtime_tcp_peer_policy_clone(FlatRuntime *runtime, uint64_t socket_id,
+                                       void **out_policy,
+                                       void (**out_release_policy)(void *)) {
+    FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
+    TcpPeer *peer;
+    int rc = -1;
+    if (out_policy) *out_policy = NULL;
+    if (out_release_policy) *out_release_policy = NULL;
+    if (!tcp || !socket_id || !out_policy || !out_release_policy) return -1;
+    flat_mutex_lock(&tcp->mutex);
+    peer = tcp_find_peer(tcp, socket_id);
+    if (peer && !peer->closed) {
+        if (!peer->policy) rc = 1;
+        else if (peer->clone_policy && (*out_policy = peer->clone_policy(peer->policy)) != NULL) {
+            *out_release_policy = peer->release_policy; rc = 0;
+        }
+    }
+    flat_mutex_unlock(&tcp->mutex);
+    return rc;
 }
 
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
@@ -1166,6 +1231,8 @@ int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id) {
     l->active = 0;
     (void)flat_io_service_remove(tcp->service, (intptr_t)l->descriptor);
     (void)flat_tcp_socket_close(l->descriptor); l->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+    if (l->policy && l->release_policy) l->release_policy(l->policy);
+    l->policy = NULL; l->clone_policy = NULL; l->release_policy = NULL;
     flat_mutex_unlock(&tcp->mutex); return 0;
 }
 

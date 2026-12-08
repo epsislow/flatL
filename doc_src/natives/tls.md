@@ -60,3 +60,19 @@ plaintext round trip through encrypted TCP-style byte chunks.
 The public `tls.client()` / `tls.server()` native APIs, listener-level TLS
 configuration, automatic per-peer TLS ownership, event-loop integration,
 TLS close-notify, and platform-specific OpenSSL packaging remain future work.
+
+
+### Accepted-peer policy ownership (stage 725)
+
+The runtime now snapshots an independent clone of a listener transport policy
+for each accepted peer. Stopping the listener can release its own context
+without invalidating policy associated with already accepted peers. Internal C
+callers can request another owned clone with
+`flat_runtime_tcp_peer_policy_clone()` and must release it using the returned
+release callback. A return value of `1` means the peer has no transport policy;
+`0` means a clone was returned; `-1` means invalid peer or clone failure.
+
+This is ownership groundwork only. It does not yet create a `FlatTlsStream`
+for the peer, implement a FlatL `tls.handshake()` native, suspend/resume a
+handler task, or encrypt/decrypt the runtime TCP data path. The explicit
+connection-handler handshake contract from stage 724 remains the target.

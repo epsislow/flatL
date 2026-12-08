@@ -2407,3 +2407,19 @@ test-tls-context-ownership:
 	@pkg-config --exists openssl || (echo "OpenSSL development package is required (pkg-config openssl)" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/005_context_ownership/tls_context_ownership_test.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Typed TLS listener adapter; runtime takes an independent context clone.
+.PHONY: test-tls-runtime-listener
+test-tls-runtime-listener:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/006_runtime_listener_policy/runtime_tls_listener_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# Create a caller-owned server TLS stream from an accepted peer's policy snapshot.
+.PHONY: test-tls-runtime-peer-stream
+test-tls-runtime-peer-stream:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/007_runtime_peer_stream/runtime_tls_peer_stream_test.c src/tls/flat_runtime_tls_listener.c src/tls/flat_tls_stream.c src/tls/flat_tls.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem

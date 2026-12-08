@@ -19,8 +19,25 @@ int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t po
 int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
                             int backlog, uint64_t *out_listener_id,
                             uint64_t *out_source_id, uint16_t *out_bound_port);
+/* Variant for listeners that own an immutable transport policy (for example,
+ * a cloned FlatTlsContext). Ownership of policy transfers only on success;
+ * release_policy is called exactly once when the listener stops or runtime
+ * teardown destroys it. clone_policy creates independent per-peer policy
+ * ownership at accept time. The policy is installed before I/O registration. */
+int flat_runtime_tcp_listen_with_policy(FlatRuntime *runtime, const char *host,
+                            uint16_t port, int backlog, void *policy,
+                            void *(*clone_policy)(const void *),
+                            void (*release_policy)(void *),
+                            uint64_t *out_listener_id, uint64_t *out_source_id,
+                            uint16_t *out_bound_port);
 int flat_runtime_tcp_peer_source(FlatRuntime *runtime, uint64_t socket_id,
                                  uint64_t *out_source_id);
+/* Return an independently owned clone of the immutable listener policy that
+ * was captured for this accepted peer. Caller releases it with release_policy.
+ * Returns 1 when the peer has no policy, 0 when cloned, -1 on invalid/error. */
+int flat_runtime_tcp_peer_policy_clone(FlatRuntime *runtime, uint64_t socket_id,
+                                       void **out_policy,
+                                       void (**out_release_policy)(void *));
 int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
                                      uint64_t *out_source_id);
 int flat_runtime_tcp_listener_port(FlatRuntime *runtime, uint64_t listener_id,
