@@ -101,16 +101,32 @@ closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose)
 ```
 
 `tcpConnect()` returns the client socket handle, not the event source; call
-`tcpPeerSource()` to obtain the source used by `task.spawnFor()`.
+`tcpPeerSource()` to obtain the source used by `task.spawnFor()`. The runtime
+buffers socket events published before the first matching subscription: `open`
+is replayed once, while `receive`, `connection`, `error`, and `close` use a
+bounded pre-subscription queue (up to 256 events per source and 4096 total).
+This closes the race where a fast local connect or immediate TLS verification
+failure completes before FlatL has installed its event handlers. Events are
+replayed only to the first matching subscription; later subscriptions do not
+receive duplicates. `error` is published before the terminal `close`, but
+handlers for separate event names are independently scheduled and may execute
+in a different order; do not infer publication order from callback execution
+order.
 
 ### `sockets.tcpPeerSource(socketId)`
 
 Returns the stable event source associated with a client socket. It is valid
 while the peer record is owned by the runtime. Subscribe to `open`, `receive`,
-`error`, and `close` events. The `open` event is a one-shot notification; the
-runtime retains it until the first matching subscription. The client peer's
-`open` event has a null payload; connection metadata is not currently exposed
-as a separate client event object.
+`error`, and `close` events. The `open` event is a one-shot notification; the runtime retains it until the
+first matching subscription. Events published before their first matching
+subscription are retained in a bounded per-source/per-event queue for
+`receive`, `connection`, `error`, and `close` as well. This allows callers to
+obtain the source and install subscriptions immediately after `tcpConnect()` or
+`tls.connect()` without losing a very fast terminal event. The replay queue is
+bounded to 256 events per source/event and 4096 events per runtime. A replayed
+`close` marks the source closed, and no later events are accepted for that
+source. The client peer's `open` event has a null payload; connection metadata
+is not currently exposed as a separate client event object.
 
 ```flat
 peerSource = sockets.tcpPeerSource(socketId)

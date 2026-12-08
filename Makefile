@@ -2561,6 +2561,12 @@ test-runtime-tls-client-connect: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-tls-native-connect: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/019_public_native_connect/runtime_tls_native_connect_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 
+# Public FlatL tls.connect() lifecycle: abort during handshake, asynchronous
+# hostname-verification failure, and synchronous CA-context creation failure.
+.PHONY: test-runtime-tls-native-connect-lifecycle
+test-runtime-tls-native-connect-lifecycle: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/020_public_connect_lifecycle/runtime_tls_native_connect_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
+
 # Runtime TLS client cancellation across DNS and nonblocking TCP completion; real-socket certificate/hostname rejection.
 .PHONY: test-runtime-tls-client-connect-hardening
 test-runtime-tls-client-connect-hardening: $(FLVM_TEST_COMMON_OBJ_TESTING)

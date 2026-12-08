@@ -119,6 +119,7 @@ typedef struct FlatRuntimeEventNode {
 
 typedef struct FlatRuntimePendingSocketEvents {
     uint64_t source_id;
+    char event_name[48];
     FlatRuntimeEventNode *head;
     FlatRuntimeEventNode *tail;
     size_t count;
@@ -2603,23 +2604,28 @@ static void runtime_event_forget_open_locked(FlatRuntime *runtime, uint64_t sour
 #define FLAT_RUNTIME_SOCKET_PRE_SUBSCRIBE_TOTAL_CAPACITY 4096
 
 static FlatRuntimePendingSocketEvents *runtime_find_pending_socket_events_locked(
-        FlatRuntime *runtime, uint64_t source_id) {
+        FlatRuntime *runtime, uint64_t source_id, const char *event_name) {
     FlatRuntimePendingSocketEvents *entry;
+    if (!runtime || !event_name) return NULL;
     for (entry = runtime->pending_socket_events; entry; entry = entry->next)
-        if (entry->source_id == source_id) return entry;
+        if (entry->source_id == source_id &&
+            strcmp(entry->event_name, event_name) == 0) return entry;
     return NULL;
 }
 
-static int runtime_event_queue_receive_replay_locked(FlatRuntime *runtime,
+static int runtime_event_queue_pending_socket_replay_locked(FlatRuntime *runtime,
                                                        FlatRuntimeEventSubscription *sub) {
     FlatRuntimePendingSocketEvents **link, *entry;
     FlatRuntimeEventNode *node;
     size_t keep, skip = 0, i;
     if (!runtime || !sub || strcmp(sub->source_kind, "socket") != 0 ||
         (strcmp(sub->event_name, "receive") != 0 &&
-         strcmp(sub->event_name, "connection") != 0)) return 0;
+         strcmp(sub->event_name, "connection") != 0 &&
+         strcmp(sub->event_name, "error") != 0 &&
+         strcmp(sub->event_name, "close") != 0)) return 0;
     for (link = &runtime->pending_socket_events; *link; link = &(*link)->next)
-        if ((*link)->source_id == sub->source_id) break;
+        if ((*link)->source_id == sub->source_id &&
+            strcmp((*link)->event_name, sub->event_name) == 0) break;
     if (!*link) return 0;
     entry = *link;
     if (entry->count > sub->queue_capacity) {
@@ -2656,6 +2662,7 @@ static int runtime_event_queue_receive_replay_locked(FlatRuntime *runtime,
     }
     sub->head = node;
     sub->queued = keep;
+    if (strcmp(sub->event_name, "close") == 0) sub->source_closed = 1;
     if (runtime->pending_socket_event_count >= entry->count)
         runtime->pending_socket_event_count -= entry->count;
     else
@@ -2665,15 +2672,17 @@ static int runtime_event_queue_receive_replay_locked(FlatRuntime *runtime,
     return 0;
 }
 
-static int runtime_event_remember_receive_locked(FlatRuntime *runtime, uint64_t source_id,
+static int runtime_event_remember_socket_event_locked(FlatRuntime *runtime, uint64_t source_id,
+                                                  const char *event_name,
                                                   const FlatValue *value,
                                                   FlatCollectionPool *source_coll,
                                                   FlatStringPool *source_pool,
                                                   FlatFileTable *source_files) {
     FlatRuntimePendingSocketEvents *entry;
     FlatRuntimeEventNode *node;
-    if (!runtime || !value || !source_coll || !source_pool) return -1;
-    entry = runtime_find_pending_socket_events_locked(runtime, source_id);
+    if (!runtime || !event_name || !value || !source_coll || !source_pool ||
+        strlen(event_name) >= sizeof entry->event_name) return -1;
+    entry = runtime_find_pending_socket_events_locked(runtime, source_id, event_name);
     if ((entry && entry->count >= FLAT_RUNTIME_SOCKET_PRE_SUBSCRIBE_CAPACITY) ||
         runtime->pending_socket_event_count >= FLAT_RUNTIME_SOCKET_PRE_SUBSCRIBE_TOTAL_CAPACITY)
         return -3;
@@ -2692,6 +2701,7 @@ static int runtime_event_remember_receive_locked(FlatRuntime *runtime, uint64_t 
         entry = (FlatRuntimePendingSocketEvents *)calloc(1, sizeof *entry);
         if (!entry) { runtime_event_node_destroy(node); return -1; }
         entry->source_id = source_id;
+        snprintf(entry->event_name, sizeof entry->event_name, "%s", event_name);
         entry->next = runtime->pending_socket_events;
         runtime->pending_socket_events = entry;
     }
@@ -2781,7 +2791,7 @@ int flat_runtime_event_subscribe(FlatRuntime *runtime, uint64_t source_id,
     sub->next = runtime->event_subscriptions;
     runtime->event_subscriptions = sub;
     if (runtime_event_queue_open_replay_locked(runtime, sub) != 0 ||
-        runtime_event_queue_receive_replay_locked(runtime, sub) != 0) {
+        runtime_event_queue_pending_socket_replay_locked(runtime, sub) != 0) {
         runtime->event_subscriptions = sub->next;
         runtime_unlock(runtime);
         runtime_event_subscription_destroy(sub);
@@ -2895,7 +2905,7 @@ int flat_runtime_event_subscribe_handler_config(FlatRuntime *runtime, uint64_t s
     sub->next = runtime->event_subscriptions;
     runtime->event_subscriptions = sub;
     if (runtime_event_queue_open_replay_locked(runtime, sub) != 0 ||
-        runtime_event_queue_receive_replay_locked(runtime, sub) != 0) {
+        runtime_event_queue_pending_socket_replay_locked(runtime, sub) != 0) {
         runtime->event_subscriptions = sub->next;
         runtime_unlock(runtime);
         runtime_event_subscription_destroy(sub);
@@ -3109,8 +3119,12 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
             return -1;
         }
         if (strcmp(source_kind, "socket") == 0 &&
-            (strcmp(event_name, "receive") == 0 || strcmp(event_name, "connection") == 0)) {
-            int remember_rc = runtime_event_remember_receive_locked(runtime, source_id, value,
+            (strcmp(event_name, "receive") == 0 ||
+             strcmp(event_name, "connection") == 0 ||
+             strcmp(event_name, "error") == 0 ||
+             strcmp(event_name, "close") == 0)) {
+            int remember_rc = runtime_event_remember_socket_event_locked(runtime, source_id,
+                                                                    event_name, value,
                                                                     source_coll, source_pool,
                                                                     source_files);
             runtime_unlock(runtime);

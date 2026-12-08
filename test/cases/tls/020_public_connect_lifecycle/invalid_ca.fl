@@ -1,0 +1,7 @@
+use native tls
+
+#main
+  -- TLS context creation fails before a peer/source can be registered.
+  socket = tls.connect('127.0.0.1', 35445, 1000, 'localhost', '/definitely/missing/flatl-ca-bundle.pem')
+  io.outln('public-tls-invalid-ca-unexpected-success')
+  OK

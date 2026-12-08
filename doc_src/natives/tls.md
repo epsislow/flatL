@@ -108,7 +108,10 @@ Starts an asynchronous TLS client connection and returns a positive `socketId`
 immediately. The runtime resolves the destination, connects TCP, and performs
 the TLS handshake automatically. The native returns only after the runtime has
 created and registered the client peer; it does not mean the TLS connection is
-already open. Subscribe to `open` and `error` before waiting for completion.
+already open. Subscribe to `open` and `error` before waiting for completion. Socket events
+published before the first matching subscription are retained by the existing
+bounded pre-subscription event queue, so an immediate TLS verification failure
+cannot be lost while the caller installs its handlers.
 
 | Argument | Type | Default | Meaning |
 |---|---|---:|---|
@@ -370,3 +373,40 @@ published, and exchanges plaintext in both directions. Run it with
 At the time of stage 748 this was the runtime C foundation only; the public
 FlatL native binding, argument parsing, CA-path configuration, and runnable
 FlatL example were added later (see the Public FlatL client API section).
+
+## Public client connection lifecycle and errors
+
+`tls.connect()` has two distinct failure boundaries:
+
+1. **Synchronous native/setup failure:** invalid arguments, TLS unavailable in
+   the current build/runtime, or failure to create the client TLS context (for
+   example, an unreadable or invalid `caFile`) causes the native call to fail
+   and the calling task to fail. No socket ID/event source is returned, and no
+   socket `error`/`close` events are promised because no peer was registered.
+2. **Asynchronous connection failure:** after `tls.connect()` returns a valid
+   socket ID, DNS/TCP/handshake/verification failures are reported on the peer
+   event source as `error`, followed by `close`. `open` is not published for a
+   failed connection. The error object contains `transport`, `operation`,
+   `category`, and `message`. Current client operation values include
+   `tls-connect` for DNS/TCP connection setup and `tls-handshake` for TLS
+   handshake/verification; `category` distinguishes `timeout`, `io`, and
+   `tls` failures.
+
+A successful `open` means the TLS handshake, certificate-chain verification,
+peer-hostname verification, and final handshake-flight flush have completed.
+Only then should the application send plaintext with `sockets.tcpSend()`.
+
+`sockets.tcpClose(socketId)` is an immediate abort, not a graceful TLS
+`close_notify` exchange. If called while DNS/TCP connect or TLS handshake is
+pending, it cancels that pending connection and closes the peer. The expected
+public lifecycle is one `close` event and no later `open` or delayed `error`
+for the cancelled peer. Use the existing `tcp.shutdown_write()` operation when
+an orderly TLS shutdown is required; the runtime sends/flushed TLS
+`close_notify` before the TCP write-half shutdown.
+
+The public lifecycle integration test is
+`test/cases/tls/020_public_connect_lifecycle/`. It exercises cancellation
+through the FlatL API while a real TCP peer deliberately stalls the TLS
+handshake, hostname-verification failure against a real TLS listener, and the
+synchronous failure caused by an invalid CA path. Run it with
+`bin/run_tests 'tls[20]'`.
