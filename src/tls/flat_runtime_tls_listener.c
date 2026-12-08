@@ -7,6 +7,30 @@ static void *flat_runtime_tls_clone_policy(const void *policy) {
 static void flat_runtime_tls_release_policy(void *policy) {
     flat_tls_context_destroy((FlatTlsContext *)policy);
 }
+
+static void flat_runtime_tls_release_client_stream(void *stream) {
+    flat_tls_stream_destroy((FlatTlsStream *)stream);
+}
+
+int flat_runtime_tls_connect(FlatRuntime *runtime, const char *host, uint16_t port,
+                            uint32_t timeout_ms, const FlatTlsContext *context,
+                            const char *peer_hostname, uint64_t *out_socket_id,
+                            uint64_t *out_source_id) {
+    FlatTlsStream *stream;
+    int rc;
+    if (out_socket_id) *out_socket_id = 0;
+    if (out_source_id) *out_source_id = 0;
+    if (!runtime || !host || !*host || !context || !peer_hostname ||
+        !*peer_hostname || !out_socket_id || !out_source_id) return -1;
+    stream = flat_tls_client_stream_create((FlatTlsContext *)context,
+            peer_hostname, 32768u, 32768u);
+    if (!stream) return -1;
+    rc = flat_runtime_tcp_connect_with_attachment(runtime, host, port, timeout_ms,
+            stream, flat_runtime_tls_release_client_stream,
+            out_socket_id, out_source_id);
+    if (rc != 0) flat_tls_stream_destroy(stream);
+    return rc;
+}
 int flat_runtime_tls_listen(FlatRuntime *runtime, const char *host,
                             uint16_t port, int backlog,
                             const FlatTlsContext *context,

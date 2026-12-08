@@ -6,8 +6,17 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Listener ownership adapter only. Accepted peers remain raw TCP until the
- * subsequent handshake and encrypted data-path stages are implemented. */
+/* Create a TLS server listener. Accepted peers complete their TLS handshake
+ * automatically inside the existing FlatRuntimeTcp I/O service. The runtime
+ * publishes connection/open only after the handshake flight is fully flushed;
+ * application receive events contain plaintext and tcp_send encrypts it. */
+/* Create an outbound TLS connection. The TLS handshake is automatic; the
+ * socket source publishes open only after certificate/hostname verification. */
+int flat_runtime_tls_connect(FlatRuntime *runtime, const char *host, uint16_t port,
+                            uint32_t timeout_ms, const FlatTlsContext *context,
+                            const char *peer_hostname, uint64_t *out_socket_id,
+                            uint64_t *out_source_id);
+
 int flat_runtime_tls_listen(FlatRuntime *runtime, const char *host,
                             uint16_t port, int backlog,
                             const FlatTlsContext *context,

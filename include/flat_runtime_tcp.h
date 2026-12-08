@@ -16,6 +16,12 @@ typedef struct FlatRuntimeTcp FlatRuntimeTcp;
 int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t port,
                              uint32_t timeout_ms,
                              uint64_t *out_socket_id, uint64_t *out_source_id);
+/* Internal transport-aware connect. The attachment is installed before the
+ * socket is registered with the I/O service; ownership transfers on success. */
+int flat_runtime_tcp_connect_with_attachment(FlatRuntime *runtime, const char *host,
+                             uint16_t port, uint32_t timeout_ms,
+                             void *attachment, void (*release_attachment)(void *),
+                             uint64_t *out_socket_id, uint64_t *out_source_id);
 int flat_runtime_tcp_listen(FlatRuntime *runtime, const char *host, uint16_t port,
                             int backlog, uint64_t *out_listener_id,
                             uint64_t *out_source_id, uint16_t *out_bound_port);
@@ -64,7 +70,10 @@ int flat_runtime_tcp_listener_source(FlatRuntime *runtime, uint64_t listener_id,
 int flat_runtime_tcp_listener_port(FlatRuntime *runtime, uint64_t listener_id,
                                    uint16_t *out_bound_port);
 int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id);
-/* Queue exact bytes in order: 0=accepted, 1=bounded backpressure, -1=invalid/error. */
+/* Queue exact bytes in order: 0=the complete fragment was accepted; 1=no bytes
+ * from this call were accepted and the same fragment may be retried;
+ * -1=invalid peer or fatal error. Internal TLS encryption backpressure after
+ * acceptance is handled by the runtime and still returns 0. */
 int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
                           const void *data, size_t length);
 /* Half-close the write side after queued bytes drain. For TLS peers this

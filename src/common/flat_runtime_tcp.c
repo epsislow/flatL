@@ -13,7 +13,7 @@
 #include "flat_sync.h"
 #include "flat_time.h"
 #include "flat_value.h"
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
 #include "flat_tls_stream.h"
 #endif
 
@@ -267,7 +267,7 @@ static void tcp_peer_unlink_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
 static int tcp_resolver_try_next_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
                                         int *publish_open);
 
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
 static void tcp_peer_release_tls_stream(void *stream) {
     flat_tls_stream_destroy((FlatTlsStream *)stream);
 }
@@ -287,7 +287,7 @@ static void tcp_peer_free(TcpPeer *peer) {
     free(peer);
 }
 
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
 /* Encrypt queued application plaintext into the ordinary bounded TCP output
  * queue. Called with tcp->mutex held; all TLS stream operations are nonblocking. */
 static int tcp_tls_encrypt_pending_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
@@ -607,15 +607,16 @@ static int tcp_tls_handshake_io_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
          * application record path is now active, so publish the ordinary TCP
          * connection/open events with plaintext-only semantics. */
         peer->tls_handshake_pending = 0;
-        {
+        if (peer->listener_id) {
             TcpListener *listener = tcp_find_listener(tcp, peer->listener_id);
             if (!listener || tcp_publish_connection(tcp, listener->source_id,
                     peer->listener_id, peer->id, peer->source_id,
-                    &peer->remote_address, &peer->local_address) < 0 ||
-                tcp_publish_simple(tcp, peer->source_id, FLAT_SOCKET_EVENT_OPEN) < 0)
+                    &peer->remote_address, &peer->local_address) < 0)
                 return -1;
-            peer->events_published = 1;
         }
+        if (tcp_publish_simple(tcp, peer->source_id, FLAT_SOCKET_EVENT_OPEN) < 0)
+            return -1;
+        peer->events_published = 1;
         if (peer->registered && flat_io_service_modify(tcp->service,
                 (intptr_t)peer->descriptor, FLAT_IO_EVENT_READ,
                 TCP_PEER_TOKEN | peer->id) != 0) return -1;
@@ -689,7 +690,7 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             peer->listener_id = listener_id; peer->descriptor = fd;
             peer->remote_address = remote; peer->local_address = local;
             if (listener->policy) {
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
                 FlatTlsStream *tls_stream;
                 peer->policy = listener->clone_policy ? listener->clone_policy(listener->policy) : NULL;
                 if (!peer->policy) {
@@ -780,7 +781,45 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             if (!peer || peer->closed) { flat_mutex_unlock(&tcp->mutex); return; }
             source_id = peer->source_id;
             if (peer->tls_transport) {
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
+                if (peer->connecting && (event->events & (FLAT_IO_EVENT_WRITE |
+                        FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))) {
+                    int connect_error = 0;
+                    if (flat_tcp_socket_get_error(peer->descriptor, &connect_error) != 0 ||
+                        connect_error != 0) {
+                        int next_open = 0;
+                        (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                        (void)flat_tcp_socket_close(peer->descriptor);
+                        peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+                        peer->registered = 0;
+                        peer->connecting = 0;
+                        if (peer->resolved_addresses &&
+                            tcp_resolver_try_next_locked(tcp, peer, &next_open) == 0) {
+                            flat_mutex_unlock(&tcp->mutex);
+                            return;
+                        }
+                        tcp_peer_unlink_locked(tcp, peer); peer->closed = 1;
+                        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                        (void)tcp_publish_error(tcp, source_id, "tls-connect", "io",
+                                                "all TLS TCP address attempts failed");
+                        (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                        return;
+                    }
+                    peer->connecting = 0;
+                    if (flat_tcp_socket_get_local_address(peer->descriptor,
+                            &peer->local_address) != 0 ||
+                        flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                            FLAT_IO_EVENT_WRITE, TCP_PEER_TOKEN | peer->id) != 0) {
+                        (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                        tcp_peer_unlink_locked(tcp, peer); peer->closed = 1;
+                        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                        (void)tcp_publish_error(tcp, source_id, "tls-connect", "io",
+                                                "unable to initialize TLS after TCP connect");
+                        (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                        return;
+                    }
+                }
+                if (peer->connecting) { flat_mutex_unlock(&tcp->mutex); return; }
                 int tls_rc = peer->tls_handshake_pending
                     ? tcp_tls_handshake_io_locked(tcp, peer, event->events)
                     : tcp_tls_application_io_locked(tcp, peer, event->events);
@@ -1049,7 +1088,7 @@ static int tcp_resolver_attach_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
         return -1;
     }
     if (flat_io_service_add(tcp->service, (intptr_t)descriptor,
-            connect_rc == 1 ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ,
+            (connect_rc == 1 || peer->tls_transport) ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ,
             TCP_PEER_TOKEN | peer->id) != 0) {
         flat_tcp_socket_close(descriptor);
         return -1;
@@ -1066,7 +1105,20 @@ static int tcp_resolver_attach_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
     peer->connecting = connect_rc == 1;
     peer->resolving = 0;
     peer->registered = 1;
-    *publish_open = !peer->connecting;
+    if (peer->tls_transport) {
+        peer->remote_address = *address;
+        if (connect_rc == 0 && flat_tcp_socket_get_local_address(descriptor,
+                &peer->local_address) != 0) {
+            (void)flat_io_service_remove(tcp->service, (intptr_t)descriptor);
+            peer->registered = 0;
+            peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
+            (void)flat_tcp_socket_close(descriptor);
+            return -1;
+        }
+        *publish_open = 0;
+    } else {
+        *publish_open = !peer->connecting;
+    }
     return 0;
 }
 
@@ -1249,7 +1301,8 @@ static int tcp_resolver_start_locked(FlatRuntimeTcp *tcp) {
 }
 
 static int tcp_resolver_enqueue(FlatRuntimeTcp *tcp, const char *host, uint16_t port,
-                                uint32_t timeout_ms,
+                                uint32_t timeout_ms, void *attachment,
+                                void (*release_attachment)(void *),
                                 uint64_t *out_socket_id, uint64_t *out_source_id) {
     TcpResolveJob *job = NULL;
     TcpPeer *peer = NULL;
@@ -1266,6 +1319,18 @@ static int tcp_resolver_enqueue(FlatRuntimeTcp *tcp, const char *host, uint16_t 
     peer->descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
     peer->source_id = source_id;
     peer->resolving = 1;
+    peer->attachment = attachment;
+    peer->release_attachment = release_attachment;
+    if (attachment) {
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
+        peer->tls_transport = 1;
+        peer->tls_handshake_pending = 1;
+        peer->tls_plain_output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX);
+        if (!peer->tls_plain_output) goto done;
+#else
+        goto done;
+#endif
+    }
     job->port = port;
     flat_mutex_lock(&tcp->mutex);
     if (tcp->destroying || tcp->resolver_queued >= TCP_RESOLVER_QUEUE_MAX ||
@@ -1287,7 +1352,12 @@ static int tcp_resolver_enqueue(FlatRuntimeTcp *tcp, const char *host, uint16_t 
     *out_source_id = source_id;
     return 0;
 done:
-    if (peer) tcp_peer_free(peer);
+    if (peer) {
+        /* Failed enqueue leaves ownership of the caller's attachment intact. */
+        peer->attachment = NULL;
+        peer->release_attachment = NULL;
+        tcp_peer_free(peer);
+    }
     if (job) { free(job->host); free(job); }
     return rc;
 }
@@ -1352,6 +1422,14 @@ int flat_runtime_tcp_destroy(FlatRuntimeTcp *tcp) {
 int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t port,
                              uint32_t timeout_ms,
                              uint64_t *out_socket_id, uint64_t *out_source_id) {
+    return flat_runtime_tcp_connect_with_attachment(runtime, host, port, timeout_ms,
+            NULL, NULL, out_socket_id, out_source_id);
+}
+
+int flat_runtime_tcp_connect_with_attachment(FlatRuntime *runtime, const char *host,
+                             uint16_t port, uint32_t timeout_ms,
+                             void *attachment, void (*release_attachment)(void *),
+                             uint64_t *out_socket_id, uint64_t *out_source_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime);
     FlatTcpAddress address, local;
     FlatTcpDescriptor descriptor = FLAT_TCP_INVALID_DESCRIPTOR;
@@ -1363,12 +1441,14 @@ int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t po
     if (!tcp || !host || !*host || !out_socket_id || !out_source_id ||
         timeout_ms < 1u || timeout_ms > TCP_CONNECT_TIMEOUT_MAX_MS) return -1;
     if (flat_tcp_address_parse(host, port, &address) != 0)
-        return tcp_resolver_enqueue(tcp, host, port, timeout_ms, out_socket_id, out_source_id);
+        return tcp_resolver_enqueue(tcp, host, port, timeout_ms, attachment,
+                release_attachment, out_socket_id, out_source_id);
     if (flat_tcp_socket_create_for_address(&address, &descriptor) != 0) return -1;
     connect_rc = flat_tcp_socket_connect(descriptor, &address);
     if (connect_rc < 0) { flat_tcp_socket_close(descriptor); return -1; }
     peer = (TcpPeer *)calloc(1, sizeof *peer);
     if (!peer || !(peer->output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX)) ||
+        (attachment && !(peer->tls_plain_output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX))) ||
         flat_runtime_allocate_socket_source_id(runtime, &source_id) != 0) {
         if (peer) tcp_peer_free(peer);
         flat_tcp_socket_close(descriptor);
@@ -1376,39 +1456,55 @@ int flat_runtime_tcp_connect(FlatRuntime *runtime, const char *host, uint16_t po
     }
     peer->descriptor = descriptor;
     peer->source_id = source_id;
+    peer->attachment = attachment;
+    peer->release_attachment = release_attachment;
+    peer->tls_transport = attachment != NULL;
+    peer->tls_handshake_pending = attachment != NULL;
+    peer->remote_address = address;
     peer->connecting = connect_rc == 1;
     if (peer->connecting) peer->connect_deadline_ms = tcp_now_ms() + timeout_ms;
     connecting = peer->connecting;
     if (!peer->connecting && flat_tcp_socket_get_local_address(descriptor, &local) != 0) {
-        tcp_peer_free(peer); return -1;
+        peer->attachment = NULL; peer->release_attachment = NULL;
+        tcp_peer_free(peer); flat_tcp_socket_close(descriptor); return -1;
     }
+    if (!peer->connecting) peer->local_address = local;
     flat_mutex_lock(&tcp->mutex);
     if (peer->connecting && tcp_timer_start_locked(tcp) != 0) {
-        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+        flat_mutex_unlock(&tcp->mutex); peer->attachment = NULL;
+        peer->release_attachment = NULL; tcp_peer_free(peer);
+        flat_tcp_socket_close(descriptor); return -1;
     }
     socket_id = tcp_next_id(tcp);
     if (!socket_id || tcp->destroying) {
-        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+        flat_mutex_unlock(&tcp->mutex); peer->attachment = NULL;
+        peer->release_attachment = NULL; tcp_peer_free(peer);
+        flat_tcp_socket_close(descriptor); return -1;
     }
     peer->id = socket_id;
     peer->next = tcp->peers; tcp->peers = peer; tcp->peer_count++;
     if (flat_io_service_add(tcp->service, (intptr_t)descriptor,
-            peer->connecting ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ,
+            connecting ? FLAT_IO_EVENT_WRITE : (peer->tls_transport ? FLAT_IO_EVENT_WRITE : FLAT_IO_EVENT_READ),
             TCP_PEER_TOKEN | socket_id) != 0) {
         tcp_peer_unlink_locked(tcp, peer);
-        flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+        flat_mutex_unlock(&tcp->mutex); peer->attachment = NULL;
+        peer->release_attachment = NULL; tcp_peer_free(peer);
+        flat_tcp_socket_close(descriptor); return -1;
     }
     peer->registered = 1;
     if (!tcp->service_started) {
         if (flat_io_service_start(tcp->service) != 0) {
             (void)flat_io_service_remove(tcp->service, (intptr_t)descriptor);
             tcp_peer_unlink_locked(tcp, peer);
-            flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); return -1;
+            flat_mutex_unlock(&tcp->mutex); peer->attachment = NULL;
+            peer->release_attachment = NULL; tcp_peer_free(peer);
+            flat_tcp_socket_close(descriptor); return -1;
         }
         tcp->service_started = 1;
     }
     flat_mutex_unlock(&tcp->mutex);
-    if (!connecting) (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_OPEN);
+    if (!connecting && !peer->tls_transport)
+        (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_OPEN);
     *out_socket_id = socket_id;
     *out_source_id = source_id;
     return 0;
@@ -1771,7 +1867,7 @@ int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
         flat_mutex_unlock(&tcp->mutex); return rc;
     }
     if (p && p->tls_transport) {
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
         int enc_rc;
         if (p->closed || p->write_closing || p->tls_handshake_pending ||
             !p->events_published || p->tls_plain_queued_bytes + length > TCP_PEER_QUEUE_MAX ||
@@ -1809,7 +1905,11 @@ int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
                 flat_mutex_unlock(&tcp->mutex); return -1;
             } else p->registered = 1;
         }
-        flat_mutex_unlock(&tcp->mutex); return enc_rc > 0 ? 1 : 0;
+        /* The complete plaintext fragment has already been accepted into the
+         * peer-owned bounded queue. Internal TLS/ciphertext backpressure must
+         * not be reported as caller backpressure, or callers may retry bytes
+         * that the runtime already owns and duplicate application data. */
+        flat_mutex_unlock(&tcp->mutex); return 0;
 #else
         flat_mutex_unlock(&tcp->mutex); return -1;
 #endif
@@ -1858,7 +1958,7 @@ int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id) {
     }
     p->write_closing = 1;
     if (p->tls_transport) {
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
         unsigned wanted = (!p->read_eof && !p->read_paused && !p->tls_cipher_paused
                                ? FLAT_IO_EVENT_READ : 0u) | FLAT_IO_EVENT_WRITE;
         if (p->registered) {
@@ -1966,7 +2066,7 @@ void flat_runtime_tcp_event_consumed(FlatRuntimeTcp *tcp, uint64_t source_id) {
         peer->pending_receive_length = 0;
         peer->read_paused = 0;
     }
-#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#if defined(FLAT_WITH_TLS) && FLAT_WITH_TLS
     if (peer->tls_transport) {
         publish_rc = tcp_tls_resume_plain_locked(tcp, peer);
         if (publish_rc < 0) {

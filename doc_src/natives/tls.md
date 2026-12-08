@@ -200,3 +200,101 @@ bidirectional close-notify exchange and rejects abrupt transport EOF without
 close-notify. This test exercises the TLS stream adapter; runtime socket-level
 shutdown ordering remains subject to a dedicated FlatRuntimeTcp integration
 test.
+
+
+## Real-socket runtime TLS validation (stage 744)
+
+The server-side TLS path is now exercised through a real `FlatRuntimeTcp`
+listener and an independent OpenSSL client connected over a TCP socket. The
+test lives in `test/cases/tls/014_runtime_socket_e2e/` and is run through the
+repository test harness with `bin/run_tests 'tls[14]'`.
+
+The test verifies the automatic server handshake and delayed connection
+publication, then sends application plaintext from the OpenSSL client and
+checks that the runtime publishes the exact bytes through the existing
+`socket/receive` event. It sends a reply with `flat_runtime_tcp_send()` and
+checks that the external client receives the decrypted reply. Finally, it
+checks that a real TLS `close_notify` becomes a receive EOF event and that
+`flat_runtime_tcp_shutdown_write()` sends the reciprocal close notification
+before the TCP write half is closed.
+
+The test passed 10 consecutive direct executions in addition to the test
+harness run. Related raw TCP event-bridge and runtime transport-cancellation
+regressions also passed (`flvm[108,213]`). This validates the normal server-side
+handshake, plaintext data path, reply path, and graceful shutdown over real
+sockets. It is not yet a stress test for forced broker saturation or every
+possible cancellation race, and it does not implement the client-side
+`tls.connect()` API.
+
+## Runtime TLS broker backpressure validation (stage 745)
+
+A real-socket stress case now fills the default bounded `socket/receive`
+subscription queue to `FLAT_RUNTIME_EVENT_QUEUE_MAX` while an independent
+OpenSSL client continues writing a 6 MiB TLS application payload. The test
+then consumes the queued events, allowing `flat_runtime_event_next()` to notify
+`FlatRuntimeTcp` and resume retained plaintext publication. It verifies the
+complete byte count and an FNV-1a checksum, so dropped, duplicated, reordered,
+or corrupted application bytes fail the test.
+
+Run it with `bin/run_tests 'tls[15]'`. This validates receive-side broker WAIT
+backpressure and lossless resume through the actual TLS runtime socket path.
+It does not yet force the peer's outbound TCP/TLS queue to saturation, nor does
+it cover every cancellation race; those remain separate stress cases.
+
+## Runtime TLS outbound backpressure validation (stage 746)
+
+`flat_runtime_tcp_send()` now reports acceptance consistently for TLS peers:
+`0` means the complete plaintext fragment has been accepted into the bounded
+peer-owned queue; `1` means no bytes from that call were accepted and the caller
+may retry the same fragment; `-1` means an invalid peer or fatal error. Internal
+TLS encryption/ciphertext queue pressure after acceptance is handled by the
+runtime and must not be surfaced as caller retry, which could duplicate data.
+
+A real-socket test with an independent OpenSSL client stops reading while the
+server fills its outbound queues, observes `1` backpressure, then resumes the
+client reader and retries only rejected chunks. It verifies the complete
+8 MiB payload with an FNV-1a checksum. Run it with
+`bin/run_tests 'tls[16]'`.
+
+### TLS client stream construction
+
+`flat_tls_client_stream_create(context, peer_hostname, plaintext_limit, ciphertext_limit)`
+creates a client-role stream bound to the expected peer hostname. The hostname is
+used for SNI and, when peer verification is enabled in the supplied client context,
+certificate hostname verification. The constructor does not perform a blocking
+handshake; callers advance it with `flat_tls_stream_pump()` and exchange ciphertext
+through `flat_tls_stream_feed()` / `flat_tls_stream_drain()`.
+
+This is the client-side stream foundation. It is not the public `tls.connect()`
+operation and does not create or register a TCP socket. Runtime-managed client
+connection and automatic `open` publication remain a subsequent integration step.
+
+## Runtime-managed TLS client connect (stage 748)
+
+The runtime now exposes the internal C integration entry point
+`flat_runtime_tls_connect(runtime, host, port, timeout_ms, context,
+peer_hostname, &socket_id, &source_id)`. It creates a client-role bounded TLS
+stream before the TCP socket is registered with the existing I/O service. The
+stream is attached to the peer for its entire lifetime, and the TLS handshake
+is driven automatically by the existing TCP I/O callback. The `open` event is
+published only after the handshake has completed and the final handshake flight
+has been flushed to the socket. Application sends and receives then use the
+same plaintext/ciphertext and bounded backpressure paths as server-side TLS.
+
+The `peer_hostname` argument is independent of the network `host`: it is used
+for SNI and certificate hostname verification. Peer verification is controlled
+by the supplied immutable `FlatTlsContext`. Hostname resolution remains
+asynchronous; if a resolved address fails to connect, the resolver advances to
+the next candidate without restarting or exposing a partial TLS connection.
+
+A runtime-to-runtime integration test is available at
+`test/cases/tls/017_runtime_client_connect/`. It binds a TLS server listener,
+connects through `localhost` (exercising asynchronous DNS and address fallback),
+checks that the verified client `open` and server `connection` events are
+published, and exchanges plaintext in both directions. Run it with
+`bin/run_tests 'tls[17]'`. The existing server socket tests remain covered by
+`bin/run_tests 'tls[14-16]'`.
+
+This is the runtime C foundation for the client path. It does not yet register
+the public FlatL native `tls.connect()` function; native argument parsing,
+context configuration, and practical FlatL examples remain a separate stage.

@@ -17,6 +17,13 @@ FlatTlsStream *flat_tls_stream_create(FlatTlsContext *context, FlatTlsRole role,
                                      const char *peer_hostname,
                                      size_t plaintext_limit,
                                      size_t ciphertext_limit);
+/* Create a client-role stream with SNI and certificate hostname verification
+ * bound to peer_hostname. Verification policy and trust roots come from context.
+ * The handshake remains nonblocking and is advanced with flat_tls_stream_pump(). */
+FlatTlsStream *flat_tls_client_stream_create(FlatTlsContext *context,
+                                     const char *peer_hostname,
+                                     size_t plaintext_limit,
+                                     size_t ciphertext_limit);
 void flat_tls_stream_destroy(FlatTlsStream *stream);
 
 /* Feed one arbitrary TCP receive chunk. TCP chunk boundaries have no TLS

@@ -76,6 +76,15 @@ FlatTlsStream *flat_tls_stream_create(FlatTlsContext *context, FlatTlsRole role,
     return stream;
 }
 
+FlatTlsStream *flat_tls_client_stream_create(FlatTlsContext *context,
+                                     const char *peer_hostname,
+                                     size_t plaintext_limit,
+                                     size_t ciphertext_limit) {
+    if (!peer_hostname || !*peer_hostname) return NULL;
+    return flat_tls_stream_create(context, FLAT_TLS_CLIENT, peer_hostname,
+                                  plaintext_limit, ciphertext_limit);
+}
+
 void flat_tls_stream_destroy(FlatTlsStream *stream) {
     if (!stream) return;
     flat_tls_connection_destroy(stream->connection);

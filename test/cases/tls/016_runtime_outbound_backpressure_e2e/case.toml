@@ -1,0 +1,7 @@
+suite = "tls"
+id = 16
+desc = "real TLS runtime outbound queue backpressure and lossless retry"
+kind = "exec"
+cmd = "make -s test-runtime-tls-outbound-backpressure-e2e TEST_BIN={tmp}/runtime_tls_outbound_backpressure_e2e_test && {tmp}/runtime_tls_outbound_backpressure_e2e_test test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem"
+expect_exit = 0
+stdout_contains = "runtime-tls-outbound-backpressure-e2e-ok"

@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
     client_context = flat_tls_client_context_create(1, argv[1]);
     server_context = flat_tls_server_context_create(argv[1], argv[2], 0, NULL);
     CHECK(client_context && server_context);
-    client = flat_tls_stream_create(client_context, FLAT_TLS_CLIENT, "localhost", 32768, 32768);
+    client = flat_tls_client_stream_create(client_context, "localhost", 32768, 32768);
     server = flat_tls_stream_create(server_context, FLAT_TLS_SERVER, NULL, 32768, 32768);
     CHECK(client && server);
 
@@ -59,8 +59,25 @@ int main(int argc, char **argv) {
 
     flat_tls_stream_destroy(client);
     flat_tls_stream_destroy(server);
+
+    /* A trusted certificate for localhost must not authenticate another name. */
+    client = flat_tls_client_stream_create(client_context, "wrong-host.invalid", 32768, 32768);
+    server = flat_tls_stream_create(server_context, FLAT_TLS_SERVER, NULL, 32768, 32768);
+    CHECK(client && server);
+    for (i = 0; i < 1000 && flat_tls_stream_state(client) != FLAT_TLS_STATE_FAILED; ++i) {
+        CHECK(flat_tls_stream_pump(client) != FLAT_TLS_ERROR ||
+              flat_tls_stream_state(client) == FLAT_TLS_STATE_FAILED);
+        CHECK(transfer(client, server, 31) == 0);
+        (void)flat_tls_stream_pump(server);
+        CHECK(transfer(server, client, 37) == 0);
+        (void)flat_tls_stream_pump(client);
+    }
+    CHECK(flat_tls_stream_state(client) == FLAT_TLS_STATE_FAILED);
+
+    flat_tls_stream_destroy(client);
+    flat_tls_stream_destroy(server);
     flat_tls_context_destroy(client_context);
     flat_tls_context_destroy(server_context);
-    puts("TLS application records: bidirectional encryption/decryption and bounded plaintext accounting PASS");
+    puts("TLS application records: bidirectional records, SNI hostname verification and mismatch rejection PASS");
     return 0;
 }
