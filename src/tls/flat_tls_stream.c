@@ -96,30 +96,85 @@ int flat_tls_stream_feed(FlatTlsStream *stream, const void *data, size_t length)
 
 FlatTlsResult flat_tls_stream_pump(FlatTlsStream *stream) {
     FlatTlsResult result;
+    unsigned pass;
     unsigned char chunk[TLS_STREAM_CHUNK];
     if (!stream) return FLAT_TLS_ERROR;
     if (flat_tls_stream_state(stream) == FLAT_TLS_STATE_FAILED) return FLAT_TLS_ERROR;
-    if (flat_tls_stream_state(stream) == FLAT_TLS_STATE_HANDSHAKE) {
-        result = flat_tls_handshake(stream->connection);
-        if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
-        if (result != FLAT_TLS_DONE) return result;
+    for (pass = 0; pass < 8; ++pass) {
+        FlatTlsState state = flat_tls_stream_state(stream);
+        if (state == FLAT_TLS_STATE_CLOSED) return FLAT_TLS_DONE;
+        if (state == FLAT_TLS_STATE_HANDSHAKE) {
+            result = flat_tls_handshake(stream->connection);
+            if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
+            if (result != FLAT_TLS_DONE) return result;
+            continue;
+        }
+        if (state == FLAT_TLS_STATE_CLOSING) {
+            if (!flat_tls_shutdown_started(stream->connection))
+                return FLAT_TLS_DONE; /* peer half-closed; local writes remain available */
+            if (flat_tls_peer_close_notify_received(stream->connection)) {
+                result = flat_tls_shutdown(stream->connection);
+                if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
+                return result;
+            }
+            {
+                size_t free_bytes = queue_free(stream->plain_capacity,
+                                               stream->plain_offset, stream->plain_length);
+                size_t read_bytes = 0;
+                if (!free_bytes) return FLAT_TLS_WANT_IO;
+                if (free_bytes > sizeof chunk) free_bytes = sizeof chunk;
+                result = flat_tls_read_plaintext(stream->connection, chunk, free_bytes,
+                                                 &read_bytes);
+                if (read_bytes && queue_append(stream->plain, stream->plain_capacity,
+                        &stream->plain_offset, &stream->plain_length, chunk, read_bytes) != 0)
+                    return FLAT_TLS_ERROR;
+                if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
+                if (result == FLAT_TLS_ERROR) return result;
+                if (flat_tls_peer_close_notify_received(stream->connection)) continue;
+                if (result == FLAT_TLS_WANT_IO) return result;
+                if (!read_bytes) return FLAT_TLS_DONE;
+            }
+            continue;
+        }
+        {
+            size_t free_bytes = queue_free(stream->plain_capacity,
+                                           stream->plain_offset, stream->plain_length);
+            size_t read_bytes = 0;
+            if (!free_bytes) return FLAT_TLS_WANT_IO;
+            if (free_bytes > sizeof chunk) free_bytes = sizeof chunk;
+            result = flat_tls_read_plaintext(stream->connection, chunk, free_bytes,
+                                             &read_bytes);
+            if (read_bytes && queue_append(stream->plain, stream->plain_capacity,
+                    &stream->plain_offset, &stream->plain_length, chunk, read_bytes) != 0)
+                return FLAT_TLS_ERROR;
+            if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
+            if (result == FLAT_TLS_WANT_IO) return FLAT_TLS_DONE;
+            if (result == FLAT_TLS_ERROR) return result;
+            if (flat_tls_stream_state(stream) == FLAT_TLS_STATE_CLOSING) continue;
+            if (!read_bytes) return FLAT_TLS_DONE;
+        }
     }
-    for (;;) {
-        size_t free_bytes = queue_free(stream->plain_capacity,
-                                       stream->plain_offset, stream->plain_length);
-        size_t read_bytes = 0;
-        if (!free_bytes) return FLAT_TLS_WANT_IO;
-        if (free_bytes > sizeof chunk) free_bytes = sizeof chunk;
-        result = flat_tls_read_plaintext(stream->connection, chunk, free_bytes,
-                                         &read_bytes);
-        if (read_bytes && queue_append(stream->plain, stream->plain_capacity,
-                &stream->plain_offset, &stream->plain_length, chunk, read_bytes) != 0)
-            return FLAT_TLS_ERROR;
-        if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
-        if (result == FLAT_TLS_WANT_IO) return FLAT_TLS_DONE;
-        if (result != FLAT_TLS_DONE) return result;
-        if (!read_bytes) return FLAT_TLS_DONE;
-    }
+    return FLAT_TLS_WANT_IO;
+}
+
+FlatTlsResult flat_tls_stream_shutdown(FlatTlsStream *stream) {
+    FlatTlsResult result;
+    if (!stream) return FLAT_TLS_ERROR;
+    if (flat_tls_stream_state(stream) == FLAT_TLS_STATE_HANDSHAKE ||
+        flat_tls_stream_state(stream) == FLAT_TLS_STATE_FAILED)
+        return FLAT_TLS_ERROR;
+    result = flat_tls_shutdown(stream->connection);
+    if (stream_collect_cipher(stream) != 0) return FLAT_TLS_ERROR;
+    return result;
+}
+
+int flat_tls_stream_feed_eof(FlatTlsStream *stream) {
+    if (!stream) return -1;
+    return flat_tls_feed_eof(stream->connection);
+}
+
+int flat_tls_stream_peer_closed(const FlatTlsStream *stream) {
+    return stream ? flat_tls_peer_close_notify_received(stream->connection) : 0;
 }
 
 FlatTlsResult flat_tls_stream_write(FlatTlsStream *stream, const void *data,
@@ -127,7 +182,11 @@ FlatTlsResult flat_tls_stream_write(FlatTlsStream *stream, const void *data,
     size_t free_bytes, chunk;
     FlatTlsResult result;
     if (written) *written = 0;
-    if (!stream || !written || (!data && length)) return FLAT_TLS_ERROR;
+    if (!stream || !written || (!data && length) ||
+        (flat_tls_stream_state(stream) != FLAT_TLS_STATE_OPEN &&
+         !(flat_tls_stream_state(stream) == FLAT_TLS_STATE_CLOSING &&
+           flat_tls_peer_close_notify_received(stream->connection) &&
+           !flat_tls_shutdown_started(stream->connection)))) return FLAT_TLS_ERROR;
     free_bytes = queue_free(stream->cipher_capacity,
                             stream->cipher_offset, stream->cipher_length);
     if (free_bytes <= TLS_STREAM_OVERHEAD) return FLAT_TLS_WANT_IO;
@@ -169,6 +228,9 @@ int flat_tls_stream_drain(FlatTlsStream *stream, void *buffer, size_t capacity,
 }
 size_t flat_tls_stream_pending_ciphertext(const FlatTlsStream *stream) {
     return stream ? stream->cipher_length : 0;
+}
+size_t flat_tls_stream_pending_plaintext(const FlatTlsStream *stream) {
+    return stream ? stream->plain_length : 0;
 }
 FlatTlsState flat_tls_stream_state(const FlatTlsStream *stream) {
     return stream ? flat_tls_connection_state(stream->connection) : FLAT_TLS_STATE_FAILED;

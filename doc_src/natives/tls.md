@@ -1,3 +1,12 @@
+# Receive backpressure
+
+When a WAIT-policy receive subscriber cannot accept a TLS plaintext fragment,
+the runtime retains that fragment and pauses socket reads. After the scheduler
+reports consumption, the runtime publishes the retained fragment and resumes
+the TLS record pump so additional plaintext already buffered inside the TLS
+stream is not stranded. Processing is bounded per resume notification; further
+buffered data is continued by subsequent event-consumption notifications.
+
 # TLS
 
 ## Current implementation status
@@ -29,9 +38,9 @@ for integration with the existing TCP event loop:
 The adapter bounds both queued plaintext and ciphertext, including encrypted
 input waiting in the TLS engine. `flat_tls_stream_feed()` returns `1` when its
 bounded encrypted-input budget is full; the caller must retain that TCP chunk
-and retry after pumping. The caller must also pause TCP reads when plaintext
-capacity is exhausted and resume pumping after draining either queue. The
-adapter owns no TCP socket and is not yet attached to `FlatRuntimeTcp`.
+and retry after pumping. The adapter owns no TCP socket; `FlatRuntimeTcp`
+attaches one server stream to each accepted TLS-policy peer and drives it from
+the existing I/O service.
 
 ## Design constraints
 
@@ -40,8 +49,12 @@ adapter owns no TCP socket and is not yet attached to `FlatRuntimeTcp`.
 - Handshake and record processing are cooperative and nonblocking.
 - TCP event callbacks remain responsible for bounded queues, backpressure,
   event publication, and socket lifetime.
-- Application `receive` events must contain plaintext only after runtime
-  integration is complete.
+- TLS application `receive` events contain decrypted plaintext only. Ciphertext
+  remains inside the TLS stream and the ordinary TCP output queue.
+- `tcp.send` on a TLS accepted peer queues plaintext and encrypts it through the
+  attached stream before bytes enter the socket output queue.
+- TLS application queues are bounded and share the runtime-wide queued-byte
+  accounting; backpressure returns `1` without discarding accepted plaintext.
 - Server-side accepted connections must be configured for TLS before raw
   application bytes can be published; the runtime integration must therefore
   attach TLS policy at listener creation, not race after the connection event.
@@ -51,15 +64,47 @@ adapter owns no TCP socket and is not yet attached to `FlatRuntimeTcp`.
 
 - `make test-tls-foundation TEST_BIN=/tmp/flatl_tls_foundation`
 - `make test-tls-stream TEST_BIN=/tmp/flatl_tls_stream`
+- `make test-tls-shutdown TEST_BIN=/tmp/flatl_tls_shutdown`
 
 The stream test exchanges the handshake in tiny fragments and verifies a
 plaintext round trip through encrypted TCP-style byte chunks.
 
+## Runtime server transport integration (stage 740)
+
+The TLS-policy listener path now creates a server `FlatTlsStream` before
+registering an accepted peer with the existing I/O service. The same
+`tcp_io_callback` handles both handshake and application records:
+
+- During handshake, socket bytes are fed as ciphertext and generated
+  ciphertext is written through the peer's existing bounded TCP output queue.
+- `connection` and `open` are published only after the handshake reaches OPEN
+  and the final handshake flight has been flushed.
+- After publication, socket ciphertext is fed/pumped and only drained plaintext
+  is sent to the existing `receive` event broker.
+- `tcp.send` queues plaintext for TLS peers, encrypts it nonblocking, and puts
+  resulting ciphertext in the ordinary TCP output queue. Raw TCP send behavior
+  is unchanged.
+- Receive-event backpressure retains the exact plaintext fragment and pauses
+  socket reads until the event broker reports consumption.
+- TLS plaintext and ciphertext queues are bounded and included in runtime
+  queued-byte accounting.
+
+`tcp.shutdown_write()` on a TLS peer drains queued application plaintext and
+ciphertext, emits TLS `close_notify`, flushes that record through the ordinary
+TCP output queue, and only then performs the TCP write-half shutdown. Incoming
+TLS `close_notify` is consumed by the TLS engine; the application receives EOF
+only after the close-notify exchange is complete and buffered plaintext has
+been published. TCP EOF without an authenticated TLS `close_notify` is treated
+as a TLS truncation/error, not as a clean application EOF. `tcp.close()` remains
+an immediate abort/teardown operation; callers that need an orderly half-close
+must use `tcp.shutdown_write()` first.
+
 ## Not implemented yet
 
-The public `tls.client()` / `tls.server()` native APIs, listener-level TLS
-configuration, automatic per-peer TLS ownership, event-loop integration,
-TLS close-notify, and platform-specific OpenSSL packaging remain future work.
+The public `tls.connect()` client API and TLS client connect/handshake path,
+WSS, and platform-specific OpenSSL packaging remain future work. HTTPS in `http` remains
+independent and unchanged. TLS is still an internal C/runtime transport path,
+not yet a complete public FlatL `tls` native module.
 
 
 ### Accepted-peer policy ownership (stage 725)
@@ -90,3 +135,68 @@ this function returns, outside the TCP peer attachment callback/registry lock.
 This is scheduler-integration groundwork, not a public FlatL native yet. The
 runtime still does not feed accepted-peer TCP receive bytes into TLS or route
 TLS ciphertext into the TCP output queue automatically.
+
+### Application-record adapter validation (stage 739)
+
+The bounded stream adapter now exposes
+`flat_tls_stream_pending_plaintext()` so the runtime can inspect the amount of
+already-decrypted application data waiting to be drained without attempting a
+read. This complements `flat_tls_stream_pending_ciphertext()` and supports
+explicit backpressure decisions in the event-loop integration.
+
+`make test-tls-application-records TEST_BIN=/tmp/flatl_tls_app` exercises a
+completed client/server handshake followed by bidirectional application data:
+plaintext is encrypted into TLS records, transferred in fragmented TCP-like
+chunks, decrypted by the opposite stream, and drained from its bounded
+plaintext queue. The test also checks that the pending-plaintext count tracks
+queue occupancy and returns to zero after consumption.
+
+This validates the TLS record layer and bounded adapter only. `FlatRuntimeTcp`
+still needs to route `tcp.send` through `flat_tls_stream_write()` and route
+socket ciphertext through `flat_tls_stream_feed()` / `flat_tls_stream_pump()` /
+`flat_tls_stream_read()` before application events can be published. Runtime
+backpressure, EOF, and TLS close-notify are not claimed as implemented here.
+
+## Runtime encrypted-input backpressure (stage 742)
+
+`FlatRuntimeTcp` now retains a complete socket ciphertext chunk when
+`flat_tls_stream_feed()` reports bounded-input backpressure. The retained
+fragment is peer-owned, limited to one `TCP_READ_CHUNK`, and retried only after
+the TLS stream has been pumped. The runtime does not read another socket chunk
+while that fragment remains pending, so the rejected bytes are neither lost
+nor duplicated.
+
+The same retry rule applies during the automatic server handshake and during
+application-record processing. After scheduler consumption frees plaintext
+capacity, the runtime resumes the TLS pump, retries retained ciphertext, and
+re-enables READ readiness only after the entire fragment has been accepted.
+The retained input is released with the peer during normal close/cancellation.
+
+This stage addresses the `flat_tls_stream_feed()` backpressure boundary. It
+does not implement TLS `close_notify`, graceful half-close, or the outbound
+TLS client connect path. A full real-socket `FlatRuntimeTcp` backpressure stress
+test remains a follow-up validation item.
+
+
+## TLS graceful shutdown and EOF (stage 743)
+
+The TLS engine and bounded stream adapter now expose nonblocking graceful
+shutdown and transport EOF operations. `flat_tls_stream_shutdown()` starts the
+TLS `close_notify` exchange and makes the generated alert available through
+`flat_tls_stream_drain()`. The stream pump advances the reciprocal shutdown
+after receiving the peer alert. `flat_tls_stream_feed_eof()` marks the Memory
+BIO input as exhausted; EOF without a peer `close_notify` is rejected as a TLS
+error (truncated stream).
+
+For TLS peers, `flat_runtime_tcp_shutdown_write()` now drains queued plaintext,
+flushes its encrypted records, emits and flushes `close_notify`, and only then
+performs the underlying TCP write-half shutdown. A clean TLS EOF is published
+only after close-notify processing and pending plaintext publication. The
+existing `flat_runtime_tcp_close()` remains immediate teardown and does not
+wait for a graceful exchange.
+
+`make test-tls-shutdown TEST_BIN=/tmp/flatl_tls_shutdown` validates a full
+bidirectional close-notify exchange and rejects abrupt transport EOF without
+close-notify. This test exercises the TLS stream adapter; runtime socket-level
+shutdown ordering remains subject to a dedicated FlatRuntimeTcp integration
+test.

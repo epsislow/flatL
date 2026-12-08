@@ -67,7 +67,10 @@ int flat_runtime_tcp_stop(FlatRuntime *runtime, uint64_t listener_id);
 /* Queue exact bytes in order: 0=accepted, 1=bounded backpressure, -1=invalid/error. */
 int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
                           const void *data, size_t length);
+/* Half-close the write side after queued bytes drain. For TLS peers this
+ * sends/flushed close_notify before the underlying TCP FIN. */
 int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id);
+/* Immediate abort/teardown; does not wait for a TLS close_notify exchange. */
 int flat_runtime_tcp_close(FlatRuntime *runtime, uint64_t socket_id);
 /* Close every active TCP peer and stop every listener during runtime cancellation. */
 int flat_runtime_tcp_close_all(FlatRuntime *runtime);

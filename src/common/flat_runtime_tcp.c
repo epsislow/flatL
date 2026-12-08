@@ -13,6 +13,9 @@
 #include "flat_sync.h"
 #include "flat_time.h"
 #include "flat_value.h"
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+#include "flat_tls_stream.h"
+#endif
 
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +63,17 @@ typedef struct TcpPeer {
     void (*release_attachment)(void *);
     FlatTcpAddress remote_address, local_address;
     int events_published;
+    int tls_transport;
+    int tls_handshake_pending;
+    int tls_shutdown_started;
+    int tls_tcp_write_shutdown;
+    int tls_eof_published;
     FlatTcpBuffer *output;
+    FlatTcpBuffer *tls_plain_output;
+    size_t tls_plain_queued_bytes;
+    unsigned char *tls_pending_cipher_input;
+    size_t tls_pending_cipher_length;
+    int tls_cipher_paused;
     size_t queued_bytes;
     int read_eof, write_closing, registered, read_paused, closed, connecting, resolving;
     uint64_t connect_deadline_ms;
@@ -254,17 +267,382 @@ static void tcp_peer_unlink_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
 static int tcp_resolver_try_next_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
                                         int *publish_open);
 
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+static void tcp_peer_release_tls_stream(void *stream) {
+    flat_tls_stream_destroy((FlatTlsStream *)stream);
+}
+#endif
+
 static void tcp_peer_free(TcpPeer *peer) {
     if (!peer) return;
     if (peer->descriptor != FLAT_TCP_INVALID_DESCRIPTOR) (void)flat_tcp_socket_close(peer->descriptor);
     if (peer->output) flat_tcp_buffer_destroy(peer->output);
+    if (peer->tls_plain_output) flat_tcp_buffer_destroy(peer->tls_plain_output);
     if (peer->attachment && peer->release_attachment)
         peer->release_attachment(peer->attachment);
     if (peer->policy && peer->release_policy) peer->release_policy(peer->policy);
     free(peer->pending_receive);
+    free(peer->tls_pending_cipher_input);
     free(peer->resolved_addresses);
     free(peer);
 }
+
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+/* Encrypt queued application plaintext into the ordinary bounded TCP output
+ * queue. Called with tcp->mutex held; all TLS stream operations are nonblocking. */
+static int tcp_tls_encrypt_pending_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    unsigned char plain[TCP_READ_CHUNK], cipher[TCP_READ_CHUNK];
+    if (!stream || !peer->tls_plain_output) return -1;
+    for (;;) {
+        /* Drain ciphertext already produced by an earlier partial TLS write
+         * before asking OpenSSL to accept more plaintext. */
+        while (flat_tls_stream_pending_ciphertext(stream)) {
+            size_t room = TCP_PEER_QUEUE_MAX - peer->queued_bytes;
+            size_t drained = 0;
+            if (!room) return 1;
+            if (flat_tls_stream_drain(stream, cipher,
+                    room < sizeof cipher ? room : sizeof cipher, &drained) != 0)
+                return -1;
+            if (!drained) break;
+            if (flat_tcp_buffer_append(peer->output, cipher, drained) != 0) return 1;
+            peer->queued_bytes += drained;
+            tcp->queued_bytes += drained;
+        }
+        if (!peer->tls_plain_queued_bytes) break;
+        {
+            size_t pending = flat_tcp_buffer_peek(peer->tls_plain_output, plain, sizeof plain);
+            size_t consumed = 0;
+            FlatTlsResult wr;
+            if (!pending) return -1;
+            wr = flat_tls_stream_write(stream, plain, pending, &consumed);
+            if (wr == FLAT_TLS_ERROR) return -1;
+            if (consumed) {
+                (void)flat_tcp_buffer_read(peer->tls_plain_output, plain, consumed);
+                peer->tls_plain_queued_bytes -= consumed;
+                if (tcp->queued_bytes >= consumed) tcp->queued_bytes -= consumed;
+                else tcp->queued_bytes = 0;
+            }
+            if (!consumed || wr == FLAT_TLS_WANT_IO) {
+                /* A WANT_IO can still have produced ciphertext; the next loop
+                 * drains it, then returns if OpenSSL still cannot accept data. */
+                if (!consumed) {
+                    if (flat_tls_stream_pending_ciphertext(stream)) continue;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* Retry an all-or-nothing ciphertext fragment previously rejected by the
+ * bounded TLS input BIO. The buffer remains owned by the peer until feed
+ * accepts the complete fragment; no partial retry or duplicate read occurs. */
+static int tcp_tls_feed_pending_locked(TcpPeer *peer, FlatTlsStream *stream) {
+    int rc;
+    if (!peer || !stream) return -1;
+    if (!peer->tls_pending_cipher_length) return 0;
+    rc = flat_tls_stream_feed(stream, peer->tls_pending_cipher_input,
+                              peer->tls_pending_cipher_length);
+    if (rc == 1) return 1;
+    if (rc < 0) return -1;
+    free(peer->tls_pending_cipher_input);
+    peer->tls_pending_cipher_input = NULL;
+    peer->tls_pending_cipher_length = 0;
+    peer->tls_cipher_paused = 0;
+    return 0;
+}
+
+static int tcp_tls_hold_cipher_locked(TcpPeer *peer, const void *input, size_t length) {
+    if (!peer || (!input && length) || !length || length > TCP_READ_CHUNK ||
+        peer->tls_pending_cipher_input) return -1;
+    peer->tls_pending_cipher_input = (unsigned char *)malloc(length);
+    if (!peer->tls_pending_cipher_input) return -1;
+    memcpy(peer->tls_pending_cipher_input, input, length);
+    peer->tls_pending_cipher_length = length;
+    peer->tls_cipher_paused = 1;
+    return 0;
+}
+
+/* Deliver decrypted application bytes to the existing receive event broker.
+ * If the broker applies backpressure, retain the exact plaintext fragment and
+ * pause socket reads until event consumption resumes the peer. */
+static int tcp_tls_publish_plain_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    unsigned char plain[TCP_READ_CHUNK];
+    if (!stream) return -1;
+    while (flat_tls_stream_pending_plaintext(stream)) {
+        size_t got = 0;
+        int rc;
+        if (flat_tls_stream_read(stream, plain, sizeof plain, &got) != 0 || !got)
+            return -1;
+        rc = tcp_publish_receive(tcp, peer->source_id, plain, got, 0);
+        if (rc == -2) {
+            peer->pending_receive = (unsigned char *)malloc(got);
+            if (!peer->pending_receive) return -1;
+            memcpy(peer->pending_receive, plain, got);
+            peer->pending_receive_length = got;
+            peer->read_paused = 1;
+            if (peer->registered) {
+                unsigned wanted = peer->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u;
+                if (wanted) {
+                    if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                            wanted, TCP_PEER_TOKEN | peer->id) != 0) return -1;
+                } else {
+                    if (flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor) != 0)
+                        return -1;
+                    peer->registered = 0;
+                }
+            }
+            return 1;
+        }
+        if (rc < 0) return -1;
+    }
+    return 0;
+}
+
+/* TLS EOF is visible to the application only after close_notify has been
+ * authenticated and every buffered plaintext fragment has been published. */
+static int tcp_tls_publish_eof_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    if (!stream || peer->tls_eof_published || peer->read_paused ||
+        peer->pending_receive || flat_tls_stream_pending_plaintext(stream) ||
+        !flat_tls_stream_peer_closed(stream))
+        return 0;
+    peer->read_eof = 1;
+    if (tcp_publish_receive(tcp, peer->source_id, NULL, 0, 1) < 0) return -1;
+    peer->tls_eof_published = 1;
+    peer->read_eof = 1;
+    return 0;
+}
+
+/* A WAIT subscriber may consume one fragment while additional plaintext is
+ * already buffered inside the TLS stream. Resume the TLS record pump after
+ * that fragment is accepted; otherwise the remainder would stay stranded
+ * forever because no further socket READ is guaranteed. */
+static int tcp_tls_resume_plain_locked(FlatRuntimeTcp *tcp, TcpPeer *peer) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    unsigned pass;
+    if (!stream) return -1;
+    for (pass = 0; pass < 8; ++pass) {
+        FlatTlsResult result = flat_tls_stream_pump(stream);
+        int rc, feed_rc;
+        if (result == FLAT_TLS_ERROR) return -1;
+        feed_rc = tcp_tls_feed_pending_locked(peer, stream);
+        if (feed_rc < 0) return -1;
+        if (feed_rc == 0) {
+            result = flat_tls_stream_pump(stream);
+            if (result == FLAT_TLS_ERROR) return -1;
+        }
+        rc = tcp_tls_publish_plain_locked(tcp, peer);
+        if (rc != 0) return rc;
+        if (tcp_tls_publish_eof_locked(tcp, peer) != 0) return -1;
+        if (flat_tls_stream_pending_plaintext(stream) == 0 &&
+            result != FLAT_TLS_WANT_IO) return 0;
+    }
+    /* Bounded work per event-consumed notification; remaining TLS-buffered
+     * data will be resumed by the next scheduler consumption notification. */
+    return (flat_tls_stream_pending_plaintext(stream) ||
+            peer->tls_pending_cipher_length) ? 1 : 0;
+}
+
+static int tcp_tls_application_io_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
+                                         unsigned events) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    unsigned char input[TCP_READ_CHUNK], output[TCP_READ_CHUNK];
+    long n;
+    if (!stream || !peer->events_published) return -1;
+    if (events & FLAT_IO_EVENT_ERROR) return -1;
+    /* Pump first to release any ciphertext already accepted by OpenSSL, then
+     * retry the retained fragment before reading another socket chunk. */
+    if (flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+    {
+        int feed_rc = tcp_tls_feed_pending_locked(peer, stream);
+        if (feed_rc < 0) return -1;
+        if (flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+    }
+    if ((events & (FLAT_IO_EVENT_READ | FLAT_IO_EVENT_HANGUP)) &&
+        !peer->read_paused && !peer->tls_cipher_paused && !peer->read_eof) {
+        n = flat_tcp_socket_read(peer->descriptor, input, sizeof input);
+        if (n == FLAT_TCP_IO_EOF) {
+            if (flat_tls_stream_feed_eof(stream) != 0) return -1;
+            peer->read_eof = 1;
+            if (flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+        } else if (n == FLAT_TCP_IO_ERROR) return -1;
+        else if (n == FLAT_TCP_IO_WOULD_BLOCK &&
+                 (events & FLAT_IO_EVENT_HANGUP)) {
+            if (flat_tls_stream_feed_eof(stream) != 0) return -1;
+            peer->read_eof = 1;
+            if (flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+        } else if (n > 0) {
+            int feed_rc = flat_tls_stream_feed(stream, input, (size_t)n);
+            if (feed_rc < 0) return -1;
+            if (feed_rc == 1 && tcp_tls_hold_cipher_locked(peer, input, (size_t)n) != 0)
+                return -1;
+            if (flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+            feed_rc = tcp_tls_feed_pending_locked(peer, stream);
+            if (feed_rc < 0) return -1;
+            if (feed_rc == 0 && flat_tls_stream_pump(stream) == FLAT_TLS_ERROR) return -1;
+            if (tcp_tls_publish_plain_locked(tcp, peer) < 0) return -1;
+        }
+    }
+    if (flat_tls_stream_peer_closed(stream)) peer->read_eof = 1;
+    if (tcp_tls_publish_eof_locked(tcp, peer) != 0) return -1;
+    if ((events & FLAT_IO_EVENT_WRITE) || peer->queued_bytes) {
+        while (peer->queued_bytes) {
+            size_t pending = flat_tcp_buffer_peek(peer->output, output, sizeof output);
+            long written = pending ? flat_tcp_socket_write(peer->descriptor, output, pending) : 0;
+            if (written == FLAT_TCP_IO_WOULD_BLOCK) break;
+            if (written <= 0) return -1;
+            (void)flat_tcp_buffer_read(peer->output, output, (size_t)written);
+            peer->queued_bytes -= (size_t)written;
+            if (tcp->queued_bytes >= (size_t)written) tcp->queued_bytes -= (size_t)written;
+            else tcp->queued_bytes = 0;
+        }
+    }
+    if (tcp_tls_encrypt_pending_locked(tcp, peer) < 0) return -1;
+    /* Preserve ordering: all application records must leave the TCP queue
+     * before close_notify is generated and appended. */
+    if (peer->write_closing && !peer->tls_shutdown_started &&
+        !peer->tls_plain_queued_bytes && !peer->queued_bytes &&
+        !flat_tls_stream_pending_ciphertext(stream)) {
+        FlatTlsResult shutdown_result = flat_tls_stream_shutdown(stream);
+        if (shutdown_result == FLAT_TLS_ERROR) return -1;
+        peer->tls_shutdown_started = 1;
+        if (tcp_tls_encrypt_pending_locked(tcp, peer) < 0) return -1;
+    }
+    if (peer->write_closing && peer->tls_shutdown_started &&
+        !peer->tls_tcp_write_shutdown && !peer->queued_bytes &&
+        !flat_tls_stream_pending_ciphertext(stream)) {
+        if (flat_tcp_socket_shutdown_write(peer->descriptor) != 0) return -1;
+        peer->tls_tcp_write_shutdown = 1;
+    }
+    if (tcp_tls_publish_eof_locked(tcp, peer) != 0) return -1;
+    {
+        unsigned wanted = (!peer->read_eof && !peer->read_paused &&
+                           !peer->tls_cipher_paused ? FLAT_IO_EVENT_READ : 0u) |
+                          ((peer->queued_bytes ||
+                            (peer->write_closing && !peer->tls_shutdown_started))
+                               ? FLAT_IO_EVENT_WRITE : 0u);
+        if (!wanted) {
+            if (peer->registered) {
+                if (flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor) != 0)
+                    return -1;
+                peer->registered = 0;
+            }
+        } else if (peer->registered) {
+            if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                    wanted, TCP_PEER_TOKEN | peer->id) != 0) return -1;
+        } else {
+            if (flat_io_service_add(tcp->service, (intptr_t)peer->descriptor,
+                    wanted, TCP_PEER_TOKEN | peer->id) != 0) return -1;
+            peer->registered = 1;
+        }
+    }
+    return 0;
+}
+
+/* Nonblocking TLS handshake socket pump. Called with tcp->mutex held. */
+static int tcp_tls_handshake_io_locked(FlatRuntimeTcp *tcp, TcpPeer *peer,
+                                       unsigned events) {
+    FlatTlsStream *stream = (FlatTlsStream *)peer->attachment;
+    unsigned char input[TCP_READ_CHUNK], output[TCP_READ_CHUNK];
+    long n;
+    FlatTlsResult pump_result;
+    if (!stream || !peer->tls_transport || !peer->tls_handshake_pending) return -1;
+
+    if (events & (FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP)) return -1;
+    if (events & FLAT_IO_EVENT_READ) {
+        n = flat_tcp_socket_read(peer->descriptor, input, sizeof input);
+        if (n == FLAT_TCP_IO_EOF || n == FLAT_TCP_IO_ERROR) return -1;
+        if (n > 0) {
+            int feed_rc = flat_tls_stream_feed(stream, input, (size_t)n);
+            if (feed_rc < 0) return -1;
+            if (feed_rc == 1 && tcp_tls_hold_cipher_locked(peer, input, (size_t)n) != 0)
+                return -1;
+        }
+    }
+
+    pump_result = flat_tls_stream_pump(stream);
+    if (pump_result == FLAT_TLS_ERROR) return -1;
+    {
+        int feed_rc = tcp_tls_feed_pending_locked(peer, stream);
+        if (feed_rc < 0) return -1;
+        if (feed_rc == 0) {
+            pump_result = flat_tls_stream_pump(stream);
+            if (pump_result == FLAT_TLS_ERROR) return -1;
+        }
+    }
+
+    while (flat_tls_stream_pending_ciphertext(stream)) {
+        size_t drained = 0;
+        size_t room = TCP_PEER_QUEUE_MAX - peer->queued_bytes;
+        if (!room || flat_tls_stream_drain(stream, output,
+                room < sizeof output ? room : sizeof output, &drained) != 0)
+            return -1;
+        if (!drained) break;
+        if (flat_tcp_buffer_append(peer->output, output, drained) != 0) return -1;
+        peer->queued_bytes += drained;
+        tcp->queued_bytes += drained;
+    }
+
+    if ((events & FLAT_IO_EVENT_WRITE) || peer->queued_bytes) {
+        while (peer->queued_bytes) {
+            unsigned char chunk[TCP_READ_CHUNK];
+            size_t pending = flat_tcp_buffer_peek(peer->output, chunk, sizeof chunk);
+            long written = pending ? flat_tcp_socket_write(peer->descriptor, chunk, pending) : 0;
+            if (written == FLAT_TCP_IO_WOULD_BLOCK) break;
+            if (written <= 0) return -1;
+            (void)flat_tcp_buffer_read(peer->output, chunk, (size_t)written);
+            peer->queued_bytes -= (size_t)written;
+            if (tcp->queued_bytes >= (size_t)written) tcp->queued_bytes -= (size_t)written;
+            else tcp->queued_bytes = 0;
+        }
+    }
+
+    if (flat_tls_stream_state(stream) == FLAT_TLS_STATE_OPEN &&
+        flat_tls_stream_pending_ciphertext(stream) == 0 && peer->queued_bytes == 0) {
+        /* Handshake is complete and its final flight reached the socket. The
+         * application record path is now active, so publish the ordinary TCP
+         * connection/open events with plaintext-only semantics. */
+        peer->tls_handshake_pending = 0;
+        {
+            TcpListener *listener = tcp_find_listener(tcp, peer->listener_id);
+            if (!listener || tcp_publish_connection(tcp, listener->source_id,
+                    peer->listener_id, peer->id, peer->source_id,
+                    &peer->remote_address, &peer->local_address) < 0 ||
+                tcp_publish_simple(tcp, peer->source_id, FLAT_SOCKET_EVENT_OPEN) < 0)
+                return -1;
+            peer->events_published = 1;
+        }
+        if (peer->registered && flat_io_service_modify(tcp->service,
+                (intptr_t)peer->descriptor, FLAT_IO_EVENT_READ,
+                TCP_PEER_TOKEN | peer->id) != 0) return -1;
+        return 1;
+    }
+
+    {
+        unsigned wanted = (!peer->tls_cipher_paused ? FLAT_IO_EVENT_READ : 0u) |
+            (peer->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u);
+        if (!wanted) {
+            if (peer->registered) {
+                if (flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor) != 0)
+                    return -1;
+                peer->registered = 0;
+            }
+        } else if (peer->registered) {
+            if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
+                    wanted, TCP_PEER_TOKEN | peer->id) != 0) return -1;
+        } else {
+            if (flat_io_service_add(tcp->service, (intptr_t)peer->descriptor,
+                    wanted, TCP_PEER_TOKEN | peer->id) != 0) return -1;
+            peer->registered = 1;
+        }
+    }
+    return 0;
+}
+#endif
 
 static void tcp_io_callback(void *context, const FlatIoEvent *event) {
     FlatRuntimeTcp *tcp = (FlatRuntimeTcp *)context;
@@ -311,6 +689,8 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             peer->listener_id = listener_id; peer->descriptor = fd;
             peer->remote_address = remote; peer->local_address = local;
             if (listener->policy) {
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+                FlatTlsStream *tls_stream;
                 peer->policy = listener->clone_policy ? listener->clone_policy(listener->policy) : NULL;
                 if (!peer->policy) {
                     flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
@@ -318,11 +698,37 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
                 }
                 peer->clone_policy = listener->clone_policy;
                 peer->release_policy = listener->release_policy;
+                /* Snapshot and instantiate the server TLS stream before the
+                 * peer can become visible to any I/O callback. */
+                tls_stream = flat_tls_stream_create((FlatTlsContext *)peer->policy,
+                        FLAT_TLS_SERVER, NULL, 32768u, 32768u);
+                if (!tls_stream) {
+                    flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                    (void)flat_tcp_socket_close(fd); continue;
+                }
+                peer->attachment = tls_stream;
+                peer->release_attachment = tcp_peer_release_tls_stream;
+                peer->tls_plain_output = flat_tcp_buffer_create(TCP_PEER_QUEUE_MAX);
+                if (!peer->tls_plain_output) {
+                    flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer);
+                    (void)flat_tcp_socket_close(fd); continue;
+                }
+                peer->tls_transport = 1;
+                peer->tls_handshake_pending = 1;
+#else
+                flat_mutex_unlock(&tcp->mutex);
+                tcp_peer_free(peer);
+                (void)flat_tcp_socket_close(fd);
+                continue;
+#endif
             }
             if (flat_tcp_socket_get_local_address(fd, &local) != 0) {
                 flat_mutex_unlock(&tcp->mutex); tcp_peer_free(peer); continue;
             }
             peer->next = tcp->peers; tcp->peers = peer; tcp->peer_count++;
+            /* Both transports use the existing I/O service. TLS peers enter
+             * the TLS-only branch in tcp_io_callback; raw peers retain the
+             * legacy plaintext path. */
             if (flat_io_service_add(tcp->service, (intptr_t)fd, FLAT_IO_EVENT_READ,
                                     TCP_PEER_TOKEN | socket_id) != 0) {
                 tcp_peer_unlink_locked(tcp, peer);
@@ -373,6 +779,29 @@ static void tcp_io_callback(void *context, const FlatIoEvent *event) {
             peer = tcp_find_peer(tcp, peer_id);
             if (!peer || peer->closed) { flat_mutex_unlock(&tcp->mutex); return; }
             source_id = peer->source_id;
+            if (peer->tls_transport) {
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+                int tls_rc = peer->tls_handshake_pending
+                    ? tcp_tls_handshake_io_locked(tcp, peer, event->events)
+                    : tcp_tls_application_io_locked(tcp, peer, event->events);
+                if (tls_rc < 0) {
+                    (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+                    tcp_peer_unlink_locked(tcp, peer);
+                    peer->closed = 1;
+                    flat_mutex_unlock(&tcp->mutex);
+                    tcp_peer_free(peer);
+                    (void)tcp_publish_error(tcp, source_id, "tls-handshake", "tls",
+                                            "TLS server handshake or socket I/O failed");
+                    (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+                    return;
+                }
+                flat_mutex_unlock(&tcp->mutex);
+                return;
+#else
+                flat_mutex_unlock(&tcp->mutex);
+                return;
+#endif
+            }
             if (peer->connecting &&
                 (event->events & (FLAT_IO_EVENT_WRITE | FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))) {
                 int connect_error = 0;
@@ -1341,6 +1770,50 @@ int flat_runtime_tcp_send(FlatRuntime *runtime, uint64_t socket_id,
         int rc = (!p->closed && !p->write_closing) ? 0 : -1;
         flat_mutex_unlock(&tcp->mutex); return rc;
     }
+    if (p && p->tls_transport) {
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+        int enc_rc;
+        if (p->closed || p->write_closing || p->tls_handshake_pending ||
+            !p->events_published || p->tls_plain_queued_bytes + length > TCP_PEER_QUEUE_MAX ||
+            p->queued_bytes + p->tls_plain_queued_bytes + length > TCP_PEER_QUEUE_MAX ||
+            tcp->queued_bytes + length > TCP_RUNTIME_QUEUE_MAX) {
+            int rc = p && !p->closed && !p->write_closing ? 1 : -1;
+            flat_mutex_unlock(&tcp->mutex); return rc;
+        }
+        if (flat_tcp_buffer_append(p->tls_plain_output, data, length) != 0) {
+            flat_mutex_unlock(&tcp->mutex); return 1;
+        }
+        p->tls_plain_queued_bytes += length;
+        tcp->queued_bytes += length;
+        enc_rc = tcp_tls_encrypt_pending_locked(tcp, p);
+        if (enc_rc < 0) {
+            uint64_t source = p->source_id;
+            (void)flat_io_service_remove(tcp->service, (intptr_t)p->descriptor);
+            tcp_peer_unlink_locked(tcp, p); p->closed = 1;
+            flat_mutex_unlock(&tcp->mutex); tcp_peer_free(p);
+            (void)tcp_publish_error(tcp, source, "tls-write", "tls", "TLS application encryption failed");
+            (void)tcp_publish_simple(tcp, source, FLAT_SOCKET_EVENT_CLOSE);
+            return -1;
+        }
+        {
+            unsigned wanted = (!p->read_paused && !p->read_eof ? FLAT_IO_EVENT_READ : 0u) |
+                              (p->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u);
+            if (!wanted) wanted = FLAT_IO_EVENT_READ;
+            if (p->registered) {
+                if (flat_io_service_modify(tcp->service, (intptr_t)p->descriptor,
+                        wanted, TCP_PEER_TOKEN | socket_id) != 0) {
+                    flat_mutex_unlock(&tcp->mutex); return -1;
+                }
+            } else if (flat_io_service_add(tcp->service, (intptr_t)p->descriptor,
+                        wanted, TCP_PEER_TOKEN | socket_id) != 0) {
+                flat_mutex_unlock(&tcp->mutex); return -1;
+            } else p->registered = 1;
+        }
+        flat_mutex_unlock(&tcp->mutex); return enc_rc > 0 ? 1 : 0;
+#else
+        flat_mutex_unlock(&tcp->mutex); return -1;
+#endif
+    }
     if (!p || p->closed || p->resolving || p->write_closing || p->queued_bytes + length > TCP_PEER_QUEUE_MAX ||
         tcp->queued_bytes + length > TCP_RUNTIME_QUEUE_MAX) {
         int rc = p && !p->closed && !p->write_closing ? 1 : -1;
@@ -1379,9 +1852,34 @@ int flat_runtime_tcp_shutdown_write(FlatRuntime *runtime, uint64_t socket_id) {
     FlatRuntimeTcp *tcp = flat_runtime_tcp_get(runtime); TcpPeer *p;
     if (!tcp || !socket_id) return -1;
     flat_mutex_lock(&tcp->mutex); p = tcp_find_peer(tcp, socket_id);
-    if (!p || p->closed || p->resolving || p->write_closing) { flat_mutex_unlock(&tcp->mutex); return -1; }
+    if (!p || p->closed || p->resolving || p->write_closing ||
+        (p->tls_transport && (p->tls_handshake_pending || !p->events_published))) {
+        flat_mutex_unlock(&tcp->mutex); return -1;
+    }
     p->write_closing = 1;
-    if (!p->queued_bytes && flat_tcp_socket_shutdown_write(p->descriptor) != 0) {
+    if (p->tls_transport) {
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+        unsigned wanted = (!p->read_eof && !p->read_paused && !p->tls_cipher_paused
+                               ? FLAT_IO_EVENT_READ : 0u) | FLAT_IO_EVENT_WRITE;
+        if (p->registered) {
+            if (flat_io_service_modify(tcp->service, (intptr_t)p->descriptor,
+                    wanted, TCP_PEER_TOKEN | p->id) != 0) {
+                p->write_closing = 0;
+                flat_mutex_unlock(&tcp->mutex); return -1;
+            }
+        } else {
+            if (flat_io_service_add(tcp->service, (intptr_t)p->descriptor,
+                    wanted, TCP_PEER_TOKEN | p->id) != 0) {
+                p->write_closing = 0;
+                flat_mutex_unlock(&tcp->mutex); return -1;
+            }
+            p->registered = 1;
+        }
+#else
+        p->write_closing = 0;
+        flat_mutex_unlock(&tcp->mutex); return -1;
+#endif
+    } else if (!p->queued_bytes && flat_tcp_socket_shutdown_write(p->descriptor) != 0) {
         p->write_closing = 0;
         flat_mutex_unlock(&tcp->mutex); return -1;
     }
@@ -1438,12 +1936,15 @@ void flat_runtime_tcp_event_consumed(FlatRuntimeTcp *tcp, uint64_t source_id) {
     flat_mutex_lock(&tcp->mutex);
     for (peer = tcp->peers; peer; peer = peer->next)
         if (peer->source_id == source_id) break;
-    if (!peer || peer->closed || !peer->read_paused || !peer->pending_receive) {
+    if (!peer || peer->closed ||
+        ((!peer->read_paused || !peer->pending_receive) && !peer->tls_cipher_paused)) {
         flat_mutex_unlock(&tcp->mutex);
         return;
     }
-    publish_rc = tcp_publish_receive(tcp, source_id, peer->pending_receive,
-                                     peer->pending_receive_length, 0);
+    publish_rc = 0;
+    if (peer->read_paused && peer->pending_receive)
+        publish_rc = tcp_publish_receive(tcp, source_id, peer->pending_receive,
+                                         peer->pending_receive_length, 0);
     if (publish_rc == -2) {
         flat_mutex_unlock(&tcp->mutex);
         return; /* another WAIT subscriber still has no capacity */
@@ -1459,11 +1960,52 @@ void flat_runtime_tcp_event_consumed(FlatRuntimeTcp *tcp, uint64_t source_id) {
         (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
         return;
     }
-    free(peer->pending_receive);
-    peer->pending_receive = NULL;
-    peer->pending_receive_length = 0;
-    peer->read_paused = 0;
-    wanted = FLAT_IO_EVENT_READ | (peer->queued_bytes ? FLAT_IO_EVENT_WRITE : 0u);
+    if (peer->pending_receive) {
+        free(peer->pending_receive);
+        peer->pending_receive = NULL;
+        peer->pending_receive_length = 0;
+        peer->read_paused = 0;
+    }
+#if !defined(FLAT_WITH_TLS) || FLAT_WITH_TLS
+    if (peer->tls_transport) {
+        publish_rc = tcp_tls_resume_plain_locked(tcp, peer);
+        if (publish_rc < 0) {
+            (void)flat_io_service_remove(tcp->service, (intptr_t)peer->descriptor);
+            tcp_peer_unlink_locked(tcp, peer);
+            peer->closed = 1;
+            flat_mutex_unlock(&tcp->mutex);
+            tcp_peer_free(peer);
+            (void)tcp_publish_error(tcp, source_id, "receive", "tls",
+                                    "unable to resume buffered TLS plaintext");
+            (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+            return;
+        }
+        if (publish_rc == 1) {
+            flat_mutex_unlock(&tcp->mutex);
+            return; /* another plaintext fragment is waiting for the broker */
+        }
+    }
+#endif
+    wanted = (!peer->read_eof && !peer->tls_cipher_paused ? FLAT_IO_EVENT_READ : 0u) |
+             ((peer->queued_bytes ||
+               (peer->tls_transport && peer->write_closing &&
+                !peer->tls_shutdown_started)) ? FLAT_IO_EVENT_WRITE : 0u);
+    if (!wanted) {
+        if (peer->registered && flat_io_service_remove(tcp->service,
+                (intptr_t)peer->descriptor) != 0) {
+            tcp_peer_unlink_locked(tcp, peer);
+            peer->closed = 1;
+            flat_mutex_unlock(&tcp->mutex);
+            tcp_peer_free(peer);
+            (void)tcp_publish_error(tcp, source_id, "receive", "io",
+                                    "unable to pause TLS peer readiness");
+            (void)tcp_publish_simple(tcp, source_id, FLAT_SOCKET_EVENT_CLOSE);
+            return;
+        }
+        peer->registered = 0;
+        flat_mutex_unlock(&tcp->mutex);
+        return;
+    }
     if (peer->registered) {
         if (flat_io_service_modify(tcp->service, (intptr_t)peer->descriptor,
                                    wanted, TCP_PEER_TOKEN | peer->id) != 0) {

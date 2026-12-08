@@ -18,6 +18,8 @@ struct FlatTlsConnection {
     BIO *read_bio;
     BIO *write_bio;
     FlatTlsState state;
+    int shutdown_started;
+    int peer_close_notify_received;
     char error[256];
 };
 
@@ -175,6 +177,11 @@ static FlatTlsResult tls_map_result(FlatTlsConnection *connection, int rc,
     int error = SSL_get_error(connection->ssl, rc);
     if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE)
         return FLAT_TLS_WANT_IO;
+    if (error == SSL_ERROR_ZERO_RETURN) {
+        connection->peer_close_notify_received = 1;
+        connection->state = FLAT_TLS_STATE_CLOSING;
+        return FLAT_TLS_DONE;
+    }
     connection->state = FLAT_TLS_STATE_FAILED;
     tls_error(connection->error, sizeof connection->error, operation);
     return FLAT_TLS_ERROR;
@@ -230,7 +237,10 @@ FlatTlsResult flat_tls_write_plaintext(FlatTlsConnection *connection,
     int rc;
     if (written) *written = 0;
     if (!connection || !connection->ssl || !written || (!data && length) ||
-        connection->state != FLAT_TLS_STATE_OPEN) return FLAT_TLS_ERROR;
+        (connection->state != FLAT_TLS_STATE_OPEN &&
+         !(connection->state == FLAT_TLS_STATE_CLOSING &&
+           connection->peer_close_notify_received && !connection->shutdown_started)))
+        return FLAT_TLS_ERROR;
     ERR_clear_error();
     rc = SSL_write_ex(connection->ssl, data, length, &n);
     if (rc == 1) { *written = n; return FLAT_TLS_DONE; }
@@ -244,11 +254,51 @@ FlatTlsResult flat_tls_read_plaintext(FlatTlsConnection *connection,
     int rc;
     if (read_bytes) *read_bytes = 0;
     if (!connection || !connection->ssl || !buffer || !capacity || !read_bytes ||
-        connection->state != FLAT_TLS_STATE_OPEN) return FLAT_TLS_ERROR;
+        (connection->state != FLAT_TLS_STATE_OPEN &&
+         !(connection->state == FLAT_TLS_STATE_CLOSING &&
+           connection->shutdown_started && !connection->peer_close_notify_received)))
+        return FLAT_TLS_ERROR;
     ERR_clear_error();
     rc = SSL_read_ex(connection->ssl, buffer, capacity, &n);
     if (rc == 1) { *read_bytes = n; return FLAT_TLS_DONE; }
     return tls_map_result(connection, rc, "tls.read");
+}
+
+FlatTlsResult flat_tls_shutdown(FlatTlsConnection *connection) {
+    int rc;
+    if (!connection || !connection->ssl ||
+        connection->state == FLAT_TLS_STATE_FAILED ||
+        connection->state == FLAT_TLS_STATE_HANDSHAKE)
+        return FLAT_TLS_ERROR;
+    if (connection->state == FLAT_TLS_STATE_CLOSED) return FLAT_TLS_DONE;
+    connection->shutdown_started = 1;
+    ERR_clear_error();
+    rc = SSL_shutdown(connection->ssl);
+    if (rc == 1) {
+        connection->state = FLAT_TLS_STATE_CLOSED;
+        return FLAT_TLS_DONE;
+    }
+    if (rc == 0) {
+        connection->state = FLAT_TLS_STATE_CLOSING;
+        return FLAT_TLS_WANT_IO; /* local close_notify sent; await peer notify */
+    }
+    connection->state = FLAT_TLS_STATE_CLOSING;
+    return tls_map_result(connection, rc, "tls.shutdown");
+}
+
+int flat_tls_feed_eof(FlatTlsConnection *connection) {
+    if (!connection || !connection->read_bio ||
+        connection->state == FLAT_TLS_STATE_FAILED) return -1;
+    BIO_set_mem_eof_return(connection->read_bio, 0);
+    return 0;
+}
+
+int flat_tls_shutdown_started(const FlatTlsConnection *connection) {
+    return connection ? connection->shutdown_started : 0;
+}
+
+int flat_tls_peer_close_notify_received(const FlatTlsConnection *connection) {
+    return connection ? connection->peer_close_notify_received : 0;
 }
 
 size_t flat_tls_connection_pending_input(const FlatTlsConnection *connection) {

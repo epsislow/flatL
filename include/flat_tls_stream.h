@@ -25,6 +25,13 @@ void flat_tls_stream_destroy(FlatTlsStream *stream);
 int flat_tls_stream_feed(FlatTlsStream *stream, const void *data, size_t length);
 /* Advance handshake/decryption without blocking. WANT_IO is normal. */
 FlatTlsResult flat_tls_stream_pump(FlatTlsStream *stream);
+/* Start a graceful TLS shutdown; generated close_notify bytes are available
+ * through drain(). Further application writes are rejected. */
+FlatTlsResult flat_tls_stream_shutdown(FlatTlsStream *stream);
+/* Signal TCP EOF after feeding all bytes read before EOF. */
+int flat_tls_stream_feed_eof(FlatTlsStream *stream);
+/* True after an authenticated peer close_notify (read half closed). */
+int flat_tls_stream_peer_closed(const FlatTlsStream *stream);
 /* Queue plaintext for encryption. Returns DONE, WANT_IO (bounded backpressure),
  * or ERROR. Partial writes are reported through written. */
 FlatTlsResult flat_tls_stream_write(FlatTlsStream *stream, const void *data,
@@ -35,6 +42,8 @@ int flat_tls_stream_read(FlatTlsStream *stream, void *buffer, size_t capacity,
 int flat_tls_stream_drain(FlatTlsStream *stream, void *buffer, size_t capacity,
                           size_t *written);
 size_t flat_tls_stream_pending_ciphertext(const FlatTlsStream *stream);
+/* Number of decrypted application bytes waiting for the runtime to publish. */
+size_t flat_tls_stream_pending_plaintext(const FlatTlsStream *stream);
 FlatTlsState flat_tls_stream_state(const FlatTlsStream *stream);
 const char *flat_tls_stream_last_error(const FlatTlsStream *stream);
 

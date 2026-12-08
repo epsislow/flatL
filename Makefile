@@ -295,6 +295,22 @@ VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtim
           src/common/flat_io_ctx.c src/common/flat_memstream.c \
           $(STR_SRC) $(NATIVE_VM_SRC)
 
+# Native TLS transport is backed by OpenSSL. Set tls=0 to build without the
+# TLS transport (the WASM build always uses tls=0 and its browser WebSocket path).
+tls ?= 1
+ifeq ($(tls),1)
+TLS_CFLAGS := $(shell pkg-config --cflags openssl 2>/dev/null)
+TLS_LIBS := $(shell pkg-config --libs openssl 2>/dev/null)
+ifeq ($(strip $(TLS_LIBS)),)
+$(error TLS is enabled (tls=1) but OpenSSL was not found by pkg-config; install OpenSSL development files or build with tls=0)
+endif
+CPPFLAGS += -DFLAT_WITH_TLS=1 $(TLS_CFLAGS)
+VM_SRC += src/tls/flat_tls.c src/tls/flat_tls_stream.c
+VM_EXTRA_LIBS += $(TLS_LIBS)
+else
+CPPFLAGS += -DFLAT_WITH_TLS=0
+endif
+
 # Reuse the native VM/runtime objects across the many C integration harnesses.
 # Each harness still compiles and links its own test source; only the identical
 # FB/VM/platform translation units are shared. The config stamp invalidates the
@@ -2465,3 +2481,19 @@ test-tls-publication-flush-barrier:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/011_publication_flush_barrier/runtime_tls_publication_barrier_test.c src/tls/flat_runtime_tls_runtime.c $(LDFLAGS)
 	$(TEST_BIN)
+
+# Bidirectional TLS application records through the bounded stream adapter.
+.PHONY: test-tls-application-records
+test-tls-application-records:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/012_application_records/tls_application_records_test.c src/tls/flat_tls.c src/tls/flat_tls_stream.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem
+
+# TLS close_notify exchange and strict handling of transport EOF without notify.
+.PHONY: test-tls-shutdown
+test-tls-shutdown:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@pkg-config --exists openssl || (echo "OpenSSL development package is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o $(TEST_BIN) test/cases/tls/013_shutdown/tls_shutdown_test.c src/tls/flat_tls.c src/tls/flat_tls_stream.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem

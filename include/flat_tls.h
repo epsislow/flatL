@@ -62,6 +62,13 @@ FlatTlsResult flat_tls_write_plaintext(FlatTlsConnection *connection,
 FlatTlsResult flat_tls_read_plaintext(FlatTlsConnection *connection,
                                       void *buffer, size_t capacity,
                                       size_t *read_bytes);
+/* Begin/advance the TLS close_notify exchange. Nonblocking; WANT_IO is normal. */
+FlatTlsResult flat_tls_shutdown(FlatTlsConnection *connection);
+/* Mark transport EOF after all previously received ciphertext has been fed.
+ * EOF without a peer close_notify is reported as a TLS error by subsequent I/O. */
+int flat_tls_feed_eof(FlatTlsConnection *connection);
+int flat_tls_shutdown_started(const FlatTlsConnection *connection);
+int flat_tls_peer_close_notify_received(const FlatTlsConnection *connection);
 size_t flat_tls_connection_pending_input(const FlatTlsConnection *connection);
 FlatTlsState flat_tls_connection_state(const FlatTlsConnection *connection);
 const char *flat_tls_connection_version(const FlatTlsConnection *connection);
