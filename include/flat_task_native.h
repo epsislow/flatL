@@ -204,10 +204,10 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_at_store)(void *user, uint64_t task_id, uint64_t id, int64_t value);
     int (*sync_at_add)(void *user, uint64_t task_id, uint64_t id, int64_t delta,
                        int64_t *out_value);
-    int (*sync_at_exchange)(void *user, uint64_t task_id, uint64_t id, int64_t value,
+    int (*sync_at_swap)(void *user, uint64_t task_id, uint64_t id, int64_t value,
                             int64_t *out_previous);
-    int (*sync_at_compare_exchange)(void *user, uint64_t task_id, uint64_t id,
-                                    int64_t expected, int64_t desired, int *out_exchanged);
+    int (*sync_at_swap_if)(void *user, uint64_t task_id, uint64_t id,
+                                    int64_t expected, int64_t desired, int *out_swapped);
     int (*sync_at_close)(void *user, uint64_t task_id, uint64_t id);
     int (*socket_supported)(void *user);
     int (*socket_connect)(void *user, const char *url, long connect_timeout_ms,

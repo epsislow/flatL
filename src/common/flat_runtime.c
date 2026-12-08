@@ -1959,8 +1959,8 @@ static int runtime_task_native_sync_at_create(void *user, uint64_t task_id, int6
 static int runtime_task_native_sync_at_load(void *user, uint64_t task_id, uint64_t id, int64_t *out_value);
 static int runtime_task_native_sync_at_store(void *user, uint64_t task_id, uint64_t id, int64_t value);
 static int runtime_task_native_sync_at_add(void *user, uint64_t task_id, uint64_t id, int64_t delta, int64_t *out_value);
-static int runtime_task_native_sync_at_exchange(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous);
-static int runtime_task_native_sync_at_compare_exchange(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_exchanged);
+static int runtime_task_native_sync_at_swap(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous);
+static int runtime_task_native_sync_at_swap_if(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_exchanged);
 static int runtime_task_native_sync_at_close(void *user, uint64_t task_id, uint64_t id);
 static void runtime_waitgroup_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task);
 static void runtime_once_task_finished_locked(FlatRuntime *runtime, FlatTaskRecord *task);
@@ -3755,8 +3755,8 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.sync_at_load = runtime_task_native_sync_at_load;
     bridge.sync_at_store = runtime_task_native_sync_at_store;
     bridge.sync_at_add = runtime_task_native_sync_at_add;
-    bridge.sync_at_exchange = runtime_task_native_sync_at_exchange;
-    bridge.sync_at_compare_exchange = runtime_task_native_sync_at_compare_exchange;
+    bridge.sync_at_swap = runtime_task_native_sync_at_swap;
+    bridge.sync_at_swap_if = runtime_task_native_sync_at_swap_if;
     bridge.sync_at_close = runtime_task_native_sync_at_close;
     bridge.socket_supported = runtime_task_native_socket_supported;
     bridge.socket_connect = runtime_task_native_socket_connect;
@@ -6860,7 +6860,7 @@ static int runtime_task_native_sync_at_add(void *user, uint64_t task_id, uint64_
     runtime_unlock(runtime); return rc;
 }
 
-static int runtime_task_native_sync_at_exchange(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous) {
+static int runtime_task_native_sync_at_swap(void *user, uint64_t task_id, uint64_t id, int64_t value, int64_t *out_previous) {
     FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
     if (!runtime || !task_id || !id || !out_previous) return -1;
     runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
@@ -6870,13 +6870,13 @@ static int runtime_task_native_sync_at_exchange(void *user, uint64_t task_id, ui
     runtime_unlock(runtime); return rc;
 }
 
-static int runtime_task_native_sync_at_compare_exchange(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_exchanged) {
+static int runtime_task_native_sync_at_swap_if(void *user, uint64_t task_id, uint64_t id, int64_t expected, int64_t desired, int *out_swapped) {
     FlatRuntime *runtime = (FlatRuntime *)user; FlatRuntimeAtomic *item; int rc = -1;
-    if (!runtime || !task_id || !id || !out_exchanged) return -1;
+    if (!runtime || !task_id || !id || !out_swapped) return -1;
     runtime_lock(runtime); item = runtime_find_atomic_locked(runtime, id);
     if (runtime_atomic_task_valid_locked(runtime, task_id) && item) {
-        *out_exchanged = item->value == expected;
-        if (*out_exchanged) item->value = desired;
+        *out_swapped = item->value == expected;
+        if (*out_swapped) item->value = desired;
         rc = 0;
     }
     runtime_unlock(runtime); return rc;

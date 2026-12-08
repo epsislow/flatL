@@ -68,8 +68,8 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_SYNC_AT_LOAD) return flat_native_sync_at_load(ctx);
     if (id == FLAT_NATIVE_SYNC_AT_STORE) return flat_native_sync_at_store(ctx);
     if (id == FLAT_NATIVE_SYNC_AT_ADD) return flat_native_sync_at_add(ctx);
-    if (id == FLAT_NATIVE_SYNC_AT_EXCHANGE) return flat_native_sync_at_exchange(ctx);
-    if (id == FLAT_NATIVE_SYNC_AT_COMPARE_EXCHANGE) return flat_native_sync_at_compare_exchange(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_SWAP) return flat_native_sync_at_swap(ctx);
+    if (id == FLAT_NATIVE_SYNC_AT_SWAP_IF) return flat_native_sync_at_swap_if(ctx);
     if (id == FLAT_NATIVE_SYNC_AT_CLOSE) return flat_native_sync_at_close(ctx);
     if (id == FLAT_NATIVE_MQ_CREATE) return flat_native_mq_create(ctx);
     if (id == FLAT_NATIVE_MQ_TRY_SEND) return flat_native_mq_try_send(ctx);

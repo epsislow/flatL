@@ -410,3 +410,37 @@ through the FlatL API while a real TCP peer deliberately stalls the TLS
 handshake, hostname-verification failure against a real TLS listener, and the
 synchronous failure caused by an invalid CA path. Run it with
 `bin/run_tests 'tls[20]'`.
+
+## Public client examples
+
+The runnable examples under `examples/tls/` cover the public client API:
+
+- `client_echo.fl` connects using the configured system trust store. Configure
+  the endpoint and run it in a host that owns and schedules a native
+  `FlatRuntime`; the remote endpoint must echo the submitted plaintext.
+- `client_private_ca.fl` demonstrates the fifth `caFile` argument. The path
+  names a PEM CA bundle on the host filesystem; it is not a FlatL file handle.
+  Place the bundle at `certs/private-ca.pem` relative to the process working
+  directory, or change the example path. The endpoint must present a
+  certificate chaining to that CA and matching `peerHostname`.
+- `client_reconnect.fl` demonstrates bounded application-managed reconnect.
+  Each attempt calls `tls.connect()` again and receives a new `socketId` and
+  peer event source. Reconnection is not automatic inside the TLS transport.
+  The sample makes two attempts and expects the service to close each
+  connection or otherwise reach a terminal `close` event. Adjust the retry
+  count, delay, endpoint, and request for the application protocol.
+
+All examples subscribe to the peer's `open`, `receive`, `error`, and `close`
+source events. They use the existing TCP socket API for plaintext and abortive
+cleanup. For an orderly TLS write-side shutdown, call
+`sockets.tcpShutdownWrite(socketId)`; the runtime flushes pending plaintext,
+TLS ciphertext, and `close_notify` before shutting down the TCP write side.
+
+Compile all three public client examples with:
+
+```sh
+bin/flc -o /tmp/tls-client-system-trust.fb examples/tls/client_echo.fl
+bin/flc -o /tmp/tls-client-private-ca.fb examples/tls/client_private_ca.fl
+bin/flc -o /tmp/tls-client-reconnect.fb examples/tls/client_reconnect.fl
+bin/run_tests 'tls[19-21]'
+```

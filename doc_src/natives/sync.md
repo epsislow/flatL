@@ -40,7 +40,7 @@ contract, scheduling behavior, failure handling and examples.
 | Read/Write Lock (`rw`) | `sync.rwCreate()`, `sync.rwReadLock(id)`, `sync.rwTryReadLock(id)`, `sync.rwReadUnlock(id)`, `sync.rwWriteLock(id)`, `sync.rwTryWriteLock(id)`, `sync.rwWriteUnlock(id)`, `sync.rwState(id)`, `sync.rwRecover(id)`, `sync.rwClose(id)` | Shared readers or one exclusive writer, with FIFO scheduling and poison recovery |
 | WaitGroup (`wg`) | `sync.wgCreate()`, `sync.wgAdd(id, taskIds)`, `sync.wgClose(id)`, `sync.wgWait(id)` | Wait for a registered fixed set of tasks to become terminal |
 | Once (`oc`) | `sync.ocCreate()`, `sync.ocRun(id, #initializer)`, `sync.ocClose(id)` | Run one successful initializer once per handle; failed initialization may be retried |
-| Atomic (`at`) | `sync.atCreate(value)`, `sync.atLoad(id)`, `sync.atStore(id, value)`, `sync.atAdd(id, delta)`, `sync.atExchange(id, value)`, `sync.atCompareExchange(id, expected, desired)`, `sync.atClose(id)` | Runtime-owned sequentially consistent signed 64-bit atomic values |
+| Atomic (`at`) | `sync.atCreate(value)`, `sync.atLoad(id)`, `sync.atStore(id, value)`, `sync.atAdd(id, delta)`, `sync.atSwap(id, value)`, `sync.atSwapIf(id, expected, desired)`, `sync.atClose(id)` | Runtime-owned sequentially consistent signed 64-bit atomic values |
 | Barrier (`br`) | `sync.brCreate(taskIds)`, `sync.brWait(id)`, `sync.brGen(id)`, `sync.brState(id)`, `sync.brClose(id)` | Fixed-cohort reusable rendezvous with permanent BROKEN state on participant loss |
 
 ## Functions
@@ -476,8 +476,8 @@ sync.atCreate(initialValue) -> atomicId
 sync.atLoad(atomicId) -> s64
 sync.atStore(atomicId, value) -> BOOL
 sync.atAdd(atomicId, delta) -> s64  # new value
-sync.atExchange(atomicId, value) -> s64  # previous value
-sync.atCompareExchange(atomicId, expected, desired) -> BOOL
+sync.atSwap(atomicId, value) -> s64  # previous value
+sync.atSwapIf(atomicId, expected, desired) -> BOOL
 sync.atClose(atomicId) -> BOOL
 ```
 
@@ -488,10 +488,10 @@ sync.atClose(atomicId) -> BOOL
   are rejected. The atomic value itself always has signed `s64` semantics.
 - `atLoad` returns the current value. `atStore` replaces it and returns
   `true`. `atAdd` atomically adds the delta and returns the new value.
-  `atExchange` replaces the value and returns the previous value.
-- `atCompareExchange` compares against `expected`; when equal it stores
+  `atSwap` replaces the value and returns the previous value.
+- `atSwapIf` compares against `expected`; when equal it stores
   `desired` and returns `true`, otherwise it leaves the value unchanged and
-  returns `false`. It is a strong compare-exchange (no spurious failure).
+  returns `false`. It is a strong conditional swap (no spurious failure).
 - Addition is checked. An operation that would exceed `INT64_MIN` or
   `INT64_MAX` raises `sync.atAdd.overflow` and leaves the stored value
   unchanged. There is no wrapping or saturation.
@@ -509,8 +509,8 @@ sync.atClose(atomicId) -> BOOL
 
 Important PANIC identifiers include `sync.atCreate.args`,
 `sync.atLoad.args`, `sync.atStore.args`, `sync.atAdd.args`,
-`sync.atAdd.overflow`, `sync.atExchange.args`,
-`sync.atCompareExchange.args`, `sync.atClose.args` and
+`sync.atAdd.overflow`, `sync.atSwap.args`,
+`sync.atSwapIf.args`, `sync.atClose.args` and
 `sync.at.handle.invalid`.
 
 See [Plan 147](../../plans/147_SYNC_ATOMIC_IMPLEMENTATION.md) for the

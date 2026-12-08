@@ -30,13 +30,26 @@ static int get_number(FlatRuntime *runtime, const char *name, double *out) {
     flat_coll_destroy(coll); flat_pool_destroy(pool); return rc;
 }
 
+static int get_bool(FlatRuntime *runtime, const char *name, int *out) {
+    FlatCollectionPool *coll = flat_coll_create();
+    FlatStringPool *pool = flat_pool_create();
+    FlatValue value;
+    int rc = -1;
+    memset(&value, 0, sizeof value);
+    if (coll && pool && flat_runtime_channel_var(runtime, 1, 0, name, coll, pool, NULL, &value) == 0 &&
+        value.tag == VAL_BOOL) { *out = value.u.boolean != 0; rc = 0; }
+    if (coll && pool) flat_value_release(coll, pool, &value);
+    flat_coll_destroy(coll); flat_pool_destroy(pool); return rc;
+}
+
 static int run_program(const FlatBytecode *bc, int worker_mode) {
     FlatRuntime *runtime = flat_runtime_create(NULL);
     size_t i;
     FlatTaskId root = 0;
     uint64_t turns = 0;
     int rc = -1, joined = 0;
-    double stored = 0, added = 0, exchanged = 0, final_value = 0, concurrent_total = 0;
+    double stored = 0, added = 0, swapped = 0, final_value = 0, concurrent_total = 0;
+    int swap_if_ok = 0, swap_if_miss = 1;
     FlatVmResult result;
     memset(&result, 0, sizeof result);
     if (!runtime || flat_runtime_task_create(runtime, bc, NULL, &root) != 0 || root != 1 ||
@@ -56,11 +69,14 @@ static int run_program(const FlatBytecode *bc, int worker_mode) {
     } else if (flat_runtime_schedule(runtime, 1, 0, &turns) != 0 ||
                flat_runtime_task_state(runtime, 1) != FLAT_TASK_COMPLETED) goto done;
     if (get_number(runtime, "stored", &stored) != 0 || get_number(runtime, "added", &added) != 0 ||
-        get_number(runtime, "exchanged", &exchanged) != 0 || get_number(runtime, "final_value", &final_value) != 0 ||
+        get_number(runtime, "swapped", &swapped) != 0 || get_number(runtime, "final_value", &final_value) != 0 ||
         get_number(runtime, "concurrent_total", &concurrent_total) != 0 ||
-        stored != 5 || added != 3 || exchanged != 3 || final_value != 20 || concurrent_total != 1000) {
-        fprintf(stderr, "Atomic result mismatch worker=%d stored=%.0f added=%.0f exchanged=%.0f final=%.0f concurrent=%.0f\n",
-                worker_mode, stored, added, exchanged, final_value, concurrent_total);
+        get_bool(runtime, "swap_if_ok", &swap_if_ok) != 0 ||
+        get_bool(runtime, "swap_if_miss", &swap_if_miss) != 0 ||
+        stored != 5 || added != 3 || swapped != 3 || !swap_if_ok || swap_if_miss ||
+        final_value != 20 || concurrent_total != 1000) {
+        fprintf(stderr, "Atomic result mismatch worker=%d stored=%.0f added=%.0f swapped=%.0f swap_if_ok=%d swap_if_miss=%d final=%.0f concurrent=%.0f\n",
+                worker_mode, stored, added, swapped, swap_if_ok, swap_if_miss, final_value, concurrent_total);
         goto done;
     }
     rc = 0;

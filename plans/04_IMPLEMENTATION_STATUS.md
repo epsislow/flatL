@@ -5089,3 +5089,15 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   compilation/browser execution remains to be verified on the user's toolchain.
 - Remaining native cancellation work: raw TCP/UDP, WebSocket, and DNS resolver
   operations require transport-specific interruption/ownership contracts.
+
+## Archive 758 — Sync Atomic Swap API naming
+
+- Renamed the public atomic replacement operations to `sync.atSwap(id, value)`
+  and `sync.atSwapIf(id, expected, desired)`. `atSwap` returns the previous
+  value; `atSwapIf` returns BOOL and only stores `desired` on a match.
+- Updated the native registry, native IDs, dispatch, handlers, runtime bridge,
+  diagnostics, and normative sync documentation. The former names are no
+  longer registered.
+- Strengthened `sync#006` to assert both `atSwapIf` outcomes and the old-value
+  result from `atSwap` in cooperative and native-worker modes.
+- See [Plan 198](198_SYNC_ATOMIC_SWAP_NAMING.md).

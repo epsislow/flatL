@@ -1,0 +1,137 @@
+-- Native FlatL TLS client using an application-supplied private CA bundle.
+-- Change host, port, peerHostname, and CA path to match your TLS endpoint.
+use native tls
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  socketId = tls.connect('service.example.test', 8443, 10000, 'service.example.test', 'certs/private-ca.pem')
+  peerSource = sockets.tcpPeerSource(socketId)
+  state = channel.create()
+  channel.set(state, 'opened', false)
+  channel.set(state, 'response', '')
+  channel.set(state, 'error', '')
+
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, state)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError, state)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose, state)
+
+  ticks = 0
+  jump #wait_open
+
+#wait_open
+  opened = channel.var(state, 'opened')
+  opened == true #.ready
+  jump #send_payload
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.open_failed
+  jump #connection_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 500 #.open_wait_more
+  jump #connection_failed
+
+#or.#wait_open.ready
+  jump #send_payload
+
+#or.#wait_open.open_failed
+  jump #connection_failed
+
+#or.#wait_open.open_wait_more
+  task.sleep(10)
+  jump #wait_open
+
+#send_payload
+  payload = 'hello over private-CA verified TLS from FlatL'
+  sent = sockets.tcpSend(socketId, payload)
+  sent == true #.queued
+  jump #wait_echo
+
+#or.#send_payload.queued
+  jump #send_failed
+
+#wait_echo
+  response = channel.var(state, 'response')
+  response == payload #.received
+  jump #success
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.echo_failed
+  jump #connection_failed
+  math.calc('ticks + 1') -> ticks
+  ticks < 500 #.echo_wait_more
+  jump #connection_failed
+
+#or.#wait_echo.received
+  jump #success
+
+#or.#wait_echo.echo_failed
+  jump #connection_failed
+
+#or.#wait_echo.echo_wait_more
+  task.sleep(10)
+  jump #wait_echo
+
+#success
+  io.outln('TLS echo received and verified with private CA')
+  ? sockets.tcpClose(socketId)
+  jump #cleanup
+
+#connection_failed
+  io.outln('TLS connection failed:')
+  io.outln(channel.var(state, 'error'))
+  ? sockets.tcpClose(socketId)
+  jump #cleanup_failed
+
+#send_failed
+  io.outln('TLS send failed or outbound queue is full')
+  ? sockets.tcpClose(socketId)
+  jump #cleanup_failed
+
+#cleanup
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state) -> destroyed
+  destroyed == true #.cleanup_done
+  OK
+
+#or.#cleanup.cleanup_done
+  task.sleep(10)
+  jump #cleanup
+
+#cleanup_failed
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state) -> destroyed
+  destroyed == true #.cleanup_failed_done
+  FAIL
+
+#or.#cleanup_failed.cleanup_failed_done
+  task.sleep(10)
+  jump #cleanup_failed
+
+#onOpen(event, state)
+  channel.set(state, 'opened', true)
+  OK
+
+#onReceive(event, state)
+  data = channel.var(state, 'response')
+  data = str.concat(data, event.data)
+  channel.set(state, 'response', data)
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event.message)
+  OK
+
+#onClose(event, state)
+  channel.set(state, 'closed', true)
+  OK
+
+-- caFile is a filesystem path to a PEM CA bundle, not a filePointer ID.
+-- The file is loaded internally when the TLS client context is created.

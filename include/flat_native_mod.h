@@ -459,8 +459,8 @@ int flat_native_sync_at_create(FlatNativeCtx *ctx);
 int flat_native_sync_at_load(FlatNativeCtx *ctx);
 int flat_native_sync_at_store(FlatNativeCtx *ctx);
 int flat_native_sync_at_add(FlatNativeCtx *ctx);
-int flat_native_sync_at_exchange(FlatNativeCtx *ctx);
-int flat_native_sync_at_compare_exchange(FlatNativeCtx *ctx);
+int flat_native_sync_at_swap(FlatNativeCtx *ctx);
+int flat_native_sync_at_swap_if(FlatNativeCtx *ctx);
 int flat_native_sync_at_close(FlatNativeCtx *ctx);
 
 int flat_native_mq_create(FlatNativeCtx *ctx);

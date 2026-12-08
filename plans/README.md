@@ -339,3 +339,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [172 — TLS Explicit Handler Handshake Contract](172_TLS_EXPLICIT_HANDLER_HANDSHAKE_CONTRACT.md)
 
 - [177 — TLS Server Handshake I/O Pump](177_TLS_SERVER_HANDSHAKE_IO_PUMP.md)
+- [198 — Sync Atomic Swap API naming](198_SYNC_ATOMIC_SWAP_NAMING.md): replaces the verbose public `atExchange` / `atCompareExchange` names with `atSwap` / `atSwapIf`, preserving atomic semantics and adding explicit return-value assertions.

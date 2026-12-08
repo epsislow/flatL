@@ -1,0 +1,103 @@
+-- Native FlatL TLS client with bounded reconnect after a terminal close.
+-- The remote endpoint should accept a request and close the connection (or
+-- otherwise close it) so the example can demonstrate a second connection.
+-- Reconnection is application policy: each attempt creates a new socketId.
+use native tls
+use native sockets
+use native task
+use native channel
+use native math
+
+#main
+  attempt = 0
+  jump #connect_again
+
+#connect_again
+  math.calc('attempt + 1') -> attempt
+  state = channel.create()
+  channel.set(state, 'opened', false)
+  channel.set(state, 'closed', false)
+  channel.set(state, 'response', '')
+  channel.set(state, 'error', '')
+
+  -- A fresh TLS connection is created for every attempt.
+  socketId = tls.connect('service.example.test', 443, 8000, 'service.example.test')
+  peerSource = sockets.tcpPeerSource(socketId)
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onOpen, state, socketId)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onError, state)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onClose, state)
+
+  ticks = 0
+  jump #wait_terminal
+
+#wait_terminal
+  closed = channel.var(state, 'closed')
+  closed == true #.terminal
+  jump #attempt_finished
+  math.calc('ticks + 1') -> ticks
+  ticks < 1000 #.wait_more
+  jump #attempt_timeout
+
+#or.#wait_terminal.terminal
+  jump #attempt_finished
+
+#or.#wait_terminal.wait_more
+  task.sleep(10)
+  jump #wait_terminal
+
+#attempt_timeout
+  io.outln('TLS attempt timed out; aborting before reconnect')
+  ? sockets.tcpClose(socketId)
+  task.sleep(50)
+  jump #attempt_finished
+
+#attempt_finished
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  ? channel.destroy(state) -> destroyed
+  destroyed == true #.state_destroyed
+  jump #cleanup_failed
+
+#or.#attempt_finished.state_destroyed
+  jump #retry_decision
+
+#cleanup_failed
+  io.outln('TLS reconnect example could not clean up attempt state')
+  FAIL
+
+#retry_decision
+  attempt < 2 #.retry
+  jump #finished
+
+#or.#retry_decision.retry
+  io.outln('TLS connection closed; reconnecting')
+  task.sleep(250)
+  jump #connect_again
+
+#finished
+  io.outln('TLS reconnect example completed')
+  OK
+
+#onOpen(event, state, socketId)
+  channel.set(state, 'opened', true)
+  sent = sockets.tcpSend(socketId, 'hello from FlatL reconnect example')
+  OK
+
+#onReceive(event, state)
+  response = channel.var(state, 'response')
+  response = str.concat(response, event.data)
+  channel.set(state, 'response', response)
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event.message)
+  io.outln('TLS connection error:')
+  io.outln(event.message)
+  OK
+
+#onClose(event, state)
+  channel.set(state, 'closed', true)
+  OK

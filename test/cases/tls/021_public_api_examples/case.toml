@@ -1,0 +1,6 @@
+suite = "tls"
+id = 21
+desc = "public tls.connect system trust, private CA, and reconnect examples compile"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/tls_client_system_trust.fb {root}/examples/tls/client_echo.fl && {root}/bin/flc -o {tmp}/tls_client_private_ca.fb {root}/examples/tls/client_private_ca.fl && {root}/bin/flc -o {tmp}/tls_client_reconnect.fb {root}/examples/tls/client_reconnect.fl"
+expect_exit = 0

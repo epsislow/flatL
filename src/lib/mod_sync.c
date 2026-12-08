@@ -1020,44 +1020,44 @@ int flat_native_sync_at_add(FlatNativeCtx *ctx) {
     flat_number_set_whole_i64(ctx->out, value); *ctx->io_status = FLAT_IO_OK; return 0;
 }
 
-int flat_native_sync_at_exchange(FlatNativeCtx *ctx) {
+int flat_native_sync_at_swap(FlatNativeCtx *ctx) {
     char *copy = NULL, *id_expr, *value_expr; uint64_t id = 0; int64_t value = 0, previous = 0;
     int rc;
     if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
-        !ctx->task_bridge->sync_at_exchange || !ctx->inner) return sync_fail(ctx, "sync.atExchange.args");
-    copy = (char *)malloc(strlen(ctx->inner) + 1); if (!copy) return sync_fail(ctx, "sync.atExchange.memory");
+        !ctx->task_bridge->sync_at_swap || !ctx->inner) return sync_fail(ctx, "sync.atSwap.args");
+    copy = (char *)malloc(strlen(ctx->inner) + 1); if (!copy) return sync_fail(ctx, "sync.atSwap.memory");
     strcpy(copy, ctx->inner); rc = sync_split_two(copy, &id_expr, &value_expr);
     if (rc != 0 || sync_at_parse_id_value(ctx, id_expr, value_expr, &id, &value) != 0) {
-        free(copy); return sync_fail(ctx, "sync.atExchange.args");
+        free(copy); return sync_fail(ctx, "sync.atSwap.args");
     }
     free(copy);
-    if (ctx->task_bridge->sync_at_exchange(ctx->task_bridge->user,
+    if (ctx->task_bridge->sync_at_swap(ctx->task_bridge->user,
             ctx->task_bridge->task_id, id, value, &previous) != 0)
         return sync_fail(ctx, "sync.at.handle.invalid");
     flat_number_set_whole_i64(ctx->out, previous); *ctx->io_status = FLAT_IO_OK; return 0;
 }
 
-int flat_native_sync_at_compare_exchange(FlatNativeCtx *ctx) {
+int flat_native_sync_at_swap_if(FlatNativeCtx *ctx) {
     char *copy = NULL, *id_expr, *expected_expr, *desired_expr;
-    uint64_t id = 0; int64_t expected = 0, desired = 0; int exchanged = 0;
+    uint64_t id = 0; int64_t expected = 0, desired = 0; int did_swap = 0;
     int rc;
     if (!ctx || !ctx->out || !ctx->io_status || !sync_require_bridge(ctx) ||
-        !ctx->task_bridge->sync_at_compare_exchange || !ctx->inner)
-        return sync_fail(ctx, "sync.atCompareExchange.args");
+        !ctx->task_bridge->sync_at_swap_if || !ctx->inner)
+        return sync_fail(ctx, "sync.atSwapIf.args");
     copy = (char *)malloc(strlen(ctx->inner) + 1);
-    if (!copy) return sync_fail(ctx, "sync.atCompareExchange.memory");
+    if (!copy) return sync_fail(ctx, "sync.atSwapIf.memory");
     strcpy(copy, ctx->inner);
     rc = sync_split_three(copy, &id_expr, &expected_expr, &desired_expr);
     if (rc != 0 || sync_parse_id_expr(ctx, id_expr, &id) != 0 ||
         sync_parse_i64_expr(ctx, expected_expr, &expected) != 0 ||
         sync_parse_i64_expr(ctx, desired_expr, &desired) != 0) {
-        free(copy); return sync_fail(ctx, "sync.atCompareExchange.args");
+        free(copy); return sync_fail(ctx, "sync.atSwapIf.args");
     }
     free(copy);
-    if (ctx->task_bridge->sync_at_compare_exchange(ctx->task_bridge->user,
-            ctx->task_bridge->task_id, id, expected, desired, &exchanged) != 0)
+    if (ctx->task_bridge->sync_at_swap_if(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, id, expected, desired, &did_swap) != 0)
         return sync_fail(ctx, "sync.at.handle.invalid");
-    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, exchanged);
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, did_swap);
 }
 
 int flat_native_sync_at_close(FlatNativeCtx *ctx) {
