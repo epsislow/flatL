@@ -5,10 +5,12 @@ use native obj
   # A production key must come from a secure secret source.
   # This repeated string is only a deterministic example fixture.
   str.repeat('k', 64) -> key
-  {sub: 'user-42', role: 'admin', active: true} -> claims
+  date.now() -> issued
+  date.add(issued, '+5m') -> expires
+  {sub: 'user-42', iss: 'https://issuer.example', aud: ['api', 'web'], iat: issued, exp: expires, role: 'admin'} -> claims
 
   jwt.sign(claims, key, {alg: 'HS256'}) -> token
-  jwt.verify(token, key, {alg: 'HS256'}) -> valid
+  jwt.verify(token, key, {alg: 'HS256', issuer: 'https://issuer.example', audience: 'api', subject: 'user-42', require: ['exp', 'iat']}) -> valid
   io.outln(valid)
 
   jwt.claims(token) -> decoded

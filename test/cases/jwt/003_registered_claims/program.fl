@@ -1,0 +1,47 @@
+use native jwt
+use native obj
+
+#main
+  str.repeat('k', 64) -> key
+  date.now() -> current_time
+  date.add(current_time, '+2m') -> future_time
+  date.add(current_time, '-2m') -> past_time
+
+  {sub: 'user-42', iss: 'https://issuer.example', aud: ['api', 'web'], exp: future_time, nbf: past_time, iat: past_time} -> claims
+  jwt.sign(claims, key, {alg: 'HS256'}) -> token
+
+  jwt.verify(token, key, {alg: 'HS256'}) == true
+  jwt.verify(token, key, {alg: 'HS256', issuer: 'https://issuer.example'}) == true
+  jwt.verify(token, key, {alg: 'HS256', audience: 'api'}) == true
+  jwt.verify(token, key, {alg: 'HS256', audience: 'mobile'}) == false
+  jwt.verify(token, key, {alg: 'HS256', subject: 'user-42'}) == true
+  jwt.verify(token, key, {alg: 'HS256', subject: 'user-7'}) == false
+  jwt.verify(token, key, {alg: 'HS256', issuer: 'https://other.example'}) == false
+  jwt.verify(token, key, {alg: 'HS256', require: ['exp', 'iss', 'aud']}) == true
+  jwt.verify(token, key, {alg: 'HS256', require: ['jti']}) == false
+  jwt.verify(token, key, {alg: 'HS256', leeway: -1}) == false
+  jwt.verify(token, key, {alg: 'HS256', require: 'exp'}) == false
+
+  {sub: 'expired', exp: past_time} -> expired_claims
+  jwt.sign(expired_claims, key, {alg: 'HS256'}) -> expired_token
+  jwt.verify(expired_token, key, {alg: 'HS256'}) == false
+
+  {sub: 'not-yet-valid', nbf: future_time} -> early_claims
+  jwt.sign(early_claims, key, {alg: 'HS256'}) -> early_token
+  jwt.verify(early_token, key, {alg: 'HS256'}) == false
+  jwt.verify(early_token, key, {alg: 'HS256', leeway: 180}) == true
+
+  {sub: 'future_time-issued', iat: future_time} -> future_iat_claims
+  jwt.sign(future_iat_claims, key, {alg: 'HS256'}) -> future_iat_token
+  jwt.verify(future_iat_token, key, {alg: 'HS256'}) == false
+
+  {sub: 'bad-exp', exp: 'tomorrow'} -> bad_exp_claims
+  jwt.sign(bad_exp_claims, key, {alg: 'HS256'}) -> bad_exp_token
+  jwt.verify(bad_exp_token, key, {alg: 'HS256'}) == false
+
+  {sub: 'bad-aud', aud: ['api', 7]} -> bad_aud_claims
+  jwt.sign(bad_aud_claims, key, {alg: 'HS256'}) -> bad_aud_token
+  jwt.verify(bad_aud_token, key, {alg: 'HS256', audience: 'api'}) == false
+
+  io.outln('ok')
+  OK

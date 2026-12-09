@@ -1,8 +1,10 @@
+#include "flat_date.h"
 #include "flat_enc.h"
 #include "flat_hash.h"
 #include "flat_native.h"
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
+#include "flat_number.h"
 #include "flat_value.h"
 
 #include <ctype.h>
@@ -214,6 +216,146 @@ static int jwt_decode_parts(FlatNativeCtx *ctx, const char *token, size_t token_
     return 0;
 }
 
+
+static int jwt_get_option(FlatNativeCtx *ctx, const FlatValue *options,
+                          const char *name, FlatValue *out) {
+    if (!options || options->tag != VAL_OBJECT) return -1;
+    return flat_obj_get(ctx->coll, options->u.coll_id, name, out);
+}
+
+static int jwt_get_optional_string(FlatNativeCtx *ctx, const FlatValue *options,
+                                   const char *name, char **out) {
+    FlatValue v;
+    *out = NULL;
+    if (jwt_get_option(ctx, options, name, &v) != 0) return 0;
+    return jwt_value_cstr(ctx, &v, out) == 0 ? 1 : -1;
+}
+
+static int jwt_get_numeric_claim(FlatNativeCtx *ctx, const FlatValue *claims,
+                                 const char *name, double *out) {
+    FlatValue v;
+    if (flat_obj_get(ctx->coll, claims->u.coll_id, name, &v) != 0) return 0;
+    if (v.tag != VAL_NUMBER) return -1;
+    *out = flat_number_as_f64(&v);
+    if (*out != *out || *out > 9.0e15 || *out < -9.0e15) return -1;
+    return 1;
+}
+
+static int jwt_string_equals(FlatNativeCtx *ctx, const FlatValue *v, const char *expected) {
+    char *actual = NULL;
+    int equal;
+    if (!expected || jwt_value_cstr(ctx, v, &actual) != 0) return 0;
+    equal = strcmp(actual, expected) == 0;
+    free(actual);
+    return equal;
+}
+
+static int jwt_audience_matches(FlatNativeCtx *ctx, const FlatValue *claim,
+                                const char *expected) {
+    int i, count, matched = 0;
+    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF)
+        return jwt_string_equals(ctx, claim, expected);
+    if (claim->tag != VAL_LIST || flat_list_len(ctx->coll, claim->u.coll_id, &count) != 0 || count == 0)
+        return 0;
+    for (i = 0; i < count; i++) {
+        FlatValue item;
+        if (flat_list_get(ctx->coll, claim->u.coll_id, i, &item) != 0 ||
+            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF)) return 0;
+        if (jwt_string_equals(ctx, &item, expected)) matched = 1;
+    }
+    return matched;
+}
+
+static int jwt_audience_type_valid(FlatNativeCtx *ctx, const FlatValue *claim) {
+    int i, count;
+    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF) return 1;
+    if (claim->tag != VAL_LIST || flat_list_len(ctx->coll, claim->u.coll_id, &count) != 0 || count == 0)
+        return 0;
+    for (i = 0; i < count; i++) {
+        FlatValue item;
+        if (flat_list_get(ctx->coll, claim->u.coll_id, i, &item) != 0 ||
+            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF)) return 0;
+    }
+    return 1;
+}
+
+static int jwt_validate_required(FlatNativeCtx *ctx, const FlatValue *claims,
+                                 const FlatValue *options) {
+    FlatValue required;
+    int i, count;
+    if (jwt_get_option(ctx, options, "require", &required) != 0) return 1;
+    if (required.tag != VAL_LIST || flat_list_len(ctx->coll, required.u.coll_id, &count) != 0)
+        return 0;
+    for (i = 0; i < count; i++) {
+        FlatValue item, present;
+        char *name = NULL;
+        if (flat_list_get(ctx->coll, required.u.coll_id, i, &item) != 0 ||
+            jwt_value_cstr(ctx, &item, &name) != 0) return 0;
+        if (name[0] == '\0' || strlen(name) > FLAT_OBJ_KEY_MAX ||
+            flat_obj_get(ctx->coll, claims->u.coll_id, name, &present) != 0) {
+            free(name);
+            return 0;
+        }
+        free(name);
+    }
+    return 1;
+}
+
+/* Validate registered NumericDate claims and optional issuer/audience/subject policy.
+ * Return 1 when valid, 0 when invalid. */
+static int jwt_validate_claims(FlatNativeCtx *ctx, const FlatValue *claims,
+                               const FlatValue *options) {
+    double now = (double)flat_date_now_sec(ctx->date), leeway = 0.0, value;
+    FlatValue v;
+    char *issuer = NULL, *audience = NULL, *subject = NULL;
+    int rc = 0, present;
+
+    if (jwt_get_option(ctx, options, "leeway", &v) == 0) {
+        if (v.tag != VAL_NUMBER) goto done;
+        leeway = flat_number_as_f64(&v);
+        if (leeway < 0.0 || leeway > 86400.0 || leeway != leeway) goto done;
+    }
+
+    present = jwt_get_numeric_claim(ctx, claims, "exp", &value);
+    if (present < 0 || (present == 1 && now >= value + leeway)) goto done;
+    present = jwt_get_numeric_claim(ctx, claims, "nbf", &value);
+    if (present < 0 || (present == 1 && now + leeway < value)) goto done;
+    present = jwt_get_numeric_claim(ctx, claims, "iat", &value);
+    if (present < 0 || (present == 1 && value > now + leeway)) goto done;
+
+    present = jwt_get_optional_string(ctx, options, "issuer", &issuer);
+    if (present < 0) goto done;
+    if (present == 1) {
+        if (flat_obj_get(ctx->coll, claims->u.coll_id, "iss", &v) != 0 ||
+            !jwt_string_equals(ctx, &v, issuer)) goto done;
+    } else if (flat_obj_get(ctx->coll, claims->u.coll_id, "iss", &v) == 0 &&
+               v.tag != VAL_STR_INLINE && v.tag != VAL_STR_REF) goto done;
+
+    present = jwt_get_optional_string(ctx, options, "audience", &audience);
+    if (present < 0) goto done;
+    if (present == 1) {
+        if (flat_obj_get(ctx->coll, claims->u.coll_id, "aud", &v) != 0 ||
+            !jwt_audience_matches(ctx, &v, audience)) goto done;
+    } else if (flat_obj_get(ctx->coll, claims->u.coll_id, "aud", &v) == 0 &&
+               !jwt_audience_type_valid(ctx, &v)) goto done;
+
+    present = jwt_get_optional_string(ctx, options, "subject", &subject);
+    if (present < 0) goto done;
+    if (present == 1) {
+        if (flat_obj_get(ctx->coll, claims->u.coll_id, "sub", &v) != 0 ||
+            !jwt_string_equals(ctx, &v, subject)) goto done;
+    } else if (flat_obj_get(ctx->coll, claims->u.coll_id, "sub", &v) == 0 &&
+               v.tag != VAL_STR_INLINE && v.tag != VAL_STR_REF) goto done;
+
+    if (!jwt_validate_required(ctx, claims, options)) goto done;
+    rc = 1;
+done:
+    free(issuer);
+    free(audience);
+    free(subject);
+    return rc;
+}
+
 static int jwt_header_alg(FlatNativeCtx *ctx, const FlatValue *header, char **alg_out) {
     FlatValue v;
     if (!header || header->tag != VAL_OBJECT ||
@@ -352,6 +494,7 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
         for (i = 0; i < expected_len; i++) diff |= (unsigned char)(expected[i] ^ actual[i]);
         valid = (diff == 0);
     }
+    if (valid && !jwt_validate_claims(ctx, &decoded.claims, &vals[2])) valid = 0;
     rc = flat_value_set_bool(ctx->out, valid);
     if (ctx->io_status) *ctx->io_status = FLAT_IO_OK;
 done:
