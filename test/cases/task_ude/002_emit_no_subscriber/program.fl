@@ -1,0 +1,7 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'lonely')
+  task.emit(topicId, 'lonely', 1)
+  OK

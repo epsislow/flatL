@@ -1,0 +1,17 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'ping')
+  task.spawnFor(topicId, 'task.topic', 'ping', #onA, 'a')
+  task.spawnFor(topicId, 'task.topic', 'ping', #onB, 'b')
+  task.emit(topicId, 'ping', { n: 1 })
+  OK
+
+#onA(payload, tag)
+  io.outln(tag)
+  OK
+
+#onB(payload, tag)
+  io.outln(tag)
+  OK

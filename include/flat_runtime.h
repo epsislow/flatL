@@ -127,6 +127,11 @@ typedef enum FlatRuntimeShutdownStatus {
  */
 FlatRuntime *flat_runtime_create(const FlatHostConfig *config);
 
+void flat_runtime_scheduler_lock(FlatRuntime *runtime);
+void flat_runtime_scheduler_unlock(FlatRuntime *runtime);
+void *flat_runtime_topic_registry_ptr(FlatRuntime *runtime);
+void flat_runtime_topic_registry_set(FlatRuntime *runtime, void *registry);
+
 /*
  * Execute bytecode using this runtime's immutable host configuration.
  * opts may be NULL. opts->host_config is ignored: runtime configuration is

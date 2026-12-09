@@ -1,0 +1,26 @@
+-- Application event bus (task.topic): register events on a topic ID, subscribe
+-- with task.spawnFor, and emit payloads to in-runtime handlers.
+use native task
+use native channel
+
+#main
+  shared = channel.create()
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'order.placed')
+  task.spawnFor(topicId, 'task.topic', 'order.placed', #onOrder, shared)
+  task.emit(topicId, 'order.placed', { id: 1001, sku: 'widget-a' })
+  task.sleep(2)
+  lastId = channel.var(shared, 'lastId')
+  lastSku = channel.var(shared, 'lastSku')
+  io.outln('order-id=')
+  io.outln(lastId)
+  io.outln('sku=')
+  io.outln(lastSku)
+  task.closeTopic(topicId)
+  channel.destroy(shared)
+  OK
+
+#onOrder(order, shared)
+  channel.set(shared, 'lastId', order.id)
+  channel.set(shared, 'lastSku', order.sku)
+  OK

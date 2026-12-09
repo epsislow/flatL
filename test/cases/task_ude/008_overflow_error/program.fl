@@ -1,0 +1,15 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'load')
+  options = { mode: 'serial', queueCapacity: 1, overflow: 'error' }
+  task.spawnFor(topicId, 'task.topic', 'load', #onLoad, options)
+  task.emit(topicId, 'load', 1)
+  task.emit(topicId, 'load', 2)
+  task.emit(topicId, 'load', 3)
+  OK
+
+#onLoad(value)
+  task.sleep(40)
+  OK

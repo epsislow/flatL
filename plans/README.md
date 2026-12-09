@@ -8,6 +8,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [129 — FLEditor Remote TCP FLT1 Client Bridge](129_FLEDITOR_REMOTE_TCP_FLT1_CLIENT_BRIDGE.md): bridge client între peer-urile TCP externe ale runtime-ului și mesajele FLT1, flow control și backpressure.
 - [111 — Remote Tunnel Pinned Nonblocking TCP Connector](111_REMOTE_TUNNEL_PINNED_CONNECTOR.md): pinned numeric-address connection, failover, deadline and descriptor ownership.
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
+- [218 — Task topic application events](218_TASK_TOPIC_APPLICATION_EVENTS.md): evenimente app in-runtime (`createTopic`, `createEvent`, `emit`, `closeEvent`/`closeTopic`) cu `sourceKind` `task.topic` și `task.spawnFor` existent.
 - [208 — WSS Graceful TLS Shutdown and Public Listener API](208_WSS_GRACEFUL_TLS_SHUTDOWN_AND_PUBLIC_LISTEN.md): TLS `close_notify` după WebSocket CLOSE și API public `wss.listen()`.
 
 ## Documente

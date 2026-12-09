@@ -137,6 +137,13 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
                                   FlatStringPool *source_pool,
                                   struct FlatFileTable *source_files,
                                   uint64_t *out_task_id);
+/* Count non-cancelled subscriptions for one broker tuple. */
+size_t flat_runtime_event_count_subscriptions(FlatRuntime *runtime, uint64_t source_id,
+                                              const char *source_kind, const char *event_name);
+/* Graceful cancel (task.cancelFor semantics) for every matching subscription.
+ * When event_name is NULL, every subscription on source_id/source_kind is cancelled. */
+int flat_runtime_event_cancel_matching(FlatRuntime *runtime, uint64_t source_id,
+                                       const char *source_kind, const char *event_name);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,16 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'work')
+  task.spawnFor(topicId, 'task.topic', 'work', #onWork, 'tag')
+  task.emit(topicId, 'work', 1)
+  task.sleep(1)
+  task.closeTopic(topicId)
+  io.outln('closed')
+  OK
+
+#onWork(payload, tag)
+  task.sleep(20)
+  io.outln('handler-done')
+  OK

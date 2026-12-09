@@ -1,0 +1,7 @@
+suite = "task_ude"
+id = 1
+desc = "task.createTopic/createEvent/emit delivers through task.spawnFor on task.topic"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/task_ude_basic_emit.fb {root}/test/cases/task_ude/001_basic_emit/program.fl && make -s test-task-ude-basic-emit TEST_BIN={tmp}/task_ude_basic_emit_test && {tmp}/task_ude_basic_emit_test {tmp}/task_ude_basic_emit.fb"
+expect_exit = 0
+stdout_contains = "task-ude-basic-emit-ok"

@@ -46,6 +46,7 @@
     "task_channel/once.fl",
     "task_channel/atomic_counter.fl",
     "task_channel/sync_lifecycle.fl",
+    "task_topic/application_bus.fl",
     "vcx_context.fl",
     "vcx_schema_policy.fl",
     "native_executor_nested.fl",

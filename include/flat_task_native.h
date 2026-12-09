@@ -274,6 +274,18 @@ typedef struct FlatTaskNativeBridge {
     int (*uiweb_stop)(void *user, uint64_t task_id, uint64_t ui_id);
     int (*uiweb_wait)(void *user, uint64_t task_id, uint64_t ui_id);
     int (*uiweb_state)(void *user, uint64_t task_id, uint64_t ui_id, int *out_state);
+    /* Topic status codes match FlatRuntimeTopicStatus (see flat_runtime_topic.h). */
+    int (*topic_create)(void *user, uint64_t task_id, uint64_t *out_topic_id);
+    int (*topic_create_event)(void *user, uint64_t task_id, uint64_t topic_id,
+                              const char *event_name);
+    int (*topic_emit)(void *user, uint64_t task_id, uint64_t topic_id, const char *event_name,
+                      const FlatValue *value, FlatCollectionPool *source_coll,
+                      FlatStringPool *source_pool, struct FlatFileTable *source_files);
+    int (*topic_close_event)(void *user, uint64_t task_id, uint64_t topic_id,
+                             const char *event_name);
+    int (*topic_close_topic)(void *user, uint64_t task_id, uint64_t topic_id);
+    /* 0=live, 1=closed, -1=unknown. */
+    int (*topic_resource_state)(void *user, uint64_t topic_id);
 } FlatTaskNativeBridge;
 
 #endif

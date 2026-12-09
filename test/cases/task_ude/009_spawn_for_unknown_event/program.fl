@@ -1,0 +1,9 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.spawnFor(topicId, 'task.topic', 'never-defined', #onEvent)
+  OK
+
+#onEvent(payload)
+  OK

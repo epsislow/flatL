@@ -59,6 +59,8 @@ const char *flat_wasm_http_stats_json(void);
 const char *flat_wasm_websocket_stats_json(void);
 const char *flat_wasm_mq_stats_json(void);
 const char *flat_wasm_runtime_stats_json(void);
+const char *flat_wasm_subscription_stats_json(void);
+const char *flat_wasm_topic_stats_json(void);
 /* Enables bounded task terminal history independently of the Monitoring preference. */
 void flat_wasm_task_history_set_enabled(int enabled);
 /* FLEditor Remote Tunnel owns a persistent runtime separate from program runs. */

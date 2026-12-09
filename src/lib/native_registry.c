@@ -520,6 +520,11 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("jwt", "decode", "jwt.decode(token)"),
     META_SIG("jwt", "header", "jwt.header(token)"),
     META_SIG("jwt", "claims", "jwt.claims(token)"),
+    META_SIG("task", "createTopic", "task.createTopic()"),
+    META_SIG("task", "createEvent", "task.createEvent(topicId, eventName)"),
+    META_SIG("task", "emit", "task.emit(topicId, eventName, value)"),
+    META_SIG("task", "closeEvent", "task.closeEvent(topicId, eventName)"),
+    META_SIG("task", "closeTopic", "task.closeTopic(topicId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -628,6 +633,8 @@ int flat_native_module_for_id(uint16_t id, char *mod_out, size_t mod_out_sz) {
 int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
+        (id >= (uint16_t)FLAT_NATIVE_TASK_CREATE_TOPIC &&
+         id <= (uint16_t)FLAT_NATIVE_TASK_CLOSE_TOPIC) ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {

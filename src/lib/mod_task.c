@@ -1,6 +1,7 @@
 #include "flat_native.h"
 #include "flat_native_util.h"
 #include "flat_task_native.h"
+#include "flat_runtime_topic.h"
 #include "flat_number.h"
 
 #include <stdio.h>
@@ -12,6 +13,87 @@ static int task_fail(FlatNativeCtx *ctx, const char *reason) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
     if (ctx && reason) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", reason);
     return -1;
+}
+
+static int task_topic_status_fail(FlatNativeCtx *ctx, int status) {
+    switch (status) {
+    case FLAT_RUNTIME_TOPIC_OK:
+        return 0;
+    case FLAT_RUNTIME_TOPIC_UNKNOWN_TOPIC:
+        return task_fail(ctx, "task.topic.unknown");
+    case FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT:
+        return task_fail(ctx, "task.event.unknown");
+    case FLAT_RUNTIME_TOPIC_CLOSED_TOPIC:
+        return task_fail(ctx, "task.topic.closed");
+    case FLAT_RUNTIME_TOPIC_CLOSED_EVENT:
+        return task_fail(ctx, "task.event.closed");
+    case FLAT_RUNTIME_TOPIC_NO_SUBSCRIBER:
+        return task_fail(ctx, "task.emit.no-subscriber");
+    case FLAT_RUNTIME_TOPIC_OVERFLOW:
+        return task_fail(ctx, "task.emit.overflow");
+    case FLAT_RUNTIME_TOPIC_LIMIT:
+        return task_fail(ctx, "task.createTopic.limit");
+    case FLAT_RUNTIME_TOPIC_INVALID_NAME:
+        return task_fail(ctx, "task.createEvent.name");
+    case FLAT_RUNTIME_TOPIC_EXISTS:
+        return task_fail(ctx, "task.event.exists");
+    default:
+        return task_fail(ctx, "task.topic.failed");
+    }
+}
+
+static int task_spawn_for_topic_fail(FlatNativeCtx *ctx, int rc) {
+    if (rc > -30 && rc <= -21) return task_topic_status_fail(ctx, -(rc + 20));
+    return 0;
+}
+
+static int task_topic_split_two(char *buf, char *parts[], int *out_count) {
+    char *comma;
+    if (!buf || !parts || !out_count) return -1;
+    comma = strchr(buf, ',');
+    if (!comma) return -1;
+    *comma = '\0';
+    parts[0] = flat_native_trim(buf);
+    parts[1] = flat_native_trim(comma + 1);
+    if (!parts[0][0] || !parts[1][0]) return -1;
+    *out_count = 2;
+    return 0;
+}
+
+static int task_topic_split_three(char *buf, char *parts[], int *out_count) {
+    char *p;
+    int depth = 0;
+    char quote = '\0';
+    int escaped = 0;
+    int count = 0;
+    char *start;
+    if (!buf || !parts || !out_count) return -1;
+    start = flat_native_trim(buf);
+    if (!*start) return -1;
+    parts[count++] = start;
+    for (p = start; *p; p++) {
+        if (quote) {
+            if (escaped) escaped = 0;
+            else if (*p == '\\') escaped = 1;
+            else if (*p == quote) quote = '\0';
+            continue;
+        }
+        if (*p == '\'' || *p == '"') quote = *p;
+        else if (*p == '(' || *p == '[' || *p == '{') depth++;
+        else if (*p == ')' || *p == ']' || *p == '}') {
+            if (--depth < 0) return -1;
+        } else if (*p == ',' && depth == 0) {
+            *p = '\0';
+            if (count >= 3) return -1;
+            start = flat_native_trim(p + 1);
+            if (!*start) return -1;
+            parts[count++] = start;
+            p = start - 1;
+        }
+    }
+    if (quote || depth != 0 || count != 3) return -1;
+    *out_count = 3;
+    return 0;
 }
 
 static int task_parse_id(FlatNativeCtx *ctx, const char *expr, uint64_t *out_id) {
@@ -407,6 +489,7 @@ static int task_spawn_for_impl(FlatNativeCtx *ctx, int legacy_mode, int legacy_l
                                      ctx->file_tbl, &options, &subscription_id);
     for (i = 0; i < parsed; ++i) flat_native_parse_rhs_release(ctx, &values[i]);
     if (rc == -2) return task_fail(ctx, "task.spawnFor.args");
+    if (task_spawn_for_topic_fail(ctx, rc) != 0) return -1;
     if (rc != 0 || subscription_id == 0) return task_fail(ctx, "task.spawnFor.failed");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_number(ctx->out, (double)subscription_id);
@@ -468,6 +551,132 @@ int flat_native_task_shutdown(FlatNativeCtx *ctx) {
         return task_fail(ctx, "task.shutdown.context");
     if (ctx->task_bridge->shutdown(ctx->task_bridge->user, ctx->task_bridge->task_id) != 0)
         return task_fail(ctx, "task.shutdown.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_create_topic(FlatNativeCtx *ctx) {
+    uint64_t topic_id = 0;
+    int rc;
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->topic_create || !ctx->out ||
+        !ctx->io_status || (ctx->inner && ctx->inner[0] != '\0'))
+        return task_fail(ctx, "task.createTopic.context");
+    rc = ctx->task_bridge->topic_create(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                        &topic_id);
+    if (task_topic_status_fail(ctx, rc) != 0) return -1;
+    if (!topic_id) return task_fail(ctx, "task.createTopic.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)topic_id);
+}
+
+int flat_native_task_create_event(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE];
+    char *parts[2];
+    int part_count = 0;
+    uint64_t topic_id = 0;
+    char event_name[FLAT_RUNTIME_TOPIC_NAME_MAX + 1];
+    FlatValue name_value;
+    int rc;
+    memset(&name_value, 0, sizeof name_value);
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->topic_create_event || !ctx->inner ||
+        !ctx->out || !ctx->io_status || !ctx->pool)
+        return task_fail(ctx, "task.createEvent.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (task_topic_split_two(buf, parts, &part_count) != 0 ||
+        task_parse_id(ctx, parts[0], &topic_id) != 0 ||
+        flat_native_parse_rhs(ctx, parts[1], &name_value) != 0 ||
+        flat_value_get_cstr(&name_value, ctx->pool, event_name, sizeof event_name) != 0) {
+        flat_native_parse_rhs_release(ctx, &name_value);
+        return task_fail(ctx, "task.createEvent.args");
+    }
+    flat_native_parse_rhs_release(ctx, &name_value);
+    rc = ctx->task_bridge->topic_create_event(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                              topic_id, event_name);
+    if (task_topic_status_fail(ctx, rc) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_emit(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE];
+    char *parts[3];
+    int part_count = 0;
+    uint64_t topic_id = 0;
+    char event_name[FLAT_RUNTIME_TOPIC_NAME_MAX + 1];
+    FlatValue name_value, payload;
+    int rc;
+    memset(&name_value, 0, sizeof name_value);
+    memset(&payload, 0, sizeof payload);
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->topic_emit || !ctx->inner || !ctx->out ||
+        !ctx->io_status || !ctx->pool || !ctx->coll)
+        return task_fail(ctx, "task.emit.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (task_topic_split_three(buf, parts, &part_count) != 0 ||
+        task_parse_id(ctx, parts[0], &topic_id) != 0 ||
+        flat_native_parse_rhs(ctx, parts[1], &name_value) != 0 ||
+        flat_value_get_cstr(&name_value, ctx->pool, event_name, sizeof event_name) != 0 ||
+        flat_native_parse_rhs(ctx, parts[2], &payload) != 0) {
+        flat_native_parse_rhs_release(ctx, &name_value);
+        flat_native_parse_rhs_release(ctx, &payload);
+        return task_fail(ctx, "task.emit.args");
+    }
+    flat_native_parse_rhs_release(ctx, &name_value);
+    for (;;) {
+        rc = ctx->task_bridge->topic_emit(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                          topic_id, event_name, &payload, ctx->coll, ctx->pool,
+                                          ctx->file_tbl);
+        if (rc == FLAT_RUNTIME_TOPIC_BACKPRESSURE) {
+            ctx->task_bridge->retry_requested = 1;
+            ctx->task_bridge->yield_requested = 1;
+            flat_native_parse_rhs_release(ctx, &payload);
+            *ctx->io_status = FLAT_IO_OK;
+            return flat_value_set_bool(ctx->out, 1);
+        }
+        break;
+    }
+    flat_native_parse_rhs_release(ctx, &payload);
+    if (task_topic_status_fail(ctx, rc) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_close_event(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE];
+    char *parts[2];
+    int part_count = 0;
+    uint64_t topic_id = 0;
+    char event_name[FLAT_RUNTIME_TOPIC_NAME_MAX + 1];
+    FlatValue name_value;
+    int rc;
+    memset(&name_value, 0, sizeof name_value);
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->topic_close_event || !ctx->inner ||
+        !ctx->out || !ctx->io_status || !ctx->pool)
+        return task_fail(ctx, "task.closeEvent.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (task_topic_split_two(buf, parts, &part_count) != 0 ||
+        task_parse_id(ctx, parts[0], &topic_id) != 0 ||
+        flat_native_parse_rhs(ctx, parts[1], &name_value) != 0 ||
+        flat_value_get_cstr(&name_value, ctx->pool, event_name, sizeof event_name) != 0) {
+        flat_native_parse_rhs_release(ctx, &name_value);
+        return task_fail(ctx, "task.closeEvent.args");
+    }
+    flat_native_parse_rhs_release(ctx, &name_value);
+    rc = ctx->task_bridge->topic_close_event(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                             topic_id, event_name);
+    if (task_topic_status_fail(ctx, rc) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_task_close_topic(FlatNativeCtx *ctx) {
+    uint64_t topic_id = 0;
+    int rc;
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->topic_close_topic || !ctx->inner ||
+        !ctx->out || !ctx->io_status || task_parse_id(ctx, ctx->inner, &topic_id) != 0)
+        return task_fail(ctx, "task.closeTopic.args");
+    rc = ctx->task_bridge->topic_close_topic(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                             topic_id);
+    if (task_topic_status_fail(ctx, rc) != 0) return -1;
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }

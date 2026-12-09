@@ -1,0 +1,30 @@
+use native task
+use native sync
+use native channel
+use native math
+
+#main
+  shared = channel.create()
+  mutexId = sync.mxCreate()
+  channel.set(shared, 'count', 0)
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'tick')
+  options = { mode: 'serial', queueCapacity: 16 }
+  task.spawnFor(topicId, 'task.topic', 'tick', #onTick, options, shared, mutexId)
+  task.emit(topicId, 'tick', 1)
+  task.emit(topicId, 'tick', 2)
+  task.emit(topicId, 'tick', 3)
+  task.sleep(2)
+  total = channel.var(shared, 'count')
+  io.outln(total)
+  sync.mxClose(mutexId)
+  channel.destroy(shared)
+  OK
+
+#onTick(value, shared, mutexId)
+  sync.mxLock(mutexId)
+  count = channel.var(shared, 'count')
+  math.calc('count + 1') -> nextCount
+  channel.set(shared, 'count', nextCount)
+  sync.mxUnlock(mutexId)
+  OK

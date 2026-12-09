@@ -1,0 +1,21 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'msg')
+  idle = task.spawnFor(topicId, 'task.topic', 'msg', #onMsg, 'idle')
+  active = task.spawnFor(topicId, 'task.topic', 'msg', #onSlow, 'active')
+  cancelled = task.cancelFor(idle)
+  task.emit(topicId, 'msg', 'payload')
+  io.outln(cancelled)
+  io.outln(active)
+  OK
+
+#onMsg(payload, tag)
+  io.outln(tag)
+  OK
+
+#onSlow(payload, tag)
+  task.sleep(20)
+  io.outln('slow-finished')
+  OK

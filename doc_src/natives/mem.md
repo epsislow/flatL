@@ -49,7 +49,7 @@ Open file ids from **`file.readCtx`** and related calls are **`number`** values 
 |------|------|---------|
 | `infoResId(id, kind)` | NUMBER id, STRING kind | STRING |
 
-**`kind`** selects which **resource namespace** to query (`"csv"`, `"file"`, `"vcx"`, `"clock"`, or `"http"`). File, CSV session, VCX context, clock stopwatch, and HTTP request IDs are independent counters; the hint is required so the same numeric id is not ambiguous.
+**`kind`** selects which **resource namespace** to query (`"csv"`, `"file"`, `"vcx"`, `"clock"`, `"http"`, or `"task.topic"`). File, CSV session, VCX context, clock stopwatch, HTTP request, and application topic IDs are independent counters; the hint is required so the same numeric id is not ambiguous.
 
 | `kind` | Live id → result |
 |--------|------------------|
@@ -57,6 +57,7 @@ Open file ids from **`file.readCtx`** and related calls are **`number`** values 
 | `"file"` | `file` (slot **0 … max−1**), else `unknown` |
 | `"vcx"` | `vcx`, else `unknown` |
 | `"clock"` | `sw` (stopwatch), else `unknown` |
+| `"task.topic"` | `live` / `closed` (application topic from `task.createTopic()`), else `unknown` |
 
 #### What `unknown` means
 
@@ -77,7 +78,7 @@ The **same integer** can be live in one family and `unknown` in another (e.g. fi
 | Call problem | Outcome |
 |--------------|---------|
 | One argument only, e.g. `mem.infoResId(1)` | **PANIC** `mem.infoResId.kind` |
-| Invalid **`kind`** (not `csv` / `file` / `vcx` / `clock` / `http`) | **PANIC** `mem.infoResId.kind` |
+| Invalid **`kind`** (not `csv` / `file` / `vcx` / `clock` / `http` / `task.topic`) | **PANIC** `mem.infoResId.kind` |
 | **`id`** not a whole number, or outside the numeric range for **`kind`** | **PANIC** `mem.infoResId.id` |
 | Valid **`kind`** + **`id`**, but nothing live in that table | STRING **`unknown`** |
 

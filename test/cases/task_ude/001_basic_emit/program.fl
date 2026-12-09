@@ -1,0 +1,13 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'ping')
+  task.spawnFor(topicId, 'task.topic', 'ping', #onPing, 42)
+  task.emit(topicId, 'ping', { msg: 'hi' })
+  OK
+
+#onPing(payload, bound)
+  io.outln(bound)
+  io.outln(payload.msg)
+  OK

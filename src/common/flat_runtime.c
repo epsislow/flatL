@@ -28,6 +28,7 @@
 #include "flat_channel_internal.h"
 #include "flat_mq.h"
 #include "flat_mq_runtime.h"
+#include "flat_runtime_topic.h"
 #include "flat_vm_internal.h"
 #include "flat_runtime_log.h"
 #include "flat_number.h"
@@ -606,6 +607,7 @@ struct FlatRuntime {
     FlatTaskId next_task_id;
     FlatTaskId ui_task_id;
     int ui_task_claimed;
+    void *topic_registry;
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
     FlatShutdownCoordinator *shutdown_coordinator;
@@ -983,6 +985,17 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
                                          FlatFileTable *source_files,
                                          const FlatEventSubscriptionOptions *options,
                                          uint64_t *out_subscription_id);
+static int runtime_task_native_topic_create(void *user, uint64_t task_id, uint64_t *out_topic_id);
+static int runtime_task_native_topic_create_event(void *user, uint64_t task_id, uint64_t topic_id,
+                                                  const char *event_name);
+static int runtime_task_native_topic_emit(void *user, uint64_t task_id, uint64_t topic_id,
+                                          const char *event_name, const FlatValue *value,
+                                          FlatCollectionPool *source_coll,
+                                          FlatStringPool *source_pool, FlatFileTable *source_files);
+static int runtime_task_native_topic_close_event(void *user, uint64_t task_id, uint64_t topic_id,
+                                                 const char *event_name);
+static int runtime_task_native_topic_close_topic(void *user, uint64_t task_id, uint64_t topic_id);
+static int runtime_task_native_topic_resource_state(void *user, uint64_t topic_id);
 static int runtime_task_native_stop_for(void *user, uint64_t parent_id,
                                         uint64_t subscription_id);
 static int runtime_task_native_cancel_for(void *user, uint64_t parent_id,
@@ -1143,6 +1156,22 @@ static void runtime_lock(FlatRuntime *runtime) {
 
 static void runtime_unlock(FlatRuntime *runtime) {
     if (runtime) (void)flat_mutex_unlock(&runtime->scheduler_mutex);
+}
+
+void flat_runtime_scheduler_lock(FlatRuntime *runtime) {
+    runtime_lock(runtime);
+}
+
+void flat_runtime_scheduler_unlock(FlatRuntime *runtime) {
+    runtime_unlock(runtime);
+}
+
+void *flat_runtime_topic_registry_ptr(FlatRuntime *runtime) {
+    return runtime ? runtime->topic_registry : NULL;
+}
+
+void flat_runtime_topic_registry_set(FlatRuntime *runtime, void *registry) {
+    if (runtime) runtime->topic_registry = registry;
 }
 
 int flat_runtime_allocate_socket_source_id(FlatRuntime *runtime, uint64_t *out_id) {
@@ -3058,6 +3087,62 @@ int flat_runtime_event_unsubscribe(FlatRuntime *runtime,
 /* Graceful unsubscribe: stop accepting events immediately, discard queued
  * events, and let already-dispatched handler tasks finish normally. The
  * scheduler reclaims the subscription as soon as its final handler drains. */
+size_t flat_runtime_event_count_subscriptions(FlatRuntime *runtime, uint64_t source_id,
+                                              const char *source_kind, const char *event_name) {
+    FlatRuntimeEventSubscription *sub;
+    size_t count = 0;
+    if (!runtime || source_id == 0 || !source_kind || !event_name) return 0;
+    runtime_lock(runtime);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        if (sub->cancel_requested || sub->source_id != source_id ||
+            strcmp(sub->source_kind, source_kind) != 0 ||
+            strcmp(sub->event_name, event_name) != 0)
+            continue;
+        count++;
+    }
+    runtime_unlock(runtime);
+    return count;
+}
+
+int flat_runtime_event_cancel_matching(FlatRuntime *runtime, uint64_t source_id,
+                                       const char *source_kind, const char *event_name) {
+    FlatEventSubscriptionId *ids = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    FlatRuntimeEventSubscription *sub;
+    size_t i;
+    if (!runtime || source_id == 0 || !source_kind) return -1;
+    runtime_lock(runtime);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        if (sub->cancel_requested || sub->source_id != source_id ||
+            strcmp(sub->source_kind, source_kind) != 0)
+            continue;
+        if (event_name && strcmp(sub->event_name, event_name) != 0) continue;
+        if (count == cap) {
+            size_t new_cap = cap ? cap * 2 : 8;
+            FlatEventSubscriptionId *grown =
+                realloc(ids, new_cap * sizeof(FlatEventSubscriptionId));
+            if (!grown) {
+                runtime_unlock(runtime);
+                free(ids);
+                return -1;
+            }
+            ids = grown;
+            cap = new_cap;
+        }
+        ids[count++] = sub->id;
+    }
+    runtime_unlock(runtime);
+    for (i = 0; i < count; i++) {
+        if (flat_runtime_event_cancel(runtime, ids[i]) != 0) {
+            free(ids);
+            return -1;
+        }
+    }
+    free(ids);
+    return 0;
+}
+
 int flat_runtime_event_cancel(FlatRuntime *runtime, FlatEventSubscriptionId subscription_id) {
     FlatRuntimeEventSubscription *sub;
     FlatRuntimeEventNode *node;
@@ -3556,6 +3641,24 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
             return NULL;
         }
     }
+    runtime->topic_registry = flat_runtime_topic_registry_create();
+    if (!runtime->topic_registry) {
+        flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+        runtime->shutdown_coordinator = NULL;
+        flat_host_config_destroy(&runtime->host);
+        (void)flat_ready_queue_close(&runtime->ready_queue);
+        (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+        (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+        (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+        (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+        (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+        free(runtime);
+        return NULL;
+    }
     return runtime;
 }
 
@@ -3740,6 +3843,12 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.spawn = runtime_task_native_spawn;
     bridge.spawn_ui = runtime_task_native_spawn_ui;
     bridge.spawn_for = runtime_task_native_spawn_for;
+    bridge.topic_create = runtime_task_native_topic_create;
+    bridge.topic_create_event = runtime_task_native_topic_create_event;
+    bridge.topic_emit = runtime_task_native_topic_emit;
+    bridge.topic_close_event = runtime_task_native_topic_close_event;
+    bridge.topic_close_topic = runtime_task_native_topic_close_topic;
+    bridge.topic_resource_state = runtime_task_native_topic_resource_state;
     bridge.stop_for = runtime_task_native_stop_for;
     bridge.cancel_for = runtime_task_native_cancel_for;
     bridge.cancel_task = runtime_task_native_cancel_task;
@@ -4307,7 +4416,12 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
                                          uint64_t *out_subscription_id) {
     FlatRuntime *runtime = (FlatRuntime *)user;
     FlatTaskRecord *parent;
+    int topic_rc;
     if (!runtime || !bc || !out_subscription_id || !options) return -1;
+    if (source_kind && strcmp(source_kind, FLAT_RUNTIME_TOPIC_KIND) == 0) {
+        topic_rc = flat_runtime_topic_validate_subscribe(runtime, source_id, event_name);
+        if (topic_rc != FLAT_RUNTIME_TOPIC_OK) return -20 - topic_rc;
+    }
     runtime_lock(runtime);
     parent = runtime_find_task(runtime, parent_id);
     if (!parent || parent->cleanup_owned || parent->state != FLAT_TASK_RUNNING ||
@@ -4319,6 +4433,53 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
     return flat_runtime_event_subscribe_handler_config(runtime, source_id, source_kind, event_name,
         bc, handler_label, args, arg_count, source_coll, source_pool, source_files,
         options, out_subscription_id);
+}
+
+static int runtime_task_native_topic_create(void *user, uint64_t task_id, uint64_t *out_topic_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !out_topic_id)
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_topic_create(runtime, out_topic_id);
+}
+
+static int runtime_task_native_topic_create_event(void *user, uint64_t task_id, uint64_t topic_id,
+                                                  const char *event_name) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id))
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_topic_create_event(runtime, topic_id, event_name);
+}
+
+static int runtime_task_native_topic_emit(void *user, uint64_t task_id, uint64_t topic_id,
+                                          const char *event_name, const FlatValue *value,
+                                          FlatCollectionPool *source_coll,
+                                          FlatStringPool *source_pool, FlatFileTable *source_files) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !value)
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_topic_emit(runtime, topic_id, event_name, value, source_coll, source_pool,
+                                   source_files);
+}
+
+static int runtime_task_native_topic_close_event(void *user, uint64_t task_id, uint64_t topic_id,
+                                                 const char *event_name) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id))
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_topic_close_event(runtime, topic_id, event_name);
+}
+
+static int runtime_task_native_topic_close_topic(void *user, uint64_t task_id, uint64_t topic_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id))
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_topic_close_topic(runtime, topic_id);
+}
+
+static int runtime_task_native_topic_resource_state(void *user, uint64_t topic_id) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime) return -1;
+    return flat_runtime_topic_resource_state(runtime, topic_id);
 }
 
 static int runtime_task_native_stop_for(void *user, uint64_t parent_id,
@@ -10630,6 +10791,7 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
         free(item);
     }
     runtime->atomic_count = 0;
+    flat_runtime_topic_destroy_all(runtime);
     flat_host_config_destroy(&runtime->host);
 #if FLAT_WITH_WEBSOCKET
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;
@@ -10639,6 +10801,22 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     free(runtime);
     return 0;
 }
+
+#ifdef FLAT_WASM_BUILD
+int flat_runtime_wasm_topic_telemetry(FlatRuntimeTopicTelemetry *out_items, size_t capacity,
+                                      size_t *out_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    if (!runtime) return -1;
+    return flat_runtime_topic_telemetry(runtime, out_items, capacity, out_count);
+}
+
+int flat_runtime_wasm_topic_event_telemetry(FlatRuntimeTopicEventTelemetry *out_items,
+                                            size_t capacity, size_t *out_count) {
+    FlatRuntime *runtime = runtime_wasm_active_mq_runtime;
+    if (!runtime) return -1;
+    return flat_runtime_topic_event_telemetry(runtime, out_items, capacity, out_count);
+}
+#endif
 
 #ifdef FLAT_WASM_BUILD
 /* A FLEditor run may finish its root task while event subscriptions are still

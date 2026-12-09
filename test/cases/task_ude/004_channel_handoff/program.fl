@@ -1,0 +1,18 @@
+use native task
+use native channel
+
+#main
+  shared = channel.create()
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'job')
+  task.spawnFor(topicId, 'task.topic', 'job', #onJob, shared)
+  task.emit(topicId, 'job', { id: 7 })
+  task.sleep(1)
+  done = channel.var(shared, 'done')
+  io.outln(done)
+  channel.destroy(shared)
+  OK
+
+#onJob(payload, shared)
+  channel.set(shared, 'done', payload.id)
+  OK

@@ -11,6 +11,7 @@
 #include "fgir.h"
 #include "vm.h"
 #include "flat_runtime.h"
+#include "flat_runtime_topic.h"
 #include "flat_mem_stats.h"
 #include "flat_runtime_tcp.h"
 #include "flat_runtime_virtual_tcp.h"
@@ -752,6 +753,61 @@ void flat_wasm_task_history_reset(void) {
 
 void flat_wasm_task_history_set_enabled(int enabled) {
     flat_runtime_wasm_task_history_set_enabled(enabled);
+}
+
+static size_t flat_wasm_json_append_quoted(char *json, size_t cap, size_t used, const char *text) {
+    if (used >= cap) return used;
+    if (used + 1 < cap) json[used++] = '"';
+    for (size_t i = 0; text && text[i] && used + 2 < cap; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c == '"' || c == '\\') {
+            if (used + 2 >= cap) break;
+            json[used++] = '\\';
+            json[used++] = (char)c;
+        } else if (c < 0x20u) {
+            int n = snprintf(json + used, cap - used, "\\u%04x", c);
+            if (n < 0 || (size_t)n >= cap - used) break;
+            used += (size_t)n;
+        } else {
+            json[used++] = (char)c;
+        }
+    }
+    if (used + 1 < cap) json[used++] = '"';
+    if (used < cap) json[used] = '\0';
+    return used;
+}
+
+const char *flat_wasm_topic_stats_json(void) {
+    static char json[24576];
+    FlatRuntimeTopicTelemetry topics[64];
+    FlatRuntimeTopicEventTelemetry events[128];
+    size_t topic_count = 0, event_count = 0, i, used = 0;
+    int topic_rc = flat_runtime_wasm_topic_telemetry(topics, 64, &topic_count);
+    int event_rc = flat_runtime_wasm_topic_event_telemetry(events, 128, &event_count);
+    if (topic_rc != 0 && topic_rc != -2) return "{\"ok\":false}";
+    if (event_rc != 0 && event_rc != -2) return "{\"ok\":false}";
+    if (topic_count > 64) topic_count = 64;
+    if (event_count > 128) event_count = 128;
+    used += (size_t)snprintf(json + used, sizeof json - used,
+        "{\"ok\":true,\"truncatedTopics\":%s,\"truncatedEvents\":%s,\"topics\":[",
+        topic_rc == -2 ? "true" : "false", event_rc == -2 ? "true" : "false");
+    for (i = 0; i < topic_count && used < sizeof json - 512; ++i) {
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"topicId\":%llu,\"closed\":%s,\"eventCount\":%llu}",
+            i ? "," : "", (unsigned long long)topics[i].topic_id,
+            topics[i].closed ? "true" : "false", (unsigned long long)topics[i].event_count);
+    }
+    used += (size_t)snprintf(json + used, sizeof json - used, "],\"events\":[");
+    for (i = 0; i < event_count && used < sizeof json - 512; ++i) {
+        const FlatRuntimeTopicEventTelemetry *ev = &events[i];
+        used += (size_t)snprintf(json + used, sizeof json - used,
+            "%s{\"topicId\":%llu,\"closed\":%s,\"eventName\":",
+            i ? "," : "", (unsigned long long)ev->topic_id, ev->closed ? "true" : "false");
+        used = flat_wasm_json_append_quoted(json, sizeof json, used, ev->event_name);
+        if (used < sizeof json - 2) json[used++] = '}';
+    }
+    (void)snprintf(json + used, sizeof json - used, "]}");
+    return json;
 }
 
 const char *flat_wasm_subscription_stats_json(void) {

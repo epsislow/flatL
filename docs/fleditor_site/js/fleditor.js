@@ -157,6 +157,7 @@
   let monitoringRuntimeHasSnapshot = false;
   let monitoringRuntimeLastSnapshot = null;
   let monitoringSubscriptionsLastSnapshot = [];
+  let monitoringTopicsLastSnapshot = { topics: [], events: [] };
   let monitoringTaskHistoryLastSnapshot = [];
   let monitoringTaskFilter = 'active';
   let monitoringTaskHistoryPage = 0;
@@ -5207,6 +5208,30 @@
       const subscriptionsSummary = document.getElementById('monitoringSubscriptionsSummary');
       if (subscriptionsSummary) subscriptionsSummary.innerHTML = '<strong>Subscriptions</strong><span>' +
         (monitoringRuntimeHasSnapshot ? 'Program disconnected · showing the last subscription snapshot.' : 'Program disconnected · no subscription snapshot has been collected yet.') + '</span>';
+      const topicsSummaryDisconnected = document.getElementById('monitoringTopicsSummary');
+      const topicEventsSummaryDisconnected = document.getElementById('monitoringTopicEventsSummary');
+      const topicsHostDisconnected = document.getElementById('monitoringTopicsList');
+      const topicEventsHostDisconnected = document.getElementById('monitoringTopicEventsList');
+      const topicsSnapMsg = monitoringRuntimeHasSnapshot
+        ? 'Program disconnected · showing the last application-topic snapshot.'
+        : 'Program disconnected · no application-topic snapshot has been collected yet.';
+      if (topicsSummaryDisconnected) topicsSummaryDisconnected.innerHTML = '<strong>Application topics</strong><span>' + topicsSnapMsg + '</span>';
+      if (topicEventsSummaryDisconnected) topicEventsSummaryDisconnected.innerHTML = '<strong>Topic events</strong><span>' + topicsSnapMsg + '</span>';
+      const topicRows = Array.isArray(monitoringTopicsLastSnapshot.topics) ? monitoringTopicsLastSnapshot.topics : [];
+      const topicEventRows = Array.isArray(monitoringTopicsLastSnapshot.events) ? monitoringTopicsLastSnapshot.events : [];
+      if (topicsHostDisconnected) {
+        topicsHostDisconnected.innerHTML = topicRows.length ? topicRows.map(function (row) {
+          return '<article><h3>Topic #' + Number(row.topicId) + (row.closed ? ' · closed' : '') + '</h3><dl>' +
+            '<dt>Registered events</dt><dd>' + Number(row.eventCount || 0) + '</dd></dl></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No application topics in the last snapshot.</p>';
+      }
+      if (topicEventsHostDisconnected) {
+        topicEventsHostDisconnected.innerHTML = topicEventRows.length ? topicEventRows.map(function (row) {
+          return '<article><h3>' + String(row.eventName || '—') + '</h3><dl>' +
+            '<dt>Topic</dt><dd>#' + Number(row.topicId) + '</dd>' +
+            '<dt>State</dt><dd>' + (row.closed ? 'Closed' : 'Open') + '</dd></dl></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No topic events in the last snapshot.</p>';
+      }
       renderTaskInspector([]);
       return;
     }
@@ -5250,6 +5275,43 @@
             '<dt>Active handlers</dt><dd>' + Number(sub.activeHandlers || 0) + ' / ' + Number(sub.maxActive || 0) + '</dd>' +
             '<dt>Pending events</dt><dd>' + Number(sub.queued || 0) + ' / ' + Number(sub.queueCapacity || 0) + '</dd></dl></article>';
         }).join('') : '<p class="fleditor-monitoring-muted">No event subscriptions are currently registered.</p>';
+      }
+      let topicsData = { topics: [], events: [], truncatedTopics: false, truncatedEvents: false };
+      try {
+        const topicRaw = wasmModule.ccall('flat_wasm_topic_stats_json', 'string', [], []);
+        topicsData = topicRaw ? JSON.parse(topicRaw) : topicsData;
+        if (!topicsData || !topicsData.ok) throw new Error('Topic telemetry unavailable');
+        monitoringTopicsLastSnapshot = {
+          topics: Array.isArray(topicsData.topics) ? topicsData.topics : [],
+          events: Array.isArray(topicsData.events) ? topicsData.events : []
+        };
+      } catch (_topicTelemetryError) {
+        monitoringTopicsLastSnapshot = { topics: [], events: [] };
+      }
+      const topicsSummary = document.getElementById('monitoringTopicsSummary');
+      const topicsHost = document.getElementById('monitoringTopicsList');
+      const topicEventsSummary = document.getElementById('monitoringTopicEventsSummary');
+      const topicEventsHost = document.getElementById('monitoringTopicEventsList');
+      const liveTopics = monitoringTopicsLastSnapshot.topics;
+      const liveTopicEvents = monitoringTopicsLastSnapshot.events;
+      if (topicsSummary) topicsSummary.innerHTML = '<strong>Application topics</strong><span>' +
+        liveTopics.length + ' topic(s) · live registry snapshot' +
+        (topicsData.truncatedTopics ? ' · display limited to first 64 topics' : '') + '</span>';
+      if (topicsHost) {
+        topicsHost.innerHTML = liveTopics.length ? liveTopics.map(function (row) {
+          return '<article><h3>Topic #' + Number(row.topicId) + (row.closed ? ' · closed' : '') + '</h3><dl>' +
+            '<dt>Registered events</dt><dd>' + Number(row.eventCount || 0) + '</dd></dl></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No application topics are currently registered.</p>';
+      }
+      if (topicEventsSummary) topicEventsSummary.innerHTML = '<strong>Topic events</strong><span>' +
+        liveTopicEvents.length + ' registered event name(s)' +
+        (topicsData.truncatedEvents ? ' · display limited to first 128 events' : '') + '</span>';
+      if (topicEventsHost) {
+        topicEventsHost.innerHTML = liveTopicEvents.length ? liveTopicEvents.map(function (row) {
+          return '<article><h3>' + String(row.eventName || '—') + '</h3><dl>' +
+            '<dt>Topic</dt><dd>#' + Number(row.topicId) + '</dd>' +
+            '<dt>State</dt><dd>' + (row.closed ? 'Closed' : 'Open') + '</dd></dl></article>';
+        }).join('') : '<p class="fleditor-monitoring-muted">No topic events are currently registered.</p>';
       }
       renderTaskInspector(Array.isArray(data.taskList) ? data.taskList.filter(function (task) { return Number(task.state) >= 1 && Number(task.state) <= 4; }) : []);
     } catch (error) {

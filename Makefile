@@ -311,7 +311,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -911,6 +911,7 @@ fleditor-monitoring-smoke:
 fleditor-task-monitoring-smoke:
 	@$(call step_begin,fleditor-task-monitoring-smoke)
 	$(FLEDITOR_TEST_NODE) test/fleditor/task_subscription_monitoring_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/task_topic_monitoring_smoke.mjs
 	@$(call step_end)
 
 fleditor-theme-smoke:
@@ -1467,6 +1468,56 @@ test-native-task-spawn-for-drop-newest: $(FLVM_TEST_COMMON_OBJ)
 test-native-task-spawn-for-overflow-wait: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/069_native_task_spawn_for_overflow_wait/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-task-ude-basic-emit
+test-task-ude-basic-emit: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/001_basic_emit/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-task-ude-no-subscriber
+test-task-ude-no-subscriber: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/002_emit_no_subscriber/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+TASK_UDE_LINK = $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+.PHONY: test-task-ude-fan-out test-task-ude-channel-handoff test-task-ude-mutex-serial test-task-ude-close-graceful test-task-ude-duplicate-event test-task-ude-overflow-error test-task-ude-spawn-unknown test-task-ude-invalid-name test-task-ude-cancel-for
+
+test-task-ude-fan-out: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_NEEDLE_A='"a\n"' -DEXPECT_NEEDLE_B='"b\n"' -DHARNESS_CONTAINS_TAG='"task-ude-fan-out-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_stdout_contains.c $(TASK_UDE_LINK)
+
+test-task-ude-channel-handoff: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_STDOUT='"7\n"' -DHARNESS_OK_TAG='"task-ude-channel-handoff-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_ok.c $(TASK_UDE_LINK)
+
+test-task-ude-mutex-serial: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_STDOUT='"3\n"' -DHARNESS_OK_TAG='"task-ude-mutex-serial-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_ok.c $(TASK_UDE_LINK)
+
+test-task-ude-close-graceful: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/006_close_topic_graceful/runtime_test.c $(TASK_UDE_LINK)
+
+test-task-ude-duplicate-event: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.exists"' -DHARNESS_PANIC_TAG='"task-ude-duplicate-event-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-overflow-error: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.emit.overflow"' -DHARNESS_PANIC_TAG='"task-ude-overflow-error-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-spawn-unknown: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.unknown"' -DHARNESS_PANIC_TAG='"task-ude-spawn-unknown-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-invalid-name: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.createEvent.name"' -DHARNESS_PANIC_TAG='"task-ude-invalid-name-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-cancel-for: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/011_cancel_for_subscription/runtime_test.c $(TASK_UDE_LINK)
 
 .PHONY: test-native-task-spawn-for-overflow-error
 test-native-task-spawn-for-overflow-error: $(FLVM_TEST_COMMON_OBJ)

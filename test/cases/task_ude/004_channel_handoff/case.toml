@@ -1,0 +1,7 @@
+suite = "task_ude"
+id = 4
+desc = "task.topic handler coordinates with channel like MQ worker tests"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/ude_channel.fb {root}/test/cases/task_ude/004_channel_handoff/program.fl && make -s test-task-ude-channel-handoff TEST_BIN={tmp}/ude_channel_test && {tmp}/ude_channel_test {tmp}/ude_channel.fb"
+expect_exit = 0
+stdout_contains = "task-ude-channel-handoff-ok"

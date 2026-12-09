@@ -347,7 +347,8 @@ enum {
     INFO_HINT_FILE,
     INFO_HINT_VCX,
     INFO_HINT_CLOCK,
-    INFO_HINT_HTTP
+    INFO_HINT_HTTP,
+    INFO_HINT_TOPIC
 };
 
 static int info_parse_hint_kind(const char *hint) {
@@ -368,6 +369,9 @@ static int info_parse_hint_kind(const char *hint) {
     }
     if (strcmp(hint, "http") == 0) {
         return INFO_HINT_HTTP;
+    }
+    if (strcmp(hint, "task.topic") == 0) {
+        return INFO_HINT_TOPIC;
     }
     return 0;
 }
@@ -407,6 +411,15 @@ static int info_res_kind(FlatNativeCtx *ctx, int hint_kind, uint32_t id, const c
 #if FLAT_WITH_HTTP
         if (flat_http_request_live(ctx->http, id)) *out_kind = "request";
 #endif
+        return 0;
+    }
+    if (hint_kind == INFO_HINT_TOPIC) {
+        int state = -1;
+        if (ctx->task_bridge && ctx->task_bridge->topic_resource_state)
+            state = ctx->task_bridge->topic_resource_state(ctx->task_bridge->user,
+                                                             (uint64_t)id);
+        if (state == 0) *out_kind = "live";
+        else if (state == 1) *out_kind = "closed";
         return 0;
     }
     return 0;

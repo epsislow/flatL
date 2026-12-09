@@ -57,6 +57,11 @@ for state/result inspection until runtime teardown.
 | `task.cancelFor(subscriptionId)` | BOOL — `true` | Stops future dispatch, discards queued events and lets already-active handlers finish |
 | `task.cancel(taskId)` | BOOL — `true` | Requests cooperative cancellation of one task; does not cancel siblings or its source subscription |
 | `task.shutdown()` | BOOL — `true` | Requests graceful shutdown of the entire runtime and its event subscriptions |
+| `task.createTopic()` | NUMBER — topic ID | Allocates an anonymous in-runtime application event source (`sourceKind` `task.topic`) |
+| `task.createEvent(topicId, eventName)` | BOOL — `true` | Registers a named event on a topic; required before `spawnFor` or `emit` on that name |
+| `task.emit(topicId, eventName, value)` | BOOL — `true` | Publishes one event to every matching `task.spawnFor()` subscription |
+| `task.closeEvent(topicId, eventName)` | BOOL — `true` | Closes one registered event; graceful shutdown for that event’s subscriptions |
+| `task.closeTopic(topicId)` | BOOL — `true` | Closes the topic and every event on it |
 
 ## Creating and coordinating tasks
 
@@ -247,6 +252,7 @@ Built-in event sources include:
 
 | `sourceKind` | `eventName` | Source |
 |---|---|---|
+| `task.topic` | names registered with `task.createEvent()` | Application-local bus in the active runtime; see [Application topics](#application-topics-tasktopic) below |
 | `socket` | `open`, `receive`, `connection`, `close`, `error` | TCP/WebSocket socket and listener events; see [`sockets.md`](./sockets.md) for event payloads and applicability |
 | `mq` | `message` | Message Queue delivery; event value is the standard OBJECT envelope `{ messageId, payload }`; see [`mq.md`](./mq.md) |
 
@@ -321,6 +327,158 @@ the final active handler and any in-progress dispatch have drained.
 Use `stopFor` when the subscription is idle and can be removed immediately;
 use `cancelFor` when active handlers must be allowed to complete.
 
+## Application topics (`task.topic`)
+
+Application topics are an **in-runtime event bus** for your own logic. They
+reuse the same `task.spawnFor()` broker as sockets and MQ, but identify
+sources with a numeric **topic ID** and the fixed `sourceKind` **`'task.topic'`**.
+Host tuples such as `(socketId, 'socket', 'open')` never collide with
+`(topicId, 'task.topic', 'open')`, so event names like `open` or `message`
+are allowed on a topic.
+
+A topic has **no display name** — only the numeric ID returned by
+`task.createTopic()`. Each event name must be registered with
+`task.createEvent()` before any `task.spawnFor()` or `task.emit()` on that
+`(topicId, eventName)` pair.
+
+Typical flow:
+
+```flat
+use native task
+use native channel
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'order.placed')
+  shared = channel.create()
+  task.spawnFor(topicId, 'task.topic', 'order.placed', #onOrder, shared)
+  task.emit(topicId, 'order.placed', { id: 42, total: 19.5 })
+  task.sleep(1)
+  stored = channel.var(shared, 'lastId')
+  io.outln(stored)
+  channel.destroy(shared)
+  OK
+
+#onOrder(payload, shared)
+  channel.set(shared, 'lastId', payload.id)
+  OK
+```
+
+Handlers may use `channel`, `sync`, and other runtime modules the same way as
+MQ or socket handlers. When updating numeric channel fields, use
+`math.calc('expr') -> var` (FlatL does not allow `var = a + b` on its own). For
+example, a serial handler that counts deliveries:
+
+```flat
+use native math
+
+#onTick(payload, shared, mutexId)
+  sync.mxLock(mutexId)
+  count = channel.var(shared, 'count')
+  math.calc('count + 1') -> nextCount
+  channel.set(shared, 'count', nextCount)
+  sync.mxUnlock(mutexId)
+  OK
+```
+
+Use `task.cancelFor()` / `task.closeEvent()` / `task.closeTopic()` for the same
+graceful shutdown semantics as host event sources.
+
+Resource introspection: `mem.infoResId(topicId, 'task.topic')` returns
+`live`, `closed`, or `unknown` (see [`mem.md`](./mem.md)).
+
+### `task.createTopic()`
+
+Creates one topic source and returns its topic ID. Up to **8192** topics may be
+created per runtime lifetime (including topics already closed; IDs are not
+reused).
+
+```flat
+use native task
+
+#main
+  topicId = task.createTopic()
+  io.outln(topicId)
+  OK
+```
+
+### `task.createEvent(topicId, eventName)`
+
+Registers `eventName` on `topicId`. Names are **1–32** characters, must start
+with a letter, and may contain letters, digits, `.`, `_`, and `-`.
+
+```flat
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'item.ready')
+  task.createEvent(topicId, 'batch.done')
+  OK
+```
+
+Duplicate `(topicId, eventName)` pairs are rejected. Invalid names are
+rejected.
+
+### `task.emit(topicId, eventName, value)`
+
+Publishes `value` to every active `task.spawnFor(topicId, 'task.topic',
+eventName, …)` subscription. The value is deep-copied; FILE handles cannot be
+transferred.
+
+At least **one** matching subscription must exist at emit time; emitting
+without a subscriber is a program error. With the default `overflow: 'error'`
+on the subscription, a full per-subscription queue rejects the publish. With
+`overflow: 'wait'`, the emitting task cooperatively yields until space is
+available (same backpressure contract as MQ/socket producers).
+
+```flat
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'ping')
+  task.spawnFor(topicId, 'task.topic', 'ping', #onPing, 'worker-1')
+  task.emit(topicId, 'ping', { text: 'hello' })
+  OK
+
+#onPing(payload, workerName)
+  io.outln(workerName)
+  io.outln(payload.text)
+  OK
+```
+
+### `task.closeEvent(topicId, eventName)` and `task.closeTopic(topicId)`
+
+Gracefully close one event or the entire topic. Further `emit` calls on
+affected events are rejected. Queued-but-undispatched events are discarded;
+handler tasks already running are allowed to finish (same spirit as
+`task.cancelFor()`). `closeTopic` closes **all** events on the topic, including
+events not closed individually.
+
+```flat
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'work')
+  task.spawnFor(topicId, 'task.topic', 'work', #onWork)
+  task.emit(topicId, 'work', 1)
+  task.closeTopic(topicId)
+  io.outln('closed')
+  OK
+
+#onWork(payload)
+  task.sleep(10)
+  io.outln('handler-done')
+  OK
+```
+
+Topic-specific diagnostics include `task.topic.unknown`,
+`task.event.unknown`, `task.event.exists`, `task.createEvent.name`,
+`task.topic.closed`, `task.event.closed`, `task.emit.no-subscriber`,
+`task.emit.overflow`, and `task.createTopic.limit`.
+
 ## Cancellation and shutdown
 
 ### `task.cancel(taskId)`
@@ -383,7 +541,13 @@ Native failures use `task.*` panic details. Common reasons include
 `task.wait.invalid`, `task.sleep.args`, `task.sleep.range`,
 `task.state.invalid`, `task.result.unavailable`, `task.spawnFor.args`,
 `task.spawnFor.source`, `task.spawnFor.handler`, `task.spawnFor.options`,
-`task.stopFor.invalid`, `task.cancelFor.invalid`, `task.cancel.invalid`, and
-`task.shutdown.failed`. A line modifier (`?` or `~`) can handle recoverable
+`task.stopFor.invalid`, `task.cancelFor.invalid`, `task.cancel.invalid`,
+`task.shutdown.failed`, `task.createTopic.context`, `task.createTopic.failed`,
+`task.createTopic.limit`, `task.createEvent.context`, `task.createEvent.args`,
+`task.createEvent.name`, `task.event.exists`, `task.event.unknown`,
+`task.topic.unknown`, `task.topic.closed`, `task.event.closed`,
+`task.emit.context`, `task.emit.args`, `task.emit.no-subscriber`,
+`task.emit.overflow`, `task.closeEvent.context`, `task.closeEvent.args`,
+`task.closeTopic.args`, and `task.topic.failed`. A line modifier (`?` or `~`) can handle recoverable
 native failures according to the normal FlatL panic rules; see
 [`SPECIFICATION.md`](../SPECIFICATION.md) §1.2.2.

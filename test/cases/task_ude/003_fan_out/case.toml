@@ -1,0 +1,7 @@
+suite = "task_ude"
+id = 3
+desc = "one task.emit fan-out delivers to every task.topic subscription"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/ude_fan_out.fb {root}/test/cases/task_ude/003_fan_out/program.fl && make -s test-task-ude-fan-out TEST_BIN={tmp}/ude_fan_out_test && {tmp}/ude_fan_out_test {tmp}/ude_fan_out.fb"
+expect_exit = 0
+stdout_contains = "task-ude-fan-out-ok"
