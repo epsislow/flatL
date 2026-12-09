@@ -256,6 +256,34 @@ int flat_ws_server_registry_upgrade_step(FlatWsServerRegistry *r, uint64_t id,
     return flat_ws_server_registry_upgrade_step_io(r, id,
         FLAT_IO_EVENT_READ | FLAT_IO_EVENT_WRITE, out_events, e, ec);
 }
+int flat_ws_server_registry_peer_transport_step_io(FlatWsServerRegistry *r,
+                                         uint64_t id, unsigned readiness,
+                                         unsigned *out_events,
+                                         char *error, unsigned long error_capacity) {
+    WsPeerRec *p;
+    int rc = -1;
+    if (out_events) *out_events = 0;
+    if (!r || !out_events) return -1;
+    flat_mutex_lock(&r->mutex);
+    p = peer_acquire(r, id);
+    flat_mutex_unlock(&r->mutex);
+    if (!p) { regerr(error, error_capacity, "unknown or closing peer"); return -1; }
+
+    flat_mutex_lock(&p->receive_mutex);
+    if (p->upgrade_status != 2 || !p->frame_reader) {
+        regerr(error, error_capacity, "WebSocket peer transport is not open");
+    } else if (flat_ws_peer_transport_kind(p->transport) == FLAT_WS_PEER_TRANSPORT_TLS) {
+        rc = flat_ws_peer_transport_tls_io_step(p->transport, readiness, out_events);
+        if (rc < 0) regerr(error, error_capacity, "WebSocket TLS transport I/O failed");
+    } else {
+        *out_events = FLAT_IO_EVENT_READ;
+        rc = 1;
+    }
+    flat_mutex_unlock(&p->receive_mutex);
+    release_op(r, &p->active);
+    return rc;
+}
+
 int flat_ws_server_registry_frame_start(FlatWsServerRegistry *r, uint64_t id) {
     WsPeerRec *p;
     int rc = -1;
@@ -335,7 +363,7 @@ int flat_ws_server_registry_frame_read(FlatWsServerRegistry *r, uint64_t id,
 }
 
 int flat_ws_server_registry_upgrade(FlatWsServerRegistry*r,uint64_t id,long ms,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->receive_mutex);if(p->upgrade_status==2){rc=0;}else if(p->upgrade_status!=0){rc=-1;regerr(e,ec,"asynchronous WebSocket upgrade has not completed");}else{flat_mutex_lock(&p->send_mutex);rc=flat_ws_server_peer_accept_upgrade(p->value,ms,e,ec);flat_mutex_unlock(&p->send_mutex);}flat_mutex_unlock(&p->receive_mutex);release_op(r,&p->active);return rc;}
-int flat_ws_server_registry_send(FlatWsServerRegistry*r,uint64_t id,FlatWsServerOpcode op,const void*d,unsigned long n,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->send_mutex);if(p->close_after_flush){regerr(e,ec,"WebSocket peer is closing after queued frames flush");rc=-1;}else rc=flat_ws_server_peer_send(p->value,op,d,n,e,ec);flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);return rc;}
+int flat_ws_server_registry_send(FlatWsServerRegistry*r,uint64_t id,FlatWsServerOpcode op,const void*d,unsigned long n,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->send_mutex);if(p->close_after_flush){regerr(e,ec,"WebSocket peer is closing after queued frames flush");rc=-1;}else if(flat_ws_peer_transport_kind(p->transport)==FLAT_WS_PEER_TRANSPORT_TLS){regerr(e,ec,"synchronous send is unavailable for TLS peers; use queued send");rc=-1;}else rc=flat_ws_server_peer_send(p->value,op,d,n,e,ec);flat_mutex_unlock(&p->send_mutex);release_op(r,&p->active);return rc;}
 static void registry_outbound_release(FlatWsServerRegistry *r,
                                       size_t bytes, size_t frames) {
     if (!r || (!bytes && !frames)) return;
@@ -501,14 +529,33 @@ int flat_ws_server_registry_send_flush(FlatWsServerRegistry *r, uint64_t id,
         }
     }
     if (rc == 0 && p->send_head) *out_pending = 1;
-    if (rc == 0 && !p->send_head && p->close_after_flush)
+    if (rc == 0 && !p->send_head && p->close_after_flush &&
+        flat_ws_peer_transport_kind(p->transport) == FLAT_WS_PEER_TRANSPORT_TLS) {
+        /* The WebSocket CLOSE frame must be encrypted and flushed before
+         * starting TLS shutdown. Once close_notify is queued, keep WRITE
+         * readiness until its ciphertext has left the transport. */
+        if (flat_ws_peer_transport_tls_pending_ciphertext(p->transport) != 0) {
+            *out_pending = 1;
+        } else if (!flat_ws_peer_transport_tls_shutdown_started(p->transport)) {
+            if (flat_ws_peer_transport_tls_shutdown_begin(p->transport) != 0) {
+                regerr(e, ec, "unable to start TLS close_notify");
+                rc = -1;
+            } else if (flat_ws_peer_transport_tls_pending_ciphertext(p->transport) != 0) {
+                *out_pending = 1;
+            }
+        } else if (flat_ws_peer_transport_tls_pending_ciphertext(p->transport) != 0) {
+            *out_pending = 1;
+        }
+    }
+    if (rc == 0 && p->send_head) *out_pending = 1;
+    if (rc == 0 && !p->send_head && p->close_after_flush && !*out_pending)
         *out_close_after_flush = 1;
     flat_mutex_unlock(&p->send_mutex);
     release_op(r, &p->active);
     return rc < 0 ? -1 : (*out_pending ? 1 : 0);
 }
 
-int flat_ws_server_registry_receive(FlatWsServerRegistry*r,uint64_t id,long ms,unsigned long max,FlatWsServerMessage*out,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->receive_mutex);rc=flat_ws_server_peer_receive_internal(p->value,ms,max,out,e,ec,&p->send_mutex);flat_mutex_unlock(&p->receive_mutex);release_op(r,&p->active);return rc;}
+int flat_ws_server_registry_receive(FlatWsServerRegistry*r,uint64_t id,long ms,unsigned long max,FlatWsServerMessage*out,char*e,unsigned long ec){WsPeerRec*p;int rc;if(!r)return -1;flat_mutex_lock(&r->mutex);p=peer_acquire(r,id);flat_mutex_unlock(&r->mutex);if(!p){regerr(e,ec,"unknown or closing peer");return -1;}flat_mutex_lock(&p->receive_mutex);if(flat_ws_peer_transport_kind(p->transport)==FLAT_WS_PEER_TRANSPORT_TLS){regerr(e,ec,"synchronous receive is unavailable for TLS peers; use event-driven receive");rc=-1;}else rc=flat_ws_server_peer_receive_internal(p->value,ms,max,out,e,ec,&p->send_mutex);flat_mutex_unlock(&p->receive_mutex);release_op(r,&p->active);return rc;}
 static void peer_send_queue_clear(FlatWsServerRegistry *r, WsPeerRec *p) {
     WsOutFrame *node;
     size_t released_bytes = 0, released_frames = 0;

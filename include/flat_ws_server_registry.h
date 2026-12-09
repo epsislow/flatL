@@ -49,10 +49,19 @@ int flat_ws_server_registry_upgrade_step(FlatWsServerRegistry *, uint64_t,
 int flat_ws_server_registry_upgrade_step_io(FlatWsServerRegistry *, uint64_t,
                                          unsigned readiness, unsigned *out_events,
                                          char *, unsigned long);
+/* Drive established peer transport I/O after HTTP Upgrade. For TLS peers this
+ * consumes ciphertext, pumps TLS plaintext and flushes generated ciphertext;
+ * out_events is the next READ/WRITE interest mask. TCP peers only require READ. */
+int flat_ws_server_registry_peer_transport_step_io(FlatWsServerRegistry *, uint64_t,
+                                         unsigned readiness, unsigned *out_events,
+                                         char *, unsigned long);
 int flat_ws_server_registry_frame_start(FlatWsServerRegistry *, uint64_t);
 /* -2=not yet armed, 0=would block, 1=event, -1=closed/protocol/I/O error. */
 int flat_ws_server_registry_frame_read(FlatWsServerRegistry *, uint64_t,
                                        FlatWsServerFrameEvent *, char *, unsigned long);
+/* Synchronous legacy send/receive are TCP-only. TLS peers must use the
+ * bounded queued-send and event-driven frame-read APIs so ciphertext is always
+ * processed by the socket reactor. */
 int flat_ws_server_registry_send(FlatWsServerRegistry *, uint64_t, FlatWsServerOpcode,
                                  const void *, unsigned long, char *, unsigned long);
 /* Queue one encoded server frame without blocking. Returns 0=queued, 1=backpressure, -1=error.

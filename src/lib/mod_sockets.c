@@ -175,6 +175,37 @@ int flat_native_wss_connect(FlatNativeCtx *ctx) {
     return flat_value_set_number(ctx->out, (double)id);
 }
 
+int flat_native_wss_listen(FlatNativeCtx *ctx) {
+#if !FLAT_WITH_TLS
+    return sockets_fail(ctx, "wss.tls.disabled");
+#else
+    char buf[FGIR_MAX_LINE], *parts[5];
+    char host[256], certificate_file[1024], private_key_file[1024];
+    uint64_t port = 0, backlog = 128, listener_id = 0;
+    uint16_t bound_port = 0;
+    int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->task_bridge ||
+        !ctx->task_bridge->wss_listen)
+        return sockets_fail(ctx, "wss.listen.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 5, &count) != 0 || count < 4 || count > 5 ||
+        parse_string(ctx, parts[0], host, sizeof host) != 0 || !host[0] ||
+        parse_uint(ctx, parts[1], 0, 65535, &port) != 0 ||
+        parse_string(ctx, parts[2], certificate_file, sizeof certificate_file) != 0 ||
+        !certificate_file[0] ||
+        parse_string(ctx, parts[3], private_key_file, sizeof private_key_file) != 0 ||
+        !private_key_file[0] ||
+        (count == 5 && parse_uint(ctx, parts[4], 1, 1024, &backlog) != 0))
+        return sockets_fail(ctx, "wss.listen.args");
+    if (ctx->task_bridge->wss_listen(ctx->task_bridge->user, host,
+            (uint16_t)port, (int)backlog, certificate_file, private_key_file,
+            &listener_id, &bound_port) != 0 || !listener_id)
+        return sockets_fail(ctx, "wss.listen.failed");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)listener_id);
+#endif
+}
+
 int flat_native_sockets_ws_send(FlatNativeCtx *ctx) {
     char buf[FGIR_MAX_LINE], *parts[2], message[FGIR_MAX_LINE];
     uint64_t id;

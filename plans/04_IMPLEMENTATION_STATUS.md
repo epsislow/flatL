@@ -5261,3 +5261,60 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   `wss.listen()` remain pending. Windows/MSYS2, Termux/Android and
   Emscripten/WASM builds were not run.
 - See [Plan 206](206_WSS_REGISTRY_TLS_HANDSHAKE_INTEGRATION.md).
+
+
+## Archive 767 — WSS Post-Upgrade TLS Reactor I/O
+
+- Added `flat_ws_server_registry_peer_transport_step_io()` for established
+  peers. TLS peers now continue the readiness-driven ciphertext feed, TLS pump
+  and ciphertext drain after HTTP Upgrade; TCP peers retain READ-only behavior.
+- Updated the runtime WebSocket I/O callback to advance established TLS peers
+  before frame reads, flush TLS ciphertext after queued frame writes, and retain
+  WRITE interest while TLS ciphertext remains pending.
+- Added a transport-local mutex around TLS stream and transport I/O state so the
+  receive path, outbound flush path and reactor cannot concurrently mutate one
+  `FlatTlsStream`.
+- Accounted for TLS ciphertext in queued-send backpressure and CLOSE flush
+  readiness. Legacy synchronous registry send/receive now reject TLS peers
+  rather than accidentally writing or parsing raw ciphertext as WebSocket data.
+- Extended `flvm#225` with encrypted client-to-server masked text frame delivery
+  and server-to-client queued text frame delivery after HTTP Upgrade.
+- Validation: `bin/run_tests 'flvm[225]' -v` passed 1/1; focused regressions
+  `flvm[077,079,086,088,222-225]` passed 8/8; `make -j2` passed. Full suite not
+  run. No `tls=0` rebuild test was added, no periodic rebuild was configured,
+  and existing `bin/` artifacts were not deleted.
+- Graceful TLS `close_notify` and public `wss.listen()` remain pending. Platform
+  validation on Windows/MSYS2, Termux/Android and Emscripten/WASM was not run.
+- See [Plan 207](207_WSS_POST_UPGRADE_TLS_REACTOR_IO.md).
+
+
+## Archive 768 — WSS Graceful TLS Shutdown and Public Listener API
+
+- Added idempotent `flat_ws_peer_transport_tls_shutdown_begin()` and a query
+  for the started state. The peer transport serializes shutdown with all other
+  TLS stream operations.
+- The registry now starts TLS `close_notify` only after the queued WebSocket
+  CLOSE frame and all preceding ciphertext have drained. It retains WRITE
+  readiness until the alert ciphertext is sent.
+- Updated the runtime peer callback to continue output-driven closing peers,
+  stop parsing additional WebSocket frames after CLOSE is queued, and abort
+  graceful output on ERROR/HANGUP.
+- Exposed `wss.listen(host, port, certificateFile, privateKeyFile, backlog?)`
+  through the WSS native module and runtime task bridge. It reuses the existing
+  WebSocket event source and server send/close APIs; `ws.listen()` remains TCP.
+- Added `examples/wss/server_echo.fl`, `flvm#226`, and native WSS server docs.
+- Extended `flvm#225` to keep one WSS peer open while a second independent
+  peer completes TLS handshake and HTTP Upgrade on the same listener.
+- `flvm#226` now executes `wss.listen()` on an ephemeral port, resolves the
+  normal WebSocket listener event source, stops the listener, and compiles the
+  WSS echo example.
+- Validation: focused WebSocket regressions
+  `flvm[077,079,086,088,222-226]` passed 9/9; TLS regressions
+  `tls[019-022]` passed 4/4; `make -j2 flvm flc` and `make docs` passed.
+  Full suite not run.
+- Graceful close sends local `close_notify` after the WebSocket CLOSE frame and
+  waits only for local ciphertext flush; it does not wait indefinitely for the
+  peer's reciprocal close-notify. Windows/MSYS2, Termux/Android and actual
+  Emscripten/WASM builds were not run. No periodic rebuild, destructive
+  `tls=0` test, or `bin/` cleanup was performed.
+- See [Plan 208](208_WSS_GRACEFUL_TLS_SHUTDOWN_AND_PUBLIC_LISTEN.md).

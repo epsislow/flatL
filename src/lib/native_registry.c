@@ -513,6 +513,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("tls", "connect", "tls.connect(host, port, timeoutMs?, peerHostname?, caFile?)"),
     META_SIG("tls", "listen", "tls.listen(host, port, certificateFile, privateKeyFile, backlog?)"),
     META_SIG("wss", "connect", "wss.connect(url, connectTimeoutMs?, maxFrameBytes?)"),
+    META_SIG("wss", "listen", "wss.listen(host, port, certificateFile, privateKeyFile, backlog?)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

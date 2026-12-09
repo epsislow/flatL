@@ -217,6 +217,10 @@ typedef struct FlatTaskNativeBridge {
     int (*socket_close)(void *user, uint64_t socket_id);
     int (*socket_listen)(void *user, const char *host, uint16_t port, int backlog,
                          uint64_t *out_listener_id, uint16_t *out_bound_port);
+    /* Secure WebSocket listener: TLS handshake and RFC 6455 Upgrade are automatic. */
+    int (*wss_listen)(void *user, const char *host, uint16_t port, int backlog,
+                      const char *certificate_file, const char *private_key_file,
+                      uint64_t *out_listener_id, uint16_t *out_bound_port);
     int (*socket_stop)(void *user, uint64_t listener_id);
     int (*socket_listener_source)(void *user, uint64_t listener_id, uint64_t *out_source_id);
     /* Server peer operations are nonblocking: 0=queued, 1=backpressure, -1=error. */

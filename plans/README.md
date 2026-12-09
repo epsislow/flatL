@@ -8,6 +8,7 @@ Acest director păstrează deciziile de arhitectură, direcția și ordinea de i
 - [129 — FLEditor Remote TCP FLT1 Client Bridge](129_FLEDITOR_REMOTE_TCP_FLT1_CLIENT_BRIDGE.md): bridge client între peer-urile TCP externe ale runtime-ului și mesajele FLT1, flow control și backpressure.
 - [111 — Remote Tunnel Pinned Nonblocking TCP Connector](111_REMOTE_TUNNEL_PINNED_CONNECTOR.md): pinned numeric-address connection, failover, deadline and descriptor ownership.
 - [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md): roadmap pentru `task.spawnFor()`, surse generice de evenimente, politici serial/parallel, sockets native și browser/WASM.
+- [208 — WSS Graceful TLS Shutdown and Public Listener API](208_WSS_GRACEFUL_TLS_SHUTDOWN_AND_PUBLIC_LISTEN.md): TLS `close_notify` după WebSocket CLOSE și API public `wss.listen()`.
 
 ## Documente
 
@@ -343,3 +344,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [199 — TLS Client Runtime Readiness Review](199_TLS_CLIENT_RUNTIME_READINESS_REVIEW.md): audits the completed public `tls.connect()` lifecycle, certificate verification, ownership, cancellation, deadlines, close-notify and TCP compatibility; fixes standalone TLS test linking and records platform validation boundaries.
 
 - [206 — WSS Registry TLS Handshake Integration](206_WSS_REGISTRY_TLS_HANDSHAKE_INTEGRATION.md): listener-owned cloned TLS policy, per-peer TLS stream ownership, readiness-driven handshake and encrypted HTTP Upgrade response flush; public `wss.listen()` remains deferred until post-upgrade frame I/O is integrated.
+
+- [207 — WSS Post-Upgrade TLS Reactor I/O](207_WSS_POST_UPGRADE_TLS_REACTOR_IO.md): continues ciphertext feed/pump/drain after HTTP Upgrade, serializes TLS stream access, routes queued WebSocket frames through TLS, and preserves WRITE readiness while encrypted output remains pending.

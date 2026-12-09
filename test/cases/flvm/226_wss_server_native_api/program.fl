@@ -1,0 +1,13 @@
+use native wss
+use native sockets
+use native task
+
+#main
+  listener = wss.listen('127.0.0.1', 0, 'test/cases/tls/001_memory_bio_foundation/server-cert.pem', 'test/cases/tls/001_memory_bio_foundation/server-key.pem', 16)
+  source = sockets.wsSource(listener)
+  subscription = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  stopped = sockets.wsStop(listener)
+  OK
+
+#onConnection(connection)
+  OK

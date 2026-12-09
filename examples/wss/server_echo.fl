@@ -1,0 +1,38 @@
+-- Native FlatL WSS TEXT echo server.
+-- The TLS handshake and WebSocket HTTP Upgrade are handled automatically.
+use native wss
+use native sockets
+use native task
+
+#main
+  listener = wss.listen('127.0.0.1', 8443, 'certs/server-cert.pem', 'certs/server-key.pem', 128)
+  listenerSource = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln(listener)
+  OK
+
+#onConnection(connection)
+  peerId = connection.peerId
+  peerSource = connection.sourceId
+  openSub = task.spawnFor(peerSource, 'socket', 'open', #onPeerOpen)
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerMessage, peerId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  OK
+
+#onPeerOpen(event)
+  io.outln('secure peer opened')
+  OK
+
+#onPeerMessage(event, peerId)
+  queued = sockets.wsServerSend(peerId, event.data)
+  io.outln(queued)
+  OK
+
+#onPeerClose(event)
+  io.outln('secure peer closed')
+  OK
+
+#onPeerError(event)
+  io.outln(event)
+  OK

@@ -1069,6 +1069,10 @@ static int runtime_task_native_socket_send(void *user, uint64_t socket_id, int o
 static int runtime_task_native_socket_close(void *user, uint64_t socket_id);
 static int runtime_task_native_socket_listen(void *user, const char *host, uint16_t port,
                                              int backlog, uint64_t *id, uint16_t *bound);
+static int runtime_task_native_wss_listen(void *user, const char *host, uint16_t port,
+                                          int backlog, const char *certificate_file,
+                                          const char *private_key_file,
+                                          uint64_t *listener_id, uint16_t *bound_port);
 static int runtime_task_native_socket_stop(void *user, uint64_t listener_id);
 static int runtime_task_native_socket_listener_source(void *user, uint64_t listener_id,
                                                       uint64_t *source_id);
@@ -1685,6 +1689,33 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
 
     if (event->token & FLAT_RUNTIME_WS_PEER_TOKEN) {
         uint64_t peer_id = event->token & ~FLAT_RUNTIME_WS_PEER_TOKEN;
+        unsigned transport_wanted = FLAT_IO_EVENT_READ;
+        unsigned transport_readiness = event->events;
+        int peer_state;
+        int transport_rc = 1;
+        if (event->events & (FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))
+            transport_readiness |= FLAT_IO_EVENT_READ;
+        runtime_lock(runtime);
+        peer_state = flat_ws_server_registry_peer_state(runtime->ws_server_registry,
+                                                        peer_id);
+        if (peer_state == 2) {
+            transport_rc = flat_ws_server_registry_peer_transport_step_io(
+                runtime->ws_server_registry, peer_id, transport_readiness,
+                &transport_wanted, NULL, 0);
+        }
+        runtime_unlock(runtime);
+        if (peer_state == 0 || peer_state >= 4 || transport_rc < 0) {
+            runtime_ws_queue_broker_error(runtime, peer_id,
+                "WebSocket peer transport failed");
+            runtime_ws_close_registered_peer(runtime, peer_id);
+            return;
+        }
+        if (peer_state == 3 && (event->events & (FLAT_IO_EVENT_ERROR | FLAT_IO_EVENT_HANGUP))) {
+            runtime_ws_close_registered_peer(runtime, peer_id);
+            return; /* the peer disappeared before graceful output could drain */
+        }
+        if (peer_state == 3 && !(event->events & FLAT_IO_EVENT_WRITE))
+            return; /* graceful CLOSE/TLS shutdown is output-driven */
         if (event->events & FLAT_IO_EVENT_WRITE) {
             intptr_t write_descriptor = (intptr_t)-1;
             int pending = 0;
@@ -1699,6 +1730,14 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
             flush_rc = flat_ws_server_registry_send_flush(
                 runtime->ws_server_registry, peer_id, &pending, &close_after_flush,
                 NULL, 0);
+            if (flush_rc >= 0 && (peer_state == 2 || peer_state == 3)) {
+                unsigned flushed_wanted = FLAT_IO_EVENT_READ;
+                int io_rc = flat_ws_server_registry_peer_transport_step_io(
+                    runtime->ws_server_registry, peer_id, FLAT_IO_EVENT_WRITE,
+                    &flushed_wanted, NULL, 0);
+                if (io_rc < 0) flush_rc = -1;
+                else transport_wanted |= flushed_wanted;
+            }
             if (flush_rc < 0) {
                 (void)flat_io_service_remove(runtime->io_service, write_descriptor);
                 runtime_unlock(runtime);
@@ -1713,12 +1752,14 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                 return;
             }
             (void)flat_io_service_modify(runtime->io_service, write_descriptor,
-                FLAT_IO_EVENT_READ | (pending ? FLAT_IO_EVENT_WRITE : 0), event->token);
+                FLAT_IO_EVENT_READ | ((pending || (transport_wanted & FLAT_IO_EVENT_WRITE))
+                    ? FLAT_IO_EVENT_WRITE : 0), event->token);
             runtime_unlock(runtime);
             if (!(event->events & FLAT_IO_EVENT_READ) &&
                 flat_ws_server_registry_peer_state(runtime->ws_server_registry,
                     peer_id) != 1) return;
         }
+        if (peer_state == 3) return; /* CLOSE is queued; only drain output/TLS shutdown. */
         for (;;) {
             intptr_t descriptor = (intptr_t)-1;
             unsigned wanted = 0;
@@ -1767,8 +1808,13 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                 runtime_ws_close_registered_peer(runtime, peer_id);
                 return;
             }
+            if (rc == 0) {
+                (void)flat_io_service_modify(runtime->io_service, descriptor,
+                    FLAT_IO_EVENT_READ | ((transport_wanted & FLAT_IO_EVENT_WRITE)
+                        ? FLAT_IO_EVENT_WRITE : 0), event->token);
+            }
             runtime_unlock(runtime);
-            if (rc == 0) return; /* socket drained */
+            if (rc == 0) return; /* plaintext queue drained; preserve TLS WRITE interest */
             if (frame_event.opcode == FLAT_WS_SERVER_PING) {
                 if (runtime_ws_queue_control_response(runtime, peer_id,
                         FLAT_WS_SERVER_PONG, frame_event.data,
@@ -3770,6 +3816,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_send = runtime_task_native_socket_send;
     bridge.socket_close = runtime_task_native_socket_close;
     bridge.socket_listen = runtime_task_native_socket_listen;
+    bridge.wss_listen = runtime_task_native_wss_listen;
     bridge.socket_stop = runtime_task_native_socket_stop;
     bridge.socket_listener_source = runtime_task_native_socket_listener_source;
     bridge.socket_server_send = runtime_task_native_socket_server_send;
@@ -8885,6 +8932,31 @@ static int runtime_task_native_tls_listen(void *user, const char *host, uint16_t
     (void)user; (void)host; (void)port; (void)backlog;
     (void)certificate_file; (void)private_key_file;
     (void)listener_id; (void)source_id; (void)bound_port;
+    return -1;
+#endif
+}
+
+static int runtime_task_native_wss_listen(void *user, const char *host, uint16_t port,
+                                           int backlog, const char *certificate_file,
+                                           const char *private_key_file,
+                                           uint64_t *listener_id, uint16_t *bound_port) {
+#if FLAT_WITH_TLS && FLAT_WITH_WS_SERVER && !defined(FLAT_WASM_BUILD)
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTlsContext *context;
+    int rc;
+    if (!runtime || runtime->virtual_tcp || !host || !certificate_file ||
+        !private_key_file || !listener_id || !bound_port) return -1;
+    context = flat_tls_server_context_create(certificate_file, private_key_file, 0, NULL);
+    if (!context) return -1;
+    rc = flat_runtime_ws_server_listen_tls(runtime, host, port, backlog, context,
+                                            listener_id, bound_port, NULL, 0);
+    /* The registry clones the immutable context before this temporary owner ends. */
+    flat_tls_context_destroy(context);
+    return rc;
+#else
+    (void)user; (void)host; (void)port; (void)backlog;
+    (void)certificate_file; (void)private_key_file;
+    (void)listener_id; (void)bound_port;
     return -1;
 #endif
 }

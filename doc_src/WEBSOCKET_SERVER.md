@@ -672,3 +672,31 @@ client/server handshake, the encrypted HTTP Upgrade request, and the encrypted
 bin/run_tests 'flvm[225]' -v -e
 bin/run_tests 'flvm[77,79,86,88,222-224]' -v -e
 ```
+
+
+## Secure WebSocket server lifecycle (archive 768)
+
+The WSS peer transport now follows a two-stage graceful close. The runtime
+first drains the queued WebSocket CLOSE frame through the TLS plaintext write
+path. Only after the corresponding TLS ciphertext has left the transport does
+the registry start the TLS `close_notify` exchange. The runtime keeps WRITE
+readiness enabled until the generated close-notify ciphertext is flushed, then
+closes the accepted TCP descriptor and releases the peer's TLS stream.
+
+This is an output-bounded shutdown: it guarantees that the local
+`close_notify` alert is transmitted after the WebSocket CLOSE frame. It does
+not wait indefinitely for the remote peer's reciprocal `close_notify`; the
+remote close alert is observed normally if it arrives before local teardown.
+Unexpected TCP EOF or TLS failure still follows the existing error/close path.
+
+The public native API is `wss.listen(host, port, certificateFile,
+privateKeyFile, backlog?)`. It creates a native WebSocket listener with a
+listener-owned TLS context snapshot. It uses `sockets.wsSource()`,
+`sockets.wsStop()`, the normal connection event, and the existing queued server
+frame APIs. The listener does not expose a second set of WebSocket send/receive
+operations. The native server remains unavailable in browser WASM and when
+TLS is disabled.
+
+`examples/wss/server_echo.fl` demonstrates the public API. `flvm#225` covers
+WebSocket CLOSE followed by an authenticated TLS close_notify alert;
+`flvm#226` compiles the public WSS server API and runnable example.

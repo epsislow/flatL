@@ -370,11 +370,38 @@ The returned client socket ID is used with the existing
 `sockets.wsSend()`, `sockets.wsSendBinary()`, and `sockets.wsClose()` methods.
 The WSS entry point deliberately rejects `ws://` URLs; use
 `sockets.wsConnect()` for an unencrypted or scheme-selectable WebSocket client.
-The `wss` module currently exposes the client entry point only. Secure server
-listeners are being integrated separately so TLS handshake completion can be
-ordered before the existing server HTTP Upgrade state machine.
+The `wss` module also exposes `wss.listen()` for native secure WebSocket
+servers. The server TLS handshake completes before HTTP Upgrade; accepted peers
+are published only after the encrypted `101 Switching Protocols` response has
+flushed. The server uses the same event-source and queued frame APIs as `ws.listen()`.
 
-A runnable client example is provided at `examples/wss/client_echo.fl`.
+A runnable client example is provided at `examples/wss/client_echo.fl`, and a
+secure echo server at `examples/wss/server_echo.fl`.
+
+### Secure WebSocket server (`wss.listen()`)
+
+```flat
+use native wss
+use native sockets
+use native task
+
+listener = wss.listen('0.0.0.0', 8443, 'server-cert.pem', 'server-key.pem', 128)
+listenerSource = sockets.wsSource(listener)
+connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+```
+
+`wss.listen(host, port, certificateFile, privateKeyFile, backlog?)` creates a
+native TLS WebSocket listener and returns its numeric `listenerId`. Port `0`
+requests an OS-assigned ephemeral port. The listener takes an independent
+snapshot of the server TLS context, so the certificate/key files are loaded
+when the listener is created. `sockets.wsSource(listenerId)` subscribes to
+completed WebSocket connections; `sockets.wsStop(listenerId)` stops accepting.
+Use `sockets.wsServerSend()`, `sockets.wsServerClose()` and the ordinary peer
+state/event APIs for accepted peers. TLS handshake and HTTP Upgrade are
+automatic; FlatL handlers see WebSocket frames, never TLS ciphertext.
+
+The secure server requires a native build with TLS and native WebSocket server
+support. It is not available in browser WASM or in builds with TLS disabled.
 
 ### `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`
 

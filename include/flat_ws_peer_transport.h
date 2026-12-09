@@ -45,9 +45,18 @@ int flat_ws_peer_transport_tls_drain(FlatWsPeerTransport *transport,
                                      size_t *out_written);
 size_t flat_ws_peer_transport_tls_pending_ciphertext(const FlatWsPeerTransport *transport);
 FlatTlsState flat_ws_peer_transport_tls_state(const FlatWsPeerTransport *transport);
-/* Drive one nonblocking TLS handshake step against the peer descriptor.
- * readiness uses FLAT_IO_EVENT_READ/WRITE. Returns 1 when TLS is OPEN,
- * 0 while pending, and -1 on EOF or fatal TLS/socket error. */
+/* Begin the TLS close_notify exchange after the WebSocket CLOSE frame has
+ * drained. Idempotent; returns 0 when shutdown has started, -1 on failure. */
+int flat_ws_peer_transport_tls_shutdown_begin(FlatWsPeerTransport *transport);
+int flat_ws_peer_transport_tls_shutdown_started(const FlatWsPeerTransport *transport);
+/* Drive one nonblocking TLS socket-I/O step. During the handshake it advances
+ * negotiation; after OPEN it continues ciphertext feed/pump/drain for ordinary
+ * application records. readiness uses FLAT_IO_EVENT_READ/WRITE. Returns 1 when
+ * TLS is OPEN, 0 while pending, and -1 on EOF or fatal TLS/socket error. */
+int flat_ws_peer_transport_tls_io_step(FlatWsPeerTransport *transport,
+                                       unsigned readiness,
+                                       unsigned *out_events);
+/* Compatibility alias for callers that only use this during handshake. */
 int flat_ws_peer_transport_tls_handshake_io(FlatWsPeerTransport *transport,
                                             unsigned readiness,
                                             unsigned *out_events);

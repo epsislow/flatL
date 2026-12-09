@@ -4,6 +4,7 @@
 int flat_native_sockets_ws_supported(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_connect(FlatNativeCtx *ctx);
 int flat_native_wss_connect(FlatNativeCtx *ctx);
+int flat_native_wss_listen(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_send(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_send_binary(FlatNativeCtx *ctx);
 int flat_native_sockets_ws_close(FlatNativeCtx *ctx);

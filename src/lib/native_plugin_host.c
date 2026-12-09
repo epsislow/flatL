@@ -351,6 +351,7 @@ static void register_embedded_http(void) {
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SUPPORTED, flat_native_sockets_ws_supported);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_CONNECT, flat_native_sockets_ws_connect);
     flat_native_plugin_register(FLAT_NATIVE_WSS_CONNECT, flat_native_wss_connect);
+    flat_native_plugin_register(FLAT_NATIVE_WSS_LISTEN, flat_native_wss_listen);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SEND, flat_native_sockets_ws_send);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SEND_BINARY, flat_native_sockets_ws_send_binary);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_CLOSE, flat_native_sockets_ws_close);
