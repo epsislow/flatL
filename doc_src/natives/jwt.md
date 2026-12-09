@@ -106,3 +106,13 @@ This target requires GCC/Native build tools, Emscripten, CMake and Node.js. It
 runs only the `jwt_interop` integration case; it does not run the full test
 suite. The private key under `test/fixtures/jwt/` is public test material and
 must never be used in production.
+
+### HMAC conformance
+
+The HS256/HS384/HS512 implementation uses FlatL's shared HMAC-SHA-256/384/512
+implementation. The focused `jwt` suite includes fixed known-answer compact-token
+vectors for all three algorithms, checks signing against those vectors, verifies
+exact minimum key lengths (32/48/64 bytes), and covers keys longer than each
+algorithm's HMAC block size to exercise the required key pre-hashing step. Run
+both VM and Native variants with `bin/run_tests jwt -v -e` and
+`bin/run_tests jwt --flatl -v -e`.

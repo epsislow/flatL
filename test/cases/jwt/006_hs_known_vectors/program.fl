@@ -1,0 +1,41 @@
+use native jwt
+
+#main
+  {sub: 'hmac-rfc-vector'} -> claims
+
+  str.repeat('k', 32) -> key256
+  str.repeat('x', 32) -> wrong256
+  str.concat('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.DeOfacKQ', '1yR_ANch27_LXK_vXl_TyBlROmjDBbXg1ic') -> vector256
+  jwt.verify(vector256, key256, {alg: 'HS256'}) == true
+  jwt.sign(claims, key256, {alg: 'HS256'}) == vector256
+  jwt.verify(vector256, wrong256, {alg: 'HS256'}) == false
+
+  str.repeat('m', 48) -> key384
+  str.concat('eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.kegMUTy7', 'zvu7STNzMsfN36PXKAiV0IT5f6PlWmvXl4Wdzgk02t3T0iu0AmuTRYxH') -> vector384
+  jwt.verify(vector384, key384, {alg: 'HS384'}) == true
+  jwt.sign(claims, key384, {alg: 'HS384'}) == vector384
+  jwt.verify(vector384, key256, {alg: 'HS384'}) == false
+
+  str.repeat('n', 64) -> key512
+  str.concat('eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.CUmhJcmJ', 'PtCv10c1baOIVI_jwP1qBmBzhBXeKXj64nMytzxwp_43Vd8HmHjqb96hQzcsJOzdVB0UKQWNHHdOsA') -> vector512
+  jwt.verify(vector512, key512, {alg: 'HS512'}) == true
+  jwt.sign(claims, key512, {alg: 'HS512'}) == vector512
+  jwt.verify(vector512, key384, {alg: 'HS512'}) == false
+
+  str.repeat('x', 80) -> long256
+  str.concat('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.M6q2Wd34', 'Ab_BaTcpDXsqIpiC-UMTFMthKZLyUCYFBnA') -> long_vector256
+  jwt.verify(long_vector256, long256, {alg: 'HS256'}) == true
+  jwt.sign(claims, long256, {alg: 'HS256'}) == long_vector256
+
+  str.repeat('y', 131) -> long384
+  str.concat('eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.XkpzeOTo', 'jWcY0GHRcyJuhDRUvUdW4xrZvprcmFFUCkS6sITVPIHr6gfeM3dnxhAn') -> long_vector384
+  jwt.verify(long_vector384, long384, {alg: 'HS384'}) == true
+  jwt.sign(claims, long384, {alg: 'HS384'}) == long_vector384
+
+  str.repeat('z', 131) -> long512
+  str.concat('eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJobWFjLXJmYy12ZWN0b3IifQ.WUwqLOb6', 'ekf4ui61LkPuVrZSXMsy-KOqb_Gai5BXYMiNkOPzioDBlXm59fGNHGRUmrTZWibWA9LyhJV7tMCstw') -> long_vector512
+  jwt.verify(long_vector512, long512, {alg: 'HS512'}) == true
+  jwt.sign(claims, long512, {alg: 'HS512'}) == long_vector512
+
+  io.outln('jwt-hmac-vectors-ok')
+  OK

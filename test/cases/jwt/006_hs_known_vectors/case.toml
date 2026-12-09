@@ -1,0 +1,16 @@
+suite = "jwt"
+mods = "jwt hash enc"
+id = 6
+desc = "JWT HS256/384/512 known-answer vectors, exact minimum keys and long-key normalization"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb </dev/null"
+expect_exit = 0
+stdout_contains = "jwt-hmac-vectors-ok"
+
+[flatl]
+crun = "{root}/bin/flatl crun -o {tmp}/out.fb {src}"
+expect_exit = 0
+stdout_contains = "jwt-hmac-vectors-ok"
