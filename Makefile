@@ -621,14 +621,17 @@ ifeq ($(jwt),1)
 .PHONY: tf-psa-crypto-native
 $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h
 	@test -f "$(TF_PSA_CRYPTO_ROOT)/CMakeLists.txt" || { echo "missing vendored TF-PSA-Crypto 1.3.0 at $(TF_PSA_CRYPTO_ROOT)" >&2; exit 1; }
-	cmake -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+	@cmake -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$(CC)" \
+		-DCMAKE_RULE_MESSAGES=OFF -DCMAKE_TARGET_MESSAGES=OFF \
 		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
 		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
 		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
-		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)"
-	cmake --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" >/dev/null
+	@$(call step_begin,tf-psa-crypto-native)
+	@cmake --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
 	@test -f "$@"
+	@$(call step_end)
 
 tf-psa-crypto-native: $(TF_PSA_CRYPTO_LIB)
 endif
