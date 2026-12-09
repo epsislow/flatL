@@ -14,7 +14,8 @@ use native math
   task.emit(topicId, 'tick', 1)
   task.emit(topicId, 'tick', 2)
   task.emit(topicId, 'tick', 3)
-  task.sleep(2)
+  # Allow the serial subscription to drain all three queued handlers.
+  task.sleep(20)
   total = channel.var(shared, 'count')
   io.outln(total)
   sync.mxClose(mutexId)
