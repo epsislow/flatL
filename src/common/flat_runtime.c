@@ -1715,7 +1715,9 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
             (void)flat_io_service_modify(runtime->io_service, write_descriptor,
                 FLAT_IO_EVENT_READ | (pending ? FLAT_IO_EVENT_WRITE : 0), event->token);
             runtime_unlock(runtime);
-            if (!(event->events & FLAT_IO_EVENT_READ)) return;
+            if (!(event->events & FLAT_IO_EVENT_READ) &&
+                flat_ws_server_registry_peer_state(runtime->ws_server_registry,
+                    peer_id) != 1) return;
         }
         for (;;) {
             intptr_t descriptor = (intptr_t)-1;
@@ -1734,8 +1736,8 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                 peer_id, &frame_event, NULL, 0);
             if (rc == -2) {
                 /* The peer is still in HTTP Upgrade. Advance that state machine. */
-                rc = flat_ws_server_registry_upgrade_step(runtime->ws_server_registry,
-                                                            peer_id, &wanted, NULL, 0);
+                rc = flat_ws_server_registry_upgrade_step_io(runtime->ws_server_registry,
+                    peer_id, event->events, &wanted, NULL, 0);
                 if (rc == 0) {
                     (void)flat_io_service_modify(runtime->io_service, descriptor,
                                                  wanted, event->token);
@@ -9157,8 +9159,9 @@ size_t flat_runtime_socket_count(FlatRuntime *runtime) { (void)runtime; return 0
 #endif
 
 #if FLAT_WITH_WS_SERVER
-int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
+static int runtime_ws_server_listen_internal(FlatRuntime *runtime, const char *host,
                                   uint16_t port, int backlog,
+                                  const FlatTlsContext *tls_context,
                                   uint64_t *out_listener_id, uint16_t *out_bound_port,
                                   char *error, unsigned long error_capacity) {
     intptr_t descriptor = (intptr_t)-1;
@@ -9178,8 +9181,11 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
         free(listener_state);
         return -1;
     }
-    rc = flat_ws_server_registry_listen(runtime->ws_server_registry, host, port,
-        backlog, out_listener_id, out_bound_port, error, error_capacity);
+    rc = tls_context
+        ? flat_ws_server_registry_listen_tls(runtime->ws_server_registry, host, port,
+              backlog, tls_context, out_listener_id, out_bound_port, error, error_capacity)
+        : flat_ws_server_registry_listen(runtime->ws_server_registry, host, port,
+              backlog, out_listener_id, out_bound_port, error, error_capacity);
     if (rc == 0) {
         listener_state->listener_id = *out_listener_id;
         listener_state->source_id = runtime->next_socket_source_id++;
@@ -9213,6 +9219,30 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
     runtime_unlock(runtime);
     free(listener_state);
     return rc;
+}
+
+int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
+                                  uint16_t port, int backlog,
+                                  uint64_t *out_listener_id, uint16_t *out_bound_port,
+                                  char *error, unsigned long error_capacity) {
+    return runtime_ws_server_listen_internal(runtime, host, port, backlog, NULL,
+        out_listener_id, out_bound_port, error, error_capacity);
+}
+
+int flat_runtime_ws_server_listen_tls(FlatRuntime *runtime, const char *host,
+                                  uint16_t port, int backlog,
+                                  const FlatTlsContext *tls_context,
+                                  uint64_t *out_listener_id, uint16_t *out_bound_port,
+                                  char *error, unsigned long error_capacity) {
+    if (!tls_context) {
+        if (out_listener_id) *out_listener_id = 0;
+        if (out_bound_port) *out_bound_port = 0;
+        if (error && error_capacity) snprintf(error, (size_t)error_capacity,
+                                               "TLS listener context is required");
+        return -1;
+    }
+    return runtime_ws_server_listen_internal(runtime, host, port, backlog, tls_context,
+        out_listener_id, out_bound_port, error, error_capacity);
 }
 
 static void runtime_ws_accept_pause_1ms(void) {
@@ -9642,6 +9672,16 @@ int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
                                   uint64_t *out_listener_id, uint16_t *out_bound_port,
                                   char *error, unsigned long error_capacity) {
     (void)runtime; (void)host; (void)port; (void)backlog;
+    (void)out_bound_port; (void)error; (void)error_capacity;
+    if (out_listener_id) *out_listener_id = 0;
+    return -1;
+}
+int flat_runtime_ws_server_listen_tls(FlatRuntime *runtime, const char *host,
+                                  uint16_t port, int backlog,
+                                  const FlatTlsContext *tls_context,
+                                  uint64_t *out_listener_id, uint16_t *out_bound_port,
+                                  char *error, unsigned long error_capacity) {
+    (void)runtime; (void)host; (void)port; (void)backlog; (void)tls_context;
     (void)out_bound_port; (void)error; (void)error_capacity;
     if (out_listener_id) *out_listener_id = 0;
     return -1;

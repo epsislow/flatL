@@ -10,6 +10,10 @@ extern "C" {
 
 typedef struct FlatWsServerListener FlatWsServerListener;
 typedef struct FlatWsServerUpgrade FlatWsServerUpgrade;
+typedef int (*FlatWsServerUpgradeReadFn)(void *context, unsigned char *buffer,
+                                         size_t capacity, size_t *out_read);
+typedef int (*FlatWsServerUpgradeWriteFn)(void *context, const unsigned char *data,
+                                          size_t length, size_t *out_written);
 
 typedef enum FlatWsServerOpcode {
     FLAT_WS_SERVER_TEXT = 1, FLAT_WS_SERVER_BINARY = 2,
@@ -67,6 +71,14 @@ int flat_ws_server_peer_accept_upgrade(intptr_t peer, long timeout_ms,
  * -1=protocol/I/O error. destroy() restores the socket's previous blocking
  * mode and releases state. The caller owns the peer descriptor throughout. */
 FlatWsServerUpgrade *flat_ws_server_upgrade_begin(intptr_t peer,
+                                                   char *error,
+                                                   unsigned long error_capacity);
+/* Transport-backed variant. The caller configures the underlying descriptor
+ * as nonblocking and retains ownership of both descriptor and transport. */
+FlatWsServerUpgrade *flat_ws_server_upgrade_begin_io(
+                                                   intptr_t peer, void *io_context,
+                                                   FlatWsServerUpgradeReadFn read_fn,
+                                                   FlatWsServerUpgradeWriteFn write_fn,
                                                    char *error,
                                                    unsigned long error_capacity);
 int flat_ws_server_upgrade_step(FlatWsServerUpgrade *upgrade,

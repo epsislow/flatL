@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 225
+desc = "WSS registry owns a TLS listener and completes nonblocking TLS plus HTTP Upgrade before peer publication"
+kind = "exec"
+cmd = "make -s TEST_BIN={tmp}/wss_server_tls_upgrade_test test-wss-server-tls-upgrade && {tmp}/wss_server_tls_upgrade_test"
+expect_exit = 0
+stdout_contains = "wss-server-tls-upgrade-ok"

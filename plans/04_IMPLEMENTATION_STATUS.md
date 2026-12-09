@@ -5178,3 +5178,86 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - No source code or public API was changed. `wss.listen()` remains deferred
   until the transport abstraction is implemented and its focused tests pass.
 - See [Plan 202](202_WSS_SERVER_TRANSPORT_ADAPTER.md).
+
+## Archive 763 — WSS Peer Transport Adapter Foundation
+
+- Added `FlatWsPeerTransport`, a plaintext-facing TCP/TLS peer transport
+  abstraction. TCP delegates to the existing nonblocking socket helpers; TLS
+  delegates to the bounded `FlatTlsStream` plaintext queues and exposes
+  explicit ciphertext feed/pump/drain hooks for the future reactor integration.
+- The WebSocket server registry now creates a TCP transport per accepted peer
+  and routes frame reads and queued frame writes through that abstraction.
+  The incremental HTTP Upgrade parser remains TCP-only; no `wss.listen()` API
+  is exposed in this stage.
+- Added `flvm#224`: real Memory-BIO TLS client/server handshake plus plaintext
+  exchange in both directions through the peer transport abstraction.
+- Validation: `make -j2 flvm flc` passed; `flvm[224]` passed 1/1;
+  `flvm[076-079]` passed 4/4 after updating the registry unit-test link to
+  include the adapter and TLS engine; `flvm[088]` passed 1/1;
+  `flvm[222-223]` passed 2/2. Full suite not run.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+- See [Plan 203](203_WSS_PEER_TRANSPORT_ADAPTER.md).
+
+
+## Archive 764 — WSS HTTP Upgrade Transport Adapter
+
+- Added `flat_ws_server_upgrade_begin_io()` so the incremental RFC 6455 HTTP
+  Upgrade parser can use borrowed read/write callbacks while retaining the
+  legacy raw-descriptor entry point for TCP-only callers.
+- Routed the WebSocket registry asynchronous Upgrade through
+  `FlatWsPeerTransport`; accepted peer sockets are nonblocking before the
+  callback-driven parser starts.
+- The parser still consumes exactly through `CRLFCRLF` one byte at a time.
+  `flvm#224` now verifies a real Memory-BIO TLS handshake, HTTP Upgrade over
+  TLS plaintext, the `101` response and accept hash, and preservation of a
+  frame pipelined after the HTTP headers.
+- Validation: `flvm[224]`, `flvm[077]`, `flvm[079]`, and `flvm[086]` passed;
+  `make -j2` passed after decoupling the low-level parser from concrete peer
+  transport symbols. Full suite not run.
+- No TLS socket reactor integration or public `wss.listen()` API is included.
+  Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+- See [Plan 204](204_WSS_HTTP_UPGRADE_TRANSPORT_ADAPTER.md).
+
+
+## Archive 765 — WSS Nonblocking TLS Handshake Driver
+
+- Added `flat_ws_peer_transport_tls_handshake_io()`, a socket-facing,
+  readiness-driven TLS handshake step for TLS WebSocket peer transports.
+  It reads bounded ciphertext, feeds/pumps the `FlatTlsStream`, retains
+  backpressured input, and buffers partial ciphertext socket writes until the
+  next WRITE readiness notification.
+- Extended `flvm#224` with a real nonblocking socketpair handshake between
+  client/server TLS streams. The existing Memory-BIO HTTP Upgrade and
+  pipelined-frame checks remain in the same test.
+- Validation: `make -j2 flvm` passed; `make -B -j2 tls=0 flvm` passed;
+  `make -B -j2 tls=1 flvm` passed; `bin/run_tests 'flvm[224]' -v -e` passed
+  1/1; `bin/run_tests 'flvm[077,079,086,088,222,223]' -v -e` passed 6/6;
+  `bin/run_tests 'tls[019-022]' -v -e` passed 4/4. Full suite not run.
+- This is the handshake driver foundation only. It does not yet attach TLS
+  contexts/streams to WSS registry listener/peer records or integrate TLS
+  handshake readiness into the runtime WebSocket reactor. `wss.listen()` is
+  still not exposed. Windows/MSYS2, Termux/Android and Emscripten/WASM builds
+  were not run.
+- See [Plan 205](205_WSS_NONBLOCKING_TLS_HANDSHAKE_DRIVER.md).
+
+
+## Archive 766 — WSS Registry TLS Handshake Integration
+
+- Added `flat_ws_server_registry_listen_tls()` with a cloned immutable server
+  TLS policy per listener and one independent server-role `FlatTlsStream` per
+  accepted peer.
+- Added internal `flat_runtime_ws_server_listen_tls()` using the existing
+  runtime listener lifecycle and reactor registration.
+- Added readiness-aware `flat_ws_server_registry_upgrade_step_io()`. The
+  runtime callback now advances TLS before HTTP Upgrade and keeps WRITE-only
+  readiness active while the peer is still in handshake/Upgrade.
+- HTTP Upgrade starts only after TLS OPEN. The peer is marked upgraded only
+  after the encrypted `101 Switching Protocols` response has flushed.
+- Added `flvm#225` real loopback TLS + HTTP Upgrade integration coverage.
+- Validation: `flvm#225` passed 1/1; WebSocket regressions `flvm[077,079,086,088,222-224]`
+  passed 7/7; TLS regressions `tls[019-021]` passed 3/3 and `tls[022]` passed
+  1/1. TLS-enabled and TLS-disabled builds passed. Full suite not run.
+- Post-upgrade encrypted frame I/O, graceful TLS shutdown and public
+  `wss.listen()` remain pending. Windows/MSYS2, Termux/Android and
+  Emscripten/WASM builds were not run.
+- See [Plan 206](206_WSS_REGISTRY_TLS_HANDSHAKE_INTEGRATION.md).

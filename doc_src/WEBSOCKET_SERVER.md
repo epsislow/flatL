@@ -638,3 +638,37 @@ The injection entry point is an internal test seam. Its declaration is
 available to `FLAT_RUNTIME_TESTING` harnesses only; it is not part of the
 FlatL `sockets` API. Production queue limits and normal allocation behavior
 are unchanged.
+
+
+## TLS listener integration foundation (archive 766)
+
+`FlatWsServerRegistry` now has an internal TLS-listener entry point,
+`flat_ws_server_registry_listen_tls()`. It clones an immutable server
+`FlatTlsContext` into the listener record. Each accepted peer receives an
+independent server-role `FlatTlsStream`, owned by its
+`FlatWsPeerTransport`; closing the listener releases the policy handle without
+invalidating streams already created for accepted peers.
+
+The runtime has a corresponding host-level
+`flat_runtime_ws_server_listen_tls()` entry point. The existing WebSocket I/O
+callback advances TLS readiness before starting HTTP Upgrade. The same
+readiness-aware registry step feeds TLS ciphertext into the stream, advances
+the handshake, and only then lets the incremental HTTP Upgrade parser consume
+plaintext. A TLS peer is not reported as upgraded until the encrypted
+`101 Switching Protocols` response has flushed to the socket.
+
+This remains an internal runtime/registry integration layer: the public FlatL
+`wss.listen()` native is not exposed yet. Post-upgrade TLS frame receive,
+queued frame output, WebSocket close followed by TLS `close_notify`, and
+end-to-end application data events remain the next integration layer. The
+ordinary `ws.listen()` TCP path is unchanged. Builds with `tls=0` reject the
+internal TLS-listener entry point without introducing OpenSSL dependencies.
+
+`flvm#225` exercises a real loopback TCP connection, a nonblocking TLS
+client/server handshake, the encrypted HTTP Upgrade request, and the encrypted
+101 response. Run the focused checks with:
+
+```sh
+bin/run_tests 'flvm[225]' -v -e
+bin/run_tests 'flvm[77,79,86,88,222-224]' -v -e
+```

@@ -372,6 +372,9 @@ static int ws_send_all(FlatWsPeerSocket fd, const char *data, size_t len) {
 struct FlatWsServerUpgrade {
     FlatWsPeerSocket fd;
     intptr_t peer;
+    void *io_context; /* borrowed; NULL for legacy TCP path */
+    FlatWsServerUpgradeReadFn read_fn;
+    FlatWsServerUpgradeWriteFn write_fn;
     char request[FLAT_WS_SERVER_HTTP_MAX + 1];
     size_t request_length;
     char response[FLAT_WS_SERVER_UPGRADE_RESPONSE_MAX];
@@ -380,6 +383,7 @@ struct FlatWsServerUpgrade {
     int response_ready;
     int complete;
     int failed;
+    int restore_flags;
 #ifdef _WIN32
     int was_nonblocking;
 #else
@@ -499,6 +503,32 @@ FlatWsServerUpgrade *flat_ws_server_upgrade_begin(intptr_t peer,
 #else
     u->original_flags = previous;
 #endif
+    u->restore_flags = 1;
+    if (error && error_capacity) error[0] = '\0';
+    return u;
+}
+
+FlatWsServerUpgrade *flat_ws_server_upgrade_begin_io(
+                                                   intptr_t peer, void *io_context,
+                                                   FlatWsServerUpgradeReadFn read_fn,
+                                                   FlatWsServerUpgradeWriteFn write_fn,
+                                                   char *error,
+                                                   unsigned long error_capacity) {
+    FlatWsServerUpgrade *u;
+    if (peer == (intptr_t)-1 || !io_context || !read_fn || !write_fn) {
+        ws_server_error(error, error_capacity, "invalid WebSocket peer I/O adapter");
+        return NULL;
+    }
+    u = (FlatWsServerUpgrade *)calloc(1, sizeof *u);
+    if (!u) {
+        ws_server_error(error, error_capacity, "out of memory");
+        return NULL;
+    }
+    u->peer = peer;
+    u->fd = (FlatWsPeerSocket)peer;
+    u->io_context = io_context;
+    u->read_fn = read_fn;
+    u->write_fn = write_fn;
     if (error && error_capacity) error[0] = '\0';
     return u;
 }
@@ -509,31 +539,38 @@ int flat_ws_server_upgrade_step(FlatWsServerUpgrade *u,
     if (u->complete) return 1;
     while (!u->response_ready) {
         size_t remaining = FLAT_WS_SERVER_HTTP_MAX - u->request_length;
+        if (!remaining) { u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade headers too large"); return -1; }
+        if (u->read_fn) {
+            unsigned char byte;
+            size_t received = 0;
+            int read_rc = u->read_fn(u->io_context, &byte, 1, &received);
+            if (read_rc == 0) return 0;
+            if (read_rc < 0 || received != 1) {
+                u->failed = 1;
+                ws_server_error(error, error_capacity, "WebSocket upgrade read failed or peer closed");
+                return -1;
+            }
+            u->request[u->request_length++] = (char)byte;
+        } else {
 #ifdef _WIN32
-        int n;
-        if (!remaining) { u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade headers too large"); return -1; }
-        /* Read one byte at a time so bytes following CRLFCRLF remain queued
-         * for the WebSocket frame parser. */
-        n = recv(u->fd, u->request + u->request_length, 1, 0);
-        if (n == SOCKET_ERROR) {
-            int e = WSAGetLastError();
-            if (e == WSAEWOULDBLOCK) return 0;
-            if (e == WSAEINTR) continue;
-            u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade read failed"); return -1;
-        }
+            int n = recv(u->fd, u->request + u->request_length, 1, 0);
+            if (n == SOCKET_ERROR) {
+                int e = WSAGetLastError();
+                if (e == WSAEWOULDBLOCK) return 0;
+                if (e == WSAEINTR) continue;
+                u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade read failed"); return -1;
+            }
 #else
-        ssize_t n;
-        if (!remaining) { u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade headers too large"); return -1; }
-        /* Do not consume a frame that a client pipelines after its headers. */
-        n = recv(u->fd, u->request + u->request_length, 1, 0);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
-            u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade read failed"); return -1;
-        }
+            ssize_t n = recv(u->fd, u->request + u->request_length, 1, 0);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+                u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade read failed"); return -1;
+            }
 #endif
-        if (n == 0) { u->failed = 1; ws_server_error(error, error_capacity, "incomplete WebSocket upgrade request"); return -1; }
-        u->request_length += (size_t)n;
+            if (n == 0) { u->failed = 1; ws_server_error(error, error_capacity, "incomplete WebSocket upgrade request"); return -1; }
+            u->request_length += (size_t)n;
+        }
         if (u->request_length >= 4 &&
             memcmp(u->request + u->request_length - 4, "\r\n\r\n", 4) == 0) {
             u->request[u->request_length] = '\0';
@@ -545,32 +582,47 @@ int flat_ws_server_upgrade_step(FlatWsServerUpgrade *u,
         }
     }
     while (u->response_offset < u->response_length) {
+        if (u->write_fn) {
+            size_t written = 0;
+            int write_rc = u->write_fn(u->io_context,
+                (const unsigned char *)u->response + u->response_offset,
+                u->response_length - u->response_offset, &written);
+            if (write_rc < 0) {
+                u->failed = 1;
+                ws_server_error(error, error_capacity, "WebSocket upgrade response write failed");
+                return -1;
+            }
+            if (written == 0) return 0;
+            u->response_offset += written;
+            if (write_rc == 1) return 0;
+        } else {
 #ifdef _WIN32
-        int n = send(u->fd, u->response + u->response_offset,
-                     (int)(u->response_length - u->response_offset), 0);
-        if (n == SOCKET_ERROR) {
-            int e = WSAGetLastError();
-            if (e == WSAEWOULDBLOCK) return 0;
-            if (e == WSAEINTR) continue;
-            u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1;
-        }
+            int n = send(u->fd, u->response + u->response_offset,
+                         (int)(u->response_length - u->response_offset), 0);
+            if (n == SOCKET_ERROR) {
+                int e = WSAGetLastError();
+                if (e == WSAEWOULDBLOCK) return 0;
+                if (e == WSAEINTR) continue;
+                u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1;
+            }
 #else
-        ssize_t n = send(u->fd, u->response + u->response_offset,
-                         u->response_length - u->response_offset,
+            ssize_t n = send(u->fd, u->response + u->response_offset,
+                             u->response_length - u->response_offset,
 #ifdef MSG_NOSIGNAL
-                         MSG_NOSIGNAL
+                             MSG_NOSIGNAL
 #else
-                         0
+                             0
 #endif
-                         );
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
-            u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1;
+                             );
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+                u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1;
+            }
+#endif
+            if (n == 0) { u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1; }
+            u->response_offset += (size_t)n;
         }
-#endif
-        if (n == 0) { u->failed = 1; ws_server_error(error, error_capacity, "WebSocket upgrade response write failed"); return -1; }
-        u->response_offset += (size_t)n;
     }
     u->complete = 1;
     if (error && error_capacity) error[0] = '\0';
@@ -584,14 +636,14 @@ unsigned flat_ws_server_upgrade_wanted_events(const FlatWsServerUpgrade *u) {
 
 void flat_ws_server_upgrade_destroy(FlatWsServerUpgrade *u) {
     if (!u) return;
+    if (u->restore_flags) {
 #ifdef _WIN32
-    {
         u_long mode = u->was_nonblocking ? 1UL : 0UL;
         (void)ioctlsocket(u->fd, FIONBIO, &mode);
-    }
 #else
-    (void)fcntl(u->fd, F_SETFL, u->original_flags);
+        (void)fcntl(u->fd, F_SETFL, u->original_flags);
 #endif
+    }
     free(u);
 }
 

@@ -3,6 +3,7 @@
 
 #include "flat_runtime.h"
 #include "flat_ws_server_registry.h"
+#include "flat_tls.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,14 @@ extern "C" {
  * polls next_event(). */
 int flat_runtime_ws_server_listen(FlatRuntime *runtime, const char *host,
                                   uint16_t port, int backlog,
+                                  uint64_t *out_listener_id,
+                                  uint16_t *out_bound_port,
+                                  char *error, unsigned long error_capacity);
+/* Internal runtime API for a TLS WebSocket listener. The registry clones the
+ * immutable server context and creates one TLS stream per accepted peer. */
+int flat_runtime_ws_server_listen_tls(FlatRuntime *runtime, const char *host,
+                                  uint16_t port, int backlog,
+                                  const FlatTlsContext *tls_context,
                                   uint64_t *out_listener_id,
                                   uint16_t *out_bound_port,
                                   char *error, unsigned long error_capacity);

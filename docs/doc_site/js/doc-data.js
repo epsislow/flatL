@@ -3,7 +3,7 @@
   'use strict';
   root.FlatDocData = {
     "title": "flatL documentation",
-    "generatedAt": "2026-12-09T05:10:37Z",
+    "generatedAt": "2026-12-09T05:57:48Z",
     "sections": [
       {
         "id": "specification",

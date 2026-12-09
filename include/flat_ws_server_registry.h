@@ -1,6 +1,7 @@
 #ifndef FLAT_WS_SERVER_REGISTRY_H
 #define FLAT_WS_SERVER_REGISTRY_H
 #include "flat_ws_server_transport.h"
+#include "flat_tls.h"
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,11 @@ typedef struct FlatWsServerRegistry FlatWsServerRegistry;
 FlatWsServerRegistry *flat_ws_server_registry_create(void);
 int flat_ws_server_registry_listen(FlatWsServerRegistry *, const char *, uint16_t,
                                    int, uint64_t *, uint16_t *, char *, unsigned long);
+/* TLS listener owns a cloned immutable server context. Each accepted peer gets
+ * an independent server-role FlatTlsStream before HTTP Upgrade begins. */
+int flat_ws_server_registry_listen_tls(FlatWsServerRegistry *, const char *, uint16_t,
+                                   int, const FlatTlsContext *, uint64_t *, uint16_t *,
+                                   char *, unsigned long);
 /* Returns a borrowed descriptor for reactor registration. Caller serializes
  * this operation against close_listener; registry retains descriptor ownership. */
 int flat_ws_server_registry_listener_descriptor(FlatWsServerRegistry *, uint64_t,
@@ -37,6 +43,11 @@ int flat_ws_server_registry_upgrade_begin(FlatWsServerRegistry *, uint64_t,
                                           char *, unsigned long);
 int flat_ws_server_registry_upgrade_step(FlatWsServerRegistry *, uint64_t,
                                          unsigned *out_events,
+                                         char *, unsigned long);
+/* Readiness-aware variant used by the runtime reactor. It advances a TLS
+ * handshake first for TLS listeners, then starts and advances HTTP Upgrade. */
+int flat_ws_server_registry_upgrade_step_io(FlatWsServerRegistry *, uint64_t,
+                                         unsigned readiness, unsigned *out_events,
                                          char *, unsigned long);
 int flat_ws_server_registry_frame_start(FlatWsServerRegistry *, uint64_t);
 /* -2=not yet armed, 0=would block, 1=event, -1=closed/protocol/I/O error. */

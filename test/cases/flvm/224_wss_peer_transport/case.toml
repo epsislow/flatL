@@ -1,0 +1,6 @@
+suite = "flvm"
+id = 224
+desc = "WSS peer transport runs HTTP Upgrade over TLS plaintext and preserves pipelined frames"
+kind = "exec"
+cmd = "make TEST_BIN={tmp}/wss_peer_transport_test test-wss-peer-transport && {tmp}/wss_peer_transport_test"
+expect_exit = 0

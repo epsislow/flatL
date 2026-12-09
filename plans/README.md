@@ -341,3 +341,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [177 — TLS Server Handshake I/O Pump](177_TLS_SERVER_HANDSHAKE_IO_PUMP.md)
 - [198 — Sync Atomic Swap API naming](198_SYNC_ATOMIC_SWAP_NAMING.md): replaces the verbose public `atExchange` / `atCompareExchange` names with `atSwap` / `atSwapIf`, preserving atomic semantics and adding explicit return-value assertions.
 - [199 — TLS Client Runtime Readiness Review](199_TLS_CLIENT_RUNTIME_READINESS_REVIEW.md): audits the completed public `tls.connect()` lifecycle, certificate verification, ownership, cancellation, deadlines, close-notify and TCP compatibility; fixes standalone TLS test linking and records platform validation boundaries.
+
+- [206 — WSS Registry TLS Handshake Integration](206_WSS_REGISTRY_TLS_HANDSHAKE_INTEGRATION.md): listener-owned cloned TLS policy, per-peer TLS stream ownership, readiness-driven handshake and encrypted HTTP Upgrade response flush; public `wss.listen()` remains deferred until post-upgrade frame I/O is integrated.
