@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void set_why(char *why, size_t why_sz, const char *msg) {
@@ -162,4 +163,98 @@ int flat_hash_digest(const char *algo, const unsigned char *data, size_t len, un
 
     set_why(why, why_sz, "hash.digest.algo");
     return -1;
+}
+
+
+static void secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (p && len--) {
+        *p++ = 0;
+    }
+}
+
+int flat_hash_hmac(const char *algo, const unsigned char *key, size_t key_len,
+                   const unsigned char *data, size_t data_len,
+                   unsigned char *out, size_t *out_len, char *why, size_t why_sz) {
+    unsigned char key_block[128];
+    unsigned char key_digest[FLAT_HASH_DIGEST_MAX];
+    unsigned char inner_digest[FLAT_HASH_DIGEST_MAX];
+    unsigned char outer_block[128 + FLAT_HASH_DIGEST_MAX];
+    unsigned char *inner_msg = NULL;
+    size_t block_len;
+    size_t digest_len = 0;
+    size_t key_digest_len = 0;
+    size_t inner_digest_len = 0;
+    size_t i;
+    int rc = -1;
+
+    if (why && why_sz) why[0] = '\0';
+    if (!algo || !out || !out_len || (!key && key_len) || (!data && data_len)) {
+        set_why(why, why_sz, "hash.hmac.args");
+        return -1;
+    }
+    if (strcmp(algo, "sha256") == 0) {
+        block_len = 64;
+        digest_len = 32;
+    } else if (strcmp(algo, "sha384") == 0) {
+        block_len = 128;
+        digest_len = 48;
+    } else if (strcmp(algo, "sha512") == 0) {
+        block_len = 128;
+        digest_len = 64;
+    } else {
+        set_why(why, why_sz, "hash.hmac.algo");
+        return -1;
+    }
+
+    memset(key_block, 0, sizeof key_block);
+    if (key_len > block_len) {
+        if (flat_hash_digest(algo, key, key_len, key_digest, &key_digest_len, why, why_sz) != 0) {
+            goto done;
+        }
+        memcpy(key_block, key_digest, key_digest_len);
+    } else if (key_len) {
+        memcpy(key_block, key, key_len);
+    }
+
+    if (data_len > (size_t)-1 - block_len) {
+        set_why(why, why_sz, "hash.hmac.size");
+        goto done;
+    }
+    inner_msg = (unsigned char *)malloc(block_len + data_len);
+    if (!inner_msg) {
+        set_why(why, why_sz, "hash.memory");
+        goto done;
+    }
+    for (i = 0; i < block_len; i++) inner_msg[i] = (unsigned char)(key_block[i] ^ 0x36u);
+    if (data_len) memcpy(inner_msg + block_len, data, data_len);
+    if (flat_hash_digest(algo, inner_msg, block_len + data_len,
+                         inner_digest, &inner_digest_len, why, why_sz) != 0) {
+        goto done;
+    }
+
+    for (i = 0; i < block_len; i++) outer_block[i] = (unsigned char)(key_block[i] ^ 0x5cu);
+    memcpy(outer_block + block_len, inner_digest, inner_digest_len);
+    if (flat_hash_digest(algo, outer_block, block_len + inner_digest_len,
+                         out, out_len, why, why_sz) != 0) {
+        goto done;
+    }
+    if (*out_len != digest_len) {
+        set_why(why, why_sz, "hash.hmac.digest");
+        *out_len = 0;
+        goto done;
+    }
+    rc = 0;
+
+done:
+    if (inner_msg) {
+        secure_zero(inner_msg, block_len + data_len);
+        free(inner_msg);
+    }
+    secure_zero(key_block, sizeof key_block);
+    secure_zero(key_digest, sizeof key_digest);
+    secure_zero(inner_digest, sizeof inner_digest);
+    secure_zero(outer_block, sizeof outer_block);
+    if (rc != 0 && out_len) *out_len = 0;
+    return rc;
 }

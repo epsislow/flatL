@@ -65,6 +65,38 @@ static int split_two(char *s, char **a, char **b) {
     return -1;
 }
 
+static int split_three(char *s, char **a, char **b, char **c) {
+    int depth = 0;
+    char q = 0;
+    char *p;
+    char *first = NULL;
+    for (p = s; *p; p++) {
+        if (q) {
+            if (*p == q) q = 0;
+            continue;
+        }
+        if (*p == '\'' || *p == '"') {
+            q = *p;
+            continue;
+        }
+        if (*p == '[' || *p == '{' || *p == '(') depth++;
+        else if ((*p == ']' || *p == '}' || *p == ')') && depth) depth--;
+        else if (*p == ',' && depth == 0) {
+            if (!first) {
+                first = p;
+                *first = '\0';
+            } else {
+                *p = '\0';
+                *a = flat_native_trim(s);
+                *b = flat_native_trim(first + 1);
+                *c = flat_native_trim(p + 1);
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
 static int value_bytes(FlatNativeCtx *ctx, const FlatValue *v, unsigned char **out, size_t *len) {
     const uint8_t *p;
     size_t n;
@@ -184,6 +216,67 @@ int flat_native_hash_digest(FlatNativeCtx *ctx) {
     free(algo);
     free(data);
     release_args(ctx, vs, 2);
+    return rc;
+}
+
+int flat_native_hash_hmac(FlatNativeCtx *ctx) {
+    char buf[4096];
+    char *a;
+    char *b;
+    char *c;
+    FlatValue vs[3];
+    char *algo = NULL;
+    size_t algo_len = 0;
+    unsigned char *key = NULL;
+    size_t key_len = 0;
+    unsigned char *data = NULL;
+    size_t data_len = 0;
+    unsigned char mac[FLAT_HASH_DIGEST_MAX];
+    size_t mac_len = 0;
+    char hex[FLAT_HASH_HEX_MAX + 1];
+    char why[64];
+    int i;
+    int rc = -1;
+
+    memset(vs, 0, sizeof vs);
+    why[0] = '\0';
+    if (!ctx || !ctx->out || !ctx->inner) return -1;
+    ctx->panic_detail[0] = '\0';
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_three(buf, &a, &b, &c) != 0) return hash_fail(ctx, "hash.hmac.args");
+    if (flat_native_parse_rhs(ctx, a, &vs[0]) != 0 ||
+        flat_native_parse_rhs(ctx, b, &vs[1]) != 0 ||
+        flat_native_parse_rhs(ctx, c, &vs[2]) != 0) {
+        release_args(ctx, vs, 3);
+        return hash_fail(ctx, "hash.hmac.args");
+    }
+    if (value_cstr(ctx, &vs[0], &algo, &algo_len) != 0 || !algo || algo_len == 0) {
+        free(algo);
+        release_args(ctx, vs, 3);
+        return hash_fail(ctx, "hash.hmac.algo");
+    }
+    if (value_bytes(ctx, &vs[1], &key, &key_len) != 0 ||
+        value_bytes(ctx, &vs[2], &data, &data_len) != 0) {
+        free(algo);
+        free(key);
+        free(data);
+        release_args(ctx, vs, 3);
+        return hash_fail(ctx, "hash.hmac.args");
+    }
+    if (flat_hash_hmac(algo, key, key_len, data, data_len, mac, &mac_len, why, sizeof why) != 0) {
+        free(algo);
+        free(key);
+        free(data);
+        release_args(ctx, vs, 3);
+        return hash_fail(ctx, why[0] ? why : "hash.hmac");
+    }
+    flat_hash_hex(mac, mac_len, hex);
+    rc = out_bytes(ctx, hex, mac_len * 2);
+    for (i = 0; i < (int)sizeof mac; i++) ((volatile unsigned char *)mac)[i] = 0;
+    free(algo);
+    free(key);
+    free(data);
+    release_args(ctx, vs, 3);
     return rc;
 }
 

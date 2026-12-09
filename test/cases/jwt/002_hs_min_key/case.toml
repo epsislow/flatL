@@ -1,0 +1,11 @@
+suite = "jwt"
+mods = "jwt hash enc"
+id = 2
+desc = "JWT signing rejects undersized HMAC keys"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb </dev/null"
+expect_exit = 1
+stderr_contains = "jwt.sign.key_size"

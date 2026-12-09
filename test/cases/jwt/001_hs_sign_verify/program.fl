@@ -1,0 +1,31 @@
+use native jwt
+use native obj
+
+#main
+  str.repeat('k', 64) -> key
+  {sub: 'user-42', role: 'admin', active: true} -> claims
+  jwt.sign(claims, key, {alg: 'HS256'}) -> token
+  jwt.verify(token, key, {alg: 'HS256'}) == true
+  jwt.verify(token, key, {alg: 'HS512'}) == false
+  str.repeat('s', 48) -> key384
+  jwt.sign(claims, key384, {alg: 'HS384'}) -> token384
+  jwt.verify(token384, key384, {alg: 'HS384'}) == true
+  str.repeat('t', 64) -> key512
+  jwt.sign(claims, key512, {alg: 'HS512'}) -> token512
+  jwt.verify(token512, key512, {alg: 'HS512'}) == true
+  jwt.verify(token, key384, {alg: 'HS256'}) == false
+  jwt.verify('not.a.jwt', key, {alg: 'HS256'}) == false
+  jwt.verify(token, key, {alg: 'none'}) == false
+  jwt.header(token) -> header
+  obj.get(header, 'alg') == 'HS256'
+  obj.get(header, 'typ') == 'JWT'
+  jwt.claims(token) -> decoded
+  obj.get(decoded, 'sub') == 'user-42'
+  obj.get(decoded, 'role') == 'admin'
+  jwt.decode(token) -> all
+  obj.get(all, 'header') -> decoded_header
+  obj.get(decoded_header, 'alg') == 'HS256'
+  obj.get(all, 'claims') -> decoded_claims
+  obj.get(decoded_claims, 'active') == true
+  io.outln('ok')
+  OK

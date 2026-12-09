@@ -328,7 +328,14 @@ int flat_native_re_replace(FlatNativeCtx *ctx);
 int flat_native_re_split(FlatNativeCtx *ctx);
 
 int flat_native_hash_digest(FlatNativeCtx *ctx);
+int flat_native_hash_hmac(FlatNativeCtx *ctx);
 int flat_native_hash_random_bytes(FlatNativeCtx *ctx);
+
+int flat_native_jwt_sign(FlatNativeCtx *ctx);
+int flat_native_jwt_verify(FlatNativeCtx *ctx);
+int flat_native_jwt_decode(FlatNativeCtx *ctx);
+int flat_native_jwt_header(FlatNativeCtx *ctx);
+int flat_native_jwt_claims(FlatNativeCtx *ctx);
 
 int flat_native_bytes_read(FlatNativeCtx *ctx);
 int flat_native_bytes_write(FlatNativeCtx *ctx);

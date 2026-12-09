@@ -287,6 +287,11 @@
       "file": "natives/hash.md"
     },
     {
+      "id": "jwt-native",
+      "label": "Native jwt",
+      "file": "natives/jwt.md"
+    },
+    {
       "id": "bytes-native",
       "label": "Native bytes",
       "file": "natives/bytes.md"

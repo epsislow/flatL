@@ -92,6 +92,20 @@ HASH_SRC = src/lib/mod_hash.c src/common/flat_hash.c \
 	external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c \
 	external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c
 endif
+jwt ?= 1
+ifeq ($(jwt),0)
+WASM_JWT_CFLAGS = -DFLAT_WITH_JWT=0
+JWT_SRC =
+else
+ifeq ($(hash),0)
+$(error jwt=1 requires hash=1)
+endif
+ifeq ($(enc),0)
+$(error jwt=1 requires enc=1)
+endif
+WASM_JWT_CFLAGS =
+JWT_SRC = src/lib/mod_jwt.c
+endif
 bytes ?= 1
 ifeq ($(bytes),0)
 WASM_BYTES_CFLAGS = -DFLAT_WITH_BYTES=0
@@ -116,7 +130,7 @@ step_begin = printf '  %-20s ' "$(1)"
 step_end = echo OK
 endif
 
-WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_BYTES_CFLAGS)
+WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_JWT_CFLAGS) $(WASM_BYTES_CFLAGS)
 WASM_LDFLAGS = \
   -s MODULARIZE=1 \
   -s EXPORT_NAME=FlatLModule \
@@ -148,7 +162,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
-                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
+                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \

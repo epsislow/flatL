@@ -88,6 +88,19 @@ HASH_SRC = src/lib/mod_hash.c src/common/flat_hash.c \
 	external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c
 HASH_CFLAGS = -Iexternal/hash
 endif
+jwt ?= 1
+ifeq ($(jwt),0)
+CFLAGS += -DFLAT_WITH_JWT=0
+JWT_SRC =
+else
+ifeq ($(hash),0)
+$(error jwt=1 requires hash=1)
+endif
+ifeq ($(enc),0)
+$(error jwt=1 requires enc=1)
+endif
+JWT_SRC = src/lib/mod_jwt.c
+endif
 bytes ?= 1
 ifeq ($(bytes),0)
 CFLAGS += -DFLAT_WITH_BYTES=0
@@ -284,7 +297,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -2646,3 +2659,12 @@ test-wss-reconnect: $(FLVM_TEST_COMMON_OBJ)
 
 test-wss-reconnect-server:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/235_wss_reconnect_close_stress/wss_reconnect_close_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)
+
+# Runtime CANCEL racing an in-progress WSS connect/Upgrade must not leak a late client.
+.PHONY: test-wss-connect-cancel test-wss-connect-cancel-server
+test-wss-connect-cancel: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/236_wss_connect_cancel_race/wss_connect_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+test-wss-connect-cancel-server:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/236_wss_connect_cancel_race/wss_connect_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)

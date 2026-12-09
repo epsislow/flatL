@@ -1,0 +1,12 @@
+use native hash
+
+#main
+  str.repeat('a', 131) -> longkey
+  hash.hmac('sha256', 'Jefe', 'what do ya want for nothing?') == '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843'
+  hash.hmac('sha384', 'Jefe', 'what do ya want for nothing?') == 'af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649'
+  hash.hmac('sha512', 'Jefe', 'what do ya want for nothing?') == '164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737'
+  hash.hmac('sha256', longkey, 'long key path') == '16d0572f998ffba7934d1a15c95d984590c67259197438b0f070293cec120833'
+  hash.hmac('sha384', longkey, 'long key path') == 'c7040ee6aa60bc130fa73e26f2ac4cd2e8b1abdd7c3f0353061116dbe87ae077d0f7fd921da121d96b25bda22aeb6026'
+  hash.hmac('sha512', longkey, 'long key path') == '76de953b9f993a867ac7b83adba5e0b8831417e03f285a65016cdc597535585abf6cfb53a21c4faeed2174bb94dcdb7a87a4d7840bc4a2d828fccaed1a8550cc'
+  io.outln('ok')
+  OK

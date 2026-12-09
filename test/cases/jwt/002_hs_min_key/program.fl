@@ -1,0 +1,7 @@
+use native jwt
+
+#main
+  {sub: 'user'} -> claims
+  jwt.sign(claims, 'short', {alg: 'HS256'}) -> token
+  io.outln(token)
+  OK

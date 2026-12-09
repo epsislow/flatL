@@ -9172,6 +9172,19 @@ int flat_runtime_ws_connect(FlatRuntime *runtime, const char *url,
         return -1;
     }
     flat_mutex_lock(&runtime->socket_mutex);
+    /* A caller may have passed the first lifecycle check and then waited
+     * behind another connect on socket_mutex. Recheck after acquiring the
+     * registry lock so queued connects cannot begin TLS/Upgrade after CANCEL. */
+    runtime_lock(runtime);
+    {
+        int still_running = runtime->lifecycle == FLAT_RUNTIME_RUNNING;
+        runtime_unlock(runtime);
+        if (!still_running) {
+            flat_mutex_unlock(&runtime->socket_mutex);
+            free(entry);
+            return -1;
+        }
+    }
     if (flat_ws_event_client_start(runtime, id, url, connect_timeout_ms,
                                    max_frame_bytes, &entry->client,
                                    error, error_capacity) != 0) {

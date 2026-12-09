@@ -233,7 +233,18 @@ static void register_embedded_re(void) {
 #if FLAT_WITH_HASH
 static void register_embedded_hash(void) {
     flat_native_plugin_register(FLAT_NATIVE_HASH_DIGEST, flat_native_hash_digest);
+    flat_native_plugin_register(FLAT_NATIVE_HASH_HMAC, flat_native_hash_hmac);
     flat_native_plugin_register(FLAT_NATIVE_HASH_RANDOM_BYTES, flat_native_hash_random_bytes);
+}
+#endif
+
+#if FLAT_WITH_JWT
+static void register_embedded_jwt(void) {
+    flat_native_plugin_register(FLAT_NATIVE_JWT_SIGN, flat_native_jwt_sign);
+    flat_native_plugin_register(FLAT_NATIVE_JWT_VERIFY, flat_native_jwt_verify);
+    flat_native_plugin_register(FLAT_NATIVE_JWT_DECODE, flat_native_jwt_decode);
+    flat_native_plugin_register(FLAT_NATIVE_JWT_HEADER, flat_native_jwt_header);
+    flat_native_plugin_register(FLAT_NATIVE_JWT_CLAIMS, flat_native_jwt_claims);
 }
 #endif
 
@@ -902,6 +913,9 @@ static void flat_native_runtime_init_locked(void) {
 #endif
 #if FLAT_WITH_HASH
     register_embedded_hash();
+#endif
+#if FLAT_WITH_JWT
+    register_embedded_jwt();
 #endif
 #if FLAT_WITH_BYTES
     register_embedded_bytes();

@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 236
+desc = "runtime CANCEL racing an in-progress WSS TLS/WebSocket Upgrade must not leak a late client"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/236_wss_connect_cancel_race/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_CONNECT_CANCEL_OK"

@@ -369,6 +369,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("re", "replace", "re.replace(pattern, subject, replacement)"),
     META_SIG("re", "split", "re.split(pattern, subject)"),
     META_SIG("hash", "digest", "hash.digest(algo, data)"),
+    META_SIG("hash", "hmac", "hash.hmac(algo, key, data)"),
     META_SIG("hash", "randomBytes", "hash.randomBytes(n)"),
     META_SIG("bytes", "read", "bytes.read(data, offset ; format)"),
     META_SIG("bytes", "write", "bytes.write(value ; format)"),
@@ -514,6 +515,11 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("tls", "listen", "tls.listen(host, port, certificateFile, privateKeyFile, backlog?)"),
     META_SIG("wss", "connect", "wss.connect(url, connectTimeoutMs?, maxFrameBytes?)"),
     META_SIG("wss", "listen", "wss.listen(host, port, certificateFile, privateKeyFile, backlog?)"),
+    META_SIG("jwt", "sign", "jwt.sign(claims, key, options)"),
+    META_SIG("jwt", "verify", "jwt.verify(token, key, options)"),
+    META_SIG("jwt", "decode", "jwt.decode(token)"),
+    META_SIG("jwt", "header", "jwt.header(token)"),
+    META_SIG("jwt", "claims", "jwt.claims(token)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

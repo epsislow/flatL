@@ -46,6 +46,9 @@ static const FlatModEntry BUILT_MODS[] = {
 #if FLAT_WITH_HASH
     {FLAT_NATIVE_MODULE_HASH, 1},
 #endif
+#if FLAT_WITH_JWT
+    {FLAT_NATIVE_MODULE_JWT, 1},
+#endif
 #if FLAT_WITH_BYTES
     {FLAT_NATIVE_MODULE_BYTES, 1},
 #endif

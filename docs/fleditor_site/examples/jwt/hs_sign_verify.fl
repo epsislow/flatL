@@ -1,0 +1,17 @@
+use native jwt
+use native obj
+
+#main
+  # A production key must come from a secure secret source.
+  # This repeated string is only a deterministic example fixture.
+  str.repeat('k', 64) -> key
+  {sub: 'user-42', role: 'admin', active: true} -> claims
+
+  jwt.sign(claims, key, {alg: 'HS256'}) -> token
+  jwt.verify(token, key, {alg: 'HS256'}) -> valid
+  io.outln(valid)
+
+  jwt.claims(token) -> decoded
+  obj.get(decoded, 'sub') -> subject
+  io.outln(subject)
+  OK
