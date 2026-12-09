@@ -149,6 +149,32 @@ int flat_native_sockets_ws_connect(FlatNativeCtx *ctx) {
     sockets_ok(ctx);
     return flat_value_set_number(ctx->out, (double)id);
 }
+/* Secure WebSocket client entry point. The underlying WebSocket transport
+ * already negotiates TLS for wss:// URLs (libcurl on native hosts and the
+ * browser WebSocket implementation in WASM). Keep the scheme check here so
+ * the wss module cannot silently create a clear-text ws:// connection. */
+int flat_native_wss_connect(FlatNativeCtx *ctx) {
+    char buf[FGIR_MAX_LINE], *parts[3], url[2048];
+    uint64_t id = 0, timeout_ms = 10000, max_frame_bytes = 1024u * 1024u;
+    int count = 0;
+    if (!ctx || !ctx->inner || !ctx->out)
+        return sockets_fail(ctx, "wss.runtime");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (split_args(buf, parts, 3, &count) != 0 || count < 1 || count > 3 ||
+        parse_string(ctx, parts[0], url, sizeof url) != 0 || !url[0] ||
+        strncmp(url, "wss://", 6) != 0 || !url[6] || url[6] == '/' ||
+        (count >= 2 && parse_uint(ctx, parts[1], 1, 86400000, &timeout_ms) != 0) ||
+        (count >= 3 && parse_uint(ctx, parts[2], 1, 1073741824ULL, &max_frame_bytes) != 0))
+        return sockets_fail(ctx, "wss.connect.args");
+    if (!ctx->task_bridge || !ctx->task_bridge->socket_connect)
+        return sockets_fail(ctx, "wss.runtime");
+    if (ctx->task_bridge->socket_connect(ctx->task_bridge->user, url,
+            (long)timeout_ms, (size_t)max_frame_bytes, &id) != 0 || !id)
+        return sockets_fail(ctx, "wss.connect.failed");
+    sockets_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)id);
+}
+
 int flat_native_sockets_ws_send(FlatNativeCtx *ctx) {
     char buf[FGIR_MAX_LINE], *parts[2], message[FGIR_MAX_LINE];
     uint64_t id;

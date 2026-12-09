@@ -1,0 +1,97 @@
+-- Secure WebSocket client. TLS and HTTP Upgrade complete before `open`.
+-- Application code exchanges WebSocket frames, never TLS ciphertext.
+use native wss
+use native sockets
+use native task
+use native channel
+
+#main
+  socketId = wss.connect('wss://echo.example.com', 10000, 65536)
+  state = channel.create()
+  channel.set(state, 'opened', false)
+  channel.set(state, 'reply', '')
+  channel.set(state, 'error', '')
+  openSub = task.spawnFor(socketId, 'socket', 'open', #onOpen, state)
+  receiveSub = task.spawnFor(socketId, 'socket', 'receive', #onReceive, state)
+  errorSub = task.spawnFor(socketId, 'socket', 'error', #onError, state)
+  closeSub = task.spawnFor(socketId, 'socket', 'close', #onClose, state)
+  ticks = 0
+  jump #wait_open
+
+#wait_open
+  opened = channel.var(state, 'opened')
+  opened == true #.ready
+  jump #send_message
+  connectionError = channel.var(state, 'error')
+  connectionError != '' #.open_failed
+  jump #connection_failed
+  ticks = ticks + 1
+  ticks < 500 #.open_wait_more
+  jump #connection_failed
+
+#or.#wait_open.ready
+  jump #send_message
+
+#or.#wait_open.open_failed
+  jump #connection_failed
+
+#or.#wait_open.open_wait_more
+  task.sleep(20)
+  jump #wait_open
+
+#connection_failed
+  io.outln('secure WebSocket connection failed')
+  FAIL
+
+#send_message
+  sockets.wsSend(socketId, 'hello over secure websocket')
+  ticks = 0
+  jump #wait_reply
+
+#wait_reply
+  reply = channel.var(state, 'reply')
+  reply == 'hello over secure websocket' #.received
+  jump #success
+  ticks = ticks + 1
+  ticks < 500 #.reply_wait_more
+  jump #reply_failed
+
+#or.#wait_reply.received
+  jump #success
+
+#or.#wait_reply.reply_wait_more
+  task.sleep(20)
+  jump #wait_reply
+
+#reply_failed
+  io.outln('secure WebSocket echo was not received')
+  FAIL
+
+#success
+  sockets.wsClose(socketId)
+  task.sleep(20)
+  ? task.stopFor(openSub)
+  ? task.stopFor(receiveSub)
+  ? task.stopFor(errorSub)
+  ? task.stopFor(closeSub)
+  channel.destroy(state)
+  OK
+
+#onOpen(event, state)
+  channel.set(state, 'opened', true)
+  OK
+
+#onReceive(event, state)
+  event.opcode == 1 #.text
+  channel.set(state, 'reply', event.data)
+  OK
+
+#or.#onReceive.1
+  OK
+
+#onError(event, state)
+  channel.set(state, 'error', event)
+  OK
+
+#onClose(event, state)
+  OK

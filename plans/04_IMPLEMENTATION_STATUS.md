@@ -5123,3 +5123,42 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Windows/MSYS2, Termux/Android and real Emscripten/WASM builds were not run
   in this environment. No claim is made for those platforms.
 - See [Plan 199](199_TLS_CLIENT_RUNTIME_READINESS_REVIEW.md).
+
+## Archive 760 — Public TLS Server Listener API
+
+- Exposed the existing runtime TLS listener as `tls.listen(host, port,
+  certificateFile, privateKeyFile, backlog?)`; plain `sockets.tcpListen()` is
+  unchanged.
+- Added native argument validation, task-bridge wiring and runtime creation of
+  the PEM server context. The runtime snapshots the context into the listener,
+  then performs the accepted-peer TLS handshake automatically.
+- Added `examples/tls/server_echo.fl`, the public TLS API documentation and
+  `tls[22]` end-to-end coverage. The test verifies a real TLS client connection
+  and plaintext echo over the ordinary TCP APIs.
+- Validation: `make -j2` passed; `make -B -j2 tls=0 flvm` passed;
+  `make -B -j2 tls=1 flvm flc` passed; `make docs` passed (85 sections);
+  `bin/run_tests 'tls[19-22]' -v -e` passed 4/4; `bin/run_tests 'sync[6]' -v -e`
+  passed 1/1. Full test suite not run.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+- See [Plan 200](200_PUBLIC_TLS_SERVER_LISTEN.md).
+
+
+## Archive 761 — Public WSS Client API
+
+- Added the explicit `wss.connect(url, connectTimeoutMs?, maxFrameBytes?)`
+  native. It requires `wss://` and reuses the existing WebSocket client bridge,
+  so TLS handshake and HTTP Upgrade remain transport-managed.
+- Kept `sockets.wsConnect()` unchanged and scheme-selectable; existing
+  `sockets.wsSend()`, `sockets.wsSendBinary()`, and `sockets.wsClose()` remain
+  the client data/lifecycle operations for both schemes.
+- Added `examples/wss/client_echo.fl`, documentation, and `flvm#222` compile
+  coverage.
+- `wss.listen()` is intentionally deferred: the current server registry reads
+  and writes raw descriptors directly. A TLS stream adapter must be integrated
+  before secure HTTP Upgrade/frame processing can be exposed safely.
+- Validation: `make -j2 flvm flc` passed; `make docs` passed (85 sections);
+  HTTP-disabled and HTTP-enabled builds both passed; `flvm[222-223]` passed
+  2/2; existing WebSocket transport `flvm[72]` passed; TLS regressions
+  `tls[19-22]` passed 4/4. Full suite not run; live WSS endpoint and browser
+  WASM execution remain to be checked.
+- See [Plan 201](201_PUBLIC_WSS_CLIENT_CONNECT.md).

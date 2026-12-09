@@ -234,6 +234,11 @@ typedef struct FlatTaskNativeBridge {
     int (*tls_connect)(void *user, const char *host, uint16_t port, uint32_t timeout_ms,
                        const char *peer_hostname, const char *ca_file,
                        uint64_t *out_socket_id, uint64_t *out_source_id);
+    /* TLS listen owns an immutable server context snapshot on success. */
+    int (*tls_listen)(void *user, const char *host, uint16_t port, int backlog,
+                      const char *certificate_file, const char *private_key_file,
+                      uint64_t *out_listener_id, uint64_t *out_source_id,
+                      uint16_t *out_bound_port);
     int (*tcp_peer_source)(void *user, uint64_t socket_id, uint64_t *out_source_id);
     int (*tcp_listen)(void *user, const char *host, uint16_t port, int backlog,
                       uint64_t *out_listener_id, uint64_t *out_source_id, uint16_t *out_bound_port);

@@ -1,0 +1,7 @@
+suite = "tls"
+id = 22
+desc = "public FlatL tls.listen native creates automatic TLS server and echoes plaintext"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/public_tls_listen.fb {root}/test/cases/tls/022_public_native_listen/program.fl && make -s test-runtime-tls-native-listen TEST_BIN={tmp}/runtime_tls_native_listen_test && {tmp}/runtime_tls_native_listen_test {tmp}/public_tls_listen.fb {root}/test/cases/tls/001_memory_bio_foundation/server-cert.pem"
+expect_exit = 0
+stdout_contains = "runtime-tls-native-listen-e2e-ok"

@@ -1,0 +1,26 @@
+use native tls
+use native sockets
+use native task
+
+#main
+  listener = tls.listen('127.0.0.1', 35444, 'test/cases/tls/001_memory_bio_foundation/server-cert.pem', 'test/cases/tls/001_memory_bio_foundation/server-key.pem', 8)
+  source = sockets.tcpSource(listener)
+  boundPort = sockets.tcpBoundPort(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  io.outln('public-tls-listen-api-ready')
+  OK
+
+#onConnection(connection)
+  receiveSub = task.spawnFor(connection.sourceId, 'socket', 'receive', #onPeerData, connection.socketId)
+  OK
+
+#onPeerData(event, socketId)
+  event.eof == false #.data
+  sockets.tcpSend(socketId, event.data)
+  io.outln('public-tls-listen-api-echo')
+  OK
+
+#or.#onPeerData.data
+  OK
+
+

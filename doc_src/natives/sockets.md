@@ -35,7 +35,7 @@ These are all functions currently registered by the `sockets` native module. TCP
 | `sockets.udpClose(socketId)` | socket ID NUMBER | BOOL | UDP | Closes the datagram socket. |
 | `sockets.udpState(socketId)` | socket ID NUMBER | STRING — `bound` or `unknown` | UDP | Reports whether the handle is active. |
 | `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
-| `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. |
+| `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. Prefer `wss.connect()` when the application requires TLS explicitly. |
 | `sockets.wsSend(socketId, message)` | client socket ID NUMBER, message STRING | BOOL | Client | Sends one TEXT frame. |
 | `sockets.wsSendBinary(socketId, bytes)` | client socket ID NUMBER, bytes STRING | BOOL | Client | Sends one BINARY frame, preserving the stored byte length. |
 | `sockets.wsClose(socketId)` | client socket ID NUMBER | BOOL | Client | Stops the client reader and closes the connection. |
@@ -344,6 +344,37 @@ io.outln(supported)
 ```
 
 The call requires a runtime-owned task. If the socket task bridge is absent, it fails with `sockets.runtime`.
+
+### Secure WebSocket client (`wss.connect()`)
+
+Use the separate `wss` module when the application must require an encrypted
+WebSocket endpoint rather than accepting either WebSocket scheme:
+
+```flat
+use native wss
+use native sockets
+
+socketId = wss.connect('wss://service.example.com/events', 10000, 1048576)
+```
+
+`wss.connect(url, connectTimeoutMs?, maxFrameBytes?)` accepts only a non-empty
+`wss://` URL. It uses the same runtime-owned WebSocket client transport as
+`sockets.wsConnect()`, including the existing asynchronous `open`, `receive`,
+`error`, and `close` event lifecycle. Native builds use libcurl's WSS support
+and its configured TLS trust store; browser WASM uses the browser WebSocket
+implementation and browser certificate policy. The TLS handshake and WebSocket
+HTTP Upgrade complete before `open` is published. Application code sees only
+WebSocket frames, never TLS ciphertext.
+
+The returned client socket ID is used with the existing
+`sockets.wsSend()`, `sockets.wsSendBinary()`, and `sockets.wsClose()` methods.
+The WSS entry point deliberately rejects `ws://` URLs; use
+`sockets.wsConnect()` for an unencrypted or scheme-selectable WebSocket client.
+The `wss` module currently exposes the client entry point only. Secure server
+listeners are being integrated separately so TLS handshake completion can be
+ordered before the existing server HTTP Upgrade state machine.
+
+A runnable client example is provided at `examples/wss/client_echo.fl`.
 
 ### `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`
 

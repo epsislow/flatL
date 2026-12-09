@@ -11,9 +11,10 @@ buffered data is continued by subsequent event-consumption notifications.
 
 ## Current implementation status
 
-The TLS transport now exposes the public FlatL client native `tls.connect()`
-when built with TLS enabled. The native uses the existing runtime TCP transport
-and automatic TLS handshake. HTTPS in `http` remains independent and unchanged.
+The TLS transport exposes the public FlatL server and client natives
+`tls.listen()` and `tls.connect()` when built with TLS enabled. Both use the
+existing runtime TCP transport and automatic TLS handshakes. HTTPS in `http`
+remains independent and unchanged.
 
 ### TLS engine
 
@@ -100,7 +101,69 @@ as a TLS truncation/error, not as a clean application EOF. `tcp.close()` remains
 an immediate abort/teardown operation; callers that need an orderly half-close
 must use `tcp.shutdown_write()` first.
 
-## Public FlatL client API
+## Public FlatL APIs
+
+### `tls.listen(host, port, certificateFile, privateKeyFile, backlog?)
+
+Creates a native TLS server listener and returns its listener ID. The runtime
+loads the PEM certificate and private key, snapshots the immutable server TLS
+context into the listener, and performs the TLS handshake automatically for
+each accepted peer. The application receives only plaintext socket events and
+continues to use the ordinary `sockets` APIs.
+
+| Argument | Type | Default | Meaning |
+|---|---|---:|---|
+| `host` | STRING | — | Local bind address or hostname. |
+| `port` | NUMBER | — | Whole number from `0` to `65535`; `0` requests an ephemeral port. |
+| `certificateFile` | STRING | — | Filesystem path to the PEM server certificate (including intermediates when required). |
+| `privateKeyFile` | STRING | — | Filesystem path to the PEM private key matching the certificate. |
+| `backlog` | NUMBER | `128` | Whole number from `1` to `1024`. |
+
+The returned listener ID is compatible with `sockets.tcpSource()`,
+`sockets.tcpBoundPort()`, `sockets.tcpListenerState()`, and
+`sockets.tcpStop()`. Accepted peers expose the normal `connection` event with
+`socketId` and `sourceId`; subscribe to `receive`, `error`, and `close` using
+`task.spawnFor()`. `sockets.tcpSend()` sends plaintext, which the runtime
+encrypts automatically for TLS peers. Do not use `sockets.tcpListen()` for a
+TLS endpoint: it remains a plain TCP listener.
+
+The certificate and key are loaded by the host process. Paths are relative to
+the host process working directory unless absolute. The listener retains its
+own context snapshot, so the temporary context created by the native can be
+released immediately after listener creation. The API currently supports a
+server certificate and private key; client-certificate authentication is not
+exposed by this FlatL API yet.
+
+This native is available on native builds compiled with `tls=1`. It is not
+available over the virtual TCP simulator or browser WASM.
+
+```flat
+use native tls
+use native sockets
+use native task
+
+#main
+  listener = tls.listen('127.0.0.1', 8443, 'certs/server-cert.pem', 'certs/server-key.pem')
+  source = sockets.tcpSource(listener)
+  connectionSub = task.spawnFor(source, 'socket', 'connection', #onConnection)
+  io.outln('TLS listener ready')
+  OK
+
+#onConnection(connection)
+  receiveSub = task.spawnFor(connection.sourceId, 'socket', 'receive', #onPeerData, connection.socketId)
+  OK
+
+#onPeerData(event, socketId)
+  event.eof == false #.data
+  sockets.tcpSend(socketId, event.data)
+  OK
+
+#or.#onPeerData.data
+  OK
+```
+
+A complete runnable echo server is provided at
+`examples/tls/server_echo.fl`.
 
 ### `tls.connect(host, port, timeoutMs?, peerHostname?, caFile?)`
 

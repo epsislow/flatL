@@ -1086,6 +1086,11 @@ static int runtime_task_native_tls_connect(void *user, const char *host, uint16_
                                             uint32_t timeout_ms, const char *peer_hostname,
                                             const char *ca_file, uint64_t *socket_id,
                                             uint64_t *source_id);
+static int runtime_task_native_tls_listen(void *user, const char *host, uint16_t port,
+                                           int backlog, const char *certificate_file,
+                                           const char *private_key_file,
+                                           uint64_t *listener_id, uint64_t *source_id,
+                                           uint16_t *bound_port);
 static int runtime_task_native_tcp_peer_source(void *user, uint64_t socket_id, uint64_t *source_id);
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port, int backlog,
                                           uint64_t *listener_id, uint64_t *source_id, uint16_t *bound_port);
@@ -3773,6 +3778,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.socket_server_listener_peers = runtime_task_native_socket_listener_peers;
     bridge.tcp_connect = runtime_task_native_tcp_connect;
     bridge.tls_connect = runtime_task_native_tls_connect;
+    bridge.tls_listen = runtime_task_native_tls_listen;
     bridge.tcp_peer_source = runtime_task_native_tcp_peer_source;
     bridge.tcp_listen = runtime_task_native_tcp_listen;
     bridge.tcp_listener_source = runtime_task_native_tcp_listener_source;
@@ -8855,6 +8861,32 @@ static int runtime_task_native_tls_connect(void *user, const char *host, uint16_
     return -1;
 #endif
 }
+static int runtime_task_native_tls_listen(void *user, const char *host, uint16_t port,
+                                           int backlog, const char *certificate_file,
+                                           const char *private_key_file,
+                                           uint64_t *listener_id, uint64_t *source_id,
+                                           uint16_t *bound_port) {
+#if FLAT_WITH_TLS && !defined(FLAT_WASM_BUILD)
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTlsContext *context;
+    int rc;
+    if (!runtime || runtime->virtual_tcp || !host || !certificate_file ||
+        !private_key_file || !listener_id || !source_id || !bound_port) return -1;
+    context = flat_tls_server_context_create(certificate_file, private_key_file, 0, NULL);
+    if (!context) return -1;
+    rc = flat_runtime_tls_listen(runtime, host, port, backlog, context,
+                                 listener_id, source_id, bound_port);
+    /* The listener owns an independent immutable context snapshot. */
+    flat_tls_context_destroy(context);
+    return rc;
+#else
+    (void)user; (void)host; (void)port; (void)backlog;
+    (void)certificate_file; (void)private_key_file;
+    (void)listener_id; (void)source_id; (void)bound_port;
+    return -1;
+#endif
+}
+
 static int runtime_task_native_tcp_listen(void *user, const char *host, uint16_t port,
                                           int backlog, uint64_t *listener_id,
                                           uint64_t *source_id, uint16_t *bound_port) {

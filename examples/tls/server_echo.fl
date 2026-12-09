@@ -1,0 +1,43 @@
+-- Native FlatL TLS echo server.
+-- TLS handshake and certificate policy are applied automatically by tls.listen().
+-- Accepted peers use the ordinary socket event and plaintext tcpSend APIs.
+use native tls
+use native sockets
+use native task
+
+#main
+  listener = tls.listen('127.0.0.1', 8443, 'certs/server-cert.pem', 'certs/server-key.pem', 128)
+  listenerSource = sockets.tcpSource(listener)
+  boundPort = sockets.tcpBoundPort(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection)
+  io.outln('TLS listening on:')
+  io.outln(boundPort)
+  OK
+
+#onConnection(connection)
+  peerSource = connection.sourceId
+  socketId = connection.socketId
+  receiveSub = task.spawnFor(peerSource, 'socket', 'receive', #onPeerData, socketId)
+  closeSub = task.spawnFor(peerSource, 'socket', 'close', #onPeerClose)
+  errorSub = task.spawnFor(peerSource, 'socket', 'error', #onPeerError)
+  io.outln('TLS peer connected')
+  OK
+
+#onPeerData(event, socketId)
+  event.eof == false #.data
+  queued = sockets.tcpSend(socketId, event.data)
+  io.outln(queued)
+  OK
+
+#or.#onPeerData.data
+  io.outln('TLS peer reached EOF')
+  OK
+
+#onPeerClose(event)
+  io.outln('TLS peer closed')
+  OK
+
+#onPeerError(event)
+  io.outln(event)
+  OK
+

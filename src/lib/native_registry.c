@@ -511,6 +511,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uiweb", "state", "uiweb.state(ui) -> created | running | stopped"),
     META_SIG("uiweb", "title", "uiweb.title(windowId, title)"),
     META_SIG("tls", "connect", "tls.connect(host, port, timeoutMs?, peerHostname?, caFile?)"),
+    META_SIG("tls", "listen", "tls.listen(host, port, certificateFile, privateKeyFile, backlog?)"),
+    META_SIG("wss", "connect", "wss.connect(url, connectTimeoutMs?, maxFrameBytes?)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -555,6 +557,10 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_SYNC,
         FLAT_NATIVE_MODULE_MQ,
         FLAT_NATIVE_MODULE_SOCKETS,
+        FLAT_NATIVE_MODULE_TLS,
+#if FLAT_WITH_HTTP
+        FLAT_NATIVE_MODULE_WSS,
+#endif
         NULL,
     };
     int i;

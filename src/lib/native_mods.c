@@ -21,6 +21,9 @@ static const FlatModEntry BUILT_MODS[] = {
 #endif
     /* The sockets module always includes native raw TCP; WebSocket natives
      * remain conditional on the optional HTTP/WebSocket build. */
+#if FLAT_WITH_HTTP
+    {FLAT_NATIVE_MODULE_WSS, 1},
+#endif
     {FLAT_NATIVE_MODULE_SOCKETS, 1},
 #if FLAT_WITH_DOM
     {FLAT_NATIVE_MODULE_DOM, 1},

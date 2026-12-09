@@ -1,0 +1,8 @@
+use native wss
+use native sockets
+use native task
+
+#main
+  socketId = wss.connect('wss://example.test/socket', 2500, 32768)
+  sockets.wsClose(socketId)
+  OK

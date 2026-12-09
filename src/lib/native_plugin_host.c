@@ -311,13 +311,20 @@ static int flat_native_tls_connect_wasm_disabled(FlatNativeCtx *ctx) {
     if (ctx) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "tls.disabled");
     return -1;
 }
+static int flat_native_tls_listen_wasm_disabled(FlatNativeCtx *ctx) {
+    if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
+    if (ctx) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "tls.disabled");
+    return -1;
+}
 #endif
 
 static void register_embedded_tcp_sockets(void) {
 #if defined(FLAT_WASM_BUILD) && !FLAT_WITH_TLS
     flat_native_plugin_register(FLAT_NATIVE_TLS_CONNECT, flat_native_tls_connect_wasm_disabled);
+    flat_native_plugin_register(FLAT_NATIVE_TLS_LISTEN, flat_native_tls_listen_wasm_disabled);
 #else
     flat_native_plugin_register(FLAT_NATIVE_TLS_CONNECT, flat_native_tls_connect);
+    flat_native_plugin_register(FLAT_NATIVE_TLS_LISTEN, flat_native_tls_listen);
 #endif
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_CONNECT, flat_native_sockets_tcp_connect);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_TCP_PEER_SOURCE, flat_native_sockets_tcp_peer_source);
@@ -343,6 +350,7 @@ static void register_embedded_http(void) {
     flat_native_plugin_register(FLAT_NATIVE_HTTP_CREATE, flat_native_http_create);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SUPPORTED, flat_native_sockets_ws_supported);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_CONNECT, flat_native_sockets_ws_connect);
+    flat_native_plugin_register(FLAT_NATIVE_WSS_CONNECT, flat_native_wss_connect);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SEND, flat_native_sockets_ws_send);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_SEND_BINARY, flat_native_sockets_ws_send_binary);
     flat_native_plugin_register(FLAT_NATIVE_SOCKETS_WS_CLOSE, flat_native_sockets_ws_close);
