@@ -1,104 +1,62 @@
-# 215 — JWT Crypto Provider Boundary and RSA Backend Preparation
+# 215 — JWT Crypto Provider Boundary and Portable RSA Backend
 
 ## Goal
 
-Keep JWT serialization, claims validation and algorithm policy independent from
-cryptographic implementations. The public `jwt.sign()` / `jwt.verify()` API
-must remain identical on Native and WASM.
+Keep JWT serialization, registered-claim validation and algorithm policy independent from cryptographic implementations. The public `jwt.sign()` / `jwt.verify()` API is identical on Native and WASM.
 
-## Stage 783 implementation
+## Stage 783 — provider boundary
 
-- Add `include/flat_jwt_crypto.h` as the internal signature-provider contract.
-- Add `src/common/flat_jwt_crypto.c`, compiled by both the native Makefile and
-  `Makefile.wasm` only when `jwt=1`.
-- Move HS256/HS384/HS512 signing and verification behind this boundary.
-- Reuse `flat_hash_hmac()`; do not duplicate SHA or HMAC code.
-- Keep constant-time MAC comparison inside the provider layer.
-- Keep RSA algorithms unavailable until a portable RSA implementation is
-  vendored and linked on both targets. No silent native-only RSA fallback.
-- Add a regression case proving `RS256` is rejected while no RSA provider is
-  enabled.
+- Added `include/flat_jwt_crypto.h` as the internal signature-provider contract.
+- Added `src/common/flat_jwt_crypto.c`, shared by Native and WASM.
+- Routed HS256/HS384/HS512 through FlatL's existing `flat_hash_hmac()` implementation.
+- Kept constant-time HMAC comparison in the provider layer.
+- RSA was explicitly unavailable until a portable provider could be integrated.
 
-## RSA provider decision for the next stage
+## Dependency decision
 
-Use the Mbed TLS 4.1.x public-key layer as the portable provider, not
-OpenSSL. Its PK API supports PEM/DER private and public key parsing and
-explicit PKCS#1 v1.5 signature selection. JWT RS256, RS384 and RS512 map to
-RSA PKCS#1 v1.5 signatures over SHA-256, SHA-384 and SHA-512 respectively.
+The initial Mbed TLS 4.1.2 integration proposal was superseded. FlatL uses **TF-PSA-Crypto 1.3.0 directly**, without the Mbed TLS TLS stack, TLS protocol implementation, X.509, OpenSSL, or TLS networking dependencies.
 
-Pinned upstream release: **Mbed TLS 4.1.2**. The official release page
-publishes SHA-256
-`392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126` for
-`mbedtls-4.1.2.tar.bz2`. Do not use the GitHub-generated `source.tar.gz` or
-`source.zip` snapshots: the upstream project notes that they omit submodules
-and generated files.
+The vendored source is `external/tf-psa-crypto/`. The retained upstream CMake project is built as a static library for each target. The local configuration is `external/tf-psa-crypto/configs/flatl-jwt-config.h`; it enables RSA PKCS#1 v1.5 signing, SHA-256/384/512, PEM/DER key parsing and HMAC_DRBG. ML-DSA/PQCP and unused source assets are excluded from the vendored package.
 
-The repository provides `scripts/fetch_mbedtls.sh` and `make fetch-mbedtls`
-to download the official release archive, verify the pinned checksum, validate
-the expected source layout, and extract it under
-`external/mbedtls/mbedtls-4.1.2`. An existing source tree is accepted as
-already installed only when its `FLATL_UPSTREAM_SOURCE.txt` marker contains
-the pinned checksum. The fetch script requires `curl` or `wget`, `tar`, and
-`sha256sum` or `shasum`. `MBEDTLS_ARCHIVE=/path/to/mbedtls-4.1.2.tar.bz2` may be
-used to verify and install a locally obtained official archive.
+## Stage 785 — TF-PSA-Crypto integration and RSA provider
 
-Do not enable the TLS stack or link OpenSSL as part of this dependency. Only
-the minimal required crypto, ASN.1, PEM and public-key sources/configuration
-should be compiled. Build configuration must be shared between Native and
-WASM, with platform entropy/RNG hooks kept out of deterministic
-RSASSA-PKCS1-v1_5 signature generation unless required by the provider for
-private-key blinding.
+- Vendor TF-PSA-Crypto 1.3.0 under `external/tf-psa-crypto/`.
+- Build the dependency through its upstream CMake project with programs and tests disabled.
+- Add Native Makefile integration and a separate Emscripten CMake build path.
+- Add a platform CSPRNG adapter for the TF-PSA-Crypto entropy callback: OS random source on Native and Web Crypto `crypto.getRandomValues()` on WASM.
+- Implement RSA PEM/DER parsing and RSASSA-PKCS1-v1_5 signing/verification for RS256, RS384 and RS512 in the shared provider.
+- Enforce RSA key type and a minimum 2048-bit modulus. Current configured maximum is 4096 bits.
+- Preserve the explicit algorithm allowlist; never infer verification policy from the untrusted JWT header.
+- Keep HMAC on FlatL's existing hash implementation; TF-PSA-Crypto is used for RSA only.
+- Update native JWT documentation and add an RSA example plus focused test cases.
 
-Relevant upstream API references:
+### Stage 785 validation
 
-- https://mbed-tls.readthedocs.io/projects/api/en/v4.1.1/api/file/pk_8h/
-- https://mbed-tls.readthedocs.io/projects/api/en/v4.1.1/api/file/crypto__config_8h/
-- https://github.com/Mbed-TLS/mbedtls/releases
+- TF-PSA-Crypto 1.3.0 CMake configure/build with GCC: PASS; static archive is approximately 297 KB.
+- `make flvm tls=0`: PASS; `make flatl tls=0`: PASS. This also confirms the JWT dependency does not require the existing FlatL TLS module.
+- `bin/run_tests jwt -v -e`: 5/5 PASS.
+- `bin/run_tests jwt --flatl -v -e`: 5/5 PASS.
+- `bin/run_tests exs_jwt -v -e`: 2/2 PASS.
+- `bin/run_tests exs_jwt --flatl -v -e`: 2/2 PASS.
+- Direct PEM provider smoke: RS256 sign, public-key verify and private-key verify PASS; tampered signature rejected.
+- `make -f Makefile.wasm -n fleditor-wasm`: dry-run confirms the Emscripten CMake build and static-library link are wired. `emcc`/`emcmake` are not installed here, so no WASM compile/runtime result is claimed.
+- Added `test/fleditor/wasm_jwt_crypto_smoke.mjs` and `make fleditor-wasm-jwt-smoke`; this test is authored but not yet run.
 
 ## Security and compatibility requirements
 
-- `alg` is still caller policy; never infer the allowed algorithm from the
-  untrusted JWT header.
-- RS algorithms must use PKCS#1 v1.5 explicitly, never provider defaults.
-- Reject non-RSA keys for RS algorithms and enforce a minimum RSA modulus
-  size of 2048 bits.
-- Accept PEM and DER key encodings only after strict parser validation; do not
-  accept certificates as keys implicitly.
-- Reject private keys during verification only if the chosen parser contract
-  requires public-key extraction; otherwise a private key may be used for
-  verification as its public component.
-- Keep HMAC and RSA key handling distinct. Never allow an HMAC secret to be
-  interpreted as an RSA key or vice versa.
-- Cross-platform tests must include Native-sign/WASM-verify and
-  WASM-sign/Native-verify using the same fixed keypair and compact token.
-- No RSA feature is considered complete until an actual Emscripten link and
-  runtime test pass.
-
-## Stage 784 — pinned dependency bootstrap
-
-- Pin the current maintained Mbed TLS 4.1.2 official release and checksum.
-- Add a reproducible fetch/verify/extract script and `make fetch-mbedtls`.
-- Do not claim RSA support or change the JWT algorithm allowlist in this stage.
-- The implementation environment has no outbound network access, so the
-  official archive cannot be downloaded or checksum-verified locally here.
-  The script is designed to perform that verification on the developer
-  machine, including Termux/WSL, or against a locally supplied archive.
-- RSA source integration and native/WASM compilation remain blocked until
-  the verified source tree is available.
-
-## Validation in stage 783
-
-- Native build with `jwt=1 tls=0`.
-- `jwt` suite with FLVM driver.
-- `jwt` suite with FlatL driver.
-- `exs_jwt` suite with both drivers.
-- Confirm `Makefile.wasm` includes the shared provider source and no OpenSSL
-  link flags are introduced. Actual Emscripten build remains a separate
-  validation because `emcc` is not present in the implementation environment.
+- `alg` is caller policy; never infer allowed algorithms from the JWT header.
+- RSA uses PKCS#1 v1.5 explicitly, never provider defaults or PSS.
+- Reject non-RSA keys and RSA moduli below 2048 bits.
+- Accept unencrypted PEM and DER private keys for signing; accept PEM/DER public keys for verification. A private key may also be used for verification through its public component.
+- Do not accept certificates implicitly or encrypted private keys.
+- HMAC secrets and RSA key material remain distinct; HMAC secrets are never parsed as RSA keys.
+- Runtime entropy must come from a CSPRNG. If the platform entropy source fails, RSA operations fail closed.
+- Do not use FlatL's non-cryptographic `hash.randomBytes()` for cryptographic entropy.
+- Cross-platform completion requires Native-sign/WASM-verify and WASM-sign/Native-verify with the same fixed keypair and compact token.
+- No RSA feature is considered cross-platform complete until an actual Emscripten link and runtime test pass.
 
 ## Remaining work
 
-Stage 785 consumes the verified Mbed TLS 4.1.2 source tree, adds the minimal
-build configuration and selected crypto sources, implements RSA key
-parsing/sign/verify in the provider, and adds cross-platform RS256/384/512
-tests. Public JWT API and the existing HS algorithms remain unchanged.
+1. Run `make fleditor-wasm-jwt-smoke` in the Emscripten environment and fix any platform-specific compile/link/runtime issues.
+2. Add explicit Native-sign/WASM-verify and WASM-sign/Native-verify token exchange coverage.
+3. Review package size and linker dead-stripping for the final WASM output.

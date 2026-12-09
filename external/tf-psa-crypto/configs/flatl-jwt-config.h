@@ -1,0 +1,25 @@
+/* FlatL JWT-only TF-PSA-Crypto configuration (TF-PSA-Crypto 1.3.0).
+ * RSA PKCS#1 v1.5 signatures, SHA-256/384/512, PEM/DER parsing and HMAC_DRBG.
+ * Entropy is supplied by FlatL through mbedtls_platform_get_entropy().
+ */
+#ifndef PSA_CRYPTO_CONFIG_H
+#define PSA_CRYPTO_CONFIG_H
+#define TF_PSA_CRYPTO_CONFIG_VERSION 0x01000000
+#define MBEDTLS_PSA_CRYPTO_C
+#define MBEDTLS_PSA_DRIVER_GET_ENTROPY
+#define MBEDTLS_PLATFORM_C
+#define MBEDTLS_HMAC_DRBG_C
+#define MBEDTLS_MD_C
+#define MBEDTLS_PK_C
+#define MBEDTLS_PK_PARSE_C
+#define MBEDTLS_PEM_PARSE_C
+#define MBEDTLS_BASE64_C
+#define MBEDTLS_ASN1_PARSE_C
+#define PSA_WANT_ALG_SHA_256 1
+#define PSA_WANT_ALG_SHA_384 1
+#define PSA_WANT_ALG_SHA_512 1
+#define PSA_WANT_ALG_RSA_PKCS1V15_SIGN 1
+#define PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY 1
+#define PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC 1
+#define PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_IMPORT 1
+#endif /* PSA_CRYPTO_CONFIG_H */

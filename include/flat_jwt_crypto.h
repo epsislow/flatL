@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#define FLAT_JWT_SIGNATURE_MAX 512u
+
 /*
  * Platform-neutral JWT signature backend.
  *
@@ -10,9 +12,8 @@
  * cryptographic signing and verification. It is intentionally independent
  * of TLS and is compiled for both native and WASM builds.
  *
- * Currently implemented: HS256, HS384, HS512.
- * RSA algorithms are deliberately unavailable until the portable RSA
- * provider is vendored and enabled for both targets.
+ * Supported algorithms: HS256/384/512 and RS256/384/512.
+ * RSA uses the vendored TF-PSA-Crypto public-key implementation.
  */
 int flat_jwt_crypto_sign(const char *alg,
                          const unsigned char *key, size_t key_len,

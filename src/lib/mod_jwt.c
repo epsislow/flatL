@@ -135,12 +135,19 @@ static size_t jwt_min_key_len(const char *alg) {
     return 0;
 }
 
+static int jwt_alg_supported(const char *alg) {
+    return jwt_hash_name(alg) != NULL ||
+           (alg && (strcmp(alg, "RS256") == 0 ||
+                    strcmp(alg, "RS384") == 0 ||
+                    strcmp(alg, "RS512") == 0));
+}
+
 static int jwt_get_alg(FlatNativeCtx *ctx, const FlatValue *options, char **alg_out) {
     FlatValue v;
     if (!options || options->tag != VAL_OBJECT ||
         flat_obj_get(ctx->coll, options->u.coll_id, "alg", &v) != 0 ||
         jwt_value_cstr(ctx, &v, alg_out) != 0) return -1;
-    if (!jwt_hash_name(*alg_out)) { free(*alg_out); *alg_out = NULL; return -1; }
+    if (!jwt_alg_supported(*alg_out)) { free(*alg_out); *alg_out = NULL; return -1; }
     return 0;
 }
 
@@ -381,7 +388,7 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     char buf[4096], header_json[128], payload_json[JWT_JSON_MAX + 1];
     JwtArgs args;
     FlatValue vals[3];
-    unsigned char *key = NULL, mac[FLAT_HASH_DIGEST_MAX];
+    unsigned char *key = NULL, mac[FLAT_JWT_SIGNATURE_MAX];
     size_t key_len = 0, payload_len, h64_len = 0, p64_len = 0, mac_len = 0, s64_len = 0;
     char *alg = NULL, *h64 = NULL, *p64 = NULL, *s64 = NULL, *token = NULL;
     char why[64];
@@ -395,7 +402,7 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     if (vals[0].tag != VAL_OBJECT) { jwt_fail(ctx, "jwt.sign.claims"); goto done; }
     if (jwt_value_bytes(ctx, &vals[1], &key, &key_len) != 0) { jwt_fail(ctx, "jwt.sign.key"); goto done; }
     if (jwt_get_alg(ctx, &vals[2], &alg) != 0) { jwt_fail(ctx, "jwt.sign.algorithm"); goto done; }
-    if (key_len < jwt_min_key_len(alg)) { jwt_fail(ctx, "jwt.sign.key_size"); goto done; }
+    if (jwt_min_key_len(alg) && key_len < jwt_min_key_len(alg)) { jwt_fail(ctx, "jwt.sign.key_size"); goto done; }
     if (flat_json_stringify(&vals[0], ctx->pool, ctx->coll, payload_json, sizeof payload_json) != 0) {
         jwt_fail(ctx, "jwt.sign.claims"); goto done;
     }
@@ -452,14 +459,15 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
     if (jwt_value_cstr(ctx, &vals[0], &token) != 0 ||
         jwt_value_bytes(ctx, &vals[1], &key, &key_len) != 0 ||
         jwt_get_alg(ctx, &vals[2], &alg) != 0) goto done;
-    if (key_len < jwt_min_key_len(alg) || strlen(token) > JWT_TOKEN_MAX ||
+    if ((jwt_min_key_len(alg) && key_len < jwt_min_key_len(alg)) || strlen(token) > JWT_TOKEN_MAX ||
         jwt_decode_parts(ctx, token, strlen(token), &decoded) != 0) goto done;
     decoded_ready = 1;
     if (jwt_header_alg(ctx, &decoded.header, &header_alg) != 0) goto done;
     if (strcmp(header_alg, alg) != 0) goto done;
     why[0] = '\0';
     if (flat_enc_decode("base64url", decoded.signature, decoded.signature_len,
-                        &actual, &actual_len, why, sizeof why) != 0) goto done;
+                        &actual, &actual_len, why, sizeof why) != 0 ||
+        actual_len > FLAT_JWT_SIGNATURE_MAX) goto done;
     {
         size_t canonical_len = 0;
         char *canonical = flat_enc_base64url_encode(actual, actual_len, &canonical_len);

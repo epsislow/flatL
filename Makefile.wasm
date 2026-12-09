@@ -2,6 +2,8 @@
 # Output: docs/fleditor_site/wasm/flatl.js + flatl.wasm
 
 EMCC       ?= emcc
+EMCMAKE    ?= emcmake
+CMAKE      ?= cmake
 WASM_DIR   = docs/fleditor_site/wasm
 WASM_JS    = $(WASM_DIR)/flatl.js
 
@@ -106,7 +108,16 @@ $(error jwt=1 requires enc=1)
 endif
 WASM_JWT_CFLAGS =
 JWT_SRC = src/lib/mod_jwt.c
-JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c
+JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c src/common/flat_jwt_crypto_entropy.c
+TF_PSA_CRYPTO_ROOT = external/tf-psa-crypto
+TF_PSA_CRYPTO_CONFIG = $(abspath $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h)
+TF_PSA_CRYPTO_BUILD_DIR = bin/tf-psa-crypto-wasm
+TF_PSA_CRYPTO_LIB = $(TF_PSA_CRYPTO_BUILD_DIR)/core/libtfpsacrypto.a
+TF_PSA_CRYPTO_SOURCE_FILES = $(shell find $(TF_PSA_CRYPTO_ROOT) -type f 2>/dev/null)
+JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
+	-I$(TF_PSA_CRYPTO_ROOT)/drivers/builtin/include \
+	-DTF_PSA_CRYPTO_CONFIG_FILE=\"$(TF_PSA_CRYPTO_CONFIG)\"
+JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
 endif
 bytes ?= 1
 ifeq ($(bytes),0)
@@ -132,7 +143,7 @@ step_begin = printf '  %-20s ' "$(1)"
 step_end = echo OK
 endif
 
-WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_JWT_CFLAGS) $(WASM_BYTES_CFLAGS)
+WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
 WASM_LDFLAGS = \
   -s MODULARIZE=1 \
   -s EXPORT_NAME=FlatLModule \
@@ -200,16 +211,33 @@ FGIR_SRC = src/common/fgir.c src/common/parse.c src/common/link.c src/common/com
 WASM_SRC = src/fleditor_wasm/flat_wasm.c src/fleditor_wasm/flat_wasm_io.c src/common/flat_disasm.c \
            $(FGIR_SRC) $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 
-.PHONY: fleditor-wasm fleditor-wasm-clean
+.PHONY: fleditor-wasm fleditor-wasm-clean tf-psa-crypto-wasm
+
+ifeq ($(jwt),1)
+$(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h
+	@test -f "$(TF_PSA_CRYPTO_ROOT)/CMakeLists.txt" || { echo "missing vendored TF-PSA-Crypto 1.3.0 at $(TF_PSA_CRYPTO_ROOT)" >&2; exit 1; }
+	$(EMCMAKE) $(CMAKE) -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+		-DCMAKE_BUILD_TYPE=Release -DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
+		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
+		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)"
+	$(CMAKE) --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+	@test -f "$@"
+
+tf-psa-crypto-wasm: $(TF_PSA_CRYPTO_LIB)
+else
+tf-psa-crypto-wasm:
+	@:
+endif
 
 fleditor-wasm: $(WASM_JS)
 
 $(WASM_DIR):
 	@mkdir -p $(WASM_DIR)
 
-$(WASM_JS): $(WASM_SRC) | $(WASM_DIR)
+$(WASM_JS): $(WASM_SRC) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) | $(WASM_DIR)
 	@$(call step_begin,fleditor-wasm)
-	$(EMCC) $(WASM_CFLAGS) $(WASM_SRC) -o $(WASM_JS) $(WASM_LDFLAGS)
+	$(EMCC) $(WASM_CFLAGS) $(WASM_SRC) $(JWT_CRYPTO_LIBS) -o $(WASM_JS) $(WASM_LDFLAGS)
 	@$(call step_end)
 
 fleditor-wasm-clean:

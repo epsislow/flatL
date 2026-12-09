@@ -1,0 +1,49 @@
+use native jwt
+use native obj
+use native enc
+
+#main
+  # Test-only DER-encoded RSA keypair. Never embed production private keys in source.
+  str.concat('MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCQzg2FCRKpuDK7', '0EpwGeeILSC8CuLfDxb0wKv6cOoYqX1hQOY1YFA54AyWmizfr3ubyXR+Aa6ZVplC') -> private_key_b64_1
+  str.concat('JhT3qH+oEcmnWpbRBOFtwC63ccw3sUKXEEoSw4cZwWcCzzFwDT3HAzs3go5oNxsb', 'Dy3FfoqxJ2byPDIR0uaZkRrgnUw69LIUcBLeeQT7AaAF343+ADogEVGVViHBeI/a') -> private_key_b64_2
+  str.concat('BxboBN0p9N6fpdehRnUwPHLOqVPwg+MHZ/wR3VSvrahPexzaTjmDGr0N6lVaEGSU', 'Md8j5GXGHxib+SjKQfCHm187pKFGphTnpeiBnqO4Czqch8jvYIc/1h1Mu6cTh+KK') -> private_key_b64_3
+  str.concat('8seTscvHAgMBAAECggEANK3hmT5dvcS3IEB8dB/YbWANgptrQb7ZmRzm8+tUHri6', 'VkEn/s8VIJjzu25HWPEcROabLKQsArjQdJIqGpcAKgKem/WG3G+sGyNJW49YvgIM') -> private_key_b64_4
+  str.concat('uaxBZmYfpi0H7qu1zo/io533UxB6AkvZ3pQ9EJYimqQ8/W8MwBM7tS5m2sQe0Wtb', 'rHBRW0AnxT+xPevcqvLlr8rlKL1Yu1tOSh5ey3qLkltg2q+4I1sjQVEgQSqAaBCQ') -> private_key_b64_5
+  str.concat('94JJXasvC6xZoeYFsUAePtTnMizaL/zIS9OiQlJfU0PAh6aNHNVl63bZALGrM/+M', 'FGwogYO0xsEYZ4vDihk5whh7p/ZMHyC1sdMC8fa7AQKBgQDCzvIHvAcGLxn4wgLq') -> private_key_b64_6
+  str.concat('OZypeUE8KZ75+oI304AGebeNBs8P4OVeMgbJW+cI17+KjAbrHSFkkgJW3ZMpwjx+', 'R5M2jWnc0pXsOU5kCjzNIX+wLd2Y6VK0n47D6keubQYO9eCzQfxgq8gI2CjfzvEO') -> private_key_b64_7
+  str.concat('dzi28EB0nLXvtyz2KOgIikn2QQKBgQC+SjIGdSvOE6hctYQB3FEBCvbxU2ERppP4', '1ZRj4hnIr8Z9ZfKhYzANctWZ3xbz3Qlm5Ue4dq4JiWWI0GDVQW3mu1TxP+dANant') -> private_key_b64_8
+  str.concat('CIetYRyO4Tcg9TXPjFyEB2Hb4+pFYA2OnZBPMEQZ9PlG+ZwxWtWWrhea5WMx29Hy', '59JjakgQBwKBgFwICj1vLd5VCC8F8PyYhRNnTlNO0mUEXNpk17m3bOh6C/5TX+i1') -> private_key_b64_9
+  str.concat('N5GPEkGSM1IPvwD5/RmXBPXmraxvr8Z0p+6Atj91WRCFLiyCzaCXL8yajnK736+n', 'JXoWxxB3PwJ4VFQ7WzCMVu8et4isKiOMXUXHkJvGoQkDf4E3aA8IzdJBAoGAT2r3') -> private_key_b64_10
+  str.concat('5eoRFjjuE4NOTNh+lkjVN3LtGEjFiRzaibVbvX5fAQcDdIfJDlPXAhkxoyWlPuSC', 'QmKF0EUfszIEt/xOufWFRgq9oPbErMDan2ngWWF1eLPeeXjDQ/cwyG0e4UVtYxAv') -> private_key_b64_11
+  str.concat('ol0qjwrG3vBeV9rpObH++A60j6KGxTIrhIJfARECgYEAnYZnBzpjfetHpCe57MZK', 'S6wlXve0VGCO+rzaeuYb49XDmf7E7p6za/gn/2nGjJlMJe/gX2zZEbGhOVTVHFvJ') -> private_key_b64_12
+  str.concat('28l6PPuDbEm0MbU09W17X9lUimIhwD878aDeOFmv1Q9kfa/zlljbJiVkqU9NClKX', 'mS/5PJoeZkns/jZ7X1fD1NA=') -> private_key_b64_13
+  str.concat(private_key_b64_1, private_key_b64_2, private_key_b64_3, private_key_b64_4) -> private_key_b64_group_1
+  str.concat(private_key_b64_5, private_key_b64_6, private_key_b64_7, private_key_b64_8) -> private_key_b64_group_2
+  str.concat(private_key_b64_9, private_key_b64_10, private_key_b64_11, private_key_b64_12) -> private_key_b64_group_3
+  str.concat(private_key_b64_13) -> private_key_b64_group_4
+  str.concat(private_key_b64_group_1, private_key_b64_group_2, private_key_b64_group_3, private_key_b64_group_4) -> private_key_b64
+  enc.decode('base64', private_key_b64) -> private_key
+  str.concat('MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkM4NhQkSqbgyu9BKcBnn', 'iC0gvAri3w8W9MCr+nDqGKl9YUDmNWBQOeAMlpos3697m8l0fgGumVaZQiYU96h/') -> public_key_b64_1
+  str.concat('qBHJp1qW0QThbcAut3HMN7FClxBKEsOHGcFnAs8xcA09xwM7N4KOaDcbGw8txX6K', 'sSdm8jwyEdLmmZEa4J1MOvSyFHAS3nkE+wGgBd+N/gA6IBFRlVYhwXiP2gcW6ATd') -> public_key_b64_2
+  str.concat('KfTen6XXoUZ1MDxyzqlT8IPjB2f8Ed1Ur62oT3sc2k45gxq9DepVWhBklDHfI+Rl', 'xh8Ym/koykHwh5tfO6ShRqYU56XogZ6juAs6nIfI72CHP9YdTLunE4fiivLHk7HL') -> public_key_b64_3
+  str.concat('xwIDAQAB') -> public_key_b64_4
+  str.concat(public_key_b64_1, public_key_b64_2, public_key_b64_3, public_key_b64_4) -> public_key_b64_group_1
+  str.concat(public_key_b64_group_1) -> public_key_b64
+  enc.decode('base64', public_key_b64) -> public_key
+  {sub: 'rsa-user', role: 'signer'} -> claims
+
+  jwt.sign(claims, private_key, {alg: 'RS256'}) -> token256
+  jwt.verify(token256, public_key, {alg: 'RS256'}) == true
+  jwt.verify(token256, private_key, {alg: 'RS256'}) == true
+  jwt.verify(token256, public_key, {alg: 'RS384'}) == false
+
+  jwt.sign(claims, private_key, {alg: 'RS384'}) -> token384
+  jwt.verify(token384, public_key, {alg: 'RS384'}) == true
+
+  jwt.sign(claims, private_key, {alg: 'RS512'}) -> token512
+  jwt.verify(token512, public_key, {alg: 'RS512'}) == true
+
+  jwt.claims(token256) -> decoded
+  obj.get(decoded, 'sub') == 'rsa-user'
+  io.outln('RS256/384/512 verified')
+  OK

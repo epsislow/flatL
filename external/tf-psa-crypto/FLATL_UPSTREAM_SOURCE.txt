@@ -1,0 +1,15 @@
+FlatL vendored dependency: TF-PSA-Crypto 1.3.0
+
+Upstream source archive supplied for this integration:
+  tf-psa-crypto-1.3.0.tar.bz2
+  SHA-256: 857ce5a1664a4acd8818fe3588ea8d8b437765bd5181d00bd8254fe02198ee26
+
+FlatL-pruned vendor package:
+  tf-psa-crypto-1.3.0-flatl-jwt.tar.gz
+  SHA-256: b04cef2f884e64f1386fd5190592b05e894e58cb315d6a438b89f4971269d382
+
+The FlatL copy excludes upstream tests, demos, docs, ML-DSA/PQCP, Everest and
+P256-M accelerator drivers, and other unneeded source assets. Only the built-in
+crypto driver is configured for this RSA/SHA JWT build. The upstream CMake project and its required source
+subdirectories are retained. The local JWT configuration is in
+configs/flatl-jwt-config.h.

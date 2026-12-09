@@ -101,7 +101,17 @@ ifeq ($(enc),0)
 $(error jwt=1 requires enc=1)
 endif
 JWT_SRC = src/lib/mod_jwt.c
-JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c
+JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c src/common/flat_jwt_crypto_entropy.c
+TF_PSA_CRYPTO_ROOT = external/tf-psa-crypto
+TF_PSA_CRYPTO_CONFIG = $(abspath $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h)
+TF_PSA_CRYPTO_BUILD_DIR = $(BINDIR)/tf-psa-crypto-native
+TF_PSA_CRYPTO_LIB = $(TF_PSA_CRYPTO_BUILD_DIR)/core/libtfpsacrypto.a
+TF_PSA_CRYPTO_SOURCE_FILES = $(shell find $(TF_PSA_CRYPTO_ROOT) -type f 2>/dev/null)
+JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
+	-I$(TF_PSA_CRYPTO_ROOT)/drivers/builtin/include \
+	-DTF_PSA_CRYPTO_CONFIG_FILE=\"$(TF_PSA_CRYPTO_CONFIG)\"
+JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
+CPPFLAGS += $(JWT_CRYPTO_CFLAGS)
 endif
 bytes ?= 1
 ifeq ($(bytes),0)
@@ -332,11 +342,18 @@ else
 CPPFLAGS += -DFLAT_WITH_TLS=0
 endif
 
+ifeq ($(jwt),1)
+ifeq ($(OS),Windows_NT)
+JWT_CRYPTO_PLATFORM_LIBS = -lbcrypt
+endif
+VM_EXTRA_LIBS += $(JWT_CRYPTO_LIBS) $(JWT_CRYPTO_PLATFORM_LIBS)
+endif
+
 # Reuse the native VM/runtime objects across the many C integration harnesses.
 # Each harness still compiles and links its own test source; only the identical
 # FB/VM/platform translation units are shared. The config stamp invalidates the
 # cache when compiler or feature flags change (including sanitizer builds).
-FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS)
+FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
 FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
@@ -390,7 +407,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 fetch-mbedtls
+.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -413,7 +430,7 @@ help:
 	@echo "  make fixtures     regenerate min_ok.fb examples"
 	@echo "  make rebuild      clean + all; fleditor-wasm if emcc on PATH"
 	@echo "  make rebuild-native  clean + all only (never runs emcc)"
-	@echo "  make fetch-mbedtls   fetch and checksum-verify pinned Mbed TLS 4.1.2 sources for JWT RSA"
+	@echo "  make tf-psa-crypto-native  build vendored TF-PSA-Crypto 1.3.0 for JWT"
 	@echo ""
 	@echo "Verbosity:"
 	@echo "  make / make rebuild     quiet progress (recipe + OK/SKIP steps)"
@@ -461,6 +478,7 @@ help:
 	@echo "  make fleditor-examples-smoke       examples picker smoke (Node)"
 	@echo "  make fleditor-block-map-smoke      Code Map analyzer smoke (Node)"
 	@echo "  make fleditor-wasm-smoke           WASM smoke (needs fleditor-wasm)"
+	@echo "  make fleditor-wasm-jwt-smoke       focused WASM JWT RSA smoke (needs emcc + Node)"
 	@echo "  make fleditor-wasm-env-smoke       WASM env/args contract smoke (needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-multifile-smoke WASM multifile smoke (needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-order-flow-smoke   WASM user def (order_flow; needs fleditor-wasm)"
@@ -573,17 +591,14 @@ rebuild-native:
 fleditor-wasm-optional:
 	@if command -v emcc >/dev/null 2>&1; then \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) fleditor-wasm-clean; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm-clean; \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) fleditor-wasm; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm; \
 	else \
 		if [ "$(V)" = "1" ]; then echo "skipped fleditor-wasm — no emcc on PATH"; \
 		else printf '  %-20s ' "fleditor-wasm"; echo SKIP; fi; \
 	fi
 
-.PHONY: fetch-mbedtls
-fetch-mbedtls:
-	@sh scripts/fetch_mbedtls.sh
 
 fixtures: $(MIN_OK_FB)
 
@@ -602,7 +617,23 @@ ensure-libz-1:
 UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
 $(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
 
-$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
+ifeq ($(jwt),1)
+.PHONY: tf-psa-crypto-native
+$(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h
+	@test -f "$(TF_PSA_CRYPTO_ROOT)/CMakeLists.txt" || { echo "missing vendored TF-PSA-Crypto 1.3.0 at $(TF_PSA_CRYPTO_ROOT)" >&2; exit 1; }
+	cmake -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$(CC)" \
+		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
+		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
+		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)"
+	cmake --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+	@test -f "$@"
+
+tf-psa-crypto-native: $(TF_PSA_CRYPTO_LIB)
+endif
+
+$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
@@ -652,9 +683,9 @@ $(BINDIR)/fbdump$(EXEEXT): $(FBDUMP_SRCS) | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $(FBDUMP_SRCS) $(LDFLAGS) -lm
 	@$(call step_end)
 
-$(BINDIR)/flatl$(EXEEXT): $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) | $(BINDIR) $(ENSURE_LIBZ_1)
+$(BINDIR)/flatl$(EXEEXT): $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flatl)
-	$(CC) $(CFLAGS) -o $@ $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/mkfb$(EXEEXT): src/mkfb/main.c $(FB_TOOL_SRC) | $(BINDIR)
@@ -791,7 +822,7 @@ export FLEDITOR_NODE_HINT
 
 fleditor-wasm:
 	$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) fleditor-wasm
+		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm
 
 fleditor-rebuild: rebuild
 	@$(if $(filter 1,$(V)),echo "Tip: hard-refresh the browser after compiler changes (Ctrl+Shift+R).",:)
@@ -973,6 +1004,11 @@ fleditor-wasm-test: fleditor-wasm
 fleditor-wasm-smoke: fleditor-wasm
 	@$(call step_begin,fleditor-wasm-smoke)
 	$(WASM_NODE) test/fleditor/wasm_smoke.mjs
+	@$(call step_end)
+
+fleditor-wasm-jwt-smoke: fleditor-wasm
+	@$(call step_begin,fleditor-wasm-jwt-smoke)
+	$(WASM_NODE) test/fleditor/wasm_jwt_crypto_smoke.mjs
 	@$(call step_end)
 
 fleditor-wasm-env-smoke: fleditor-wasm

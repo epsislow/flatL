@@ -1,0 +1,19 @@
+use native jwt
+use native enc
+
+#main
+  str.concat('MIICXgIBAAKBgQDxRGNo2BfVNiuiqoFejBgOI8z00XlNzYnrpGmAwt17RA1miDfc', '/nNF3DK78wv1EXfeiXA4iKGNs3XindZbVAEQK9Cv88askmD0suvpCOBLT6ri0jpc') -> weak_b64_1
+  str.concat('JuuoBiDmY8zua/AY5pcab9zAHnIO8xUnaaCZE3R6rje8eu4V7KSmHbVbVwIDAQAB', 'AoGBAIxvFToaxkyZum51ttXUz8+zMQKzx1rtL8GUssB7LLYqV25+DZ46EdjxIira') -> weak_b64_2
+  str.concat('fvRIFbDX6RVPGlJDynN9Eh+Y1wB0TnR3+G6CI0gANz19kLRfIzEV71TCPXuop4SF', 'Eltix95PMpd3y+DjMMbDGCFCaRhZD7elJltAq5mVWo4qyBmxAkEA/bz9cJCS8CJF') -> weak_b64_3
+  str.concat('qW1zfQI9EzcGmhtcnbUIQMrpJulgNYr/d1CMYTlxW6QCwutFSKiSTvg8jBBHcT68', 'KZaUxDC8TwJBAPNq8LZ9Zmi9oDdT4yZYCHPR/gVlvxFC7rrrX0zNHHt0dAf4DaKY') -> weak_b64_4
+  str.concat('3GZ+A5J9/sD3odJGl1eQ5w43PolEQTB1hnkCQQCgAUBUbmaqVQJWv/VWvEWlS0q3', 'fU+fB5yntwzlg78upHNKWxna6W1JW5h+L/xlwB9a+wC7Vjym9eeT1igDu7PTAkA8') -> weak_b64_5
+  str.concat('Uoceokrrr/pxW5+SFATcNvD9g25rJ6wjtEqkrLvfOEe85dLzNXCBEb9u4Txts7Bt', 'fMLql2U7F6OuvrRs/uL5AkEAresNG9Z8qUneU0fdw83arXMd8ysmeLGNpwDvZiJu') -> weak_b64_6
+  str.concat('iJzTU04WpNiMAJvbazwJhZO21JtBEIc0SJ2rZhknwbimFg==') -> weak_b64_7
+  str.concat(weak_b64_1, weak_b64_2, weak_b64_3, weak_b64_4) -> weak_group_1
+  str.concat(weak_b64_5, weak_b64_6, weak_b64_7) -> weak_group_2
+  str.concat(weak_group_1, weak_group_2) -> weak_b64
+  enc.decode('base64', weak_b64) -> weak_key
+  {sub: 'weak-key'} -> claims
+  jwt.sign(claims, weak_key, {alg: 'RS256'}) -> token
+  io.outln(token)
+  OK

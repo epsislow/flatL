@@ -1,26 +1,28 @@
 # Native module `jwt`
 
-JSON Web Tokens with an identical API on Native and WASM. Declare before use:
+JSON Web Tokens with one public API on Native and WASM. Native RSA is validated; the Emscripten build path and a focused WASM smoke are included, but the WASM runtime still needs validation in an environment with Emscripten. Declare before use:
 
 ```text
 use native jwt
 ```
 
-**Supported algorithms:** HS256, HS384 and HS512. JWT uses the bundled FlatL SHA/HMAC implementation and Base64URL encoder; it does not add OpenSSL to the WASM build. The module requires `hash` and `enc`. Build toggle: `make jwt=0`.
+**Supported algorithms:** HS256, HS384, HS512, RS256, RS384 and RS512. HMAC uses FlatL's existing SHA/HMAC implementation. RSA uses the vendored TF-PSA-Crypto 1.3.0 provider; it does not enable TLS, X.509, OpenSSL, or the Mbed TLS TLS stack. The module requires `hash` and `enc`. Build toggle: `make jwt=0`.
 
 ## Functions
 
 | Call | Returns | Description |
 |---|---|---|
 | `jwt.sign(claims, key, options)` | STRING | Signs an OBJECT claims value and returns compact JWT text. |
-| `jwt.verify(token, key, options)` | BOOLEAN | Verifies the MAC and validates registered claims against the supplied policy. Invalid tokens or claims return `false`. |
+| `jwt.verify(token, key, options)` | BOOLEAN | Verifies the signature and validates registered claims against the supplied policy. Invalid tokens or claims return `false`. |
 | `jwt.decode(token)` | OBJECT | Decodes without verifying; returns `{header, claims}`. Treat both as untrusted. |
 | `jwt.header(token)` | OBJECT | Decodes the protected header without verifying. |
 | `jwt.claims(token)` | OBJECT | Decodes the claims without verifying. |
 
 ## Signing and verification options
 
-`options` is an OBJECT. `alg` is mandatory for both signing and verification and must be one of `HS256`, `HS384` or `HS512`. The verifier never chooses its policy from the token's `alg` field. `none`, RSA and other algorithms are not supported in this stage. Signing and verification are routed through the platform-neutral `flat_jwt_crypto` backend; this keeps JWT serialization independent from the cryptographic provider and is shared by Native and WASM.
+`options` is an OBJECT. `alg` is mandatory for both signing and verification and must be one of `HS256`, `HS384`, `HS512`, `RS256`, `RS384` or `RS512`. The verifier never chooses its policy from the token's `alg` field. `none`, RSA-PSS and other algorithms are not supported.
+
+The RSA algorithms use RSASSA-PKCS1-v1_5, with SHA-256, SHA-384 or SHA-512 respectively. They do not use RSA-PSS.
 
 The following optional verification settings are supported:
 
@@ -44,6 +46,20 @@ When present, `iss` and `sub` must be STRING values. `aud` must be a non-empty S
 
 Claims are optional unless named in `require` or checked through an expected-value option. `jwt.sign` does not automatically add or validate registered claims; validation is performed by `jwt.verify`.
 
+## Key formats and requirements
+
+- HMAC keys are binary-safe STRING values and must be at least the hash output size: 32 bytes for HS256, 48 for HS384 and 64 for HS512.
+- RSA signing keys must be unencrypted PEM or DER private keys (PKCS#1 or PKCS#8).
+- RSA verification accepts PEM or DER public keys (SubjectPublicKeyInfo or PKCS#1). An RSA private key may also be supplied for verification; its public component is used.
+- RSA modulus size must be at least 2048 bits. The vendored FlatL configuration currently supports RSA keys up to 4096 bits.
+- Certificates, encrypted private keys, RSA-PSS keys/algorithms and non-RSA key types are not accepted as RSA signing keys.
+
+Do not use `hash.randomBytes()` for production key generation: it uses the VM's non-cryptographic RNG. Supply HMAC secrets and RSA keypairs from a secure external source. TF-PSA-Crypto obtains runtime entropy through a platform CSPRNG adapter: the operating system CSPRNG on Native and Web Crypto `crypto.getRandomValues()` on WASM. If a secure entropy source is unavailable, RSA operations fail closed.
+
+## Examples
+
+HMAC:
+
 ```flat
 use native jwt
 use native obj
@@ -62,11 +78,8 @@ use native obj
   OK
 ```
 
-Keys must be at least the hash output size: 32 bytes for HS256, 48 for HS384 and 64 for HS512. Keys are binary-safe STRING values. Do not use `hash.randomBytes()` for key generation: it uses the VM's non-cryptographic RNG. Supply keys from a secure external source.
+For a complete RSA example with a test-only keypair, see `examples/jwt/rs256_sign_verify.fl`. Never copy its embedded private key into production.
 
-`jwt.verify` authenticates the compact serialization before accepting its claims. `jwt.decode`, `jwt.header` and `jwt.claims` do not authenticate the token and their results must be treated as untrusted input.
+## Cryptographic backend
 
-
-## Cryptographic backend status
-
-The shared backend currently implements HS256/HS384/HS512 through FlatL's existing `flat_hash_hmac()` implementation. RSA algorithms are deliberately rejected until a portable RSA provider is vendored and enabled in both native and Emscripten builds. The backend does not depend on TLS or OpenSSL.
+JWT serialization, registered-claim validation and the algorithm allowlist remain in the platform-neutral FlatL code. The provider boundary in `flat_jwt_crypto` routes HMAC to FlatL's existing implementation and RSA to TF-PSA-Crypto. The same source and public API are compiled for Native and WASM; no OpenSSL or TLS dependency is introduced by JWT. After building the browser runtime, run `make fleditor-wasm-jwt-smoke` to exercise RS256/384/512 and the Web Crypto entropy adapter in Node/WebAssembly.

@@ -1,0 +1,16 @@
+suite = "jwt"
+mods = "jwt hash enc"
+id = 5
+desc = "JWT rejects RSA keys smaller than 2048 bits"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb </dev/null"
+expect_exit = 1
+stderr_contains = "jwt.crypto.rsa_min_bits"
+
+[flatl]
+crun = "{root}/bin/flatl crun -o {tmp}/out.fb {src}"
+expect_exit = 1
+stderr_contains = "jwt.crypto.rsa_min_bits"

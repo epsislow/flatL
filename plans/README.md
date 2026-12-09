@@ -360,4 +360,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [214 — Native WSS Runtime Ownership and Shutdown](214_NATIVE_WSS_RUNTIME_OWNERSHIP_AND_SHUTDOWN.md): closes remaining runtime-owned WS/WSS clients during CANCEL and common run teardown, joins reader threads outside the registry lock, and verifies three simultaneously open WSS clients are closed automatically.
 
-- [215 — JWT Crypto Provider Boundary and RSA Backend Preparation](215_JWT_CRYPTO_BACKEND.md): isolates JWT HMAC signing and verification behind a shared Native/WASM crypto-provider contract; pins Mbed TLS 4.1.2 with a checksum-verified fetch workflow for the upcoming RSA PKCS#1 v1.5 integration.
+- [215 — JWT Crypto Provider Boundary and RSA Backend Preparation](215_JWT_CRYPTO_BACKEND.md): isolates JWT signing and verification behind a shared Native/WASM provider; vendors TF-PSA-Crypto 1.3.0 directly (without TLS/X.509), integrates RSA PKCS#1 v1.5 for RS256/384/512, and adds platform CSPRNG adapters. Native validation is complete; Emscripten runtime validation remains the next gate.
