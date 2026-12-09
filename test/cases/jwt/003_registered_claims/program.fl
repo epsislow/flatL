@@ -43,5 +43,66 @@ use native obj
   jwt.sign(bad_aud_claims, key, {alg: 'HS256'}) -> bad_aud_token
   jwt.verify(bad_aud_token, key, {alg: 'HS256', audience: 'api'}) == false
 
+  # aud accepts a non-empty string or a non-empty list of non-empty strings only.
+  {aud: 'api'} -> aud_string_claims
+  jwt.sign(aud_string_claims, key, {alg: 'HS256'}) -> aud_string_token
+  jwt.verify(aud_string_token, key, {alg: 'HS256'}) == true
+  jwt.verify(aud_string_token, key, {alg: 'HS256', audience: 'api'}) == true
+
+  {aud: ''} -> aud_empty_string_claims
+  jwt.sign(aud_empty_string_claims, key, {alg: 'HS256'}) -> aud_empty_string_token
+  jwt.verify(aud_empty_string_token, key, {alg: 'HS256'}) == false
+  jwt.verify(aud_empty_string_token, key, {alg: 'HS256', audience: 'api'}) == false
+
+  {aud: []} -> aud_empty_list_claims
+  jwt.sign(aud_empty_list_claims, key, {alg: 'HS256'}) -> aud_empty_list_token
+  jwt.verify(aud_empty_list_token, key, {alg: 'HS256'}) == false
+  jwt.verify(aud_empty_list_token, key, {alg: 'HS256', audience: 'api'}) == false
+
+  {aud: ['']} -> aud_empty_item_claims
+  jwt.sign(aud_empty_item_claims, key, {alg: 'HS256'}) -> aud_empty_item_token
+  jwt.verify(aud_empty_item_token, key, {alg: 'HS256'}) == false
+  jwt.verify(aud_empty_item_token, key, {alg: 'HS256', audience: 'api'}) == false
+
+  {aud: ['api', '']} -> aud_mixed_empty_item_claims
+  jwt.sign(aud_mixed_empty_item_claims, key, {alg: 'HS256'}) -> aud_mixed_empty_item_token
+  jwt.verify(aud_mixed_empty_item_token, key, {alg: 'HS256', audience: 'api'}) == false
+
+  # NumericDate claims are strict numbers; leeway applies consistently.
+  {nbf: 'yesterday'} -> bad_nbf_claims
+  jwt.sign(bad_nbf_claims, key, {alg: 'HS256'}) -> bad_nbf_token
+  jwt.verify(bad_nbf_token, key, {alg: 'HS256'}) == false
+
+  {iat: 'yesterday'} -> bad_iat_claims
+  jwt.sign(bad_iat_claims, key, {alg: 'HS256'}) -> bad_iat_token
+  jwt.verify(bad_iat_token, key, {alg: 'HS256'}) == false
+
+  {exp: past_time} -> leeway_exp_claims
+  jwt.sign(leeway_exp_claims, key, {alg: 'HS256'}) -> leeway_exp_token
+  jwt.verify(leeway_exp_token, key, {alg: 'HS256'}) == false
+  jwt.verify(leeway_exp_token, key, {alg: 'HS256', leeway: 180}) == true
+  jwt.verify(leeway_exp_token, key, {alg: 'HS256', leeway: 30}) == false
+
+  {iat: future_time} -> leeway_iat_claims
+  jwt.sign(leeway_iat_claims, key, {alg: 'HS256'}) -> leeway_iat_token
+  jwt.verify(leeway_iat_token, key, {alg: 'HS256', leeway: 180}) == true
+  jwt.verify(leeway_iat_token, key, {alg: 'HS256', leeway: 30}) == false
+
+  jwt.verify(token, key, {alg: 'HS256', leeway: 86400}) == true
+  jwt.verify(token, key, {alg: 'HS256', leeway: 86401}) == false
+  jwt.verify(token, key, {alg: 'HS256', issuer: 7}) == false
+  jwt.verify(token, key, {alg: 'HS256', subject: 7}) == false
+
+  {iss: 7} -> bad_iss_claims
+  jwt.sign(bad_iss_claims, key, {alg: 'HS256'}) -> bad_iss_token
+  jwt.verify(bad_iss_token, key, {alg: 'HS256'}) == false
+
+  {sub: 7} -> bad_sub_claims
+  jwt.sign(bad_sub_claims, key, {alg: 'HS256'}) -> bad_sub_token
+  jwt.verify(bad_sub_token, key, {alg: 'HS256'}) == false
+  jwt.verify(token, key, {alg: 'HS256', require: []}) == true
+  jwt.verify(token, key, {alg: 'HS256', require: ['']}) == false
+  jwt.verify(token, key, {alg: 'HS256', require: ['exp', 7]}) == false
+
   io.outln('ok')
   OK

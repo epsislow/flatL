@@ -30,7 +30,7 @@ The following optional verification settings are supported:
 |---|---|---|
 | `leeway` | NUMBER | Clock-skew tolerance in seconds for `exp`, `nbf` and future `iat`. Defaults to `0`; range is `0..86400`. |
 | `issuer` | STRING | Require the token's `iss` claim to equal this value. |
-| `audience` | STRING | Require this value to match `aud`. The claim may be a STRING or a LIST of STRING values. |
+| `audience` | STRING | Require this value to match `aud`. The claim must be a non-empty STRING or a non-empty LIST containing only non-empty STRING values. |
 | `subject` | STRING | Require the token's `sub` claim to equal this value. |
 | `require` | LIST of STRING | Require each named claim to be present. It does not impose a type or semantic check on claims other than the registered claims described below. |
 
@@ -42,7 +42,7 @@ When present, the following NumericDate claims must be NUMBER values expressed i
 - `nbf`: token is rejected while current time plus leeway is earlier than `nbf`.
 - `iat`: token is rejected when it is later than current time plus leeway. This prevents accepting tokens with an issuance time in the future; it is not a maximum-token-age policy.
 
-When present, `iss` and `sub` must be STRING values. `aud` must be a non-empty STRING or a non-empty LIST containing only STRING values. If an expected `issuer`, `audience` or `subject` is supplied, the corresponding claim must exist and match. For an audience LIST, at least one entry must match.
+When present, `iss` and `sub` must be STRING values. `aud` must be a non-empty STRING or a non-empty LIST containing only non-empty STRING values. Empty strings, empty lists, mixed-type lists and lists containing an empty string are rejected, whether or not an expected `audience` is configured. If an expected `issuer`, `audience` or `subject` is supplied, the corresponding claim must exist and match. For an audience LIST, at least one entry must match.
 
 Claims are optional unless named in `require` or checked through an expected-value option. `jwt.sign` does not automatically add or validate registered claims; validation is performed by `jwt.verify`.
 

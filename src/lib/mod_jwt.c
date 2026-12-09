@@ -261,28 +261,61 @@ static int jwt_string_equals(FlatNativeCtx *ctx, const FlatValue *v, const char 
 static int jwt_audience_matches(FlatNativeCtx *ctx, const FlatValue *claim,
                                 const char *expected) {
     int i, count, matched = 0;
-    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF)
-        return jwt_string_equals(ctx, claim, expected);
+    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF) {
+        char *value = NULL;
+        int valid;
+        if (jwt_value_cstr(ctx, claim, &value) != 0) return 0;
+        valid = value[0] != '\0' && strcmp(value, expected) == 0;
+        free(value);
+        return valid;
+    }
     if (claim->tag != VAL_LIST || flat_list_len(ctx->coll, claim->u.coll_id, &count) != 0 || count == 0)
         return 0;
     for (i = 0; i < count; i++) {
         FlatValue item;
+        char *value = NULL;
         if (flat_list_get(ctx->coll, claim->u.coll_id, i, &item) != 0 ||
-            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF)) return 0;
-        if (jwt_string_equals(ctx, &item, expected)) matched = 1;
+            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF) ||
+            jwt_value_cstr(ctx, &item, &value) != 0) {
+            free(value);
+            return 0;
+        }
+        if (value[0] == '\0') {
+            free(value);
+            return 0;
+        }
+        if (strcmp(value, expected) == 0) matched = 1;
+        free(value);
     }
     return matched;
 }
 
 static int jwt_audience_type_valid(FlatNativeCtx *ctx, const FlatValue *claim) {
     int i, count;
-    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF) return 1;
+    if (claim->tag == VAL_STR_INLINE || claim->tag == VAL_STR_REF) {
+        char *value = NULL;
+        int valid;
+        if (jwt_value_cstr(ctx, claim, &value) != 0) return 0;
+        valid = value[0] != '\0';
+        free(value);
+        return valid;
+    }
     if (claim->tag != VAL_LIST || flat_list_len(ctx->coll, claim->u.coll_id, &count) != 0 || count == 0)
         return 0;
     for (i = 0; i < count; i++) {
         FlatValue item;
+        char *value = NULL;
         if (flat_list_get(ctx->coll, claim->u.coll_id, i, &item) != 0 ||
-            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF)) return 0;
+            (item.tag != VAL_STR_INLINE && item.tag != VAL_STR_REF) ||
+            jwt_value_cstr(ctx, &item, &value) != 0) {
+            free(value);
+            return 0;
+        }
+        if (value[0] == '\0') {
+            free(value);
+            return 0;
+        }
+        free(value);
     }
     return 1;
 }
