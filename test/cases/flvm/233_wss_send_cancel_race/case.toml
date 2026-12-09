@@ -1,0 +1,8 @@
+suite = "flvm"
+id = 233
+desc = "Concurrent WebSocket SEND and runtime CANCEL serialize ownership and publish one terminal close event"
+kind = "exec"
+timeout = 30
+cmd = "{root}/test/cases/flvm/233_wss_send_cancel_race/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_SEND_CANCEL_OK sends="

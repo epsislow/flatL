@@ -2617,3 +2617,23 @@ test-wss-robustness:
 test-wss-cancel-cleanup: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/232_wss_cancel_cleanup/wss_cancel_cleanup_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Concurrent WebSocket SEND and runtime CANCEL must serialize ownership, close
+# the socket, and publish exactly one terminal event.
+.PHONY: test-wss-send-cancel test-wss-send-cancel-server
+test-wss-send-cancel: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/233_wss_send_cancel_race/wss_send_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+test-wss-send-cancel-server:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/233_wss_send_cancel_race/wss_send_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)
+
+# Multiple WSS reader threads must finish publication before their single
+# terminal CLOSE event, and runtime CANCEL must join every reader.
+.PHONY: test-wss-reader-cancel test-wss-reader-cancel-server
+test-wss-reader-cancel: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/234_wss_reader_cancel_fanout/wss_reader_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+test-wss-reader-cancel-server:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/234_wss_reader_cancel_fanout/wss_reader_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)

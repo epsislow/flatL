@@ -1,0 +1,8 @@
+suite = "flvm"
+id = 234
+desc = "Concurrent WSS reader threads publish receive events safely while runtime-wide CANCEL closes all clients"
+kind = "exec"
+timeout = 30
+cmd = "{root}/test/cases/flvm/234_wss_reader_cancel_fanout/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_READER_CANCEL_OK clients=3 receive_events="
