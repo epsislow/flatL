@@ -359,6 +359,11 @@ FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLA
 FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
+# Host-compiler tests of the Emscripten single-thread shim do not exercise JWT.
+# Exclude its platform entropy adapter and TF-PSA archive: __EMSCRIPTEN__ here is
+# only selecting the synchronization branch, not compiling an actual WASM target.
+WASM_SYNC_TEST_VM_SRC = $(filter-out $(JWT_SRC) $(JWT_CRYPTO_SRC),$(VM_SRC))
+WASM_SYNC_TEST_LIBS = $(filter-out -pthread $(JWT_CRYPTO_LIBS) $(JWT_CRYPTO_PLATFORM_LIBS),$(VM_EXTRA_LIBS))
 FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC)) $(UIWEB_NATIVE_OBJ)
 FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o
 
@@ -1367,13 +1372,13 @@ test-worker-failure-isolation-soak: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-emscripten-no-pthreads
 test-emscripten-no-pthreads:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/flvm/054_emscripten_no_pthreads/emscripten_no_pthreads_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/flvm/054_emscripten_no_pthreads/emscripten_no_pthreads_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Run Phase I sync primitives through the single-thread Emscripten shim (no pthreads).
 .PHONY: test-runtime-sync-wasm-branch
 test-runtime-sync-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/009_wasm_cooperative/runtime_sync_wasm_cooperative_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/009_wasm_cooperative/runtime_sync_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
 # Compile and validate the native libcurl WebSocket transport boundary.
@@ -2129,7 +2134,7 @@ test-runtime-rwlock-multi-reader-deadlock: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-rwlock-wasm-branch
 test-runtime-rwlock-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/016_rwlock_wasm_cooperative/runtime_rwlock_wasm_cooperative_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/016_rwlock_wasm_cooperative/runtime_rwlock_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # RWLock direct spawn-argument references pin handles before a child first uses them.
 .PHONY: test-runtime-rwlock-spawn-reference
@@ -2194,7 +2199,7 @@ test-runtime-barrier-rwlock-real-cycle: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-barrier-wasm-branch
 test-runtime-barrier-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(filter-out -pthread,$(VM_EXTRA_LIBS)) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-close-live-participant
 test-runtime-barrier-close-live-participant: $(FLVM_TEST_COMMON_OBJ)
