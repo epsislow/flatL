@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 231
+desc = "runtime cleanup closes all remaining native WSS clients and joins their event readers"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/231_wss_runtime_cleanup/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_RUNTIME_CLEANUP_OK"

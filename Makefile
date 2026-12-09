@@ -1443,6 +1443,12 @@ test-wss-native-client:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/228_wss_native_client/wss_native_client_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
 
+# Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
+.PHONY: test-wss-runtime-cleanup
+test-wss-runtime-cleanup:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/231_wss_runtime_cleanup/wss_runtime_cleanup_server.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+
 # Integration test for FlatL sockets WebSocket native bridge.
 .PHONY: test-sockets-native-bridge
 test-sockets-native-bridge: $(FLVM_TEST_COMMON_OBJ)
@@ -2605,3 +2611,9 @@ test-runtime-tls-client-connect-hardening: $(FLVM_TEST_COMMON_OBJ_TESTING)
 .PHONY: test-wss-robustness
 test-wss-robustness:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/230_wss_client_robustness/wss_robustness_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
+
+# Runtime-wide CANCEL must close registered WSS clients and publish one terminal event each.
+.PHONY: test-wss-cancel-cleanup
+test-wss-cancel-cleanup: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/232_wss_cancel_cleanup/wss_cancel_cleanup_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

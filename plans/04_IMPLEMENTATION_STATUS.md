@@ -5432,3 +5432,23 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
   Existing `bin/` artifacts are preserved; rebuild after extraction.
 - See [Plan 213](213_NATIVE_WSS_CLIENT_SHUTDOWN_LIFECYCLE.md).
+
+
+## Archive 774 — Native WSS Runtime Ownership and Shutdown
+
+- Added runtime-wide cleanup for remaining WebSocket client entries. Runtime
+  CANCEL includes client WS/WSS readers in the raw-transport shutdown
+  participant; common run teardown also closes remaining clients for normal
+  completion and DRAIN paths.
+- Cleanup detaches each registry entry under `socket_mutex`, then stops and
+  joins its event reader outside the lock so terminal event publication cannot
+  deadlock against the socket registry. Explicit `sockets.wsClose()` remains
+  unchanged.
+- Added `flvm#231`: three public native `wss.connect()` clients are opened and
+  intentionally left registered when the FlatL program returns. The TLS peer
+  verifies a masked WebSocket CLOSE with status 1000 on every connection.
+- Validation: pending final focused test/build/doc run for this archive. Full
+  suite and benchmarks are not part of this stage.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds are not run in this
+  environment. Existing `bin/` artifacts are preserved in the archive; rebuild
+  after extraction. See [Plan 214](214_NATIVE_WSS_RUNTIME_OWNERSHIP_AND_SHUTDOWN.md).

@@ -1,0 +1,13 @@
+use native wss
+use native env
+
+#main
+  portText = env.get('FLAT_TEST_WSS_PORT')
+  url1 = str.concat('wss://localhost:', portText, '/shutdown/1')
+  url2 = str.concat('wss://localhost:', portText, '/shutdown/2')
+  url3 = str.concat('wss://localhost:', portText, '/shutdown/3')
+  socket1 = wss.connect(url1, 5000, 1024)
+  socket2 = wss.connect(url2, 5000, 1024)
+  socket3 = wss.connect(url3, 5000, 1024)
+  io.outln('WSS_RUNTIME_CLEANUP_CONNECTED')
+  OK

@@ -453,10 +453,25 @@ stopping an idle client first lets its reader observe the stop request and exit
 before the connection is destroyed. `flvm#230` also checks that closing a
 connection whose peer is idle remains bounded.
 
+Runtime ownership also covers clients that remain open when the FlatL run ends.
+The runtime stops each remaining WebSocket event reader, publishes at most one
+terminal `close` event, sends a bounded WebSocket/TLS close, and removes the
+client registry entry before destroying the runtime. Runtime-wide CANCEL
+performs the same cleanup through the raw-transport shutdown participant;
+normal root completion and DRAIN are covered by common run teardown. Terminal
+`socket/close` notifications remain publishable during shutdown even though
+new application events are rejected, so subscribers can observe resource
+termination while the runtime is cancelling. Explicit `sockets.wsClose()`
+remains available for applications that want to close a client earlier.
+`flvm#231` validates normal teardown with three simultaneous native WSS
+clients that the program deliberately leaves open. `flvm#232` validates
+runtime-wide CANCEL, verifies that the socket registry reaches zero, and
+checks that each client publishes exactly one terminal close event.
+
 Run the focused WSS checks with:
 
 ```sh
-bin/run_tests 'flvm[222-230]' -v -e
+bin/run_tests 'flvm[222-232]' -v -e
 ```
 
 ### `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`

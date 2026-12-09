@@ -357,3 +357,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [212 — Native WSS Client Message and Close Lifecycle Hardening](212_NATIVE_WSS_CLIENT_MESSAGE_AND_CLOSE_LIFECYCLE.md): assembles fragmented TEXT/BINARY messages with interleaved control frames, bounds aggregate message size, echoes CLOSE payloads unchanged and avoids duplicate CLOSE during TLS cleanup.
 
 - [213 — Native WSS Client Shutdown Lifecycle](213_NATIVE_WSS_CLIENT_SHUTDOWN_LIFECYCLE.md): makes the client TLS `close_notify` exchange nonblocking and bounded by the close timeout, uses the requested timeout for the WebSocket CLOSE write, and validates idle-peer cleanup.
+
+- [214 — Native WSS Runtime Ownership and Shutdown](214_NATIVE_WSS_RUNTIME_OWNERSHIP_AND_SHUTDOWN.md): closes remaining runtime-owned WS/WSS clients during CANCEL and common run teardown, joins reader threads outside the registry lock, and verifies three simultaneously open WSS clients are closed automatically.

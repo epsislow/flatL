@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 232
+desc = "runtime-wide CANCEL closes all runtime-owned WSS clients, clears the socket registry and publishes terminal close events"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/232_wss_cancel_cleanup/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_CANCEL_CLEANUP_OK clients=3 socket_count=0 close_events=3"

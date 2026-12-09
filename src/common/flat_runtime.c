@@ -3137,7 +3137,13 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
     if (!runtime || source_id == 0 || !source_kind || !event_name || !value ||
         !source_coll || !source_pool) return -1;
     runtime_lock(runtime);
-    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
+    /* Terminal close notifications are part of resource teardown, not new
+     * application work. They must remain publishable while CANCEL/normal
+     * shutdown is closing runtime-owned transports; all other events remain
+     * rejected once the runtime leaves RUNNING. */
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING &&
+        !((strcmp(source_kind, "socket") == 0 || strcmp(source_kind, "uiweb") == 0) &&
+          strcmp(event_name, "close") == 0)) {
         runtime_unlock(runtime);
         return -1;
     }
@@ -3343,11 +3349,20 @@ int flat_runtime_event_next(FlatRuntime *runtime,
     return 1;
 }
 
+#if FLAT_WITH_WEBSOCKET
+static int runtime_ws_close_all_clients(FlatRuntime *runtime);
+#endif
+
 static int runtime_shutdown_raw_transport_request(void *context) {
     FlatRuntime *runtime = (FlatRuntime *)context;
     int tcp_rc = flat_runtime_tcp_close_all(runtime);
     int udp_rc = flat_runtime_udp_close_all(runtime);
+#if FLAT_WITH_WEBSOCKET
+    int ws_rc = runtime_ws_close_all_clients(runtime);
+    return (tcp_rc == 0 && udp_rc == 0 && ws_rc == 0) ? 0 : -1;
+#else
     return (tcp_rc == 0 && udp_rc == 0) ? 0 : -1;
+#endif
 }
 
 static int runtime_shutdown_raw_transport_poll(void *context) {
@@ -9169,6 +9184,18 @@ int flat_runtime_ws_connect(FlatRuntime *runtime, const char *url,
     runtime->sockets = entry;
     runtime->socket_count++;
     flat_mutex_unlock(&runtime->socket_mutex);
+    /* Shutdown may have started while DNS/TCP/TLS/Upgrade was in progress.
+     * Publish the entry first, then recheck lifecycle: either this check closes
+     * it, or a later shutdown participant will see it in the registry. */
+    runtime_lock(runtime);
+    {
+        int still_running = runtime->lifecycle == FLAT_RUNTIME_RUNNING;
+        runtime_unlock(runtime);
+        if (!still_running) {
+            (void)flat_runtime_ws_close(runtime, id);
+            return -1;
+        }
+    }
     *out_socket_id = id;
     return 0;
 }
@@ -9204,6 +9231,27 @@ int flat_runtime_ws_close(FlatRuntime *runtime, uint64_t socket_id) {
     flat_mutex_unlock(&runtime->socket_mutex);
     flat_ws_event_client_stop(entry->client);
     free(entry);
+    return 0;
+}
+
+/* Runtime shutdown owns every registered WebSocket client. Detach one entry
+ * under socket_mutex, then stop/join its reader outside the lock: the reader
+ * may publish its terminal close event back into this runtime. */
+static int runtime_ws_close_all_clients(FlatRuntime *runtime) {
+    if (!runtime) return -1;
+    for (;;) {
+        FlatRuntimeSocketEntry *entry;
+        flat_mutex_lock(&runtime->socket_mutex);
+        entry = runtime->sockets;
+        if (entry) {
+            runtime->sockets = entry->next;
+            if (runtime->socket_count) runtime->socket_count--;
+        }
+        flat_mutex_unlock(&runtime->socket_mutex);
+        if (!entry) break;
+        flat_ws_event_client_stop(entry->client);
+        free(entry);
+    }
     return 0;
 }
 
@@ -11022,6 +11070,15 @@ static int runtime_run_managed(const FlatBytecode *bc, const FlatVmOptions *opts
     }
 
 cleanup:
+#if FLAT_WITH_WEBSOCKET
+    /* A completed root task may leave runtime-owned WebSocket clients behind.
+     * Stop their readers before pruning subscriptions and before runtime_destroy. */
+    if (runtime_ws_close_all_clients(runtime) != 0) {
+        cleanup_rc = -1;
+        snprintf(root_result.diagnostic, sizeof root_result.diagnostic,
+                 "runtime WebSocket client cleanup failed");
+    }
+#endif
     /* The run is ending, so no script remains that could call task.stopFor().
      * Remove idle subscriptions after cancellation has drained their handlers;
      * otherwise event_subscription_count makes runtime_destroy fail even when
