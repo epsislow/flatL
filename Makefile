@@ -2637,3 +2637,12 @@ test-wss-reader-cancel: $(FLVM_TEST_COMMON_OBJ)
 
 test-wss-reader-cancel-server:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/234_wss_reader_cancel_fanout/wss_reader_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)
+
+# Repeated WSS reconnect cycles cover both local close and peer-initiated CLOSE.
+.PHONY: test-wss-reconnect test-wss-reconnect-server
+test-wss-reconnect: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/235_wss_reconnect_close_stress/wss_reconnect_close_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+test-wss-reconnect-server:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/235_wss_reconnect_close_stress/wss_reconnect_close_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)

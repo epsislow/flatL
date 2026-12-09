@@ -1,0 +1,9 @@
+suite = "flvm"
+id = 235
+desc = "WSS reconnect and close lifecycle stress"
+kind = "exec"
+categ = "default"
+timeout = 60
+cmd = "{root}/test/cases/flvm/235_wss_reconnect_close_stress/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_RECONNECT_CLOSE_OK cycles=20 local=10 peer=10 socket_count=0 duplicate_close=0"
