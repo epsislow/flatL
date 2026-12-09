@@ -1,6 +1,6 @@
 # Native module `jwt`
 
-JSON Web Tokens with one public API on Native and WASM. Native RSA is validated; the Emscripten build path and a focused WASM smoke are included, but the WASM runtime still needs validation in an environment with Emscripten. Declare before use:
+JSON Web Tokens with one public API on Native and WASM. RSA signing and verification use the same provider on both platforms. `make fleditor-wasm-jwt-smoke` runs a focused WASM-local RSA smoke; `make fleditor-wasm-jwt-interop` checks interoperability in both directions (Native → WASM and WASM → Native) for RS256/384/512. `fleditor-wasm-jwt-smoke` requires Emscripten and Node; the interoperability target also builds the Native `flatl` and test runner. Declare before use:
 
 ```text
 use native jwt
@@ -82,4 +82,27 @@ For a complete RSA example with a test-only keypair, see `examples/jwt/rs256_sig
 
 ## Cryptographic backend
 
-JWT serialization, registered-claim validation and the algorithm allowlist remain in the platform-neutral FlatL code. The provider boundary in `flat_jwt_crypto` routes HMAC to FlatL's existing implementation and RSA to TF-PSA-Crypto. The same source and public API are compiled for Native and WASM; no OpenSSL or TLS dependency is introduced by JWT. After building the browser runtime, run `make fleditor-wasm-jwt-smoke` to exercise RS256/384/512 and the Web Crypto entropy adapter in Node/WebAssembly.
+JWT serialization, registered-claim validation and the algorithm allowlist remain in the platform-neutral FlatL code. The provider boundary in `flat_jwt_crypto` routes HMAC to FlatL's existing implementation and RSA to TF-PSA-Crypto. The same source and public API are compiled for Native and WASM; no OpenSSL or TLS dependency is introduced by JWT. After building the browser runtime, run `make fleditor-wasm-jwt-smoke` to exercise RS256/384/512 and the Web Crypto entropy adapter within WASM. Run `make fleditor-wasm-jwt-interop` for bidirectional Native/WASM token verification.
+
+
+## Native/WASM interoperability
+
+The Native and WASM JWT implementations share the same serialization, algorithm
+policy and cryptographic provider boundary. The focused interoperability test
+uses identical claims and the same test-only RSA keypair; for each algorithm it
+requires the compact token bytes produced by Native and WASM to be identical:
+
+- Native signs RS256, RS384 and RS512 tokens; WASM verifies them.
+- WASM signs RS256, RS384 and RS512 tokens; Native verifies them.
+- Both receiving runtimes reject signatures modified in transit.
+
+Run the test after building the browser runtime:
+
+```sh
+make fleditor-wasm-jwt-interop
+```
+
+This target requires GCC/Native build tools, Emscripten, CMake and Node.js. It
+runs only the `jwt_interop` integration case; it does not run the full test
+suite. The private key under `test/fixtures/jwt/` is public test material and
+must never be used in production.

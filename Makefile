@@ -407,7 +407,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
+.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -479,6 +479,7 @@ help:
 	@echo "  make fleditor-block-map-smoke      Code Map analyzer smoke (Node)"
 	@echo "  make fleditor-wasm-smoke           WASM smoke (needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-jwt-smoke       focused WASM JWT RSA smoke (needs emcc + Node)"
+	@echo "  make fleditor-wasm-jwt-interop     Native <-> WASM JWT RSA roundtrip (needs emcc + Node)"
 	@echo "  make fleditor-wasm-env-smoke       WASM env/args contract smoke (needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-multifile-smoke WASM multifile smoke (needs fleditor-wasm)"
 	@echo "  make fleditor-wasm-order-flow-smoke   WASM user def (order_flow; needs fleditor-wasm)"
@@ -1012,6 +1013,13 @@ fleditor-wasm-smoke: fleditor-wasm
 fleditor-wasm-jwt-smoke: fleditor-wasm
 	@$(call step_begin,fleditor-wasm-jwt-smoke)
 	$(WASM_NODE) test/fleditor/wasm_jwt_crypto_smoke.mjs
+	@$(call step_end)
+
+# Cross-runtime JWT test: Native signs -> WASM verifies, then WASM signs -> Native verifies.
+# The test is intentionally opt-in because it requires a working Emscripten toolchain.
+fleditor-wasm-jwt-interop: fleditor-wasm flatl run_tests
+	@$(call step_begin,fleditor-wasm-jwt-interop)
+	./$(BINDIR)/run_tests$(EXEEXT) jwt_interop --categ=integ_wasm -v -e
 	@$(call step_end)
 
 fleditor-wasm-env-smoke: fleditor-wasm

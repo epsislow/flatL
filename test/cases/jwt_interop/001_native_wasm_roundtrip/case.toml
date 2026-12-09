@@ -1,0 +1,8 @@
+suite = "jwt_interop"
+id = 1
+desc = "Byte-identical Native/WASM RSA JWTs and bidirectional tamper rejection"
+kind = "exec"
+categ = "integ_wasm"
+cmd = "node {root}/test/fleditor/jwt_native_wasm_interop.mjs"
+expect_exit = 0
+stdout_contains = "JWT Native <-> WASM interoperability"
