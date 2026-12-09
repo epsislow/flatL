@@ -1,6 +1,7 @@
 #include "flat_date.h"
 #include "flat_enc.h"
 #include "flat_hash.h"
+#include "flat_jwt_crypto.h"
 #include "flat_native.h"
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
@@ -383,7 +384,6 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     unsigned char *key = NULL, mac[FLAT_HASH_DIGEST_MAX];
     size_t key_len = 0, payload_len, h64_len = 0, p64_len = 0, mac_len = 0, s64_len = 0;
     char *alg = NULL, *h64 = NULL, *p64 = NULL, *s64 = NULL, *token = NULL;
-    const char *hash_alg;
     char why[64];
     int rc = -1;
     memset(vals, 0, sizeof vals);
@@ -395,7 +395,6 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     if (vals[0].tag != VAL_OBJECT) { jwt_fail(ctx, "jwt.sign.claims"); goto done; }
     if (jwt_value_bytes(ctx, &vals[1], &key, &key_len) != 0) { jwt_fail(ctx, "jwt.sign.key"); goto done; }
     if (jwt_get_alg(ctx, &vals[2], &alg) != 0) { jwt_fail(ctx, "jwt.sign.algorithm"); goto done; }
-    hash_alg = jwt_hash_name(alg);
     if (key_len < jwt_min_key_len(alg)) { jwt_fail(ctx, "jwt.sign.key_size"); goto done; }
     if (flat_json_stringify(&vals[0], ctx->pool, ctx->coll, payload_json, sizeof payload_json) != 0) {
         jwt_fail(ctx, "jwt.sign.claims"); goto done;
@@ -411,8 +410,8 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     memcpy(token + h64_len + 1, p64, p64_len);
     token[h64_len + 1 + p64_len] = '\0';
     why[0] = '\0';
-    if (flat_hash_hmac(hash_alg, key, key_len, (const unsigned char *)token,
-                       h64_len + 1 + p64_len, mac, &mac_len, why, sizeof why) != 0) {
+    if (flat_jwt_crypto_sign(alg, key, key_len, (const unsigned char *)token,
+                             h64_len + 1 + p64_len, mac, &mac_len, why, sizeof why) != 0) {
         jwt_fail(ctx, why[0] ? why : "jwt.sign.crypto"); goto done;
     }
     s64 = flat_enc_base64url_encode(mac, mac_len, &s64_len);
@@ -438,10 +437,9 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
     char buf[4096];
     JwtArgs args;
     FlatValue vals[3];
-    unsigned char *key = NULL, expected[FLAT_HASH_DIGEST_MAX], *actual = NULL;
-    size_t key_len = 0, expected_len = 0, actual_len = 0, i;
+    unsigned char *key = NULL, *actual = NULL;
+    size_t key_len = 0, actual_len = 0, i;
     char *token = NULL, *alg = NULL, *header_alg = NULL;
-    const char *hash_alg;
     JwtDecoded decoded;
     char why[64];
     int valid = 0, rc = -1, decoded_ready = 0;
@@ -454,17 +452,14 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
     if (jwt_value_cstr(ctx, &vals[0], &token) != 0 ||
         jwt_value_bytes(ctx, &vals[1], &key, &key_len) != 0 ||
         jwt_get_alg(ctx, &vals[2], &alg) != 0) goto done;
-    hash_alg = jwt_hash_name(alg);
     if (key_len < jwt_min_key_len(alg) || strlen(token) > JWT_TOKEN_MAX ||
         jwt_decode_parts(ctx, token, strlen(token), &decoded) != 0) goto done;
     decoded_ready = 1;
     if (jwt_header_alg(ctx, &decoded.header, &header_alg) != 0) goto done;
     if (strcmp(header_alg, alg) != 0) goto done;
     why[0] = '\0';
-    if (flat_hash_hmac(hash_alg, key, key_len, (const unsigned char *)decoded.signing_input,
-                       decoded.signing_input_len, expected, &expected_len, why, sizeof why) != 0) goto done;
     if (flat_enc_decode("base64url", decoded.signature, decoded.signature_len,
-                        &actual, &actual_len, why, sizeof why) != 0 || actual_len != expected_len) goto done;
+                        &actual, &actual_len, why, sizeof why) != 0) goto done;
     {
         size_t canonical_len = 0;
         char *canonical = flat_enc_base64url_encode(actual, actual_len, &canonical_len);
@@ -489,18 +484,16 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
             free(typ_s);
         }
     }
-    {
-        unsigned char diff = 0;
-        for (i = 0; i < expected_len; i++) diff |= (unsigned char)(expected[i] ^ actual[i]);
-        valid = (diff == 0);
-    }
+    if (flat_jwt_crypto_verify(alg, key, key_len,
+                               (const unsigned char *)decoded.signing_input,
+                               decoded.signing_input_len, actual, actual_len,
+                               &valid, why, sizeof why) != 0) goto done;
     if (valid && !jwt_validate_claims(ctx, &decoded.claims, &vals[2])) valid = 0;
     rc = flat_value_set_bool(ctx->out, valid);
     if (ctx->io_status) *ctx->io_status = FLAT_IO_OK;
 done:
     if (rc != 0 && ctx->io_status && *ctx->io_status != FLAT_IO_ERR) *ctx->io_status = FLAT_IO_OK;
     if (key) { volatile unsigned char *p = key; for (i = 0; i < key_len; i++) p[i] = 0; }
-    { volatile unsigned char *p = expected; for (i = 0; i < sizeof expected; i++) p[i] = 0; }
     free(key); free(token); free(alg); free(header_alg); free(actual);
     if (decoded_ready) {
         flat_value_release(ctx->coll, ctx->pool, &decoded.header);

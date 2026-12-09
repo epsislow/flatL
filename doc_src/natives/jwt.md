@@ -20,7 +20,7 @@ use native jwt
 
 ## Signing and verification options
 
-`options` is an OBJECT. `alg` is mandatory for both signing and verification and must be one of `HS256`, `HS384` or `HS512`. The verifier never chooses its policy from the token's `alg` field. `none`, RSA and other algorithms are not supported in this stage.
+`options` is an OBJECT. `alg` is mandatory for both signing and verification and must be one of `HS256`, `HS384` or `HS512`. The verifier never chooses its policy from the token's `alg` field. `none`, RSA and other algorithms are not supported in this stage. Signing and verification are routed through the platform-neutral `flat_jwt_crypto` backend; this keeps JWT serialization independent from the cryptographic provider and is shared by Native and WASM.
 
 The following optional verification settings are supported:
 
@@ -65,3 +65,8 @@ use native obj
 Keys must be at least the hash output size: 32 bytes for HS256, 48 for HS384 and 64 for HS512. Keys are binary-safe STRING values. Do not use `hash.randomBytes()` for key generation: it uses the VM's non-cryptographic RNG. Supply keys from a secure external source.
 
 `jwt.verify` authenticates the compact serialization before accepting its claims. `jwt.decode`, `jwt.header` and `jwt.claims` do not authenticate the token and their results must be treated as untrusted input.
+
+
+## Cryptographic backend status
+
+The shared backend currently implements HS256/HS384/HS512 through FlatL's existing `flat_hash_hmac()` implementation. RSA algorithms are deliberately rejected until a portable RSA provider is vendored and enabled in both native and Emscripten builds. The backend does not depend on TLS or OpenSSL.

@@ -359,3 +359,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [213 — Native WSS Client Shutdown Lifecycle](213_NATIVE_WSS_CLIENT_SHUTDOWN_LIFECYCLE.md): makes the client TLS `close_notify` exchange nonblocking and bounded by the close timeout, uses the requested timeout for the WebSocket CLOSE write, and validates idle-peer cleanup.
 
 - [214 — Native WSS Runtime Ownership and Shutdown](214_NATIVE_WSS_RUNTIME_OWNERSHIP_AND_SHUTDOWN.md): closes remaining runtime-owned WS/WSS clients during CANCEL and common run teardown, joins reader threads outside the registry lock, and verifies three simultaneously open WSS clients are closed automatically.
+
+- [215 — JWT Crypto Provider Boundary and RSA Backend Preparation](215_JWT_CRYPTO_BACKEND.md): isolates JWT HMAC signing and verification behind a shared Native/WASM crypto-provider contract; pins Mbed TLS 4.1.2 with a checksum-verified fetch workflow for the upcoming RSA PKCS#1 v1.5 integration.

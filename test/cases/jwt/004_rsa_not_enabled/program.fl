@@ -1,0 +1,7 @@
+use native jwt
+
+#main
+  {sub: 'user'} -> claims
+  jwt.sign(claims, 'private-key-placeholder', {alg: 'RS256'}) -> token
+  io.outln(token)
+  OK

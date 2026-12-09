@@ -96,6 +96,7 @@ jwt ?= 1
 ifeq ($(jwt),0)
 WASM_JWT_CFLAGS = -DFLAT_WITH_JWT=0
 JWT_SRC =
+JWT_CRYPTO_SRC =
 else
 ifeq ($(hash),0)
 $(error jwt=1 requires hash=1)
@@ -105,6 +106,7 @@ $(error jwt=1 requires enc=1)
 endif
 WASM_JWT_CFLAGS =
 JWT_SRC = src/lib/mod_jwt.c
+JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c
 endif
 bytes ?= 1
 ifeq ($(bytes),0)
@@ -162,7 +164,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
-                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
+                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \
