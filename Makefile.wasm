@@ -2,8 +2,11 @@
 # Output: docs/fleditor_site/wasm/flatl.js + flatl.wasm
 
 EMCC       ?= emcc
-EMCMAKE    ?= emcmake
 CMAKE      ?= cmake
+EM_CONFIG  ?= em-config
+EMSCRIPTEN_ROOT ?= $(shell command -v $(EM_CONFIG) >/dev/null 2>&1 && $(EM_CONFIG) EMSCRIPTEN_ROOT 2>/dev/null)
+EMSCRIPTEN_NODE ?= $(shell command -v $(EM_CONFIG) >/dev/null 2>&1 && $(EM_CONFIG) NODE_JS 2>/dev/null || command -v node 2>/dev/null)
+EMSCRIPTEN_TOOLCHAIN ?= $(EMSCRIPTEN_ROOT)/cmake/Modules/Platform/Emscripten.cmake
 WASM_DIR   = docs/fleditor_site/wasm
 WASM_JS    = $(WASM_DIR)/flatl.js
 
@@ -216,7 +219,10 @@ WASM_SRC = src/fleditor_wasm/flat_wasm.c src/fleditor_wasm/flat_wasm_io.c src/co
 ifeq ($(jwt),1)
 $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h
 	@test -f "$(TF_PSA_CRYPTO_ROOT)/CMakeLists.txt" || { echo "missing vendored TF-PSA-Crypto 1.3.0 at $(TF_PSA_CRYPTO_ROOT)" >&2; exit 1; }
-	@$(EMCMAKE) $(CMAKE) -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+	@test -n "$(EMSCRIPTEN_ROOT)" -a -f "$(EMSCRIPTEN_TOOLCHAIN)" || { echo "Emscripten toolchain not found; check $(EM_CONFIG) and EMSCRIPTEN_ROOT" >&2; exit 1; }
+	@$(CMAKE) -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+		-DCMAKE_TOOLCHAIN_FILE="$(EMSCRIPTEN_TOOLCHAIN)" \
+		$(if $(strip $(EMSCRIPTEN_NODE)),-DCMAKE_CROSSCOMPILING_EMULATOR="$(EMSCRIPTEN_NODE)",) \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_RULE_MESSAGES=OFF -DCMAKE_TARGET_MESSAGES=OFF \
 		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
 		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
