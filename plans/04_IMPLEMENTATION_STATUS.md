@@ -5162,3 +5162,19 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   `tls[19-22]` passed 4/4. Full suite not run; live WSS endpoint and browser
   WASM execution remain to be checked.
 - See [Plan 201](201_PUBLIC_WSS_CLIENT_CONNECT.md).
+
+## Archive 762 — WSS Server Transport Adapter Design
+
+- Inspected the Stage 761 WebSocket registry, incremental HTTP Upgrade path,
+  reactor integration, frame reader and outbound queue against the existing
+  bounded `FlatTlsStream` API.
+- Confirmed that the WSS server requires a TLS-aware per-peer transport
+  abstraction. The current registry stores raw descriptors and its Upgrade,
+  frame receive and send-flush paths call raw socket I/O directly.
+- Defined the listener TLS-policy ownership model, per-peer TLS stream
+  lifecycle, reactor handshake state, plaintext Upgrade/frame boundaries,
+  backpressure/readiness requirements, and graceful WebSocket-close followed
+  by TLS `close_notify` sequence.
+- No source code or public API was changed. `wss.listen()` remains deferred
+  until the transport abstraction is implemented and its focused tests pass.
+- See [Plan 202](202_WSS_SERVER_TRANSPORT_ADAPTER.md).
