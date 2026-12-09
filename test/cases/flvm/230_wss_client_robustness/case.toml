@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 230
+desc = "native WSS enforces deadlines, assembles fragmented TEXT/BINARY, handles interleaved control frames and preserves CLOSE payloads"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/230_wss_client_robustness/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_ROBUSTNESS_OK"

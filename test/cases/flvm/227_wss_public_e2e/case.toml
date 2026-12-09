@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 227
+desc = "public FlatL wss.listen handles two simultaneous TLS WebSocket clients with TEXT, BINARY, PING/PONG and both close paths"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/227_wss_public_e2e/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "wss-public-e2e-ok"

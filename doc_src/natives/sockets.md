@@ -34,7 +34,7 @@ These are all functions currently registered by the `sockets` native module. TCP
 | `sockets.udpSendTo(socketId, host, port, bytes)` | socket ID, destination host, destination port, binary-safe STRING | BOOL | UDP | Sends one datagram; queues it when the nonblocking socket would block and returns false only when a bounded queue cannot accept it. Destination hostnames are resolved asynchronously on a bounded runtime worker pool; a true return means the datagram or resolution job was accepted locally, not delivered. |
 | `sockets.udpClose(socketId)` | socket ID NUMBER | BOOL | UDP | Closes the datagram socket. |
 | `sockets.udpState(socketId)` | socket ID NUMBER | STRING — `bound` or `unknown` | UDP | Reports whether the handle is active. |
-| `sockets.wsSupported()` | none | BOOL | Client | Checks whether the active runtime has a WebSocket client transport (`ws` and `wss`). |
+| `sockets.wsSupported()` | none | BOOL | Client | Checks whether the linked libcurl backend supports the plain `ws://` client transport. Native `wss://` uses the separate OpenSSL backend. |
 | `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)` | URL STRING; optional timeout and frame limit NUMBERS | NUMBER — `socketId` | Client | Connects to a `ws://` or `wss://` endpoint. Prefer `wss.connect()` when the application requires TLS explicitly. |
 | `sockets.wsSend(socketId, message)` | client socket ID NUMBER, message STRING | BOOL | Client | Sends one TEXT frame. |
 | `sockets.wsSendBinary(socketId, bytes)` | client socket ID NUMBER, bytes STRING | BOOL | Client | Sends one BINARY frame, preserving the stored byte length. |
@@ -334,7 +334,7 @@ will preserve embedded zero bytes.
 
 ### `sockets.wsSupported()`
 
-Returns `true` when the runtime bridge is present and the active client transport supports both `ws` and `wss`. On native builds, support is determined from the linked libcurl's advertised protocols, not from its version number alone. In browser WASM, support requires the browser's `WebSocket`, `TextEncoder`, and `TextDecoder` APIs.
+Returns `true` when the runtime bridge is present and the plain `ws://` client transport is available. On native builds, this checks whether linked libcurl advertises its `ws` protocol. Native `wss://` support is independent: it is provided by the OpenSSL transport when TLS is enabled. In browser WASM, support requires the browser's `WebSocket`, `TextEncoder`, and `TextDecoder` APIs.
 
 This function checks **client transport support only**. It does not report whether the native WebSocket server listener was included in the build. Browser security policy (CSP, mixed-content rules, and server origin policy) can still prevent an individual browser connection.
 
@@ -358,10 +358,12 @@ socketId = wss.connect('wss://service.example.com/events', 10000, 1048576)
 ```
 
 `wss.connect(url, connectTimeoutMs?, maxFrameBytes?)` accepts only a non-empty
-`wss://` URL. It uses the same runtime-owned WebSocket client transport as
-`sockets.wsConnect()`, including the existing asynchronous `open`, `receive`,
-`error`, and `close` event lifecycle. Native builds use libcurl's WSS support
-and its configured TLS trust store; browser WASM uses the browser WebSocket
+`wss://` URL. It uses the same runtime-owned WebSocket client lifecycle as
+`sockets.wsConnect()`, including asynchronous `open`, `receive`, `error`, and
+`close` events. Native builds use the OpenSSL-backed WSS transport directly;
+libcurl's `ws`/`wss` protocol support is not required. The client verifies the
+server certificate against the system/default CA trust store and verifies the
+URL hostname (also sent as TLS SNI). Browser WASM uses the browser WebSocket
 implementation and browser certificate policy. The TLS handshake and WebSocket
 HTTP Upgrade complete before `open` is published. Application code sees only
 WebSocket frames, never TLS ciphertext.
@@ -402,6 +404,60 @@ automatic; FlatL handlers see WebSocket frames, never TLS ciphertext.
 
 The secure server requires a native build with TLS and native WebSocket server
 support. It is not available in browser WASM or in builds with TLS disabled.
+
+The public server path is covered by `flvm#227`: it starts a FlatL `wss.listen()`
+server and connects two independent OpenSSL TLS/WebSocket clients. The test
+checks certificate and hostname verification, HTTP Upgrade, TEXT and binary
+messages (including embedded NUL bytes), PING/PONG, client-initiated CLOSE,
+server `wsServerCloseAll()`, TLS `close_notify`, and a peer that disconnects
+mid-handshake. Run the focused check with:
+
+```sh
+bin/run_tests 'flvm[222-227]' -v -e
+```
+
+The native `wss.connect()` client uses the OpenSSL-backed transport and does
+not depend on libcurl advertising `ws` or `wss`. `ws.connect()` remains on the
+libcurl WebSocket backend and still depends on the linked libcurl build's `ws`
+protocol support. The transport uses nonblocking sockets and one monotonic
+deadline across TCP connection attempts, TLS handshake, HTTP Upgrade and each
+WebSocket receive operation. Partial TLS records or incomplete WebSocket frames
+therefore return at the receive deadline instead of holding the event-reader
+thread in a blocking TLS read; this keeps graceful socket/runtime shutdown
+responsive. DNS name resolution still uses the platform `getaddrinfo()` call
+and is not independently cancellable.
+
+`flvm#228` exercises the native WSS transport against a local TLS/WebSocket
+peer, including trust-store and hostname verification. `flvm#229` exercises the
+complete public FlatL `wss.connect()` path, including runtime socket
+registration, `open`/`receive` event delivery, automatic PONG response to a
+server PING, and TEXT echo. The native WSS receiver reassembles fragmented TEXT
+and BINARY messages, permits control frames between data fragments, and applies
+`maxFrameBytes` to the complete message. A received CLOSE payload is echoed
+unchanged (including its status code and reason); TLS shutdown still completes
+when the WebSocket CLOSE has already been sent. `flvm#230` checks incomplete
+frame deadlines, stalled TLS handshake timeout, hostname mismatch and invalid
+`Sec-WebSocket-Accept`, as well as interleaved PING during fragmented TEXT,
+large fragmented BINARY payload integrity and CLOSE status/reason preservation.
+The `flvm#227` test continues to validate the public server API with independent
+OpenSSL clients.
+
+Native WSS client cleanup sends a WebSocket CLOSE when one has not already been
+sent, then performs the TLS `close_notify` exchange. The TLS shutdown is
+nonblocking and bounded by the `timeoutMs` passed to `sockets.wsClose()` (or
+the internal runtime cleanup timeout); if the peer does not return its TLS
+`close_notify` before the deadline, local SSL/socket resources are still
+released. This prevents runtime shutdown from waiting indefinitely for an
+unresponsive WSS peer. The event reader uses a 100 ms receive deadline, so
+stopping an idle client first lets its reader observe the stop request and exit
+before the connection is destroyed. `flvm#230` also checks that closing a
+connection whose peer is idle remains bounded.
+
+Run the focused WSS checks with:
+
+```sh
+bin/run_tests 'flvm[222-230]' -v -e
+```
 
 ### `sockets.wsConnect(url, connectTimeoutMs?, maxFrameBytes?)`
 
@@ -825,7 +881,7 @@ The server deliberately waits 150 ms before sending the first ACK to demonstrate
 
 ## Platform support and build notes
 
-- Native WebSocket client support requires `http=1` and a libcurl build advertising both `ws` and `wss`.
+- Native `ws://` client support requires `http=1` and a libcurl build advertising the `ws` protocol. Native `wss://` client support requires `http=1`, `tls=1`, and OpenSSL; it does not require libcurl WebSocket protocol support.
 - Native WebSocket server support is controlled separately by `FLAT_WITH_WS_SERVER=1`; it is not implied by `wsSupported()`.
 - `http*` in the build recipe means FlatL links the system libcurl; it does not compile or bundle curl. `pkg-config libcurl` supplies headers and linker flags.
 - FLEditor WASM enables `FLAT_WITH_WEBSOCKET=1` with `FLAT_WASM_BROWSER_WEBSOCKET=1` and uses the browser WebSocket API instead of libcurl. It does not require pthreads. Client connection establishment is asynchronous and browser CSP/mixed-content policies still apply. Browser WASM does not implement `wsListen()`.

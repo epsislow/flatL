@@ -1,0 +1,50 @@
+use native wss
+use native sockets
+use native task
+use native channel
+use native env
+
+#main
+  portText = env.get('FLAT_TEST_WSS_PORT')
+  port = str.to_num(portText)
+  listener = wss.listen('127.0.0.1', port, 'test/cases/tls/001_memory_bio_foundation/server-cert.pem', 'test/cases/tls/001_memory_bio_foundation/server-key.pem', 16)
+  state = channel.create()
+  channel.set(state, 'stop', false)
+  listenerSource = sockets.wsSource(listener)
+  connectionSub = task.spawnFor(listenerSource, 'socket', 'connection', #onConnection, state)
+  io.outln('WSS_PUBLIC_READY')
+  jump #wait_stop
+
+#wait_stop
+  stopping = channel.var(state, 'stop')
+  stopping == true
+  jump #shutdown
+#or.#wait_stop.2
+  task.sleep(10)
+  jump #wait_stop
+
+#shutdown
+  sockets.wsServerCloseAll(listener)
+  task.sleep(250)
+  channel.destroy(state)
+  io.outln('WSS_PUBLIC_DONE')
+  OK
+
+#onConnection(connection, state)
+  receiveSub = task.spawnFor(connection.sourceId, 'socket', 'receive', #onServerMessage, connection.peerId, state)
+  OK
+
+#onServerMessage(event, peerId, state)
+  event.opcode == 1
+  jump #onTextMessage
+#or.#onServerMessage.1
+  queued = sockets.wsServerSendBinary(peerId, event.data)
+  OK
+
+#onTextMessage
+  queued = sockets.wsServerSend(peerId, event.data)
+  event.data == 'STOP'
+  channel.set(state, 'stop', true)
+  OK
+#or.#onTextMessage.2
+  OK

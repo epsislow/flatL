@@ -1,4 +1,5 @@
 #include "flat_ws_transport.h"
+#include "flat_wss_transport.h"
 
 #include <curl/curl.h>
 #include <curl/websockets.h>
@@ -23,6 +24,8 @@ struct FlatWsConnection {
     curl_socket_t socket_fd;
     pthread_mutex_t mutex;
     int closed;
+    int close_sent;
+    FlatWssConnection *native_wss;
 };
 
 static atomic_flag g_ws_init_lock = ATOMIC_FLAG_INIT;
@@ -48,15 +51,16 @@ int flat_ws_prepare(void) {
 int flat_ws_supported(void) {
     const curl_version_info_data *info;
     const char * const *protocol;
-    int have_ws = 0, have_wss = 0;
+    int have_ws = 0;
     if (flat_ws_prepare() != 0) return 0;
     info = curl_version_info(CURLVERSION_NOW);
     if (!info || !info->protocols) return 0;
     for (protocol = info->protocols; *protocol; ++protocol) {
         if (strcmp(*protocol, "ws") == 0) have_ws = 1;
-        else if (strcmp(*protocol, "wss") == 0) have_wss = 1;
     }
-    return have_ws && have_wss;
+    /* This capability query describes the ws:// backend. WSS has its own
+     * OpenSSL capability and is dispatched before this check. */
+    return have_ws;
 }
 
 #define FLAT_WS_WAIT_READ 1
@@ -111,6 +115,20 @@ int flat_ws_connect(const char *url, long timeout_ms,
         !(strncmp(url, "ws://", 5) == 0 || strncmp(url, "wss://", 6) == 0)) {
         set_error(error, error_capacity, "invalid WebSocket URL or arguments");
         return -1;
+    }
+    if (strncmp(url, "wss://", 6) == 0) {
+        connection = (FlatWsConnection *)calloc(1, sizeof *connection);
+        if (!connection) { set_error(error, error_capacity, "out of memory"); return -1; }
+        if (pthread_mutex_init(&connection->mutex, NULL) != 0) {
+            free(connection); set_error(error, error_capacity, "mutex initialization failed"); return -1;
+        }
+        if (flat_wss_connect(url, timeout_ms, &connection->native_wss,
+                             error, error_capacity) != 0) {
+            pthread_mutex_destroy(&connection->mutex); free(connection); return -1;
+        }
+        *out_connection = connection;
+        if (error && error_capacity) error[0] = '\0';
+        return 0;
     }
     if (flat_ws_prepare() != 0) {
         set_error(error, error_capacity, "libcurl initialization failed");
@@ -177,6 +195,13 @@ int flat_ws_send(FlatWsConnection *connection, FlatWsOpcode opcode,
     if (connection->closed) {
         pthread_mutex_unlock(&connection->mutex); set_error(error, error_capacity, "WebSocket is closed"); return -1;
     }
+    if (connection->native_wss) {
+        int native_rc = flat_wss_send(connection->native_wss, opcode, data, length,
+                                      timeout_ms, error, error_capacity);
+        if (native_rc == 0 && opcode == FLAT_WS_CLOSE) connection->close_sent = 1;
+        pthread_mutex_unlock(&connection->mutex);
+        return native_rc;
+    }
     {
         size_t offset = 0;
         static const unsigned char empty_payload = 0;
@@ -203,6 +228,7 @@ int flat_ws_send(FlatWsConnection *connection, FlatWsOpcode opcode,
         set_error(error, error_capacity, rc == CURLE_OK ? "incomplete WebSocket frame send" : curl_easy_strerror(rc));
         return -1;
     }
+    if (opcode == FLAT_WS_CLOSE) connection->close_sent = 1;
     if (error && error_capacity) error[0] = '\0';
     return 0;
 }
@@ -233,6 +259,13 @@ int flat_ws_receive(FlatWsConnection *connection, long timeout_ms,
     pthread_mutex_lock(&connection->mutex);
     if (connection->closed) {
         pthread_mutex_unlock(&connection->mutex); set_error(error, error_capacity, "WebSocket is closed"); return -1;
+    }
+    if (connection->native_wss) {
+        int native_rc = flat_wss_receive(connection->native_wss, timeout_ms,
+                                         max_frame_bytes, out_message,
+                                         error, error_capacity);
+        pthread_mutex_unlock(&connection->mutex);
+        return native_rc;
     }
     for (;;) {
         size_t received = 0;
@@ -282,15 +315,19 @@ void flat_ws_close(FlatWsConnection *connection, long timeout_ms) {
     if (!connection) return;
     pthread_mutex_lock(&connection->mutex);
     if (!connection->closed) {
-        const unsigned char close_payload[2] = {0x03, 0xE8};
-        size_t sent = 0;
-        (void)curl_ws_send(connection->easy, close_payload, sizeof close_payload,
-                           &sent, (curl_off_t)sizeof close_payload, CURLWS_CLOSE);
+        if (connection->native_wss) {
+            flat_wss_close(connection->native_wss, timeout_ms);
+            connection->native_wss = NULL;
+        } else if (!connection->close_sent) {
+            const unsigned char close_payload[2] = {0x03, 0xE8};
+            size_t sent = 0;
+            (void)curl_ws_send(connection->easy, close_payload, sizeof close_payload,
+                               &sent, (curl_off_t)sizeof close_payload, CURLWS_CLOSE);
+        }
         connection->closed = 1;
     }
     pthread_mutex_unlock(&connection->mutex);
-    (void)timeout_ms;
-    curl_easy_cleanup(connection->easy);
+    if (connection->easy) curl_easy_cleanup(connection->easy);
     pthread_mutex_destroy(&connection->mutex);
     free(connection);
 }

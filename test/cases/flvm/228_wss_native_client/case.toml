@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 228
+desc = "native wss.connect uses OpenSSL TLS and WebSocket Upgrade without libcurl ws/wss protocol support"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/228_wss_native_client/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "wss-native-client-ok"

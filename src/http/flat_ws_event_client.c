@@ -134,10 +134,11 @@ static void *ws_reader_main(void *opaque) {
             break;
         }
         if (message.opcode == FLAT_WS_CLOSE) {
-            static const unsigned char close_payload[2] = {0x03, 0xE8};
             char close_error[128] = {0};
-            (void)flat_ws_send(client->connection, FLAT_WS_CLOSE, close_payload,
-                               sizeof close_payload, 500, close_error, sizeof close_error);
+            /* Echo the peer's CLOSE payload (status code and reason) exactly,
+             * rather than replacing it with an unconditional normal-close. */
+            (void)flat_ws_send(client->connection, FLAT_WS_CLOSE, message.data,
+                               message.length, 500, close_error, sizeof close_error);
             flat_ws_message_free(&message);
             terminal = 1;
             break;

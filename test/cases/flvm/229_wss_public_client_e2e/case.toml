@@ -1,0 +1,7 @@
+suite = "flvm"
+id = 229
+desc = "public FlatL wss.connect completes native TLS verification, WebSocket Upgrade and event-driven TEXT echo without libcurl WSS support"
+kind = "exec"
+cmd = "{root}/test/cases/flvm/229_wss_public_client_e2e/run.sh {root} {tmp}"
+expect_exit = 0
+stdout_contains = "WSS_PUBLIC_CLIENT_OK"

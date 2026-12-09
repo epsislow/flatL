@@ -29,8 +29,10 @@ messages. The native client is intentionally single-threaded: do not call its
 methods concurrently or re-enter them from callbacks. Callback context supplied
 to the constructor is preserved and passed unchanged to application callbacks.
 
-The client requires a libcurl build advertising both `ws` and `wss` protocols;
-`flat_ws_supported()` reports this capability before attempting a connection.
+For `ws://` URLs, the client requires a libcurl build advertising the `ws`
+protocol. For `wss://` URLs, the shared transport entry point uses the native
+OpenSSL WSS backend when TLS is enabled; it verifies the peer certificate and
+URL hostname and does not require libcurl WebSocket protocol support.
 
 ## Native gateway peer
 
@@ -60,7 +62,7 @@ source list. `make test-tunnel-ws-native TEST_BIN=/tmp/tunnel_ws_native_test`
 compiles the native binding and its loopback test. `flvm#154` always starts a local native WebSocket listener, upgrades one peer,
 and uses a small masked-frame test client to perform the real FLT1 handshake,
 authenticate, send TCP_OPEN and verify TCP_OPENED in the reverse direction.
-When the linked libcurl advertises both WebSocket protocols, the same test also
+When the linked libcurl advertises the `ws` protocol, the same test also
 exercises `FlatTunnelWsNativeClient` against that listener. Otherwise it reports
 that the native client portion was skipped; the gateway peer loopback is still
 fully exercised.

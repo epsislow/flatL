@@ -346,3 +346,14 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [206 — WSS Registry TLS Handshake Integration](206_WSS_REGISTRY_TLS_HANDSHAKE_INTEGRATION.md): listener-owned cloned TLS policy, per-peer TLS stream ownership, readiness-driven handshake and encrypted HTTP Upgrade response flush; public `wss.listen()` remains deferred until post-upgrade frame I/O is integrated.
 
 - [207 — WSS Post-Upgrade TLS Reactor I/O](207_WSS_POST_UPGRADE_TLS_REACTOR_IO.md): continues ciphertext feed/pump/drain after HTTP Upgrade, serializes TLS stream access, routes queued WebSocket frames through TLS, and preserves WRITE readiness while encrypted output remains pending.
+
+- [208 — WSS Graceful TLS Shutdown and Public Listen](208_WSS_GRACEFUL_TLS_SHUTDOWN_AND_PUBLIC_LISTEN.md): completes local TLS `close_notify` after WebSocket CLOSE and exposes the public native `wss.listen()` listener API.
+- [209 — WSS Public API End-to-End Audit](209_WSS_PUBLIC_API_END_TO_END_AUDIT.md): verifies the public FlatL WSS server against simultaneous OpenSSL clients, including TEXT/BINARY, PING/PONG, both close directions and failed-handshake cleanup.
+
+- [210 — Native WSS Client Transport](210_NATIVE_WSS_CLIENT_TRANSPORT.md): adds an OpenSSL-backed native `wss.connect()` transport independent of libcurl WebSocket protocol support, preserving certificate/hostname verification and the existing FlatL socket event lifecycle.
+
+- [211 — Native WSS Client Deadlines and Robustness](211_NATIVE_WSS_CLIENT_DEADLINES_AND_ROBUSTNESS.md): converts the native WSS client to nonblocking TLS I/O with monotonic deadlines, validates timeout and verification failures, and exercises automatic client PONG handling.
+
+- [212 — Native WSS Client Message and Close Lifecycle Hardening](212_NATIVE_WSS_CLIENT_MESSAGE_AND_CLOSE_LIFECYCLE.md): assembles fragmented TEXT/BINARY messages with interleaved control frames, bounds aggregate message size, echoes CLOSE payloads unchanged and avoids duplicate CLOSE during TLS cleanup.
+
+- [213 — Native WSS Client Shutdown Lifecycle](213_NATIVE_WSS_CLIENT_SHUTDOWN_LIFECYCLE.md): makes the client TLS `close_notify` exchange nonblocking and bounded by the close timeout, uses the requested timeout for the WebSocket CLOSE write, and validates idle-peer cleanup.

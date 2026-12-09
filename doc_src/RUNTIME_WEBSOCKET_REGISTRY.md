@@ -4,8 +4,8 @@ The native runtime owns WebSocket event clients and assigns each connection an o
 
 The host C API is declared in `include/flat_runtime_socket.h`. Include `flat_ws_transport.h` as well when using the `FLAT_WS_TEXT` / `FLAT_WS_BINARY` opcode constants:
 
-- `flat_runtime_ws_supported()` reports whether the linked libcurl build advertises both `ws` and `wss`.
-- `flat_runtime_ws_connect(runtime, url, connectTimeoutMs, maxFrameBytes, &socketId, error, errorCapacity)` creates a connection, publishes `socket/open`, starts its background reader and returns the numeric ID.
+- `flat_runtime_ws_supported()` reports whether the linked libcurl build advertises the plain `ws` protocol. `wss://` connections are dispatched to the OpenSSL-backed native transport when TLS is enabled and do not depend on libcurl WebSocket protocols.
+- `flat_runtime_ws_connect(runtime, url, connectTimeoutMs, maxFrameBytes, &socketId, error, errorCapacity)` creates a connection, publishes `socket/open`, starts its background reader and returns the numeric ID. `ws://` uses libcurl; `wss://` uses the OpenSSL native transport and verifies the default CA chain and URL hostname before publishing `open`.
 - `flat_runtime_ws_send(runtime, socketId, opcode, data, length, timeoutMs, error, errorCapacity)` sends a text or binary message through the registered client.
 - `flat_runtime_ws_close(runtime, socketId)` removes the ID from the runtime registry, stops its reader and releases the client.
 - `flat_runtime_socket_count(runtime)` reports the number of registered native socket clients.

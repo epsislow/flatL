@@ -5318,3 +5318,117 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
   Emscripten/WASM builds were not run. No periodic rebuild, destructive
   `tls=0` test, or `bin/` cleanup was performed.
 - See [Plan 208](208_WSS_GRACEFUL_TLS_SHUTDOWN_AND_PUBLIC_LISTEN.md).
+
+
+## Archive 769 — WSS Public API End-to-End Audit
+
+- Added `flvm#227`, a public FlatL `wss.listen()` loopback server and an
+  independent OpenSSL WSS client harness. Two simultaneous clients verify
+  independent peer routing, TEXT and BINARY echo (including embedded NUL and
+  non-UTF-8 bytes), PING/PONG, client CLOSE, server `wsServerCloseAll()`, and
+  TLS `close_notify`. A partial ClientHello disconnect is followed by valid
+  clients to verify listener recovery.
+- The end-to-end PING check exposed a reactor bug: queuing automatic PONG/CLOSE
+  could have WRITE interest overwritten by the subsequent frame-reader EAGAIN
+  path. The runtime now preserves WRITE interest for queued control responses.
+- Updated `examples/wss/server_echo.fl` to echo both TEXT and BINARY frames.
+  Updated `doc_src/natives/sockets.md` with the public server validation and
+  the libcurl protocol capability requirement. Added Plan 209.
+- The current linked libcurl does not advertise `ws` or `wss` in
+  `curl-config --protocols`; therefore `wss.connect()` could not be exercised
+  end-to-end on this build. Its public API compilation and rejection of `ws://`
+  remain covered by `flvm#222` and `flvm#223`. The new E2E test validates the
+  public FlatL WSS server using a separate OpenSSL client.
+- No periodic rebuild or `tls=0` rebuild test was added. Existing `bin/`
+  artifacts are preserved in the archive. Full suite not run.
+- See [Plan 209](209_WSS_PUBLIC_API_END_TO_END_AUDIT.md).
+
+
+## Archive 770 — Native WSS Client Transport
+
+- Added `src/http/flat_wss_transport.c`, an OpenSSL-backed WSS client transport
+  dispatched by the existing `flat_ws_connect()` entry point. Native `wss://`
+  no longer depends on libcurl advertising `ws` or `wss`; plain `ws://` remains
+  on the existing libcurl backend.
+- The WSS client performs TCP connect, TLS 1.2+ handshake, default CA trust
+  verification, SNI and hostname verification, then validates the RFC6455
+  HTTP Upgrade response and `Sec-WebSocket-Accept`. Client frames are masked
+  with OpenSSL secure random bytes.
+- Preserved the existing runtime-owned socket registry and background reader,
+  so the public `wss.connect()` API retains its asynchronous `open`, `receive`,
+  `error`, and `close` event lifecycle. Added `flvm#228` transport-level and
+  `flvm#229` public FlatL client end-to-end coverage.
+- Updated `doc_src/natives/sockets.md` and
+  `doc_src/WEBSOCKET_TRANSPORT.md`; added Plan 210.
+- Validation: `make -j2 flvm flc` passed; `flvm[222-229]` passed 8/8;
+  `flvm[072]` passed 1/1; `make docs` passed (85 sections). The full suite was
+  not run. The native tunnel WebSocket loopback test requires libcurl `ws`
+  support and is not runnable on this host's linked libcurl build.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run. The
+  POSIX native WSS E2E cases explicitly skip on Windows shell. Existing `bin/`
+  artifacts are preserved in the archive; rebuild after extraction.
+- See [Plan 210](210_NATIVE_WSS_CLIENT_TRANSPORT.md).
+
+
+## Archive 771 — Native WSS Client Deadlines and Robustness
+
+- Kept native WSS sockets nonblocking after TCP connection establishment and
+  added OpenSSL readiness loops for `SSL_connect`, `SSL_read` and `SSL_write`.
+- Applied monotonic deadlines across TCP address attempts, TLS handshake and
+  HTTP Upgrade, and across each complete WebSocket receive call. Incomplete TLS
+  records and WebSocket frames no longer hold the event reader in a blocking
+  TLS read beyond its receive deadline. DNS resolution remains a synchronous
+  platform `getaddrinfo()` call and is not cancellable by this deadline.
+- Preserved readable bytes when a POSIX socket reports `POLLIN|POLLHUP`.
+- Extended `flvm#229` so the WSS peer sends PING and verifies the public FlatL
+  client automatically returns PONG before continuing with TEXT echo. Added
+  `flvm#230` for incomplete-frame timeout, stalled TLS handshake timeout,
+  hostname mismatch rejection and invalid HTTP Upgrade accept rejection.
+- Updated `sockets.wsSupported()` documentation to distinguish libcurl `ws://`
+  capability from the independent native OpenSSL `wss://` backend.
+- Validation: `make -j2 flvm flc` passed; `flvm[222-230]` passed 9/9;
+  `flvm[072]` passed 1/1; `tls[019-022]` passed 4/4. Full suite not run.
+  Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+- Existing `bin/` artifacts are preserved in the archive; rebuild after
+  extraction. See [Plan 211](211_NATIVE_WSS_CLIENT_DEADLINES_AND_ROBUSTNESS.md).
+
+
+## Archive 772 — Native WSS Client Message and Close Lifecycle Hardening
+
+- Added native WSS fragmented-message reassembly for TEXT/BINARY messages,
+  including continuation sequencing and control-frame interleaving. The
+  configured `maxFrameBytes` bounds both individual frames and the assembled
+  logical message.
+- Updated the public WSS event reader to echo a received CLOSE payload exactly,
+  preserving the peer's close status and reason. Transport cleanup now avoids
+  sending a duplicate WebSocket CLOSE while still completing TLS shutdown.
+- Extended `flvm#230` with interleaved PING, fragmented TEXT, a 128 KiB
+  fragmented BINARY payload integrity check, and non-default CLOSE status/reason
+  preservation.
+- Validation: `make -j2 flvm flc` passed; `flvm[222-230]` passed 9/9;
+  `flvm[072]` passed 1/1; `tls[019-022]` passed 4/4; `make docs` passed
+  (85 sections). Full suite and benchmarks were not run.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+  Existing `bin/` artifacts are preserved; rebuild after extraction.
+- See [Plan 212](212_NATIVE_WSS_CLIENT_MESSAGE_AND_CLOSE_LIFECYCLE.md).
+
+
+## Archive 773 — Native WSS Client Shutdown Lifecycle
+
+- Changed native WSS cleanup from a single best-effort `SSL_shutdown()` call
+  into a nonblocking, deadline-bounded two-phase TLS `close_notify` exchange.
+  The shutdown loop handles `WANT_READ` and `WANT_WRITE` using socket readiness
+  and stops when the caller's close timeout expires, after which local SSL,
+  context, socket and receive/fragment buffers are released.
+- The WebSocket CLOSE write now uses the caller's timeout instead of a fixed
+  100 ms. This keeps both protocol-close and TLS-close work bounded by explicit
+  caller policy. The existing event reader's 100 ms receive deadline allows
+  the stop flag to be observed before the connection is destroyed.
+- Extended `flvm#230` with an idle-peer close timing assertion and documented
+  native WSS shutdown behavior in `doc_src/natives/sockets.md`.
+- Validation: `make -j2 flvm flc` passed; `flvm[222-230]` passed 9/9;
+  `flvm[072]` passed 1/1; `tls[019-022]` passed 4/4; `make docs` passed
+  (85 sections). Full suite and benchmarks were not run.
+- Windows/MSYS2, Termux/Android and Emscripten/WASM builds were not run.
+  Existing `bin/` artifacts are preserved; rebuild after extraction.
+- See [Plan 213](213_NATIVE_WSS_CLIENT_SHUTDOWN_LIFECYCLE.md).

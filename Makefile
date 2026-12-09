@@ -243,7 +243,7 @@ HTTP_CFLAGS =
 HTTP_LIBS =
 ENSURE_LIBZ_1 =
 else
-HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_peer_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_destination_policy.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_tcp_forward.c src/tunnel/flat_tunnel_tcp_listener.c src/tunnel/flat_tunnel_udp_bridge.c src/tunnel/flat_tunnel_tcp_bridge.c src/tunnel/flat_tunnel_runtime_tcp_client.c src/tunnel/flat_tunnel_runtime_udp_client.c
+HTTP_SRC = src/lib/mod_http.c src/common/flat_http_boundary.c src/http/flat_http_curl.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c src/http/flat_ws_event_client.c src/http/flat_ws_server_transport.c src/http/flat_ws_peer_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/http/flat_ws_server_registry.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_destination_policy.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_tcp_forward.c src/tunnel/flat_tunnel_tcp_listener.c src/tunnel/flat_tunnel_udp_bridge.c src/tunnel/flat_tunnel_tcp_bridge.c src/tunnel/flat_tunnel_runtime_tcp_client.c src/tunnel/flat_tunnel_runtime_udp_client.c
 HTTP_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
 HTTP_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 # MSYS2 UCRT64: libcurl PE imports libz-1.dll; mingw zlib package ships zlib1.dll.
@@ -1313,7 +1313,7 @@ test-runtime-sync-wasm-branch:
 .PHONY: test-websocket-transport
 test-websocket-transport:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/072_websocket_transport/websocket_transport_test.c src/http/flat_ws_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) -lm
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/072_websocket_transport/websocket_transport_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) -lm
 
 # Integration test for numeric source IDs, source-kind namespaces and queued event fan-out.
 .PHONY: test-runtime-event-source-broker
@@ -1430,6 +1430,18 @@ test-wss-peer-transport:
 test-wss-server-tls-upgrade:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iexternal/hash -Iinclude -Isrc/http -o $(TEST_BIN) test/cases/flvm/225_wss_server_tls_upgrade/wss_server_tls_upgrade_test.c src/http/flat_ws_server_registry.c src/http/flat_ws_peer_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/tls/flat_tls_stream.c src/tls/flat_tls.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+
+# End-to-end public FlatL WSS listener test client (OpenSSL client, public FlatL server).
+.PHONY: test-wss-public-e2e
+test-wss-public-e2e:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/flvm/227_wss_public_e2e/wss_public_e2e_test.c $(LDFLAGS) $$(pkg-config --cflags --libs openssl)
+
+# Native WSS client transport: TLS verification and RFC6455 Upgrade without libcurl ws/wss support.
+.PHONY: test-wss-native-client
+test-wss-native-client:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/228_wss_native_client/wss_native_client_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
 
 # Integration test for FlatL sockets WebSocket native bridge.
 .PHONY: test-sockets-native-bridge
@@ -1886,7 +1898,7 @@ test-tunnel-ws-gateway:
 .PHONY: test-tunnel-ws-native
 test-tunnel-ws-native:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -o $(TEST_BIN) test/cases/flvm/154_tunnel_ws_native_transport/tunnel_ws_native_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/http/flat_ws_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -o $(TEST_BIN) test/cases/flvm/154_tunnel_ws_native_transport/tunnel_ws_native_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(HTTP_LIBS)
 
 
 # Browser WebSocket event-bridge binding for the FLT1 client adapter.
@@ -1897,7 +1909,7 @@ test-tunnel-ws-browser:
 
 .PHONY: test-tunnel-ws-relay
 test-tunnel-ws-relay:
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -Isrc/http -o $(TEST_BIN) test/cases/flvm/156_tunnel_ws_relay_manager/tunnel_ws_relay_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_tcp_bridge.c src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_tcp_forward.c src/tunnel/flat_tunnel_tcp_listener.c src/tunnel/flat_tunnel_udp_bridge.c src/net/flat_udp_transport.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_destination_policy.c src/net/flat_tcp_transport.c src/common/flat_io_reactor.c src/common/flat_time.c src/http/flat_ws_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Iexternal/hash -Isrc/http -o $(TEST_BIN) test/cases/flvm/156_tunnel_ws_relay_manager/tunnel_ws_relay_test.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_native.c src/tunnel/flat_tunnel_ws_relay.c src/tunnel/flat_tunnel_tcp_bridge.c src/tunnel/flat_tunnel_tcp_open.c src/tunnel/flat_tunnel_tcp_forward.c src/tunnel/flat_tunnel_tcp_listener.c src/tunnel/flat_tunnel_udp_bridge.c src/net/flat_udp_transport.c src/tunnel/flat_tunnel_connector.c src/tunnel/flat_tunnel_resolver.c src/tunnel/flat_tunnel_destination_policy.c src/net/flat_tcp_transport.c src/common/flat_io_reactor.c src/common/flat_time.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c src/http/flat_ws_server_transport.c src/http/flat_ws_server_frames.c src/http/flat_ws_server_frame_reader.c src/common/flat_hash.c external/hash/WjCryptLib_Md5.c external/hash/WjCryptLib_Sha1.c external/hash/WjCryptLib_Sha256.c external/hash/WjCryptLib_Sha512.c $(LDFLAGS) $(VM_EXTRA_LIBS) $(HTTP_CFLAGS) $(HTTP_LIBS)
 
 # Remote tunnel destination allowlist and resolved-IP safety policy.
 .PHONY: test-tunnel-destination-policy
@@ -2589,3 +2601,7 @@ test-runtime-tls-native-connect-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 test-runtime-tls-client-connect-hardening: $(FLVM_TEST_COMMON_OBJ_TESTING)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DFLAT_RUNTIME_TESTING $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/tls/018_runtime_client_connect_hardening/runtime_tls_client_connect_hardening_test.c $(FLVM_TEST_COMMON_OBJ_TESTING) $(VM_EXTRA_LIBS) $(HTTP_LIBS) $(if $(filter Windows_NT,$(OS)),-lws2_32,) -lm
 	$(TEST_BIN) test/cases/tls/001_memory_bio_foundation/server-cert.pem test/cases/tls/001_memory_bio_foundation/server-key.pem test/cases/tls/018_runtime_client_connect_hardening/fixtures/expired-cert.pem test/cases/tls/018_runtime_client_connect_hardening/fixtures/expired-key.pem
+
+.PHONY: test-wss-robustness
+test-wss-robustness:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/230_wss_client_robustness/wss_robustness_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)

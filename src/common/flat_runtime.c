@@ -1825,6 +1825,10 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                     runtime_ws_close_registered_peer(runtime, peer_id);
                     return;
                 }
+                /* The queue helper enables WRITE readiness, but the next
+                 * frame_read() may drain to EAGAIN and rewrite the interest
+                 * mask. Preserve the newly queued control frame's WRITE need. */
+                transport_wanted |= FLAT_IO_EVENT_WRITE;
             } else if (frame_event.opcode == FLAT_WS_SERVER_CLOSE) {
                 if (runtime_ws_queue_control_response(runtime, peer_id,
                         FLAT_WS_SERVER_CLOSE, frame_event.data,
@@ -1835,6 +1839,7 @@ static void runtime_ws_io_callback(void *context, const FlatIoEvent *event) {
                     runtime_ws_close_registered_peer(runtime, peer_id);
                     return;
                 }
+                transport_wanted |= FLAT_IO_EVENT_WRITE;
             }
             {
                 int close_received = frame_event.opcode == FLAT_WS_SERVER_CLOSE;
