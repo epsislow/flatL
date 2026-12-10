@@ -520,6 +520,8 @@ typedef enum {
     FLAT_NATIVE_TASK_WAIT_FOR_COMPLETED,
     FLAT_NATIVE_TASK_WAIT_FOR_ALL,
     FLAT_NATIVE_TASK_WAIT_FOR_IDLE,
+    FLAT_NATIVE_DBSL_OPEN,
+    FLAT_NATIVE_DBSL_CLOSE,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -543,6 +545,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_SOCKETS "sockets"
 #define FLAT_NATIVE_MODULE_TLS "tls"
 #define FLAT_NATIVE_MODULE_WSS "wss"
+#define FLAT_NATIVE_MODULE_DBSL "dbsl"
 
 #define FLAT_NATIVE_CORE_COUNT ((int)FLAT_NATIVE_MATH_TRIG_SIN)
 #define FLAT_NATIVE_MODULE_MATH_TRIG "math.trig"
@@ -609,6 +612,7 @@ typedef struct {
     struct FlatPathContext *path; /* per-VM path formatting configuration */
     FlatNativeRuntimeContext *native_runtime; /* per-VM optional-native authorization */
     struct FlatTaskNativeBridge *task_bridge; /* present only for runtime-owned task VMs */
+    struct FlatDbslRuntime *dbsl; /* per-VM SQLite connection registry */
 } FlatNativeCtx;
 
 int flat_native_is_core_module(const char *mod);

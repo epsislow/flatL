@@ -1,0 +1,10 @@
+use native dbsl
+
+#main
+  # Open a transient in-memory SQLite database.
+  db = dbsl.open(':memory:')
+
+  # Close explicitly when the application no longer needs it.
+  dbsl.close(db)
+  io.outln('SQLite connection closed')
+  OK

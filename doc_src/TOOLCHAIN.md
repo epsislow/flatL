@@ -28,12 +28,12 @@ By default Make is **quiet**: it prints a `recipe:` line and one `OK`/`SKIP` lin
 
 | Mark | Meaning | Examples |
 |------|---------|----------|
-| **`name+`** | Bundled / in-tree sources compiled into the binary | `dom+` (`dom_compile=1`), `re+` (`re_compile=1`), `enc+`, `hash+` |
-| **`name*`** | Linked against a **system** library | `dom*` (`dom=1 dom_compile=0`), `re*` (`re=1 re_compile=0`), `http*` (libcurl) |
+| **`name+`** | Bundled / in-tree sources compiled into the binary | `dom+` (`dom_compile=1`), `re+` (`re_compile=1`), `enc+`, `hash+`, `dbsl+` (`dbsl_compile=1`) |
+| **`name*`** | Linked against a **system** library | `dom*` (`dom=1 dom_compile=0`), `re*` (`re=1 re_compile=0`), `http*` (libcurl), `dbsl*` (`dbsl_compile=0`, system SQLite) |
 | bare name | Optional module with no third-party link mode | `env`, `path`, `fs` |
 | `(none)` | All listed optionals are off | `make rebuild http=0 dom_compile=0 …` |
 
-Default quiet line looks like: `recipe: http*,dom+,env,path,fs,enc+,re+,hash+`.
+Default quiet line includes `dbsl+` for the bundled native SQLite dependency.
 
 ### Optional modules (`http=0`, `dom_compile=0`)
 
@@ -52,6 +52,20 @@ With `http=0`:
 - `flc --mods`, `flvm --mods`, `flatl --mods`, and WASM `flat_wasm_mods()` omit `http`
 
 Prefer **`make rebuild http=0`** (or `rebuild-native`) when switching between builds with and without HTTP. There is a single `bin/` tree; Make does not keep separate object caches per feature set.
+
+The native SQLite dependency is enabled by default and bundled from the official
+SQLite 3.55.0 amalgamation in `external/sqlite/`:
+
+```bash
+make rebuild                         # dbsl=1 dbsl_compile=1 (bundled SQLite)
+make rebuild dbsl_compile=0          # system SQLite via pkg-config sqlite3
+make rebuild dbsl=0                  # omit SQLite entirely
+```
+
+`dbsl_compile=0` requires the system SQLite development package and its
+`sqlite3.pc` pkg-config metadata. SQLite is intentionally not part of the
+Emscripten/WASM build. This build-integration stage supplies the SQLite
+native dependency; the FlatL `dbsl` language API is introduced in a later stage.
 
 The HTML DOM module defaults to the **bundled** Lexbor subset in `external/lexbor/` (`dom_compile=1`):
 

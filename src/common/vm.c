@@ -21,6 +21,9 @@
 #include "flat_number.h"
 #include "flat_value.h"
 #include "flat_csv_runtime.h"
+#if FLAT_WITH_DBSL
+#include "flat_dbsl_runtime.h"
+#endif
 #include "flat_clock_runtime.h"
 #include "flat_rng.h"
 #if FLAT_WITH_DOM
@@ -120,6 +123,9 @@ typedef struct {
     FlatEnvContext env;
     FlatPathContext path;
     FlatCsvRuntime *csv;
+#if FLAT_WITH_DBSL
+    FlatDbslRuntime dbsl;
+#endif
     FlatClockRuntime clock;
     int resources_active;
 #if FLAT_WITH_HTTP
@@ -1278,6 +1284,11 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
             ctx.path = &st->path;
             ctx.native_runtime = &st->native_runtime;
             ctx.task_bridge = &st->task_bridge;
+#if FLAT_WITH_DBSL
+            ctx.dbsl = &st->dbsl;
+#else
+            ctx.dbsl = NULL;
+#endif
             st->executor.call_instr_id = ctx.call_instr_id;
             ctx.csv = st->csv;
             ctx.clock = &st->clock;
@@ -1616,6 +1627,9 @@ static void vm_teardown(VmState *st, int rc) {
         flat_csv_runtime_destroy(st->csv);
         st->csv = NULL;
     }
+#if FLAT_WITH_DBSL
+    flat_dbsl_runtime_destroy(&st->dbsl);
+#endif
 #if FLAT_WITH_HTTP
     flat_http_runtime_destroy(&st->http);
 #endif
@@ -2295,6 +2309,11 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
     ctx.path = &st->path;
     ctx.native_runtime = &st->native_runtime;
     ctx.task_bridge = &st->task_bridge;
+#if FLAT_WITH_DBSL
+    ctx.dbsl = &st->dbsl;
+#else
+    ctx.dbsl = NULL;
+#endif
     st->executor.call_instr_id = ctx.call_instr_id;
     ctx.csv = st->csv;
     ctx.clock = &st->clock;
@@ -2912,6 +2931,9 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
     if (!bc || !bc->data || bc->block_count == 0) return NULL;
     st = (VmState *)calloc(1, sizeof *st);
     if (!st) return NULL;
+#if FLAT_WITH_DBSL
+    flat_dbsl_runtime_init(&st->dbsl);
+#endif
     if (vm_state_initialize(st, bc, opts, entry_label) != 0) {
         free(st);
         return NULL;

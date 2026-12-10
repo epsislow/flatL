@@ -529,6 +529,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("task", "waitForCompleted", "task.waitForCompleted(sub, 'task.sub', count, timeoutMs?)"),
     META_SIG("task", "waitForAll", "task.waitForAll(sub, 'task.sub', timeoutMs?)"),
     META_SIG("task", "waitForIdle", "task.waitForIdle(sub, 'task.sub', idleMs, timeoutMs?)"),
+    META_SIG("dbsl", "open", "dbsl.open(path)"),
+    META_SIG("dbsl", "close", "dbsl.close(db)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -568,6 +570,9 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_VCX,
         FLAT_NATIVE_MODULE_EXECUTOR,
         FLAT_NATIVE_MODULE_CSV,
+#if FLAT_WITH_DBSL
+        FLAT_NATIVE_MODULE_DBSL,
+#endif
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,
         FLAT_NATIVE_MODULE_SYNC,
@@ -641,6 +646,7 @@ int flat_native_is_optional_id(uint16_t id) {
          id <= (uint16_t)FLAT_NATIVE_TASK_WAIT_FOR_IDLE) ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_CLOSE) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

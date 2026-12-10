@@ -507,3 +507,6 @@ int flat_native_mq_stats(FlatNativeCtx *ctx);
 int flat_native_mq_consumer_stats(FlatNativeCtx *ctx);
 int flat_native_mq_retry_stats(FlatNativeCtx *ctx);
 int flat_native_mq_dlq_stats(FlatNativeCtx *ctx);
+
+int flat_native_dbsl_open(FlatNativeCtx *ctx);
+int flat_native_dbsl_close(FlatNativeCtx *ctx);

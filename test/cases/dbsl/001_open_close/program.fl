@@ -1,0 +1,7 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.close(db)
+  io.outln('dbsl-open-close-ok')
+  OK

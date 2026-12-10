@@ -119,6 +119,33 @@ CFLAGS += -DFLAT_WITH_BYTES=0
 else
 BYTES_SRC = src/lib/mod_bytes.c
 endif
+# Optional native SQLite driver dependency. The dbsl language module is added
+# in a following implementation stage; this stage wires the native dependency
+# and keeps SQLite out of the Emscripten/WASM build.
+dbsl ?= 1
+dbsl_compile ?= 1
+ifeq ($(dbsl),0)
+CFLAGS += -DFLAT_WITH_DBSL=0
+DBSL_SRC =
+DBSL_CFLAGS =
+DBSL_LIBS =
+else
+CFLAGS += -DFLAT_WITH_DBSL=1
+ifeq ($(dbsl_compile),1)
+DBSL_SRC = external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c
+DBSL_CFLAGS = -Iexternal/sqlite -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION
+DBSL_LIBS =
+else ifeq ($(dbsl_compile),0)
+DBSL_SRC = src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c
+DBSL_CFLAGS = $(shell pkg-config --cflags sqlite3 2>/dev/null)
+DBSL_LIBS = $(shell pkg-config --libs sqlite3 2>/dev/null)
+ifeq ($(strip $(DBSL_LIBS)),)
+$(error dbsl_compile=0 requires the system SQLite development package with pkg-config metadata for sqlite3)
+endif
+else
+$(error dbsl_compile must be 0 or 1)
+endif
+endif
 
 # Quiet progress (default). V=1 → classic Make command echo + no step labels.
 V ?= 0
@@ -140,13 +167,14 @@ _mod_enc := $(if $(filter 1,$(enc)),enc+)
 _mod_re := $(if $(filter 1,$(re)),$(if $(filter 1,$(re_compile)),re+,re*))
 _mod_hash := $(if $(filter 1,$(hash)),hash+)
 _mod_bytes := $(if $(filter 1,$(bytes)),bytes)
-RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes))
+_mod_dbsl := $(if $(filter 1,$(dbsl)),$(if $(filter 1,$(dbsl_compile)),dbsl+,dbsl*))
+RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl))
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
 MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes)
+	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile)
 
 ifeq ($(V),1)
 step_begin = :
@@ -309,7 +337,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -349,14 +377,19 @@ endif
 VM_EXTRA_LIBS += $(JWT_CRYPTO_LIBS) $(JWT_CRYPTO_PLATFORM_LIBS)
 endif
 
+ifeq ($(dbsl),1)
+CPPFLAGS += $(DBSL_CFLAGS)
+VM_EXTRA_LIBS += $(DBSL_LIBS)
+endif
+
 # Reuse the native VM/runtime objects across the many C integration harnesses.
 # Each harness still compiles and links its own test source; only the identical
 # FB/VM/platform translation units are shared. The config stamp invalidates the
 # cache when compiler or feature flags change (including sanitizer builds).
-FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS)
+FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -437,6 +470,9 @@ help:
 	@echo "  make all          bin/flc, bin/flvm, bin/flatl, bin/run_tests, bin/port_check, … + fixtures"
 	@echo "  make tools        bin/flc, bin/flvm, bin/flatl, bin/mkfb, bin/fbdump"
 	@echo "  make fbdump       bytecode disassembler only"
+	@echo "  dbsl=1            enable bundled native SQLite dependency (default)"
+	@echo "  dbsl_compile=0    link system SQLite via pkg-config instead of bundled source"
+	@echo "  dbsl=0            disable SQLite dependency"
 	@echo "  make flvm         rebuild VM only (same bin/flvm[.exe] in both modes)"
 	@echo "  make UIWEB=1 flvm enable native Windows WebView2 in that same flvm executable"
 	@echo "  make UIWEB=0 flvm build the standard C-only flvm executable (default)"
@@ -459,13 +495,16 @@ help:
 	@echo ""
 	@echo "Optional modules (pass on the same make line; lowercase):"
 	@echo "  http=0            build without native http / libcurl"
-	@echo "  env=0 path=0 fs=0 enc=0 re=0 hash=0 bytes=0  omit optional embedded modules"
+	@echo "  env=0 path=0 fs=0 enc=0 re=0 hash=0 bytes=0 dbsl=0  omit optional modules"
 	@echo "  make rebuild http=0"
 	@echo "  make flvm http=0   (prefer rebuild when toggling http)"
 	@echo "  dom_compile=1     default: bundle Lexbor from external/lexbor"
 	@echo "  dom_compile=0     build without DOM (or dom=1 for system Lexbor)"
 	@echo "  re_compile=1      default: bundle PCRE2 from external/pcre2"
 	@echo "  re_compile=0      build without re (or re=1 for system libpcre2-8)"
+	@echo "  dbsl=1 dbsl_compile=1  default: bundle SQLite 3.55.0 for native builds"
+	@echo "  dbsl_compile=0    link system SQLite via pkg-config sqlite3"
+	@echo "  dbsl=0            omit SQLite dependency"
 	@echo "  make rebuild | make rebuild dom_compile=0 | make rebuild dom=0"
 	@echo "  flc|flvm|flatl --mods   list modules built into the binary"
 	@echo ""

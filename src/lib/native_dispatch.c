@@ -21,6 +21,10 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_TASK_WAIT_FOR_COMPLETED) return flat_native_task_wait_for_completed(ctx);
     if (id == FLAT_NATIVE_TASK_WAIT_FOR_ALL) return flat_native_task_wait_for_all(ctx);
     if (id == FLAT_NATIVE_TASK_WAIT_FOR_IDLE) return flat_native_task_wait_for_idle(ctx);
+#if FLAT_WITH_DBSL
+    if (id == FLAT_NATIVE_DBSL_OPEN) return flat_native_dbsl_open(ctx);
+    if (id == FLAT_NATIVE_DBSL_CLOSE) return flat_native_dbsl_close(ctx);
+#endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
     if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);
     if (id == FLAT_NATIVE_TASK_CREATE_TOPIC) return flat_native_task_create_topic(ctx);
