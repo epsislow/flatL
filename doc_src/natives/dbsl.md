@@ -30,7 +30,7 @@ Compiles a single SQL statement and returns a numeric statement handle. Multiple
 
 ### `dbsl.bind(stmt, index, value)`
 
-Binds a FlatL value to a SQLite parameter. Parameter indexes are **one-based**, matching SQLite. Supported values are `null`, booleans (bound as integer 0/1), numbers (integer storage is bound as a 64-bit integer; decimal storage as REAL), and strings (bound as TEXT). Lists, objects, and file values are rejected. Returns `true` on success.
+Binds a FlatL value to a SQLite parameter. Parameter indexes are **one-based**, matching SQLite. Supported values are `null`, booleans (bound as integer 0/1), numbers (integer storage is bound as a 64-bit integer; decimal storage as REAL), and strings (bound as TEXT, including strings larger than the inline value capacity). Lists, objects, and file values are rejected. Returns `true` on success.
 
 ### `dbsl.step(stmt)`
 
@@ -38,7 +38,7 @@ Advances a prepared statement. Returns `true` when a row is available and `false
 
 ### `dbsl.column(stmt, index)`
 
-Reads a column from the current row. Column indexes are **zero-based**. SQLite `NULL` maps to FlatL `null`, INTEGER and REAL map to numbers, and TEXT and BLOB map to binary-safe FlatL strings. Large strings are stored in the VM string pool. A column should be read after `step` returns `true`.
+Reads a column from the current row. Column indexes are **zero-based**. SQLite `NULL` maps to FlatL `null`, INTEGER and REAL map to numbers, and TEXT and BLOB map to binary-safe FlatL strings. Large strings are stored in the VM string pool. FlatL quoted string literals used as SQL or bind values may exceed the inline string capacity; they are parsed into pooled strings. A column should be read after `step` returns `true`.
 
 ### `dbsl.finalize(stmt)`
 

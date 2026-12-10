@@ -41,15 +41,26 @@ static int parse_quoted_payload(const char *start, char *out, size_t out_max, si
     char q;
     size_t i = 0;
     const char *p = start;
-    if (*p != '\'' && *p != '"') {
+    if (!p || !out || out_max == 0 || (*p != '\'' && *p != '"')) {
         return -1;
     }
     q = *p++;
     while (*p && *p != q) {
+        unsigned char ch = (unsigned char)*p++;
+        if (ch == '\\' && *p) {
+            unsigned char escaped = (unsigned char)*p;
+            if (escaped == (unsigned char)q || escaped == '\\') {
+                ch = escaped;
+                p++;
+            } else if (escaped == 'n' || escaped == 'r' || escaped == 't') {
+                ch = escaped == 'n' ? '\n' : (escaped == 'r' ? '\r' : '\t');
+                p++;
+            } /* Unknown escapes retain the backslash for path compatibility. */
+        }
         if (i + 1 >= out_max) {
             return -1;
         }
-        out[i++] = *p++;
+        out[i++] = (char)ch;
     }
     if (*p != q) {
         return -1;
@@ -328,32 +339,54 @@ static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *
 }
 
 static int parse_quoted_string_at(const char **p, FlatValue *out, FlatStringPool *pool) {
-    char buf[FLAT_INLINE_STR_MAX + 1];
-    size_t len = 0;
+    const char *start;
+    const char *scan;
+    char *buf;
+    size_t cap, len = 0;
     char q;
+    int rc;
 
-    if (**p != '\'' && **p != '"') {
+    if (!p || !*p || !out || (**p != '\'' && **p != '"')) {
         return -1;
     }
-    q = **p;
-    if (parse_quoted_payload(*p, buf, sizeof buf, &len) != 0) {
+    start = *p;
+    q = *start;
+    cap = strlen(start) + 1;
+    buf = (char *)malloc(cap);
+    if (!buf) {
         return -1;
     }
-    (*p)++;
-    while (**p && **p != q) {
-        (*p)++;
+    if (parse_quoted_payload(start, buf, cap, &len) != 0) {
+        free(buf);
+        return -1;
     }
-    if (**p == q) {
-        (*p)++;
+    scan = start + 1;
+    while (*scan && *scan != q) {
+        if (*scan == '\\' && scan[1]) {
+            unsigned char escaped = (unsigned char)scan[1];
+            if (escaped == (unsigned char)q || escaped == '\\' || escaped == 'n' ||
+                escaped == 'r' || escaped == 't') {
+                scan += 2;
+                continue;
+            }
+        }
+        scan++;
     }
+    if (*scan != q) {
+        free(buf);
+        return -1;
+    }
+    *p = scan + 1;
     if (len > FLAT_INLINE_STR_MAX) {
         uint32_t id;
-        if (flat_pool_alloc_copy(pool, buf, len, &id) != 0) {
-            return -1;
-        }
-        return flat_value_set_str_ref(out, id);
+        rc = pool && flat_pool_alloc_copy(pool, buf, len, &id) == 0
+                 ? flat_value_set_str_ref(out, id)
+                 : -1;
+    } else {
+        rc = flat_value_set_str_inline(out, buf, len);
     }
-    return flat_value_set_str_inline(out, buf, len);
+    free(buf);
+    return rc;
 }
 
 static int parse_number_at(const char **p, FlatValue *out) {

@@ -6,7 +6,7 @@
 #include <string.h>
 
 int flat_native_parse_expr(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
-    char buf[512];
+    char buf[4096];
 
     if (!ctx || !expr || !out) {
         return -1;
@@ -17,7 +17,7 @@ int flat_native_parse_expr(FlatNativeCtx *ctx, const char *expr, FlatValue *out)
 }
 
 int flat_native_parse_rhs(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
-    char buf[512];
+    char buf[4096];
 
     if (!ctx || !expr || !out) {
         return -1;
