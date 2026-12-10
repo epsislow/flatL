@@ -1,0 +1,25 @@
+-- DBSl schema creation, parameterized CRUD, and multi-row SELECT.
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE, age INTEGER DEFAULT 18 CHECK(age >= 0))')
+
+  insert = dbsl.prepare(db, 'INSERT INTO users (name, email, age) VALUES (?, ?, ?)')
+  dbsl.bind(insert, 1, 'Ada Lovelace')
+  dbsl.bind(insert, 2, 'ada@example.test')
+  dbsl.bind(insert, 3, 36)
+  dbsl.step(insert)
+  dbsl.finalize(insert)
+
+  query = dbsl.prepare(db, 'SELECT id, name, age FROM users ORDER BY id')
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  io.outln(dbsl.column(query, 1))
+  io.outln(dbsl.column(query, 2))
+  dbsl.finalize(query)
+
+  dbsl.exec(db, "UPDATE users SET age = 37 WHERE email = 'ada@example.test'")
+  dbsl.exec(db, "DELETE FROM users WHERE email = 'ada@example.test'")
+  dbsl.close(db)
+  OK

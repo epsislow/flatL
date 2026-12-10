@@ -1,0 +1,7 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE unique_test (value TEXT UNIQUE NOT NULL)')
+  dbsl.exec(db, "INSERT INTO unique_test VALUES ('same')")
+  dbsl.exec(db, "INSERT INTO unique_test VALUES ('same')")
+  OK

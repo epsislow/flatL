@@ -1,0 +1,22 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE strings_test (short_text TEXT, long_text TEXT, unicode_text TEXT)')
+  s = dbsl.prepare(db, 'INSERT INTO strings_test VALUES (?, ?, ?)')
+  dbsl.bind(s, 1, 'O\'Brien')
+  dbsl.bind(s, 2, '0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789-0123456789')
+  dbsl.bind(s, 3, 'Bună ziua – 東京 – 😀')
+  dbsl.step(s)
+  dbsl.finalize(s)
+  q = dbsl.prepare(db, 'SELECT short_text, length(long_text), unicode_text FROM strings_test')
+  row = dbsl.step(q)
+  short_text = dbsl.column(q, 0)
+  long_length = dbsl.column(q, 1)
+  unicode_text = dbsl.column(q, 2)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln(short_text)
+  io.outln(long_length)
+  io.outln(unicode_text)
+  io.outln('dbsl-bind-strings-ok')
+  OK

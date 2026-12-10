@@ -1,0 +1,21 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'PRAGMA foreign_keys = ON')
+  dbsl.exec(db, 'CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)')
+  dbsl.exec(db, 'CREATE TABLE members (id INTEGER PRIMARY KEY, team_id INTEGER NOT NULL REFERENCES teams(id), name TEXT NOT NULL)')
+  dbsl.exec(db, "INSERT INTO teams VALUES (1, 'runtime')")
+  dbsl.exec(db, "INSERT INTO members VALUES (1, 1, 'worker')")
+  q = dbsl.prepare(db, 'SELECT members.name, teams.name FROM members JOIN teams ON teams.id = members.team_id')
+  row = dbsl.step(q)
+  member = dbsl.column(q, 0)
+  team = dbsl.column(q, 1)
+  dbsl.finalize(q)
+  dbsl.exec(db, 'DROP TABLE members')
+  dbsl.exec(db, 'DROP TABLE teams')
+  dbsl.exec(db, 'CREATE TABLE teams (id INTEGER PRIMARY KEY)')
+  dbsl.close(db)
+  io.outln(member)
+  io.outln(team)
+  io.outln('dbsl-schema-constraints-ok')
+  OK

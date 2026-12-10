@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 8
+desc = "read BLOB values as binary-safe strings"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbsl-blob-columns-ok"

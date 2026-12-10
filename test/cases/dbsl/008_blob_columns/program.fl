@@ -1,0 +1,17 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, "CREATE TABLE blobs (payload BLOB NOT NULL)")
+  dbsl.exec(db, "INSERT INTO blobs VALUES (X'0001FF4100')")
+  q = dbsl.prepare(db, 'SELECT payload, length(payload), hex(payload) FROM blobs')
+  row = dbsl.step(q)
+  payload = dbsl.column(q, 0)
+  size = dbsl.column(q, 1)
+  hex = dbsl.column(q, 2)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln(str.len(payload))
+  io.outln(size)
+  io.outln(hex)
+  io.outln('dbsl-blob-columns-ok')
+  OK

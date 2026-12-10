@@ -46,6 +46,30 @@ Finalizes a prepared statement and returns `true`. Reusing a finalized or invali
 
 Connections belong to the VM that opened them. Any connection still open when that VM terminates is closed automatically. Handles are not portable between VMs.
 
+## Schema creation and CRUD
+
+Use `dbsl.exec(db, sql)` for DDL and non-row SQL. This includes `CREATE TABLE`,
+`CREATE INDEX`, `ALTER TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and
+transaction statements. SQLite syntax and constraint behavior are preserved;
+DBSl does not add an ORM or a separate table-definition API. Use prepared
+statements and `dbsl.bind` for values supplied by the program rather than
+concatenating values into SQL strings.
+
+Example schema:
+
+```sql
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE,
+  age INTEGER DEFAULT 18 CHECK (age >= 0)
+);
+```
+
+`CREATE TABLE IF NOT EXISTS` is also supported by SQLite. DDL errors and
+constraint violations are reported as native panics. `dbsl.exec` can execute
+multiple SQL statements, while `dbsl.prepare` accepts exactly one statement.
+
 ## Example
 
 ```flatl
@@ -53,8 +77,12 @@ use native dbsl
 
 #main
   db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)')
   dbsl.close(db)
   OK
 ```
+
+A complete parameterized CRUD example is available at
+`examples/native/dbsl_crud.fl`.
 
 This stage implements connection management, SQL execution, prepared statements, parameter binding, row stepping, column access, and explicit statement finalization.

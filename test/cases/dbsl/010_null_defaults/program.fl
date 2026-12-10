@@ -1,0 +1,17 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE defaults_test (id INTEGER PRIMARY KEY, label TEXT DEFAULT \'fallback\', amount INTEGER DEFAULT 9, optional TEXT)')
+  dbsl.exec(db, 'INSERT INTO defaults_test (id) VALUES (1)')
+  q = dbsl.prepare(db, 'SELECT label, amount, optional FROM defaults_test')
+  row = dbsl.step(q)
+  label = dbsl.column(q, 0)
+  amount = dbsl.column(q, 1)
+  optional = dbsl.column(q, 2)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln(label)
+  io.outln(amount)
+  io.outln(optional)
+  io.outln('dbsl-null-defaults-ok')
+  OK

@@ -1,0 +1,21 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE items (id INTEGER, label TEXT)')
+  dbsl.exec(db, "INSERT INTO items VALUES (1, 'one'), (2, 'two'), (3, 'three')")
+  q = dbsl.prepare(db, 'SELECT id, label FROM items ORDER BY id')
+  row = dbsl.step(q)
+  io.outln(dbsl.column(q, 0))
+  io.outln(dbsl.column(q, 1))
+  row = dbsl.step(q)
+  io.outln(dbsl.column(q, 0))
+  io.outln(dbsl.column(q, 1))
+  row = dbsl.step(q)
+  io.outln(dbsl.column(q, 0))
+  io.outln(dbsl.column(q, 1))
+  row = dbsl.step(q)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln(row)
+  io.outln('dbsl-select-rows-ok')
+  OK

@@ -1,0 +1,7 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT 1')
+  dbsl.finalize(q)
+  dbsl.finalize(q)
+  OK

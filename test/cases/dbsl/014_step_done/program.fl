@@ -1,0 +1,12 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT 1 WHERE 0')
+  first = dbsl.step(q)
+  second = dbsl.step(q)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln(first)
+  io.outln(second)
+  io.outln('dbsl-step-done-ok')
+  OK
