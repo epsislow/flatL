@@ -2,7 +2,7 @@
 #define FLAT_H
 
 #define FLAT_MAGIC "FLAT"
-#define FLAT_TOOLCHAIN_VERSION "0.5.2"
+#define FLAT_TOOLCHAIN_VERSION "0.9.0"
 
 typedef enum {
     OP_ASSIGN  = 0x01,
