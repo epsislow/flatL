@@ -27,6 +27,10 @@ struct FlatWsEventClient {
 static void ws_client_error(char *dst, size_t cap, const char *message) {
     if (dst && cap) snprintf(dst, cap, "%s", message ? message : "WebSocket event client error");
 }
+static int ws_client_verbose_enabled(void) {
+    const char *value = getenv("FLAT_RUNTIME_VERBOSE");
+    return value && value[0] != '\0' && strcmp(value, "0") != 0;
+}
 
 static void ws_client_pause(void) {
 #ifdef _WIN32
@@ -126,8 +130,20 @@ static void *ws_reader_main(void *opaque) {
         memset(&message, 0, sizeof message);
         rc = flat_ws_receive(client->connection, 100, client->max_frame_bytes,
                              &message, error, sizeof error);
-        if (rc == 1) continue;
+        if (rc == 1) {
+            /* The receive call releases the transport mutex on timeout. Yield
+             * briefly before polling again so application senders can acquire
+             * that mutex instead of being starved by an immediate reader-loop
+             * reacquisition under contention. */
+            ws_client_pause();
+            continue;
+        }
         if (rc != 0) {
+            if (ws_client_verbose_enabled()) {
+                fprintf(stderr, "[flat-ws-client] receive failed: rc=%d error=%s\n",
+                        rc, error[0] ? error : "(no detail)");
+                fflush(stderr);
+            }
             (void)ws_publish_string(client, FLAT_SOCKET_EVENT_ERROR,
                                     error, strlen(error));
             terminal = 1;
@@ -145,8 +161,14 @@ static void *ws_reader_main(void *opaque) {
         }
         if (message.opcode == FLAT_WS_PING) {
             char send_error[128] = {0};
-            (void)flat_ws_send(client->connection, FLAT_WS_PONG,
-                               message.data, message.length, 500, send_error, sizeof send_error);
+            int send_rc;
+            if (ws_client_verbose_enabled())
+                fprintf(stderr, "[flat-ws-client] received PING length=%zu\n", message.length);
+            send_rc = flat_ws_send(client->connection, FLAT_WS_PONG,
+                                   message.data, message.length, 500, send_error, sizeof send_error);
+            if (ws_client_verbose_enabled())
+                fprintf(stderr, "[flat-ws-client] PONG send rc=%d error=%s\n",
+                        send_rc, send_error[0] ? send_error : "(none)");
             flat_ws_message_free(&message);
             continue;
         }
@@ -241,6 +263,11 @@ int flat_ws_event_client_send(FlatWsEventClient *client, FlatWsOpcode opcode,
         return -1;
     }
     rc = flat_ws_send(client->connection, opcode, data, length, timeout_ms, error, error_capacity);
+    if (rc != 0 && ws_client_verbose_enabled()) {
+        fprintf(stderr, "[flat-ws-client] send failed: opcode=%d length=%zu error=%s\n",
+                (int)opcode, length, error && error[0] ? error : "(no detail)");
+        fflush(stderr);
+    }
     flat_mutex_unlock(&client->mutex);
     return rc;
 }

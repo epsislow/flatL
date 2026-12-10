@@ -63,6 +63,10 @@ struct FlatWssConnection {
 static void wss_error(char *out, size_t cap, const char *message) {
     if (out && cap) snprintf(out, cap, "%s", message ? message : "WSS transport error");
 }
+static int wss_verbose_enabled(void) {
+    const char *value = getenv("FLAT_RUNTIME_VERBOSE");
+    return value && value[0] != '\0' && strcmp(value, "0") != 0;
+}
 static int wss_wait(wss_socket_t fd, int write_ready, long timeout_ms) {
 #ifdef _WIN32
     fd_set r, w, e; struct timeval tv; int rc;
@@ -177,7 +181,16 @@ static int ssl_write_all(SSL *ssl, wss_socket_t fd, const void *data, size_t len
     while (len) {
         int n = SSL_write(ssl, p, len > 0x7fffffffU ? 0x7fffffff : (int)len);
         if (n <= 0) {
-            if (ssl_wait_result(ssl, fd, n, deadline) == 0) continue;
+            int ssl_error = SSL_get_error(ssl, n);
+            int wait_rc = ssl_wait_result(ssl, fd, n, deadline);
+            if (wait_rc == 0) continue;
+            if (wss_verbose_enabled()) {
+                fprintf(stderr,
+                        "[flat-wss] SSL_write failed: ssl_error=%d errno=%d wait=%d remaining_ms=%ld\n",
+                        ssl_error, errno, wait_rc, wss_remaining_ms(deadline));
+                ERR_print_errors_fp(stderr);
+                fflush(stderr);
+            }
 #ifndef _WIN32
             (void)sigpending(&pending_after);
             if (!had_pending && sigismember(&pending_after, SIGPIPE))
@@ -211,9 +224,13 @@ static void ssl_shutdown_safe(SSL *ssl, wss_socket_t fd, long timeout_ms) {
     for (;;) {
         int rc = SSL_shutdown(ssl);
         int ssl_error, ready;
+        if (wss_verbose_enabled())
+            fprintf(stderr, "[flat-wss] SSL_shutdown rc=%d flags=%d errno=%d remaining_ms=%ld\n",
+                    rc, SSL_get_shutdown(ssl), errno, wss_remaining_ms(deadline));
         if (rc == 1) break;
         if (rc == 0) {
             ready = wss_wait(fd, 0, wss_remaining_ms(deadline));
+            if (wss_verbose_enabled()) fprintf(stderr, "[flat-wss] shutdown wait-read rc=%d\n", ready);
             if (ready <= 0) break;
             continue;
         }
@@ -223,7 +240,12 @@ static void ssl_shutdown_safe(SSL *ssl, wss_socket_t fd, long timeout_ms) {
         else if (ssl_error == SSL_ERROR_WANT_WRITE)
             ready = wss_wait(fd, 1, wss_remaining_ms(deadline));
         else
-            break;
+            ready = -1;
+        if (wss_verbose_enabled()) {
+            fprintf(stderr, "[flat-wss] shutdown ssl_error=%d wait=%d flags=%d errno=%d\n",
+                    ssl_error, ready, SSL_get_shutdown(ssl), errno);
+            ERR_print_errors_fp(stderr);
+        }
         if (ready <= 0) break;
     }
 #ifndef _WIN32
@@ -386,7 +408,14 @@ done:
 #endif
     free(c);}return ok?0:-1;
 }
-static int send_frame(FlatWssConnection*c,FlatWsOpcode op,const void*data,size_t len,long timeout,char*e,size_t ec){unsigned char h[14],mask[4],*buf=NULL;size_t hn=2,off=0;uint64_t l=(uint64_t)len;int rc=-1;long long deadline=wss_now_ms()+(timeout>0?timeout:1);if(!c||(!data&&len)||len>0x7fffffffffffffffULL)return -1;if(RAND_bytes(mask,4)!=1){wss_error(e,ec,"WebSocket mask generation failed");return -1;}h[0]=(unsigned char)(0x80|(unsigned char)op);if(l<126)h[1]=(unsigned char)(0x80|l);else if(l<=65535){h[1]=0x80|126;h[2]=(unsigned char)(l>>8);h[3]=(unsigned char)l;hn=4;}else{int i;h[1]=0x80|127;for(i=0;i<8;i++)h[2+i]=(unsigned char)(l>>(56-8*i));hn=10;}memcpy(h+hn,mask,4);hn+=4;if(ssl_write_all(c->ssl,c->fd,h,hn,deadline)!=0)goto fail;if(len){buf=(unsigned char*)malloc(len);if(!buf)goto fail;for(off=0;off<len;off++)buf[off]=((const unsigned char*)data)[off]^mask[off&3];if(ssl_write_all(c->ssl,c->fd,buf,len,deadline)!=0)goto fail;}rc=0;if(e&&ec)e[0]=0;goto done;fail:wss_error(e,ec,"WebSocket frame write failed");done:free(buf);return rc;}
+static int send_frame(FlatWssConnection*c,FlatWsOpcode op,const void*data,size_t len,long timeout,char*e,size_t ec){unsigned char h[14],mask[4],*buf=NULL;size_t hn=2,off=0;uint64_t l=(uint64_t)len;int rc=-1;long long deadline=wss_now_ms()+(timeout>0?timeout:1);if(!c||(!data&&len)||len>0x7fffffffffffffffULL)return -1;if(RAND_bytes(mask,4)!=1){wss_error(e,ec,"WebSocket mask generation failed");return -1;}h[0]=(unsigned char)(0x80|(unsigned char)op);if(l<126)h[1]=(unsigned char)(0x80|l);else if(l<=65535){h[1]=0x80|126;h[2]=(unsigned char)(l>>8);h[3]=(unsigned char)l;hn=4;}else{int i;h[1]=0x80|127;for(i=0;i<8;i++)h[2+i]=(unsigned char)(l>>(56-8*i));hn=10;}memcpy(h+hn,mask,4);hn+=4;if(ssl_write_all(c->ssl,c->fd,h,hn,deadline)!=0)goto fail;if(len){buf=(unsigned char*)malloc(len);if(!buf)goto fail;for(off=0;off<len;off++)buf[off]=((const unsigned char*)data)[off]^mask[off&3];if(ssl_write_all(c->ssl,c->fd,buf,len,deadline)!=0)goto fail;}rc=0;if(e&&ec)e[0]=0;goto done;fail:
+    if (wss_verbose_enabled()) {
+        fprintf(stderr, "[flat-wss] frame send failed: opcode=%d length=%zu errno=%d\n",
+                (int)op, len, errno);
+        fflush(stderr);
+    }
+    wss_error(e,ec,"WebSocket frame write failed");
+done:free(buf);return rc;}
 int flat_wss_send(FlatWssConnection*c,FlatWsOpcode op,const void*d,size_t n,long ms,char*e,size_t ec){int rc;if(op!=FLAT_WS_TEXT&&op!=FLAT_WS_BINARY&&op!=FLAT_WS_CLOSE&&op!=FLAT_WS_PING&&op!=FLAT_WS_PONG){wss_error(e,ec,"unsupported WebSocket opcode");return -1;}if((op&8)&&n>125){wss_error(e,ec,"WebSocket control payload exceeds 125 bytes");return -1;}if(op==FLAT_WS_CLOSE&&n==1){wss_error(e,ec,"WebSocket CLOSE payload cannot contain a single byte");return -1;}if(!c||c->closed){wss_error(e,ec,"WebSocket is closed");return -1;}rc=send_frame(c,op,d,n,ms,e,ec);if(rc==0&&op==FLAT_WS_CLOSE)c->closed=1;return rc;}
 static int wss_receive_fill(FlatWssConnection *c, long long deadline,
                             char *error, size_t error_capacity) {
