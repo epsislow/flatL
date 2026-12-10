@@ -390,7 +390,13 @@ $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o: src/tls/flat_ru
 	@mkdir -p "$(@D)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
--include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.d
+# The standalone WSS native-client harness links only these shared transport
+# objects (not the full VM/runtime object set). Keep them in the same
+# flag-specific cache so repeated executions do not recompile the transports.
+WSS_NATIVE_CLIENT_OBJ = $(addprefix $(FLVM_TEST_OBJDIR)/,src/http/flat_ws_transport.o src/http/flat_wss_transport.o)
+WSS_NATIVE_CLIENT_TEST_OBJ = $(FLVM_TEST_OBJDIR)/test/cases/flvm/228_wss_native_client/wss_native_client_test.o
+
+-include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_TEST_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.d
 
 FLAT_TIME_SRC = src/common/flat_time.c
 FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/flat_func.c \
@@ -1586,9 +1592,9 @@ test-wss-public-e2e:
 
 # Native WSS client transport: TLS verification and RFC6455 Upgrade without libcurl ws/wss support.
 .PHONY: test-wss-native-client
-test-wss-native-client:
+test-wss-native-client: $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/228_wss_native_client/wss_native_client_test.c src/http/flat_ws_transport.c src/http/flat_wss_transport.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
+	$(CC) -pthread -o $(TEST_BIN) $(WSS_NATIVE_CLIENT_TEST_OBJ) $(WSS_NATIVE_CLIENT_OBJ) $(LDFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup

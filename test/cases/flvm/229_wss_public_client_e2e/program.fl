@@ -61,10 +61,10 @@ use native env
 
 #success
   task.sleep(20)
-  sockets.wsClose(socketId)
   ? task.stopFor(openSub)
   ? task.stopFor(receiveSub)
   ? task.stopFor(errorSub)
+  sockets.wsClose(socketId)
   channel.destroy(state)
   io.outln('WSS_PUBLIC_CLIENT_OK')
   OK
