@@ -18,7 +18,15 @@ Opens a database and returns a numeric connection handle. The path is passed dir
 
 ### `dbsl.close(db)`
 
-Closes the connection identified by the handle and returns `true`. An invalid or already-closed handle causes a native panic. SQLite may reject closing a connection while statements are still active; statement support is introduced in a later stage.
+Closes the connection identified by the handle and returns `true`. An invalid or already-closed handle causes a native panic. SQLite may reject closing a connection while statements are still active.
+
+### `dbsl.exec(db, sql)`
+
+Executes one or more SQL statements without returning rows and returns `true` on success. SQL errors cause a native panic containing SQLite's error message. Use this for schema changes and statements such as `INSERT`, `UPDATE`, and `DELETE`.
+
+### `dbsl.prepare(db, sql)`
+
+Compiles a single SQL statement and returns a numeric statement handle. Multiple SQL statements in one `prepare` call are rejected. Binding parameters, stepping through rows, reading columns, and explicit finalization are added in subsequent stages. Any statement still active when the VM terminates is finalized automatically. A connection with active statements cannot be explicitly closed until those statements are finalized.
 
 Connections belong to the VM that opened them. Any connection still open when that VM terminates is closed automatically. Handles are not portable between VMs.
 
@@ -33,4 +41,4 @@ use native dbsl
   OK
 ```
 
-This stage implements only connection open/close and lifecycle cleanup. Prepared statements, binding, query execution, transactions, and result columns are subsequent work.
+This stage implements connection open/close, SQL execution, and statement preparation. Binding, stepping, column access, and explicit finalization are subsequent work.

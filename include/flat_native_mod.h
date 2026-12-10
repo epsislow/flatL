@@ -510,3 +510,5 @@ int flat_native_mq_dlq_stats(FlatNativeCtx *ctx);
 
 int flat_native_dbsl_open(FlatNativeCtx *ctx);
 int flat_native_dbsl_close(FlatNativeCtx *ctx);
+int flat_native_dbsl_exec(FlatNativeCtx *ctx);
+int flat_native_dbsl_prepare(FlatNativeCtx *ctx);

@@ -1,0 +1,9 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)')
+  dbsl.exec(db, "INSERT INTO items (name) VALUES ('alpha')")
+  dbsl.close(db)
+  io.outln('dbsl-exec-ok')
+  OK

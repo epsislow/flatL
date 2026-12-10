@@ -1,0 +1,8 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, 'SELECT 1')
+  io.outln('dbsl-prepare-ok')
+  # The VM finalizes outstanding statements during teardown.
+  OK

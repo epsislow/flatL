@@ -3,10 +3,20 @@
 #include <stdint.h>
 #include <sqlite3.h>
 #define FLAT_DBSL_MAX_CONNECTIONS 64
+#define FLAT_DBSL_MAX_STATEMENTS 128
 typedef struct FlatDbslEntry { uint32_t id; sqlite3 *db; } FlatDbslEntry;
-typedef struct FlatDbslRuntime { FlatDbslEntry entries[FLAT_DBSL_MAX_CONNECTIONS]; uint32_t next_id; } FlatDbslRuntime;
+typedef struct FlatDbslStatementEntry { uint32_t id; uint32_t db_id; sqlite3_stmt *stmt; } FlatDbslStatementEntry;
+typedef struct FlatDbslRuntime {
+    FlatDbslEntry entries[FLAT_DBSL_MAX_CONNECTIONS];
+    FlatDbslStatementEntry statements[FLAT_DBSL_MAX_STATEMENTS];
+    uint32_t next_id;
+    uint32_t next_statement_id;
+} FlatDbslRuntime;
 void flat_dbsl_runtime_init(FlatDbslRuntime *rt);
 void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt);
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz);
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz);
+int flat_dbsl_exec(FlatDbslRuntime *rt, uint32_t id, const char *sql, char *err, unsigned long err_sz);
+int flat_dbsl_prepare(FlatDbslRuntime *rt, uint32_t db_id, const char *sql,
+                      uint32_t *out_id, char *err, unsigned long err_sz);
 #endif

@@ -24,6 +24,8 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
 #if FLAT_WITH_DBSL
     if (id == FLAT_NATIVE_DBSL_OPEN) return flat_native_dbsl_open(ctx);
     if (id == FLAT_NATIVE_DBSL_CLOSE) return flat_native_dbsl_close(ctx);
+    if (id == FLAT_NATIVE_DBSL_EXEC) return flat_native_dbsl_exec(ctx);
+    if (id == FLAT_NATIVE_DBSL_PREPARE) return flat_native_dbsl_prepare(ctx);
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
     if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);
