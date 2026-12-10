@@ -358,6 +358,7 @@ FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLA
 # touching a stamp on every recursive `make test-*` invocation.
 FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
+TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 # Host-compiler tests of the Emscripten single-thread shim do not exercise JWT.
 # Exclude its platform entropy adapter and TF-PSA archive: __EMSCRIPTEN__ here is
@@ -390,11 +391,19 @@ $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o: src/tls/flat_ru
 	@mkdir -p "$(@D)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
+# Persist compiled test bytecode under bin/ so repeated run_tests executions
+# do not recompile unchanged .fl programs. The source-relative layout is kept.
+$(TEST_FB_DIR)/%.fb: test/cases/%.fl | $(BINDIR)/flc$(EXEEXT)
+	@mkdir -p "$(@D)"
+	@$(BINDIR)/flc$(EXEEXT) -o "$@" "$<"
+
 # The standalone WSS native-client harness links only these shared transport
 # objects (not the full VM/runtime object set). Keep them in the same
 # flag-specific cache so repeated executions do not recompile the transports.
 WSS_NATIVE_CLIENT_OBJ = $(addprefix $(FLVM_TEST_OBJDIR)/,src/http/flat_ws_transport.o src/http/flat_wss_transport.o)
 WSS_NATIVE_CLIENT_TEST_OBJ = $(FLVM_TEST_OBJDIR)/test/cases/flvm/228_wss_native_client/wss_native_client_test.o
+WSS_NATIVE_CLIENT_BIN = $(BINDIR)/test-cc/$(FLVM_TEST_CONFIG_KEY)/flvm/229_wss_public_client_e2e/wss_native_client_server
+TEST_BIN ?= $(WSS_NATIVE_CLIENT_BIN)
 
 -include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_TEST_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.d
 
@@ -418,7 +427,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
+.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-examples-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -510,12 +519,13 @@ help:
 	@echo "  make test-bench   all + run_tests --categ=bench"
 	@echo "  make test-perf    all + run_tests --each --categ=perf (informational performance baselines)"
 	@echo "  make test-flatl     all + run_tests --flatl --categ=default"
-	@echo "  bin/run_tests -h  filters, -v, -e, -t, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
+	@echo "  bin/run_tests -h  filters, -v, -e, -t, -b, -c, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
 	@echo "  bin/run_tests remote_tunnel --categ=integ_nat -v -e"
 	@echo "  bin/run_tests remote_tunnel_wasm --categ=integ_nat -v -e"
 	@echo ""
 	@echo "Clean:"
 	@echo "  make clean        remove bin/ and generated min_ok.fb"
+	@echo "  make clean-fb     remove *.fb files recursively under bin/test-fb/"
 	@echo ""
 	@echo "Docs: doc_src/TOOLCHAIN.md  doc_src/FMOD_MODULES.md  |  Pages: docs/"
 
@@ -691,6 +701,7 @@ $(BINDIR)/libflat_csv.so: $(PLUGIN_CSV_SRCS) | $(BINDIR)
 $(BINDIR)/flc$(EXEEXT): src/flc/main.c $(FGIR_SRC) $(FB_SRC) $(DISASM_SRC) $(PORT_SRC) | $(BINDIR)
 	@$(call step_begin,flc)
 	$(CC) $(CFLAGS) -o $@ src/flc/main.c $(FGIR_SRC) $(FB_SRC) $(DISASM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) -lm
+	@if [ -d "$(TEST_FB_DIR)" ]; then find "$(TEST_FB_DIR)" -type f -name '*.fb' -exec rm -f {} +; fi
 	@$(call step_end)
 
 $(BINDIR)/fbdump$(EXEEXT): $(FBDUMP_SRCS) | $(BINDIR)
@@ -1052,6 +1063,11 @@ fleditor-wasm-order-flow-smoke: fleditor-wasm
 fleditor-wasm-var-smoke: fleditor-wasm
 	@$(call step_begin,fleditor-wasm-var-smoke)
 	$(WASM_NODE) test/fleditor/wasm_var_smoke.mjs
+	@$(call step_end)
+
+clean-fb:
+	@$(call step_begin,clean-fb)
+	@if [ -d "$(TEST_FB_DIR)" ]; then find "$(TEST_FB_DIR)" -type f -name '*.fb' -exec rm -f {} +; fi
 	@$(call step_end)
 
 clean:
@@ -1592,9 +1608,15 @@ test-wss-public-e2e:
 
 # Native WSS client transport: TLS verification and RFC6455 Upgrade without libcurl ws/wss support.
 .PHONY: test-wss-native-client
-test-wss-native-client: $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
-	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) -pthread -o $(TEST_BIN) $(WSS_NATIVE_CLIENT_TEST_OBJ) $(WSS_NATIVE_CLIENT_OBJ) $(LDFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
+test-wss-native-client: $(TEST_BIN)
+
+.PHONY: print-test-wss-native-client-bin
+print-test-wss-native-client-bin:
+	@echo "$(WSS_NATIVE_CLIENT_BIN)"
+
+$(TEST_BIN): $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
+	@mkdir -p "$(@D)"
+	$(CC) -pthread -o "$@" $(WSS_NATIVE_CLIENT_TEST_OBJ) $(WSS_NATIVE_CLIENT_OBJ) $(LDFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup

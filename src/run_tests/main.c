@@ -80,6 +80,8 @@ static void print_help(const char *prog) {
     printf("  -t, --time                 per-case timings (use with -e; injects --time in toolchain)\n");
     printf("  -w, --progress-width N     max . / F characters per line (default: %d)\n",
            DEFAULT_PROGRESS_WIDTH);
+    printf("  -b                         bypass test FlatL bytecode cache for selected cases\n");
+    printf("  -c                         bypass native C object/launcher cache for selected cases\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
@@ -435,7 +437,7 @@ static int filter_push(FilterList *fl, const char *suite, const char *spec) {
 
 static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ, int *verbose,
                       int *each, int *help, int *progress_width, int *use_flatl, int *show_time,
-                      int *list_only) {
+                      int *list_only, int *no_fb_cache, int *no_cc_cache) {
     int i;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -449,6 +451,10 @@ static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ,
             *each = 1;
         } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--time") == 0) {
             *show_time = 1;
+        } else if (strcmp(arg, "-b") == 0) {
+            *no_fb_cache = 1;
+        } else if (strcmp(arg, "-c") == 0) {
+            *no_cc_cache = 1;
         } else if (strcmp(arg, "--flatl") == 0) {
             *use_flatl = 1;
         } else if (strcmp(arg, "-w") == 0 || strcmp(arg, "--progress-width") == 0) {
@@ -672,6 +678,8 @@ int main(int argc, char **argv) {
     int progress_width = DEFAULT_PROGRESS_WIDTH;
     int use_flatl = 0;
     int list_only = 0;
+    int no_fb_cache = 0;
+    int no_cc_cache = 0;
     Progress progress;
     int run_total = 0;
     int passed = 0;
@@ -689,7 +697,7 @@ int main(int argc, char **argv) {
     categ_filter_init_default(&categ);
 
     if (parse_args(argc, argv, &filters, &categ, &verbose, &each, &help, &progress_width, &use_flatl,
-                   &show_time, &list_only) != 0) {
+                   &show_time, &list_only, &no_fb_cache, &no_cc_cache) != 0) {
         return 2;
     }
     g_color_enabled = progress_detect_color();
@@ -723,6 +731,8 @@ int main(int argc, char **argv) {
     session_t0 = flat_time_monotonic_ms();
     run_opts.measure = 1;
     run_opts.inject_tool_time = each && show_time;
+    run_opts.no_fb_cache = no_fb_cache;
+    run_opts.no_cc_cache = no_cc_cache;
     run_opts.captured_output = captured_output;
     run_opts.captured_output_size = sizeof captured_output;
 

@@ -555,6 +555,23 @@ static void inject_case_env(char *cmd, size_t cap, const FlatCase *c) {
     snprintf(cmd, cap, "%s%s", prefix, original);
 }
 
+static void inject_runner_cache_options(char *cmd, size_t cap, const FlatCaseRunOptions *opts) {
+    char prefix[128];
+    size_t o = 0;
+    char original[FLAT_CASE_MAX_CMD];
+    if (!cmd || !opts || (!opts->no_fb_cache && !opts->no_cc_cache)) return;
+    prefix[0] = '\0';
+    if (opts->no_fb_cache) {
+        append_shell_env_assign(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_FB_CACHE", "1");
+    }
+    if (opts->no_cc_cache) {
+        append_shell_env_assign(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_CC_CACHE", "1");
+    }
+    if (!prefix[0]) return;
+    snprintf(original, sizeof original, "%s", cmd);
+    snprintf(cmd, cap, "%s%s", prefix, original);
+}
+
 static int shell_capture_timed(const char *cmd, int *code, char *out, size_t out_sz, double *ms_out) {
     double t0 = flat_time_monotonic_ms();
     int rc = flat_port_shell_capture(cmd, code, out, (int)out_sz);
@@ -686,6 +703,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                            strstr(cmd, "&& python3 ") != NULL || strstr(cmd, "&& python ") != NULL);
             inject_http_mock(cmd, sizeof cmd, c);
             inject_case_env(cmd, sizeof cmd, c);
+            inject_runner_cache_options(cmd, sizeof cmd, opts);
             if (inject) {
                 inject_tool_time(cmd, sizeof cmd);
             }
@@ -811,6 +829,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             }
             inject_http_mock(compile_cmd, sizeof compile_cmd, c);
             inject_case_env(compile_cmd, sizeof compile_cmd, c);
+            inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
             if (inject) {
                 inject_tool_time(compile_cmd, sizeof compile_cmd);
             }
@@ -861,6 +880,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             }
             inject_http_mock(run_cmd, sizeof run_cmd, c);
             inject_case_env(run_cmd, sizeof run_cmd, c);
+            inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
+            inject_runner_cache_options(run_cmd, sizeof run_cmd, opts);
             if (inject) {
                 inject_tool_time(compile_cmd, sizeof compile_cmd);
                 inject_tool_time(run_cmd, sizeof run_cmd);
@@ -941,6 +962,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         }
         inject_http_mock(run_cmd, sizeof run_cmd, c);
         inject_case_env(run_cmd, sizeof run_cmd, c);
+        inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
+        inject_runner_cache_options(run_cmd, sizeof run_cmd, opts);
         if (use_flatl) {
             subst_flvm_with_flatl_run(run_cmd, sizeof run_cmd);
         }

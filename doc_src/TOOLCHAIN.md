@@ -16,7 +16,8 @@ make test         # compile, then ./bin/run_tests (flc + flvm)
 make test-mjs      # all standalone FLEditor .mjs tests (Node.js + Emscripten/WASM)
 # Optional: make test-mjs FLEDITOR_TEST_NODE=/path/to/node
 make test-flatl   # same cases via [flatl] in case.toml (see run_tests --flatl)
-make clean        # remove bin/ and generated min_ok.fb copies
+make clean        # remove bin/ (native objects + test bytecode) and generated min_ok.fb copies
+make clean-fb     # remove *.fb files recursively under bin/test-fb/
 make rebuild      # clean + all (+ fleditor-wasm if emcc on PATH)
 make V=1 rebuild  # same, but print full compiler / tool command lines
 ```
@@ -400,6 +401,16 @@ bin/mkfb --min-ok -o path/to/out.fb
 
 `make` also generates `examples/min_ok.fb` and `test/cases/flvm/001_min_ok/min_ok.fb`.
 
+Compiled bytecode for test programs is cached under `bin/test-fb/`, preserving the
+`test/cases/` subdirectory layout. The cache is explicit: Make does not compare the
+`flc` timestamp with cached bytecode. Rebuilding `flc` through Make automatically
+runs `clean-fb`; if `flc` is rebuilt outside Make, run `make clean-fb` yourself.
+`run_tests -b` bypasses the FB cache for the selected tests and recompiles their
+bytecode. `make clean-fb` removes all `.fb` files recursively from `bin/test-fb/`
+without deleting native test objects or launchers. Native C test objects are cached
+under `bin/test-obj/`; compiled test launchers are cached under
+`bin/test-cc/<build-config>/`. `make clean` removes both caches along with `bin/`.
+
 ## `run_tests`
 
 C runner — no Node.js. Scans `test/cases/<suite>/<id>_*/case.toml`.
@@ -415,6 +426,9 @@ bin/run_tests schedule -v -e # scheduler regressions
 bin/run_tests sync -v -e     # synchronization primitives
 bin/run_tests e2e[1-7] flc -v -e
 bin/run_tests -w 20          # wrap progress dots (default: 40 per line)
+bin/run_tests flvm[229] -b   # force fresh FlatL bytecode for selected tests
+bin/run_tests flvm[229] -c   # force fresh native test launcher / C objects
+bin/run_tests flvm[229] -b -c # force both FB and native C rebuilds
 ```
 
 Progress prints `;` for the first successful test in each selected suite, then `.` for subsequent successful tests; `F` marks failures and `s` marks skips. The first-success marker makes suite boundaries visible in compact output. Successful-test markers alternate green/cyan by suite: the first selected suite is green, the next cyan, then green/cyan in turn. This also applies without `-e`, even though suite headings are only shown with `-e`. ANSI colors are enabled only when stdout is a terminal; they are disabled when `NO_COLOR` is set or `TERM=dumb`. After every **N** progress characters (see **`-w` / `--progress-width`**, default **40**) a line ends with **`(run/total)`**, same idea as `sside`’s `node/run_tests.js`.
@@ -447,6 +461,13 @@ bin/run_tests bench --categ=bench   # suite + category
 
 ### Options
 
+- **`-b`** — bypass the test bytecode cache for selected cases. Test launchers receive
+  `FLAT_RUN_TESTS_NO_FB_CACHE=1` and should compile their `.fl` source directly.
+- **`-c`** — bypass native C object/launcher caches for selected cases. Test launchers
+  receive `FLAT_RUN_TESTS_NO_CC_CACHE=1` and should force their native build (for
+  example, with `make -B`). Both caches are enabled by default.
+
+
 | Flag | Effect |
 |------|--------|
 | `--categ=TAG[,TAG…]` | Only cases whose `categ` is listed (`all` = every category) |
@@ -455,6 +476,8 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-t` / `--time` | With **`-e`**: ` time_ms …`; footer **Total tests time:** always |
 | `--list` | List each suite, case count, id range; exit without running |
 | `-w N` | Max `.` / `F` characters per line before wrapping (compact mode, no **`-e`**) |
+| `-b` | Bypass FB cache for selected tests; rebuild their FlatL bytecode |
+| `-c` | Bypass native C object/launcher cache for selected tests |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |
 
 **`make test` vs `make test-flatl`**

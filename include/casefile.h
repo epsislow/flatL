@@ -96,6 +96,8 @@ typedef struct {
 typedef struct {
     int inject_tool_time;
     int measure;
+    int no_fb_cache;
+    int no_cc_cache;
     char *captured_output;
     size_t captured_output_size;
 } FlatCaseRunOptions;
