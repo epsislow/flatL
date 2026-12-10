@@ -1,0 +1,19 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (id INTEGER, name TEXT)')
+
+  insert = dbsl.prepare(db, 'INSERT INTO users VALUES (?, ?)')
+  dbsl.bind(insert, 1, 1)
+  dbsl.bind(insert, 2, 'Ada')
+  dbsl.step(insert)
+  dbsl.finalize(insert)
+
+  query = dbsl.prepare(db, 'SELECT id, name FROM users')
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  io.outln(dbsl.column(query, 1))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  OK

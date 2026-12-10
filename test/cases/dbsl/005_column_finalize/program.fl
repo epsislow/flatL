@@ -1,0 +1,20 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, "SELECT 42, 3.5, 'hello', NULL, X'0001FF'")
+  row = dbsl.step(stmt)
+  n = dbsl.column(stmt, 0)
+  f = dbsl.column(stmt, 1)
+  s = dbsl.column(stmt, 2)
+  nil = dbsl.column(stmt, 3)
+  blob = dbsl.column(stmt, 4)
+  dbsl.finalize(stmt)
+  dbsl.close(db)
+  io.outln(n)
+  io.outln(f)
+  io.outln(s)
+  io.outln(nil)
+  io.outln(str.len(blob))
+  io.outln('dbsl-column-finalize-ok')
+  OK

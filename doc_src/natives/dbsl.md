@@ -26,7 +26,23 @@ Executes one or more SQL statements without returning rows and returns `true` on
 
 ### `dbsl.prepare(db, sql)`
 
-Compiles a single SQL statement and returns a numeric statement handle. Multiple SQL statements in one `prepare` call are rejected. Binding parameters, stepping through rows, reading columns, and explicit finalization are added in subsequent stages. Any statement still active when the VM terminates is finalized automatically. A connection with active statements cannot be explicitly closed until those statements are finalized.
+Compiles a single SQL statement and returns a numeric statement handle. Multiple SQL statements in one `prepare` call are rejected. A prepared statement can be parameterized with `bind`, executed with `step`, read with `column`, and released with `finalize`. Any statement still active when the VM terminates is finalized automatically. A connection with active statements cannot be explicitly closed until those statements are finalized.
+
+### `dbsl.bind(stmt, index, value)`
+
+Binds a FlatL value to a SQLite parameter. Parameter indexes are **one-based**, matching SQLite. Supported values are `null`, booleans (bound as integer 0/1), numbers (integer storage is bound as a 64-bit integer; decimal storage as REAL), and strings (bound as TEXT). Lists, objects, and file values are rejected. Returns `true` on success.
+
+### `dbsl.step(stmt)`
+
+Advances a prepared statement. Returns `true` when a row is available and `false` when the statement reaches `SQLITE_DONE`. SQLite errors cause a native panic. Call `step` again to advance to the next row; there is no implicit reset after completion.
+
+### `dbsl.column(stmt, index)`
+
+Reads a column from the current row. Column indexes are **zero-based**. SQLite `NULL` maps to FlatL `null`, INTEGER and REAL map to numbers, and TEXT and BLOB map to binary-safe FlatL strings. Large strings are stored in the VM string pool. A column should be read after `step` returns `true`.
+
+### `dbsl.finalize(stmt)`
+
+Finalizes a prepared statement and returns `true`. Reusing a finalized or invalid statement handle causes a native panic. Finalizing does not commit or roll back a transaction.
 
 Connections belong to the VM that opened them. Any connection still open when that VM terminates is closed automatically. Handles are not portable between VMs.
 
@@ -41,4 +57,4 @@ use native dbsl
   OK
 ```
 
-This stage implements connection open/close, SQL execution, and statement preparation. Binding, stepping, column access, and explicit finalization are subsequent work.
+This stage implements connection management, SQL execution, prepared statements, parameter binding, row stepping, column access, and explicit statement finalization.

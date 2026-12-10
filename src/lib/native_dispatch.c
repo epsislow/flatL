@@ -26,6 +26,10 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBSL_CLOSE) return flat_native_dbsl_close(ctx);
     if (id == FLAT_NATIVE_DBSL_EXEC) return flat_native_dbsl_exec(ctx);
     if (id == FLAT_NATIVE_DBSL_PREPARE) return flat_native_dbsl_prepare(ctx);
+    if (id == FLAT_NATIVE_DBSL_BIND) return flat_native_dbsl_bind(ctx);
+    if (id == FLAT_NATIVE_DBSL_STEP) return flat_native_dbsl_step(ctx);
+    if (id == FLAT_NATIVE_DBSL_COLUMN) return flat_native_dbsl_column(ctx);
+    if (id == FLAT_NATIVE_DBSL_FINALIZE) return flat_native_dbsl_finalize(ctx);
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
     if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);

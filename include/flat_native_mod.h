@@ -512,3 +512,7 @@ int flat_native_dbsl_open(FlatNativeCtx *ctx);
 int flat_native_dbsl_close(FlatNativeCtx *ctx);
 int flat_native_dbsl_exec(FlatNativeCtx *ctx);
 int flat_native_dbsl_prepare(FlatNativeCtx *ctx);
+int flat_native_dbsl_bind(FlatNativeCtx *ctx);
+int flat_native_dbsl_step(FlatNativeCtx *ctx);
+int flat_native_dbsl_column(FlatNativeCtx *ctx);
+int flat_native_dbsl_finalize(FlatNativeCtx *ctx);

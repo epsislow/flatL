@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 4
+desc = "bind values and step a prepared insert"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbsl-bind-step-ok"

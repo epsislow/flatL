@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 5
+desc = "read SQLite column types and finalize statements"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbsl-column-finalize-ok"

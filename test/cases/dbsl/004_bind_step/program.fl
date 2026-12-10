@@ -1,0 +1,19 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE items (id INTEGER, name TEXT, enabled INTEGER)')
+  stmt = dbsl.prepare(db, 'INSERT INTO items VALUES (?, ?, ?)')
+  dbsl.bind(stmt, 1, 7)
+  dbsl.bind(stmt, 2, 'seven')
+  dbsl.bind(stmt, 3, true)
+  row = dbsl.step(stmt)
+  dbsl.finalize(stmt)
+  query = dbsl.prepare(db, 'SELECT id FROM items')
+  row = dbsl.step(query)
+  id = dbsl.column(query, 0)
+  dbsl.finalize(query)
+  dbsl.close(db)
+  io.outln(id)
+  io.outln('dbsl-bind-step-ok')
+  OK
