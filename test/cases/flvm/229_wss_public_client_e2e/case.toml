@@ -5,3 +5,6 @@ kind = "exec"
 cmd = "{root}/test/cases/flvm/229_wss_public_client_e2e/run.sh {root} {tmp}"
 expect_exit = 0
 stdout_contains = "WSS_PUBLIC_CLIENT_OK"
+
+[env]
+FLAT_WSS229_VERBOSE = "1"
