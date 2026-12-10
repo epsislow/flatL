@@ -3035,18 +3035,19 @@ int flat_runtime_event_subscribe_handler_config(FlatRuntime *runtime, uint64_t s
     }
     if (bi >= bc->block_count || expected != bound_arg_count + 1 ||
         strlen(handler_label) >= sizeof sub->handler_label) return -2;
-    {
-        FlatBytecode bytecode_copy;
-        memset(&bytecode_copy, 0, sizeof bytecode_copy);
-        if (!bc->data || bc->size == 0 || flat_fb_load_buffer(bc->data, bc->size, &bytecode_copy) != 0)
-            return -1;
-        /* Ownership is transferred to the subscription after it is created. */
-        sub = (FlatRuntimeEventSubscription *)calloc(1, sizeof *sub);
-        if (!sub) { flat_fb_free(&bytecode_copy); return -1; }
-        sub->handler_bytecode = bytecode_copy;
-        sub->owns_handler_bytecode = 1;
-        sub->handler_bc = &sub->handler_bytecode;
+    /* FlatBytecode is a large structure (currently ~1.8 MiB). Subscriptions
+     * may be created by pthread-backed runtime workers whose stacks are much
+     * smaller than the main thread stack, so never place a FlatBytecode value
+     * on this function's stack. The subscription itself is heap allocated. */
+    sub = (FlatRuntimeEventSubscription *)calloc(1, sizeof *sub);
+    if (!sub) return -1;
+    if (!bc->data || bc->size == 0 ||
+        flat_fb_load_buffer(bc->data, bc->size, &sub->handler_bytecode) != 0) {
+        free(sub);
+        return -1;
     }
+    sub->owns_handler_bytecode = 1;
+    sub->handler_bc = &sub->handler_bytecode;
     if (bound_arg_count) {
         copy_coll = flat_coll_create();
         copy_pool = flat_pool_create();
