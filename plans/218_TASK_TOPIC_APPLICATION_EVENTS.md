@@ -1,6 +1,6 @@
 # Task topic application events (`task.topic`)
 
-**Status:** proposed — design agreed in conversation; not implemented.  
+**Status:** implemented — initial implementation delivered in stage793; concurrency and lifecycle hardening delivered in stage794.  
 **Related:** [66 — Event-driven Task Dispatch and Host Event Sources](66_EVENT_DRIVEN_TASKS_AND_EVENT_SOURCES.md) (generic broker + `task.spawnFor()`).  
 **Module:** `task` only (no separate `event` module).
 
@@ -103,7 +103,7 @@ use native task
 
 Invalid names → `task.createEvent.name` (or shared `task.topic.name`).
 
-Unknown topic → `task.topic.unknown`. Unknown / uncreated event → `task.event.unknown`. Closed topic/event → TBD (`task.topic.closed` / `task.event.closed`). See §11.
+Unknown topic → `task.topic.unknown`. Unknown / uncreated event → `task.event.unknown`. Closed topic/event → `task.topic.closed` / `task.event.closed` (implemented).
 
 ## 5. Topic lifecycle
 
@@ -136,7 +136,7 @@ Reuse broker defaults for `task.spawnFor()`:
 
 Multiple `spawnFor` registrations on the same `(topicId, 'task.topic', eventName)` are allowed (fan-out), unlike MQ v1 (one `message` subscription per queue).
 
-## 8. Implementation outline
+## 8. Implementation architecture
 
 1. **`FlatRuntime` state:** table of topics (id, closed, list of event records: name, closed).
 2. **`mod_task.c`:** natives `createTopic`, `createEvent`, `emit`, `closeEvent`, `closeTopic`; validate names; bridge to `flat_runtime_event_publish`.
@@ -169,7 +169,7 @@ Multiple `spawnFor` registrations on the same `(topicId, 'task.topic', eventName
   - serial vs parallel options
   - overflow `error` / `wait` with bounded queue
 
-## 11. Agreed decisions (pre-implementation)
+## 11. Agreed decisions (implemented contract)
 
 ### Registration and panics
 
@@ -226,3 +226,30 @@ Deliver docs + at least one smoke check that FLEditor can read topic/subscriptio
 ---
 
 **Summary:** Anonymous **`topicId`**, many **`eventName`** strings per topic, fixed kind **`'task.topic'`**, **`task.emit`** + existing **`task.spawnFor`** — application events without reserved names, isolated from `socket` / `mq` / `uiweb` by the broker tuple.
+
+## 13. Implementation and hardening record
+
+The v1 API and broker integration are implemented. The public API remains unchanged:
+`task.createTopic()`, `task.createEvent()`, `task.emit()`, `task.closeEvent()`,
+`task.closeTopic()`, and the existing `task.spawnFor()` subscription contract.
+
+Stage794 hardening:
+
+- Topic/Event validation and handler-subscription insertion now share the runtime
+  scheduler mutex. A `spawnFor` racing with `closeEvent`/`closeTopic` is therefore
+  either registered before close and cancelled by it, or rejected after close.
+- Topic validation and broker fan-out now occur in the same scheduler-mutex
+  critical section. An `emit` racing with close is either published before the
+  close transition or rejected after it; it cannot publish into a closed event.
+- `closeEvent` and `closeTopic` mark matching broker subscriptions cancelled
+  while still holding the same mutex used to mark the Topic/Event closed. The
+  scheduler reaper discards queued events and retains already-dispatched handler
+  tasks until they finish.
+- Event-name validation is explicitly ASCII and locale-independent.
+- Topic creation and event registration reject admission after runtime shutdown
+  has started.
+
+Additional regression coverage includes emit-after-close, spawn-after-close,
+non-ASCII event names, graceful close of one Event, and native concurrent races
+between subscribe/emit and close. The native race test performs 64 subscribe/close
+races and 64 emit/close races per run.

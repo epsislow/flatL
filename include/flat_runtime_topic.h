@@ -12,6 +12,9 @@ struct FlatFileTable;
 #define FLAT_RUNTIME_TOPIC_KIND "task.topic"
 #define FLAT_RUNTIME_TOPIC_NAME_MAX 32
 #define FLAT_RUNTIME_TOPIC_MAX_CREATED 8192
+/* Private return-code bridge between the generic event broker and task.topic. */
+#define FLAT_RUNTIME_TOPIC_BROKER_ERROR(status) (-100 - (int)(status))
+#define FLAT_RUNTIME_TOPIC_BROKER_STATUS(rc) (-100 - (int)(rc))
 
 typedef enum FlatRuntimeTopicStatus {
     FLAT_RUNTIME_TOPIC_OK = 0,
@@ -39,6 +42,9 @@ int flat_runtime_topic_create_event(FlatRuntime *runtime, uint64_t topic_id,
 
 int flat_runtime_topic_validate_subscribe(FlatRuntime *runtime, uint64_t topic_id,
                                           const char *event_name);
+/* Internal variant: caller must hold the runtime scheduler mutex. */
+int flat_runtime_topic_validate_subscribe_locked(FlatRuntime *runtime, uint64_t topic_id,
+                                                 const char *event_name);
 
 int flat_runtime_topic_emit(FlatRuntime *runtime, uint64_t topic_id, const char *event_name,
                             const FlatValue *value, FlatCollectionPool *source_coll,

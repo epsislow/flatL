@@ -217,6 +217,8 @@ int flat_runtime_workers_join(FlatRuntime *runtime);
  * work (DRAIN) or no nonterminal work (CANCEL) remains. COMPLETE is not a join. */
 FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime);
 FlatRuntimeLifecycle flat_runtime_lifecycle(FlatRuntime *runtime);
+/* Internal variant: caller must hold scheduler_mutex. */
+FlatRuntimeLifecycle flat_runtime_lifecycle_locked(FlatRuntime *runtime);
 
 /*
  * Destroy an idle runtime with no registered tasks or Channels. Returns 0 on

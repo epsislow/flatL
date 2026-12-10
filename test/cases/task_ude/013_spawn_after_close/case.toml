@@ -1,0 +1,7 @@
+suite = "task_ude"
+id = 13
+desc = "task.spawnFor rejects an event after task.closeEvent"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/ude_spawn_closed.fb {root}/test/cases/task_ude/013_spawn_after_close/program.fl && make -s test-task-ude-spawn-closed TEST_BIN={tmp}/ude_spawn_closed_test && {tmp}/ude_spawn_closed_test {tmp}/ude_spawn_closed.fb"
+expect_exit = 0
+stdout_contains = "task-ude-spawn-closed-ok"

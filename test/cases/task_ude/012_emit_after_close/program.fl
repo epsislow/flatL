@@ -1,0 +1,12 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'ready')
+  task.spawnFor(topicId, 'task.topic', 'ready', #onReady)
+  task.closeEvent(topicId, 'ready')
+  task.emit(topicId, 'ready', 1)
+  OK
+
+#onReady(payload)
+  OK

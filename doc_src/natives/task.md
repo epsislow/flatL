@@ -382,7 +382,13 @@ use native math
 ```
 
 Use `task.cancelFor()` / `task.closeEvent()` / `task.closeTopic()` for the same
-graceful shutdown semantics as host event sources.
+graceful shutdown semantics as host event sources. Topic registration,
+subscription admission, event publication, and close transitions are serialized
+by the runtime scheduler lock. If `spawnFor()` or `emit()` races with a close,
+it takes effect before the close boundary or is rejected after it; it cannot
+register a new listener or enqueue a new event after the event/topic is closed.
+Queued events are discarded at close, while handler tasks already dispatched
+are allowed to finish.
 
 Resource introspection: `mem.infoResId(topicId, 'task.topic')` returns
 `live`, `closed`, or `unknown` (see [`mem.md`](./mem.md)).
@@ -404,8 +410,9 @@ use native task
 
 ### `task.createEvent(topicId, eventName)`
 
-Registers `eventName` on `topicId`. Names are **1–32** characters, must start
-with a letter, and may contain letters, digits, `.`, `_`, and `-`.
+Registers `eventName` on `topicId`. Names are **1–32 ASCII characters**, must
+start with an ASCII letter (`A–Z` or `a–z`), and may contain ASCII letters,
+digits, `.`, `_`, and `-`.
 
 ```flat
 use native task

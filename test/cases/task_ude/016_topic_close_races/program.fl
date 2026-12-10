@@ -1,0 +1,7 @@
+use native task
+
+#main
+  OK
+
+#onEvent(payload)
+  OK

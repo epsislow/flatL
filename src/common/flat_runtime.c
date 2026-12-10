@@ -2972,6 +2972,18 @@ int flat_runtime_event_subscribe_handler_config(FlatRuntime *runtime, uint64_t s
         runtime_unlock(runtime);
         goto fail_sub;
     }
+    /* Topic validation and broker insertion share scheduler_mutex. This makes
+     * spawnFor linearizable with closeEvent/closeTopic: either the subscription
+     * is visible before close (and is cancelled by it), or it is rejected. */
+    if (strcmp(source_kind, FLAT_RUNTIME_TOPIC_KIND) == 0) {
+        int topic_status = flat_runtime_topic_validate_subscribe_locked(runtime, source_id,
+                                                                        event_name);
+        if (topic_status != FLAT_RUNTIME_TOPIC_OK) {
+            runtime_unlock(runtime);
+            runtime_event_subscription_destroy(sub);
+            return FLAT_RUNTIME_TOPIC_BROKER_ERROR(topic_status);
+        }
+    }
     /* MQ is a queue-backed event source, not a generic publish/copy source.
      * V1 admits exactly one message subscription per queue so delivery
      * ownership remains unambiguous while ACK/NACK is tied to one consumer. */
@@ -3104,6 +3116,24 @@ size_t flat_runtime_event_count_subscriptions(FlatRuntime *runtime, uint64_t sou
     return count;
 }
 
+int flat_runtime_event_cancel_matching_locked(FlatRuntime *runtime, uint64_t source_id,
+                                              const char *source_kind,
+                                              const char *event_name) {
+    FlatRuntimeEventSubscription *sub;
+    if (!runtime || source_id == 0 || !source_kind) return -1;
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        if (sub->source_id != source_id || strcmp(sub->source_kind, source_kind) != 0)
+            continue;
+        if (event_name && strcmp(sub->event_name, event_name) != 0) continue;
+        sub->cancel_requested = 1;
+    }
+    return 0;
+}
+
+void flat_runtime_event_wake_scheduler(FlatRuntime *runtime) {
+    if (runtime) (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+}
+
 int flat_runtime_event_cancel_matching(FlatRuntime *runtime, uint64_t source_id,
                                        const char *source_kind, const char *event_name) {
     FlatEventSubscriptionId *ids = NULL;
@@ -3231,6 +3261,16 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
           strcmp(event_name, "close") == 0)) {
         runtime_unlock(runtime);
         return -1;
+    }
+    /* task.topic lifecycle validation and fan-out are one critical section.
+     * A close cannot slip between validation and queue publication. */
+    if (strcmp(source_kind, FLAT_RUNTIME_TOPIC_KIND) == 0) {
+        int topic_status = flat_runtime_topic_validate_subscribe_locked(runtime, source_id,
+                                                                        event_name);
+        if (topic_status != FLAT_RUNTIME_TOPIC_OK) {
+            runtime_unlock(runtime);
+            return FLAT_RUNTIME_TOPIC_BROKER_ERROR(topic_status);
+        }
     }
     if ((strcmp(source_kind, "socket") == 0 || strcmp(source_kind, "uiweb") == 0) &&
         strcmp(event_name, "close") == 0) {
@@ -3748,6 +3788,12 @@ FlatRuntimeLifecycle flat_runtime_lifecycle(FlatRuntime *runtime) {
     state = runtime->lifecycle;
     runtime_unlock(runtime);
     return state;
+}
+
+FlatRuntimeLifecycle flat_runtime_lifecycle_locked(FlatRuntime *runtime) {
+    if (!runtime) return (FlatRuntimeLifecycle)0;
+    runtime_refresh_lifecycle_locked(runtime);
+    return runtime->lifecycle;
 }
 
 int flat_runtime_run(FlatRuntime *runtime, const FlatBytecode *bc,
@@ -4430,9 +4476,13 @@ static int runtime_task_native_spawn_for(void *user, uint64_t parent_id, const F
         return -1;
     }
     runtime_unlock(runtime);
-    return flat_runtime_event_subscribe_handler_config(runtime, source_id, source_kind, event_name,
-        bc, handler_label, args, arg_count, source_coll, source_pool, source_files,
-        options, out_subscription_id);
+    {
+        int rc = flat_runtime_event_subscribe_handler_config(runtime, source_id, source_kind,
+            event_name, bc, handler_label, args, arg_count, source_coll, source_pool,
+            source_files, options, out_subscription_id);
+        if (rc <= -100) return -20 - FLAT_RUNTIME_TOPIC_BROKER_STATUS(rc);
+        return rc;
+    }
 }
 
 static int runtime_task_native_topic_create(void *user, uint64_t task_id, uint64_t *out_topic_id) {

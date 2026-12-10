@@ -1,0 +1,7 @@
+suite = "task_ude"
+id = 14
+desc = "task.createEvent enforces the documented ASCII event-name alphabet"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/ude_non_ascii.fb {root}/test/cases/task_ude/014_non_ascii_event_name/program.fl && make -s test-task-ude-invalid-name TEST_BIN={tmp}/ude_non_ascii_test && {tmp}/ude_non_ascii_test {tmp}/ude_non_ascii.fb"
+expect_exit = 0
+stdout_contains = "task-ude-invalid-name-ok"

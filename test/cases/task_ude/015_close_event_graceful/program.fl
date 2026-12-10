@@ -1,0 +1,23 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'work')
+  task.createEvent(topicId, 'started')
+  options = { mode: 'serial' }
+  task.spawnFor(topicId, 'task.topic', 'work', #onWork, options, topicId)
+  task.spawnFor(topicId, 'task.topic', 'started', #onStarted, topicId)
+  task.emit(topicId, 'work', 1)
+  task.emit(topicId, 'work', 2)
+  OK
+
+#onWork(payload, topicId)
+  task.emit(topicId, 'started', payload)
+  task.sleep(30)
+  io.outln(payload)
+  OK
+
+#onStarted(payload, topicId)
+  task.closeEvent(topicId, 'work')
+  io.outln('closed')
+  OK

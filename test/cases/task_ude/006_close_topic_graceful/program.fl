@@ -3,14 +3,20 @@ use native task
 #main
   topicId = task.createTopic()
   task.createEvent(topicId, 'work')
-  task.spawnFor(topicId, 'task.topic', 'work', #onWork, 'tag')
+  task.createEvent(topicId, 'started')
+  task.spawnFor(topicId, 'task.topic', 'work', #onWork, topicId)
+  task.spawnFor(topicId, 'task.topic', 'started', #onStarted, topicId)
   task.emit(topicId, 'work', 1)
-  task.sleep(1)
-  task.closeTopic(topicId)
-  io.outln('closed')
+  task.emit(topicId, 'work', 2)
   OK
 
-#onWork(payload, tag)
+#onWork(payload, topicId)
+  task.emit(topicId, 'started', payload)
   task.sleep(20)
   io.outln('handler-done')
+  OK
+
+#onStarted(payload, topicId)
+  task.closeTopic(topicId)
+  io.outln('closed')
   OK

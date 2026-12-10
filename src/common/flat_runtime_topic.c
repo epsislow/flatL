@@ -1,7 +1,6 @@
 #include "flat_runtime_topic.h"
 #include "flat_runtime_event.h"
 
-#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,10 +56,16 @@ int flat_runtime_topic_validate_name(const char *name) {
     if (!name) return -1;
     len = strlen(name);
     if (len == 0 || len > FLAT_RUNTIME_TOPIC_NAME_MAX) return -1;
-    if (!isalpha((unsigned char)name[0])) return -1;
+    {
+        unsigned char first = (unsigned char)name[0];
+        if (!((first >= 'A' && first <= 'Z') ||
+              (first >= 'a' && first <= 'z'))) return -1;
+    }
     for (i = 1; i < len; i++) {
         unsigned char c = (unsigned char)name[i];
-        if (isalnum(c) || c == '.' || c == '_' || c == '-') continue;
+        int alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        int digit = c >= '0' && c <= '9';
+        if (alpha || digit || c == '.' || c == '_' || c == '-') continue;
         return -1;
     }
     return 0;
@@ -70,9 +75,11 @@ int flat_runtime_topic_create(FlatRuntime *runtime, uint64_t *out_topic_id) {
     struct FlatRuntimeTopicRegistry *reg;
     FlatRuntimeTopic *topic;
     if (!runtime || !out_topic_id) return FLAT_RUNTIME_TOPIC_RUNTIME;
-    if (flat_runtime_lifecycle(runtime) != FLAT_RUNTIME_RUNNING)
-        return FLAT_RUNTIME_TOPIC_RUNTIME;
     flat_runtime_scheduler_lock(runtime);
+    if (flat_runtime_lifecycle_locked(runtime) != FLAT_RUNTIME_RUNNING) {
+        flat_runtime_scheduler_unlock(runtime);
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    }
     reg = runtime_topics(runtime);
     if (!reg) {
         flat_runtime_scheduler_unlock(runtime);
@@ -103,6 +110,10 @@ int flat_runtime_topic_create_event(FlatRuntime *runtime, uint64_t topic_id,
     if (!runtime || flat_runtime_topic_validate_name(event_name) != 0)
         return FLAT_RUNTIME_TOPIC_INVALID_NAME;
     flat_runtime_scheduler_lock(runtime);
+    if (flat_runtime_lifecycle_locked(runtime) != FLAT_RUNTIME_RUNNING) {
+        flat_runtime_scheduler_unlock(runtime);
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    }
     topic = topic_find_locked(runtime, topic_id);
     if (!topic) {
         flat_runtime_scheduler_unlock(runtime);
@@ -128,63 +139,52 @@ int flat_runtime_topic_create_event(FlatRuntime *runtime, uint64_t topic_id,
     return FLAT_RUNTIME_TOPIC_OK;
 }
 
-int flat_runtime_topic_validate_subscribe(FlatRuntime *runtime, uint64_t topic_id,
-                                          const char *event_name) {
+int flat_runtime_topic_validate_subscribe_locked(FlatRuntime *runtime, uint64_t topic_id,
+                                                 const char *event_name) {
     FlatRuntimeTopic *topic;
     FlatRuntimeTopicEvent *event;
     if (!runtime || flat_runtime_topic_validate_name(event_name) != 0)
         return FLAT_RUNTIME_TOPIC_INVALID_NAME;
-    flat_runtime_scheduler_lock(runtime);
     topic = topic_find_locked(runtime, topic_id);
-    if (!topic) {
-        flat_runtime_scheduler_unlock(runtime);
-        return FLAT_RUNTIME_TOPIC_UNKNOWN_TOPIC;
-    }
-    if (topic->closed) {
-        flat_runtime_scheduler_unlock(runtime);
-        return FLAT_RUNTIME_TOPIC_CLOSED_TOPIC;
-    }
+    if (!topic) return FLAT_RUNTIME_TOPIC_UNKNOWN_TOPIC;
+    if (topic->closed) return FLAT_RUNTIME_TOPIC_CLOSED_TOPIC;
     event = topic_event_find(topic, event_name);
-    if (!event) {
-        flat_runtime_scheduler_unlock(runtime);
-        return FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT;
-    }
-    if (event->closed) {
-        flat_runtime_scheduler_unlock(runtime);
-        return FLAT_RUNTIME_TOPIC_CLOSED_EVENT;
-    }
-    flat_runtime_scheduler_unlock(runtime);
+    if (!event) return FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT;
+    if (event->closed) return FLAT_RUNTIME_TOPIC_CLOSED_EVENT;
     return FLAT_RUNTIME_TOPIC_OK;
+}
+
+int flat_runtime_topic_validate_subscribe(FlatRuntime *runtime, uint64_t topic_id,
+                                          const char *event_name) {
+    int rc;
+    if (!runtime) return FLAT_RUNTIME_TOPIC_RUNTIME;
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_runtime_topic_validate_subscribe_locked(runtime, topic_id, event_name);
+    flat_runtime_scheduler_unlock(runtime);
+    return rc;
 }
 
 int flat_runtime_topic_emit(FlatRuntime *runtime, uint64_t topic_id, const char *event_name,
                             const FlatValue *value, FlatCollectionPool *source_coll,
                             FlatStringPool *source_pool, struct FlatFileTable *source_files) {
-    FlatRuntimeTopicStatus check;
-    size_t subscribers;
     int publish_rc;
-
     if (!runtime || !value || !source_coll || !source_pool)
         return FLAT_RUNTIME_TOPIC_RUNTIME;
+    if (topic_id == 0) return FLAT_RUNTIME_TOPIC_UNKNOWN_TOPIC;
+    if (flat_runtime_topic_validate_name(event_name) != 0)
+        return FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT;
 
-    check = (FlatRuntimeTopicStatus)flat_runtime_topic_validate_subscribe(runtime, topic_id,
-                                                                          event_name);
-    if (check != FLAT_RUNTIME_TOPIC_OK) {
-        if (check == FLAT_RUNTIME_TOPIC_INVALID_NAME) return FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT;
-        return check;
-    }
-
-    subscribers =
-        flat_runtime_event_count_subscriptions(runtime, topic_id, FLAT_RUNTIME_TOPIC_KIND,
-                                               event_name);
-    if (subscribers == 0) return FLAT_RUNTIME_TOPIC_NO_SUBSCRIBER;
-
+    /* The broker validates the topic while holding scheduler_mutex and performs
+     * the fan-out before releasing it. This gives emit a single linearization
+     * point relative to closeEvent/closeTopic. */
     publish_rc = flat_runtime_event_publish(runtime, topic_id, FLAT_RUNTIME_TOPIC_KIND,
                                             event_name, value, source_coll, source_pool,
                                             source_files);
+    if (publish_rc <= -100) return FLAT_RUNTIME_TOPIC_BROKER_STATUS(publish_rc);
     if (publish_rc == -2) return FLAT_RUNTIME_TOPIC_BACKPRESSURE;
     if (publish_rc == -3) return FLAT_RUNTIME_TOPIC_OVERFLOW;
     if (publish_rc < 0) return FLAT_RUNTIME_TOPIC_RUNTIME;
+    if (publish_rc == 0) return FLAT_RUNTIME_TOPIC_NO_SUBSCRIBER;
     return FLAT_RUNTIME_TOPIC_OK;
 }
 
@@ -207,9 +207,10 @@ int flat_runtime_topic_close_event(FlatRuntime *runtime, uint64_t topic_id,
         return FLAT_RUNTIME_TOPIC_UNKNOWN_EVENT;
     }
     event->closed = 1;
+    rc = flat_runtime_event_cancel_matching_locked(runtime, topic_id,
+                                                   FLAT_RUNTIME_TOPIC_KIND, event_name);
     flat_runtime_scheduler_unlock(runtime);
-    rc = flat_runtime_event_cancel_matching(runtime, topic_id, FLAT_RUNTIME_TOPIC_KIND,
-                                            event_name);
+    flat_runtime_event_wake_scheduler(runtime);
     return rc == 0 ? FLAT_RUNTIME_TOPIC_OK : FLAT_RUNTIME_TOPIC_RUNTIME;
 }
 
@@ -226,8 +227,10 @@ int flat_runtime_topic_close_topic(FlatRuntime *runtime, uint64_t topic_id) {
     }
     topic->closed = 1;
     for (event = topic->events; event; event = event->next) event->closed = 1;
+    rc = flat_runtime_event_cancel_matching_locked(runtime, topic_id,
+                                                   FLAT_RUNTIME_TOPIC_KIND, NULL);
     flat_runtime_scheduler_unlock(runtime);
-    rc = flat_runtime_event_cancel_matching(runtime, topic_id, FLAT_RUNTIME_TOPIC_KIND, NULL);
+    flat_runtime_event_wake_scheduler(runtime);
     return rc == 0 ? FLAT_RUNTIME_TOPIC_OK : FLAT_RUNTIME_TOPIC_RUNTIME;
 }
 

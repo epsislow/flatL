@@ -1481,7 +1481,7 @@ test-task-ude-no-subscriber: $(FLVM_TEST_COMMON_OBJ)
 
 TASK_UDE_LINK = $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
-.PHONY: test-task-ude-fan-out test-task-ude-channel-handoff test-task-ude-mutex-serial test-task-ude-close-graceful test-task-ude-duplicate-event test-task-ude-overflow-error test-task-ude-spawn-unknown test-task-ude-invalid-name test-task-ude-cancel-for
+.PHONY: test-task-ude-fan-out test-task-ude-channel-handoff test-task-ude-mutex-serial test-task-ude-close-graceful test-task-ude-duplicate-event test-task-ude-overflow-error test-task-ude-spawn-unknown test-task-ude-invalid-name test-task-ude-emit-closed test-task-ude-spawn-closed test-task-ude-close-event-graceful test-task-ude-topic-close-races test-task-ude-cancel-for
 
 test-task-ude-fan-out: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
@@ -1514,6 +1514,22 @@ test-task-ude-spawn-unknown: $(FLVM_TEST_COMMON_OBJ)
 test-task-ude-invalid-name: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.createEvent.name"' -DHARNESS_PANIC_TAG='"task-ude-invalid-name-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-emit-closed: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.closed"' -DHARNESS_PANIC_TAG='"task-ude-emit-closed-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-spawn-closed: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.closed"' -DHARNESS_PANIC_TAG='"task-ude-spawn-closed-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
+
+test-task-ude-close-event-graceful: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/015_close_event_graceful/runtime_test.c $(TASK_UDE_LINK)
+
+test-task-ude-topic-close-races: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/016_topic_close_races/runtime_test.c $(TASK_UDE_LINK)
 
 test-task-ude-cancel-for: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)

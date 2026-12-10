@@ -144,6 +144,14 @@ size_t flat_runtime_event_count_subscriptions(FlatRuntime *runtime, uint64_t sou
  * When event_name is NULL, every subscription on source_id/source_kind is cancelled. */
 int flat_runtime_event_cancel_matching(FlatRuntime *runtime, uint64_t source_id,
                                        const char *source_kind, const char *event_name);
+/* Internal variant: caller must hold the runtime scheduler mutex. Marks matching
+ * subscriptions cancelled atomically with a source lifecycle transition. Queued
+ * nodes are reclaimed by the normal cancelled-subscription reaper. */
+int flat_runtime_event_cancel_matching_locked(FlatRuntime *runtime, uint64_t source_id,
+                                              const char *source_kind,
+                                              const char *event_name);
+/* Wake scheduler workers after a locked broker/source state transition. */
+void flat_runtime_event_wake_scheduler(FlatRuntime *runtime);
 
 #ifdef __cplusplus
 }

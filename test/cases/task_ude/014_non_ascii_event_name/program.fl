@@ -1,0 +1,6 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'café')
+  OK
