@@ -10,6 +10,9 @@ log() {
     *) printf '[wss229-shell] %s\n' "$1" >&2 ;;
   esac
 }
+diagnostic() {
+  printf '[wss229-error] %s\n' "$1" >&2
+}
 case "$(uname -s 2>/dev/null || echo unknown)" in
   MINGW*|MSYS*|CYGWIN*) echo "WSS_PUBLIC_CLIENT_OK (skipped on Windows shell)"; exit 0 ;;
 esac
@@ -34,7 +37,10 @@ else
   make -s TEST_BIN="$cc_rel" test-wss-native-client
 fi
 log "build: native WSS server helper ready"
-port=$("$cc_bin" --pick-port)
+if ! port=$("$cc_bin" --pick-port); then
+  diagnostic "native server helper could not allocate a loopback port"
+  exit 1
+fi
 log "server: selected port $port"
 "$cc_bin" --server-ping "$cert" "$key" "$port" >"$tmp/wss_native_server.log" 2>&1 &
 server_pid=$!
@@ -46,7 +52,11 @@ while [ "$i" -lt 100 ]; do
   if ! kill -0 "$server_pid" 2>/dev/null; then cat "$tmp/wss_native_server.log" >&2; exit 1; fi
   i=$((i + 1)); sleep 0.05
 done
-if ! grep -q WSS_NATIVE_SERVER_READY "$tmp/wss_native_server.log"; then cat "$tmp/wss_native_server.log" >&2; exit 1; fi
+if ! grep -q WSS_NATIVE_SERVER_READY "$tmp/wss_native_server.log"; then
+  diagnostic "native server did not become ready within 5 seconds"
+  cat "$tmp/wss_native_server.log" >&2
+  exit 1
+fi
 log "server: ready"
 log "client: flvm starting"
 flvm_debug_args=
@@ -59,10 +69,29 @@ esac
 # shellcheck disable=SC2086
 SSL_CERT_FILE="$cert" FLAT_TEST_WSS_PORT="$port" "$root/bin/flvm" $flvm_debug_args -r "$fb" >"$tmp/wss_public_client.log" 2>&1 || { log "client: flvm exited nonzero"; cat "$tmp/wss_public_client.log" >&2; cat "$tmp/wss_native_server.log" >&2; exit 1; }
 log "client: flvm exited successfully"
+set +e
 wait "$server_pid"
+server_rc=$?
+set -e
 trap - EXIT INT TERM
-grep -q WSS_NATIVE_SERVER_DONE "$tmp/wss_native_server.log"
+if [ "$server_rc" -ne 0 ]; then
+  diagnostic "native server exited with status $server_rc"
+  cat "$tmp/wss_native_server.log" >&2
+  cat "$tmp/wss_public_client.log" >&2
+  exit 1
+fi
+if ! grep -q WSS_NATIVE_SERVER_DONE "$tmp/wss_native_server.log"; then
+  diagnostic "native server exited without its completion marker"
+  cat "$tmp/wss_native_server.log" >&2
+  cat "$tmp/wss_public_client.log" >&2
+  exit 1
+fi
 log "server: completed"
-grep -q WSS_PUBLIC_CLIENT_OK "$tmp/wss_public_client.log"
+if ! grep -q WSS_PUBLIC_CLIENT_OK "$tmp/wss_public_client.log"; then
+  diagnostic "FLVM exited successfully but did not emit WSS_PUBLIC_CLIENT_OK"
+  cat "$tmp/wss_public_client.log" >&2
+  cat "$tmp/wss_native_server.log" >&2
+  exit 1
+fi
 log "assertions: client success marker found"
 cat "$tmp/wss_public_client.log"
