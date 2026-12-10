@@ -365,3 +365,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [216 — JWT Registered Claims Validation Hardening](216_JWT_CLAIMS_HARDENING.md): validates NumericDate and registered claims strictly, with bounded leeway, expected issuer/audience/subject policies and required-claim handling.
 - [217 — WASM Single-Thread Sync Test Build Isolation](217_WASM_SYNC_TEST_BUILD_FIX.md): isolates host-compiler synchronization-shim tests from JWT and TF-PSA-Crypto build dependencies, and removes an unused WebSocket link dependency from the runtime lifecycle test.
 - [219 — JWT HMAC Algorithm Conformance](219_JWT_HMAC_CONFORMANCE.md): adds fixed HS256/384/512 known-answer tokens, exact minimum-key checks, long-key pre-hashing coverage, and VM/Native parity validation.
+
+- [220 — Task subscription wait primitives](220_TASK_SUBSCRIPTION_WAITS.md): API and implementation plan for cooperative waitForStarted/Completed/All/Idle.

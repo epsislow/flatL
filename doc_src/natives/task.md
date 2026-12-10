@@ -55,6 +55,10 @@ for state/result inspection until runtime teardown.
 | `task.spawnForLimit(sourceId, sourceKind, eventName, #handler, mode, maxActive, ...)` | NUMBER — subscription ID | Compatibility form with dispatch mode and a maximum number of active handlers |
 | `task.stopFor(subscriptionId)` | BOOL — `true` | Immediately unregisters an idle subscription and discards its queued events; fails while dispatch/handlers are active |
 | `task.cancelFor(subscriptionId)` | BOOL — `true` | Stops future dispatch, discards queued events and lets already-active handlers finish |
+| `task.waitForStarted(sub, 'task.sub', count, timeoutMs?)` | BOOL | Waits until `count` handler tasks have started executing |
+| `task.waitForCompleted(sub, 'task.sub', count, timeoutMs?)` | BOOL | Waits until `count` started handler tasks have reached terminal states |
+| `task.waitForAll(sub, 'task.sub', timeoutMs?)` | BOOL | Waits for every delivery accepted before the call's watermark to settle |
+| `task.waitForIdle(sub, 'task.sub', idleMs, timeoutMs?)` | BOOL | Waits until queued and active work is empty and stays idle for `idleMs` |
 | `task.cancel(taskId)` | BOOL — `true` | Requests cooperative cancellation of one task; does not cancel siblings or its source subscription |
 | `task.shutdown()` | BOOL — `true` | Requests graceful shutdown of the entire runtime and its event subscriptions |
 | `task.createTopic()` | NUMBER — topic ID | Allocates an anonymous in-runtime application event source (`sourceKind` `task.topic`) |
@@ -326,6 +330,60 @@ the final active handler and any in-progress dispatch have drained.
 
 Use `stopFor` when the subscription is idle and can be removed immediately;
 use `cancelFor` when active handlers must be allowed to complete.
+
+### Waiting for subscription work
+
+The four `waitFor*` calls coordinate work created by one persistent `spawnFor`
+subscription. Pass the subscription ID and the explicit resource type `'task.sub'`.
+They return `true` when the requested condition is met and `false` when an
+optional timeout expires. Timeouts are milliseconds; omitting `timeoutMs`
+means there is no maximum wait. A timeout value of zero is also treated as no
+maximum wait. A timeout does not cancel the subscription, handlers, or queued
+events.
+
+- `task.waitForStarted(sub, 'task.sub', count, timeoutMs?)` uses a cumulative
+  per-subscription counter. A handler counts only when the scheduler begins
+  executing it; a handler merely queued or created does not count.
+- `task.waitForCompleted(sub, 'task.sub', count, timeoutMs?)` uses a cumulative
+  counter of started handlers that reached a terminal state. Normal completion,
+  failure, and cancellation all count as terminal completion.
+- `task.waitForAll(sub, 'task.sub', timeoutMs?)` captures a watermark on its
+  first invocation and waits until all deliveries accepted up to that sequence
+  have either completed or been discarded. Events published after the call do
+  not extend this wait. Parallel handlers may finish out of order; the runtime
+  does not release the waiter until the entire prefix is settled.
+- `task.waitForIdle(sub, 'task.sub', idleMs, timeoutMs?)` includes both queued
+  events and active handlers. It succeeds only when no dispatch is in progress,
+  the queue is empty, no handler is active, and that state has remained true for
+  `idleMs`. New activity restarts the quiet interval. `timeoutMs`, when supplied,
+  is a separate maximum total wait.
+
+All waits are cooperative scheduler waits, not OS-thread blocking or polling.
+They are cumulative for one subscription, which remains subscribed after a
+successful wait. A handler cannot wait on its own subscription with any `waitFor*` call;
+such calls are rejected to avoid self-dependency or deadlock.
+
+Example — publish a batch, wait for its handlers, then wait for a quiet window:
+
+```flat
+use native task
+
+#main
+  topic = task.createTopic()
+  task.createEvent(topic, 'command')
+  sub = task.spawnFor(topic, 'task.topic', 'command', #onCommand)
+  for i = 1 to 100
+    task.emit(topic, 'command', i)
+  next
+  task.waitForAll(sub, 'task.sub', 5000)
+  task.waitForIdle(sub, 'task.sub', 1000, 10000)
+  task.cancelFor(sub)
+  OK
+
+#onCommand(value)
+  process(value)
+  OK
+```
 
 ## Application topics (`task.topic`)
 

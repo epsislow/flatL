@@ -30,6 +30,13 @@ typedef struct FlatSyncWaitGroupResult {
 /* A native may request that the VM call a bytecode block and resume the
  * native's caller when that block returns normally. The VM owns the call
  * frame; the runtime owns the opaque continuation token. */
+typedef enum FlatTaskEventWaitKind {
+    FLAT_TASK_EVENT_WAIT_STARTED = 1,
+    FLAT_TASK_EVENT_WAIT_COMPLETED = 2,
+    FLAT_TASK_EVENT_WAIT_ALL = 3,
+    FLAT_TASK_EVENT_WAIT_IDLE = 4
+} FlatTaskEventWaitKind;
+
 typedef enum FlatTaskNativeContinuationKind {
     FLAT_TASK_NATIVE_CONTINUATION_NONE = 0,
     FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE = 1
@@ -67,6 +74,10 @@ typedef struct FlatTaskNativeBridge {
     int (*cancel_task)(void *user, uint64_t parent_id, uint64_t target_id);
     int (*shutdown)(void *user, uint64_t parent_id);
     int (*wait)(void *user, uint64_t waiter_id, uint64_t target_id);
+    /* event_wait: 0=condition met, 1=parked, 2=timeout, -1=invalid/error. */
+    int (*event_wait)(void *user, uint64_t task_id, uint64_t subscription_id,
+                      int wait_kind, uint64_t target, uint64_t idle_ms,
+                      uint64_t timeout_ms);
     int (*sleep)(void *user, uint64_t task_id, uint64_t delay_ms);
     int (*state)(void *user, uint64_t task_id, int *out_state);
     int (*result)(void *user, uint64_t task_id, FlatVmResult *out_result,

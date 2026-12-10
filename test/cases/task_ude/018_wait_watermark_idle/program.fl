@@ -1,0 +1,29 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'work')
+  options = { mode: 'parallel', maxActive: 3, queueCapacity: 16 }
+  sub = task.spawnFor(topicId, 'task.topic', 'work', #onWork, options)
+
+  task.emit(topicId, 'work', 30)
+  task.emit(topicId, 'work', 10)
+  task.emit(topicId, 'work', 20)
+  task.spawn(#lateEmit, topicId)
+
+  allDone = task.waitForAll(sub, 'task.sub', 1000)
+  io.outln('snapshot-ok')
+  idle = task.waitForIdle(sub, 'task.sub', 100, 2000)
+  io.outln('idle-ok')
+  task.cancelFor(sub)
+  OK
+
+#onWork(delay)
+  task.sleep(delay)
+  io.outln(delay)
+  OK
+
+#lateEmit(topicId)
+  task.sleep(50)
+  task.emit(topicId, 'work', 5)
+  OK

@@ -525,6 +525,10 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("task", "emit", "task.emit(topicId, eventName, value)"),
     META_SIG("task", "closeEvent", "task.closeEvent(topicId, eventName)"),
     META_SIG("task", "closeTopic", "task.closeTopic(topicId)"),
+    META_SIG("task", "waitForStarted", "task.waitForStarted(sub, 'task.sub', count, timeoutMs?)"),
+    META_SIG("task", "waitForCompleted", "task.waitForCompleted(sub, 'task.sub', count, timeoutMs?)"),
+    META_SIG("task", "waitForAll", "task.waitForAll(sub, 'task.sub', timeoutMs?)"),
+    META_SIG("task", "waitForIdle", "task.waitForIdle(sub, 'task.sub', idleMs, timeoutMs?)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -634,7 +638,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if ((id >= (uint16_t)FLAT_NATIVE_TASK_SPAWN && id <= (uint16_t)FLAT_NATIVE_CHANNEL_DESTROY) ||
         id == (uint16_t)FLAT_NATIVE_TASK_SLEEP ||
         (id >= (uint16_t)FLAT_NATIVE_TASK_CREATE_TOPIC &&
-         id <= (uint16_t)FLAT_NATIVE_TASK_CLOSE_TOPIC) ||
+         id <= (uint16_t)FLAT_NATIVE_TASK_WAIT_FOR_IDLE) ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {

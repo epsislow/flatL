@@ -533,6 +533,95 @@ int flat_native_task_cancel_for(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+static int task_event_wait_number(FlatNativeCtx *ctx, const char *expr,
+                                  uint64_t maximum, int allow_zero,
+                                  uint64_t *out_value) {
+    FlatValue value;
+    double number;
+    if (!ctx || !expr || !out_value || flat_native_parse_expr(ctx, expr, &value) != 0)
+        return -1;
+    if (value.tag != VAL_NUMBER) {
+        flat_value_release(ctx->coll, ctx->pool, &value);
+        return -1;
+    }
+    number = flat_number_as_f64(&value);
+    flat_value_release(ctx->coll, ctx->pool, &value);
+    if (!(number >= (allow_zero ? 0.0 : 1.0)) || number > (double)maximum ||
+        number != (double)(uint64_t)number) return -1;
+    *out_value = (uint64_t)number;
+    return 0;
+}
+
+static int task_event_wait_impl(FlatNativeCtx *ctx, FlatTaskEventWaitKind kind) {
+    char buf[FGIR_MAX_LINE];
+    char *parts[5];
+    FlatValue type_value;
+    char type_name[32];
+    uint64_t subscription_id = 0, target = 0, idle_ms = 0, timeout_ms = 0;
+    int count = 0, rc, expected_min, expected_max;
+    memset(&type_value, 0, sizeof type_value);
+    if (!ctx || !ctx->task_bridge || !ctx->task_bridge->event_wait || !ctx->inner ||
+        !ctx->out || !ctx->io_status || !ctx->pool || !ctx->coll)
+        return task_fail(ctx, "task.waitFor.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (task_split_spawn_args(buf, parts, 5, &count) != 0)
+        return task_fail(ctx, "task.waitFor.args");
+    expected_min = kind == FLAT_TASK_EVENT_WAIT_ALL ? 2 : 3;
+    expected_max = kind == FLAT_TASK_EVENT_WAIT_ALL ? 3 : 4;
+    if (count < expected_min || count > expected_max ||
+        task_parse_id(ctx, parts[0], &subscription_id) != 0 ||
+        flat_native_parse_rhs(ctx, parts[1], &type_value) != 0 ||
+        flat_value_get_cstr(&type_value, ctx->pool, type_name, sizeof type_name) != 0) {
+        flat_native_parse_rhs_release(ctx, &type_value);
+        return task_fail(ctx, "task.waitFor.args");
+    }
+    flat_native_parse_rhs_release(ctx, &type_value);
+    if (strcmp(type_name, "task.sub") != 0)
+        return task_fail(ctx, "task.waitFor.type");
+    if (kind == FLAT_TASK_EVENT_WAIT_STARTED || kind == FLAT_TASK_EVENT_WAIT_COMPLETED) {
+        if (task_event_wait_number(ctx, parts[2], 9007199254740991ULL, 0, &target) != 0)
+            return task_fail(ctx, "task.waitFor.count");
+        if (count == 4 && task_event_wait_number(ctx, parts[3], 604800000ULL, 1,
+                                                 &timeout_ms) != 0)
+            return task_fail(ctx, "task.waitFor.timeout");
+    } else if (kind == FLAT_TASK_EVENT_WAIT_ALL) {
+        if (count == 3 && task_event_wait_number(ctx, parts[2], 604800000ULL, 1,
+                                                 &timeout_ms) != 0)
+            return task_fail(ctx, "task.waitFor.timeout");
+    } else {
+        if (task_event_wait_number(ctx, parts[2], 604800000ULL, 1, &idle_ms) != 0)
+            return task_fail(ctx, "task.waitFor.idle");
+        if (count == 4 && task_event_wait_number(ctx, parts[3], 604800000ULL, 1,
+                                                 &timeout_ms) != 0)
+            return task_fail(ctx, "task.waitFor.timeout");
+    }
+    rc = ctx->task_bridge->event_wait(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                      subscription_id, (int)kind, target, idle_ms, timeout_ms);
+    if (rc < 0) return task_fail(ctx, "task.waitFor.invalid");
+    if (rc == 1) {
+        ctx->task_bridge->yield_requested = 1;
+        ctx->task_bridge->retry_requested = 1;
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc != 2);
+}
+
+int flat_native_task_wait_for_started(FlatNativeCtx *ctx) {
+    return task_event_wait_impl(ctx, FLAT_TASK_EVENT_WAIT_STARTED);
+}
+
+int flat_native_task_wait_for_completed(FlatNativeCtx *ctx) {
+    return task_event_wait_impl(ctx, FLAT_TASK_EVENT_WAIT_COMPLETED);
+}
+
+int flat_native_task_wait_for_all(FlatNativeCtx *ctx) {
+    return task_event_wait_impl(ctx, FLAT_TASK_EVENT_WAIT_ALL);
+}
+
+int flat_native_task_wait_for_idle(FlatNativeCtx *ctx) {
+    return task_event_wait_impl(ctx, FLAT_TASK_EVENT_WAIT_IDLE);
+}
+
 int flat_native_task_cancel(FlatNativeCtx *ctx) {
     uint64_t target_id;
     int rc;

@@ -115,6 +115,7 @@ typedef struct FlatRuntimeEventNode {
     FlatValue value;
     FlatCollectionPool *coll;
     FlatStringPool *pool;
+    uint64_t sequence;
     struct FlatRuntimeEventNode *next;
 } FlatRuntimeEventNode;
 
@@ -187,6 +188,13 @@ typedef struct FlatRuntimeEventSubscription {
     int source_closed;
     int cancel_requested;
     size_t active_handlers;
+    uint64_t accepted_sequence;
+    uint64_t dispatching_sequence;
+    uint64_t started_count;
+    uint64_t completed_count;
+    uint64_t settled_through;
+    uint64_t last_activity_ms;
+    size_t waiter_count;
     size_t max_active;
     size_t queue_capacity;
     FlatEventOverflowPolicy overflow_policy;
@@ -394,6 +402,14 @@ typedef struct FlatTaskRecord {
     int cancel_requested;
     FlatEventSubscriptionId event_subscription_id;
     int event_handler_accounted;
+    int event_handler_started;
+    uint64_t event_delivery_sequence;
+    uint64_t waiting_event_subscription_id;
+    int waiting_event_kind;
+    uint64_t waiting_event_target;
+    uint64_t waiting_event_watermark;
+    uint64_t waiting_event_idle_ms;
+    uint64_t waiting_event_deadline_ms;
     int history_recorded;
 #ifdef FLAT_WASM_BUILD
     uint8_t lifecycle_event_count;
@@ -964,6 +980,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
                                         size_t arg_count, FlatCollectionPool *source_coll,
                                         FlatStringPool *source_pool, FlatFileTable *source_files,
                                         FlatEventSubscriptionId event_subscription_id,
+                                        uint64_t event_delivery_sequence,
                                         int is_ui_task, FlatTaskId *out_id);
 static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
                                                         FlatTaskRecord *task);
@@ -1005,6 +1022,12 @@ static int runtime_task_native_shutdown(void *user, uint64_t parent_id);
 static int runtime_task_native_is_cancelled(void *user, uint64_t task_id);
 static int runtime_event_cancel_all(FlatRuntime *runtime);
 static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t target_id);
+static int runtime_task_native_event_wait(void *user, uint64_t task_id,
+                                          uint64_t subscription_id, int wait_kind,
+                                          uint64_t target, uint64_t idle_ms,
+                                          uint64_t timeout_ms);
+static void runtime_event_wake_waiters_locked(FlatRuntime *runtime,
+                                               FlatRuntimeEventSubscription *sub);
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms);
 static int runtime_task_native_state(void *user, uint64_t task_id, int *out_state);
 static int runtime_task_native_result(void *user, uint64_t task_id,
@@ -2636,6 +2659,77 @@ static void runtime_event_node_destroy(FlatRuntimeEventNode *node) {
     free(node);
 }
 
+static void runtime_event_discard_queue_locked(FlatRuntimeEventSubscription *sub) {
+    FlatRuntimeEventNode *node;
+    if (!sub) return;
+    node = sub->head;
+    sub->head = sub->tail = NULL;
+    sub->queued = 0;
+    while (node) {
+        FlatRuntimeEventNode *next = node->next;
+        runtime_event_node_destroy(node);
+        node = next;
+    }
+}
+
+/* Caller holds scheduler_mutex. A sequence is settled when it is no longer
+ * queued, being transferred to a handler task, or owned by a non-terminal task.
+ * Scanning the retained task records avoids allocating completion records and
+ * correctly handles parallel handlers that finish out of order. */
+static void runtime_event_advance_settled_locked(FlatRuntime *runtime,
+                                                  FlatRuntimeEventSubscription *sub) {
+    if (!runtime || !sub) return;
+    while (sub->settled_through < sub->accepted_sequence) {
+        uint64_t next_sequence = sub->settled_through + 1;
+        FlatRuntimeEventNode *node;
+        FlatTaskRecord *task;
+        int outstanding = 0;
+        if (sub->dispatching && sub->dispatching_sequence == next_sequence)
+            outstanding = 1;
+        for (node = sub->head; !outstanding && node; node = node->next)
+            if (node->sequence == next_sequence) outstanding = 1;
+        for (task = runtime->tasks; !outstanding && task; task = task->next) {
+            if (task->event_subscription_id == sub->id &&
+                task->event_delivery_sequence == next_sequence &&
+                !runtime_task_is_terminal(task)) outstanding = 1;
+        }
+        if (outstanding) break;
+        sub->settled_through = next_sequence;
+    }
+}
+
+/* Caller holds scheduler_mutex. Wake event waiters without discarding their
+ * wait descriptor; the native instruction retries and re-evaluates its exact
+ * predicate under this same lock. */
+static void runtime_event_wake_waiters_locked(FlatRuntime *runtime,
+                                               FlatRuntimeEventSubscription *sub) {
+    FlatTaskRecord *task;
+    if (!runtime || !sub) return;
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->state != FLAT_TASK_WAITING || task->cleanup_owned ||
+            task->waiting_event_subscription_id != sub->id) continue;
+        task->timer_waiting = 0;
+        task->wake_at_ms = 0;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+        (void)runtime_dispatch_wake_locked(runtime, task);
+    }
+}
+
+static void runtime_event_wait_clear_locked(FlatRuntimeEventSubscription *sub,
+                                             FlatTaskRecord *task) {
+    if (!task) return;
+    if (sub && task->waiting_event_subscription_id == sub->id && sub->waiter_count)
+        sub->waiter_count--;
+    task->waiting_event_subscription_id = 0;
+    task->waiting_event_kind = 0;
+    task->waiting_event_target = 0;
+    task->waiting_event_watermark = 0;
+    task->waiting_event_idle_ms = 0;
+    task->waiting_event_deadline_ms = 0;
+    task->timer_waiting = 0;
+    task->wake_at_ms = 0;
+}
+
 static void runtime_event_forget_open_locked(FlatRuntime *runtime, uint64_t source_id);
 
 /* WebSocket connections are created before FlatL can subscribe with
@@ -2658,8 +2752,14 @@ static int runtime_event_queue_open_replay_locked(FlatRuntime *runtime,
         runtime_event_node_destroy(node);
         return -1;
     }
+    if (sub->accepted_sequence == UINT64_MAX) {
+        runtime_event_node_destroy(node);
+        return -1;
+    }
+    node->sequence = ++sub->accepted_sequence;
     sub->head = sub->tail = node;
     sub->queued = 1;
+    sub->last_activity_ms = runtime_monotonic_ms();
     runtime_event_forget_open_locked(runtime, sub->source_id);
     return 0;
 }
@@ -2749,6 +2849,11 @@ static int runtime_event_queue_pending_socket_replay_locked(FlatRuntime *runtime
     }
     sub->head = node;
     sub->queued = keep;
+    for (node = sub->head; node; node = node->next) {
+        if (sub->accepted_sequence == UINT64_MAX) return -1;
+        node->sequence = ++sub->accepted_sequence;
+    }
+    if (keep) sub->last_activity_ms = runtime_monotonic_ms();
     if (strcmp(sub->event_name, "close") == 0) sub->source_closed = 1;
     if (runtime->pending_socket_event_count >= entry->count)
         runtime->pending_socket_event_count -= entry->count;
@@ -2864,6 +2969,7 @@ int flat_runtime_event_subscribe(FlatRuntime *runtime, uint64_t source_id,
     sub = (FlatRuntimeEventSubscription *)calloc(1, sizeof *sub);
     if (!sub) return -1;
     sub->source_id = source_id;
+    sub->last_activity_ms = runtime_monotonic_ms();
     sub->queue_capacity = FLAT_EVENT_DEFAULT_QUEUE_CAPACITY;
     sub->overflow_policy = FLAT_EVENT_OVERFLOW_WAIT;
     snprintf(sub->source_kind, sizeof sub->source_kind, "%s", source_kind);
@@ -2955,6 +3061,7 @@ int flat_runtime_event_subscribe_handler_config(FlatRuntime *runtime, uint64_t s
     if (!runtime_event_name_valid(source_kind, sizeof sub->source_kind) ||
         !runtime_event_name_valid(event_name, sizeof sub->event_name)) goto fail;
     sub->source_id = source_id;
+    sub->last_activity_ms = runtime_monotonic_ms();
     sub->dispatch_mode = options->mode;
     sub->max_active = options->mode == FLAT_EVENT_DISPATCH_SERIAL ? 1 : options->max_active;
     sub->queue_capacity = options->queue_capacity;
@@ -3126,6 +3233,11 @@ int flat_runtime_event_cancel_matching_locked(FlatRuntime *runtime, uint64_t sou
             continue;
         if (event_name && strcmp(sub->event_name, event_name) != 0) continue;
         sub->cancel_requested = 1;
+        if (!sub->dispatching && !sub->handler_dispatching)
+            runtime_event_discard_queue_locked(sub);
+        sub->last_activity_ms = runtime_monotonic_ms();
+        runtime_event_advance_settled_locked(runtime, sub);
+        runtime_event_wake_waiters_locked(runtime, sub);
     }
     return 0;
 }
@@ -3190,6 +3302,9 @@ int flat_runtime_event_cancel(FlatRuntime *runtime, FlatEventSubscriptionId subs
     } else {
         node = NULL;
     }
+    sub->last_activity_ms = runtime_monotonic_ms();
+    runtime_event_advance_settled_locked(runtime, sub);
+    runtime_event_wake_waiters_locked(runtime, sub);
     runtime_unlock(runtime);
     while (node) {
         FlatRuntimeEventNode *next = node->next;
@@ -3225,7 +3340,8 @@ static int runtime_event_prune_cancelled(FlatRuntime *runtime) {
         for (link = &runtime->event_subscriptions; *link; link = &(*link)->next) {
             FlatRuntimeEventSubscription *candidate = *link;
             if (candidate->cancel_requested && !candidate->dispatching &&
-                !candidate->handler_dispatching && candidate->active_handlers == 0) {
+                !candidate->handler_dispatching && candidate->active_handlers == 0 &&
+                candidate->waiter_count == 0) {
                 *link = candidate->next;
                 if (runtime->event_subscription_count) runtime->event_subscription_count--;
                 candidate->next = NULL;
@@ -3291,6 +3407,10 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
             strcmp(sub->source_kind, source_kind) != 0 ||
             strcmp(sub->event_name, event_name) != 0) continue;
         matched++;
+        if (sub->accepted_sequence == UINT64_MAX) {
+            runtime_unlock(runtime);
+            return -1;
+        }
         if (sub->queued >= sub->queue_capacity &&
             (sub->overflow_policy == FLAT_EVENT_OVERFLOW_WAIT ||
              sub->overflow_policy == FLAT_EVENT_OVERFLOW_ERROR)) {
@@ -3370,10 +3490,15 @@ int flat_runtime_event_publish(FlatRuntime *runtime, uint64_t source_id,
                 runtime_event_node_destroy(oldest);
             }
         }
+        if (sub->accepted_sequence == UINT64_MAX) goto publish_fail;
+        node->sequence = ++sub->accepted_sequence;
         if (sub->tail) sub->tail->next = node;
         else sub->head = node;
         sub->tail = node;
         sub->queued++;
+        sub->last_activity_ms = runtime_monotonic_ms();
+        runtime_event_advance_settled_locked(runtime, sub);
+        runtime_event_wake_waiters_locked(runtime, sub);
     }
     free(prepared);
     runtime_unlock(runtime);
@@ -3828,6 +3953,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
                                         size_t arg_count, FlatCollectionPool *source_coll,
                                         FlatStringPool *source_pool, FlatFileTable *source_files,
                                         FlatEventSubscriptionId event_subscription_id,
+                                        uint64_t event_delivery_sequence,
                                         int is_ui_task, FlatTaskId *out_id) {
     FlatTaskRecord *task;
     FlatVmOptions task_opts;
@@ -3874,6 +4000,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     }
     task->id = id;
     task->is_ui_task = is_ui_task ? 1 : 0;
+    task->event_delivery_sequence = event_delivery_sequence;
     task->created_at_ms = runtime_monotonic_ms();
     RUNTIME_TASK_SET_STATE(task, initial_state);
     flat_task_dispatch_init(&task->dispatch);
@@ -3900,6 +4027,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.cancel_task = runtime_task_native_cancel_task;
     bridge.shutdown = runtime_task_native_shutdown;
     bridge.wait = runtime_task_native_wait;
+    bridge.event_wait = runtime_task_native_event_wait;
     bridge.sleep = runtime_task_native_sleep;
     bridge.state = runtime_task_native_state;
     bridge.result = runtime_task_native_result;
@@ -4133,7 +4261,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
 int flat_runtime_task_create(FlatRuntime *runtime, const FlatBytecode *bc,
                              const FlatVmOptions *opts, FlatTaskId *out_id) {
     return runtime_task_create_internal(runtime, bc, opts, NULL, FLAT_TASK_CREATED, NULL, 0,
-                                        NULL, NULL, NULL, 0, 0, out_id);
+                                        NULL, NULL, NULL, 0, 0, 0, out_id);
 }
 
 static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
@@ -4150,7 +4278,7 @@ static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
     FlatValue *args = NULL;
     FlatValue payload, fields[2];
     static const char keys[2][FLAT_OBJ_KEY_MAX + 1] = {"messageId", "payload"};
-    uint64_t queue_id = 0, message_id = 0, task_id = 0;
+    uint64_t queue_id = 0, message_id = 0, task_id = 0, delivery_sequence = 0;
     uint32_t envelope_id = 0;
     size_t i;
     int rc, claimed = 0, owner_transferred = 0, payload_owned = 0;
@@ -4181,6 +4309,19 @@ static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
     if (rc != 0) goto done;
     claimed = 1;
     payload_owned = 1;
+    runtime_lock(runtime);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next)
+        if (sub->id == subscription_id) break;
+    if (!sub || sub->cancel_requested || sub->accepted_sequence == UINT64_MAX) {
+        runtime_unlock(runtime);
+        rc = -1;
+        goto done;
+    }
+    delivery_sequence = ++sub->accepted_sequence;
+    sub->dispatching_sequence = delivery_sequence;
+    sub->last_activity_ms = runtime_monotonic_ms();
+    runtime_event_wake_waiters_locked(runtime, sub);
+    runtime_unlock(runtime);
     flat_value_set_number(&fields[0], (double)message_id);
     fields[1] = payload;
     if (flat_obj_build(tmp_coll, tmp_pool, keys, fields, 2, &envelope_id) != 0 ||
@@ -4200,7 +4341,7 @@ static int runtime_event_spawn_next_mq(FlatRuntime *runtime,
      * from the temporary subscription token to its real task ID before it runs. */
     rc = runtime_task_create_internal(runtime, bc, NULL, handler_label, FLAT_TASK_CREATED,
                                       args, bound_arg_count + 1, tmp_coll, tmp_pool, NULL,
-                                      subscription_id, 0, &task_id);
+                                      subscription_id, delivery_sequence, 0, &task_id);
     if (rc != 0) goto done;
     rc = flat_runtime_mq_transfer_consumer(runtime, queue_id, message_id,
                                            subscription_id, task_id);
@@ -4247,7 +4388,13 @@ done:
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == subscription_id) break;
-    if (sub) sub->dispatching = 0;
+    if (sub) {
+        sub->dispatching = 0;
+        sub->dispatching_sequence = 0;
+        if (sub->cancel_requested) runtime_event_discard_queue_locked(sub);
+        runtime_event_advance_settled_locked(runtime, sub);
+        runtime_event_wake_waiters_locked(runtime, sub);
+    }
     runtime_unlock(runtime);
     return rc < 0 ? -1 : rc;
 }
@@ -4270,6 +4417,7 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
     size_t expected = 0;
     int rc = -1;
     uint64_t task_id = 0;
+    uint64_t delivery_sequence = 0;
     if (!runtime || !subscription_id || !bc || !handler_label || handler_label[0] != '#' ||
         !out_task_id || (bound_arg_count && (!bound_args || !source_coll || !source_pool)) ||
         bound_arg_count >= FGIR_MAX_PARAMS) return -1;
@@ -4319,9 +4467,12 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
     }
     sub->dispatching = 1;
     node = sub->head;
+    delivery_sequence = node->sequence;
+    sub->dispatching_sequence = delivery_sequence;
     if (flat_value_deep_copy_between(&node->value, &args[0], node->coll, node->pool, NULL,
                                      tmp_coll, tmp_pool, NULL) != 0) {
         sub->dispatching = 0;
+        sub->dispatching_sequence = 0;
         runtime_unlock(runtime);
         goto done;
     }
@@ -4329,6 +4480,7 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
         if (flat_value_deep_copy_between(&bound_args[i], &args[i + 1], source_coll, source_pool,
                                          source_files, tmp_coll, tmp_pool, NULL) != 0) {
             sub->dispatching = 0;
+            sub->dispatching_sequence = 0;
             runtime_unlock(runtime);
             goto done;
         }
@@ -4337,23 +4489,27 @@ int flat_runtime_event_spawn_next(FlatRuntime *runtime,
 
     rc = runtime_task_create_internal(runtime, bc, NULL, handler_label, FLAT_TASK_RUNNABLE,
                                       args, bound_arg_count + 1, tmp_coll, tmp_pool, NULL, subscription_id,
-                                      0, &task_id);
+                                      delivery_sequence, 0, &task_id);
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == subscription_id) break;
     if (!sub || !sub->dispatching || sub->head != node) {
         /* Unsubscribe is blocked while dispatching, so this is defensive only. */
-        if (sub) sub->dispatching = 0;
+        if (sub) { sub->dispatching = 0; sub->dispatching_sequence = 0; }
         runtime_unlock(runtime);
         rc = -1;
         goto done;
     }
     sub->dispatching = 0;
+    sub->dispatching_sequence = 0;
     if (rc == 0) {
         sub->head = node->next;
         if (!sub->head) sub->tail = NULL;
         if (sub->queued) sub->queued--;
     }
+    if (sub->cancel_requested) runtime_event_discard_queue_locked(sub);
+    runtime_event_advance_settled_locked(runtime, sub);
+    runtime_event_wake_waiters_locked(runtime, sub);
     runtime_unlock(runtime);
     if (rc == 0) {
         runtime_event_node_destroy(node);
@@ -4398,7 +4554,7 @@ static int runtime_task_native_spawn(void *user, uint64_t parent_id, const FlatB
     if (arg_count > 0 && (!args || !source_coll || !source_pool)) return -2;
     return runtime_task_create_internal(runtime, bc, NULL, entry_label, FLAT_TASK_RUNNABLE,
                                         args, arg_count, source_coll, source_pool, source_files,
-                                        0, 0, out_id);
+                                        0, 0, 0, out_id);
 }
 
 static int runtime_task_native_spawn_ui(void *user, uint64_t parent_id, const FlatBytecode *bc,
@@ -4441,7 +4597,7 @@ static int runtime_task_native_spawn_ui(void *user, uint64_t parent_id, const Fl
         rc = runtime_task_create_internal(runtime, bc, NULL, entry_label,
                                           FLAT_TASK_RUNNABLE, args, arg_count,
                                           source_coll, source_pool, source_files,
-                                          0, 1, out_id);
+                                          0, 0, 1, out_id);
     }
 
     if (rc != 0) {
@@ -4643,6 +4799,135 @@ static int runtime_task_native_wait(void *user, uint64_t waiter_id, uint64_t tar
     runtime_dispatch_dequeue_locked(runtime, waiter);
     runtime_unlock(runtime);
     return 1;
+}
+
+static int runtime_task_native_event_wait(void *user, uint64_t task_id,
+                                          uint64_t subscription_id, int wait_kind,
+                                          uint64_t target, uint64_t idle_ms,
+                                          uint64_t timeout_ms) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    FlatRuntimeEventSubscription *sub;
+    FlatMqState mq_state;
+    uint64_t now, wake_at = 0;
+    int condition_met = 0;
+    int rc = -1;
+    if (!runtime || !task_id || !subscription_id ||
+        wait_kind < FLAT_TASK_EVENT_WAIT_STARTED || wait_kind > FLAT_TASK_EVENT_WAIT_IDLE)
+        return -1;
+    now = runtime_monotonic_ms();
+    if (!now) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next)
+        if (sub->id == subscription_id) break;
+    if (!task || !sub || !sub->handler_bc || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+        runtime_task_owns_channel_transaction(runtime, task_id) ||
+        (task->event_handler_accounted && task->event_subscription_id == subscription_id)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (task->waiting_event_subscription_id == 0) {
+        task->waiting_event_subscription_id = subscription_id;
+        task->waiting_event_kind = wait_kind;
+        task->waiting_event_target = target;
+        task->waiting_event_idle_ms = idle_ms;
+        /* MQ messages become subscription deliveries when the subscription
+         * claims them, not merely when they are present in the independent MQ
+         * queue. waitForAll therefore snapshots only claimed deliveries. */
+        task->waiting_event_watermark = wait_kind == FLAT_TASK_EVENT_WAIT_ALL
+            ? sub->accepted_sequence : 0;
+        if (timeout_ms) {
+            if (timeout_ms > UINT64_MAX - now) {
+                runtime_event_wait_clear_locked(sub, task);
+                runtime_unlock(runtime);
+                return -1;
+            }
+            task->waiting_event_deadline_ms = now + timeout_ms;
+        }
+        sub->waiter_count++;
+    } else if (task->waiting_event_subscription_id != subscription_id ||
+               task->waiting_event_kind != wait_kind ||
+               task->waiting_event_target != target ||
+               task->waiting_event_idle_ms != idle_ms) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+
+    runtime_event_advance_settled_locked(runtime, sub);
+    switch (wait_kind) {
+    case FLAT_TASK_EVENT_WAIT_STARTED:
+        condition_met = sub->started_count >= target;
+        break;
+    case FLAT_TASK_EVENT_WAIT_COMPLETED:
+        condition_met = sub->completed_count >= target;
+        break;
+    case FLAT_TASK_EVENT_WAIT_ALL:
+        condition_met = sub->settled_through >= task->waiting_event_watermark;
+        break;
+    case FLAT_TASK_EVENT_WAIT_IDLE: {
+        int pending = sub->queued != 0 || sub->active_handlers != 0 ||
+                      sub->dispatching || sub->handler_dispatching;
+        if (!pending && !sub->cancel_requested &&
+            strcmp(sub->source_kind, "mq") == 0 &&
+            strcmp(sub->event_name, "message") == 0) {
+            FlatRuntimeMqEntry *entry = runtime_mq_find_locked(runtime, sub->source_id);
+            if (entry && flat_mq_state(entry->queue, &mq_state) == 0 &&
+                (mq_state.ready || mq_state.delayed || mq_state.in_flight)) pending = 1;
+        }
+        if (!pending) {
+            uint64_t quiet_deadline = sub->last_activity_ms;
+            if (idle_ms > UINT64_MAX - quiet_deadline) {
+                runtime_event_wait_clear_locked(sub, task);
+                runtime_unlock(runtime);
+                return -1;
+            }
+            quiet_deadline += idle_ms;
+            if (now >= quiet_deadline) condition_met = 1;
+            else wake_at = quiet_deadline;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    if (condition_met) {
+        runtime_event_wait_clear_locked(sub, task);
+        runtime_unlock(runtime);
+        return 0;
+    }
+    if ((wait_kind == FLAT_TASK_EVENT_WAIT_STARTED ||
+         wait_kind == FLAT_TASK_EVENT_WAIT_COMPLETED) && sub->cancel_requested &&
+        sub->active_handlers == 0 && sub->queued == 0 &&
+        !sub->dispatching && !sub->handler_dispatching) {
+        runtime_event_wait_clear_locked(sub, task);
+        runtime_unlock(runtime);
+        return 2;
+    }
+    if (task->waiting_event_deadline_ms) {
+        if (now >= task->waiting_event_deadline_ms) {
+            runtime_event_wait_clear_locked(sub, task);
+            runtime_unlock(runtime);
+            return 2;
+        }
+        if (!wake_at || task->waiting_event_deadline_ms < wake_at)
+            wake_at = task->waiting_event_deadline_ms;
+    }
+    task->waiting_on = 0;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
+    if (wake_at) {
+        task->timer_waiting = 1;
+        task->wake_at_ms = wake_at;
+    } else {
+        task->timer_waiting = 0;
+        task->wake_at_ms = 0;
+    }
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    rc = 1;
+    runtime_unlock(runtime);
+    return rc;
 }
 
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms) {
@@ -7692,6 +7977,12 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
     runtime_waitgroup_remove_waiter_locked(runtime, task);
     task->waiting_barrier = NULL;
     runtime_once_remove_waiter_locked(runtime, task);
+    if (task->waiting_event_subscription_id) {
+        FlatRuntimeEventSubscription *wait_sub;
+        for (wait_sub = runtime->event_subscriptions; wait_sub; wait_sub = wait_sub->next)
+            if (wait_sub->id == task->waiting_event_subscription_id) break;
+        runtime_event_wait_clear_locked(wait_sub, task);
+    }
     task->cancel_requested = 0;
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
@@ -7769,9 +8060,15 @@ static void runtime_event_handler_task_finished_locked(FlatRuntime *runtime,
     if (!task->event_handler_accounted || task->event_subscription_id == 0) return;
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == task->event_subscription_id) break;
-    if (sub && sub->active_handlers) sub->active_handlers--;
+    if (sub) {
+        if (sub->active_handlers) sub->active_handlers--;
+        if (task->event_handler_started && sub->completed_count != UINT64_MAX)
+            sub->completed_count++;
+        sub->last_activity_ms = runtime_monotonic_ms();
+        runtime_event_advance_settled_locked(runtime, sub);
+        runtime_event_wake_waiters_locked(runtime, sub);
+    }
     task->event_handler_accounted = 0;
-    task->event_subscription_id = 0;
 }
 
 /* Caller holds scheduler_mutex. Cancellation becomes terminal only after VM
@@ -7782,6 +8079,12 @@ static void runtime_cancel_commit_locked(FlatRuntime *runtime, FlatTaskRecord *t
     runtime_waitgroup_remove_waiter_locked(runtime, task);
     task->waiting_barrier = NULL;
     runtime_once_remove_waiter_locked(runtime, task);
+    if (task->waiting_event_subscription_id) {
+        FlatRuntimeEventSubscription *wait_sub;
+        for (wait_sub = runtime->event_subscriptions; wait_sub; wait_sub = wait_sub->next)
+            if (wait_sub->id == task->waiting_event_subscription_id) break;
+        runtime_event_wait_clear_locked(wait_sub, task);
+    }
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
     task->waiting_mq_queue_id = 0;
@@ -7926,7 +8229,14 @@ static int runtime_dispatch_one_event_handler(FlatRuntime *runtime) {
     runtime_lock(runtime);
     for (sub = runtime->event_subscriptions; sub; sub = sub->next)
         if (sub->id == id) break;
-    if (sub) sub->handler_dispatching = 0;
+    if (sub) {
+        sub->handler_dispatching = 0;
+        if (sub->cancel_requested && !sub->dispatching)
+            runtime_event_discard_queue_locked(sub);
+        sub->last_activity_ms = runtime_monotonic_ms();
+        runtime_event_advance_settled_locked(runtime, sub);
+        runtime_event_wake_waiters_locked(runtime, sub);
+    }
     runtime_unlock(runtime);
 done:
     if (snap_args) for (i = 0; i < arg_count; ++i)
@@ -8074,6 +8384,17 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             break;
         }
         RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNING);
+        if (task->event_handler_accounted && !task->event_handler_started) {
+            FlatRuntimeEventSubscription *event_sub;
+            task->event_handler_started = 1;
+            for (event_sub = runtime->event_subscriptions; event_sub; event_sub = event_sub->next)
+                if (event_sub->id == task->event_subscription_id) break;
+            if (event_sub) {
+                if (event_sub->started_count != UINT64_MAX) event_sub->started_count++;
+                event_sub->last_activity_ms = runtime_monotonic_ms();
+                runtime_event_wake_waiters_locked(runtime, event_sub);
+            }
+        }
         runtime->last_scheduled_id = task->id;
         runtime_unlock(runtime);
 

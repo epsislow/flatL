@@ -1,0 +1,33 @@
+use native task
+
+#main
+  topicId = task.createTopic()
+  task.createEvent(topicId, 'work')
+  options = { mode: 'serial', queueCapacity: 8 }
+  sub = task.spawnFor(topicId, 'task.topic', 'work', #onWork, options)
+
+  task.emit(topicId, 'work', 1)
+  task.emit(topicId, 'work', 2)
+  startedTwo = task.waitForStarted(sub, 'task.sub', 2, 1000)
+  io.outln(startedTwo)
+
+  timedOut = task.waitForStarted(sub, 'task.sub', 9, 10)
+  io.outln(timedOut)
+
+  task.emit(topicId, 'work', 3)
+  startedThree = task.waitForStarted(sub, 'task.sub', 3, 1000)
+  io.outln(startedThree)
+
+  completedThree = task.waitForCompleted(sub, 'task.sub', 3)
+  io.outln(completedThree)
+  allDone = task.waitForAll(sub, 'task.sub', 1000)
+  io.outln(allDone)
+  idle = task.waitForIdle(sub, 'task.sub', 5, 1000)
+  io.outln(idle)
+
+  task.cancelFor(sub)
+  OK
+
+#onWork(value)
+  task.sleep(5)
+  OK
