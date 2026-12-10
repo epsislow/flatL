@@ -13,7 +13,18 @@ make -s TEST_BIN="$tmp/wss_reader_cancel_test" test-wss-reader-cancel
 port=$("$tmp/wss_reader_cancel_server" --pick-port)
 "$tmp/wss_reader_cancel_server" --server "$cert" "$key" "$port" >"$tmp/wss_reader_cancel_server.log" 2>&1 &
 server_pid=$!
-cleanup() { kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; }
+cleanup() {
+  status=$?
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  if [ "$status" -ne 0 ]; then
+    echo "WSS_READER_CANCEL_ERROR: launcher exiting with status $status" >&2
+    echo "--- client log ---" >&2
+    cat "$tmp/wss_reader_cancel.log" >&2 2>/dev/null || true
+    echo "--- server log ---" >&2
+    cat "$tmp/wss_reader_cancel_server.log" >&2 2>/dev/null || true
+  fi
+}
 trap cleanup EXIT INT TERM
 i=0
 while [ "$i" -lt 100 ]; do
@@ -23,8 +34,27 @@ while [ "$i" -lt 100 ]; do
 done
 if ! grep -q WSS_READER_CANCEL_SERVER_READY "$tmp/wss_reader_cancel_server.log"; then cat "$tmp/wss_reader_cancel_server.log" >&2; exit 1; fi
 SSL_CERT_FILE="$cert" FLAT_TEST_WSS_PORT="$port" "$tmp/wss_reader_cancel_test" >"$tmp/wss_reader_cancel.log" 2>&1 || { cat "$tmp/wss_reader_cancel.log" >&2; cat "$tmp/wss_reader_cancel_server.log" >&2; exit 1; }
-wait "$server_pid"
+if wait "$server_pid"; then
+  server_status=0
+else
+  server_status=$?
+  echo "WSS_READER_CANCEL_ERROR: server exited with status $server_status" >&2
+  echo "--- client log ---" >&2
+  cat "$tmp/wss_reader_cancel.log" >&2 2>/dev/null || true
+  echo "--- server log ---" >&2
+  cat "$tmp/wss_reader_cancel_server.log" >&2 2>/dev/null || true
+  exit 1
+fi
 trap - EXIT INT TERM
-grep -q WSS_READER_CANCEL_SERVER_DONE "$tmp/wss_reader_cancel_server.log"
-grep -q 'WSS_READER_CANCEL_OK clients=3 receive_events=' "$tmp/wss_reader_cancel.log"
+if ! grep -q WSS_READER_CANCEL_SERVER_DONE "$tmp/wss_reader_cancel_server.log"; then
+  echo "WSS_READER_CANCEL_ERROR: server completion marker missing" >&2
+  cat "$tmp/wss_reader_cancel_server.log" >&2 || true
+  exit 1
+fi
+if ! grep -q 'WSS_READER_CANCEL_OK clients=3 receive_events=' "$tmp/wss_reader_cancel.log"; then
+  echo "WSS_READER_CANCEL_ERROR: client success marker missing" >&2
+  cat "$tmp/wss_reader_cancel.log" >&2 || true
+  cat "$tmp/wss_reader_cancel_server.log" >&2 || true
+  exit 1
+fi
 cat "$tmp/wss_reader_cancel.log"

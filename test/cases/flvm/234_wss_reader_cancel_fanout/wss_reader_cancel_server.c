@@ -4,6 +4,9 @@
 #include <openssl/sha.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <errno.h>
+#include <openssl/err.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -17,13 +20,24 @@
 #define CLIENTS 3
 #define FRAME_COUNT 160
 
-typedef struct Session { SSL *ssl; int fd; int index; } Session;
+typedef struct Session { SSL *ssl; int fd; int index; int frames_sent; int writer_errno; } Session;
 
-static int read_exact(SSL *ssl, void *data, size_t length) {
-    unsigned char *p = (unsigned char *)data;
-    while (length) { int n = SSL_read(ssl, p, (int)length); if (n <= 0) return -1; p += n; length -= (size_t)n; }
-    return 0;
+static int set_io_timeouts(int fd) {
+    struct timeval tv;
+    tv.tv_sec = 4;
+    tv.tv_usec = 0;
+    return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0 &&
+           setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) == 0 ? 0 : -1;
 }
+
+static void report_ssl_error(const char *phase) {
+    int saved_errno = errno;
+    fprintf(stderr, "WSS_READER_CANCEL_SERVER_ERROR: phase=%s errno=%d\n",
+            phase, saved_errno);
+    ERR_print_errors_fp(stderr);
+    fflush(stderr);
+}
+
 static int write_all(SSL *ssl, const void *data, size_t length) {
     const unsigned char *p = (const unsigned char *)data;
     while (length) { int n = SSL_write(ssl, p, (int)length); if (n <= 0) return -1; p += n; length -= (size_t)n; }
@@ -58,29 +72,52 @@ static void *send_frames(void *opaque) {
         n = snprintf(payload, sizeof payload, "reader-%d-message-%d", s->index, i);
         frame[0] = 0x81; frame[1] = (unsigned char)n;
         memcpy(frame + 2, payload, (size_t)n);
-        if (write_all(s->ssl, frame, (size_t)n + 2) != 0) break;
+        if (write_all(s->ssl, frame, (size_t)n + 2) != 0) {
+            s->writer_errno = errno;
+            fprintf(stderr, "WSS_READER_CANCEL_SERVER_WRITER_STOP: client=%d frame=%d errno=%d\n",
+                    s->index, i, s->writer_errno);
+            fflush(stderr);
+            break;
+        }
+        s->frames_sent++;
         nanosleep(&delay, NULL);
     }
     return NULL;
 }
-static int read_client_close(SSL *ssl) {
+/* Runtime-wide CANCEL closes the client transports. Unlike an application
+ * wsClose(), that shutdown is not required to exchange a WebSocket CLOSE
+ * frame or TLS close_notify. Drain any bytes already in flight, then accept
+ * only a clean TLS close or the expected TCP EOF/reset produced by CANCEL.
+ * Socket timeouts and unrelated TLS errors remain failures. */
+static int wait_for_cancel_disconnect(SSL *ssl) {
+    unsigned char buffer[512];
     for (;;) {
-        unsigned char h[2], ext[8], mask[4], payload[125];
-        unsigned long long length; unsigned int opcode; size_t i;
-        if (read_exact(ssl, h, 2) != 0) return -1;
-        opcode = h[0] & 0x0f; length = h[1] & 0x7f;
-        if (length == 126) { if (read_exact(ssl, ext, 2) != 0) return -1; length = ((unsigned long long)ext[0] << 8) | ext[1]; }
-        else if (length == 127) { if (read_exact(ssl, ext, 8) != 0) return -1; length = 0; for (i = 0; i < 8; ++i) length = (length << 8) | ext[i]; }
-        if (!(h[1] & 0x80) || length > sizeof payload || read_exact(ssl, mask, 4) != 0) return -1;
-        if (read_exact(ssl, payload, (size_t)length) != 0) return -1;
-        for (i = 0; i < (size_t)length; ++i) payload[i] ^= mask[i & 3];
-        if (opcode == 8) return length == 2 && payload[0] == 0x03 && payload[1] == 0xe8 ? 0 : -1;
+        int n = SSL_read(ssl, buffer, sizeof buffer);
+        int ssl_error;
+        int saved_errno;
+        unsigned long ssl_code;
+        if (n > 0) continue;
+        saved_errno = errno;
+        ssl_error = SSL_get_error(ssl, n);
+        if (ssl_error == SSL_ERROR_ZERO_RETURN) return 0;
+        if (ssl_error == SSL_ERROR_SYSCALL &&
+            (saved_errno == 0 || saved_errno == ECONNRESET ||
+             saved_errno == EPIPE || saved_errno == ENOTCONN)) return 0;
+        if (ssl_error == SSL_ERROR_SSL) {
+            ssl_code = ERR_peek_last_error();
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+            if (ssl_code != 0 && ERR_GET_REASON(ssl_code) == SSL_R_UNEXPECTED_EOF_WHILE_READING)
+                return 0;
+#endif
+        }
+        return -1;
     }
 }
 
 int main(int argc, char **argv) {
     int listener = -1, i, rc = 1; struct sockaddr_in addr; socklen_t alen = sizeof addr;
     SSL_CTX *ctx = NULL; Session sessions[CLIENTS]; pthread_t writers[CLIENTS]; int writers_started = 0;
+    const char *phase = "initialization";
     memset(sessions, 0, sizeof sessions); memset(writers, 0, sizeof writers);
     for (i = 0; i < CLIENTS; ++i) sessions[i].fd = -1;
     signal(SIGPIPE, SIG_IGN);
@@ -91,6 +128,7 @@ int main(int argc, char **argv) {
         printf("%u\n", (unsigned)ntohs(addr.sin_port)); close(fd); return 0;
     }
     if (argc != 5 || strcmp(argv[1], "--server") != 0) return 2;
+    phase = "TLS context/certificate setup";
     ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx || SSL_CTX_use_certificate_file(ctx, argv[2], SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, argv[3], SSL_FILETYPE_PEM) != 1) goto done;
@@ -99,25 +137,54 @@ int main(int argc, char **argv) {
     if (bind(listener, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(listener, CLIENTS) != 0) goto done;
     puts("WSS_READER_CANCEL_SERVER_READY"); fflush(stdout);
     for (i = 0; i < CLIENTS; ++i) {
+        phase = "accept client";
         sessions[i].fd = accept(listener, NULL, NULL); sessions[i].index = i + 1;
         if (sessions[i].fd < 0) goto done;
+        if (set_io_timeouts(sessions[i].fd) != 0) { phase = "set client socket timeouts"; goto done; }
+        phase = "TLS accept";
         sessions[i].ssl = SSL_new(ctx);
         if (!sessions[i].ssl || SSL_set_fd(sessions[i].ssl, sessions[i].fd) != 1 ||
-            SSL_accept(sessions[i].ssl) != 1 || accept_upgrade(sessions[i].ssl) != 0) goto done;
+            SSL_accept(sessions[i].ssl) != 1) goto done;
+        phase = "WebSocket upgrade";
+        if (accept_upgrade(sessions[i].ssl) != 0) goto done;
     }
+    phase = "start frame writers";
     for (i = 0; i < CLIENTS; ++i) {
         if (pthread_create(&writers[i], NULL, send_frames, &sessions[i]) != 0) goto done;
         writers_started++;
     }
-    for (i = 0; i < CLIENTS; ++i) if (read_client_close(sessions[i].ssl) != 0) goto done;
+    /* OpenSSL SSL objects must not be used concurrently by separate threads.
+     * Let each writer finish (or observe the client's CANCEL/close) before the
+     * main thread reads the peer CLOSE frame from that same SSL session. */
+    phase = "join frame writers";
     for (i = 0; i < writers_started; ++i) pthread_join(writers[i], NULL);
     writers_started = 0;
+    for (i = 0; i < CLIENTS; ++i) {
+        char label[96];
+        /* Every reader must have received enough frames to exercise its
+         * event queue before CANCEL closes the transport. A writer may stop
+         * early only because the client has already closed that connection. */
+        if (sessions[i].frames_sent < 2 ||
+            (sessions[i].frames_sent < FRAME_COUNT &&
+             sessions[i].writer_errno != EPIPE &&
+             sessions[i].writer_errno != ECONNRESET &&
+             sessions[i].writer_errno != ENOTCONN)) {
+            snprintf(label, sizeof label, "validate writer shutdown client=%d", i + 1);
+            phase = label;
+            goto done;
+        }
+        snprintf(label, sizeof label, "wait CANCEL disconnect client=%d", i + 1);
+        phase = label;
+        if (wait_for_cancel_disconnect(sessions[i].ssl) != 0) goto done;
+    }
+    phase = "complete";
     rc = 0;
     puts("WSS_READER_CANCEL_SERVER_DONE");
 done:
+    if (rc != 0) report_ssl_error(phase);
     for (i = 0; i < writers_started; ++i) pthread_join(writers[i], NULL);
     for (i = 0; i < CLIENTS; ++i) {
-        if (sessions[i].ssl) { (void)SSL_shutdown(sessions[i].ssl); SSL_free(sessions[i].ssl); }
+        if (sessions[i].ssl) SSL_free(sessions[i].ssl);
         if (sessions[i].fd >= 0) close(sessions[i].fd);
     }
     if (listener >= 0) close(listener);
