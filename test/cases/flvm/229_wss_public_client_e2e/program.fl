@@ -60,11 +60,13 @@ use native env
   jump #wait_reply
 
 #success
-  task.sleep(20)
-  ? task.stopFor(openSub)
-  ? task.stopFor(receiveSub)
-  ? task.stopFor(errorSub)
   sockets.wsClose(socketId)
+  ? task.cancelFor(openSub)
+  openDrained = task.waitForAll(openSub, 'task.sub', 5000)
+  ? task.cancelFor(receiveSub)
+  receiveDrained = task.waitForAll(receiveSub, 'task.sub', 5000)
+  ? task.cancelFor(errorSub)
+  errorDrained = task.waitForAll(errorSub, 'task.sub', 5000)
   channel.destroy(state)
   io.outln('WSS_PUBLIC_CLIENT_OK')
   OK
