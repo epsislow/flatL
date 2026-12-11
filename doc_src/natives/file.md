@@ -2,23 +2,23 @@
 
 **File handles** and byte/line I/O. **Core** — always linked into `flvm` / `flatl` (like **`io`** / **`mem`**). An open file is a **NUMBER** resource id (the slot index for that open file, same idea as a **VCX** context id from **`vcx.create`**). You may bind **`fp:u32`** or another numeric type; invalid or closed ids panic on use. The runtime has **64 handle slots**; a slot may be reused after close, so do not persist a handle id beyond its open lifetime. Stream I/O: [io.md](./io.md).
 
-**Availability:** native ✅ · WASM **partial** — FlEditor paths resolve in project **MEMFS** (`/fleditor`), not the host OS disk. Matrix: [README.md § WASM](./README.md#wasm-availability).
+**Availability:** native ✅ · WASM **partial** — ordinary FlEditor paths resolve in project **MEMFS** (`/fleditor`), not the host OS disk. In FLEditor builds with DBSL enabled, explicitly tagged SQLite project assets are additionally accessible through `file.*` using the private SQLite workspace. Matrix: [README.md § WASM](./README.md#wasm-availability).
 
 Paths are STRING (inline or REF). Tests often use **`cd {tmp}`** in `case.toml` so relative paths resolve next to the compiled `.fb`.
 
 Recoverable failures use **PANIC** with reason **`file.<fn>.…`** (or **`io.eof`** / **`pool.full`**) unless the line has **`?`** / **`~`** ([SPECIFICATION.md](../SPECIFICATION.md) §1.2.2).
 
-Common suffixes: **`.path`** (path not STRING), **`.open`** (host open failed), **`.id`** (bad/closed handle), **`.args`** (arity/type), **`.range`** (negative length or invalid truncate length), **`.io`** (stdio seek/write/flush), **`.memory`** (alloc), **`.busy`** (CSV still holds the handle).
+Common suffixes: **`.path`** (path not STRING), **`.open`** (host open failed), **`.id`** (bad/closed handle), **`.args`** (arity/type), **`.range`** (negative length or invalid truncate length), **`.io`** (stdio seek/write/flush), **`.memory`** (alloc), **`.busy`** (CSV retains the handle, or an SQLite project asset is currently leased by DBSL/another file handle).
 
 ## Opening
 
 | Call | Mode | Panic (no modifier) |
 |------|------|---------------------|
-| `file.readCtx(path)` | Read existing file | **`file.readCtx.path`** / **`file.readCtx.open`** |
-| `file.createCtx(path)` | Create / truncate (`w+`) | **`file.createCtx.path`** / **`file.createCtx.open`** |
-| `file.writeCtx(path)` | Read/write existing, seek to 0 | **`file.writeCtx.path`** / **`file.writeCtx.open`** |
-| `file.appendCtx(path)` | Read/write append mode; creates if absent | **`file.appendCtx.path`** / **`file.appendCtx.open`** |
-| `file.readWriteCtx(path)` | Read/write existing | **`file.readWriteCtx.path`** / **`file.readWriteCtx.open`** |
+| `file.readCtx(path)` | Read existing file | **`file.readCtx.path`** / **`file.readCtx.open`** / **`file.readCtx.busy`** |
+| `file.createCtx(path)` | Create / truncate (`w+`) | **`file.createCtx.path`** / **`file.createCtx.open`** / **`file.createCtx.busy`** |
+| `file.writeCtx(path)` | Read/write existing, seek to 0 | **`file.writeCtx.path`** / **`file.writeCtx.open`** / **`file.writeCtx.busy`** |
+| `file.appendCtx(path)` | Read/write append mode; creates if absent | **`file.appendCtx.path`** / **`file.appendCtx.open`** / **`file.appendCtx.busy`** |
+| `file.readWriteCtx(path)` | Read/write existing | **`file.readWriteCtx.path`** / **`file.readWriteCtx.open`** / **`file.readWriteCtx.busy`** |
 
 Returns a **NUMBER** file id bound to a variable or `->` target.
 
@@ -86,6 +86,44 @@ Binary reads/writes use the current position; combine **`setpos`** / **`setposre
 `file.close(fp)` fails with **`file.close.busy`** while the CSV runtime still retains that handle. Closing a handle that is currently selected as an `io.ctxin` / `io.ctxout` / `io.ctxerr` endpoint first lets the I/O-context layer revert that endpoint.
 
 All open handles are closed on VM exit.
+
+### FLEditor/WASM SQLite project assets
+
+When the FLEditor WASM runtime is built with DBSL enabled, `file.*` calls can
+open a relative project path explicitly registered as a SQLite asset. Absolute
+paths retain their existing filesystem semantics. The handle is
+backed by the same private workspace file used by `dbsl.open(path)`, not by the
+zero-byte project-tree stub or ordinary `/fleditor` MEMFS snapshot. This allows
+raw database bytes to be inspected or modified with the existing file API.
+
+A SQLite project path has an exclusive runtime lease: it cannot be opened by
+`file.*` while a DBSL connection is open, and `dbsl.open(path)` cannot open it
+while a `file.*` handle owns it. A second `file.*` handle for the same database
+is also rejected. These conflicts report the matching `file.<open-function>.busy`
+or `dbsl.path.busy` reason. `fs.remove(path)` also rejects a database while a
+file handle is open (`fs.remove.busy`). Closing the file handle releases the
+lease; all remaining leases are cleared during VM teardown.
+
+Writes made through `file.*` are persisted to the SQLite IndexedDB asset at the
+normal runtime boundary. The persisted bytes must still have a valid SQLite
+header; arbitrary raw writes that invalidate the database are rejected by the
+SQLite storage adapter, leaving the previously stored IndexedDB payload intact.
+Ordinary files, including files whose names end in `.db` or `.sqlite`, are not
+routed through this overlay unless their project metadata explicitly marks them
+as SQLite. Native `file.*` behavior is unchanged.
+
+```flatl
+use native dbsl
+
+#main
+  db = dbsl.open('data/orders.db')
+  dbsl.close(db)
+  fp = file.readCtx('data/orders.db')
+  header = file.read(fp, 16)
+  file.close(fp)
+  io.outln(header)
+  OK
+```
 
 ## Path separator
 

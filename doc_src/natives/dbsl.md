@@ -20,7 +20,7 @@ SQLite can be bundled from `external/sqlite/sqlite3.c` (default), or linked from
 
 ### `dbsl.open(path)`
 
-Opens a database and returns a numeric connection handle. Native passes the path directly to SQLite. In FLEditor WASM, relative paths are resolved inside the private SQLite workspace; `:memory:` creates an in-memory database. A filesystem path is opened read/write and created if it does not exist. File extensions are unrestricted.
+Opens a database and returns a numeric connection handle. Native passes the path directly to SQLite. In FLEditor WASM, relative paths are resolved inside the private SQLite workspace; `:memory:` creates an in-memory database. Opening an explicitly registered project SQLite path while a `file.*` handle owns it fails with `dbsl.path.busy`. A filesystem path is opened read/write and created if it does not exist. File extensions are unrestricted.
 
 ### `dbsl.close(db)`
 
@@ -130,5 +130,11 @@ when the runtime finishes. An open database cannot be removed (`fs.remove.busy`)
 and directories containing database files remain non-empty. A new relative path
 opened with `dbsl.open(path)` is registered during that run and becomes visible
 to these `fs.*` operations immediately. Ordinary `.db` files are not included.
-The Native `dbsl.open(path)` and filesystem behavior are unchanged. The separate
-`file.*` handle API is not yet routed through this overlay.
+The Native `dbsl.open(path)` and filesystem behavior are unchanged. In FLEditor/WASM,
+`file.*` handles can access the same private workspace bytes after the DBSL
+connection is closed. An exclusive lease prevents simultaneous DBSL connections
+and `file.*` handles on the same path; `dbsl.open()` while a file handle is open
+fails with `dbsl.path.busy`, and file opens while DBSL is connected fail with the
+corresponding `file.<open-function>.busy` reason. `fs.remove()` also refuses a
+file handle lease. Raw `file.*` writes are committed at runtime shutdown only if
+the resulting bytes retain a valid SQLite header.

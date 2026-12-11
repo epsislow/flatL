@@ -6,10 +6,11 @@ Stage835 implements explicit SQLite asset metadata and IndexedDB primitives;
 Stage836 adds the WASM runtime-boundary load/save bridge; Stage837 adds
 SQLite-aware Project Explorer operations and portable archive metadata; Stage838
 adds the `fs.*` WASM filesystem overlay for explicitly tagged SQLite project
-assets, including connection-aware remove and runtime-boundary metadata cleanup.
-The separate `file.*` handle API, full active-connection-aware Project Explorer
-rename/delete coordination, and `:mem:name` persistence remain unfinished; this
-document does not claim the full design is complete.
+assets, including connection-aware remove and runtime-boundary metadata cleanup;
+Stage839 routes `file.*` handles through the same private workspace with exclusive
+DBSL/file-handle leases. Full active-connection-aware Project Explorer rename/delete
+coordination and `:mem:name` persistence remain unfinished; this document does not
+claim the full design is complete.
 
 ## Goals
 
@@ -217,3 +218,26 @@ Run only the relevant targeted test cases during implementation; do not run the 
 - The separate `file.*` handle API is not routed to SQLite paths in this stage.
   Direct file reads/writes, file-handle/DBSL mutual exclusion, and Project
   Explorer mutations while active remain separate integration work.
+
+
+## Stage839 implementation boundary
+
+- `file.*` open operations resolve explicitly registered SQLite project paths to
+the private `/__flatl_sqlite__/` workspace. They never open the zero-byte
+project-tree stub.
+- An exclusive path lease prevents a DBSL connection and a `file.*` handle from
+being open on the same SQLite project asset at the same time. It also prevents
+multiple `file.*` handles from concurrently opening the same asset.
+- `dbsl.open()` reports `dbsl.path.busy` while a file handle owns the path;
+`file.<open-function>.busy` is reported when DBSL or another file handle owns it.
+`fs.remove()` rejects both kinds of lease with `fs.remove.busy`.
+- Closing a file handle releases its lease. VM teardown clears any remaining
+leases before the file table is destroyed, including abnormal termination.
+- Raw file writes operate on the workspace copy and are committed through the
+existing runtime-boundary persistence path. The IndexedDB adapter validates the
+SQLite header; invalid bytes are rejected and the previously persisted payload
+is not replaced.
+- Ordinary files are unaffected, and file extensions never determine SQLite
+classification. Native behavior remains unchanged.
+- Project Explorer rename/delete coordination with an active run, a synchronous
+IndexedDB VFS, and `:mem:name` persistence remain out of scope.

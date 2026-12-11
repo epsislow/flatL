@@ -55,16 +55,18 @@ their bytes into the ordinary `/fleditor` MEMFS tree:
   with `fs.mkdir.exists`.
 - `fs.remove(path)` removes a closed SQLite database from the private workspace;
   its IndexedDB metadata and payload are deleted at the runtime persistence
-  boundary. Removing a database while a `dbsl` connection is open fails with
-  `fs.remove.busy`. A directory containing SQLite assets remains non-empty.
+  boundary. Removing a database while a `dbsl` connection or `file.*` handle is
+  open fails with `fs.remove.busy`. A directory containing SQLite assets remains
+  non-empty.
 - A database opened for the first time with `dbsl.open(path)` is registered in
   this overlay during that run, so `fs.exists`, `fs.isFile` and `fs.listDir` can
   observe it before the run ends.
 
 The overlay is driven by explicit SQLite metadata and runtime registrations,
-never by `.db`/`.sqlite` extensions. These rules apply to the FLEditor/WASM
-runtime; Native filesystem behavior is unchanged. The separate `file.*` handle
-API is not yet routed to the SQLite workspace.
+never by `.db`/`.sqlite` extensions. `file.*` handles use the same private
+workspace and hold an exclusive lease; see [file.md](./file.md#fleditorwasm-sqlite-project-assets).
+These rules apply to the FLEditor/WASM runtime; Native filesystem behavior is
+unchanged.
 
 ## `fs.exists(path)`
 

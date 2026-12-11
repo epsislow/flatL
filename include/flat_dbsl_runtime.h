@@ -24,6 +24,10 @@ int flat_dbsl_register_project_path(const char *path);
 int flat_dbsl_unregister_project_path(const char *path);
 int flat_dbsl_resolve_project_path(const char *path, char *out, size_t out_sz);
 int flat_dbsl_project_path_is_open(const char *path);
+/* Exclusive lease shared by DBSL connections and file.* handles in WASM. */
+int flat_dbsl_project_path_file_open(const char *path);
+void flat_dbsl_project_path_file_close(const char *path);
+int flat_dbsl_project_path_is_file_open(const char *path);
 int flat_dbsl_project_dir_has_children(const char *path);
 /* Append existing SQLite children to names[0..*out_n), deduplicating by name. */
 int flat_dbsl_project_fs_merge_dir(const char *path,

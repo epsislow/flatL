@@ -196,7 +196,7 @@ int flat_native_fs_remove(FlatNativeCtx *ctx) {
     {
         char resolved[4096];
         if (fs_is_project_sqlite_path(p, resolved)) {
-            if (flat_dbsl_project_path_is_open(p)) {
+            if (flat_dbsl_project_path_is_open(p) || flat_dbsl_project_path_is_file_open(p)) {
                 free(p);
                 return fs_fail(ctx, "fs.remove.busy");
             }

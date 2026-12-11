@@ -7,6 +7,9 @@
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
 #include "flat_value.h"
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+#include "flat_dbsl_runtime.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,6 +65,11 @@ static int open_path_native(FlatNativeCtx *ctx, FlatFileMode mode, const char *f
     char path[4096];
     char why[64];
     uint32_t id;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    char resolved[4096];
+    const char *open_path;
+    int overlay_path = 0;
+#endif
 
     if (!ctx->out || !ctx->io_status || !ctx->file_tbl) {
         snprintf(why, sizeof why, "file.%s", fn);
@@ -71,10 +79,48 @@ static int open_path_native(FlatNativeCtx *ctx, FlatFileMode mode, const char *f
         snprintf(why, sizeof why, "file.%s.path", fn);
         return file_fail(ctx, why);
     }
-    if (flat_file_open(ctx->file_tbl, path, mode, &id) != 0) {
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    open_path = path;
+    /* Relative paths are rooted at /fleditor and may name project SQLite assets.
+       Absolute paths retain their existing filesystem semantics. */
+    if (path[0] != '/' && path[0] != ':') {
+      int resolved_rc = flat_dbsl_resolve_project_path(path, resolved, sizeof resolved);
+        if (resolved_rc < 0) {
+            snprintf(why, sizeof why, "file.%s.path", fn);
+            return file_fail(ctx, why);
+        }
+        if (resolved_rc == 1) {
+            int lease_rc = flat_dbsl_project_path_file_open(path);
+            if (lease_rc != 0) {
+                snprintf(why, sizeof why, "file.%s.busy", fn);
+                return file_fail(ctx, why);
+            }
+            overlay_path = 1;
+            open_path = resolved;
+        }
+    }
+#endif
+    if (flat_file_open(ctx->file_tbl,
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+                       open_path,
+#else
+                       path,
+#endif
+                       mode, &id) != 0) {
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+        if (overlay_path) flat_dbsl_project_path_file_close(path);
+#endif
         snprintf(why, sizeof why, "file.%s.open", fn);
         return file_fail(ctx, why);
     }
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    if (overlay_path && flat_file_set_project_path(ctx->file_tbl, id, path) != 0) {
+        (void)flat_file_close(ctx->file_tbl, id);
+        flat_dbsl_project_path_file_close(path);
+        snprintf(why, sizeof why, "file.%s.memory", fn);
+        return file_fail(ctx, why);
+    }
+#endif
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_file_handle(ctx->out, id);
 }
@@ -565,6 +611,10 @@ int flat_native_file_truncate(FlatNativeCtx *ctx) {
 
 int flat_native_file_close(FlatNativeCtx *ctx) {
     uint32_t fid;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    char project_path[4096];
+    int has_project_path = 0;
+#endif
 
     if (!ctx->io_status || !ctx->file_tbl) {
         return file_fail(ctx, "file.close");
@@ -579,12 +629,24 @@ int flat_native_file_close(FlatNativeCtx *ctx) {
         snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "file.close.busy");
         return -1;
     }
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        const char *path = flat_file_project_path(ctx->file_tbl, fid);
+        if (path) {
+            snprintf(project_path, sizeof project_path, "%s", path);
+            has_project_path = 1;
+        }
+    }
+#endif
     if (ctx->io_ctx) {
         flat_io_ctx_file_closed(ctx->io_ctx, fid);
     }
     if (flat_file_close(ctx->file_tbl, fid) != 0) {
         return file_fail(ctx, "file.close.io");
     }
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    if (has_project_path) flat_dbsl_project_path_file_close(project_path);
+#endif
     *ctx->io_status = FLAT_IO_OK;
     return 0;
 }

@@ -26,6 +26,7 @@ void flat_file_table_close_all(FlatFileTable *tbl) {
         if (s->in_use && s->fp && !s->closed) {
             fclose(s->fp);
         }
+        free(s->project_path);
         memset(s, 0, sizeof *s);
     }
 }
@@ -56,6 +57,24 @@ FILE *flat_file_fp(FlatFileTable *tbl, uint32_t id) {
         return NULL;
     }
     return tbl->slots[id].fp;
+}
+
+int flat_file_set_project_path(FlatFileTable *tbl, uint32_t id, const char *path) {
+    char *copy = NULL;
+    if (!flat_file_is_live(tbl, id)) return -1;
+    if (path) {
+        copy = (char *)malloc(strlen(path) + 1);
+        if (!copy) return -1;
+        strcpy(copy, path);
+    }
+    free(tbl->slots[id].project_path);
+    tbl->slots[id].project_path = copy;
+    return 0;
+}
+
+const char *flat_file_project_path(const FlatFileTable *tbl, uint32_t id) {
+    if (!flat_file_is_live(tbl, id)) return NULL;
+    return tbl->slots[id].project_path;
 }
 
 int flat_file_truncate(FlatFileTable *tbl, uint32_t id, uint64_t len) {
@@ -192,6 +211,8 @@ int flat_file_close(FlatFileTable *tbl, uint32_t id) {
         s->fp = NULL;
     }
     s->closed = 1;
+    free(s->project_path);
+    s->project_path = NULL;
     if (s->refcnt == 0) {
         memset(s, 0, sizeof *s);
     }

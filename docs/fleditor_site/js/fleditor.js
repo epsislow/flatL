@@ -5392,7 +5392,7 @@
       if (typeof FlatLModule !== 'function') {
         try {
           /* bust browser cache when wasm toolchain is rebuilt */
-          await loadScript('wasm/flatl.js?v=dbsl-sqlite-fs-overlay-1');
+          await loadScript('wasm/flatl.js?v=dbsl-sqlite-file-handles-1');
         } catch (_e) {
           showBanner('WASM not built. Run: make -f Makefile.wasm fleditor-wasm');
           return null;

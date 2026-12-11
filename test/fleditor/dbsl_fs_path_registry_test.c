@@ -21,7 +21,7 @@ int main(void) {
     char names[8][FLAT_DBSL_PROJECT_PATH_NAME_MAX];
     char error[256];
     FlatDbslRuntime runtime;
-    uint32_t orders_id = 0, nested_id = 0;
+    uint32_t orders_id = 0, nested_id = 0, reopened_id = 0;
     int count = 0;
 
     assert(mkdtemp(root) != NULL);
@@ -38,6 +38,7 @@ int main(void) {
     assert(flat_dbsl_resolve_project_path("/fleditor/data/orders.db", resolved, sizeof(resolved)) == 1);
     assert(flat_dbsl_resolve_project_path("ordinary.db", resolved, sizeof(resolved)) == 0);
     assert(flat_dbsl_project_path_is_open("data/orders.db") == 1);
+    assert(flat_dbsl_project_path_file_open("data/orders.db") == -2);
     assert(flat_dbsl_project_fs_merge_dir("data", names, 8, &count) == 0);
     assert(count == 1 && has_name(names, count, "orders.db"));
     assert(flat_dbsl_project_dir_has_children("data") == 1);
@@ -54,6 +55,16 @@ int main(void) {
 
     assert(flat_dbsl_close(&runtime, orders_id, error, sizeof(error)) == 0);
     assert(flat_dbsl_project_path_is_open("data/orders.db") == 0);
+    assert(flat_dbsl_project_path_file_open("data/orders.db") == 0);
+    assert(flat_dbsl_project_path_is_file_open("data/orders.db") == 1);
+    assert(flat_dbsl_project_path_file_open("data/orders.db") == -3);
+    assert(flat_dbsl_open(&runtime, "data/orders.db", &reopened_id, error, sizeof(error)) != 0);
+    assert(strcmp(error, "dbsl.path.busy") == 0);
+    assert(flat_dbsl_unregister_project_path("data/orders.db") == -3);
+    flat_dbsl_project_path_file_close("data/orders.db");
+    assert(flat_dbsl_project_path_is_file_open("data/orders.db") == 0);
+    assert(flat_dbsl_open(&runtime, "data/orders.db", &reopened_id, error, sizeof(error)) == 0);
+    assert(flat_dbsl_close(&runtime, reopened_id, error, sizeof(error)) == 0);
     assert(flat_dbsl_unregister_project_path("data/orders.db") == 0);
     assert(flat_dbsl_resolve_project_path("data/orders.db", resolved, sizeof(resolved)) == 0);
     assert(snprintf(resolved, sizeof(resolved), "%sdata/orders.db", prefix) < (int)sizeof(resolved));
@@ -63,16 +74,18 @@ int main(void) {
     assert(count == 1 && strcmp(names[0], "nested") == 0);
 
     assert(flat_dbsl_close(&runtime, nested_id, error, sizeof(error)) == 0);
+    assert(flat_dbsl_project_path_file_open("data/nested/archive.sqlite") == 0);
+    /* Runtime teardown releases an abandoned file lease before file-table teardown. */
+    flat_dbsl_runtime_destroy(&runtime);
+    assert(flat_dbsl_project_path_is_file_open("data/nested/archive.sqlite") == 0);
     assert(flat_dbsl_unregister_project_path("data/nested/archive.sqlite") == 0);
     assert(snprintf(resolved, sizeof(resolved), "%sdata/nested/archive.sqlite", prefix) < (int)sizeof(resolved));
     assert(unlink(resolved) == 0);
-    count = 0;
     count = 0;
     assert(flat_dbsl_project_fs_merge_dir("data/nested", names, 8, &count) == 0);
     assert(count == 0);
     assert(flat_dbsl_project_dir_has_children("data") == 0);
 
-    flat_dbsl_runtime_destroy(&runtime);
     assert(flat_dbsl_clear_project_paths() == 0);
     assert(flat_dbsl_set_path_prefix("") == 0);
     {

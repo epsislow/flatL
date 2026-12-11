@@ -385,3 +385,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage837 — DBSL SQLite-aware project operations and portable archives](stage837-dbsl-sqlite-project-operations.md): adds database-aware rename/copy/delete, real-byte download and ZIP export, explicit SQLite import, and version-2 archive metadata while retaining version-1 compatibility and never classifying by extension.
 
 - [Stage838 — DBSL WASM filesystem overlay for SQLite project assets](stage838-dbsl-wasm-filesystem-overlay.md): makes explicitly tagged databases visible to `fs.exists`, `fs.isFile`, `fs.listDir`, and safe `fs.remove` during a WASM run, then reconciles removed assets at the runtime boundary.
+
+- [Stage839 — DBSL and `file.*` handle interoperability](stage839-dbsl-file-handle-interoperability.md): routes explicitly tagged SQLite assets through the private workspace for `file.*` operations and adds exclusive leases against concurrent DBSL connections or other file handles.
