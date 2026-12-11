@@ -397,3 +397,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage845 — DBSL named in-memory SQLite path isolation](stage845-dbsl-named-memory-isolation.md): recognizes `:mem:name:` as a shared SQLite in-memory URI in WASM, keeping it out of project files; snapshot persistence and the Settings UI remain Stage846 work.
 
 - [Stage853 — DBSL named-memory persistence and Settings](stage853-dbsl-named-memory-persistence.md): persists `:mem:name:` snapshots independently of project files and adds Settings → DBSL Persistent memory and Drop.
+- [Stage855 — DBLM LMDB foundation and Emscripten feasibility probe](stage855-dblm-lmdb-foundation-and-wasm-probe.md): records the `dblm` architecture/roadmap and adds a real-LMDB C probe for native and Emscripten filesystem feasibility before module integration.
