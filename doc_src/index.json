@@ -12,6 +12,11 @@
       "file": "LOCAL_BLOCKS.md"
     },
     {
+      "id": "panic-external-errors",
+      "label": "External errors (panicExt*)",
+      "file": "PANIC_EXTERNAL_ERRORS.md"
+    },
+    {
       "id": "jump-block-max",
       "label": "Jump entry limits",
       "file": "JUMP_BLOCK_MAX.md"

@@ -528,6 +528,11 @@ typedef enum {
     FLAT_NATIVE_DBSL_STEP,
     FLAT_NATIVE_DBSL_COLUMN,
     FLAT_NATIVE_DBSL_FINALIZE,
+    FLAT_NATIVE_PANIC_IS_EXT,
+    FLAT_NATIVE_PANIC_EXT_ERROR,
+    FLAT_NATIVE_PANIC_EXT_ERR_CODE,
+    FLAT_NATIVE_PANIC_EXT_ERR_CODE2,
+    FLAT_NATIVE_PANIC_EXT_ERR_SOURCE,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -577,6 +582,19 @@ struct FlatEnvContext;
 struct FlatPathContext;
 struct FlatTaskNativeBridge;
 
+typedef struct FlatExternalError {
+    char *message;
+    char source[64];
+    int has_code;
+    int64_t code;
+    int has_code2;
+    int64_t code2;
+} FlatExternalError;
+
+void flat_external_error_clear(FlatExternalError *error);
+int flat_external_error_set(FlatExternalError *error, const char *source, const char *message,
+                            int has_code, int64_t code, int has_code2, int64_t code2);
+
 /* Immutable authorization data owned by one VM/program execution. */
 typedef struct {
     const FlatOptionalNativeDecl *manifest;
@@ -619,6 +637,7 @@ typedef struct {
     FlatNativeRuntimeContext *native_runtime; /* per-VM optional-native authorization */
     struct FlatTaskNativeBridge *task_bridge; /* present only for runtime-owned task VMs */
     struct FlatDbslRuntime *dbsl; /* per-VM SQLite connection registry */
+    FlatExternalError *external_error; /* per-VM/task external dependency error */
 } FlatNativeCtx;
 
 int flat_native_is_core_module(const char *mod);

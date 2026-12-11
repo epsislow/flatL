@@ -1,6 +1,6 @@
 # Optional native modules
 
-**Core natives** (`io`, `json`, `str`, `date`, `clock`, `mem`, `file`) are always linked into `flvm`. Call them directly; no header declaration required. API tables: [io.md](./io.md), [json.md](./json.md), [str.md](./str.md), [date.md](./date.md), [clock.md](./clock.md), [mem.md](./mem.md), [file.md](./file.md). Normative I/O: [IO.md](../IO.md), contexts: [IO_CONTEXTS.md](../IO_CONTEXTS.md). Optional alias: `use native mem with M` → **`mem.*` and `M.*` in that file only**.
+**Core natives** (`io`, `json`, `str`, `date`, `clock`, `mem`, `file`, `panic`) are always linked into `flvm`. Call them directly; no header declaration required. API tables: [io.md](./io.md), [json.md](./json.md), [str.md](./str.md), [date.md](./date.md), [clock.md](./clock.md), [mem.md](./mem.md), [file.md](./file.md), [panic external errors](../PANIC_EXTERNAL_ERRORS.md). Normative I/O: [IO.md](../IO.md), contexts: [IO_CONTEXTS.md](../IO_CONTEXTS.md). Optional alias: `use native mem with M` → **`mem.*` and `M.*` in that file only**.
 
 **Optional natives** extend the VM (for example trigonometry, HTTP, DOM, CSV). Declare them in the **header** of each `.fl` file (before the first `#block`), in the same region as `use "file.fl" as #Prefix`.
 
@@ -66,6 +66,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `date` | [date.md](./date.md) |
 | `clock` | [clock.md](./clock.md) — monotonic elapsed-time measurements |
 | `mem` | [mem.md](./mem.md) |
+| `panic` | [PANIC_EXTERNAL_ERRORS.md](../PANIC_EXTERNAL_ERRORS.md) — task-local external error diagnostics |
 
 ## Optional modules (documented)
 

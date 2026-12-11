@@ -4,6 +4,12 @@
 #include "flat_native.h"
 #include "flat_task_native.h"
 
+int flat_native_panic_is_ext(FlatNativeCtx *ctx);
+int flat_native_panic_ext_error(FlatNativeCtx *ctx);
+int flat_native_panic_ext_err_code(FlatNativeCtx *ctx);
+int flat_native_panic_ext_err_code2(FlatNativeCtx *ctx);
+int flat_native_panic_ext_err_source(FlatNativeCtx *ctx);
+
 int flat_native_io_outln(FlatNativeCtx *ctx);
 int flat_native_io_out(FlatNativeCtx *ctx);
 int flat_native_io_outvar(FlatNativeCtx *ctx);

@@ -49,10 +49,25 @@ static int dbsl_parse_two(FlatNativeCtx *ctx, uint32_t *db_id, char *sql, size_t
  return 0;
 }
 int flat_native_dbsl_exec(FlatNativeCtx *ctx) {
- uint32_t db_id; char sql[8192];
+ uint32_t db_id; char sql[8192], error[1024]; int i;
  if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbsl)return dbsl_fail(ctx,"dbsl.context");
  if(dbsl_parse_two(ctx,&db_id,sql,sizeof(sql))!=0)return dbsl_fail(ctx,"dbsl.exec.args");
- if(flat_dbsl_exec(ctx->dbsl,db_id,sql,ctx->panic_detail,sizeof(ctx->panic_detail))!=0)return dbsl_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbsl.exec.failed");
+ error[0] = 0;
+ if(flat_dbsl_exec(ctx->dbsl,db_id,sql,error,sizeof(error))!=0) {
+   int primary = 0, extended = 0;
+   for (i = 0; i < FLAT_DBSL_MAX_CONNECTIONS; ++i) {
+     if (ctx->dbsl->entries[i].id == db_id && ctx->dbsl->entries[i].db) {
+       primary = sqlite3_errcode(ctx->dbsl->entries[i].db);
+       extended = sqlite3_extended_errcode(ctx->dbsl->entries[i].db);
+       break;
+     }
+   }
+   if (ctx->external_error)
+     (void)flat_external_error_set(ctx->external_error, "sqlite3", error[0] ? error : "SQLite operation failed",
+                                   i < FLAT_DBSL_MAX_CONNECTIONS, primary,
+                                   i < FLAT_DBSL_MAX_CONNECTIONS, extended);
+   return dbsl_fail(ctx,"dbsl.exec");
+ }
  *ctx->io_status=FLAT_IO_OK; return flat_value_set_bool(ctx->out,1);
 }
 int flat_native_dbsl_prepare(FlatNativeCtx *ctx) {

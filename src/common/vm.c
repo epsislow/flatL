@@ -102,6 +102,7 @@ typedef struct {
     char panic_reason[64];
     char caught_panic_reason[64];
     char caught_panic_loc[FLAT_PANIC_LOC_MAX];
+    FlatExternalError external_error;
     int unhandled_panic;
     FlatFileTable files;
     FlatIOContext *io_ctx;
@@ -200,8 +201,26 @@ static void vm_record_run_message(const FlatVmOptions *opts, const VmState *st, 
     if (st && (st->panic_reason[0] != '\0' || st->caught_panic_reason[0] != '\0')) {
         const char *reason = vm_effective_panic_reason(st);
         if (st->unhandled_panic) {
+            size_t used;
             vm_format_unhandled_panic(opts->out_panic_msg, opts->out_panic_msg_sz, reason,
                                       st->caught_panic_loc);
+            used = strlen(opts->out_panic_msg);
+            if (st->external_error.message && used < opts->out_panic_msg_sz) {
+                int n;
+                if (st->external_error.has_code2)
+                    n = snprintf(opts->out_panic_msg + used, opts->out_panic_msg_sz - used,
+                                 "\n[%s code %lld] %s", st->external_error.source,
+                                 (long long)st->external_error.code2, st->external_error.message);
+                else if (st->external_error.has_code)
+                    n = snprintf(opts->out_panic_msg + used, opts->out_panic_msg_sz - used,
+                                 "\n[%s code %lld] %s", st->external_error.source,
+                                 (long long)st->external_error.code, st->external_error.message);
+                else
+                    n = snprintf(opts->out_panic_msg + used, opts->out_panic_msg_sz - used,
+                                 "\n[%s] %s", st->external_error.source,
+                                 st->external_error.message);
+                (void)n;
+            }
         } else {
             snprintf(opts->out_panic_msg, opts->out_panic_msg_sz, "%s", reason);
         }
@@ -364,12 +383,26 @@ static void vm_clear_caught_panic(VmState *st) {
 
 static int vm_ip_for_block_label(const FlatBytecode *bc, const char *label, uint32_t *out_ip);
 
-static void vm_log_unhandled_panic_stderr(const char *reason, const char *loc) {
+static void vm_log_unhandled_panic_stderr(const VmState *st, const char *reason, const char *loc) {
     char body[192];
-    char line[224];
+    char line[1400];
+    size_t used;
 
     vm_format_unhandled_panic(body, sizeof body, reason, loc);
-    snprintf(line, sizeof line, "flvm: %s\n", body);
+    snprintf(line, sizeof line, "flvm: %s", body);
+    used = strlen(line);
+    if (st && st->external_error.message && used < sizeof(line)) {
+        if (st->external_error.has_code2)
+            snprintf(line + used, sizeof(line) - used, "\n[%s code %lld] %s", st->external_error.source,
+                     (long long)st->external_error.code2, st->external_error.message);
+        else if (st->external_error.has_code)
+            snprintf(line + used, sizeof(line) - used, "\n[%s code %lld] %s", st->external_error.source,
+                     (long long)st->external_error.code, st->external_error.message);
+        else
+            snprintf(line + used, sizeof(line) - used, "\n[%s] %s", st->external_error.source,
+                     st->external_error.message);
+    }
+    strncat(line, "\n", sizeof(line) - strlen(line) - 1);
     vm_write_stderr(line);
 }
 
@@ -533,7 +566,7 @@ static int vm_jump_panic_any(VmState *st, const FlatBytecode *bc, uint32_t *ip, 
             return 0;
         }
     }
-    vm_log_unhandled_panic_stderr(reason, loc);
+    vm_log_unhandled_panic_stderr(st, reason, loc);
     if (st) {
         st->unhandled_panic = 1;
         vm_panic_reason_store(st, reason);
@@ -1286,8 +1319,10 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
             ctx.task_bridge = &st->task_bridge;
 #if FLAT_WITH_DBSL
             ctx.dbsl = &st->dbsl;
+            ctx.external_error = &st->external_error;
 #else
             ctx.dbsl = NULL;
+            ctx.external_error = &st->external_error;
 #endif
             st->executor.call_instr_id = ctx.call_instr_id;
             ctx.csv = st->csv;
@@ -1621,6 +1656,7 @@ static void vm_teardown(VmState *st, int rc) {
     st->guard_has_ty = NULL;
     free(st->guard_slot_ty);
     st->guard_slot_ty = NULL;
+    flat_external_error_clear(&st->external_error);
     flat_executor_instr_stack_clear(&st->executor);
     flat_executor_context_reset(&st->executor);
     if (st->csv) {
@@ -2314,6 +2350,7 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
 #else
     ctx.dbsl = NULL;
 #endif
+    ctx.external_error = &st->external_error;
     st->executor.call_instr_id = ctx.call_instr_id;
     ctx.csv = st->csv;
     ctx.clock = &st->clock;

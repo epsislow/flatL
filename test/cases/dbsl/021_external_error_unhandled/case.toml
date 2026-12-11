@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 21
+desc = "unhandled DBSl PANIC includes SQLite source, extended code and full message"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stdout_contains = "[sqlite3 code 2067]"

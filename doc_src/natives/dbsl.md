@@ -82,6 +82,30 @@ dbsl.close(db)
 
 Use `prepare` and `bind` instead of concatenating program-supplied values into SQL.
 
+## Error handling
+
+DBSl failures are reported through the normal native panic mechanism. Without a modifier, a failing operation raises a PANIC with the FlatL operation as its reason. With `~`, the failure becomes logical failure and transfers to the associated indented `#or` handler (or explicit `#or` target).
+
+For SQLite-originated `dbsl.exec` failures, DBSl also records a task-local external error. The generic `panic` accessors expose the full message, provider (`sqlite3`), primary SQLite result code, and extended result code. The details remain available inside the `~` handler. See [External errors — `panicExt*`](../PANIC_EXTERNAL_ERRORS.md) for the complete API and lifecycle.
+
+```flatl
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (email TEXT UNIQUE)')
+  dbsl.exec(db, \"INSERT INTO users VALUES ('same@example.test')\")
+  ~ dbsl.exec(db, \"INSERT INTO users VALUES ('same@example.test')\")
+    panicIsExt() -> isExt
+    panicExtError() -> errorText
+    panicExtErrCode() -> errorCode
+    panicExtErrCode2() -> errorCode2
+    panicExtErrSource() -> errorSource
+    io.outln(errorCode2)
+    io.outln(errorText)
+  dbsl.close(db)
+  OK
+```
+
 ### `dbsl.prepare(db, sql)`
 
 Compiles exactly one SQL statement and returns a statement handle.

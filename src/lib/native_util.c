@@ -25,11 +25,34 @@ int flat_native_parse_dotted_call(const char *line, char *mod, size_t mod_max, c
     const char *lp;
     const char *rp;
     size_t n;
+    static const struct { const char *global_name; const char *module_name; } panic_aliases[] = {
+        {"panicIsExt", "isExt"},
+        {"panicExtError", "extError"},
+        {"panicExtErrCode", "extErrCode"},
+        {"panicExtErrCode2", "extErrCode2"},
+        {"panicExtErrSource", "extErrSource"}
+    };
+    int alias_i;
 
+    if (!line || !mod || !func || !inner) return -1;
     lp = strchr(line, '(');
     rp = strrchr(line, ')');
     if (!lp || !rp || rp <= lp) {
         return -1;
+    }
+    for (alias_i = 0; alias_i < (int)(sizeof(panic_aliases) / sizeof(panic_aliases[0])); ++alias_i) {
+        size_t name_len = (size_t)(lp - line);
+        if (strlen(panic_aliases[alias_i].global_name) == name_len &&
+            memcmp(line, panic_aliases[alias_i].global_name, name_len) == 0) {
+            size_t inner_len = (size_t)(rp - lp - 1);
+            if (sizeof("panic") > mod_max || strlen(panic_aliases[alias_i].module_name) >= func_max ||
+                inner_len + 1 > inner_max) return -1;
+            memcpy(mod, "panic", sizeof("panic"));
+            strcpy(func, panic_aliases[alias_i].module_name);
+            memcpy(inner, lp + 1, inner_len);
+            inner[inner_len] = '\0';
+            return 0;
+        }
     }
     {
         const char *last_dot = NULL;

@@ -1,0 +1,7 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (email TEXT UNIQUE)')
+  dbsl.exec(db, "INSERT INTO users VALUES ('same@example.test')")
+  dbsl.exec(db, "INSERT INTO users VALUES ('same@example.test')")
+  OK
