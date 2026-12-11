@@ -1,14 +1,21 @@
 # dbsl
 
-`dbsl` is the native SQLite database driver. It is currently available only in the native toolchain; WASM support is planned for a later stage.
+`dbsl` is the SQLite database driver. The same FlatL API is available in Native and browser WASM builds. This stage enables the WASM SQLite amalgamation and in-memory databases; persistent browser storage is handled separately in a later stage.
 
 ## Build
+
+WASM builds bundle the same SQLite amalgamation: `make -f Makefile.wasm dbsl=1`.
+Use `dbsl=0` to omit the module. In this stage, `:memory:` is the supported WASM
+database target; filesystem-backed browser persistence is not yet enabled.
+
 
 SQLite can be bundled from `external/sqlite/sqlite3.c` (default), or linked from the system development package:
 
 - `make dbsl=1 dbsl_compile=1` — compile the bundled SQLite amalgamation.
 - `make dbsl=1 dbsl_compile=0` — use `pkg-config sqlite3` and the system SQLite library.
 - `make dbsl=0` — omit the module.
+- `make -f Makefile.wasm dbsl=1` — bundle SQLite for browser WASM.
+- `make -f Makefile.wasm dbsl=0` — omit it from browser WASM.
 
 ## API in this stage
 

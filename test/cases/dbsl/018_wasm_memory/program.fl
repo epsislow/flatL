@@ -1,0 +1,16 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE stage_probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
+  stmt = dbsl.prepare(db, 'INSERT INTO stage_probe (value) VALUES (?)')
+  dbsl.bind(stmt, 1, 'wasm-memory')
+  dbsl.step(stmt)
+  dbsl.finalize(stmt)
+  query = dbsl.prepare(db, 'SELECT value FROM stage_probe WHERE id = 1')
+  dbsl.step(query)
+  value = dbsl.column(query, 0)
+  io.outln('dbsl-memory-roundtrip-ok: ', value)
+  dbsl.finalize(query)
+  dbsl.close(db)
+  OK

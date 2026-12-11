@@ -19,7 +19,11 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
  if (!rt || !path || !out_id || !path[0]) return -1;
  for (i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if (!rt->entries[i].db) break;
  if (i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.connections.limit"); return -1; }
+ #if defined(__EMSCRIPTEN__)
+ rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,NULL);
+#else
  rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
+#endif
  if (rc!=SQLITE_OK) { if(err&&err_sz) snprintf(err,err_sz,"%s",db?sqlite3_errmsg(db):sqlite3_errstr(rc)); if(db) sqlite3_close_v2(db); return -1; }
  id=rt->next_id++; if (!id) id=rt->next_id++;
  rt->entries[i].id=id; rt->entries[i].db=db; *out_id=id; return 0;

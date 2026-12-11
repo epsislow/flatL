@@ -122,6 +122,21 @@ JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
 	-DTF_PSA_CRYPTO_CONFIG_FILE=\"$(TF_PSA_CRYPTO_CONFIG)\"
 JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
 endif
+# SQLite DB driver. The same amalgamation and runtime implementation are
+# used on Native and WASM; filesystem-backed persistence is staged separately.
+dbsl ?= 1
+ifeq ($(dbsl),0)
+WASM_DBSL_CFLAGS = -DFLAT_WITH_DBSL=0
+DBSL_SRC =
+else ifeq ($(dbsl),1)
+WASM_DBSL_CFLAGS = -DFLAT_WITH_DBSL=1 -Iexternal/sqlite \
+    -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+    -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_SHARED_CACHE
+DBSL_SRC = external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c
+else
+$(error dbsl must be 0 or 1)
+endif
+
 bytes ?= 1
 ifeq ($(bytes),0)
 WASM_BYTES_CFLAGS = -DFLAT_WITH_BYTES=0
@@ -146,7 +161,7 @@ step_begin = printf '  %-20s ' "$(1)"
 step_end = echo OK
 endif
 
-WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
+WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_DBSL_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
 WASM_LDFLAGS = \
   -s MODULARIZE=1 \
   -s EXPORT_NAME=FlatLModule \
@@ -178,7 +193,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
-                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
+                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \
@@ -244,7 +259,7 @@ fleditor-wasm: $(WASM_JS)
 $(WASM_DIR):
 	@mkdir -p $(WASM_DIR)
 
-$(WASM_JS): $(WASM_SRC) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) | $(WASM_DIR)
+$(WASM_JS): $(WASM_SRC) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(filter 1,$(dbsl)),external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c,) | $(WASM_DIR)
 	@$(call step_begin,fleditor-wasm)
 	$(EMCC) $(WASM_CFLAGS) $(WASM_SRC) $(JWT_CRYPTO_LIBS) -o $(WASM_JS) $(WASM_LDFLAGS)
 	@$(call step_end)

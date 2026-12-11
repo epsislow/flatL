@@ -1,0 +1,20 @@
+use native dbsl
+
+# Browser WASM example: in-memory SQLite database.
+# Build FLEditor with: make -f Makefile.wasm dbsl=1
+# The database exists for the lifetime of this VM only.
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
+
+  insert = dbsl.prepare(db, 'INSERT INTO notes (body) VALUES (?)')
+  dbsl.bind(insert, 1, 'SQLite running inside FlatL WASM')
+  dbsl.step(insert)
+  dbsl.finalize(insert)
+
+  query = dbsl.prepare(db, 'SELECT id, body FROM notes')
+  dbsl.step(query)
+  io.outln(dbsl.column(query, 0), ': ', dbsl.column(query, 1))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  OK
