@@ -1,0 +1,27 @@
+-- FlatL values supported by dbsl.bind and SQLite column conversion.
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE values_demo (n INTEGER, ratio REAL, enabled INTEGER, label TEXT, optional TEXT)')
+
+  insert = dbsl.prepare(db, 'INSERT INTO values_demo VALUES (?, ?, ?, ?, ?)')
+  dbsl.bind(insert, 1, 42)
+  dbsl.bind(insert, 2, 3.5)
+  dbsl.bind(insert, 3, true)
+  dbsl.bind(insert, 4, 'sample text')
+  dbsl.bind(insert, 5, null)
+  dbsl.step(insert)
+  dbsl.finalize(insert)
+
+  query = dbsl.prepare(db, 'SELECT n, ratio, enabled, label, optional FROM values_demo')
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  io.outln(dbsl.column(query, 1))
+  io.outln(dbsl.column(query, 2))
+  io.outln(dbsl.column(query, 3))
+  io.outln(dbsl.column(query, 4))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  io.outln('dbsl-example-types-ok')
+  OK

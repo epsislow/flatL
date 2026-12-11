@@ -10,6 +10,8 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `io_inln.fl` | `io.inln` prompt (modal stdin) |
 | `use/main.fl` + `use/lib/helper.fl` | Multi-file `use "…" as #Prefix` |
 | `native_list.fl` | `use native list` (static-linked in WASM) |
+| `dbsl/memory_crud.fl` | SQLite in-memory database in browser WASM; prepared insert/query and explicit statement cleanup |
+| `dbsl/project_database.fl` | File-backed SQLite database stored as an explicit FLEditor project asset in IndexedDB and preserved between Runs |
 | `order_flow.fl` + `blocks/executor.fl` | User `def`, FlatL executor blocks, `math`/`str`, guards + `#or` (v0.4) |
 | `native_executor_nested.fl` + `blocks/native-exec.fl` | Native executor, nested unique `def` calls and return propagation |
 | `json_query_report.fl` | Parses JSON, filters product objects with JSON Query and serializes the result |
@@ -81,3 +83,7 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 | `advanced/sync/resource_locking.fl` | Two concurrent inventory updates reserve overlapping product key sets atomically with `sync.rl*`; Channel protects shared stock values |
 | `advanced/sync/parallel_pipeline.fl` | Three Task stages pass OBJECT jobs through bounded MQ queues; `sync.wg*` joins stages, `sync.at*` counts completions and Channel aggregates the final value |
 | `advanced/mq_http/http_to_mq.fl` | Fetches a JSON job over HTTP, passes the OBJECT through MQ, and ACKs it in a Task using the cooperative browser runtime; configure the endpoint for CORS |
+
+### SQLite / DBSl examples
+
+The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl` creates a transient `:memory:` database. `project_database.fl` opens the relative project path `fleditor-demo.sqlite`; FLEditor classifies the new database explicitly and persists its SQLite bytes in IndexedDB after each successful Run. The database is not inferred from its filename extension and is not an ordinary editable text file.

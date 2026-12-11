@@ -72,6 +72,8 @@
     "advanced/http/006_http_shutdown.fl",
     "advanced/http/007_http_shutdown_busy.fl",
     "advanced/uiweb/001_two_windows.fl",
-    "jwt/hs_sign_verify.fl"
+    "jwt/hs_sign_verify.fl",
+    "dbsl/memory_crud.fl",
+    "dbsl/project_database.fl"
   ]
 }

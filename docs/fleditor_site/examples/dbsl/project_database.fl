@@ -1,0 +1,16 @@
+-- Browser WASM example: this relative SQLite project asset persists between Runs.
+use native dbsl
+
+#main
+  db = dbsl.open('fleditor-demo.sqlite')
+  dbsl.exec(db, 'CREATE TABLE IF NOT EXISTS run_counter (id INTEGER PRIMARY KEY, count INTEGER NOT NULL)')
+  dbsl.exec(db, 'INSERT INTO run_counter (id, count) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET count = count + 1')
+
+  query = dbsl.prepare(db, 'SELECT count FROM run_counter WHERE id = 1')
+  row = dbsl.step(query)
+  io.outln('This project database has been opened:')
+  io.outln(dbsl.column(query, 0))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  io.outln('The SQLite bytes are saved to this FLEditor project after Run.')
+  OK

@@ -1,0 +1,23 @@
+-- Browser WASM example: all database state is transient for this Run.
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)')
+
+  insert = dbsl.prepare(db, 'INSERT INTO notes (id, title, done) VALUES (?, ?, ?)')
+  dbsl.bind(insert, 1, 1)
+  dbsl.bind(insert, 2, 'Read the DBSl guide')
+  dbsl.bind(insert, 3, false)
+  dbsl.step(insert)
+  dbsl.finalize(insert)
+
+  query = dbsl.prepare(db, 'SELECT id, title, done FROM notes ORDER BY id')
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  io.outln(dbsl.column(query, 1))
+  io.outln(dbsl.column(query, 2))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  io.outln('FLEditor in-memory DBSl example complete')
+  OK

@@ -392,3 +392,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage841 — SQLite Workspace Atomic Persistence](stage841-sqlite-workspace-atomic-persistence.md): commits all SQLite workspace writes, creates and removals in one IndexedDB transaction, preserving prior payloads on failure.
 - [Stage842 — SQLite Project Storage Recovery and Consistency](stage842-sqlite-project-storage-recovery.md): journals SQLite metadata/payload commits atomically and reconciles the separate FLEditor project index after interrupted persistence.
+- [Stage843 — Native DBSl documentation and runnable examples](stage843-dbsl-documentation-and-examples.md): registers the Native dbsl reference page, documents all eight APIs, and adds runnable Native and FLEditor SQLite examples.

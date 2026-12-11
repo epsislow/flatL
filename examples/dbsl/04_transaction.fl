@@ -1,0 +1,23 @@
+-- Transaction control is ordinary SQLite SQL executed with dbsl.exec.
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL)')
+
+  dbsl.exec(db, 'BEGIN')
+  dbsl.exec(db, 'INSERT INTO ledger VALUES (1, 100)')
+  dbsl.exec(db, 'INSERT INTO ledger VALUES (2, -25)')
+  dbsl.exec(db, 'COMMIT')
+
+  query = dbsl.prepare(db, 'SELECT SUM(amount) FROM ledger')
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  dbsl.finalize(query)
+
+  dbsl.exec(db, 'BEGIN')
+  dbsl.exec(db, 'INSERT INTO ledger VALUES (3, 999)')
+  dbsl.exec(db, 'ROLLBACK')
+  dbsl.close(db)
+  io.outln('dbsl-example-transaction-ok')
+  OK

@@ -43,7 +43,7 @@ Then use **`kit.push`**, **`kit.get`**, etc. If two modules expose the same func
 
 ## Reserved alias names
 
-The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `uiweb`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`, `mq`. Example: `use native list with math` → error.
+The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `uiweb`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `dbsl`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`, `mq`. Example: `use native list with math` → error.
 
 ## Core vs optional
 
@@ -90,6 +90,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `executor` | [executor.md](./executor.md) |
 | `csv` | [csv.md](./csv.md) |
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
+| `dbsl` | [dbsl.md](./dbsl.md) — SQLite connections, SQL execution, prepared statements and row access |
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
 | `mq` | [mq.md](./mq.md) — bounded runtime-owned message queues, delivery settlement, retry and dead-letter queues |
@@ -125,6 +126,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `re` | ✅ | ✅ | WASM: bundled PCRE2 (`re_compile=1`) — [re.md](./re.md) |
 | `hash` | ✅ | ✅ | same C in `external/hash/` — [hash.md](./hash.md) |
 | `bytes` | ✅ | ✅ | [bytes.md](./bytes.md) |
+| `dbsl` | ✅ | partial | SQLite bundled in WASM; FLEditor persists explicitly tagged project databases through IndexedDB at runtime boundaries — [dbsl.md](./dbsl.md) |
 | `math` / `math.trig` / `math.stats` / `math.mdim` | ✅ | ✅ | Linux plugins `.so`; embedded in WASM — [math.md](./math.md) |
 | `list` / `obj` | ✅ | ✅ | |
 | `vcx` / `executor` | ✅ | ✅ | |

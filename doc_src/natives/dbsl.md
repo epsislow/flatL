@@ -1,140 +1,217 @@
-# dbsl
+# Native dbsl — SQLite
 
-`dbsl` is the SQLite database driver. The same FlatL API is available in Native and browser WASM builds. FLEditor WASM supports in-memory databases and project SQLite assets persisted through IndexedDB at runtime boundaries.
+`dbsl` is FlatL's SQLite database driver. It exposes a small, explicit API over SQLite: open a connection, execute SQL, prepare parameterized statements, bind values, step through result rows, read columns, and finalize statements.
 
-## Build
+The module is optional. Declare it in every `.fl` source file that uses it:
 
-WASM builds bundle the same SQLite amalgamation: `make -f Makefile.wasm dbsl=1`.
-Use `dbsl=0` to omit the module. In FLEditor, relative project database paths use a private WASM workspace that is loaded from and saved to IndexedDB around each run. `:memory:` remains an in-memory database.
+```flatl
+use native dbsl
+```
 
+## API summary
 
-SQLite can be bundled from `external/sqlite/sqlite3.c` (default), or linked from the system development package:
+| Function | Signature | Returns | Purpose |
+|---|---|---|---|
+| `dbsl.open` | `dbsl.open(path)` | NUMBER (connection handle) | Open or create a SQLite database. Use `:memory:` for an in-memory database. |
+| `dbsl.close` | `dbsl.close(db)` | BOOL | Close a connection. All prepared statements must first be finalized. |
+| `dbsl.exec` | `dbsl.exec(db, sql)` | BOOL | Execute SQL without returning rows; accepts multiple statements. |
+| `dbsl.prepare` | `dbsl.prepare(db, sql)` | NUMBER (statement handle) | Compile one SQL statement for binding and/or row iteration. |
+| `dbsl.bind` | `dbsl.bind(stmt, index, value)` | BOOL | Bind a FlatL value to a one-based SQL parameter index. |
+| `dbsl.step` | `dbsl.step(stmt)` | BOOL | Advance a statement; `true` means a row is available, `false` means completion. |
+| `dbsl.column` | `dbsl.column(stmt, index)` | FlatL value | Read a column from the current row using a zero-based index. |
+| `dbsl.finalize` | `dbsl.finalize(stmt)` | BOOL | Release a prepared statement. |
 
-- `make dbsl=1 dbsl_compile=1` — compile the bundled SQLite amalgamation.
-- `make dbsl=1 dbsl_compile=0` — use `pkg-config sqlite3` and the system SQLite library.
-- `make dbsl=0` — omit the module.
-- `make -f Makefile.wasm dbsl=1` — bundle SQLite for browser WASM.
-- `make -f Makefile.wasm dbsl=0` — omit it from browser WASM.
+Connection and statement handles are numeric runtime handles, not SQLite pointers. They belong to the VM that created them and must not be passed to another VM.
 
-## API in this stage
+## Functions
 
 ### `dbsl.open(path)`
 
-Opens a database and returns a numeric connection handle. Native passes the path directly to SQLite. In FLEditor WASM, relative paths are resolved inside the private SQLite workspace; `:memory:` creates an in-memory database. Opening an explicitly registered project SQLite path while a `file.*` handle owns it fails with `dbsl.path.busy`. A filesystem path is opened read/write and created if it does not exist. File extensions are unrestricted.
+Opens a database and returns its connection handle.
 
-### `dbsl.close(db)`
-
-Closes the connection identified by the handle and returns `true`. An invalid or already-closed handle causes a native panic. SQLite may reject closing a connection while statements are still active.
-
-### `dbsl.exec(db, sql)`
-
-Executes one or more SQL statements without returning rows and returns `true` on success. SQL errors cause a native panic containing SQLite's error message. Use this for schema changes and statements such as `INSERT`, `UPDATE`, and `DELETE`.
-
-### `dbsl.prepare(db, sql)`
-
-Compiles a single SQL statement and returns a numeric statement handle. Multiple SQL statements in one `prepare` call are rejected. A prepared statement can be parameterized with `bind`, executed with `step`, read with `column`, and released with `finalize`. Any statement still active when the VM terminates is finalized automatically. A connection with active statements cannot be explicitly closed until those statements are finalized.
-
-### `dbsl.bind(stmt, index, value)`
-
-Binds a FlatL value to a SQLite parameter. Parameter indexes are **one-based**, matching SQLite. Supported values are `null`, booleans (bound as integer 0/1), numbers (integer storage is bound as a 64-bit integer; decimal storage as REAL), and strings (bound as TEXT, including strings larger than the inline value capacity). Lists, objects, and file values are rejected. Returns `true` on success.
-
-### `dbsl.step(stmt)`
-
-Advances a prepared statement. Returns `true` when a row is available and `false` when the statement reaches `SQLITE_DONE`. SQLite errors cause a native panic. Call `step` again to advance to the next row; there is no implicit reset after completion.
-
-### `dbsl.column(stmt, index)`
-
-Reads a column from the current row. Column indexes are **zero-based**. SQLite `NULL` maps to FlatL `null`, INTEGER and REAL map to numbers, and TEXT and BLOB map to binary-safe FlatL strings. Large strings are stored in the VM string pool. FlatL quoted string literals used as SQL or bind values may exceed the inline string capacity; they are parsed into pooled strings. A column should be read after `step` returns `true`.
-
-### `dbsl.finalize(stmt)`
-
-Finalizes a prepared statement and returns `true`. Reusing a finalized or invalid statement handle causes a native panic. Finalizing does not commit or roll back a transaction.
-
-Connections belong to the VM that opened them. Any connection still open when that VM terminates is closed automatically. Handles are not portable between VMs.
-
-## Schema creation and CRUD
-
-Use `dbsl.exec(db, sql)` for DDL and non-row SQL. This includes `CREATE TABLE`,
-`CREATE INDEX`, `ALTER TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and
-transaction statements. SQLite syntax and constraint behavior are preserved;
-DBSl does not add an ORM or a separate table-definition API. Use prepared
-statements and `dbsl.bind` for values supplied by the program rather than
-concatenating values into SQL strings.
-
-Example schema:
-
-```sql
-CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  email TEXT UNIQUE,
-  age INTEGER DEFAULT 18 CHECK (age >= 0)
-);
-```
-
-`CREATE TABLE IF NOT EXISTS` is also supported by SQLite. DDL errors and
-constraint violations are reported as native panics. `dbsl.exec` can execute
-multiple SQL statements, while `dbsl.prepare` accepts exactly one statement.
-
-## Example
+- `path` is a STRING filesystem path or SQLite's special `:memory:` name.
+- A filesystem path is opened read/write and created when it does not exist.
+- Native builds pass the path directly to SQLite. File extensions are unrestricted; the extension does not determine database behavior.
+- In FLEditor WASM, relative paths are resolved inside the private project SQLite workspace. Project database bytes are loaded from and saved to IndexedDB around a Run.
+- In FLEditor, `:memory:` is transient and is not persisted between Runs.
+- Opening a registered project SQLite path while a `file.*` handle owns that path fails with `dbsl.path.busy`.
 
 ```flatl
 use native dbsl
 
 #main
   db = dbsl.open(':memory:')
-  dbsl.exec(db, 'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)')
   dbsl.close(db)
   OK
 ```
 
-A complete parameterized CRUD example is available at
-`examples/native/dbsl_crud.fl`.
+For a file-backed database:
 
-This stage implements connection management, SQL execution, prepared statements, parameter binding, row stepping, column access, and explicit statement finalization.
+```flatl
+db = dbsl.open('inventory.sqlite')
+```
 
+### `dbsl.close(db)`
+
+Closes the connection identified by `db` and returns `true` on success.
+
+- Finalize every prepared statement belonging to the connection before closing it.
+- SQLite can reject a close while statements remain active.
+- Closing an invalid or already-closed handle causes a native panic.
+- Any connection still open when its VM terminates is closed automatically; explicit close is still recommended for predictable resource lifetime.
+
+```flatl
+db = dbsl.open(':memory:')
+dbsl.close(db)
+```
+
+### `dbsl.exec(db, sql)`
+
+Executes SQL that does not need row-by-row results and returns `true` on success.
+
+Use it for schema statements and commands such as `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and transaction statements. One call may contain multiple SQL statements. SQL errors and constraint violations cause a native panic containing SQLite's error message.
+
+```flatl
+db = dbsl.open(':memory:')
+dbsl.exec(db, 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
+dbsl.exec(db, "INSERT INTO notes (id, body) VALUES (1, 'hello')")
+dbsl.exec(db, "UPDATE notes SET body = 'updated' WHERE id = 1")
+dbsl.exec(db, 'DELETE FROM notes WHERE id = 1')
+dbsl.close(db)
+```
+
+Use `prepare` and `bind` instead of concatenating program-supplied values into SQL.
+
+### `dbsl.prepare(db, sql)`
+
+Compiles exactly one SQL statement and returns a statement handle.
+
+- Use it for parameterized statements and queries that return rows.
+- Multiple SQL statements in one `prepare` call are rejected. Use `exec` for a batch of statements that does not need row results.
+- A statement must be finalized with `dbsl.finalize(stmt)` before its connection can be explicitly closed.
+- Statements still active when the VM terminates are finalized automatically.
+
+```flatl
+db = dbsl.open(':memory:')
+dbsl.exec(db, 'CREATE TABLE users (id INTEGER, name TEXT)')
+stmt = dbsl.prepare(db, 'SELECT id, name FROM users ORDER BY id')
+# Read rows with dbsl.step() and dbsl.column().
+dbsl.finalize(stmt)
+dbsl.close(db)
+```
+
+### `dbsl.bind(stmt, index, value)`
+
+Binds one FlatL value to a parameter in a prepared statement and returns `true` on success.
+
+- Parameter indexes are **one-based**, matching SQLite (`?1` is index `1`).
+- Supported values: `null`, BOOL, NUMBER, and STRING.
+- BOOL is bound as integer `0` or `1`.
+- Integer-valued numbers use SQLite's 64-bit INTEGER storage; decimal numbers use REAL.
+- Strings are bound as TEXT, including strings larger than FlatL's inline value capacity.
+- LIST, OBJECT, and file values are rejected.
+
+```flatl
+db = dbsl.open(':memory:')
+dbsl.exec(db, 'CREATE TABLE users (name TEXT, active INTEGER)')
+stmt = dbsl.prepare(db, 'INSERT INTO users (name, active) VALUES (?, ?)')
+dbsl.bind(stmt, 1, 'Ada')
+dbsl.bind(stmt, 2, true)
+dbsl.step(stmt)
+dbsl.finalize(stmt)
+dbsl.close(db)
+```
+
+### `dbsl.step(stmt)`
+
+Advances the prepared statement and returns a BOOL.
+
+- `true`: the statement currently has a result row; read its columns with `dbsl.column`.
+- `false`: the statement reached `SQLITE_DONE`; there are no more rows.
+- For an `INSERT`, `UPDATE`, or `DELETE`, a successful step normally returns `false` because those statements do not produce result rows (unless they use a row-producing clause such as `RETURNING`).
+- Call `step` again to advance to the next row. Completion does not implicitly reset the statement.
+- SQLite execution errors cause a native panic.
+
+```flatl
+stmt = dbsl.prepare(db, 'SELECT 7')
+row = dbsl.step(stmt)
+value = dbsl.column(stmt, 0)
+io.outln(value)
+# Call step again for the next row, until it returns false.
+dbsl.finalize(stmt)
+```
+
+### `dbsl.column(stmt, index)`
+
+Reads a column from the current result row. The index is **zero-based**: the first selected column is `0`.
+
+| SQLite storage class | FlatL value |
+|---|---|
+| `NULL` | `null` |
+| `INTEGER` | NUMBER |
+| `REAL` | NUMBER |
+| `TEXT` | binary-safe STRING |
+| `BLOB` | binary-safe STRING |
+
+Read a column only after `dbsl.step(stmt)` returns `true`. Large TEXT/BLOB values are stored in the VM string pool; they are not limited to the inline string capacity.
+
+```flatl
+stmt = dbsl.prepare(db, "SELECT 7, 'Ada'")
+row = dbsl.step(stmt)
+id = dbsl.column(stmt, 0)
+name = dbsl.column(stmt, 1)
+io.outln(name)
+dbsl.finalize(stmt)
+```
+
+### `dbsl.finalize(stmt)`
+
+Finalizes a prepared statement, releases its SQLite resources, and returns `true` on success.
+
+- Finalize statements when they are no longer needed, including after a query has returned all rows.
+- Finalizing does not commit or roll back a transaction.
+- Reusing an invalid or already-finalized statement handle causes a native panic.
+- VM teardown automatically finalizes statements that remain active.
+
+```flatl
+stmt = dbsl.prepare(db, 'SELECT 1')
+dbsl.step(stmt)
+dbsl.finalize(stmt)
+```
+
+## Complete examples
+
+The repository contains runnable examples:
+
+| Example | What it demonstrates |
+|---|---|
+| [`examples/dbsl/01_memory_crud.fl`](../../examples/dbsl/01_memory_crud.fl) | In-memory schema, parameter binding, insert, select, update, delete and cleanup. |
+| [`examples/dbsl/02_file_database.fl`](../../examples/dbsl/02_file_database.fl) | A file-backed database created at a filesystem path. |
+| [`examples/dbsl/03_values_and_types.fl`](../../examples/dbsl/03_values_and_types.fl) | Binding NULL, BOOL, integer, REAL and TEXT; reading SQLite values. |
+| [`examples/dbsl/04_transaction.fl`](../../examples/dbsl/04_transaction.fl) | Explicit SQL transaction control through `dbsl.exec`. |
+| [`examples/dbsl/memory_crud.fl`](../../examples/dbsl/memory_crud.fl) | Browser-compatible in-memory CRUD example. |
+| [`examples/dbsl/project_database.fl`](../../examples/dbsl/project_database.fl) | Browser-compatible file-backed project database example. |
+
+FLEditor has separate browser-ready examples under `docs/fleditor_site/examples/dbsl/`. Its file-backed sample uses a relative project path. The resulting SQLite database is a project asset stored in IndexedDB and survives subsequent Runs; it is not an ordinary editable text file.
+
+## Build and availability
+
+`dbsl` is optional and is enabled by default in the repository's native and FLEditor WASM build configurations.
+
+```sh
+make dbsl=1 dbsl_compile=1       # bundle the SQLite amalgamation (native default)
+make dbsl=1 dbsl_compile=0       # link system SQLite via pkg-config
+make dbsl=0                      # omit dbsl from native build
+make -f Makefile.wasm dbsl=1     # include SQLite in browser WASM
+make -f Makefile.wasm dbsl=0     # omit SQLite from browser WASM
+```
+
+The bundled source is `external/sqlite/sqlite3.c`. The system-library mode requires the SQLite development package and `pkg-config` metadata.
 
 ## FLEditor SQLite project assets
 
-FLEditor's IndexedDB storage adapter now supports explicitly classified SQLite
-project assets. The asset kind is recorded as `kind: "sqlite"` in storage
-metadata; it is never inferred from the filename extension. A generic file named
-`orders.db` or `orders.sqlite` remains a generic file unless it is explicitly
-created as a SQLite database asset.
+FLEditor stores explicitly classified SQLite project assets in IndexedDB. Database classification is explicit metadata (`kind: "sqlite"`), never inferred from `.db`, `.sqlite`, `.sqldb`, or any other extension. A generic file with a database-looking extension remains a generic file unless created/imported as a SQLite asset.
 
-Project SQLite assets are loaded from IndexedDB into a private WASM filesystem
-before a FLEditor run. The existing `dbsl.open(path)` call resolves relative
-project paths inside that workspace; after the run, database files are written
-back to their IndexedDB records. This uses an explicit `kind: "sqlite"`
-metadata marker and never infers database status from a filename extension.
+Before a Run, explicitly tagged project databases are loaded into a private WASM workspace. After the Run, changed database bytes are committed to IndexedDB. `dbsl.open('relative-path.sqlite')` can create a new relative project database, which is registered during that Run. The asynchronous IndexedDB bridge runs at runtime boundaries; it is not a synchronous SQLite VFS. SQLite payloads are not copied through the generic project Base64/MEMFS snapshot.
 
-IndexedDB is not used as a synchronous SQLite VFS: the bridge performs
-asynchronous load/save at runtime boundaries. SQLite payloads are excluded from
-the generic project Base64/MEMFS snapshot. Project Explorer now treats SQLite assets as database files rather than editable
-text/binary stubs. The dedicated **Import SQLite** action validates the SQLite
-header and stores the bytes in IndexedDB; individual download and project ZIP
-export read the real database bytes. ZIP storage manifests carry an explicit
-`kind: "sqlite"` marker (manifest version 2), while version 1 manifests remain
-readable. Import never classifies a database from its extension.
-
-Rename preserves the SQLite kind and storage identity. Copy creates an
-independent database payload. File and recursive folder deletion remove the
-associated metadata and payload together in a single IndexedDB transaction.
-Ordinary file writes cannot overwrite a SQLite asset through the generic editor
-path.
-
-In FLEditor/WASM, explicitly tagged project databases are also registered in a
-small `fs.*` overlay. `fs.exists`, `fs.isFile`, and `fs.listDir` can see them;
-`fs.remove` removes a closed database and its IndexedDB record is reconciled
-when the runtime finishes. An open database cannot be removed (`fs.remove.busy`),
-and directories containing database files remain non-empty. A new relative path
-opened with `dbsl.open(path)` is registered during that run and becomes visible
-to these `fs.*` operations immediately. Ordinary `.db` files are not included.
-The Native `dbsl.open(path)` and filesystem behavior are unchanged. In FLEditor/WASM,
-`file.*` handles can access the same private workspace bytes after the DBSL
-connection is closed. An exclusive lease prevents simultaneous DBSL connections
-and `file.*` handles on the same path; `dbsl.open()` while a file handle is open
-fails with `dbsl.path.busy`, and file opens while DBSL is connected fail with the
-corresponding `file.<open-function>.busy` reason. `fs.remove()` also refuses a
-file handle lease. Raw `file.*` writes are committed at runtime shutdown only if
-the resulting bytes retain a valid SQLite header.
+The workspace also integrates with `fs.*` and `file.*` under the constraints documented in [FLEditor](../FLEDITOR.md) and [fs](./fs.md): registered SQLite files are visible to selected filesystem operations, open database/file handles are mutually exclusive, and removal of an open database is rejected. Native `dbsl.open(path)` behavior is unchanged.

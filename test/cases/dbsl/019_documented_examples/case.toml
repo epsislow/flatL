@@ -1,0 +1,8 @@
+suite = "dbsl"
+id = 19
+desc = "compile and run the documented DBSl examples"
+kind = "pipeline"
+compile = "{root}/bin/flc -o {tmp}/memory.fb {root}/examples/dbsl/01_memory_crud.fl && {root}/bin/flc -o {tmp}/file.fb {root}/examples/dbsl/02_file_database.fl && {root}/bin/flc -o {tmp}/types.fb {root}/examples/dbsl/03_values_and_types.fl && {root}/bin/flc -o {tmp}/transaction.fb {root}/examples/dbsl/04_transaction.fl && {root}/bin/flc -o {tmp}/fleditor-memory.fb {root}/examples/dbsl/memory_crud.fl && {root}/bin/flc -o {tmp}/fleditor-project.fb {root}/examples/dbsl/project_database.fl"
+run = "cd {tmp} && {root}/bin/flvm memory.fb && {root}/bin/flvm file.fb && {root}/bin/flvm types.fb && {root}/bin/flvm transaction.fb && {root}/bin/flvm fleditor-memory.fb && {root}/bin/flvm fleditor-project.fb"
+expect_exit = 0
+stdout_contains = "dbsl-example-transaction-ok"

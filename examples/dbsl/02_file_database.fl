@@ -1,0 +1,16 @@
+-- File-backed SQLite database. The path is relative to the process working directory.
+use native dbsl
+
+#main
+  db = dbsl.open('flatl-dbsl-example.sqlite')
+  dbsl.exec(db, 'CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY, count INTEGER NOT NULL)')
+  dbsl.exec(db, 'INSERT INTO visits (id, count) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET count = count + 1')
+
+  query = dbsl.prepare(db, 'SELECT count FROM visits WHERE id = ?')
+  dbsl.bind(query, 1, 1)
+  row = dbsl.step(query)
+  io.outln(dbsl.column(query, 0))
+  dbsl.finalize(query)
+  dbsl.close(db)
+  io.outln('dbsl-example-file-ok')
+  OK
