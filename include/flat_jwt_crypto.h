@@ -19,12 +19,12 @@ int flat_jwt_crypto_sign(const char *alg,
                          const unsigned char *key, size_t key_len,
                          const unsigned char *message, size_t message_len,
                          unsigned char *signature, size_t *signature_len,
-                         char *why, size_t why_sz);
+                         char *why, size_t why_sz, int *provider_code);
 
 int flat_jwt_crypto_verify(const char *alg,
                            const unsigned char *key, size_t key_len,
                            const unsigned char *message, size_t message_len,
                            const unsigned char *signature, size_t signature_len,
-                           int *valid, char *why, size_t why_sz);
+                           int *valid, char *why, size_t why_sz, int *provider_code);
 
 #endif

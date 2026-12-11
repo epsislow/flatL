@@ -45,9 +45,10 @@ static int jwt_is_rsa_alg(const char *alg) {
     return jwt_rsa_hash_name(alg) != NULL;
 }
 
-static int jwt_crypto_init(char *why, size_t why_sz) {
+static int jwt_crypto_init(char *why, size_t why_sz, int *provider_code) {
     psa_status_t status = psa_crypto_init();
     if (status != PSA_SUCCESS) {
+        if (provider_code) *provider_code = (int)status;
         jwt_crypto_why(why, why_sz, "jwt.crypto.init");
         return -1;
     }
@@ -132,7 +133,7 @@ static int jwt_rsa_sign(const char *alg,
                         const unsigned char *key, size_t key_len,
                         const unsigned char *message, size_t message_len,
                         unsigned char *signature, size_t *signature_len,
-                        char *why, size_t why_sz) {
+                        char *why, size_t why_sz, int *provider_code) {
     mbedtls_pk_context pk;
     unsigned char digest[64];
     size_t digest_len = 0;
@@ -146,7 +147,7 @@ static int jwt_rsa_sign(const char *alg,
         goto done;
     }
     *signature_len = 0;
-    if (jwt_crypto_init(why, why_sz) != 0) goto done;
+    if (jwt_crypto_init(why, why_sz, provider_code) != 0) goto done;
     if (jwt_rsa_parse_key(&pk, key, key_len, 1, why, why_sz) != 0) goto done;
     if (flat_hash_digest(hash_name, message, message_len, digest, &digest_len, why, why_sz) != 0) {
         mbedtls_pk_free(&pk);
@@ -157,6 +158,7 @@ static int jwt_rsa_sign(const char *alg,
                               FLAT_JWT_SIGNATURE_MAX, signature_len);
     mbedtls_pk_free(&pk);
     if (ret != 0 || *signature_len == 0 || *signature_len > FLAT_JWT_SIGNATURE_MAX) {
+        if (provider_code && ret != 0) *provider_code = ret;
         *signature_len = 0;
         jwt_crypto_why(why, why_sz, "jwt.crypto.rsa_sign");
         ret = -1;
@@ -176,7 +178,7 @@ static int jwt_rsa_verify(const char *alg,
                           const unsigned char *key, size_t key_len,
                           const unsigned char *message, size_t message_len,
                           const unsigned char *signature, size_t signature_len,
-                          int *valid, char *why, size_t why_sz) {
+                          int *valid, char *why, size_t why_sz, int *provider_code) {
     mbedtls_pk_context pk;
     unsigned char digest[64];
     size_t digest_len = 0;
@@ -191,7 +193,7 @@ static int jwt_rsa_verify(const char *alg,
         jwt_crypto_why(why, why_sz, "jwt.crypto.args");
         goto done;
     }
-    if (jwt_crypto_init(why, why_sz) != 0) goto done;
+    if (jwt_crypto_init(why, why_sz, provider_code) != 0) goto done;
     if (jwt_rsa_parse_key(&pk, key, key_len, 0, why, why_sz) != 0) goto done;
     if (flat_hash_digest(hash_name, message, message_len, digest, &digest_len, why, why_sz) != 0) {
         mbedtls_pk_free(&pk);
@@ -207,6 +209,7 @@ static int jwt_rsa_verify(const char *alg,
         *valid = 0;
         ret = 0;
     } else {
+        if (provider_code) *provider_code = ret;
         jwt_crypto_why(why, why_sz, "jwt.crypto.rsa_verify");
         ret = -1;
     }
@@ -223,12 +226,13 @@ int flat_jwt_crypto_sign(const char *alg,
                          const unsigned char *key, size_t key_len,
                          const unsigned char *message, size_t message_len,
                          unsigned char *signature, size_t *signature_len,
-                         char *why, size_t why_sz) {
+                         char *why, size_t why_sz, int *provider_code) {
     const char *hash_name = jwt_hmac_hash_name(alg);
     if (why && why_sz) why[0] = '\0';
+    if (provider_code) *provider_code = 0;
     if (jwt_is_rsa_alg(alg)) {
         return jwt_rsa_sign(alg, key, key_len, message, message_len,
-                            signature, signature_len, why, why_sz);
+                            signature, signature_len, why, why_sz, provider_code);
     }
     if (!hash_name) {
         jwt_crypto_why(why, why_sz, "jwt.crypto.unsupported");
@@ -242,7 +246,7 @@ int flat_jwt_crypto_verify(const char *alg,
                            const unsigned char *key, size_t key_len,
                            const unsigned char *message, size_t message_len,
                            const unsigned char *signature, size_t signature_len,
-                           int *valid, char *why, size_t why_sz) {
+                           int *valid, char *why, size_t why_sz, int *provider_code) {
     unsigned char expected[FLAT_JWT_SIGNATURE_MAX];
     size_t expected_len = 0, i;
     unsigned char diff = 0;
@@ -250,17 +254,18 @@ int flat_jwt_crypto_verify(const char *alg,
     if (valid) *valid = 0;
     memset(expected, 0, sizeof expected);
     if (why && why_sz) why[0] = '\0';
+    if (provider_code) *provider_code = 0;
     if (!valid || (!signature && signature_len)) {
         jwt_crypto_why(why, why_sz, "jwt.crypto.args");
         goto done;
     }
     if (jwt_is_rsa_alg(alg)) {
         rc = jwt_rsa_verify(alg, key, key_len, message, message_len,
-                            signature, signature_len, valid, why, why_sz);
+                            signature, signature_len, valid, why, why_sz, provider_code);
         goto done;
     }
     if (flat_jwt_crypto_sign(alg, key, key_len, message, message_len,
-                             expected, &expected_len, why, why_sz) != 0) goto done;
+                             expected, &expected_len, why, why_sz, provider_code) != 0) goto done;
     if (signature_len != expected_len) {
         rc = 0;
         goto done;

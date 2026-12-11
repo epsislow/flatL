@@ -3,6 +3,9 @@
 
 EMCC       ?= emcc
 CMAKE      ?= cmake
+# Keep the vendored crypto build memory-bounded on Android/Termux.
+# Override on hosts with more RAM: make CMAKE_BUILD_JOBS=2 fleditor-wasm
+CMAKE_BUILD_JOBS ?= 1
 EM_CONFIG  ?= em-config
 EMSCRIPTEN_ROOT ?= $(shell command -v $(EM_CONFIG) >/dev/null 2>&1 && $(EM_CONFIG) EMSCRIPTEN_ROOT 2>/dev/null)
 EMSCRIPTEN_NODE ?= $(shell command -v $(EM_CONFIG) >/dev/null 2>&1 && $(EM_CONFIG) NODE_JS 2>/dev/null || command -v node 2>/dev/null)
@@ -162,7 +165,7 @@ step_begin = printf '  %-20s ' "$(1)"
 step_end = echo OK
 endif
 
-WASM_CFLAGS = -Wall -Wextra -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_DBSL_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
+WASM_CFLAGS = -Wall -Wextra -Wno-unused-but-set-variable -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_DBSL_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
 WASM_LDFLAGS = \
   -s MODULARIZE=1 \
   -s EXPORT_NAME=FlatLModule \
@@ -191,7 +194,7 @@ WASM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_math_md
 # Keep mod_tls.c in WASM even with FLAT_WITH_TLS=0: native_plugin_host registers
 # FLAT_NATIVE_TLS_CONNECT unconditionally, and mod_tls.c provides the disabled stub.
 NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/native_util.c src/lib/native_parse_rhs.c \
-                src/lib/native_dispatch.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
+                src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
                 src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
@@ -243,9 +246,9 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
 		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
 		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
-		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" >/dev/null
+		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" -Wno-deprecated >/dev/null
 	@$(call step_begin,tf-psa-crypto-wasm)
-	@$(CMAKE) --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+	@$(CMAKE) --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel $(CMAKE_BUILD_JOBS)
 	@test -f "$@"
 	@$(call step_end)
 

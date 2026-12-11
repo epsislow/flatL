@@ -22,6 +22,15 @@ typedef struct {
     int count;
 } JwtArgs;
 
+static void jwt_capture_provider_error(FlatNativeCtx *ctx, const char *why, int provider_code) {
+    char message[256];
+    if (!ctx || !ctx->external_error || provider_code == 0) return;
+    snprintf(message, sizeof message, "TF-PSA-Crypto RSA backend failure (%s)",
+             why && why[0] ? why : "unknown operation");
+    (void)flat_external_error_set(ctx->external_error, "tf-psa-crypto",
+                                  message, 1, provider_code, 0, 0);
+}
+
 static int jwt_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
     if (ctx && why) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", why);
@@ -425,6 +434,7 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     size_t key_len = 0, payload_len, h64_len = 0, p64_len = 0, mac_len = 0, s64_len = 0;
     char *alg = NULL, *h64 = NULL, *p64 = NULL, *s64 = NULL, *token = NULL;
     char why[64];
+    int provider_code = 0;
     int rc = -1;
     memset(vals, 0, sizeof vals);
     if (!ctx || !ctx->inner || !ctx->out) return -1;
@@ -451,7 +461,8 @@ int flat_native_jwt_sign(FlatNativeCtx *ctx) {
     token[h64_len + 1 + p64_len] = '\0';
     why[0] = '\0';
     if (flat_jwt_crypto_sign(alg, key, key_len, (const unsigned char *)token,
-                             h64_len + 1 + p64_len, mac, &mac_len, why, sizeof why) != 0) {
+                             h64_len + 1 + p64_len, mac, &mac_len, why, sizeof why, &provider_code) != 0) {
+        jwt_capture_provider_error(ctx, why, provider_code);
         jwt_fail(ctx, why[0] ? why : "jwt.sign.crypto"); goto done;
     }
     s64 = flat_enc_base64url_encode(mac, mac_len, &s64_len);
@@ -482,6 +493,7 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
     char *token = NULL, *alg = NULL, *header_alg = NULL;
     JwtDecoded decoded;
     char why[64];
+    int provider_code = 0;
     int valid = 0, rc = -1, decoded_ready = 0;
     memset(vals, 0, sizeof vals);
     if (!ctx || !ctx->inner || !ctx->out) return -1;
@@ -528,7 +540,10 @@ int flat_native_jwt_verify(FlatNativeCtx *ctx) {
     if (flat_jwt_crypto_verify(alg, key, key_len,
                                (const unsigned char *)decoded.signing_input,
                                decoded.signing_input_len, actual, actual_len,
-                               &valid, why, sizeof why) != 0) goto done;
+                               &valid, why, sizeof why, &provider_code) != 0) {
+        jwt_capture_provider_error(ctx, why, provider_code);
+        goto done;
+    }
     if (valid && !jwt_validate_claims(ctx, &decoded.claims, &vals[2])) valid = 0;
     rc = flat_value_set_bool(ctx->out, valid);
     if (ctx->io_status) *ctx->io_status = FLAT_IO_OK;

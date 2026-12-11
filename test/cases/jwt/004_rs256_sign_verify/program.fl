@@ -36,6 +36,9 @@ use native enc
   jwt.verify(token256, public_key, {alg: 'RS256'}) == true
   jwt.verify(token256, private_key, {alg: 'RS256'}) == true
   jwt.verify(token256, public_key, {alg: 'RS384'}) == false
+  # A normal signature mismatch is not a provider failure.
+  panicIsExt() == false
+  panicExtError() == null
 
   jwt.sign(claims, private_key, {alg: 'RS384'}) -> token384
   jwt.verify(token384, public_key, {alg: 'RS384'}) == true
