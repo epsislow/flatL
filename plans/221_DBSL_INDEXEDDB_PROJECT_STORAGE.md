@@ -31,7 +31,7 @@ Use a mixed backend model with explicit per-file storage metadata. Storage must 
 - Its actual SQLite bytes live in IndexedDB; the project contains only the stub/metadata needed to resolve it.
 - Project DB files are persistent as project assets. The DBSL `Persistent memory` setting does not control them.
 - `db.open('orders.db')` (illustrative API spelling) opens the project database associated with that project path.
-- The implementation must provide a private SQLite/WASM filesystem or equivalent adapter for active database access. IndexedDB is asynchronous while SQLite's conventional VFS I/O is synchronous; do not assume SQLite can directly use IndexedDB as a synchronous file. Initial implementation may load an opened DB into a private WASM-side filesystem and persist changes to IndexedDB at controlled lifecycle/sync points. Document memory implications for large databases.
+- The implementation must provide a private SQLite/WASM filesystem or equivalent adapter for active database access. IndexedDB is asynchronous while SQLite's conventional VFS I/O is synchronous; do not assume SQLite can directly use IndexedDB as a synchronous file. Stage836 loads explicitly tagged project DB assets into `/__flatl_sqlite__/` before a FLEditor run and persists workspace database files back to IndexedDB after the run. The `dbsl.open(path)` public API remains unchanged; relative paths are prefixed internally in the WASM DBSl runtime. This is a whole-file in-memory workspace and has memory implications for large databases.
 - Do not place project DB payloads into the generic `project.files` Base64 representation or the generic MEMFS project snapshot path.
 
 ## File operations and filesystem integration
@@ -147,3 +147,21 @@ Add targeted tests for at least:
 - `:mem:name` persistence ON/OFF behavior and Settings Drop list isolation from project DB files.
 
 Run only the relevant targeted test cases during implementation; do not run the full test suite by default.
+
+
+## Stage836 implementation boundary
+
+- Added `flat_dbsl_set_path_prefix()` as a WASM host hook. In Emscripten builds,
+  relative DBSl paths are resolved beneath the configured private workspace;
+  `:memory:`/colon-prefixed names and absolute paths retain their existing path
+  handling. Relative paths containing `..` traversal segments are rejected while the
+  prefix is active; harmless `.` segments retain normal path semantics. Native DBSl open behavior is unchanged.
+- Added `fleditor-dbsl-storage.js` to load explicit SQLite assets before execution
+  and write database files back to IndexedDB after runtime completion. SQLite
+  journal/WAL/SHM sidecars are not treated as independent project DB assets.
+- SQLite assets are no longer hydrated as Base64 editor-cache payloads or copied
+  into the generic project MEMFS snapshot. Project metadata retains lightweight
+  file stubs.
+- This bridge does not yet provide direct FlatL filesystem API interoperability,
+  active-connection-aware rename/delete, Project Explorer DB editing, or a
+  synchronous IndexedDB VFS. Large DBs are loaded whole into WASM memory.

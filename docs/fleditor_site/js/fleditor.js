@@ -5210,7 +5210,7 @@
       if (typeof FlatLModule !== 'function') {
         try {
           /* bust browser cache when wasm toolchain is rebuilt */
-          await loadScript('wasm/flatl.js?v=remote-udp-tunnel-2');
+          await loadScript('wasm/flatl.js?v=dbsl-sqlite-lifecycle-1');
         } catch (_e) {
           showBanner('WASM not built. Run: make -f Makefile.wasm fleditor-wasm');
           return null;
@@ -6830,15 +6830,34 @@
       termination: FLAT_TERM.ERROR,
       panicDetail: '',
     };
+    let sqliteSession = null;
     try {
       await implicitSaveForRun();
+      if (storageAdapter && globalThis.FleditorDbslStorage) {
+        sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
+      }
       if (globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
       } else {
         P.syncToMemfs(wasmModule, project.files);
       }
       const memfsBeforeRun = P.snapshotMemfsBytes(wasmModule);
-      runOutcome = await runProjectEntry(wasmModule, runEntryPath());
+      try {
+        runOutcome = await runProjectEntry(wasmModule, runEntryPath());
+      } finally {
+        if (sqliteSession) {
+          try {
+            const sqliteReport = await globalThis.FleditorDbslStorage.persist(wasmModule, project, storageAdapter);
+            if (sqliteReport.saved) {
+              renderFileTree();
+              term.write('\r\n[dbsl] saved SQLite project databases: ' + sqliteReport.paths.join(', ') + '\r\n');
+            }
+          } finally {
+            globalThis.FleditorDbslStorage.clearPathPrefix(wasmModule);
+            sqliteSession = null;
+          }
+        }
+      }
       const importReport = storageAdapter && globalThis.FleditorProjectStorage
         ? await globalThis.FleditorProjectStorage.syncMemfsChangesToStorage(wasmModule, project, storageAdapter, memfsBeforeRun)
         : P.syncMemfsChangesToProject(wasmModule, project, memfsBeforeRun);
@@ -6854,6 +6873,9 @@
       }
       updateFbViewerConnection();
     } catch (e) {
+      if (sqliteSession && globalThis.FleditorDbslStorage) {
+        try { globalThis.FleditorDbslStorage.clearPathPrefix(wasmModule); } catch (_sqlitePrefixError) {}
+      }
       term.write('\r\n[error] ' + e.message + '\r\n');
       runOutcome = {
         exitCode: 1,

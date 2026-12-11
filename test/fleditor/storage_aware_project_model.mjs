@@ -311,4 +311,34 @@ assert.deepEqual(Array.from(orphanProject.indexedDbPaths), ['recovered/new.bin']
 const orphanPersisted = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
 assert.equal(Object.hasOwn(orphanPersisted.files, 'recovered/new.bin'), false, 'restored IndexedDB bytes stay out of localStorage project payload');
 
-console.log('PASS: Stage833 exact in-memory rollback after failed orphan restore plus Stage831 orphan facade restore and Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');
+
+// Stage836: SQLite project assets must not enter the generic Base64 project MEMFS snapshot.
+const sqlitePath = 'data/catalog.asset';
+records.set(project.projectId + '\0' + sqlitePath, {
+  projectId: project.projectId, path: sqlitePath, storage: 'indexeddb',
+  storageId: 'sqlite-catalog', kind: 'sqlite'
+});
+payloads.set(project.projectId + '\0' + sqlitePath, new Uint8Array([83, 81, 76]));
+project.files[sqlitePath] = '';
+project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(sqlitePath)));
+const sqliteStubProject = { projectId: project.projectId, files: {}, dirs: [] };
+await S.hydrateIndexedDbFiles(sqliteStubProject, storage);
+assert.equal(P.isBinaryProjectFile(sqlitePath, sqliteStubProject.files[sqlitePath]), true,
+  'SQLite project entries use a lightweight binary editor stub');
+assert.equal(P.binaryProjectValueToBytes(sqliteStubProject.files[sqlitePath]).length, 0,
+  'SQLite payload bytes must not be hydrated into project.files');
+let memfsInputPaths = [];
+const originalSyncToMemfs = P.syncToMemfs;
+P.syncToMemfs = (_module, files) => { memfsInputPaths = Object.keys(files); };
+await S.syncToMemfs({}, project, storage);
+P.syncToMemfs = originalSyncToMemfs;
+assert.equal(memfsInputPaths.includes(sqlitePath), false,
+  'SQLite database assets must be excluded from generic project MEMFS synchronization');
+const sqliteArchiveBytes = await S.readArchiveBytes(project, storage, sqlitePath);
+assert.deepEqual(Array.from(sqliteArchiveBytes), [83, 81, 76],
+  'project archive reads must use the actual IndexedDB SQLite payload rather than the project stub');
+await S.persistProject(project, storage);
+assert.equal(Object.hasOwn(JSON.parse(context.localStorage.getItem(P.PROJECT_KEY)).files, sqlitePath), false,
+  'SQLite project database stubs must not be copied into localStorage project files');
+
+console.log('PASS: Stage836 + Stage833 exact in-memory rollback after failed orphan restore plus Stage831 orphan facade restore and Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');

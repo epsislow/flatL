@@ -12,14 +12,16 @@ const css = fs.readFileSync(path.join(root, 'docs/fleditor_site/css/fleditor.css
 const storageScript = html.indexOf('js/fleditor-storage.js');
 const projectScript = html.indexOf('js/fleditor-project.js');
 const projectStorageScript = html.indexOf('js/fleditor-project-storage.js');
+const dbslStorageScript = html.indexOf('js/fleditor-dbsl-storage.js');
 const appScript = html.indexOf('js/fleditor.js?v=');
 assert.ok(storageScript >= 0 && projectScript > storageScript);
 assert.match(html, /js\/fleditor-storage\.js\?v=6/);
-assert.match(html, /js\/fleditor-project-storage\.js\?v=7/);
-assert.ok(projectStorageScript > projectScript && appScript > projectStorageScript,
-  'storage facade must load before the FLEditor app');
+assert.match(html, /js\/fleditor-project-storage\.js\?v=8/);
+assert.ok(projectStorageScript > projectScript && dbslStorageScript > projectStorageScript && appScript > dbslStorageScript,
+  'project storage and DBSL runtime bridge must load before the FLEditor app');
 assert.match(html, /id="newFileModalStorage"/);
 assert.match(html, /option value="indexeddb"/);
+assert.match(app, /flatl\.js\?v=dbsl-sqlite-lifecycle-1/);
 assert.match(app, /hydrateIndexedDbFiles\(project, storageAdapter\)/);
 assert.match(app, /persistProject\(project, storageAdapter\)/);
 assert.match(app, /requestRenameFile\(node\.path\)/);

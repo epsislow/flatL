@@ -216,7 +216,10 @@
       await storage.open();
       const records = await storage.listMetadata(project.projectId);
       for (const meta of records) {
-        if (meta.storage === 'indexeddb') {
+        if (meta.storage === 'indexeddb' && meta.kind === 'sqlite') {
+          // SQLite databases are mounted in their own private workspace.
+          delete files[meta.path];
+        } else if (meta.storage === 'indexeddb') {
           files[meta.path] = P.bytesToProjectValue(await storage.readFile(project.projectId, meta.path), meta.path);
           indexeddbCount++;
         }
@@ -257,11 +260,17 @@
     const indexedRecords = records.filter(record => record.storage === 'indexeddb');
     const hydratedFiles = {};
     for (const record of indexedRecords) {
-      const bytes = await storage.readFile(project.projectId, record.path);
-      hydratedFiles[record.path] = global.FleditorProject.bytesToProjectValue(bytes, record.path);
+      if (record.kind === 'sqlite') {
+        // Keep only a lightweight project-tree stub; SQLite bytes stay in IndexedDB.
+        hydratedFiles[record.path] = global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0));
+      } else {
+        const bytes = await storage.readFile(project.projectId, record.path);
+        hydratedFiles[record.path] = global.FleditorProject.bytesToProjectValue(bytes, record.path);
+      }
     }
     Object.assign(project.files, hydratedFiles);
     project.indexedDbPaths = indexedRecords.map(record => record.path);
+    project.sqliteDatabasePaths = indexedRecords.filter(record => record.kind === 'sqlite').map(record => record.path);
     const cache = payloadCache(project);
     cache.clear();
     for (const path of project.indexedDbPaths) cache.set(path, project.files[path]);
@@ -293,6 +302,11 @@
       if (!meta && storage) meta = await storage.registerProjectFile(project.projectId, path);
       if (meta && meta.storage === 'indexeddb') {
         indexedDbPaths.add(path);
+        if (meta.kind === 'sqlite') {
+          // SQLite payloads are committed only by the runtime-boundary bridge.
+          payloadCache(project).delete(path);
+          continue;
+        }
         const cache = payloadCache(project);
         if (cache.get(path) !== project.files[path]) {
           await storage.writeFile(project.projectId, path, bytesFromValue(project.files[path]));

@@ -123,7 +123,7 @@ JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
 JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
 endif
 # SQLite DB driver. The same amalgamation and runtime implementation are
-# used on Native and WASM; filesystem-backed persistence is staged separately.
+# used on Native and WASM; FLEditor supplies a private runtime workspace.
 dbsl ?= 1
 ifeq ($(dbsl),0)
 WASM_DBSL_CFLAGS = -DFLAT_WITH_DBSL=0
@@ -133,6 +133,7 @@ WASM_DBSL_CFLAGS = -DFLAT_WITH_DBSL=1 -Iexternal/sqlite \
     -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
     -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_SHARED_CACHE
 DBSL_SRC = external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c
+WASM_DBSL_EXPORT = ,_flat_dbsl_set_path_prefix
 else
 $(error dbsl must be 0 or 1)
 endif
@@ -172,7 +173,7 @@ WASM_LDFLAGS = \
   -s ASYNCIFY=1 \
   -s ASYNCIFY_STACK_SIZE=1048576 \
   -s 'ASYNCIFY_IMPORTS=[emscripten_sleep,flat_http_fetch_sync_js]' \
-  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_uiweb_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_request_shutdown,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_memory_stats_json,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_http_stats_json,_flat_wasm_websocket_stats_json,_flat_wasm_mq_stats_json,_flat_wasm_channel_stats_json,_flat_wasm_runtime_stats_json,_flat_wasm_subscription_stats_json,_flat_wasm_topic_stats_json,_flat_wasm_monitoring_set_enabled,_flat_wasm_task_history_json,_flat_wasm_task_history_reset,_flat_wasm_task_history_set_enabled,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_tunnel_udp_routing_configure,_flat_wasm_tunnel_udp_routing_clear,_flat_wasm_tunnel_udp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset,_flat_wasm_free,_malloc,_free]' \
+  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_uiweb_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_request_shutdown,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_memory_stats_json,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_http_stats_json,_flat_wasm_websocket_stats_json,_flat_wasm_mq_stats_json,_flat_wasm_channel_stats_json,_flat_wasm_runtime_stats_json,_flat_wasm_subscription_stats_json,_flat_wasm_topic_stats_json,_flat_wasm_monitoring_set_enabled,_flat_wasm_task_history_json,_flat_wasm_task_history_reset,_flat_wasm_task_history_set_enabled,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_tunnel_udp_routing_configure,_flat_wasm_tunnel_udp_routing_clear,_flat_wasm_tunnel_udp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset$(WASM_DBSL_EXPORT),_flat_wasm_free,_malloc,_free]' \
   -s 'EXPORTED_RUNTIME_METHODS=[ccall,cwrap,UTF8ToString,getValue,setValue,HEAPU8,Asyncify,FS]' \
   -lm
 

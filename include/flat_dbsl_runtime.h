@@ -14,6 +14,8 @@ typedef struct FlatDbslRuntime {
     uint32_t next_statement_id;
 } FlatDbslRuntime;
 void flat_dbsl_runtime_init(FlatDbslRuntime *rt);
+/* WASM host hook: prefix relative project paths with a private DB workspace. */
+int flat_dbsl_set_path_prefix(const char *prefix);
 void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt);
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz);
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz);

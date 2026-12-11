@@ -1,12 +1,11 @@
 # dbsl
 
-`dbsl` is the SQLite database driver. The same FlatL API is available in Native and browser WASM builds. This stage enables the WASM SQLite amalgamation and in-memory databases; persistent browser storage is handled separately in a later stage.
+`dbsl` is the SQLite database driver. The same FlatL API is available in Native and browser WASM builds. FLEditor WASM supports in-memory databases and project SQLite assets persisted through IndexedDB at runtime boundaries.
 
 ## Build
 
 WASM builds bundle the same SQLite amalgamation: `make -f Makefile.wasm dbsl=1`.
-Use `dbsl=0` to omit the module. In this stage, `:memory:` is the supported WASM
-database target; filesystem-backed browser persistence is not yet enabled.
+Use `dbsl=0` to omit the module. In FLEditor, relative project database paths use a private WASM workspace that is loaded from and saved to IndexedDB around each run. `:memory:` remains an in-memory database.
 
 
 SQLite can be bundled from `external/sqlite/sqlite3.c` (default), or linked from the system development package:
@@ -21,7 +20,7 @@ SQLite can be bundled from `external/sqlite/sqlite3.c` (default), or linked from
 
 ### `dbsl.open(path)`
 
-Opens a database and returns a numeric connection handle. The path is passed directly to SQLite. `:memory:` creates an in-memory database; a filesystem path is opened read/write and created if it does not exist. File extensions are unrestricted.
+Opens a database and returns a numeric connection handle. Native passes the path directly to SQLite. In FLEditor WASM, relative paths are resolved inside the private SQLite workspace; `:memory:` creates an in-memory database. A filesystem path is opened read/write and created if it does not exist. File extensions are unrestricted.
 
 ### `dbsl.close(db)`
 
@@ -103,7 +102,15 @@ metadata; it is never inferred from the filename extension. A generic file named
 `orders.db` or `orders.sqlite` remains a generic file unless it is explicitly
 created as a SQLite database asset.
 
-This is the storage foundation only. Browser WASM `dbsl.open(path)` is not yet
-connected to these IndexedDB assets, and automatic load/save at runtime
-boundaries is not yet implemented. Until that integration is completed, the
-supported WASM database mode remains `:memory:`.
+Project SQLite assets are loaded from IndexedDB into a private WASM filesystem
+before a FLEditor run. The existing `dbsl.open(path)` call resolves relative
+project paths inside that workspace; after the run, database files are written
+back to their IndexedDB records. This uses an explicit `kind: "sqlite"`
+metadata marker and never infers database status from a filename extension.
+
+IndexedDB is not used as a synchronous SQLite VFS: the bridge performs
+asynchronous load/save at runtime boundaries. SQLite payloads are excluded from
+the generic project Base64/MEMFS snapshot. This first bridge does not yet make
+FlatL filesystem operations or Project Explorer edits backend-aware for open
+databases; those remain separate integration work. The native `dbsl.open(path)`
+behavior is unchanged.

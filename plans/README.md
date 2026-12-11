@@ -379,3 +379,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage834 — FLEditor concurrent Storage Recovery mutations](stage834-fleditor-concurrent-storage-recovery.md): adds race regressions for simultaneous orphan restores, restore/delete in both transaction orders, and duplicate deletes using serialized readwrite transactions in the IndexedDB test double.
 
 - [Stage835 — DBSL SQLite database assets in FLEditor IndexedDB](stage835-dbsl-indexeddb-database-assets.md): adds explicit `kind: "sqlite"` metadata and database-specific IndexedDB create/list/read/write operations, preserving kind and identity through rename, copy, and orphan restore without inferring from extensions.
+
+- [Stage836 — DBSL WASM SQLite runtime lifecycle bridge](stage836-dbsl-wasm-runtime-lifecycle.md): loads explicit SQLite project assets into a private synchronous WASM workspace before runs and persists database files back to IndexedDB at runtime boundaries, excluding SQLite payloads from generic Base64/MEMFS snapshots.

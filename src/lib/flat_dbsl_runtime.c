@@ -3,6 +3,37 @@
 #include "flat_number.h"
 #include <stdio.h>
 #include <string.h>
+
+static char flat_dbsl_path_prefix[1024];
+int flat_dbsl_set_path_prefix(const char *prefix) {
+ size_t n = prefix ? strlen(prefix) : 0;
+ if (n >= sizeof(flat_dbsl_path_prefix)) return -1;
+ if (n && prefix[n - 1] != '/') return -1;
+ if (n) memcpy(flat_dbsl_path_prefix, prefix, n);
+ flat_dbsl_path_prefix[n] = 0;
+ return 0;
+}
+#if defined(__EMSCRIPTEN__)
+static int flat_dbsl_resolve_path(const char *path, char *out, size_t out_sz) {
+ size_t prefix_len, path_len, i;
+ if (!path || !out || !out_sz) return -1;
+ prefix_len = strlen(flat_dbsl_path_prefix);
+ if (!prefix_len || path[0] == '/' || path[0] == ':') {
+  path_len = strlen(path); if (path_len >= out_sz) return -1;
+  memcpy(out, path, path_len + 1); return 0;
+ }
+ path_len = strlen(path);
+ if (prefix_len + path_len >= out_sz) return -1;
+ /* Project DB paths must remain beneath the private workspace. */
+ for (i = 0; i < path_len; i++) {
+  if ((i == 0 || path[i - 1] == '/') && path[i] == '.' && path[i + 1] == '.' &&
+      (path[i + 2] == '/' || path[i + 2] == 0)) return -1;
+ }
+ memcpy(out, flat_dbsl_path_prefix, prefix_len);
+ memcpy(out + prefix_len, path, path_len + 1);
+ return 0;
+}
+#endif
 void flat_dbsl_runtime_init(FlatDbslRuntime *rt) { if (rt) { memset(rt, 0, sizeof(*rt)); rt->next_id = 1; } }
 void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt) {
  int i; if (!rt) return;
@@ -17,12 +48,23 @@ void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt) {
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz) {
  int i, rc; sqlite3 *db=NULL; uint32_t id;
  if (!rt || !path || !out_id || !path[0]) return -1;
+#if defined(__EMSCRIPTEN__)
+ char resolved_path[4096];
+ const char *open_path = path;
+ if (flat_dbsl_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.path.invalid");
+  return -1;
+ }
+ open_path = resolved_path;
+#else
+ const char *open_path = path;
+#endif
  for (i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if (!rt->entries[i].db) break;
  if (i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.connections.limit"); return -1; }
  #if defined(__EMSCRIPTEN__)
- rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,NULL);
+ rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,NULL);
 #else
- rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
+ rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
 #endif
  if (rc!=SQLITE_OK) { if(err&&err_sz) snprintf(err,err_sz,"%s",db?sqlite3_errmsg(db):sqlite3_errstr(rc)); if(db) sqlite3_close_v2(db); return -1; }
  id=rt->next_id++; if (!id) id=rt->next_id++;
