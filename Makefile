@@ -240,6 +240,8 @@ ifeq ($(UIWEB),1)
   UIWEB_STUB_SRC =
   UIWEB_NATIVE_OBJ = $(BINDIR)/flat_uiweb_native_windows.o
   UIWEB_NATIVE_LIBS = -lstdc++ -ladvapi32 -lole32 -lshell32 -lshlwapi -luser32 -lversion
+  # So flc/flatl register `use native uiweb` (same as FLAT_WASM_BUILD on WASM).
+  CFLAGS += -DFLAT_UIWEB_WINDOWS_BACKEND
   # Fetch header-only deps before compiling the C++ adapter (needs curl + unzip on PATH).
   $(BINDIR)/flat_uiweb_native_windows.o: | fetch-uiweb-deps
 else ifneq ($(UIWEB),0)
@@ -679,10 +681,21 @@ UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
 $(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
 
 ifeq ($(jwt),1)
+# Prefer explicit CMAKE=, then PATH, then MSYS2 UCRT64/MINGW prefix.
+CMAKE ?= $(shell command -v cmake 2>/dev/null || \
+	(test -x "$(MINGW_PREFIX)/bin/cmake.exe" && echo "$(MINGW_PREFIX)/bin/cmake.exe") || \
+	(test -x /ucrt64/bin/cmake.exe && echo /ucrt64/bin/cmake.exe) || \
+	(test -x /mingw64/bin/cmake.exe && echo /mingw64/bin/cmake.exe) || true)
 .PHONY: tf-psa-crypto-native
 $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h
 	@test -f "$(TF_PSA_CRYPTO_ROOT)/CMakeLists.txt" || { echo "missing vendored TF-PSA-Crypto 1.3.0 at $(TF_PSA_CRYPTO_ROOT)" >&2; exit 1; }
-	@cmake -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
+	@if [ -z "$(CMAKE)" ] || ! command -v "$(CMAKE)" >/dev/null 2>&1 && [ ! -x "$(CMAKE)" ]; then \
+		echo "jwt=1 needs cmake to build vendored TF-PSA-Crypto." >&2; \
+		echo "  MSYS2 UCRT64: pacman -S mingw-w64-ucrt-x86_64-cmake" >&2; \
+		echo "  or: make jwt=0 rebuild" >&2; \
+		exit 127; \
+	fi
+	@"$(CMAKE)" -S "$(TF_PSA_CRYPTO_ROOT)" -B "$(TF_PSA_CRYPTO_BUILD_DIR)" \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$(CC)" \
 		-DCMAKE_RULE_MESSAGES=OFF -DCMAKE_TARGET_MESSAGES=OFF \
 		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
@@ -690,7 +703,7 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
 		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" >/dev/null
 	@$(call step_begin,tf-psa-crypto-native)
-	@cmake --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+	@"$(CMAKE)" --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
 	@test -f "$@"
 	@$(call step_end)
 

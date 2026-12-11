@@ -10,6 +10,16 @@ handler task, which calls `uiweb.evaljs(detailsWindow, javascript)` to update
 the second window. The second window emits `ui.stop`; its handler requests
 `uiweb.stop(ui)`, waking the UI task from `uiweb.wait(ui)`.
 
+### Run on Windows (MSYS2 UCRT64, WebView2)
+
+1. Build with the native UIWeb backend: `make UIWEB=1 flatl` (once; needs `make fetch-uiweb-deps` if headers are missing).
+2. WebView2 Runtime must be installed on the machine.
+3. Use the cooperative runtime (`-r`): task spawning and UIWeb are not available in a plain one-shot VM run.
+
+```sh
+bin/flatl.exe crun -r examples/advanced/uiweb/001_two_windows.fl
+```
+
 ### Run in FLEditor
 
 1. Open the FLEditor examples picker and select `advanced/uiweb/001_two_windows.fl`.

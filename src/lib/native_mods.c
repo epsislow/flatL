@@ -68,7 +68,7 @@ static const FlatModEntry BUILT_MODS[] = {
     {FLAT_NATIVE_MODULE_CHANNEL, 1},
     {FLAT_NATIVE_MODULE_SYNC, 1},
     {FLAT_NATIVE_MODULE_MQ, 1},
-#ifdef FLAT_WASM_BUILD
+#if defined(FLAT_WASM_BUILD) || defined(FLAT_UIWEB_WINDOWS_BACKEND)
     {FLAT_NATIVE_MODULE_UIWEB, 1},
 #endif
 };

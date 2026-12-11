@@ -157,11 +157,13 @@ static int flat_native_task_spawn_impl(FlatNativeCtx *ctx, int ui_task) {
     int parsed = 0;
     int i;
     int rc;
-    if (!ctx || !ctx->task_bridge ||
-        (ui_task ? !ctx->task_bridge->spawn_ui : !ctx->task_bridge->spawn) ||
-        !ctx->bc || !ctx->inner ||
-        !ctx->out || !ctx->io_status || !ctx->pool || !ctx->coll) {
+    if (!ctx || !ctx->bc || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->pool ||
+        !ctx->coll) {
         return task_fail(ctx, ui_task ? "task.spawnUi.context" : "task.spawn.context");
+    }
+    if (!ctx->task_bridge ||
+        (ui_task ? !ctx->task_bridge->spawn_ui : !ctx->task_bridge->spawn)) {
+        return task_fail(ctx, ui_task ? "task.spawnUi.runtime" : "task.spawn.runtime");
     }
     snprintf(buf, sizeof buf, "%s", ctx->inner);
     if (task_split_spawn_args(buf, parts, FGIR_MAX_PARAMS + 1, &part_count) != 0 ||
