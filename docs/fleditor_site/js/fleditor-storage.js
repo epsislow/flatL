@@ -1,7 +1,7 @@
 /* FLEditor per-file storage registry and IndexedDB payload adapter.
  *
- * Stage 824 foundation only: this module is intentionally not wired into the
- * Project Explorer or project import/export flows yet.
+ * Stage 824 foundation, integrated with the FLEditor Project Explorer and
+ * storage-aware project model in Stage 827.
  */
 (function (global) {
   'use strict';
@@ -189,6 +189,103 @@
         storage: record.storage,
         ...(record.storage === 'indexeddb' ? { storageId: record.storageId } : {})
       })).sort((a, b) => a.path.localeCompare(b.path));
+    }
+
+    async auditProject(projectId, projectFilePaths, indexedDbPaths) {
+      const pid = requireProjectId(projectId);
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readonly');
+      const done = transactionDone(tx);
+      const metadataRequest = tx.objectStore(META_STORE).index('byProject').getAll(pid);
+      const payloadRequest = tx.objectStore(PAYLOAD_STORE).index('byProject').getAll(pid);
+      const [metadataRecords, payloadRecords] = await Promise.all([
+        requestResult(metadataRequest), requestResult(payloadRequest)
+      ]);
+      await done;
+
+      const projectFiles = new Set((projectFilePaths || []).map(normalizePath).filter(Boolean));
+      const listedIndexedDb = new Set((indexedDbPaths || []).map(normalizePath).filter(Boolean));
+      const metadataByPath = new Map();
+      const payloadByStorageId = new Map();
+      const report = {
+        projectId: pid,
+        checked: { metadata: metadataRecords.length, payloads: payloadRecords.length,
+          projectFiles: projectFiles.size, indexedDbPaths: listedIndexedDb.size },
+        missingIndexedDbPayloads: [],
+        orphanIndexedDbPayloads: [],
+        projectFilesMissingMetadata: [],
+        projectMetadataMissingFiles: [],
+        indexedDbCacheMissing: [],
+        indexedDbPathMismatches: [],
+        invalidMetadata: [],
+        invalidPayloads: [],
+        ok: true
+      };
+
+      for (const payload of payloadRecords) {
+        if (!payload || typeof payload.storageId !== 'string' || !payload.storageId) {
+          report.invalidPayloads.push({ payloadId: payload && payload.id || null, reason: 'invalid-storage-id' });
+          continue;
+        }
+        if (payload.id !== payloadKey(pid, payload.storageId)) {
+          report.invalidPayloads.push({ storageId: payload.storageId, reason: 'payload-key-mismatch' });
+        }
+        if (!(payload.bytes instanceof Uint8Array) && !(payload.bytes instanceof ArrayBuffer)) {
+          report.invalidPayloads.push({ storageId: payload.storageId, reason: 'invalid-payload-bytes' });
+        }
+        if (!payloadByStorageId.has(payload.storageId)) payloadByStorageId.set(payload.storageId, []);
+        payloadByStorageId.get(payload.storageId).push(payload);
+      }
+
+      for (const record of metadataRecords) {
+        const path = normalizePath(record && record.path);
+        if (!record || record.projectId !== pid || !path || path !== record.path ||
+            (record.storage !== 'project' && record.storage !== 'indexeddb') ||
+            (record.storage === 'indexeddb' && (typeof record.storageId !== 'string' || !record.storageId))) {
+          report.invalidMetadata.push({ path: record && record.path || null, reason: 'invalid-metadata-record' });
+          continue;
+        }
+        if (metadataByPath.has(path)) {
+          report.invalidMetadata.push({ path, reason: 'duplicate-metadata-path' });
+          continue;
+        }
+        metadataByPath.set(path, record);
+        if (record.storage === 'project') {
+          if (!projectFiles.has(path)) report.projectMetadataMissingFiles.push(path);
+          if (listedIndexedDb.has(path)) report.indexedDbPathMismatches.push({ path, expected: 'project', listed: 'indexeddb' });
+        } else {
+          if (!projectFiles.has(path)) report.indexedDbCacheMissing.push(path);
+          if (!listedIndexedDb.has(path)) report.indexedDbPathMismatches.push({ path, expected: 'indexeddb', listed: 'project-or-unlisted' });
+          const matching = (payloadByStorageId.get(record.storageId) || []).filter(payload =>
+            payload.id === payloadKey(pid, record.storageId));
+          if (!matching.length) report.missingIndexedDbPayloads.push({ path, storageId: record.storageId });
+          else if (matching.length > 1) report.invalidMetadata.push({ path, reason: 'duplicate-payload-storage-id' });
+        }
+      }
+
+      for (const path of projectFiles) {
+        if (!metadataByPath.has(path)) report.projectFilesMissingMetadata.push(path);
+      }
+      for (const [storageId, payloads] of payloadByStorageId) {
+        const referenced = metadataRecords.some(record => record && record.projectId === pid &&
+          record.storage === 'indexeddb' && record.storageId === storageId);
+        if (!referenced) {
+          for (const payload of payloads) report.orphanIndexedDbPayloads.push({ storageId, payloadId: payload.id || null });
+        }
+      }
+      for (const path of listedIndexedDb) {
+        const record = metadataByPath.get(path);
+        if (!record || record.storage !== 'indexeddb') {
+          if (!report.indexedDbPathMismatches.some(item => item.path === path)) {
+            report.indexedDbPathMismatches.push({ path, expected: 'indexeddb', listed: 'stale' });
+          }
+        }
+      }
+
+      report.ok = Object.keys(report).filter(key => Array.isArray(report[key])).every(key => report[key].length === 0);
+      report.issueCount = Object.keys(report).filter(key => Array.isArray(report[key]))
+        .reduce((total, key) => total + report[key].length, 0);
+      return report;
     }
 
     async createIndexedDbFile(projectId, path, bytes) {

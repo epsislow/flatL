@@ -197,6 +197,7 @@
   /** @type {ReturnType<typeof P.loadProject>} */
   let project = null;
   let storageAdapter = null;
+  let storagePersistQueue = Promise.resolve();
   let dirty = false;
   let suppressChange = false;
   /** @type {null | (() => void)} */
@@ -2996,10 +2997,22 @@
   }
 
   function persistProject() {
-    P.saveProject(project);
+    if (!storageAdapter || !globalThis.FleditorProjectStorage) {
+      P.saveProject(project);
+      return Promise.resolve();
+    }
+    const storageModel = globalThis.FleditorProjectStorage;
+    storagePersistQueue = storagePersistQueue.catch(function () {}).then(function () {
+      return storageModel.persistProject(project, storageAdapter);
+    });
+    storagePersistQueue.catch(function (error) {
+      console.error('[storage] project persistence failed:', error);
+      showBanner('Could not save one or more IndexedDB-backed files: ' + (error && error.message ? error.message : error));
+    });
+    return storagePersistQueue;
   }
 
-  function saveCurrentFile() {
+  async function saveCurrentFile() {
     if (!hasOpenFile()) {
       return;
     }
@@ -3012,7 +3025,12 @@
     } else {
       flushEditorToProject();
     }
-    persistProject();
+    try {
+      await persistProject();
+    } catch (error) {
+      await showAlert('Could not save file: ' + error.message, 'Save file');
+      return;
+    }
     setDirty(false);
     if (editorViewMode === 'binary') {
       renderBinaryGrid();
@@ -3031,7 +3049,7 @@
     }, 1200);
   }
 
-  function implicitSaveForRun() {
+  async function implicitSaveForRun() {
     if (editorViewMode === 'binary') {
       saveBinaryEditorToProject();
     } else if (isCsvSessionActive()) {
@@ -3041,7 +3059,7 @@
     } else {
       flushEditorToProject();
     }
-    persistProject();
+    await persistProject();
     setDirty(false);
   }
 
@@ -3100,7 +3118,7 @@
 
   function afterOpenFileChange(deletedPath) {
     const open = currentOpenPath();
-    if (open && project.files[open]) {
+    if (open && project.files[open] != null) {
       renderFileTree();
       return;
     }
@@ -3338,8 +3356,16 @@
     });
   }
 
-  function openFile(path) {
+  async function openFile(path) {
     const norm = P.resolveProjectFilePath(project, path);
+    if (project.files[norm] == null && storageAdapter && globalThis.FleditorProjectStorage) {
+      try {
+        project.files[norm] = await globalThis.FleditorProjectStorage.readFile(project, storageAdapter, norm);
+        if (project.indexedDbPaths && project.indexedDbPaths.includes(norm)) renderFileTree();
+      } catch (_storageReadError) {
+        // Fall through to the normal missing-file hint below.
+      }
+    }
     if (project.files[norm] == null) {
       const hint = P.listFilePaths(project)
         .filter(function (p) {
@@ -3354,15 +3380,20 @@
     }
     const switching = norm !== currentOpenPath();
     if (switching && hasOpenFile() && dirty) {
-      confirmDiscardIfDirty(function () {
-        persistProject();
-        loadFileIntoEditor(norm);
+      confirmDiscardIfDirty(async function () {
+        try {
+          await persistProject();
+          loadFileIntoEditor(norm);
+        } catch (error) {
+          await showAlert('Could not save the current file: ' + error.message, 'Open file');
+        }
       });
       return;
     }
     if (switching && hasOpenFile()) {
       flushEditorToProject();
-      persistProject();
+      try { await persistProject(); }
+      catch (error) { await showAlert('Could not save the current file: ' + error.message, 'Open file'); return; }
     }
     loadFileIntoEditor(norm);
   }
@@ -3386,6 +3417,20 @@
         onDelete();
       });
       row.appendChild(del);
+    }
+
+    function addTreeActionButton(row, className, title, text, action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'fleditor-tree-action ' + className;
+      button.textContent = text;
+      button.title = title;
+      button.setAttribute('aria-label', title);
+      button.addEventListener('click', function (event) {
+        event.stopPropagation();
+        action();
+      });
+      row.appendChild(button);
     }
 
     function renderNodes(nodes, depth) {
@@ -3433,6 +3478,7 @@
         } else {
           row.classList.add('fleditor-tree-row--file');
           row.dataset.path = node.path;
+          row.dataset.storage = project.indexedDbPaths && project.indexedDbPaths.includes(node.path) ? 'indexeddb' : 'project';
           const spacer = document.createElement('span');
           spacer.className = 'fleditor-tree-toggle-spacer';
           spacer.setAttribute('aria-hidden', 'true');
@@ -3442,9 +3488,20 @@
           }
           const kind = P.projectFileEditorKind(node.path, project.files[node.path]);
           label.textContent = node.name;
+          if (storageAdapter && project.projectId) {
+            label.title = project.indexedDbPaths && project.indexedDbPaths.includes(node.path)
+              ? 'Stored in IndexedDB' : 'Stored in project';
+          }
           label.classList.add('fleditor-tree-row-label--' + kind);
           row.tabIndex = 0;
           row.appendChild(label);
+          if (project.indexedDbPaths && project.indexedDbPaths.includes(node.path)) {
+            const storageMark = document.createElement('span');
+            storageMark.className = 'fleditor-tree-storage-badge';
+            storageMark.textContent = 'IDB';
+            storageMark.title = 'Stored in IndexedDB';
+            row.appendChild(storageMark);
+          }
           if (node.path === open && dirty) {
             const dirtyMark = document.createElement('span');
             dirtyMark.className = 'fleditor-tree-dirty';
@@ -3453,6 +3510,12 @@
             dirtyMark.setAttribute('aria-hidden', 'true');
             row.appendChild(dirtyMark);
           }
+          addTreeActionButton(row, 'fleditor-tree-rename', 'Rename file', '✎', function () {
+            requestRenameFile(node.path);
+          });
+          addTreeActionButton(row, 'fleditor-tree-copy', 'Copy file', '⧉', function () {
+            requestCopyFile(node.path);
+          });
           addDeleteButton(row, 'Delete file', function () {
             requestDeleteFile(node.path);
           });
@@ -3477,7 +3540,7 @@
     fileTreeEl.dataset.openBound = '1';
     fileTreeEl.addEventListener('click', function (e) {
       const row = e.target.closest('.fleditor-tree-row--file');
-      if (!row || e.target.closest('.fleditor-tree-delete')) {
+      if (!row || e.target.closest('.fleditor-tree-delete') || e.target.closest('.fleditor-tree-action')) {
         return;
       }
       const path = row.dataset.path;
@@ -3490,7 +3553,7 @@
         return;
       }
       const row = e.target.closest('.fleditor-tree-row--file');
-      if (!row || e.target.closest('.fleditor-tree-delete')) {
+      if (!row || e.target.closest('.fleditor-tree-delete') || e.target.closest('.fleditor-tree-action')) {
         return;
       }
       e.preventDefault();
@@ -3536,16 +3599,87 @@
 
   function performDeleteFile(path) {
     const norm = P.normalizePath(path);
-    confirmDelete('Delete `' + norm + '`? This cannot be undone.', function () {
+    confirmDelete('Delete `' + norm + '`? This cannot be undone.', async function () {
       const wasOpen = currentOpenPath() === norm;
-      P.removeFile(project, norm);
-      persistProject();
-      if (wasOpen) {
-        afterOpenFileChange(norm);
-      } else {
-        renderFileTree();
+      try {
+        if (storageAdapter && globalThis.FleditorProjectStorage) {
+          await globalThis.FleditorProjectStorage.deleteFile(project, storageAdapter, norm);
+        } else {
+          P.removeFile(project, norm);
+          await persistProject();
+        }
+        if (wasOpen) afterOpenFileChange(norm);
+        else renderFileTree();
+      } catch (error) {
+        await showAlert('Could not delete file: ' + error.message, 'Delete file');
       }
     });
+  }
+
+  async function requestRenameFile(path) {
+    const from = P.normalizePath(path);
+    const raw = await showPrompt({ title: 'Rename file', message: 'New file path:', defaultValue: from });
+    if (raw == null) return;
+    const to = P.normalizePath(raw);
+    if (!to) {
+      await showAlert('Invalid path.', 'Rename file');
+      return;
+    }
+    if (to === from) return;
+    const wasOpen = currentOpenPath() === from;
+    if (wasOpen && dirty) flushEditorToProject();
+    try {
+      if (storageAdapter && globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.renameFile(project, storageAdapter, from, to);
+      } else {
+        if (Object.prototype.hasOwnProperty.call(project.files, to)) throw new Error('File already exists.');
+        project.files[to] = project.files[from];
+        delete project.files[from];
+        project.dirs = project.dirs || [];
+        P.ensureParentDirs(project, to);
+        await persistProject();
+      }
+      if (wasOpen) {
+        project.openPath = to;
+        loadFileIntoEditor(to);
+      }
+      renderFileTree();
+    } catch (error) {
+      await showAlert('Could not rename file: ' + error.message, 'Rename file');
+    }
+  }
+
+  function suggestedCopyPath(path) {
+    return path.replace(/(\.[^/.]+)?$/, '-copy$1');
+  }
+
+  async function requestCopyFile(path) {
+    const from = P.normalizePath(path);
+    const raw = await showPrompt({ title: 'Copy file', message: 'Destination file path:', defaultValue: suggestedCopyPath(from) });
+    if (raw == null) return;
+    const to = P.normalizePath(raw);
+    if (!to) {
+      await showAlert('Invalid path.', 'Copy file');
+      return;
+    }
+    try {
+      if (currentOpenPath() === from && dirty) {
+        flushEditorToProject();
+        await persistProject();
+      }
+      if (storageAdapter && globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.copyFile(project, storageAdapter, from, to);
+      } else {
+        if (Object.prototype.hasOwnProperty.call(project.files, to)) throw new Error('File already exists.');
+        project.files[to] = project.files[from];
+        P.ensureParentDirs(project, to);
+        await persistProject();
+      }
+      expandAncestorDirsForPath(to);
+      renderFileTree();
+    } catch (error) {
+      await showAlert('Could not copy file: ' + error.message, 'Copy file');
+    }
   }
 
   function requestDeleteFile(path) {
@@ -3564,9 +3698,9 @@
     const norm = P.normalizePath(dirPath);
     const files = P.filesUnderFolder(project, norm);
     if (files.length === 0) {
-      confirmDelete('Delete folder `' + norm + '`?', function () {
+      confirmDelete('Delete folder `' + norm + '`?', async function () {
         P.removeEmptyFolder(project, norm);
-        persistProject();
+        await persistProject();
         renderFileTree();
       });
       return;
@@ -3575,13 +3709,22 @@
     const openInFolder = open && (open.startsWith(norm + '/') || files.includes(open));
     confirmDelete(
       'Delete folder `' + norm + '` and ' + files.length + ' file(s)? This cannot be undone.',
-      function () {
-        P.removeFolder(project, norm);
-        persistProject();
-        if (openInFolder) {
-          afterOpenFileChange(open);
-        } else {
-          renderFileTree();
+      async function () {
+        try {
+          if (storageAdapter && globalThis.FleditorProjectStorage) {
+            await globalThis.FleditorProjectStorage.deleteFiles(project, storageAdapter, files);
+            project.dirs = (project.dirs || []).filter(function (dir) {
+              return dir !== norm && !dir.startsWith(norm + '/');
+            });
+            await persistProject();
+          } else {
+            P.removeFolder(project, norm);
+            await persistProject();
+          }
+          if (openInFolder) afterOpenFileChange(open);
+          else renderFileTree();
+        } catch (error) {
+          await showAlert('Could not delete folder: ' + error.message, 'Delete folder');
         }
       }
     );
@@ -3611,7 +3754,12 @@
     }
     resetProjectConfirmBtn.addEventListener('click', async function () {
       resetProjectDialog.close();
+      const previousProjectId = project && project.projectId;
       project = await P.resetProjectWithExamples();
+      if (storageAdapter && previousProjectId && previousProjectId !== project.projectId) {
+        try { await storageAdapter.deleteProject(previousProjectId); }
+        catch (error) { console.warn('[storage] old project cleanup failed:', error); }
+      }
       loadFileIntoEditor(P.DEFAULT_MAIN);
       renderFileTree();
       updateEditorEmptyState();
@@ -3796,42 +3944,125 @@
     });
   }
 
-  function applyImportedProjectEntries(entries, mode) {
+  async function applyImportedProjectEntries(entries, mode, importedStorage) {
     const imported = {};
     const dirs = new Set();
+    const storageByPath = importedStorage || {};
     for (const entry of entries) {
       const path = PA.safePath(entry.path);
-      if (!path) throw new Error('Unsafe or empty project path: ' + entry.path);
-      imported[path] = P.bytesToProjectValue(entry.bytes, path);
+      if (!path || path === PA.STORAGE_MANIFEST_PATH) throw new Error('Unsafe or reserved project path: ' + entry.path);
+      if (Object.prototype.hasOwnProperty.call(imported, path)) throw new Error('Duplicate imported project path: ' + path);
+      imported[path] = { value: P.bytesToProjectValue(entry.bytes, path), bytes: new Uint8Array(entry.bytes),
+        storage: storageByPath[path] === 'indexeddb' ? 'indexeddb' : 'project' };
       const parts = path.split('/');
       parts.pop();
       let acc = '';
-      for (const part of parts) {
-        acc = acc ? acc + '/' + part : part;
-        dirs.add(acc);
+      for (const part of parts) { acc = acc ? acc + '/' + part : part; dirs.add(acc); }
+    }
+
+    const paths = Object.keys(imported);
+    const previous = {
+      projectId: project.projectId, openPath: project.openPath,
+      files: Object.assign({}, project.files), dirs: (project.dirs || []).slice(),
+      indexedDbPaths: (project.indexedDbPaths || []).slice()
+    };
+    const adapter = storageAdapter && globalThis.FleditorProjectStorage ? storageAdapter : null;
+    const rollback = async function (targetProjectId, backups, createdPaths) {
+      if (!adapter) return;
+      for (const path of createdPaths) {
+        try { await adapter.deleteFile(targetProjectId, path); } catch (_e) { /* best-effort rollback */ }
+      }
+      for (const [path, bytes] of backups) {
+        try { await adapter.writeFile(targetProjectId, path, bytes); } catch (_e) { /* best-effort rollback */ }
+      }
+    };
+
+    if (mode === 'replace') {
+      const previousProjectId = previous.projectId;
+      const nextProjectId = P.createProjectId();
+      project.projectId = nextProjectId;
+      project.indexedDbPaths = [];
+      project.files = {};
+      project.dirs = Array.from(dirs);
+      try {
+        if (adapter) {
+          await adapter.open();
+          for (const path of paths) {
+            if (imported[path].storage === 'indexeddb') {
+              await adapter.createIndexedDbFile(nextProjectId, path, imported[path].bytes);
+              project.indexedDbPaths.push(path);
+            } else {
+              await adapter.registerProjectFile(nextProjectId, path);
+            }
+            project.files[path] = imported[path].value;
+          }
+        } else {
+          for (const path of paths) project.files[path] = imported[path].value;
+        }
+        if (!paths.length) project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
+        const allPaths = Object.keys(project.files).sort();
+        const preferred = allPaths.find(p => p === P.DEFAULT_MAIN) || allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0];
+        project.openPath = preferred || P.DEFAULT_MAIN;
+        await persistProject();
+        // Delete the old project only after the new project's metadata and payloads are durable.
+        if (adapter && previousProjectId) await adapter.deleteProject(previousProjectId);
+      } catch (error) {
+        if (adapter) {
+          try { await adapter.deleteProject(nextProjectId); } catch (_e) { /* best-effort cleanup */ }
+        }
+        project.projectId = previous.projectId;
+        project.openPath = previous.openPath;
+        project.files = previous.files;
+        project.dirs = previous.dirs;
+        project.indexedDbPaths = previous.indexedDbPaths;
+        try { await persistProject(); } catch (_e) { /* preserve original failure */ }
+        throw error;
+      }
+    } else {
+      const targetProjectId = project.projectId;
+      const backups = new Map();
+      const createdPaths = [];
+      try {
+        if (adapter) await adapter.open();
+        for (const path of paths) {
+          let existing = adapter ? await adapter.getMetadata(targetProjectId, path) : null;
+          const backend = existing ? existing.storage : imported[path].storage;
+          if (adapter && existing && existing.storage === 'indexeddb') {
+            backups.set(path, new Uint8Array(await adapter.readFile(targetProjectId, path)));
+          }
+          if (adapter && !existing) {
+            if (backend === 'indexeddb') await adapter.createIndexedDbFile(targetProjectId, path, imported[path].bytes);
+            else await adapter.registerProjectFile(targetProjectId, path);
+            createdPaths.push(path);
+          } else if (adapter && backend === 'indexeddb') {
+            await adapter.writeFile(targetProjectId, path, imported[path].bytes);
+          }
+          project.files[path] = imported[path].value;
+          if (backend === 'indexeddb') {
+            project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(path)));
+          } else {
+            project.indexedDbPaths = (project.indexedDbPaths || []).filter(item => item !== path);
+          }
+        }
+        const existingDirs = new Set((project.dirs || []).map(P.normalizePath));
+        dirs.forEach(d => existingDirs.add(d));
+        project.dirs = Array.from(existingDirs).filter(Boolean);
+        const allPaths = Object.keys(project.files).sort();
+        if (!allPaths.length) project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
+        if (!project.files[project.openPath]) project.openPath = allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0] || P.DEFAULT_MAIN;
+        await persistProject();
+      } catch (error) {
+        await rollback(targetProjectId, backups, createdPaths);
+        project.projectId = previous.projectId;
+        project.openPath = previous.openPath;
+        project.files = previous.files;
+        project.dirs = previous.dirs;
+        project.indexedDbPaths = previous.indexedDbPaths;
+        try { await persistProject(); } catch (_e) { /* preserve original failure */ }
+        throw error;
       }
     }
-    const paths = Object.keys(imported);
-    if (mode === 'replace') {
-      project.files = imported;
-      project.dirs = Array.from(dirs);
-    } else {
-      for (const path of paths) project.files[path] = imported[path];
-      const existingDirs = new Set((project.dirs || []).map(P.normalizePath));
-      dirs.forEach(d => existingDirs.add(d));
-      project.dirs = Array.from(existingDirs).filter(Boolean);
-    }
-    const allPaths = P.listFilePaths(project);
-    if (!allPaths.length) {
-      project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
-      project.openPath = P.DEFAULT_MAIN;
-    } else if (mode === 'replace') {
-      const preferred = allPaths.find(p => p === P.DEFAULT_MAIN) || allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0];
-      project.openPath = preferred;
-    } else if (!project.files[project.openPath]) {
-      project.openPath = allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0];
-    }
-    persistProject();
+
     const openPath = project.openPath;
     if (openPath && project.files[openPath] != null) loadFileIntoEditor(openPath);
     else enterEmptyEditorState();
@@ -3842,7 +4073,8 @@
   async function handleZipImport(file) {
     if (!file) return;
     try {
-      const entries = await PA.readZip(await file.arrayBuffer());
+      const archive = PA.parseStorageManifest(await PA.readZip(await file.arrayBuffer()));
+      const entries = archive.entries;
       if (!entries.length) throw new Error('The ZIP archive contains no files.');
       const mode = document.getElementById('projectZipImportMode').value || 'replace';
       const conflicts = mode === 'merge' ? entries.filter(e => Object.prototype.hasOwnProperty.call(project.files, e.path)).length : 0;
@@ -3851,7 +4083,7 @@
         : 'Merge ' + entries.length + ' files into the current project?' + (conflicts ? ' ' + conflicts + ' existing file(s) will be overwritten.' : '');
       const ok = await askProjectConfirm(mode === 'replace' ? 'Replace project' : 'Merge project', message, mode === 'replace' ? 'Replace' : 'Merge');
       if (!ok) return;
-      applyImportedProjectEntries(entries, mode);
+      await applyImportedProjectEntries(entries, mode, archive.storage);
       projectManageDialog.close();
       setStatus('project imported');
     } catch (error) {
@@ -3880,7 +4112,7 @@
         'Add ' + entries.length + ' file(s) to the current project?' + (conflicts ? ' ' + conflicts + ' existing file(s) will be overwritten.' : ''),
         'Add files');
       if (!ok) return;
-      applyImportedProjectEntries(entries, 'merge');
+      await applyImportedProjectEntries(entries, 'merge', {});
       projectManageDialog.close();
       setStatus('files imported');
     } catch (error) {
@@ -3899,7 +4131,50 @@
     const zipInput = document.getElementById('projectZipInput');
     const filesInput = document.getElementById('projectFilesInput');
     const folderInput = document.getElementById('projectFolderInput');
+    const storageAuditBtn = document.getElementById('projectStorageAuditBtn');
     close.addEventListener('click', () => projectManageDialog.close());
+    if (storageAuditBtn) {
+      storageAuditBtn.addEventListener('click', async function () {
+        if (!storageAdapter || !globalThis.FleditorProjectStorage) {
+          await showAlert('IndexedDB storage is not available in this browser session.', 'Storage diagnostics');
+          return;
+        }
+        storageAuditBtn.disabled = true;
+        const originalText = storageAuditBtn.textContent;
+        storageAuditBtn.textContent = 'Checking…';
+        try {
+          // Audit is read-only: do not persist first, because persistence can
+          // legitimately register missing project metadata and hide the issue.
+          const report = await globalThis.FleditorProjectStorage.auditProject(project, storageAdapter);
+          const sections = [
+            ['Missing IndexedDB payloads', report.missingIndexedDbPayloads],
+            ['Orphan IndexedDB payloads', report.orphanIndexedDbPayloads],
+            ['Project files without metadata', report.projectFilesMissingMetadata],
+            ['Project metadata without files', report.projectMetadataMissingFiles],
+            ['IndexedDB files missing from editor cache', report.indexedDbCacheMissing],
+            ['indexedDbPaths mismatches', report.indexedDbPathMismatches],
+            ['Invalid metadata', report.invalidMetadata],
+            ['Invalid IndexedDB payloads', report.invalidPayloads]
+          ];
+          let message = (report.ok ? 'Storage is consistent.' : 'Storage inconsistencies detected.') +
+            '\nChecked: ' + report.checked.metadata + ' metadata, ' + report.checked.payloads +
+            ' payloads, ' + report.checked.projectFiles + ' project files.' +
+            '\nIssues: ' + report.issueCount;
+          for (const [title, items] of sections) {
+            if (!items.length) continue;
+            message += '\n\n' + title + ' (' + items.length + '):\n' +
+              items.slice(0, 12).map(item => typeof item === 'string' ? item : JSON.stringify(item)).join('\n');
+            if (items.length > 12) message += '\n…and ' + (items.length - 12) + ' more';
+          }
+          await showAlert(message, 'Storage diagnostics');
+        } catch (error) {
+          await showAlert('Storage audit failed: ' + (error && error.message ? error.message : error), 'Storage diagnostics');
+        } finally {
+          storageAuditBtn.disabled = false;
+          storageAuditBtn.textContent = originalText;
+        }
+      });
+    }
     projectManageDialog.addEventListener('cancel', e => { e.preventDefault(); projectManageDialog.close(); });
     exportAll.addEventListener('click', function () {
       projectExportSelection = new Set(P.listFilePaths(project));
@@ -3909,12 +4184,28 @@
       projectExportSelection.clear();
       renderProjectExportSelectionPreservingState();
     });
-    exportBtn.addEventListener('click', function () {
+    exportBtn.addEventListener('click', async function () {
       try {
-        const entries = P.listFilePaths(project)
-          .filter(path => projectExportSelection.has(path))
-          .map(path => ({ path, bytes: projectValueToArchiveBytes(project.files[path]) }));
+        await saveCurrentFile();
+        await persistProject();
+        const paths = P.listFilePaths(project).filter(path => projectExportSelection.has(path));
+        const entries = [];
+        const manifestEntries = [];
+        for (const path of paths) {
+          let backend = 'project';
+          let bytes;
+          if (storageAdapter && globalThis.FleditorProjectStorage) {
+            const metadata = await storageAdapter.getMetadata(project.projectId, path);
+            if (metadata) backend = metadata.storage;
+            bytes = await globalThis.FleditorProjectStorage.readArchiveBytes(project, storageAdapter, path);
+          } else {
+            bytes = projectValueToArchiveBytes(project.files[path]);
+          }
+          entries.push({ path, bytes });
+          manifestEntries.push({ path, storage: backend });
+        }
         if (!entries.length) return;
+        entries.push({ path: PA.STORAGE_MANIFEST_PATH, bytes: PA.createStorageManifest(manifestEntries) });
         downloadProjectZip(entries);
         setStatus('project exported');
       } catch (error) {
@@ -3942,10 +4233,17 @@
     document.getElementById('projectEmptyBtn').addEventListener('click', async function () {
       const ok = await askProjectConfirm('Empty project', 'Remove all project files and start with a blank main.fl? This cannot be undone.', 'Empty project');
       if (!ok) return;
+      const previousProjectId = project.projectId;
+      if (storageAdapter && previousProjectId) {
+        try { await storageAdapter.deleteProject(previousProjectId); }
+        catch (error) { await showAlert('Could not clear stored files: ' + error.message, 'Empty project'); return; }
+      }
+      project.projectId = P.createProjectId();
+      project.indexedDbPaths = [];
       project.files = { [P.DEFAULT_MAIN]: '#main\n  OK\n' };
       project.dirs = [];
       project.openPath = P.DEFAULT_MAIN;
-      persistProject();
+      await persistProject();
       loadFileIntoEditor(P.DEFAULT_MAIN);
       renderFileTree();
       projectManageDialog.close();
@@ -3970,6 +4268,7 @@
     const form = document.getElementById('newFileModalForm');
     const pathInput = document.getElementById('newFileModalPath');
     const binaryCheck = document.getElementById('newFileModalBinary');
+    const storageSelect = document.getElementById('newFileModalStorage');
     const cancelBtn = document.getElementById('newFileModalCancel');
     if (!dialog || !form || !pathInput || !binaryCheck) {
       return;
@@ -3978,12 +4277,13 @@
       e.preventDefault();
       const raw = pathInput.value;
       const isBinary = binaryCheck.checked;
+      const backend = storageSelect ? storageSelect.value : 'project';
       const resolve = newFileModalResolve;
       newFileModalResolve = null;
       dialog.close();
       if (resolve) {
         window.requestAnimationFrame(function () {
-          resolve({ path: raw, binary: isBinary });
+          resolve({ path: raw, binary: isBinary, backend: backend });
         });
       }
     });
@@ -4011,12 +4311,18 @@
       const dialog = document.getElementById('newFileModal');
       const pathInput = document.getElementById('newFileModalPath');
       const binaryCheck = document.getElementById('newFileModalBinary');
+      const storageSelect = document.getElementById('newFileModalStorage');
       if (!dialog || !pathInput || !binaryCheck) {
         resolve(null);
         return;
       }
       pathInput.value = 'main.fl';
       binaryCheck.checked = false;
+      if (storageSelect) {
+        const indexedDbOption = storageSelect.querySelector('option[value="indexeddb"]');
+        if (indexedDbOption) indexedDbOption.disabled = !(storageAdapter && globalThis.FleditorProjectStorage);
+        storageSelect.value = 'project';
+      }
       newFileModalResolve = resolve;
       dialog.showModal();
       pathInput.focus();
@@ -4041,7 +4347,7 @@
       await showAlert('Invalid path.', 'New file');
       return;
     }
-    if (project.files[norm]) {
+    if (Object.prototype.hasOwnProperty.call(project.files, norm)) {
       await showAlert('File already exists.', 'New file');
       return;
     }
@@ -4050,13 +4356,25 @@
       dirty = false;
     }
     P.ensureParentDirs(project, norm);
-    if (choice.binary) {
-      project.files[norm] = P.bytesToProjectValueBinary(H.newEmptyBinaryBuffer());
-    } else {
-      project.files[norm] = initialTextContentForPath(norm);
+    const initialValue = choice.binary
+      ? P.bytesToProjectValueBinary(H.newEmptyBinaryBuffer())
+      : initialTextContentForPath(norm);
+    try {
+      if (choice.backend === 'indexeddb' && (!storageAdapter || !globalThis.FleditorProjectStorage)) {
+        throw new Error('IndexedDB storage is not available.');
+      }
+      if (storageAdapter && globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.createFile(project, storageAdapter, norm, initialValue, choice.backend || 'project');
+      } else {
+        project.files[norm] = initialValue;
+        await persistProject();
+      }
+    } catch (error) {
+      await showAlert('Could not create file: ' + error.message, 'New file');
+      return;
     }
     expandAncestorDirsForPath(norm);
-    persistProject();
+    await persistProject();
     loadFileIntoEditor(norm);
     renderFileTree();
     window.requestAnimationFrame(function () {
@@ -4436,10 +4754,10 @@
     }
   }
 
-  function navigateToBlock(block, lineNumber) {
+  async function navigateToBlock(block, lineNumber) {
     if (!block || !block.file) return;
     if (codeMapVisible) setCodeMapVisible(false);
-    if (currentOpenPath() !== block.file) openFile(block.file);
+    if (currentOpenPath() !== block.file) await openFile(block.file);
     if (currentOpenPath() !== block.file || editorViewMode !== 'flatl') return;
     const line = Math.max(0, Math.min(cm.lineCount() - 1, (lineNumber || block.startLine || 1) - 1));
     if (blockNavigationMark) {
@@ -4478,6 +4796,11 @@
         if (report.registered) {
           console.info('[storage] registered project-backed files:', report.registered);
         }
+        const hydrated = await globalThis.FleditorProjectStorage.hydrateIndexedDbFiles(project, storageAdapter);
+        if (hydrated.hydrated) {
+          console.info('[storage] hydrated IndexedDB-backed project files:', hydrated.hydrated);
+        }
+        await globalThis.FleditorProjectStorage.persistProject(project, storageAdapter);
       }
     } catch (storageError) {
       storageAdapter = null;
@@ -4491,7 +4814,7 @@
       tabSize: 2,
     });
     const open = currentOpenPath();
-    if (open && project.files[open]) {
+    if (open && project.files[open] != null) {
       loadFileIntoEditor(open);
     } else {
       cm.setValue(project.files[open] || P.DEFAULT_SOURCE);
@@ -5895,7 +6218,7 @@
     updateRunSaveButtons();
     setStatus('compiling bytecode');
     try {
-      implicitSaveForRun();
+      await implicitSaveForRun();
       if (globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
       } else {
@@ -6262,7 +6585,7 @@
       panicDetail: '',
     };
     try {
-      implicitSaveForRun();
+      await implicitSaveForRun();
       if (globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
       } else {
@@ -6276,7 +6599,7 @@
       const importMsg = P.formatMemfsImportReport(importReport);
       updateFbViewerConnection();
       if (importMsg) {
-        P.saveProject(project);
+        await persistProject();
         renderFileTree();
         term.write('\r\n' + importMsg + '\r\n');
       }

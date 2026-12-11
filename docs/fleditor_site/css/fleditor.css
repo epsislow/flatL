@@ -220,6 +220,23 @@ body {
   cursor: pointer;
 }
 
+.fleditor-tree-action {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--fl-text-muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0 0.2rem;
+  opacity: 0.65;
+}
+
+.fleditor-tree-action:hover {
+  color: var(--fl-tree-fl);
+  opacity: 1;
+}
+
 .fleditor-tree-delete {
   flex: 0 0 auto;
   background: transparent;
@@ -247,6 +264,17 @@ body {
 
 .fleditor-tree-row--active {
   background: rgba(90, 122, 74, 0.22);
+}
+
+.fleditor-tree-storage-badge {
+  flex: 0 0 auto;
+  color: var(--fl-text-muted);
+  border: 1px solid var(--fl-border);
+  border-radius: 3px;
+  font-size: 0.55rem;
+  line-height: 1.2;
+  padding: 0.05rem 0.2rem;
+  margin-right: 0.2rem;
 }
 
 .fleditor-tree-dirty {
@@ -2543,4 +2571,12 @@ body.fleditor-resize-active * {
   .fleditor-uiweb-frame { height: 100%; }
   .fleditor-uiweb-tabs { gap: 0.35rem; padding: 0.45rem; }
   .fleditor-uiweb-tab { max-width: 11rem; padding: 0.5rem 0.75rem; }
+}
+
+.fleditor-newfile-storage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--fl-text-muted);
+  font-size: 0.82rem;
 }

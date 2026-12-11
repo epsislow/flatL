@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-dock-1">
+  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-dock-2">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-2">
 </head>
@@ -422,6 +422,13 @@
         <input type="file" id="projectFilesInput" multiple hidden>
         <input type="file" id="projectFolderInput" webkitdirectory directory multiple hidden>
       </section>
+      <section class="fleditor-project-section">
+        <h3>Storage diagnostics</h3>
+        <p class="fleditor-project-hint">Check project metadata, IndexedDB payloads and the editor cache. The audit never changes or deletes data.</p>
+        <div class="fleditor-project-actions">
+          <button type="button" id="projectStorageAuditBtn" class="fleditor-io-btn">Check storage consistency</button>
+        </div>
+      </section>
       <section class="fleditor-project-section fleditor-project-section--danger">
         <h3>Project data</h3>
         <div class="fleditor-project-actions fleditor-project-actions--wrap">
@@ -450,6 +457,12 @@
       <label class="fleditor-newfile-binary">
         <input type="checkbox" id="newFileModalBinary" />
         Binary (Hex editor, starts empty — use + to append)
+      </label>
+      <label class="fleditor-newfile-storage" for="newFileModalStorage">Storage backend
+        <select id="newFileModalStorage" class="fleditor-io-input">
+          <option value="project">Project storage</option>
+          <option value="indexeddb">IndexedDB</option>
+        </select>
       </label>
       <div class="fleditor-io-actions">
         <button type="submit" class="fleditor-io-btn fleditor-io-btn--primary">OK</button>
@@ -1054,10 +1067,10 @@
   <script src="js/fleditor-jsonl-parse.js?v=3"></script>
   <script src="js/fleditor-jsonl-adv-filter.js?v=3"></script>
   <script src="js/fleditor-jsonl-ui.js?v=5"></script>
-  <script src="js/fleditor-storage.js?v=2"></script>
-  <script src="js/fleditor-project.js?v=8"></script>
-  <script src="js/fleditor-project-storage.js?v=1"></script>
-  <script src="js/fleditor-project-archive.js?v=1"></script>
+  <script src="js/fleditor-storage.js?v=3"></script>
+  <script src="js/fleditor-project.js?v=9"></script>
+  <script src="js/fleditor-project-storage.js?v=4"></script>
+  <script src="js/fleditor-project-archive.js?v=2"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
@@ -1066,6 +1079,6 @@
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=90"></script>
+  <script src="js/fleditor.js?v=94"></script>
 </body>
 </html>

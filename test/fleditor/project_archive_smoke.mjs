@@ -29,9 +29,31 @@ assert.equal(api.safePath('../escape.txt'), '');
 assert.equal(api.safePath('/absolute.txt'), '');
 assert.equal(api.safePath('folder/../escape.txt'), '');
 assert.equal(api.safePath('folder/ok.txt'), 'folder/ok.txt');
+assert.equal(api.safePath('__proto__/polluted'), '');
+
+const manifestBytes = api.createStorageManifest([
+  { path: 'main.fl', storage: 'project' },
+  { path: 'data/binary.bin', storage: 'indexeddb' }
+]);
+const withManifest = api.parseStorageManifest(original.concat([
+  { path: api.STORAGE_MANIFEST_PATH, bytes: manifestBytes }
+]));
+assert.equal(withManifest.hasManifest, true);
+assert.equal(withManifest.entries.length, original.length);
+assert.equal(withManifest.storage['main.fl'], 'project');
+assert.equal(withManifest.storage['data/binary.bin'], 'indexeddb');
+const legacy = api.parseStorageManifest(original);
+assert.equal(legacy.hasManifest, false);
+assert.deepEqual(legacy.entries.map(entry => entry.path), original.map(entry => entry.path));
+assert.throws(() => api.createStorageManifest([{ path: api.STORAGE_MANIFEST_PATH, storage: 'project' }]), /reserved/);
+assert.throws(() => api.parseStorageManifest(original.concat([
+  { path: api.STORAGE_MANIFEST_PATH, bytes: encoder.encode(JSON.stringify({
+    format: 'flatl-project-storage', version: 1, files: { 'missing.bin': 'indexeddb' }
+  })) }
+])), /missing file/);
 
 const corrupt = new Uint8Array(zip);
 corrupt[40] ^= 0xff;
 await assert.rejects(() => api.readZip(corrupt.buffer), /integrity|Invalid|Truncated/i);
 
-console.log('PASS: project ZIP create/read roundtrip, binary and UTF-8 entries, path traversal rejection, CRC validation');
+console.log('PASS: project ZIP roundtrip, mixed-backend manifest compatibility and validation, path traversal rejection, CRC validation');

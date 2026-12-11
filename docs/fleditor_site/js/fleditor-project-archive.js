@@ -5,6 +5,8 @@
   const MAX_FILES = 10000;
   const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
   const MAX_FILE_SIZE = 50 * 1024 * 1024;
+  const MAX_MANIFEST_SIZE = 1024 * 1024;
+  const STORAGE_MANIFEST_PATH = '.flatl/project-storage.json';
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const crcTable = new Uint32Array(256);
@@ -25,7 +27,7 @@
     const p = path.replace(/\\/g, '/');
     if (p.startsWith('/') || /^[a-zA-Z]:/.test(p)) return '';
     const parts = p.split('/');
-    if (parts.some(x => x === '..')) return '';
+    if (parts.some(x => x === '..' || x === '__proto__' || x === 'prototype' || x === 'constructor')) return '';
     const clean = parts.filter(x => x && x !== '.');
     return clean.join('/');
   }
@@ -39,6 +41,7 @@
   }
 
   function createZip(entries) {
+    if (!Array.isArray(entries) || entries.length > MAX_FILES + 1) throw new Error('ZIP contains too many entries.');
     const local = [];
     const central = [];
     let offset = 0;
@@ -150,7 +153,7 @@
     const cdSize = view.getUint32(eocd + 12, true);
     let pos = view.getUint32(eocd + 16, true);
     if (count === 0xffff || cdSize === 0xffffffff || pos === 0xffffffff) throw new Error('ZIP64 archives are not supported yet.');
-    if (count > MAX_FILES || pos + cdSize > bytes.length) throw new Error('Invalid or oversized ZIP directory.');
+    if (count > MAX_FILES + 1 || pos + cdSize > bytes.length) throw new Error('Invalid or oversized ZIP directory.');
     const out = [];
     const seenPaths = new Set();
     let total = 0;
@@ -179,7 +182,7 @@
       if (!path) throw new Error('Unsafe ZIP path rejected: ' + name);
       if (seenPaths.has(path)) throw new Error('Duplicate ZIP path rejected: ' + path);
       seenPaths.add(path);
-      if (size > MAX_FILE_SIZE || (total += size) > MAX_TOTAL_SIZE) throw new Error('ZIP exceeds the import size limit (100 MB total; 50 MB per file).');
+      if (size > MAX_FILE_SIZE || (total += size) > MAX_TOTAL_SIZE + MAX_MANIFEST_SIZE) throw new Error('ZIP exceeds the import size limit (100 MB total; 50 MB per file).');
       if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) throw new Error('Invalid ZIP local header.');
       const localMethod = view.getUint16(localOffset + 8, true);
       const localNameLen = view.getUint16(localOffset + 26, true);
@@ -200,5 +203,57 @@
     return out;
   }
 
-  global.FleditorProjectArchive = { createZip, readZip, safePath, MAX_FILES, MAX_TOTAL_SIZE };
+  function createStorageManifest(entries) {
+    const files = Object.create(null);
+    for (const entry of entries || []) {
+      const path = safePath(entry.path);
+      if (!path || path === STORAGE_MANIFEST_PATH) throw new Error('Invalid or reserved project archive path: ' + entry.path);
+      const backend = entry.storage || 'project';
+      if (backend !== 'project' && backend !== 'indexeddb') throw new Error('Unsupported storage backend for ' + path + ': ' + backend);
+      files[path] = backend;
+    }
+    const bytes = encoder.encode(JSON.stringify({ format: 'flatl-project-storage', version: 1, files }));
+    if (bytes.length > MAX_MANIFEST_SIZE) throw new Error('Project storage manifest exceeds the size limit.');
+    return bytes;
+  }
+
+  function parseStorageManifest(entries) {
+    const list = Array.from(entries || []);
+    const manifestIndex = list.findIndex(entry => entry.path === STORAGE_MANIFEST_PATH);
+    if (manifestIndex < 0) {
+      if (list.length > MAX_FILES || list.reduce((total, entry) => total + entry.bytes.length, 0) > MAX_TOTAL_SIZE) {
+        throw new Error('Project archive exceeds the file count or total size limit.');
+      }
+      return { entries: list, storage: {}, hasManifest: false };
+    }
+    if (list[manifestIndex].bytes.length > MAX_MANIFEST_SIZE) throw new Error('Project storage manifest exceeds the size limit.');
+    let manifest;
+    try { manifest = JSON.parse(decoder.decode(list[manifestIndex].bytes)); }
+    catch (_error) { throw new Error('Project storage manifest is not valid UTF-8 JSON.'); }
+    if (!manifest || manifest.format !== 'flatl-project-storage' || manifest.version !== 1 ||
+        !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
+      throw new Error('Unsupported or invalid project storage manifest.');
+    }
+    const files = list.filter((_entry, index) => index !== manifestIndex);
+    if (files.length > MAX_FILES || files.reduce((total, entry) => total + entry.bytes.length, 0) > MAX_TOTAL_SIZE) {
+      throw new Error('Project archive exceeds the file count or total size limit.');
+    }
+    const paths = new Set(files.map(entry => entry.path));
+    const storage = {};
+    for (const [rawPath, backend] of Object.entries(manifest.files)) {
+      const path = safePath(rawPath);
+      if (!path || path !== rawPath || path === STORAGE_MANIFEST_PATH || !paths.has(path)) {
+        throw new Error('Storage manifest references an invalid or missing file: ' + rawPath);
+      }
+      if (backend !== 'project' && backend !== 'indexeddb') {
+        throw new Error('Storage manifest contains an unsupported backend for ' + path + '.');
+      }
+      storage[path] = backend;
+    }
+    for (const entry of files) if (!Object.prototype.hasOwnProperty.call(storage, entry.path)) storage[entry.path] = 'project';
+    return { entries: files, storage, hasManifest: true };
+  }
+
+  global.FleditorProjectArchive = { createZip, readZip, safePath, createStorageManifest,
+    parseStorageManifest, STORAGE_MANIFEST_PATH, MAX_FILES, MAX_TOTAL_SIZE, MAX_MANIFEST_SIZE };
 })(typeof window !== 'undefined' ? window : globalThis);

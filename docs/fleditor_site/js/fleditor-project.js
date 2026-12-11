@@ -52,6 +52,7 @@
       projectId: createProjectId(),
       openPath: DEFAULT_MAIN,
       files: { [DEFAULT_MAIN]: DEFAULT_SOURCE },
+      indexedDbPaths: [],
       dirs: [],
     };
   }
@@ -66,6 +67,7 @@
           data.projectId = normalizeProjectId(data.projectId);
           data.openPath = normalizePath(data.openPath) || DEFAULT_MAIN;
           data.dirs = Array.isArray(data.dirs) ? data.dirs.map(normalizePath).filter(Boolean) : [];
+          data.indexedDbPaths = Array.isArray(data.indexedDbPaths) ? data.indexedDbPaths.map(normalizePath).filter(Boolean) : [];
           const files = {};
           for (const k of Object.keys(data.files)) {
             const nk = normalizePath(k);
@@ -75,7 +77,7 @@
           }
           data.files = files;
           data.openPath = resolveProjectFilePath({ files: files }, data.openPath);
-          if (files[data.openPath] == null) {
+          if (files[data.openPath] == null && !data.indexedDbPaths.includes(data.openPath)) {
             const keys = Object.keys(files);
             data.openPath = keys[0] || DEFAULT_MAIN;
             if (files[data.openPath] == null) {
@@ -113,6 +115,7 @@
         projectId: normalizeProjectId(project.projectId),
         openPath: project.openPath,
         files: project.files,
+        indexedDbPaths: project.indexedDbPaths || [],
         dirs: project.dirs || [],
       })
     );

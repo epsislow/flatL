@@ -167,9 +167,30 @@ assert.deepEqual(Array.from(await storage.readFile('project-A', 'data/orders.bin
 assert.equal(await storage.deleteFile('project-A', 'data/orders.bin'), true);
 assert.equal(await storage.getMetadata('project-A', 'data/orders.bin'), null);
 await storage.createIndexedDbFile('project-A', 'tmp/a.db', new Uint8Array([1]));
+const cleanAudit = await storage.auditProject('project-A', ['ordinary/file.db', 'backup/copy.any', 'tmp/a.db'],
+  ['backup/copy.any', 'tmp/a.db']);
+assert.equal(cleanAudit.ok, true, 'a consistent project should pass the storage audit');
+assert.equal(cleanAudit.issueCount, 0);
+const tmpMeta = await storage.getMetadata('project-A', 'tmp/a.db');
+storage.db.stores.get('filePayloads').records.delete('project-A\0' + tmpMeta.storageId);
+storage.db.stores.get('filePayloads').records.set('project-A\0orphan-payload', {
+  id: 'project-A\0orphan-payload', projectId: 'project-A', storageId: 'orphan-payload', bytes: new Uint8Array([7])
+});
+storage.db.stores.get('filePayloads').records.set('project-A\0bad-key', {
+  id: 'wrong-key', projectId: 'project-A', storageId: 'bad-key', bytes: new Uint8Array([8])
+});
+const brokenAudit = await storage.auditProject('project-A', ['lost-project.fl', 'backup/copy.any'],
+  ['backup/copy.any', 'tmp/a.db', 'stale-idb.bin']);
+assert.equal(brokenAudit.ok, false);
+assert.equal(brokenAudit.missingIndexedDbPayloads.some(item => item.path === 'tmp/a.db'), true);
+assert.equal(brokenAudit.orphanIndexedDbPayloads.some(item => item.storageId === 'orphan-payload'), true);
+assert.equal(brokenAudit.invalidPayloads.some(item => item.reason === 'payload-key-mismatch'), true);
+assert.equal(brokenAudit.projectFilesMissingMetadata.includes('lost-project.fl'), true);
+assert.equal(brokenAudit.projectMetadataMissingFiles.includes('ordinary/file.db'), true);
+assert.equal(brokenAudit.indexedDbPathMismatches.some(item => item.path === 'stale-idb.bin'), true);
 const deleted = await storage.deleteProject('project-A');
-assert.deepEqual(deleted, { metadata: 3, payloads: 2 });
+assert.deepEqual(deleted, { metadata: 3, payloads: 3 });
 assert.equal((await storage.getMetadata('project-B', 'data/orders.db')).storageId, b.storageId);
 
 storage.close();
-console.log('PASS: Stage824 storage registry create/read/write/rename/copy/delete and project isolation');
+console.log('PASS: Stage829 storage consistency audit plus Stage824 registry create/read/write/rename/copy/delete and project isolation');

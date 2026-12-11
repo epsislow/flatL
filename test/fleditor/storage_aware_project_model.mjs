@@ -55,7 +55,8 @@ const storage = {
   async deleteFile(pid, filePath) {
     const key = pid + '\0' + filePath; const existed = records.delete(key); payloads.delete(key); return existed;
   },
-  async listMetadata(pid) { return [...records.values()].filter(item => item.projectId === pid); }
+  async listMetadata(pid) { return [...records.values()].filter(item => item.projectId === pid); },
+  async auditProject(pid, files, indexedPaths) { return { projectId: pid, files: files.slice(), indexedPaths: indexedPaths.slice(), ok: true, issueCount: 0 }; }
 };
 
 await P.ensureStorageMetadata(project, storage);
@@ -65,13 +66,35 @@ await S.writeFile(project, storage, P.DEFAULT_MAIN, '#main\n  UPDATED\n');
 assert.match(await S.readFile(project, storage, P.DEFAULT_MAIN), /UPDATED/);
 
 await S.createFile(project, storage, 'assets/data.bin', 'hello bytes', 'indexeddb');
-assert.equal(Object.hasOwn(project.files, 'assets/data.bin'), false, 'IndexedDB payload must not enter local project.files');
+assert.equal(Object.hasOwn(project.files, 'assets/data.bin'), true, 'new IndexedDB files are cached for synchronous editor/tree consumers');
+project.openPath = 'assets/data.bin';
+await S.persistProject(project, storage);
+const persistedRecord = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
+assert.ok(persistedRecord.indexedDbPaths.includes('assets/data.bin'));
+assert.equal(Object.hasOwn(persistedRecord.files, 'assets/data.bin'), false, 'IndexedDB payload must not be duplicated into localStorage project JSON');
+const reloadedProject = P.loadProject();
+assert.equal(reloadedProject.openPath, 'assets/data.bin', 'an IndexedDB-backed openPath must survive reload before hydration');
+assert.equal(Object.hasOwn(reloadedProject.files, 'assets/data.bin'), false);
+const hydration = await S.hydrateIndexedDbFiles(reloadedProject, storage);
+assert.equal(hydration.hydrated, 1);
+assert.equal(await S.readFile(reloadedProject, storage, 'assets/data.bin'), 'hello bytes');
 assert.equal(await S.readFile(project, storage, 'assets/data.bin'), 'hello bytes');
 await S.writeFile(project, storage, 'assets/data.bin', 'updated bytes');
 assert.equal(await S.readFile(project, storage, 'assets/data.bin'), 'updated bytes');
 const binaryValue = P.bytesToProjectValueBinary(new Uint8Array([0, 255, 1, 128]));
 await S.createFile(project, storage, 'assets/raw.bin', binaryValue, 'indexeddb');
 assert.deepEqual(Array.from(P.binaryProjectValueToBytes(await S.readFile(project, storage, 'assets/raw.bin'))), [0, 255, 1, 128]);
+
+const audit = await S.auditProject(project, storage);
+assert.equal(audit.ok, true);
+assert.equal(audit.projectId, project.projectId);
+assert.ok(audit.indexedPaths.includes('assets/data.bin'));
+const rawIndexedDbExport = await S.readArchiveBytes(project, storage, 'assets/data.bin');
+assert.equal(new TextDecoder().decode(rawIndexedDbExport), 'updated bytes', 'archive export reads original IndexedDB payload bytes');
+const rawBinaryExport = await S.readArchiveBytes(project, storage, 'assets/raw.bin');
+assert.deepEqual(Array.from(rawBinaryExport), [0, 255, 1, 128], 'archive export preserves binary IndexedDB bytes');
+const rawProjectExport = await S.readArchiveBytes(project, storage, P.DEFAULT_MAIN);
+assert.match(new TextDecoder().decode(rawProjectExport), /UPDATED/);
 
 const originalMeta = await storage.getMetadata(project.projectId, 'assets/data.bin');
 await S.copyFile(project, storage, 'assets/data.bin', 'assets/copy.bin');
@@ -134,7 +157,28 @@ FS.writeFile('/fleditor/assets/data.bin', 'runtime changed');
 const runtimeReport = await S.syncMemfsChangesToStorage(Module, project, storage, beforeRuntime);
 assert.ok(runtimeReport.some(item => item.path === 'assets/data.bin'));
 assert.equal(await S.readFile(project, storage, 'assets/data.bin'), 'runtime changed');
-assert.equal(Object.hasOwn(project.files, 'assets/data.bin'), false, 'runtime changes must not leak into project.files');
+await S.copyFile(project, storage, 'assets/data.bin', 'assets/runtime-copy.bin');
+assert.equal(await S.readFile(project, storage, 'assets/runtime-copy.bin'), 'runtime changed');
+assert.equal(Object.hasOwn(project.files, 'assets/runtime-copy.bin'), true, 'copy must populate the editor cache');
+await S.renameFile(project, storage, 'assets/runtime-copy.bin', 'assets/runtime-renamed.bin');
+assert.equal(await S.readFile(project, storage, 'assets/runtime-renamed.bin'), 'runtime changed');
+assert.equal(Object.hasOwn(project.files, 'assets/runtime-copy.bin'), false);
+assert.equal(Object.hasOwn(project.files, 'assets/runtime-renamed.bin'), true);
+await S.deleteFile(project, storage, 'assets/runtime-renamed.bin');
+await S.createFile(project, storage, 'folder/idb.bin', 'idb payload', 'indexeddb');
+await S.createFile(project, storage, 'folder/project.fl', '#main\n  OK\n', 'project');
+assert.equal(await S.deleteFiles(project, storage, ['folder/idb.bin', 'folder/project.fl']), 2);
+assert.equal(await storage.getMetadata(project.projectId, 'folder/idb.bin'), null);
+assert.equal(Object.hasOwn(project.files, 'folder/project.fl'), false);
+assert.equal(Object.hasOwn(project.files, 'assets/data.bin'), true, 'hydrated IndexedDB files remain available as an editor cache');
+await S.persistProject(project, storage);
+const afterRuntimePersist = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
+assert.equal(Object.hasOwn(afterRuntimePersist.files, 'assets/data.bin'), false, 'runtime-updated IndexedDB bytes stay out of localStorage');
 
 await assert.rejects(S.readFile(project, storage, '../escape'), /Storage path|non-empty|Invalid/);
-console.log('PASS: Stage826 storage-aware project read/write/create/copy/rename/delete and backend isolation');
+const finalReload = P.loadProject();
+assert.equal(finalReload.openPath, 'assets/data.bin');
+assert.equal(Object.hasOwn(finalReload.files, 'assets/data.bin'), false);
+await S.hydrateIndexedDbFiles(finalReload, storage);
+assert.equal(await S.readFile(finalReload, storage, 'assets/data.bin'), 'runtime changed');
+console.log('PASS: Stage829 project audit facade plus Stage828 archive byte reads and Stage827 editor cache, persistent IndexedDB separation, file operations and MEMFS routing');
