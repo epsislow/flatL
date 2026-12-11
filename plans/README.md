@@ -367,3 +367,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [219 — JWT HMAC Algorithm Conformance](219_JWT_HMAC_CONFORMANCE.md): adds fixed HS256/384/512 known-answer tokens, exact minimum-key checks, long-key pre-hashing coverage, and VM/Native parity validation.
 
 - [220 — Task subscription wait primitives](220_TASK_SUBSCRIPTION_WAITS.md): API and implementation plan for cooperative waitForStarted/Completed/All/Idle.
+- [221 — DBSL IndexedDB project storage](221_DBSL_INDEXEDDB_PROJECT_STORAGE.md): mixed project/IndexedDB file storage, backend-aware file operations, Project Explorer indicators and recursive deletion, portable project import/export, and separation of project databases from persistent `:mem:name` databases (Archive 823 planning).

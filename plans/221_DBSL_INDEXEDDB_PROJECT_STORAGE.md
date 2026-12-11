@@ -1,0 +1,146 @@
+# Stage 823 — DBSL IndexedDB storage and FLEditor project-file integration
+
+## Status
+
+Planning / architecture decisions recorded. This document does not claim that the implementation is complete.
+
+## Goals
+
+- Support SQLite database files in FLEditor/WASM without storing their binary contents as Base64 inside the existing `project.files` / localStorage project representation.
+- Keep the existing FLEditor project filesystem and its current Project Explorer interactions. Do not redesign or migrate the whole project filesystem to IndexedDB.
+- Keep the FlatL-facing database API consistent across Native and WASM. The exact public namespace spelling (`dbsl` versus `db`) must follow the API decision already established for the implementation; examples in the discussion used `db.open(...)`.
+- Support project database files and named in-memory databases as separate storage categories with separate lifecycle rules.
+
+## Agreed storage model
+
+Use a mixed backend model with explicit per-file storage metadata. Storage must never be inferred from the file extension.
+
+- `project`: ordinary files managed by the existing FLEditor project filesystem.
+- `indexeddb`: file payloads stored in IndexedDB and represented in the project by a lightweight stub/metadata entry.
+- IndexedDB-backed file metadata includes a stable `storageId` independent of the file path and extension.
+- Renaming a file or changing its extension preserves its backend and `storageId`.
+- A `.db` extension alone does not make a file an IndexedDB database. For example, a file created by FlatL filesystem APIs with a `.db` suffix remains an ordinary `project` file unless it is explicitly created/imported as an IndexedDB-backed database file through the database/file integration.
+- Copying an IndexedDB-backed file creates an independent copy with its own storage identity; it must not create two names that unintentionally mutate the same database payload.
+
+## Project database files
+
+- A project database such as `orders.db` is visible in Project Explorer under its normal project path/name.
+- Its actual SQLite bytes live in IndexedDB; the project contains only the stub/metadata needed to resolve it.
+- Project DB files are persistent as project assets. The DBSL `Persistent memory` setting does not control them.
+- `db.open('orders.db')` (illustrative API spelling) opens the project database associated with that project path.
+- The implementation must provide a private SQLite/WASM filesystem or equivalent adapter for active database access. IndexedDB is asynchronous while SQLite's conventional VFS I/O is synchronous; do not assume SQLite can directly use IndexedDB as a synchronous file. Initial implementation may load an opened DB into a private WASM-side filesystem and persist changes to IndexedDB at controlled lifecycle/sync points. Document memory implications for large databases.
+- Do not place project DB payloads into the generic `project.files` Base64 representation or the generic MEMFS project snapshot path.
+
+## File operations and filesystem integration
+
+Keep the existing FLEditor project filesystem architecture. Add the smallest necessary storage-aware adapter/integration so operations resolve a file's backend from metadata rather than extension.
+
+The behavior must be consistent whether initiated from Project Explorer or FlatL filesystem operations:
+
+- Read/write/open resolve the actual backend and payload.
+- Rename changes the project path/name while preserving storage kind and `storageId`.
+- Extension changes do not migrate the file between backends.
+- Copy creates independent content and metadata.
+- Delete removes both the project entry/stub and its IndexedDB payload when applicable.
+- Creating a normal file through FlatL filesystem APIs always creates a normal `project` file, even if its name ends in `.db`.
+- Creating/opening a project database through DBSL creates/resolves an IndexedDB-backed project file.
+
+### Recursive directory deletion
+
+The existing `×` action on directories must continue to work and delete the directory recursively across both backends:
+
+- all ordinary `project` files;
+- all IndexedDB-backed files and their payloads;
+- nested directories and their entries;
+- all associated metadata and storage mappings.
+
+Before deleting an IndexedDB-backed database, close any active SQLite connection associated with it. Avoid orphaned IndexedDB records. If a backend deletion fails, report the failure and do not falsely present the whole operation as successfully completed; design cleanup/recovery so partial deletion can be reconciled safely.
+
+## Project Explorer UI
+
+Preserve the current mobile and desktop Project Explorer interaction model shown in the user's reference screenshot:
+
+- Keep the existing `×` delete affordance for ordinary filesystem files.
+- Keep the existing `×` delete affordance for IndexedDB-backed files.
+- Keep the existing `×` delete affordance for directories.
+- Do not add a textual `IndexedDB` label or other text on the right of a filename.
+- Show only a distinct database icon (or the established visual icon treatment) for IndexedDB-backed files. The icon is driven by storage metadata, not extension.
+- Normal project files retain their existing icons and delete controls.
+
+## Project import/export
+
+Project ZIP import/export must preserve the project as a portable, self-contained artifact:
+
+### Export
+
+- Export ordinary project files using the existing mechanism.
+- For every IndexedDB-backed project-file stub, resolve and include the actual SQLite binary payload at the corresponding project path/name in the ZIP.
+- Never export internal IndexedDB `storageId` values as required portable identifiers.
+- The exported ZIP must contain real `.db` file contents, not stubs.
+- Avoid unnecessary Base64 conversion and full-project duplicate copies where practical; account for large DB sizes and current import/export limits.
+
+### Import
+
+- Detect database payloads in the archive and validate them as supported SQLite databases (the exact policy for invalid/non-SQLite `.db` files must be explicit; extension alone must not force database classification).
+- Store imported IndexedDB-backed DB payloads in the destination browser's IndexedDB with newly allocated storage IDs.
+- Recreate project stub/metadata entries preserving the original project path/name.
+- Do not reuse storage IDs from the source archive; imported projects must not alias or overwrite databases belonging to another project.
+- Preserve ordinary files, including ordinary files named with `.db`, as ordinary project files when their metadata/type says they are ordinary files.
+
+### Individual Project Explorer operations
+
+- Download of an IndexedDB-backed project file downloads the actual SQLite bytes, not its stub.
+- Upload/import of a database file stores its bytes in IndexedDB and creates/updates the corresponding project entry.
+- Rename, copy, and delete use the same backend-aware semantics described above.
+
+## Named in-memory databases (`:mem:name`)
+
+These are distinct from project database files:
+
+- `:mem:name` always identifies a named in-memory SQLite database, never a project path.
+- Each name identifies an independent logical database.
+- The SQLite connection remains an in-memory database while active; IndexedDB is used only for persistence snapshots/restoration when enabled (for example via SQLite Online Backup API or an equivalent safe snapshot mechanism).
+- `Persistent memory = OFF`: named memory DBs are volatile and are not restored after runtime shutdown.
+- `Persistent memory = ON`: named memory DBs are saved to IndexedDB and restored on a later runtime launch.
+- The same FlatL source code works with either setting.
+- This setting applies only to `:mem:name`, never to project DB files.
+
+## DBSL Settings UI
+
+- The DBSL settings page lists only persistent named memory databases (`:mem:name`) that can be dropped through this settings UI.
+- It must not list project database files such as `orders.db`; those are managed as project files in Project Explorer.
+- Each listed named memory DB has a `Drop` action that removes its persistent IndexedDB snapshot/record.
+- When `Persistent memory` is OFF, named memory databases are volatile; do not present them as persistent databases available for Drop.
+
+## Important technical constraints / open design work
+
+- IndexedDB operations are asynchronous; conventional SQLite VFS operations are synchronous. The initial adapter must explicitly manage load/save boundaries and avoid claiming direct synchronous IndexedDB access.
+- Large database memory use remains a concern if a whole database is loaded into WASM memory while open. Evaluate chunking/snapshot strategy and a future OPFS-backed VFS separately; do not silently broaden Stage 823 into a full filesystem migration.
+- Define how FlatL filesystem read/write operations interact with an open SQLite database and how SQLite connections are invalidated/closed on rename, delete, project close, and runtime shutdown.
+- Define validation and classification rules for uploaded/imported `.db` files without using the extension as the sole source of truth.
+- Preserve existing project import/export size limits unless a separately reviewed change is made; large DB support may require a deliberate limit/streaming design.
+
+## Non-goals
+
+- Do not migrate all FLEditor project files to IndexedDB.
+- Do not redesign the existing project filesystem or Project Explorer.
+- Do not use the `Persistent memory` setting to control project database files.
+- Do not show project database files in the DBSL persistent-memory Drop list.
+- Do not infer backend from `.db` (or any other) extension.
+- Do not implement OPFS as part of this stage unless separately approved.
+
+## Verification plan
+
+Add targeted tests for at least:
+
+- normal `project` file named `something.db` remains in project storage;
+- IndexedDB-backed database renamed to a different extension retains its backend and data;
+- normal file renamed to `.db` remains a normal project file;
+- copy of an IndexedDB-backed DB is independent;
+- individual download returns SQLite bytes and upload restores a usable DB;
+- project ZIP export contains real DB bytes and import restores them under new storage IDs;
+- recursive directory deletion removes mixed project/IndexedDB contents and nested descendants;
+- active SQLite connections are closed or safely invalidated before deletion;
+- `:mem:name` persistence ON/OFF behavior and Settings Drop list isolation from project DB files.
+
+Run only the relevant targeted test cases during implementation; do not run the full test suite by default.
