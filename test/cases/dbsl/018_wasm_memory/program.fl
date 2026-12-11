@@ -10,7 +10,7 @@ use native dbsl
   query = dbsl.prepare(db, 'SELECT value FROM stage_probe WHERE id = 1')
   dbsl.step(query)
   value = dbsl.column(query, 0)
-  io.outln('dbsl-memory-roundtrip-ok: ', value)
+  io.outln(str.concat('dbsl-memory-roundtrip-ok: ', value))
   dbsl.finalize(query)
   dbsl.close(db)
   OK

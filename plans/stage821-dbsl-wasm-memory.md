@@ -47,3 +47,12 @@ browser filesystem persistence is intentionally deferred.
   `emcc` is unavailable.
 - Attempted native `flvm` rebuild for runtime execution; build exceeded the
   200-second execution limit and was terminated. No runtime test pass is claimed.
+
+
+## Stage 822 follow-up fix
+
+The first user-side run of `dbsl[18]` exited with status 1. Inspection showed
+that the test and example passed multiple arguments to `io.outln`, whose native
+contract accepts one expression. Both calls now build a single string with
+`str.concat` before calling `io.outln`. The SQLite `unixBigLock` compiler warning
+reported during the WASM build is unrelated and non-fatal.

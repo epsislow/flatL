@@ -14,7 +14,7 @@ use native dbsl
 
   query = dbsl.prepare(db, 'SELECT id, body FROM notes')
   dbsl.step(query)
-  io.outln(dbsl.column(query, 0), ': ', dbsl.column(query, 1))
+  io.outln(str.concat(str.concat(dbsl.column(query, 0), ': '), dbsl.column(query, 1)))
   dbsl.finalize(query)
   dbsl.close(db)
   OK
