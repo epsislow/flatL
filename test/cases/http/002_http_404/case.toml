@@ -10,8 +10,11 @@ expect_exit = 0
 stdout_contains = "404"
 stdout_contains_2 = "0"
 
+stdout_contains_3 = "false"
+
 [http.mock]
 method = "GET"
 path = "/missing"
 status = 404
 body = "not-found"
+

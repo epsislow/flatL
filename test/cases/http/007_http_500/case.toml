@@ -11,8 +11,11 @@ stdout_contains = "500"
 stdout_contains_2 = "0"
 stdout_contains_3 = "server-error"
 
+stdout_contains_3 = "false"
+
 [http.mock]
 method = "GET"
 path = "/failure"
 status = 500
 body = "server-error"
+

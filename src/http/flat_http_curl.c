@@ -37,6 +37,7 @@ static int perform_mock(const FlatHttpRequest *req, FlatHttpResponse *out) {
     long redirect_statuses[FLAT_HTTP_STATUS_CHAIN_MAX];
     size_t redirect_status_count = 0;
     int error_code = 0;
+    int external_error = 0;
     int show_request_body = 0;
     unsigned char *body = NULL;
     size_t body_len = 0;
@@ -66,6 +67,10 @@ static int perform_mock(const FlatHttpRequest *req, FlatHttpResponse *out) {
         else if (strcmp(key, "error") == 0) { toml_string(val); snprintf(error, sizeof error, "%s", val); }
         else if (strcmp(key, "status") == 0) status = strtol(val, NULL, 10);
         else if (strcmp(key, "error_code") == 0) error_code = (int)strtol(val, NULL, 10);
+        else if (strcmp(key, "external_error") == 0) {
+            char tmp[32]; snprintf(tmp, sizeof tmp, "%s", val); toml_string(tmp);
+            external_error = (strcmp(tmp, "true") == 0 || strcmp(tmp, "1") == 0);
+        }
         else if (strcmp(key, "show_request_body") == 0) {
             char tmp[32];
             snprintf(tmp, sizeof tmp, "%s", val);
@@ -180,6 +185,7 @@ static int perform_mock(const FlatHttpRequest *req, FlatHttpResponse *out) {
         if (body_len > req->max_body_bytes) { free(body); out->error_code=23; snprintf(out->error,sizeof out->error,"response body exceeds configured limit"); return 1; }
     }
     out->error_code = error_code;
+    out->external_error = external_error;
     if (error[0]) snprintf(out->error, sizeof out->error, "%s", error);
     out->body = (char *)body; out->body_len = body_len;
     if (redirect_status_count > 0) {
@@ -297,6 +303,32 @@ static void finalize_status_chain(FlatHttpResponse *out) {
 static atomic_flag g_curl_init_lock = ATOMIC_FLAG_INIT;
 static atomic_int g_curl_init_state = ATOMIC_VAR_INIT(0); /* 0 = uninitialized, 1 = ready, -1 = failed */
 
+static int curl_is_external_transport_error(CURLcode code) {
+    switch (code) {
+        case CURLE_COULDNT_RESOLVE_PROXY:
+        case CURLE_COULDNT_RESOLVE_HOST:
+        case CURLE_COULDNT_CONNECT:
+        case CURLE_OPERATION_TIMEDOUT:
+        case CURLE_SSL_CONNECT_ERROR:
+        case CURLE_PEER_FAILED_VERIFICATION:
+        case CURLE_SSL_CERTPROBLEM:
+        case CURLE_SSL_CIPHER:
+        case CURLE_SSL_CACERT_BADFILE:
+        case CURLE_SSL_ISSUER_ERROR:
+        case CURLE_USE_SSL_FAILED:
+        case CURLE_SSL_ENGINE_INITFAILED:
+        case CURLE_SSL_CRL_BADFILE:
+        case CURLE_SSL_PINNEDPUBKEYNOTMATCH:
+        case CURLE_SSL_INVALIDCERTSTATUS:
+        case CURLE_GOT_NOTHING:
+        case CURLE_RECV_ERROR:
+        case CURLE_SEND_ERROR:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int ensure_curl_global(FlatHttpResponse *out) {
     int state = atomic_load_explicit(&g_curl_init_state, memory_order_acquire);
     CURLcode rc = CURLE_OK;
@@ -304,6 +336,7 @@ static int ensure_curl_global(FlatHttpResponse *out) {
     if (state == -1) {
         if (out) {
             out->error_code = (int)CURLE_FAILED_INIT;
+            out->external_error = 1;
             snprintf(out->error, sizeof out->error, "curl global initialization previously failed");
         }
         return -1;
@@ -319,6 +352,7 @@ static int ensure_curl_global(FlatHttpResponse *out) {
     if (state != 1) {
         if (out) {
             out->error_code = (int)(rc == CURLE_OK ? CURLE_FAILED_INIT : rc);
+            out->external_error = 1;
             snprintf(out->error, sizeof out->error, "%s",
                      rc == CURLE_OK ? "curl global initialization failed" : curl_easy_strerror(rc));
         }
@@ -354,7 +388,7 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     { int mocked = perform_mock(req, out); if (mocked) return out->error_code == 0 ? 0 : -1; }
     if (ensure_curl_global(out) != 0) return -1;
     curl = curl_easy_init();
-    if (!curl) { snprintf(out->error, sizeof out->error, "curl init failed"); return -1; }
+    if (!curl) { out->error_code = (int)CURLE_FAILED_INIT; out->external_error = 1; snprintf(out->error, sizeof out->error, "curl init failed"); return -1; }
     transfer.response = out;
     transfer.request = req;
     transfer.max_body = req->max_body_bytes;
@@ -415,11 +449,13 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
         curl_easy_cleanup(curl);
         return 0; /* response usable; native layer panics http.redirect.limit */
     }
-    if (result != CURLE_OK)
+    if (result != CURLE_OK) {
+        out->external_error = curl_is_external_transport_error(result);
         snprintf(out->error, sizeof out->error, "%s",
                  result == CURLE_ABORTED_BY_CALLBACK ? "HTTP request cancelled" :
                  transfer.overflow ? "response body exceeds configured limit"
                                    : (curl_error[0] ? curl_error : curl_easy_strerror(result)));
+    }
     finalize_status_chain(out);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);

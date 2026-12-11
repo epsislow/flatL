@@ -1,0 +1,10 @@
+use native http
+#main
+  req = http.create('GET', 'http://mock.local/dns-failure')
+  http.send(req)
+  io.outln(panicIsExt())
+  io.outln(panicExtErrSource())
+  io.outln(panicExtErrCode())
+  io.outln(panicExtError())
+  http.close(req)
+  OK

@@ -1,0 +1,20 @@
+suite = "http"
+mods = "http"
+id = 34
+desc = "provider transport failures populate task-local panicExt diagnostics"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb </dev/null"
+expect_exit = 0
+stdout_contains = "true"
+stdout_contains_2 = "libcurl"
+stdout_contains_3 = "6"
+stdout_contains_4 = "mock DNS lookup failed"
+
+[http.mock]
+method = "GET"
+path = "/dns-failure"
+error_code = 6
+error = "mock DNS lookup failed"
+external_error = true

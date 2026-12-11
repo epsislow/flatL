@@ -35,6 +35,7 @@ typedef struct {
     long status_chain[FLAT_HTTP_STATUS_CHAIN_MAX];
     size_t status_chain_count;
     int redirect_limit_hit; /* 1 when stopped because max_redirects was exceeded */
+    int external_error; /* provider-level transport failure eligible for panicExt* */
 } FlatHttpResponse;
 
 /* Initialize process-wide transport state before starting worker threads.

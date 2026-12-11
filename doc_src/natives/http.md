@@ -553,6 +553,18 @@ After a successful `send`, panics if a **transport** error occurred (`errorCode 
 
 Calling before `send` panics with `http.transportOk.not_sent`.
 
+**External provider diagnostics (native libcurl):** when the transport fails because libcurl cannot resolve a host/proxy, cannot connect, times out, encounters a TLS/SSL failure, or reports a socket send/receive failure, `http.send` also records a task-local external error. Read it with the global `panicExt*` accessors:
+
+| Accessor | HTTP transport value |
+|---|---|
+| `panicIsExt()` | `true` for a captured libcurl provider failure |
+| `panicExtErrSource()` | `"libcurl"` |
+| `panicExtErrCode()` | libcurl `CURLcode` (same numeric code as `http.errorCode(id)`) |
+| `panicExtError()` | full libcurl diagnostic message |
+| `panicExtErrCode2()` | `null` (libcurl does not supply a second code here) |
+
+HTTP response statuses such as 404 and 500 are not provider errors. Neither are request cancellation, response-size overflow, redirect-limit handling, or FlatL-side validation/resource failures. This integration currently applies to the native libcurl transport; browser Fetch/WASM diagnostics remain represented by the existing `http.error*` API. See [External errors — `panicExt*`](../PANIC_EXTERNAL_ERRORS.md).
+
 ### `http.statusOk(id)`
 
 After a successful `send`, requires an HTTP **2xx** final status. Non-2xx panics with:

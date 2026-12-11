@@ -11,8 +11,11 @@ stdout_contains = "0"
 stdout_contains_2 = "28"
 stdout_contains_3 = "mock timeout"
 
+stdout_contains_4 = "false"
+
 [http.mock]
 method = "GET"
 path = "/slow"
 error_code = 28
 error = "mock timeout"
+

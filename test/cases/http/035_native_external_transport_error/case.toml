@@ -1,0 +1,8 @@
+suite = "http"
+id = 35
+desc = "native libcurl transport errors are exposed through panicExt"
+mods = "http"
+kind = "exec"
+cmd = "node {root}/test/http/run_external_error_test.js"
+expect_exit = 0
+stdout_contains = "PASS native libcurl connection failure populates panicExt diagnostics"

@@ -14,7 +14,7 @@ These are global panic accessors and require no `use native` declaration:
 | `panicExtError()` | STRING or `null` | Full external diagnostic message. |
 | `panicExtErrCode()` | NUMBER or `null` | Primary provider error code, when available. |
 | `panicExtErrCode2()` | NUMBER or `null` | Secondary/extended provider code, when available. |
-| `panicExtErrSource()` | STRING or `null` | Provider identifier, such as `sqlite3`. |
+| `panicExtErrSource()` | STRING or `null` | Provider identifier, such as `sqlite3` or `libcurl`. |
 
 `null` means that the corresponding value is unavailable. This is intentionally different from numeric code `0`. The error remains available inside a `~` handler because `~` converts the native failure into logical failure and transfers control to its `#or` handler; it does not discard the diagnostic.
 
@@ -41,7 +41,7 @@ use native dbsl
   OK
 ```
 
-For the current DBSl `exec` integration, a SQLite UNIQUE constraint violation exposes the primary result code (`19`) and extended result code (`2067`), with source `sqlite3` and the SQLite diagnostic text. The same accessors are provider-neutral; another native module can populate the message, source, and whichever codes its dependency supplies.
+For the current DBSl `exec` integration, a SQLite UNIQUE constraint violation exposes the primary result code (`19`) and extended result code (`2067`), with source `sqlite3` and the SQLite diagnostic text. The same accessors are provider-neutral; another native module can populate the message, source, and whichever codes its dependency supplies. Native HTTP transport failures from libcurl expose source `libcurl`, the libcurl `CURLcode` as the primary code, and libcurl’s diagnostic message. HTTP 4xx/5xx responses are not external errors.
 
 ## Unhandled PANIC output
 

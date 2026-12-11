@@ -5,5 +5,6 @@ use native http
   io.outln(http.status(req))
   io.outln(http.errorCode(req))
   io.outln(http.responseBody(req))
+  io.outln(panicIsExt())
   http.close(req)
   OK
