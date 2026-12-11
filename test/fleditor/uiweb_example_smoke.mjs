@@ -33,10 +33,10 @@ for (const [label, needle] of [
   ['UI runtime stop', 'uiweb.stop(ui)'],
 ]) assert.ok(source.includes(needle), 'missing ' + label);
 
-assert.match(nativeUse, /#ifdef FLAT_WASM_BUILD[\s\S]*?FLAT_NATIVE_MODULE_UIWEB[\s\S]*?#endif/,
-  'compiler must recognize uiweb only in WASM builds');
-assert.match(nativeMods, /#ifdef FLAT_WASM_BUILD[\s\S]*?FLAT_NATIVE_MODULE_UIWEB[\s\S]*?#endif/,
-  'native module availability must keep uiweb WASM-only');
+assert.match(nativeUse, /#if defined\(FLAT_WASM_BUILD\) \|\| defined\(FLAT_UIWEB_WINDOWS_BACKEND\)[\s\S]*?FLAT_NATIVE_MODULE_UIWEB[\s\S]*?#endif/,
+  'compiler must recognize uiweb only in WASM builds or when the Windows UIWeb backend is enabled');
+assert.match(nativeMods, /#if defined\(FLAT_WASM_BUILD\) \|\| defined\(FLAT_UIWEB_WINDOWS_BACKEND\)[\s\S]*?FLAT_NATIVE_MODULE_UIWEB[\s\S]*?#endif/,
+  'native module availability must match the WASM and Windows UIWeb build gates');
 assert.match(nativeHeader, /FLAT_NATIVE_UIWEB_TITLE/, 'uiweb.title must have a stable native ID');
 assert.ok(nativeRegistry.includes('META_SIG("uiweb", "title", "uiweb.title(windowId, title)")'), 'uiweb.title must be registered');
 assert.match(nativeDispatch, /FLAT_NATIVE_UIWEB_TITLE\) return flat_native_uiweb_title/, 'uiweb.title must be dispatched');
@@ -44,4 +44,4 @@ assert.match(taskBridgeHeader, /uiweb_title/, 'uiweb.title must be represented i
 assert.match(runtimeSource, /runtime_task_native_uiweb_title[\s\S]*?flat_wasm_uiweb_host_title/, 'runtime must bridge uiweb.title to WASM');
 assert.match(wasmSource, /flat_wasm_uiweb_host_title[\s\S]*?host\.setTitle/, 'WASM must route title to the browser host');
 
-console.log('OK: UIWeb FlatL two-window example, FLEditor copy, event flow and WASM-only module gate');
+console.log('OK: UIWeb FlatL two-window example, FLEditor copy, event flow and WASM/Windows module gate');
