@@ -69,7 +69,16 @@
       path: normalizedPath,
       storage: value.storage
     };
-    if (value.storage === 'indexeddb') result.storageId = value.storageId;
+    if (value.storage === 'indexeddb') {
+      result.storageId = value.storageId;
+      // The payload kind is explicit metadata. Never infer SQLite from a path suffix.
+      if (value.kind !== undefined && value.kind !== 'sqlite') {
+        throw new Error('Unsupported IndexedDB payload kind: ' + value.kind);
+      }
+      if (value.kind === 'sqlite') result.kind = 'sqlite';
+    } else if (value.kind !== undefined) {
+      throw new Error('Project-backed files cannot declare an IndexedDB payload kind.');
+    }
     return result;
   }
 
@@ -86,6 +95,15 @@
       tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted.'));
       tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed.'));
     });
+  }
+
+  function isSqliteDatabaseBytes(bytes) {
+    if (!bytes || bytes.length < 16) return false;
+    const signature = 'SQLite format 3\0';
+    for (let i = 0; i < signature.length; i++) {
+      if (bytes[i] !== signature.charCodeAt(i)) return false;
+    }
+    return true;
   }
 
   class IndexedDbFileStorage {
@@ -153,7 +171,8 @@
       await transactionDone(tx);
       if (!result) return null;
       return { projectId: result.projectId, path: result.path, storage: result.storage,
-        ...(result.storage === 'indexeddb' ? { storageId: result.storageId } : {}) };
+        ...(result.storage === 'indexeddb' ? { storageId: result.storageId } : {}),
+        ...(result.kind === 'sqlite' ? { kind: 'sqlite' } : {}) };
     }
 
     async setMetadata(projectId, path, value) {
@@ -173,7 +192,15 @@
         const payloadId = payloadKey(meta.projectId, meta.storageId);
         const payload = await requestResult(payloadStore.get(payloadId));
         if (payload && payload.id === payloadId && payload.storageId === meta.storageId) {
+          if (meta.kind === 'sqlite' && payload.bytes && payload.bytes.byteLength &&
+              !isSqliteDatabaseBytes(new Uint8Array(payload.bytes))) {
+            tx.abort();
+            try { await done; } catch (_e) { /* expected abort */ }
+            throw new Error('SQLite database payload has an invalid file header.');
+          }
           payload.path = meta.path;
+          if (meta.kind === 'sqlite') payload.kind = 'sqlite';
+          else delete payload.kind;
           payloadStore.put(payload);
         }
       }
@@ -233,7 +260,8 @@
         projectId: record.projectId,
         path: record.path,
         storage: record.storage,
-        ...(record.storage === 'indexeddb' ? { storageId: record.storageId } : {})
+        ...(record.storage === 'indexeddb' ? { storageId: record.storageId } : {}),
+        ...(record.kind === 'sqlite' ? { kind: 'sqlite' } : {})
       })).sort((a, b) => a.path.localeCompare(b.path));
     }
 
@@ -402,13 +430,20 @@
       return { removed };
     }
 
-    async createIndexedDbFile(projectId, path, bytes) {
+    async createIndexedDbFile(projectId, path, bytes, options) {
       const pid = requireProjectId(projectId);
       const p = normalizePath(path);
       if (!p) throw new Error('A non-empty file path is required.');
       const storageId = makeStorageId(this.crypto);
-      const meta = normalizeMetadata(pid, p, { storage: 'indexeddb', storageId });
+      const opts = options || {};
+      const meta = normalizeMetadata(pid, p, {
+        storage: 'indexeddb', storageId,
+        ...(opts.kind !== undefined ? { kind: opts.kind } : {})
+      });
       const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
+      if (meta.kind === 'sqlite' && payload.length && !isSqliteDatabaseBytes(payload)) {
+        throw new Error('SQLite database payload has an invalid file header.');
+      }
       const db = this._requireOpen();
       const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
       const metaStore = tx.objectStore(META_STORE);
@@ -423,10 +458,43 @@
       metaStore.put({ ...meta, id: key });
       tx.objectStore(PAYLOAD_STORE).put({
         id: payloadKey(pid, storageId), projectId: pid, storageId,
-        path: p, bytes: payload
+        path: p, ...(meta.kind === 'sqlite' ? { kind: 'sqlite' } : {}), bytes: payload
       });
       await done;
       return meta;
+    }
+
+    async createSqliteDatabaseFile(projectId, path, bytes) {
+      const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+      if (payload.length && !isSqliteDatabaseBytes(payload)) {
+        throw new Error('SQLite database payload has an invalid file header.');
+      }
+      return this.createIndexedDbFile(projectId, path, payload, { kind: 'sqlite' });
+    }
+
+    async listSqliteDatabaseFiles(projectId) {
+      const records = await this.listMetadata(projectId);
+      return records.filter(record => record.storage === 'indexeddb' && record.kind === 'sqlite');
+    }
+
+    async readSqliteDatabaseFile(projectId, path) {
+      const meta = await this.getMetadata(projectId, path);
+      if (!meta || meta.storage !== 'indexeddb' || meta.kind !== 'sqlite') {
+        throw new Error('SQLite database metadata not found for file: ' + path);
+      }
+      return this.readFile(projectId, path);
+    }
+
+    async writeSqliteDatabaseFile(projectId, path, bytes) {
+      const meta = await this.getMetadata(projectId, path);
+      if (!meta || meta.storage !== 'indexeddb' || meta.kind !== 'sqlite') {
+        throw new Error('SQLite database metadata not found for file: ' + path);
+      }
+      const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+      if (payload.length && !isSqliteDatabaseBytes(payload)) {
+        throw new Error('SQLite database payload has an invalid file header.');
+      }
+      return this.writeFile(projectId, path, payload);
     }
 
     async readFile(projectId, path) {
@@ -450,13 +518,16 @@
         throw new Error('File is project-backed; its payload belongs to the project filesystem.');
       }
       const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
+      if (meta.kind === 'sqlite' && payload.length && !isSqliteDatabaseBytes(payload)) {
+        throw new Error('SQLite database payload has an invalid file header.');
+      }
       const db = this._requireOpen();
       const tx = db.transaction(PAYLOAD_STORE, 'readwrite');
       const payloadStore = tx.objectStore(PAYLOAD_STORE);
       const key = payloadKey(meta.projectId, meta.storageId);
       payloadStore.put({
         id: key, projectId: meta.projectId, storageId: meta.storageId,
-        path: meta.path, bytes: payload
+        path: meta.path, ...(meta.kind === 'sqlite' ? { kind: 'sqlite' } : {}), bytes: payload
       });
       await transactionDone(tx);
       return meta;
@@ -521,7 +592,8 @@
         return this.registerProjectFile(pid, dest);
       }
       const bytes = await this.readFile(pid, source.path);
-      return this.createIndexedDbFile(pid, dest, bytes);
+      return this.createIndexedDbFile(pid, dest, bytes,
+        source.kind === 'sqlite' ? { kind: 'sqlite' } : undefined);
     }
 
     async deleteFile(projectId, path) {
@@ -580,6 +652,7 @@
           return {
             payloadId: record.id || null,
             storageId: typeof record.storageId === 'string' ? record.storageId : '',
+            ...(record.kind === 'sqlite' ? { kind: 'sqlite' } : {}),
             path,
             size: bytesValid ? record.bytes.byteLength : null,
             restorable: bytesValid && keyValid && !duplicateStorageId,
@@ -632,6 +705,7 @@
         Array.from(textSample).filter(char => char === '\n' || char === '\r' || char === '\t' || char >= ' ').length / textSample.length >= 0.9;
       return {
         payloadId: record.id, storageId: record.storageId,
+        ...(record.kind === 'sqlite' ? { kind: 'sqlite' } : {}),
         path: typeof record.path === 'string' ? record.path : '',
         size: bytes ? bytes.byteLength : null,
         validBytes: !!bytes,
@@ -665,6 +739,10 @@
             (!(payload.bytes instanceof Uint8Array) && !(payload.bytes instanceof ArrayBuffer))) {
           throw new Error('Orphan payload is invalid or cannot be restored.');
         }
+        if (payload.kind === 'sqlite' && payload.bytes.byteLength &&
+            !isSqliteDatabaseBytes(new Uint8Array(payload.bytes))) {
+          throw new Error('SQLite orphan payload has an invalid file header and cannot be restored as a database.');
+        }
         if (metadataRecords.some(meta => meta && meta.storage === 'indexeddb' && meta.storageId === storageId)) {
           throw new Error('Payload is no longer orphaned; refresh Storage Recovery.');
         }
@@ -678,10 +756,14 @@
         const previousPath = typeof payload.path === 'string' ? payload.path : '';
         payload.path = path;
         payloadStore.put(payload);
-        const meta = { id: metadataKey(pid, path), projectId: pid, path, storage: 'indexeddb', storageId };
+        const meta = {
+          id: metadataKey(pid, path), projectId: pid, path, storage: 'indexeddb', storageId,
+          ...(payload.kind === 'sqlite' ? { kind: 'sqlite' } : {})
+        };
         metaStore.put(meta);
         await done;
-        return { projectId: pid, path, storage: 'indexeddb', storageId, previousPath };
+        return { projectId: pid, path, storage: 'indexeddb', storageId,
+          ...(payload.kind === 'sqlite' ? { kind: 'sqlite' } : {}), previousPath };
       } catch (error) {
         try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
         try { await done; } catch (_e) { /* preserve original error */ }

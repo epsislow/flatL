@@ -375,3 +375,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage832 — FLEditor Storage Recovery dialog](stage832-fleditor-storage-recovery-dialog.md): replaces browser prompts with an in-editor orphan inspector, editable restore destination and export filename, and explicit restore/delete confirmations.
 
 - [Stage833 — FLEditor orphan restore rollback integrity](stage833-fleditor-orphan-restore-rollback.md): restores the exact project files, IndexedDB path index, parent-directory list and editor cache state when orphan restoration or final project persistence fails.
+
+- [Stage834 — FLEditor concurrent Storage Recovery mutations](stage834-fleditor-concurrent-storage-recovery.md): adds race regressions for simultaneous orphan restores, restore/delete in both transaction orders, and duplicate deletes using serialized readwrite transactions in the IndexedDB test double.
+
+- [Stage835 — DBSL SQLite database assets in FLEditor IndexedDB](stage835-dbsl-indexeddb-database-assets.md): adds explicit `kind: "sqlite"` metadata and database-specific IndexedDB create/list/read/write operations, preserving kind and identity through rename, copy, and orphan restore without inferring from extensions.

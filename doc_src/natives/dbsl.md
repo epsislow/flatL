@@ -93,3 +93,17 @@ A complete parameterized CRUD example is available at
 `examples/native/dbsl_crud.fl`.
 
 This stage implements connection management, SQL execution, prepared statements, parameter binding, row stepping, column access, and explicit statement finalization.
+
+
+## FLEditor SQLite project assets
+
+FLEditor's IndexedDB storage adapter now supports explicitly classified SQLite
+project assets. The asset kind is recorded as `kind: "sqlite"` in storage
+metadata; it is never inferred from the filename extension. A generic file named
+`orders.db` or `orders.sqlite` remains a generic file unless it is explicitly
+created as a SQLite database asset.
+
+This is the storage foundation only. Browser WASM `dbsl.open(path)` is not yet
+connected to these IndexedDB assets, and automatic load/save at runtime
+boundaries is not yet implemented. Until that integration is completed, the
+supported WASM database mode remains `:memory:`.

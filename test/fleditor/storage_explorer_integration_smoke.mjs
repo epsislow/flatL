@@ -14,6 +14,7 @@ const projectScript = html.indexOf('js/fleditor-project.js');
 const projectStorageScript = html.indexOf('js/fleditor-project-storage.js');
 const appScript = html.indexOf('js/fleditor.js?v=');
 assert.ok(storageScript >= 0 && projectScript > storageScript);
+assert.match(html, /js\/fleditor-storage\.js\?v=6/);
 assert.match(html, /js\/fleditor-project-storage\.js\?v=7/);
 assert.ok(projectStorageScript > projectScript && appScript > projectStorageScript,
   'storage facade must load before the FLEditor app');
@@ -55,4 +56,4 @@ assert.match(app, /choice\.backend \|\| 'project'/);
 assert.match(css, /\.fleditor-tree-storage-badge/);
 assert.match(css, /\.fleditor-storage-recovery-dialog/);
 assert.match(css, /\.fleditor-storage-recovery-details/);
-console.log('PASS: Stage833 orphan restore rollback integrity plus Stage832 in-editor orphan inspector/recovery dialog and Stage831 payload recovery and Stage830 audit/recovery UI, Stage829 audit, Stage828 storage-aware ZIP import/export and Stage827 Project Explorer integration');
+console.log('PASS: Stage835 explicit SQLite IndexedDB database metadata plus Stage833 orphan restore rollback integrity, Stage832 in-editor orphan inspector/recovery dialog and Stage831 payload recovery and Stage830 audit/recovery UI, Stage829 audit, Stage828 storage-aware ZIP import/export and Stage827 Project Explorer integration');

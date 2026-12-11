@@ -2,7 +2,10 @@
 
 ## Status
 
-Planning / architecture decisions recorded. This document does not claim that the implementation is complete.
+Architecture decisions recorded. Stage835 implements the initial explicit SQLite
+asset metadata and IndexedDB storage primitives. The WASM runtime load/save bridge,
+Project Explorer integration, and the remaining verification items are still
+unfinished; this document does not claim the full design is complete.
 
 ## Goals
 
