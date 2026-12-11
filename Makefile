@@ -105,6 +105,9 @@ JWT_CRYPTO_SRC = src/common/flat_jwt_crypto.c src/common/flat_jwt_crypto_entropy
 TF_PSA_CRYPTO_ROOT = external/tf-psa-crypto
 TF_PSA_CRYPTO_CONFIG = $(abspath $(TF_PSA_CRYPTO_ROOT)/configs/flatl-jwt-config.h)
 TF_PSA_CRYPTO_BUILD_DIR = $(BINDIR)/tf-psa-crypto-native
+# Keep the vendored crypto build memory-bounded on devices such as Android/Termux.
+# Override when more parallelism is available: make CMAKE_BUILD_JOBS=2
+CMAKE_BUILD_JOBS ?= 1
 TF_PSA_CRYPTO_LIB = $(TF_PSA_CRYPTO_BUILD_DIR)/core/libtfpsacrypto.a
 TF_PSA_CRYPTO_SOURCE_FILES = $(shell find $(TF_PSA_CRYPTO_ROOT) -type f 2>/dev/null)
 JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
@@ -701,9 +704,9 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 		-DGEN_FILES=OFF -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
 		-DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF \
 		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON -DTF_PSA_CRYPTO_FATAL_WARNINGS=OFF \
-		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" >/dev/null
+		-DTF_PSA_CRYPTO_CONFIG_FILE="$(TF_PSA_CRYPTO_CONFIG)" -Wno-deprecated >/dev/null
 	@$(call step_begin,tf-psa-crypto-native)
-	@"$(CMAKE)" --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel
+	@"$(CMAKE)" --build "$(TF_PSA_CRYPTO_BUILD_DIR)" --parallel $(CMAKE_BUILD_JOBS)
 	@test -f "$@"
 	@$(call step_end)
 
