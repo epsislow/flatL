@@ -182,6 +182,8 @@
   let wasmModule = null;
   let wasmLoadPromise = null;
   let running = false;
+  let runStarting = false;
+  let projectMutationCount = 0;
   let shutdownPollTimer = null;
   let shutdownStartedAt = 0;
   let shutdownInitialHistoryIds = new Set();
@@ -3839,13 +3841,32 @@
     deleteDialog.showModal();
   }
 
+  function beginProjectMutation(label) {
+    if (running || runStarting) {
+      void showAlert('Wait for the runtime to finish before ' + label + '.', 'Project Explorer');
+      return null;
+    }
+    if (projectMutationCount > 0) {
+      void showAlert('Another Project Explorer operation is already in progress. Wait for it to finish.', 'Project Explorer');
+      return null;
+    }
+    projectMutationCount++;
+    let released = false;
+    return function releaseProjectMutation() {
+      if (released) return;
+      released = true;
+      projectMutationCount = Math.max(0, projectMutationCount - 1);
+    };
+  }
+
   function performDeleteFile(path) {
     if (running) { void showAlert('Stop the runtime before deleting project files.', 'Delete file'); return; }
     const norm = P.normalizePath(path);
     confirmDelete('Delete `' + norm + '`? This cannot be undone.', async function () {
-      if (running) { await showAlert('Stop the runtime before deleting project files.', 'Delete file'); return; }
-      const wasOpen = currentOpenPath() === norm;
+      const release = beginProjectMutation('deleting project files');
+      if (!release) return;
       try {
+        const wasOpen = currentOpenPath() === norm;
         if (storageAdapter && globalThis.FleditorProjectStorage) {
           await globalThis.FleditorProjectStorage.deleteFile(project, storageAdapter, norm);
         } else {
@@ -3856,25 +3877,23 @@
         else renderFileTree();
       } catch (error) {
         await showAlert('Could not delete file: ' + error.message, 'Delete file');
-      }
+      } finally { release(); }
     });
   }
 
   async function requestRenameFile(path) {
-    if (running) { await showAlert('Stop the runtime before renaming project files.', 'Rename file'); return; }
+    if (running || runStarting) { await showAlert('Wait for the runtime to finish before renaming project files.', 'Rename file'); return; }
     const from = P.normalizePath(path);
     const raw = await showPrompt({ title: 'Rename file', message: 'New file path:', defaultValue: from });
     if (raw == null) return;
-    if (running) { await showAlert('Stop the runtime before renaming project files.', 'Rename file'); return; }
-    const to = P.normalizePath(raw);
-    if (!to) {
-      await showAlert('Invalid path.', 'Rename file');
-      return;
-    }
-    if (to === from) return;
-    const wasOpen = currentOpenPath() === from;
-    if (wasOpen && dirty) flushEditorToProject();
+    const release = beginProjectMutation('renaming project files');
+    if (!release) return;
     try {
+      const to = P.normalizePath(raw);
+      if (!to) { await showAlert('Invalid path.', 'Rename file'); return; }
+      if (to === from) return;
+      const wasOpen = currentOpenPath() === from;
+      if (wasOpen && dirty) flushEditorToProject();
       if (storageAdapter && globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.renameFile(project, storageAdapter, from, to);
       } else {
@@ -3885,14 +3904,11 @@
         P.ensureParentDirs(project, to);
         await persistProject();
       }
-      if (wasOpen) {
-        project.openPath = to;
-        loadFileIntoEditor(to);
-      }
+      if (wasOpen) { project.openPath = to; loadFileIntoEditor(to); }
       renderFileTree();
     } catch (error) {
       await showAlert('Could not rename file: ' + error.message, 'Rename file');
-    }
+    } finally { release(); }
   }
 
   function suggestedCopyPath(path) {
@@ -3900,21 +3916,16 @@
   }
 
   async function requestCopyFile(path) {
-    if (running) { await showAlert('Stop the runtime before copying project files.', 'Copy file'); return; }
+    if (running || runStarting) { await showAlert('Wait for the runtime to finish before copying project files.', 'Copy file'); return; }
     const from = P.normalizePath(path);
     const raw = await showPrompt({ title: 'Copy file', message: 'Destination file path:', defaultValue: suggestedCopyPath(from) });
     if (raw == null) return;
-    if (running) { await showAlert('Stop the runtime before copying project files.', 'Copy file'); return; }
-    const to = P.normalizePath(raw);
-    if (!to) {
-      await showAlert('Invalid path.', 'Copy file');
-      return;
-    }
+    const release = beginProjectMutation('copying project files');
+    if (!release) return;
     try {
-      if (currentOpenPath() === from && dirty) {
-        flushEditorToProject();
-        await persistProject();
-      }
+      const to = P.normalizePath(raw);
+      if (!to) { await showAlert('Invalid path.', 'Copy file'); return; }
+      if (currentOpenPath() === from && dirty) { flushEditorToProject(); await persistProject(); }
       if (storageAdapter && globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.copyFile(project, storageAdapter, from, to);
       } else {
@@ -3927,7 +3938,7 @@
       renderFileTree();
     } catch (error) {
       await showAlert('Could not copy file: ' + error.message, 'Copy file');
-    }
+    } finally { release(); }
   }
 
   function requestDeleteFile(path) {
@@ -3948,10 +3959,10 @@
     const files = P.filesUnderFolder(project, norm);
     if (files.length === 0) {
       confirmDelete('Delete folder `' + norm + '`?', async function () {
-        if (running) { await showAlert('Stop the runtime before deleting project folders.', 'Delete folder'); return; }
-        P.removeEmptyFolder(project, norm);
-        await persistProject();
-        renderFileTree();
+        const release = beginProjectMutation('deleting project folders');
+        if (!release) return;
+        try { P.removeEmptyFolder(project, norm); await persistProject(); renderFileTree(); }
+        finally { release(); }
       });
       return;
     }
@@ -3960,23 +3971,17 @@
     confirmDelete(
       'Delete folder `' + norm + '` and ' + files.length + ' file(s)? This cannot be undone.',
       async function () {
-        if (running) { await showAlert('Stop the runtime before deleting project folders.', 'Delete folder'); return; }
+        const release = beginProjectMutation('deleting project folders');
+        if (!release) return;
         try {
           if (storageAdapter && globalThis.FleditorProjectStorage) {
             await globalThis.FleditorProjectStorage.deleteFiles(project, storageAdapter, files);
-            project.dirs = (project.dirs || []).filter(function (dir) {
-              return dir !== norm && !dir.startsWith(norm + '/');
-            });
+            project.dirs = (project.dirs || []).filter(function (dir) { return dir !== norm && !dir.startsWith(norm + '/'); });
             await persistProject();
-          } else {
-            P.removeFolder(project, norm);
-            await persistProject();
-          }
-          if (openInFolder) afterOpenFileChange(open);
-          else renderFileTree();
-        } catch (error) {
-          await showAlert('Could not delete folder: ' + error.message, 'Delete folder');
-        }
+          } else { P.removeFolder(project, norm); await persistProject(); }
+          if (openInFolder) afterOpenFileChange(open); else renderFileTree();
+        } catch (error) { await showAlert('Could not delete folder: ' + error.message, 'Delete folder'); }
+        finally { release(); }
       }
     );
   }
@@ -6975,18 +6980,27 @@
   }
 
   async function onRun() {
-    if (running || fbDumping) return;
+    if (running || runStarting || fbDumping) return;
+    if (projectMutationCount > 0) {
+      await showAlert('Wait for the current Project Explorer operation to finish before starting the runtime.', 'Run');
+      return;
+    }
+    runStarting = true;
     if (!hasOpenFile()) {
+      runStarting = false;
       return;
     }
     if (ioPendingWake || (ioDialog && ioDialog.open)) {
+      runStarting = false;
       return;
     }
     if (!wasmModule) {
-      wasmModule = await loadWasm();
-      if (!wasmModule) return;
+      try { wasmModule = await loadWasm(); }
+      catch (loadError) { runStarting = false; throw loadError; }
+      if (!wasmModule) { runStarting = false; return; }
     }
     running = true;
+    runStarting = false;
     monitoringMemoryTimeline = [];
     monitoringMemoryHasSnapshot = false;
     monitoringMqLastSnapshot = [];
@@ -7084,6 +7098,7 @@
       try { refreshMonitoringMemoryStats(); } catch (_memoryFinalError) {}
       if (shutdownModal && shutdownModal.open) updateShutdownModal();
       running = false;
+      runStarting = false;
       stopMonitoringTimers();
       if (shutdownModal && shutdownModal.open) completeShutdownModal();
       updateMonitoringPanel();

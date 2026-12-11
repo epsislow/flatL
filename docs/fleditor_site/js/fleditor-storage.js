@@ -497,6 +497,93 @@
       return this.writeFile(projectId, path, payload);
     }
 
+    async commitSqliteDatabaseFiles(projectId, writes, deletes) {
+      const pid = requireProjectId(projectId);
+      const writeRecords = (Array.isArray(writes) ? writes : []).map(item => {
+        const path = normalizePath(item && item.path);
+        if (!path) throw new Error('A non-empty SQLite project path is required.');
+        const bytes = item.bytes instanceof Uint8Array ? new Uint8Array(item.bytes) : new Uint8Array(item.bytes || 0);
+        if (bytes.length && !isSqliteDatabaseBytes(bytes)) {
+          throw new Error('SQLite database payload has an invalid file header: ' + path);
+        }
+        return { path, bytes };
+      });
+      const deletePaths = Array.from(new Set((Array.isArray(deletes) ? deletes : []).map(normalizePath).filter(Boolean)));
+      const writePaths = new Set();
+      for (const item of writeRecords) {
+        if (writePaths.has(item.path)) throw new Error('Duplicate SQLite write path: ' + item.path);
+        writePaths.add(item.path);
+      }
+      for (const path of deletePaths) {
+        if (writePaths.has(path)) throw new Error('SQLite path cannot be written and deleted in the same commit: ' + path);
+      }
+      if (!writeRecords.length && !deletePaths.length) return { saved: [], removed: [] };
+
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const done = transactionDone(tx);
+      try {
+        const paths = [...writeRecords.map(item => item.path), ...deletePaths];
+        const existingRecords = await Promise.all(paths.map(path =>
+          requestResult(metaStore.get(metadataKey(pid, path)))));
+        const existingByPath = new Map(paths.map((path, index) => [path, existingRecords[index] || null]));
+        const payloadChecks = [];
+        for (const item of writeRecords) {
+          const existing = existingByPath.get(item.path);
+          if (existing && (existing.projectId !== pid || existing.storage !== 'indexeddb' || existing.kind !== 'sqlite' ||
+              typeof existing.storageId !== 'string' || !existing.storageId)) {
+            throw new Error('SQLite path collides with non-SQLite project metadata: ' + item.path);
+          }
+          if (existing) payloadChecks.push({ path: item.path, meta: existing,
+            promise: requestResult(payloadStore.get(payloadKey(pid, existing.storageId))) });
+        }
+        for (const path of deletePaths) {
+          const existing = existingByPath.get(path);
+          if (existing && (existing.projectId !== pid || existing.storage !== 'indexeddb' || existing.kind !== 'sqlite')) {
+            throw new Error('Refusing to delete non-SQLite project metadata: ' + path);
+          }
+        }
+        const payloads = await Promise.all(payloadChecks.map(item => item.promise));
+        for (let i = 0; i < payloadChecks.length; i++) {
+          const check = payloadChecks[i];
+          const payload = payloads[i];
+          if (!payload || payload.id !== payloadKey(pid, check.meta.storageId) || payload.storageId !== check.meta.storageId) {
+            throw new Error('SQLite payload is missing or invalid for file: ' + check.path);
+          }
+        }
+
+        const saved = [];
+        for (const item of writeRecords) {
+          let meta = existingByPath.get(item.path);
+          if (!meta) {
+            const storageId = makeStorageId(this.crypto);
+            meta = { projectId: pid, path: item.path, storage: 'indexeddb', storageId, kind: 'sqlite' };
+          }
+          const key = metadataKey(pid, item.path);
+          metaStore.put({ ...meta, id: key });
+          payloadStore.put({ id: payloadKey(pid, meta.storageId), projectId: pid,
+            storageId: meta.storageId, path: item.path, kind: 'sqlite', bytes: item.bytes });
+          saved.push(item.path);
+        }
+        const removed = [];
+        for (const path of deletePaths) {
+          const meta = existingByPath.get(path);
+          if (!meta) continue;
+          metaStore.delete(metadataKey(pid, path));
+          payloadStore.delete(payloadKey(pid, meta.storageId));
+          removed.push(path);
+        }
+        await done;
+        return { saved, removed };
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already have completed */ }
+        try { await done; } catch (_e) { /* preserve original failure */ }
+        throw error;
+      }
+    }
+
     async readFile(projectId, path) {
       const meta = await this.getMetadata(projectId, path);
       if (!meta) throw new Error('Storage metadata not found for file: ' + path);

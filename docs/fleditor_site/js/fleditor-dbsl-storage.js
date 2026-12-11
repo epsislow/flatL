@@ -124,39 +124,35 @@
   async function persist(Module, project, storage) {
     requireProject(project);
     requireRuntime(Module);
-    if (!storage || typeof storage.createSqliteDatabaseFile !== 'function' ||
-        typeof storage.writeSqliteDatabaseFile !== 'function' || typeof storage.deleteFile !== 'function') {
-      throw new Error('IndexedDB adapter does not support SQLite project assets.');
+    if (!storage || typeof storage.commitSqliteDatabaseFiles !== 'function') {
+      throw new Error('IndexedDB adapter does not support atomic SQLite workspace commits.');
     }
     await storage.open();
     const files = listWorkspaceFiles(Module);
     const present = new Set(files);
     const records = await storage.listSqliteDatabaseFiles(project.projectId);
-    const removed = [];
-    for (const record of records) {
-      const path = normalizePath(record.path);
-      if (present.has(path)) continue;
-      await storage.deleteFile(project.projectId, path);
-      removed.push(path);
-      delete project.files[path];
-    }
-    const saved = [];
+    const removed = records.map(record => normalizePath(record.path)).filter(path => !present.has(path));
+    const writes = [];
     for (const relative of files) {
       const path = normalizePath(relative);
       const bytes = Module.FS.readFile(absolutePath(path));
       const meta = await storage.getMetadata(project.projectId, path);
-      if (meta) {
-        if (meta.storage !== 'indexeddb' || meta.kind !== 'sqlite') {
-          throw new Error('SQLite path collides with a non-SQLite project file: ' + path);
-        }
-        await storage.writeSqliteDatabaseFile(project.projectId, path, bytes);
-      } else {
-        if (Object.prototype.hasOwnProperty.call(project.files, path)) {
-          throw new Error('SQLite path collides with an existing project file: ' + path);
-        }
-        await storage.createSqliteDatabaseFile(project.projectId, path, bytes);
+      if (meta && (meta.storage !== 'indexeddb' || meta.kind !== 'sqlite')) {
+        throw new Error('SQLite path collides with a non-SQLite project file: ' + path);
       }
-      saved.push(path);
+      if (!meta && Object.prototype.hasOwnProperty.call(project.files, path)) {
+        throw new Error('SQLite path collides with an existing project file: ' + path);
+      }
+      writes.push({ path, bytes });
+    }
+
+    // One IndexedDB readwrite transaction applies every database update and
+    // removal. Validation or quota failures cannot leave a half-saved set.
+    const committed = await storage.commitSqliteDatabaseFiles(project.projectId, writes, removed);
+    const saved = committed.saved || [];
+    const removedPaths = committed.removed || [];
+    for (const path of removedPaths) delete project.files[path];
+    for (const path of saved) {
       if (!Object.prototype.hasOwnProperty.call(project.files, path)) {
         const P = global.FleditorProject;
         if (!P || typeof P.bytesToProjectValueBinary !== 'function') {
@@ -165,9 +161,10 @@
         project.files[path] = P.bytesToProjectValueBinary(new Uint8Array(0));
       }
     }
-    if (saved.length || removed.length) {
-      project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).filter(path => !removed.includes(path)).concat(saved)));
-      project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).filter(path => !removed.includes(path)).concat(saved)));
+    if (saved.length || removedPaths.length) {
+      const removedSet = new Set(removedPaths);
+      project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).filter(path => !removedSet.has(path)).concat(saved)));
+      project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).filter(path => !removedSet.has(path)).concat(saved)));
       const P = global.FleditorProject;
       if (P && typeof P.ensureParentDirs === 'function') {
         for (const path of saved) P.ensureParentDirs(project, path);
@@ -176,7 +173,7 @@
         await global.FleditorProjectStorage.persistProject(project, storage);
       }
     }
-    return { saved: saved.length, removed: removed.length, paths: saved, removedPaths: removed };
+    return { saved: saved.length, removed: removedPaths.length, paths: saved, removedPaths };
   }
 
   function clearPathPrefix(Module) {

@@ -210,6 +210,29 @@ await storage.writeSqliteDatabaseFile('project-A', 'copies/main.bin', new Uint8A
 assert.deepEqual(Array.from(await storage.readSqliteDatabaseFile('project-A', 'renamed/main.notdb')), Array.from(sqliteHeader),
   'writing a copied database does not mutate the source');
 assert.equal((await storage.listSqliteDatabaseFiles('project-A')).length, 2);
+
+const atomicExisting = await storage.createSqliteDatabaseFile('project-A', 'atomic/existing.db', sqliteHeader);
+const atomicRemoved = await storage.createSqliteDatabaseFile('project-A', 'atomic/removed.db', sqliteHeader);
+await assert.rejects(() => storage.commitSqliteDatabaseFiles('project-A', [
+  { path: 'atomic/existing.db', bytes: new Uint8Array([1, 2, 3]) }
+], ['atomic/removed.db']), /invalid file header/);
+assert.equal((await storage.getMetadata('project-A', 'atomic/removed.db')).storageId, atomicRemoved.storageId,
+  'pre-commit validation failure leaves scheduled deletions untouched');
+assert.deepEqual(Array.from(await storage.readSqliteDatabaseFile('project-A', 'atomic/existing.db')), Array.from(sqliteHeader),
+  'pre-commit validation failure preserves the previous SQLite payload');
+const atomicResult = await storage.commitSqliteDatabaseFiles('project-A', [
+  { path: 'atomic/existing.db', bytes: new Uint8Array([...sqliteHeader, 0x31]) },
+  { path: 'atomic/new.db', bytes: new Uint8Array([...sqliteHeader, 0x32]) }
+], ['atomic/removed.db']);
+assert.deepEqual(atomicResult.saved, ['atomic/existing.db', 'atomic/new.db']);
+assert.deepEqual(atomicResult.removed, ['atomic/removed.db']);
+assert.equal((await storage.getMetadata('project-A', 'atomic/existing.db')).storageId, atomicExisting.storageId,
+  'atomic updates preserve the existing SQLite storage identity');
+assert.equal((await storage.getMetadata('project-A', 'atomic/new.db')).kind, 'sqlite');
+assert.equal(await storage.getMetadata('project-A', 'atomic/removed.db'), null);
+assert.equal((await storage.readSqliteDatabaseFile('project-A', 'atomic/existing.db'))[20], 0x31);
+await storage.deleteFiles('project-A', ['atomic/existing.db', 'atomic/new.db']);
+
 const batchDeleteA = await storage.createSqliteDatabaseFile('project-A', 'batch/remove-a.sqlite', sqliteHeader);
 const batchDeleteB = await storage.createIndexedDbFile('project-A', 'batch/remove-b.bin', new Uint8Array([3, 4]));
 assert.equal(await storage.deleteFiles('project-A', ['batch/remove-a.sqlite', 'batch/remove-b.bin']), 2,

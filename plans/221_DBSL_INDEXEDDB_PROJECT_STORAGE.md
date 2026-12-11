@@ -8,9 +8,11 @@ SQLite-aware Project Explorer operations and portable archive metadata; Stage838
 adds the `fs.*` WASM filesystem overlay for explicitly tagged SQLite project
 assets, including connection-aware remove and runtime-boundary metadata cleanup;
 Stage839 routes `file.*` handles through the same private workspace with exclusive
-DBSL/file-handle leases. Full active-connection-aware Project Explorer rename/delete
-coordination and `:mem:name` persistence remain unfinished; this document does not
-claim the full design is complete.
+DBSL/file-handle leases. Stage840 serializes Project Explorer mutations against runtime
+startup/execution. Stage841 makes the SQLite workspace's IndexedDB metadata/payload
+save and deletion set one transaction. Cross-layer atomicity with the separate project
+index persistence, cross-tab coordination, and `:mem:name` persistence remain
+unfinished; this document does not claim the full design is complete.
 
 ## Goals
 

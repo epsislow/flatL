@@ -88,22 +88,36 @@ const storage = {
     assert.equal((await this.getMetadata(projectId, path)).kind, 'sqlite');
     return new Uint8Array(payloads.get(path));
   },
-  async writeSqliteDatabaseFile(projectId, path, bytes) {
-    assert.equal((await this.getMetadata(projectId, path)).kind, 'sqlite');
-    payloads.set(path, new Uint8Array(bytes));
+  async commitSqliteDatabaseFiles(projectId, writes, deletes) {
+    if (this.failCommit) throw new Error('simulated IndexedDB commit failure');
+    const stagedWrites = writes.map(item => ({ path: item.path, bytes: new Uint8Array(item.bytes) }));
+    for (const item of stagedWrites) {
+      const existing = metadata.get(item.path);
+      if (existing && (existing.projectId !== projectId || existing.kind !== 'sqlite' || existing.storage !== 'indexeddb')) {
+        throw new Error('non-SQLite collision');
+      }
+      if (item.bytes.length && new TextDecoder().decode(item.bytes.slice(0, 16)) !== 'SQLite format 3\0') {
+        throw new Error('invalid SQLite header');
+      }
+    }
+    const removed = [];
+    for (const path of deletes) {
+      const meta = metadata.get(path);
+      if (meta && (meta.projectId !== projectId || meta.kind !== 'sqlite')) throw new Error('non-SQLite delete');
+    }
+    for (const item of stagedWrites) {
+      let meta = metadata.get(item.path);
+      if (!meta) {
+        meta = { projectId, path: item.path, storage: 'indexeddb', storageId: 'new-' + item.path, kind: 'sqlite' };
+        metadata.set(item.path, meta);
+      }
+      payloads.set(item.path, item.bytes);
+    }
+    for (const path of deletes) {
+      if (metadata.has(path)) { metadata.delete(path); payloads.delete(path); removed.push(path); }
+    }
+    return { saved: stagedWrites.map(item => item.path), removed };
   },
-  async deleteFile(projectId, path) {
-    const meta = metadata.get(path);
-    if (!meta || meta.projectId !== projectId) return false;
-    metadata.delete(path); payloads.delete(path); return true;
-  },
-  async createSqliteDatabaseFile(projectId, path, bytes) {
-    assert.equal(metadata.has(path), false);
-    const meta = { projectId, path, storage: 'indexeddb', storageId: 'new-' + path, kind: 'sqlite' };
-    metadata.set(path, meta);
-    payloads.set(path, new Uint8Array(bytes));
-    return meta;
-  }
 };
 const calls = [];
 const Module = {
@@ -151,6 +165,18 @@ assert.equal(project.files['new.db'], 'binary:');
 assert.ok(project.indexedDbPaths.includes('new.db'));
 assert.ok(!project.indexedDbPaths.includes('data/remove.sqlite'));
 assert.equal(persisted, 1, 'new SQLite database assets must be added to the project index');
+
+const filesBeforeFailedCommit = { ...project.files };
+const metadataBeforeFailedCommit = new Map(metadata);
+const payloadsBeforeFailedCommit = new Map([...payloads].map(([key, value]) => [key, new Uint8Array(value)]));
+FS.writeFile('/__flatl_sqlite__/failure.db', sqliteBytes(13));
+storage.failCommit = true;
+await assert.rejects(() => api.persist(Module, project, storage), /simulated IndexedDB commit failure/);
+storage.failCommit = false;
+assert.deepEqual(project.files, filesBeforeFailedCommit, 'failed SQLite commit does not mutate project stubs');
+assert.deepEqual([...metadata.keys()].sort(), [...metadataBeforeFailedCommit.keys()].sort(), 'failed SQLite commit leaves metadata unchanged');
+assert.deepEqual([...payloads.keys()].sort(), [...payloadsBeforeFailedCommit.keys()].sort(), 'failed SQLite commit leaves payload records unchanged');
+assert.equal(persisted, 1, 'failed SQLite commit must not persist a changed project index');
 api.clearPathPrefix(Module);
 assert.deepEqual(calls.slice(-2), [['flat_dbsl_set_path_prefix', ''], ['flat_dbsl_clear_project_paths']]);
 

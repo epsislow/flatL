@@ -387,3 +387,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage838 — DBSL WASM filesystem overlay for SQLite project assets](stage838-dbsl-wasm-filesystem-overlay.md): makes explicitly tagged databases visible to `fs.exists`, `fs.isFile`, `fs.listDir`, and safe `fs.remove` during a WASM run, then reconciles removed assets at the runtime boundary.
 
 - [Stage839 — DBSL and `file.*` handle interoperability](stage839-dbsl-file-handle-interoperability.md): routes explicitly tagged SQLite assets through the private workspace for `file.*` operations and adds exclusive leases against concurrent DBSL connections or other file handles.
+
+- [Stage840 — Project Explorer Runtime Coordination](stage840-project-explorer-runtime-coordination.md)
+
+- [Stage841 — SQLite Workspace Atomic Persistence](stage841-sqlite-workspace-atomic-persistence.md): commits all SQLite workspace writes, creates and removals in one IndexedDB transaction, preserving prior payloads on failure.
