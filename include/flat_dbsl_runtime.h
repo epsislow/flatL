@@ -7,7 +7,7 @@
 #define FLAT_DBSL_MAX_CONNECTIONS 64
 #define FLAT_DBSL_MAX_STATEMENTS 128
 #define FLAT_DBSL_PROJECT_PATH_NAME_MAX 512
-typedef struct FlatDbslEntry { uint32_t id; sqlite3 *db; } FlatDbslEntry;
+typedef struct FlatDbslEntry { uint32_t id; sqlite3 *db; char memory_name[128]; } FlatDbslEntry;
 typedef struct FlatDbslStatementEntry { uint32_t id; uint32_t db_id; sqlite3_stmt *stmt; } FlatDbslStatementEntry;
 typedef struct FlatDbslRuntime {
     FlatDbslEntry entries[FLAT_DBSL_MAX_CONNECTIONS];

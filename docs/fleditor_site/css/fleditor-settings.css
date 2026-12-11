@@ -745,3 +745,8 @@
 @media (max-width: 520px) {
   .fleditor-settings-grid { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* DBSL named-memory rows contain name, snapshot size and Drop action. */
+.fleditor-settings-section[data-settings-section="dbsl"] .fleditor-env-table-row {
+  grid-template-columns: minmax(8rem, 1fr) minmax(4rem, 0.6fr) 5rem;
+}

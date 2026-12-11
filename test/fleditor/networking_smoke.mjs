@@ -177,7 +177,7 @@ if (!settings.includes('normalizeRemoteTcpRoutes') || !settings.includes('addRem
 if (!html.includes('exact destination hosts') || !html.includes('applied to new TCP connections at the start of each program run') || !html.includes('Strict — fail connection') || !html.includes('Local simulator')) {
   throw new Error('TCP route UI must clearly describe exact-match rules and current transport boundary');
 }
-if (!html.includes('fleditor-settings.js?v=remote-udp-tunnel-2') || !html.includes('fleditor-theme.js?v=remote-udp-tunnel-2') || !html.includes('fleditor-settings.css?v=remote-udp-tunnel-2') || !appJs.includes('wasm/flatl.js?v=dbsl-sqlite-file-handles-1')) {
+if (!html.includes('fleditor-settings.js?v=dbsl-memory-1') || !html.includes('fleditor-theme.js?v=remote-udp-tunnel-2') || !html.includes('fleditor-settings.css?v=dbsl-memory-1') || !appJs.includes('wasm/flatl.js?v=dbsl-named-memory-1')) {
   throw new Error('Remote Tunnel UI/WASM cache versions were not bumped');
 }
 if (!settings.includes('saveRemoteTunnelFromForm') || !settings.includes('buildRemoteTunnelUrl') ||

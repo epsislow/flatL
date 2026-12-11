@@ -245,4 +245,8 @@ The workspace also integrates with `fs.*` and `file.*` under the constraints doc
 
 ## Named in-memory databases in FLEditor/WASM
 
-In FLEditor/WASM, `dbsl.open(':mem:name:')` opens a SQLite in-memory database identified by `name`. The name is not a project path and is not shown in Project Explorer. Names accept ASCII letters, digits, `.`, `_`, and `-`. Reopening the same name during one runtime uses SQLite's shared in-memory URI identity. This initial stage provides volatile lifetime only; IndexedDB snapshots and the Settings → DBSL Persistent memory controls are a subsequent stage.
+In FLEditor/WASM, `dbsl.open(':mem:name:')` opens a SQLite in-memory database identified by `name`. The name is not a project path, never creates a MEMFS/IndexedDB project file, and is not shown in Project Explorer. Names accept ASCII letters, digits, `.`, `_`, and `-`. Reopening the same name during one runtime uses SQLite's shared in-memory URI identity; different names are isolated.
+
+The Settings → DBSL → **Persistent memory** preference controls snapshots for these named databases only. When OFF (the default), each `:mem:name:` database is volatile and is discarded when the Run ends. When ON, FLEditor restores snapshots from IndexedDB before the next Run and saves databases used by the completed Run before leaving the runtime boundary. The DBSL settings list shows only saved named-memory databases and provides **Drop** to delete one snapshot. Turning Persistent memory OFF asks for confirmation and deletes all saved named-memory snapshots.
+
+This preference does not affect project database files such as `orders.db`; those remain project assets managed through Project Explorer and project import/export. Native `dbsl.open(path)` behavior is unchanged.

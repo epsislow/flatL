@@ -17,6 +17,7 @@
   let networkPrefs = T.loadNetworkPrefs();
   let remoteTunnelPrefs = T.loadRemoteTunnelPrefs();
   const REMOTE_TUNNEL_TOKEN_SESSION_KEY = 'flatl-fleditor-remote-tunnel-token';
+  const DBSL_PREFS_KEY = 'flatl-fleditor-dbsl-prefs';
   /** @type {ReturnType<typeof T.loadEnvPrefs>} */
   let envPrefs = T.loadEnvPrefs();
   let editingEnvKey = null;
@@ -43,6 +44,8 @@
   /** @type {null | (() => string | null)} */
   let getWasmMods = null;
   let getWasmModule = null;
+  let getStorageAdapter = null;
+  let isRuntimeRunning = null;
   let networkingStatsTimer = null;
   let remoteTunnelPollTimer = null;
 
@@ -270,6 +273,64 @@
     });
   }
 
+  function loadDbslPrefs() {
+    try {
+      const raw = global.localStorage ? global.localStorage.getItem(DBSL_PREFS_KEY) : null;
+      const parsed = raw ? JSON.parse(raw) : null;
+      return { persistentMemory: !!(parsed && parsed.persistentMemory === true) };
+    } catch (_e) { return { persistentMemory: false }; }
+  }
+
+  function saveDbslPrefs(prefs) {
+    const next = { persistentMemory: !!(prefs && prefs.persistentMemory === true) };
+    if (global.localStorage) global.localStorage.setItem(DBSL_PREFS_KEY, JSON.stringify(next));
+    return next;
+  }
+
+  async function refreshDbslPanel() {
+    const prefs = loadDbslPrefs();
+    const toggle = document.getElementById('settingsDbslPersistentMemory');
+    const status = document.getElementById('settingsDbslStatus');
+    const list = document.getElementById('settingsDbslMemoryList');
+    const empty = document.getElementById('settingsDbslMemoryEmpty');
+    if (toggle) toggle.checked = prefs.persistentMemory;
+    if (list) list.replaceChildren();
+    if (!prefs.persistentMemory) {
+      if (status) status.textContent = 'Persistent memory is off. :mem:name: databases exist only for the current Run and are discarded when it ends.';
+      if (empty) empty.hidden = false;
+      return;
+    }
+    const storage = getStorageAdapter ? getStorageAdapter() : null;
+    if (!storage || typeof storage.listNamedMemoryDatabases !== 'function') {
+      if (status) status.textContent = 'IndexedDB storage is unavailable; persistent named memory cannot be used in this browser session.';
+      if (empty) empty.hidden = false;
+      return;
+    }
+    try {
+      const records = await storage.listNamedMemoryDatabases();
+      if (status) status.textContent = records.length + ' persistent named database' + (records.length === 1 ? '' : 's') + '.';
+      if (empty) empty.hidden = records.length !== 0;
+      for (const record of records) {
+        const row = document.createElement('div');
+        row.className = 'fleditor-env-table-row';
+        const name = document.createElement('strong');
+        name.className = 'fleditor-env-cell fleditor-env-cell--key';
+        name.textContent = ':mem:' + record.name + ':';
+        const meta = document.createElement('span');
+        meta.className = 'fleditor-env-cell fleditor-env-cell--value';
+        meta.textContent = Math.max(0, Math.round(record.size / 1024)) + ' KB';
+        const drop = document.createElement('button');
+        drop.type = 'button'; drop.className = 'fleditor-env-cell fleditor-io-btn'; drop.textContent = 'Drop';
+        drop.dataset.dbslDropName = record.name;
+        row.append(name, meta, drop);
+        list.appendChild(row);
+      }
+    } catch (error) {
+      if (status) status.textContent = 'Unable to list persistent named databases: ' + error.message;
+      if (empty) empty.hidden = true;
+    }
+  }
+
   function showSection(sectionId) {
     const sections = document.querySelectorAll('.fleditor-settings-section');
     sections.forEach(function (el) {
@@ -292,6 +353,7 @@
         networking: 'Networking',
         env: 'Env',
         path: 'Path',
+        dbsl: 'DBSL',
         about: 'About',
         monitoring: 'Monitoring',
       };
@@ -314,6 +376,9 @@
     }
     if (sectionId === 'path') {
       refreshPathPanel();
+    }
+    if (sectionId === 'dbsl') {
+      refreshDbslPanel();
     }
   }
 
@@ -1262,13 +1327,24 @@
       resetAllBtn.addEventListener('click', async function () {
         if (
           !window.confirm(
-            'Reset all settings? Theme, editor, terminal, HTTP, Networking, UIWeb, Env, and Path preferences will return to defaults. Project and panel layout are not affected.'
+            'Reset all settings? Theme, editor, terminal, HTTP, Networking, UIWeb, Env, Path, and DBSL preferences will return to defaults. Saved :mem:name: snapshots will also be deleted. Project files and panel layout are not affected.'
           )
         ) {
           return;
         }
         disconnectRemoteTunnel();
         const defaults = T.resetAllSettings(null);
+        const dbslStorage = getStorageAdapter ? getStorageAdapter() : null;
+        if (!dbslStorage || typeof dbslStorage.deleteAllNamedMemoryDatabases !== 'function') {
+          if (showAlertFn) await showAlertFn('Unable to reset DBSL settings because IndexedDB storage is unavailable.', 'DBSL');
+          return;
+        }
+        try { await dbslStorage.deleteAllNamedMemoryDatabases(); }
+        catch (dbslResetError) {
+          if (showAlertFn) await showAlertFn('Unable to delete persistent named databases: ' + dbslResetError.message, 'DBSL');
+          return;
+        }
+        saveDbslPrefs({ persistentMemory: false });
         themeState = defaults.theme;
         editorPrefs = defaults.editorPrefs;
         terminalPrefs = defaults.terminalPrefs;
@@ -1301,6 +1377,7 @@
         refreshRemoteTunnelPanel();
         refreshEnvPanel();
         refreshPathPanel();
+        await refreshDbslPanel();
         if (showAlertFn) {
           await showAlertFn('Settings restored to defaults.', 'About');
         }
@@ -1648,6 +1725,43 @@
         pathPrefs = T.savePathPrefs(null, { sep: v });
       });
     }
+    const dbslPersistent = document.getElementById('settingsDbslPersistentMemory');
+    if (dbslPersistent) dbslPersistent.addEventListener('change', async function () {
+      const storage = getStorageAdapter ? getStorageAdapter() : null;
+      if (!dbslPersistent.checked) {
+        const accepted = global.confirm('Turn off Persistent memory? All saved :mem:name: database snapshots will be deleted. Project database files are not affected.');
+        if (!accepted) { dbslPersistent.checked = true; return; }
+        try {
+          if (!storage || typeof storage.deleteAllNamedMemoryDatabases !== 'function') throw new Error('IndexedDB storage is unavailable.');
+          await storage.deleteAllNamedMemoryDatabases();
+          saveDbslPrefs({ persistentMemory: false });
+          await refreshDbslPanel();
+        } catch (error) {
+          dbslPersistent.checked = true;
+          if (showAlertFn) await showAlertFn('Unable to disable persistent memory: ' + error.message, 'DBSL');
+        }
+      } else {
+        saveDbslPrefs({ persistentMemory: true });
+        await refreshDbslPanel();
+      }
+    });
+    const dbslList = document.getElementById('settingsDbslMemoryList');
+    if (dbslList) dbslList.addEventListener('click', async function (event) {
+      const button = event.target && event.target.closest ? event.target.closest('[data-dbsl-drop-name]') : null;
+      if (!button) return;
+      const name = button.dataset.dbslDropName;
+      if (!name) return;
+      if (isRuntimeRunning && isRuntimeRunning()) {
+        if (showAlertFn) await showAlertFn('Stop the current Run before dropping a named database.', 'DBSL');
+        return;
+      }
+      if (!global.confirm('Drop :mem:' + name + ': permanently?')) return;
+      const storage = getStorageAdapter ? getStorageAdapter() : null;
+      if (!storage || typeof storage.deleteNamedMemoryDatabase !== 'function') return;
+      button.disabled = true;
+      try { await storage.deleteNamedMemoryDatabase(name); await refreshDbslPanel(); }
+      catch (error) { button.disabled = false; if (showAlertFn) await showAlertFn('Unable to drop named database: ' + error.message, 'DBSL'); }
+    });
   }
 
   function init(options) {
@@ -1660,6 +1774,8 @@
     getWasmToolchainVersion = options.getWasmToolchainVersion || null;
     getWasmMods = options.getWasmMods || null;
     getWasmModule = options.getWasmModule || null;
+    getStorageAdapter = options.getStorageAdapter || null;
+    isRuntimeRunning = options.isRuntimeRunning || null;
 
     themeState = T.loadThemeState();
     editorPrefs = T.loadEditorPrefs();
@@ -1809,6 +1925,8 @@
     refreshNetworkingStats,
     getEnvPrefs,
     getPathPrefs,
+    getDbslPrefs: loadDbslPrefs,
+    refreshDbslPanel,
     splitProgramArgs,
     applyEnvToWasm,
     applyPathToWasm,

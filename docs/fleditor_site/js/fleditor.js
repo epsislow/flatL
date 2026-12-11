@@ -7033,6 +7033,7 @@
       panicDetail: '',
     };
     let sqliteSession = null;
+    let namedMemorySession = null;
     try {
       await implicitSaveForRun();
       if (globalThis.FleditorProjectStorage) {
@@ -7042,11 +7043,22 @@
       }
       if (storageAdapter && globalThis.FleditorDbslStorage) {
         sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
+        const dbslPrefs = FleditorSettings && FleditorSettings.getDbslPrefs ? FleditorSettings.getDbslPrefs() : { persistentMemory: false };
+        namedMemorySession = await globalThis.FleditorDbslStorage.prepareNamedMemory(wasmModule, storageAdapter, dbslPrefs.persistentMemory === true);
       }
       const memfsBeforeRun = P.snapshotMemfsBytes(wasmModule);
       try {
         runOutcome = await runProjectEntry(wasmModule, runEntryPath());
       } finally {
+        if (namedMemorySession && globalThis.FleditorDbslStorage) {
+          const dbslPrefs = FleditorSettings && FleditorSettings.getDbslPrefs ? FleditorSettings.getDbslPrefs() : { persistentMemory: false };
+          try {
+            const memoryReport = await globalThis.FleditorDbslStorage.persistNamedMemory(wasmModule, storageAdapter, dbslPrefs.persistentMemory === true);
+            if (memoryReport.saved) term.write('\r\n[dbsl] saved persistent named memory databases: ' + memoryReport.saved + '\r\n');
+          } catch (memorySaveError) {
+            term.write('\r\n[dbsl] unable to save persistent named memory: ' + memorySaveError.message + '\r\n');
+          } finally { namedMemorySession = null; }
+        }
         if (sqliteSession) {
           try {
             const sqliteReport = await globalThis.FleditorDbslStorage.persist(wasmModule, project, storageAdapter);
@@ -8221,6 +8233,8 @@
       getWasmModule: function () {
         return wasmModule;
       },
+      getStorageAdapter: function () { return storageAdapter; },
+      isRuntimeRunning: function () { return running; },
       onMonitoringChange: function (enabled) {
         monitoringEnabled = enabled !== false;
         if (wasmModule) {

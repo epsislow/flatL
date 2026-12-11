@@ -43,4 +43,6 @@ assert.ok(doc.includes('IndexedDB') && doc.includes('kind: \"sqlite\"'), 'docs m
 assert.ok(runtime.includes('strncmp(path, ":mem:", 5) == 0'), 'WASM DBSl must recognize named-memory paths explicitly');
 assert.ok(runtime.includes('file:flatl_mem_') && runtime.includes('mode=memory&cache=shared'), 'named-memory databases must use SQLite shared in-memory URI');
 assert.ok(runtime.includes('open_path = memory_uri'), 'named-memory paths must not resolve into the project workspace');
+assert.ok(runtime.includes('sqlite3_serialize') && runtime.includes('sqlite3_deserialize'), 'named-memory persistence must snapshot and restore SQLite memory databases');
+assert.ok(doc.includes('Persistent memory') && doc.includes('Drop'), 'DBSl docs must describe persistent named-memory settings and Drop');
 console.log('OK: Native dbsl docs, all 8 API entries, navigation and FLEditor examples');

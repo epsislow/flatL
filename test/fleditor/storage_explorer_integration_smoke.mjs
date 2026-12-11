@@ -24,16 +24,16 @@ const projectStorageScript = html.indexOf('js/fleditor-project-storage.js');
 const dbslStorageScript = html.indexOf('js/fleditor-dbsl-storage.js');
 const appScript = html.indexOf('js/fleditor.js?v=');
 assert.ok(storageScript >= 0 && projectScript > storageScript);
-assert.match(html, /js\/fleditor-storage\.js\?v=9/);
+assert.match(html, /js\/fleditor-storage\.js\?v=10/);
 assert.match(html, /js\/fleditor-project-storage\.js\?v=9/);
 assert.match(html, /js\/fleditor-project-archive\.js\?v=3/);
-assert.match(html, /js\/fleditor-dbsl-storage\.js\?v=4/);
-assert.match(html, /js\/fleditor\.js\?v=103/);
+assert.match(html, /js\/fleditor-dbsl-storage\.js\?v=5/);
+assert.match(html, /js\/fleditor\.js\?v=104/);
 assert.ok(projectStorageScript > projectScript && dbslStorageScript > projectStorageScript && appScript > dbslStorageScript,
   'project storage and DBSL runtime bridge must load before the FLEditor app');
 assert.match(html, /id="newFileModalStorage"/);
 assert.match(html, /option value="indexeddb"/);
-assert.match(app, /flatl\.js\?v=dbsl-sqlite-file-handles-1/);
+assert.match(app, /flatl\.js\?v=dbsl-named-memory-1/);
 assert.ok(app.indexOf('FleditorProjectStorage.syncToMemfs') < app.indexOf('FleditorDbslStorage.prepare'),
   'ordinary MEMFS must be hydrated before the private SQLite workspace is prepared');
 assert.match(dbslBridge, /flat_dbsl_clear_project_paths/);
@@ -84,7 +84,7 @@ assert.match(app, /Wait for the current Project Explorer operation to finish bef
 assert.match(app, /finally \{ release\(\); \}/);
 assert.match(app, /runStarting = true/);
 assert.match(app, /runStarting = false/);
-assert.match(html, /js\/fleditor\.js\?v=103/);
+assert.match(html, /js\/fleditor\.js\?v=104/);
 assert.match(app, /Stop the runtime before exporting the project/);
 assert.match(app, /Stop the runtime before importing a SQLite database/);
 assert.match(app, /Stop the runtime before emptying the project/);

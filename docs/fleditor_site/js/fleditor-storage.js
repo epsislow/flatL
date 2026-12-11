@@ -8,10 +8,11 @@
   'use strict';
 
   const DB_NAME = 'flatl-fleditor-storage';
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   const META_STORE = 'fileMetadata';
   const PAYLOAD_STORE = 'filePayloads';
   const SQLITE_COMMIT_STORE = 'sqliteProjectCommits';
+  const NAMED_MEMORY_STORE = 'namedMemoryDatabases';
 
   function normalizePath(raw) {
     if (typeof raw !== 'string' || !raw.trim()) return '';
@@ -140,6 +141,10 @@
           if (!db.objectStoreNames.contains(SQLITE_COMMIT_STORE)) {
             const store = db.createObjectStore(SQLITE_COMMIT_STORE, { keyPath: 'id' });
             store.createIndex('byProject', 'projectId', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(NAMED_MEMORY_STORE)) {
+            const store = db.createObjectStore(NAMED_MEMORY_STORE, { keyPath: 'name' });
+            store.createIndex('byUpdatedAt', 'updatedAt', { unique: false });
           }
         };
         request.onsuccess = () => {
@@ -993,6 +998,60 @@
         try { await done; } catch (_e) { /* preserve original error */ }
         throw error;
       }
+    }
+
+    async listNamedMemoryDatabases() {
+      const db = this._requireOpen();
+      const tx = db.transaction(NAMED_MEMORY_STORE, 'readonly');
+      const records = await requestResult(tx.objectStore(NAMED_MEMORY_STORE).getAll());
+      await transactionDone(tx);
+      return records.filter(record => record && typeof record.name === 'string')
+        .map(record => ({ name: record.name, size: record.bytes ? record.bytes.byteLength : 0, updatedAt: record.updatedAt || 0 }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    async readNamedMemoryDatabase(name) {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw new Error('Invalid named-memory database name.');
+      const db = this._requireOpen();
+      const tx = db.transaction(NAMED_MEMORY_STORE, 'readonly');
+      const record = await requestResult(tx.objectStore(NAMED_MEMORY_STORE).get(name));
+      await transactionDone(tx);
+      return record && record.bytes ? new Uint8Array(record.bytes) : null;
+    }
+
+    async writeNamedMemoryDatabase(name, bytes) {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw new Error('Invalid named-memory database name.');
+      const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
+      if (!isSqliteDatabaseBytes(payload)) throw new Error('Named-memory snapshot is not a valid SQLite database.');
+      const db = this._requireOpen();
+      const tx = db.transaction(NAMED_MEMORY_STORE, 'readwrite');
+      const done = transactionDone(tx);
+      tx.objectStore(NAMED_MEMORY_STORE).put({ name, bytes: payload, updatedAt: Date.now() });
+      await done;
+      return { name, size: payload.byteLength };
+    }
+
+    async deleteNamedMemoryDatabase(name) {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9._-]{1,120}$/.test(name)) return false;
+      const db = this._requireOpen();
+      const tx = db.transaction(NAMED_MEMORY_STORE, 'readwrite');
+      const done = transactionDone(tx);
+      const store = tx.objectStore(NAMED_MEMORY_STORE);
+      const existing = await requestResult(store.get(name));
+      if (existing) store.delete(name);
+      await done;
+      return !!existing;
+    }
+
+    async deleteAllNamedMemoryDatabases() {
+      const db = this._requireOpen();
+      const tx = db.transaction(NAMED_MEMORY_STORE, 'readwrite');
+      const done = transactionDone(tx);
+      const store = tx.objectStore(NAMED_MEMORY_STORE);
+      const keys = await requestResult(store.getAllKeys());
+      for (const key of keys) store.delete(key);
+      await done;
+      return keys.length;
     }
 
     async deleteProject(projectId) {

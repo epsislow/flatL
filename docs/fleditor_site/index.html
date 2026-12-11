@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="ext/xterm.css">
   <link rel="stylesheet" href="css/fleditor.css?v=sqlite-project-ops-1">
   <link rel="stylesheet" href="css/fleditor-cm.css">
-  <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-2">
+  <link rel="stylesheet" href="css/fleditor-settings.css?v=dbsl-memory-1">
 </head>
 <body>
   <div class="fleditor-app">
@@ -677,6 +677,7 @@
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="uiweb">UIWeb</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="env">Env</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="path">Path</button>
+        <button type="button" class="fleditor-settings-nav-btn" data-settings-section="dbsl">DBSL</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="about">About</button>
       </nav>
       <div class="fleditor-settings-main">
@@ -1056,6 +1057,23 @@
               </select>
             </div>
           </div>
+          <div id="settingsSectionDbsl" class="fleditor-settings-section" data-settings-section="dbsl" hidden>
+            <p class="fleditor-settings-hint">
+              Named databases opened as <code>:mem:name:</code> are always SQLite in-memory databases, never project files.
+              When enabled, FLEditor saves a snapshot after each Run and restores it before the next Run.
+              Project databases such as <code>orders.db</code> are not affected by this setting.
+            </p>
+            <div class="fleditor-settings-field">
+              <label for="settingsDbslPersistentMemory">Persistent memory</label>
+              <input type="checkbox" id="settingsDbslPersistentMemory" />
+            </div>
+            <p id="settingsDbslStatus" class="fleditor-settings-hint">Loading named databases…</p>
+            <div id="settingsDbslMemoryList" class="fleditor-env-table" role="table" aria-label="Persistent named SQLite databases"></div>
+            <div id="settingsDbslMemoryEmpty" class="fleditor-env-empty" hidden>
+              <strong>No persistent named databases</strong>
+              <span>Databases created with <code>:mem:name:</code> appear here after a Run while Persistent memory is enabled.</span>
+            </div>
+          </div>
           <div id="settingsSectionAbout" class="fleditor-settings-section" data-settings-section="about" hidden>
             <p class="fleditor-settings-hint">flatL browser playground — edit, compile, and run FlatL via WebAssembly.</p>
             <dl class="fleditor-settings-about-dl">
@@ -1096,19 +1114,19 @@
   <script src="js/fleditor-jsonl-parse.js?v=3"></script>
   <script src="js/fleditor-jsonl-adv-filter.js?v=3"></script>
   <script src="js/fleditor-jsonl-ui.js?v=5"></script>
-  <script src="js/fleditor-storage.js?v=9"></script>
+  <script src="js/fleditor-storage.js?v=10"></script>
   <script src="js/fleditor-project.js?v=9"></script>
   <script src="js/fleditor-project-storage.js?v=9"></script>
-  <script src="js/fleditor-dbsl-storage.js?v=4"></script>
+  <script src="js/fleditor-dbsl-storage.js?v=5"></script>
   <script src="js/fleditor-project-archive.js?v=3"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
-  <script src="js/fleditor-settings.js?v=remote-udp-tunnel-2"></script>
+  <script src="js/fleditor-settings.js?v=dbsl-memory-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=103"></script>
+  <script src="js/fleditor.js?v=104"></script>
 </body>
 </html>

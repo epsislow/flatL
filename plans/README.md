@@ -395,3 +395,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage843 — Native DBSl documentation and runnable examples](stage843-dbsl-documentation-and-examples.md): registers the Native dbsl reference page, documents all eight APIs, and adds runnable Native and FLEditor SQLite examples.
 
 - [Stage845 — DBSL named in-memory SQLite path isolation](stage845-dbsl-named-memory-isolation.md): recognizes `:mem:name:` as a shared SQLite in-memory URI in WASM, keeping it out of project files; snapshot persistence and the Settings UI remain Stage846 work.
+
+- [Stage853 — DBSL named-memory persistence and Settings](stage853-dbsl-named-memory-persistence.md): persists `:mem:name:` snapshots independently of project files and adds Settings → DBSL Persistent memory and Drop.

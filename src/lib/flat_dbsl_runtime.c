@@ -8,6 +8,123 @@
 #include <sys/stat.h>
 #endif
 
+
+#if defined(__EMSCRIPTEN__)
+#define FLAT_DBSL_NAMED_MEMORY_MAX 64
+#define FLAT_DBSL_NAMED_MEMORY_NAME_MAX 128
+typedef struct FlatDbslNamedMemoryBlob {
+ char name[FLAT_DBSL_NAMED_MEMORY_NAME_MAX];
+ unsigned char *bytes;
+ size_t size;
+} FlatDbslNamedMemoryBlob;
+static FlatDbslNamedMemoryBlob flat_dbsl_named_memory_staged[FLAT_DBSL_NAMED_MEMORY_MAX];
+static size_t flat_dbsl_named_memory_staged_count;
+static FlatDbslNamedMemoryBlob flat_dbsl_named_memory_snapshots[FLAT_DBSL_NAMED_MEMORY_MAX];
+static size_t flat_dbsl_named_memory_snapshot_total;
+
+static void flat_dbsl_named_memory_blob_clear(FlatDbslNamedMemoryBlob *blob) {
+ if (!blob) return;
+ sqlite3_free(blob->bytes); memset(blob, 0, sizeof(*blob));
+}
+static int flat_dbsl_named_memory_valid_name(const char *name) {
+ size_t i, n;
+ if (!name || !(n = strlen(name)) || n > 120) return 0;
+ for (i = 0; i < n; i++) {
+  unsigned char c = (unsigned char)name[i];
+  if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return 0;
+ }
+ return 1;
+}
+static int flat_dbsl_named_memory_blob_put(FlatDbslNamedMemoryBlob *items, size_t *count,
+                                           const char *name, const void *bytes, size_t size) {
+ size_t i; unsigned char *copy;
+ if (!flat_dbsl_named_memory_valid_name(name) || !bytes || !size) return -1;
+ copy = (unsigned char *)sqlite3_malloc64((sqlite3_uint64)size);
+ if (!copy) return -2;
+ memcpy(copy, bytes, size);
+ for (i = 0; i < *count; i++) if (strcmp(items[i].name, name) == 0) break;
+ if (i == *count) {
+  if (*count >= FLAT_DBSL_NAMED_MEMORY_MAX) { sqlite3_free(copy); return -3; }
+  (*count)++;
+ }
+ flat_dbsl_named_memory_blob_clear(&items[i]);
+ strcpy(items[i].name, name); items[i].bytes = copy; items[i].size = size;
+ return 0;
+}
+static FlatDbslNamedMemoryBlob *flat_dbsl_named_memory_find(FlatDbslNamedMemoryBlob *items, size_t count, const char *name) {
+ size_t i; for (i = 0; i < count; i++) if (items[i].bytes && strcmp(items[i].name, name) == 0) return &items[i];
+ return NULL;
+}
+static void flat_dbsl_named_memory_blob_remove(FlatDbslNamedMemoryBlob *items, size_t *count, size_t index) {
+ size_t i; flat_dbsl_named_memory_blob_clear(&items[index]);
+ for (i = index + 1; i < *count; i++) items[i - 1] = items[i];
+ if (*count) { (*count)--; memset(&items[*count], 0, sizeof(items[*count])); }
+}
+static void flat_dbsl_named_memory_capture(const char *name, sqlite3 *db) {
+ sqlite3_int64 size = 0; unsigned char *bytes;
+ if (!name || !name[0] || !db) return;
+ bytes = sqlite3_serialize(db, "main", &size, 0);
+ if (bytes && size > 0) {
+  (void)flat_dbsl_named_memory_blob_put(flat_dbsl_named_memory_snapshots,
+      &flat_dbsl_named_memory_snapshot_total, name, bytes, (size_t)size);
+  sqlite3_free(bytes);
+ }
+}
+#endif
+
+int flat_dbsl_named_memory_stage(const char *name, const void *bytes, size_t size) {
+#if defined(__EMSCRIPTEN__)
+ return flat_dbsl_named_memory_blob_put(flat_dbsl_named_memory_staged,
+     &flat_dbsl_named_memory_staged_count, name, bytes, size);
+#else
+ (void)name; (void)bytes; (void)size; return -1;
+#endif
+}
+int flat_dbsl_named_memory_snapshot_count(void) {
+#if defined(__EMSCRIPTEN__)
+ return (int)flat_dbsl_named_memory_snapshot_total;
+#else
+ return 0;
+#endif
+}
+int flat_dbsl_named_memory_snapshot_name(int index, char *out, size_t out_sz) {
+#if defined(__EMSCRIPTEN__)
+ if (index < 0 || (size_t)index >= flat_dbsl_named_memory_snapshot_total || !out || !out_sz) return -1;
+ if (strlen(flat_dbsl_named_memory_snapshots[index].name) >= out_sz) return -2;
+ strcpy(out, flat_dbsl_named_memory_snapshots[index].name); return 0;
+#else
+ (void)index; (void)out; (void)out_sz; return -1;
+#endif
+}
+size_t flat_dbsl_named_memory_snapshot_size(int index) {
+#if defined(__EMSCRIPTEN__)
+ if (index < 0 || (size_t)index >= flat_dbsl_named_memory_snapshot_total) return 0;
+ return flat_dbsl_named_memory_snapshots[index].size;
+#else
+ (void)index; return 0;
+#endif
+}
+int flat_dbsl_named_memory_snapshot_copy(int index, void *out, size_t out_sz) {
+#if defined(__EMSCRIPTEN__)
+ FlatDbslNamedMemoryBlob *blob;
+ if (index < 0 || (size_t)index >= flat_dbsl_named_memory_snapshot_total || !out) return -1;
+ blob = &flat_dbsl_named_memory_snapshots[index];
+ if (out_sz < blob->size) return -2;
+ memcpy(out, blob->bytes, blob->size); return 0;
+#else
+ (void)index; (void)out; (void)out_sz; return -1;
+#endif
+}
+void flat_dbsl_named_memory_snapshot_clear(void) {
+#if defined(__EMSCRIPTEN__)
+ size_t i;
+ for (i = 0; i < flat_dbsl_named_memory_staged_count; i++) flat_dbsl_named_memory_blob_clear(&flat_dbsl_named_memory_staged[i]);
+ for (i = 0; i < flat_dbsl_named_memory_snapshot_total; i++) flat_dbsl_named_memory_blob_clear(&flat_dbsl_named_memory_snapshots[i]);
+ flat_dbsl_named_memory_staged_count = 0; flat_dbsl_named_memory_snapshot_total = 0;
+#endif
+}
+
 static char flat_dbsl_path_prefix[1024];
 #if defined(__EMSCRIPTEN__)
 #define FLAT_DBSL_MAX_PROJECT_PATHS 2048
@@ -266,7 +383,10 @@ void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt) {
   rt->statements[i].id=0; rt->statements[i].db_id=0;
  }
  for (i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if (rt->entries[i].db) {
-  sqlite3_close_v2(rt->entries[i].db); rt->entries[i].db=NULL; rt->entries[i].id=0;
+#if defined(__EMSCRIPTEN__)
+  if (rt->entries[i].memory_name[0]) flat_dbsl_named_memory_capture(rt->entries[i].memory_name, rt->entries[i].db);
+#endif
+  sqlite3_close_v2(rt->entries[i].db); rt->entries[i].db=NULL; rt->entries[i].id=0; rt->entries[i].memory_name[0]=0;
 #if defined(__EMSCRIPTEN__)
   free(flat_dbsl_open_paths[i]); flat_dbsl_open_paths[i]=NULL;
 #endif
@@ -293,7 +413,7 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
 #if defined(__EMSCRIPTEN__)
  if (strncmp(path, ":mem:", 5) == 0) {
   size_t n = strlen(path), j;
-  if (n < 7 || path[n - 1] != ':' || n - 6 >= sizeof(memory_name)) {
+  if (n < 7 || path[n - 1] != ':' || n - 6 > 120 || n - 6 >= sizeof(memory_name)) {
    if (err && err_sz) snprintf(err, err_sz, "dbsl.memory-name.invalid");
    return -1;
   }
@@ -397,11 +517,48 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
 #endif
   return -1;
  }
+#if defined(__EMSCRIPTEN__)
+ if (is_named_memory) {
+  FlatDbslNamedMemoryBlob *staged = flat_dbsl_named_memory_find(flat_dbsl_named_memory_staged,
+      flat_dbsl_named_memory_staged_count, memory_name);
+  FlatDbslNamedMemoryBlob *snapshot = NULL;
+  int from_staged = staged != NULL;
+  if (!staged) snapshot = flat_dbsl_named_memory_find(flat_dbsl_named_memory_snapshots,
+      flat_dbsl_named_memory_snapshot_total, memory_name);
+  if (!staged) staged = snapshot;
+  if (staged) {
+   unsigned char *owned = staged->bytes;
+   sqlite3_int64 bytes_n = (sqlite3_int64)staged->size;
+   int drc = sqlite3_deserialize(db, "main", owned, bytes_n, bytes_n,
+       SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE);
+   if (drc != SQLITE_OK) {
+    /* Ownership transfers only on successful deserialize. */
+    if (err && err_sz) snprintf(err, err_sz, "dbsl.memory-restore.failed: %s", sqlite3_errmsg(db));
+    sqlite3_free(owned); staged->bytes = NULL; staged->size = 0;
+    sqlite3_close_v2(db);
+    return -1;
+   }
+   staged->bytes = NULL; staged->size = 0;
+   if (from_staged) {
+    size_t si = (size_t)(staged - flat_dbsl_named_memory_staged);
+    flat_dbsl_named_memory_blob_remove(flat_dbsl_named_memory_staged, &flat_dbsl_named_memory_staged_count, si);
+   } else {
+    size_t si = (size_t)(staged - flat_dbsl_named_memory_snapshots);
+    flat_dbsl_named_memory_blob_remove(flat_dbsl_named_memory_snapshots, &flat_dbsl_named_memory_snapshot_total, si);
+   }
+  }
+ }
+#endif
  id=rt->next_id++; if (!id) id=rt->next_id++;
 #if defined(__EMSCRIPTEN__)
  flat_dbsl_open_paths[i] = open_project_path;
 #endif
- rt->entries[i].id=id; rt->entries[i].db=db; *out_id=id; return 0;
+ rt->entries[i].id=id; rt->entries[i].db=db;
+#if defined(__EMSCRIPTEN__)
+ if (is_named_memory) strcpy(rt->entries[i].memory_name, memory_name);
+ else rt->entries[i].memory_name[0] = 0;
+#endif
+ *out_id=id; return 0;
 }
 
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz) {
@@ -410,6 +567,9 @@ int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long e
  rt->last_error_code = SQLITE_OK; rt->last_error_extended_code = SQLITE_OK;
  for(i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if(rt->entries[i].id==id && rt->entries[i].db) break;
  if(i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.invalid-handle"); return -1; }
+#if defined(__EMSCRIPTEN__)
+ if (rt->entries[i].memory_name[0]) flat_dbsl_named_memory_capture(rt->entries[i].memory_name, rt->entries[i].db);
+#endif
  rc=sqlite3_close(rt->entries[i].db); if(rc!=SQLITE_OK) {
   sqlite3 *db = rt->entries[i].db;
   rt->last_error_valid = 1;
@@ -420,7 +580,7 @@ int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long e
   if(err&&err_sz) snprintf(err,err_sz,"%s",rt->last_error_message);
   return -1;
  }
- rt->entries[i].db=NULL; rt->entries[i].id=0;
+ rt->entries[i].db=NULL; rt->entries[i].id=0; rt->entries[i].memory_name[0]=0;
 #if defined(__EMSCRIPTEN__)
  free(flat_dbsl_open_paths[i]); flat_dbsl_open_paths[i]=NULL;
 #endif

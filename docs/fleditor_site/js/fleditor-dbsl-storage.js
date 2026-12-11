@@ -270,11 +270,79 @@
     return { recovered: pending.length, commits: pending.length, saved, removed, acknowledged };
   }
 
+  function namedMemoryBridgeAvailable(Module) {
+    return !!(Module && typeof Module.ccall === 'function' &&
+      typeof Module._flat_dbsl_named_memory_stage === 'function' &&
+      typeof Module._flat_dbsl_named_memory_snapshot_count === 'function');
+  }
+
+  async function prepareNamedMemory(Module, storage, persistent) {
+    if (!namedMemoryBridgeAvailable(Module)) return { restored: 0, supported: false };
+    Module.ccall('flat_dbsl_named_memory_snapshot_clear', null, [], []);
+    if (!persistent || !storage || typeof storage.listNamedMemoryDatabases !== 'function') {
+      return { restored: 0, supported: true };
+    }
+    const records = await storage.listNamedMemoryDatabases();
+    let restored = 0;
+    for (const record of records) {
+      const bytes = await storage.readNamedMemoryDatabase(record.name);
+      if (!bytes || !bytes.length) continue;
+      const ptr = Module._malloc(bytes.length);
+      if (!ptr) throw new Error('Unable to allocate memory for named SQLite database: ' + record.name);
+      try {
+        Module.HEAPU8.set(bytes, ptr);
+        const rc = Module.ccall('flat_dbsl_named_memory_stage', 'number',
+          ['string', 'number', 'number'], [record.name, ptr, bytes.length]);
+        if (rc !== 0) throw new Error('Unable to stage named SQLite database: ' + record.name + ' (' + rc + ')');
+      } finally { Module._free(ptr); }
+      restored++;
+    }
+    return { restored, supported: true };
+  }
+
+  async function persistNamedMemory(Module, storage, persistent) {
+    if (!namedMemoryBridgeAvailable(Module)) return { saved: 0, supported: false };
+    let saved = 0;
+    try {
+      if (!persistent || !storage || typeof storage.writeNamedMemoryDatabase !== 'function') {
+        return { saved: 0, supported: true };
+      }
+      const count = Module.ccall('flat_dbsl_named_memory_snapshot_count', 'number', [], []);
+      for (let i = 0; i < count; i++) {
+        const namePtr = Module._malloc(128);
+        if (!namePtr) throw new Error('Unable to allocate named-memory name buffer.');
+        let bytesPtr = 0;
+        try {
+          const nameRc = Module.ccall('flat_dbsl_named_memory_snapshot_name', 'number',
+            ['number', 'number', 'number'], [i, namePtr, 128]);
+          if (nameRc !== 0) throw new Error('Unable to read named-memory snapshot name.');
+          const name = Module.UTF8ToString(namePtr);
+          const size = Module.ccall('flat_dbsl_named_memory_snapshot_size', 'number', ['number'], [i]);
+          if (!Number.isSafeInteger(size) || size <= 0) continue;
+          bytesPtr = Module._malloc(size);
+          if (!bytesPtr) throw new Error('Unable to allocate named-memory snapshot bytes: ' + name);
+          const copyRc = Module.ccall('flat_dbsl_named_memory_snapshot_copy', 'number',
+            ['number', 'number', 'number'], [i, bytesPtr, size]);
+          if (copyRc !== 0) throw new Error('Unable to copy named-memory snapshot: ' + name);
+          const bytes = Module.HEAPU8.slice(bytesPtr, bytesPtr + size);
+          await storage.writeNamedMemoryDatabase(name, bytes);
+          saved++;
+        } finally {
+          if (bytesPtr) Module._free(bytesPtr);
+          Module._free(namePtr);
+        }
+      }
+      return { saved, supported: true };
+    } finally {
+      Module.ccall('flat_dbsl_named_memory_snapshot_clear', null, [], []);
+    }
+  }
+
   function clearPathPrefix(Module) {
     if (!Module || typeof Module.ccall !== 'function' || typeof Module._flat_dbsl_set_path_prefix !== 'function') return;
     Module.ccall('flat_dbsl_set_path_prefix', 'number', ['string'], ['']);
     if (typeof Module._flat_dbsl_clear_project_paths === 'function') Module.ccall('flat_dbsl_clear_project_paths', 'number', [], []);
   }
 
-  global.FleditorDbslStorage = { WORKSPACE, prepare, persist, recoverProject, clearPathPrefix, listWorkspaceFiles };
+  global.FleditorDbslStorage = { WORKSPACE, prepare, persist, recoverProject, clearPathPrefix, listWorkspaceFiles, prepareNamedMemory, persistNamedMemory };
 })(typeof window !== 'undefined' ? window : globalThis);
