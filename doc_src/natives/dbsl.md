@@ -215,3 +215,7 @@ FLEditor stores explicitly classified SQLite project assets in IndexedDB. Databa
 Before a Run, explicitly tagged project databases are loaded into a private WASM workspace. After the Run, changed database bytes are committed to IndexedDB. `dbsl.open('relative-path.sqlite')` can create a new relative project database, which is registered during that Run. The asynchronous IndexedDB bridge runs at runtime boundaries; it is not a synchronous SQLite VFS. SQLite payloads are not copied through the generic project Base64/MEMFS snapshot.
 
 The workspace also integrates with `fs.*` and `file.*` under the constraints documented in [FLEditor](../FLEDITOR.md) and [fs](./fs.md): registered SQLite files are visible to selected filesystem operations, open database/file handles are mutually exclusive, and removal of an open database is rejected. Native `dbsl.open(path)` behavior is unchanged.
+
+## Named in-memory databases in FLEditor/WASM
+
+In FLEditor/WASM, `dbsl.open(':mem:name:')` opens a SQLite in-memory database identified by `name`. The name is not a project path and is not shown in Project Explorer. Names accept ASCII letters, digits, `.`, `_`, and `-`. Reopening the same name during one runtime uses SQLite's shared in-memory URI identity. This initial stage provides volatile lifetime only; IndexedDB snapshots and the Settings → DBSL Persistent memory controls are a subsequent stage.

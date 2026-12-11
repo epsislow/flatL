@@ -94,23 +94,6 @@ std::string json_array_value(const std::string &json, size_t wanted, bool decode
   return {};
 }
 
-/* webview passes bind `params` only: ["eventName", payload]. Mocks may include the
- * method name: ["flat_emit","eventName", payload]. */
-static void parse_flat_emit_args(const std::string &args_json, std::string *event_name,
-                                 std::string *payload_json) {
-  std::string index0;
-  if (!event_name || !payload_json) return;
-  event_name->clear();
-  payload_json->clear();
-  index0 = json_array_value(args_json, 0, true);
-  if (index0 == "flat_emit") {
-    *event_name = json_array_value(args_json, 1, true);
-    *payload_json = json_array_value(args_json, 2, false);
-  } else {
-    *event_name = index0;
-    *payload_json = json_array_value(args_json, 1, false);
-  }
-}
 
 void notify_window_closed(WindowRecord *record) {
   FlatUiWebNativeConfig config;
@@ -147,9 +130,8 @@ void window_main(WindowRecord *record) {
       if (!initial_html.empty()) view.set_html(initial_html);
       view.bind("flat_emit", [record](const std::string &sequence,
                                       const std::string &request, void *) {
-        std::string event_name;
-        std::string payload_json;
-        parse_flat_emit_args(request, &event_name, &payload_json);
+        std::string event_name = json_array_value(request, 1, true);
+        std::string payload_json = json_array_value(request, 2, false);
         FlatUiWebNativeConfig config;
         {
           std::lock_guard<std::mutex> callback_lock(g_mutex);

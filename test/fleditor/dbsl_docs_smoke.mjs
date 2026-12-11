@@ -11,6 +11,7 @@ const nativeIndex = JSON.parse(read('doc_src/index.json'));
 const nativeReadme = read('doc_src/natives/README.md');
 const registry = read('src/lib/native_registry.c');
 const manifest = JSON.parse(read('docs/fleditor_site/examples/manifest.json'));
+const runtime = read('src/lib/flat_dbsl_runtime.c');
 
 const functions = [
   ['open', 'dbsl.open(path)'],
@@ -36,5 +37,8 @@ for (const rel of ['dbsl/memory_crud.fl', 'dbsl/project_database.fl']) {
   assert.equal(read(`docs/fleditor_site/examples/${rel}`), read(`examples/${rel}`),
     `FLEditor example copy must match ${rel}`);
 }
-assert.ok(doc.includes('IndexedDB') && doc.includes('kind: "sqlite"'), 'docs must explain explicit FLEditor SQLite project storage');
+assert.ok(doc.includes('IndexedDB') && doc.includes('kind: \"sqlite\"'), 'docs must explain explicit FLEditor SQLite project storage');
+assert.ok(runtime.includes('strncmp(path, ":mem:", 5) == 0'), 'WASM DBSl must recognize named-memory paths explicitly');
+assert.ok(runtime.includes('file:flatl_mem_') && runtime.includes('mode=memory&cache=shared'), 'named-memory databases must use SQLite shared in-memory URI');
+assert.ok(runtime.includes('open_path = memory_uri'), 'named-memory paths must not resolve into the project workspace');
 console.log('OK: Native dbsl docs, all 8 API entries, navigation and FLEditor examples');

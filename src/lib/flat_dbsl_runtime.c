@@ -283,16 +283,47 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
  char normalized_project_path[4096];
  char *open_project_path = NULL;
  int registered_here = 0;
+ int is_named_memory = 0;
+ char memory_name[128];
+ char memory_uri[512];
  const char *open_path = path;
 #endif
  if (!rt || !path || !out_id || !path[0]) return -1;
 #if defined(__EMSCRIPTEN__)
- if (flat_dbsl_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
-  if (err && err_sz) snprintf(err, err_sz, "dbsl.path.invalid");
-  return -1;
+ if (strncmp(path, ":mem:", 5) == 0) {
+  size_t n = strlen(path), j;
+  if (n < 7 || path[n - 1] != ':' || n - 6 >= sizeof(memory_name)) {
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.memory-name.invalid");
+   return -1;
+  }
+  for (j = 5; j < n - 1; j++) {
+   unsigned char c = (unsigned char)path[j];
+   if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) {
+    if (err && err_sz) snprintf(err, err_sz, "dbsl.memory-name.invalid");
+    return -1;
+   }
+  }
+  memcpy(memory_name, path + 5, n - 6);
+  memory_name[n - 6] = 0;
+  is_named_memory = 1;
+  /* SQLite shared-cache URI gives the same name one in-memory identity
+     while ensuring it never maps to a MEMFS/project file. */
+  { size_t k; int used = snprintf(memory_uri, sizeof(memory_uri), "file:flatl_mem_");
+    for (k = 0; memory_name[k] && used > 0 && (size_t)used < sizeof(memory_uri) - 32; k++)
+      used += snprintf(memory_uri + used, sizeof(memory_uri) - (size_t)used, "%02x", (unsigned char)memory_name[k]);
+    if (used <= 0 || (size_t)used >= sizeof(memory_uri) - 32) { if (err && err_sz) snprintf(err, err_sz, "dbsl.memory-name.invalid"); return -1; }
+    snprintf(memory_uri + used, sizeof(memory_uri) - (size_t)used, "?mode=memory&cache=shared");
+  }
+  open_path = memory_uri;
+ } else {
+  if (flat_dbsl_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.path.invalid");
+   return -1;
+  }
+  open_path = resolved_path;
  }
- open_path = resolved_path;
- if (path[0] != '/' && path[0] != ':') {
+ if (!is_named_memory && path[0] != '/' && path[0] != ':') {
   if (flat_dbsl_normalize_project_path(path, normalized_project_path, sizeof(normalized_project_path)) != 0) {
    if (err && err_sz) snprintf(err, err_sz, "dbsl.project-path.invalid");
    return -1;
@@ -344,7 +375,7 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
   return -1;
  }
 #if defined(__EMSCRIPTEN__)
- rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,NULL);
+ rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|(is_named_memory?SQLITE_OPEN_URI:0),NULL);
 #else
  rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
 #endif

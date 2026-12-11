@@ -34,6 +34,13 @@ int flat_dbsl_project_fs_merge_dir(const char *path,
                                   char names[][FLAT_DBSL_PROJECT_PATH_NAME_MAX],
                                   int max, int *out_n);
 void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt);
+/* WASM named-memory snapshot bridge. */
+int flat_dbsl_named_memory_stage(const char *name, const void *bytes, size_t size);
+int flat_dbsl_named_memory_snapshot_count(void);
+int flat_dbsl_named_memory_snapshot_name(int index, char *out, size_t out_sz);
+size_t flat_dbsl_named_memory_snapshot_size(int index);
+int flat_dbsl_named_memory_snapshot_copy(int index, void *out, size_t out_sz);
+void flat_dbsl_named_memory_snapshot_clear(void);
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz);
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz);
 int flat_dbsl_exec(FlatDbslRuntime *rt, uint32_t id, const char *sql, char *err, unsigned long err_sz);
