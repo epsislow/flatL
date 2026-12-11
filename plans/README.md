@@ -381,3 +381,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage835 — DBSL SQLite database assets in FLEditor IndexedDB](stage835-dbsl-indexeddb-database-assets.md): adds explicit `kind: "sqlite"` metadata and database-specific IndexedDB create/list/read/write operations, preserving kind and identity through rename, copy, and orphan restore without inferring from extensions.
 
 - [Stage836 — DBSL WASM SQLite runtime lifecycle bridge](stage836-dbsl-wasm-runtime-lifecycle.md): loads explicit SQLite project assets into a private synchronous WASM workspace before runs and persists database files back to IndexedDB at runtime boundaries, excluding SQLite payloads from generic Base64/MEMFS snapshots.
+
+- [Stage837 — DBSL SQLite-aware project operations and portable archives](stage837-dbsl-sqlite-project-operations.md): adds database-aware rename/copy/delete, real-byte download and ZIP export, explicit SQLite import, and version-2 archive metadata while retaining version-1 compatibility and never classifying by extension.

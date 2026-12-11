@@ -203,16 +203,26 @@
     return out;
   }
 
+  function isSqliteBytes(bytes) {
+    const signature = 'SQLite format 3\0';
+    if (!bytes || bytes.length < 16) return false;
+    for (let i = 0; i < signature.length; i++) if (bytes[i] !== signature.charCodeAt(i)) return false;
+    return true;
+  }
+
   function createStorageManifest(entries) {
     const files = Object.create(null);
     for (const entry of entries || []) {
       const path = safePath(entry.path);
       if (!path || path === STORAGE_MANIFEST_PATH) throw new Error('Invalid or reserved project archive path: ' + entry.path);
       const backend = entry.storage || 'project';
+      const kind = entry.kind || null;
       if (backend !== 'project' && backend !== 'indexeddb') throw new Error('Unsupported storage backend for ' + path + ': ' + backend);
-      files[path] = backend;
+      if (kind !== null && kind !== 'sqlite') throw new Error('Unsupported project file kind for ' + path + ': ' + kind);
+      if (kind === 'sqlite' && backend !== 'indexeddb') throw new Error('SQLite project assets must use IndexedDB storage: ' + path);
+      files[path] = kind ? { storage: backend, kind } : backend;
     }
-    const bytes = encoder.encode(JSON.stringify({ format: 'flatl-project-storage', version: 1, files }));
+    const bytes = encoder.encode(JSON.stringify({ format: 'flatl-project-storage', version: 2, files }));
     if (bytes.length > MAX_MANIFEST_SIZE) throw new Error('Project storage manifest exceeds the size limit.');
     return bytes;
   }
@@ -224,13 +234,14 @@
       if (list.length > MAX_FILES || list.reduce((total, entry) => total + entry.bytes.length, 0) > MAX_TOTAL_SIZE) {
         throw new Error('Project archive exceeds the file count or total size limit.');
       }
-      return { entries: list, storage: {}, hasManifest: false };
+      return { entries: list, storage: {}, kinds: {}, hasManifest: false };
     }
     if (list[manifestIndex].bytes.length > MAX_MANIFEST_SIZE) throw new Error('Project storage manifest exceeds the size limit.');
     let manifest;
     try { manifest = JSON.parse(decoder.decode(list[manifestIndex].bytes)); }
     catch (_error) { throw new Error('Project storage manifest is not valid UTF-8 JSON.'); }
-    if (!manifest || manifest.format !== 'flatl-project-storage' || manifest.version !== 1 ||
+    if (!manifest || manifest.format !== 'flatl-project-storage' ||
+        (manifest.version !== 1 && manifest.version !== 2) ||
         !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
       throw new Error('Unsupported or invalid project storage manifest.');
     }
@@ -238,20 +249,32 @@
     if (files.length > MAX_FILES || files.reduce((total, entry) => total + entry.bytes.length, 0) > MAX_TOTAL_SIZE) {
       throw new Error('Project archive exceeds the file count or total size limit.');
     }
-    const paths = new Set(files.map(entry => entry.path));
+    const entriesByPath = new Map(files.map(entry => [entry.path, entry]));
     const storage = {};
-    for (const [rawPath, backend] of Object.entries(manifest.files)) {
+    const kinds = {};
+    for (const [rawPath, descriptor] of Object.entries(manifest.files)) {
       const path = safePath(rawPath);
-      if (!path || path !== rawPath || path === STORAGE_MANIFEST_PATH || !paths.has(path)) {
+      if (!path || path !== rawPath || path === STORAGE_MANIFEST_PATH || !entriesByPath.has(path)) {
         throw new Error('Storage manifest references an invalid or missing file: ' + rawPath);
       }
+      const backend = typeof descriptor === 'string' ? descriptor : descriptor && descriptor.storage;
+      const kind = typeof descriptor === 'object' && descriptor ? descriptor.kind : null;
       if (backend !== 'project' && backend !== 'indexeddb') {
         throw new Error('Storage manifest contains an unsupported backend for ' + path + '.');
+      }
+      if (kind !== null && kind !== undefined && kind !== 'sqlite') {
+        throw new Error('Storage manifest contains an unsupported file kind for ' + path + '.');
+      }
+      if (kind === 'sqlite') {
+        if (backend !== 'indexeddb') throw new Error('SQLite project assets must use IndexedDB storage: ' + path);
+        const payload = entriesByPath.get(path).bytes;
+        if (payload.length && !isSqliteBytes(payload)) throw new Error('SQLite archive entry has an invalid database header: ' + path);
+        kinds[path] = 'sqlite';
       }
       storage[path] = backend;
     }
     for (const entry of files) if (!Object.prototype.hasOwnProperty.call(storage, entry.path)) storage[entry.path] = 'project';
-    return { entries: files, storage, hasManifest: true };
+    return { entries: files, storage, kinds, hasManifest: true };
   }
 
   global.FleditorProjectArchive = { createZip, readZip, safePath, createStorageManifest,

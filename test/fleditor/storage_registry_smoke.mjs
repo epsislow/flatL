@@ -210,6 +210,15 @@ await storage.writeSqliteDatabaseFile('project-A', 'copies/main.bin', new Uint8A
 assert.deepEqual(Array.from(await storage.readSqliteDatabaseFile('project-A', 'renamed/main.notdb')), Array.from(sqliteHeader),
   'writing a copied database does not mutate the source');
 assert.equal((await storage.listSqliteDatabaseFiles('project-A')).length, 2);
+const batchDeleteA = await storage.createSqliteDatabaseFile('project-A', 'batch/remove-a.sqlite', sqliteHeader);
+const batchDeleteB = await storage.createIndexedDbFile('project-A', 'batch/remove-b.bin', new Uint8Array([3, 4]));
+assert.equal(await storage.deleteFiles('project-A', ['batch/remove-a.sqlite', 'batch/remove-b.bin']), 2,
+  'mixed-backend batch deletion removes metadata and payloads in one IndexedDB transaction');
+assert.equal(await storage.getMetadata('project-A', 'batch/remove-a.sqlite'), null);
+assert.equal(await storage.getMetadata('project-A', 'batch/remove-b.bin'), null);
+assert.equal(storage.db.stores.get('filePayloads').records.has('project-A\0' + batchDeleteA.storageId), false);
+assert.equal(storage.db.stores.get('filePayloads').records.has('project-A\0' + batchDeleteB.storageId), false);
+
 
 const legacyPayload = storage.db.stores.get('filePayloads').records.get('project-A\0' + copied.storageId);
 delete legacyPayload.path;
@@ -222,6 +231,11 @@ const b = await storage.createIndexedDbFile('project-B', 'data/orders.db', new U
 assert.notEqual(b.storageId, a.storageId);
 assert.deepEqual(Array.from(await storage.readFile('project-B', 'data/orders.db')), [6]);
 assert.deepEqual(Array.from(await storage.readFile('project-A', 'data/orders.bin')), [9, 8, 7]);
+const portableSqliteBytes = await storage.readSqliteDatabaseFile('project-A', 'renamed/main.notdb');
+const importedSqlite = await storage.createSqliteDatabaseFile('project-B', 'imports/main.db', portableSqliteBytes);
+assert.notEqual(importedSqlite.storageId, renamedSqlite.storageId,
+  'importing a portable SQLite database allocates a new project-local storage identity');
+assert.equal(importedSqlite.kind, 'sqlite');
 
 assert.equal(await storage.deleteFile('project-A', 'data/orders.bin'), true);
 assert.equal(await storage.getMetadata('project-A', 'data/orders.bin'), null);
@@ -387,4 +401,4 @@ assert.deepEqual(deleted, { metadata: 6, payloads: 6 });
 assert.equal((await storage.getMetadata('project-B', 'data/orders.db')).storageId, b.storageId);
 
 storage.close();
-console.log('PASS: Stage835 explicit SQLite IndexedDB asset metadata plus Stage834 serialized concurrent orphan restore/delete races and Stage831 payload path synchronization and orphan inspect/restore/delete plus Stage830 transactional recovery, Stage829 audit and Stage824 registry create/read/write/rename/copy/delete and project isolation');
+console.log('PASS: Stage837 transactional mixed-backend batch deletion and imported SQLite identity + Stage835 explicit SQLite IndexedDB asset metadata plus Stage834 serialized concurrent orphan restore/delete races and Stage831 payload path synchronization and orphan inspect/restore/delete plus Stage830 transactional recovery, Stage829 audit and Stage824 registry create/read/write/rename/copy/delete and project isolation');

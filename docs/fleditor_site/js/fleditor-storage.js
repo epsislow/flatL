@@ -617,6 +617,34 @@
       return true;
     }
 
+    async deleteFiles(projectId, paths) {
+      const pid = requireProjectId(projectId);
+      const normalized = Array.from(new Set((paths || []).map(normalizePath).filter(Boolean)));
+      if (!normalized.length) return 0;
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const done = transactionDone(tx);
+      let removed = 0;
+      try {
+        const records = await Promise.all(normalized.map(path =>
+          requestResult(metaStore.get(metadataKey(pid, path)))));
+        for (const meta of records) {
+          if (!meta) continue;
+          metaStore.delete(metadataKey(pid, meta.path));
+          if (meta.storage === 'indexeddb') payloadStore.delete(payloadKey(pid, meta.storageId));
+          removed++;
+        }
+        await done;
+        return removed;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already have completed */ }
+        try { await done; } catch (_e) { /* preserve original failure */ }
+        throw error;
+      }
+    }
+
     async listOrphanPayloads(projectId) {
       const pid = requireProjectId(projectId);
       await this.syncPayloadPaths(pid);

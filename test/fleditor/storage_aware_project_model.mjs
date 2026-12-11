@@ -33,8 +33,8 @@ const storage = {
     const value = { projectId: pid, path: filePath, storage: 'project' };
     records.set(pid + '\0' + filePath, value); return value;
   },
-  async createIndexedDbFile(pid, filePath, bytes) {
-    const value = { projectId: pid, path: filePath, storage: 'indexeddb', storageId: 'id-' + filePath };
+  async createIndexedDbFile(pid, filePath, bytes, options) {
+    const value = { projectId: pid, path: filePath, storage: 'indexeddb', storageId: 'id-' + filePath, ...(options && options.kind ? { kind: options.kind } : {}) };
     records.set(pid + '\0' + filePath, value); payloads.set(pid + '\0' + filePath, new Uint8Array(bytes)); return value;
   },
   async readFile(pid, filePath) { return new Uint8Array(payloads.get(pid + '\0' + filePath)); },
@@ -50,11 +50,28 @@ const storage = {
   async copyFile(pid, oldPath, newPath) {
     const source = records.get(pid + '\0' + oldPath);
     const bytes = payloads.get(pid + '\0' + oldPath);
-    return this.createIndexedDbFile(pid, newPath, bytes);
+    return this.createIndexedDbFile(pid, newPath, bytes, source.kind === 'sqlite' ? { kind: 'sqlite' } : undefined);
   },
   async deleteFile(pid, filePath) {
     const key = pid + '\0' + filePath; const existed = records.delete(key); payloads.delete(key); return existed;
   },
+  async deleteFiles(pid, filePaths) {
+    let removed = 0;
+    for (const filePath of filePaths) if (await this.deleteFile(pid, filePath)) removed++;
+    return removed;
+  },
+  async createSqliteDatabaseFile(pid, filePath, bytes) { return this.createIndexedDbFile(pid, filePath, bytes, { kind: 'sqlite' }); },
+  async readSqliteDatabaseFile(pid, filePath) {
+    const meta = records.get(pid + '\0' + filePath);
+    if (!meta || meta.kind !== 'sqlite') throw new Error('not sqlite');
+    return this.readFile(pid, filePath);
+  },
+  async writeSqliteDatabaseFile(pid, filePath, bytes) {
+    const meta = records.get(pid + '\0' + filePath);
+    if (!meta || meta.kind !== 'sqlite') throw new Error('not sqlite');
+    return this.writeFile(pid, filePath, bytes);
+  },
+  async listSqliteDatabaseFiles(pid) { return [...records.values()].filter(item => item.projectId === pid && item.kind === 'sqlite'); },
   async listMetadata(pid) { return [...records.values()].filter(item => item.projectId === pid); },
   async auditProject(pid, files, indexedPaths) { return { projectId: pid, files: files.slice(), indexedPaths: indexedPaths.slice(), ok: true, issueCount: 0 }; }
 };
@@ -341,4 +358,44 @@ await S.persistProject(project, storage);
 assert.equal(Object.hasOwn(JSON.parse(context.localStorage.getItem(P.PROJECT_KEY)).files, sqlitePath), false,
   'SQLite project database stubs must not be copied into localStorage project files');
 
-console.log('PASS: Stage836 + Stage833 exact in-memory rollback after failed orphan restore plus Stage831 orphan facade restore and Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');
+// Stage837: explicit SQLite project assets use storage-aware file operations and portable archive metadata.
+const sqliteProject = { projectId: 'sqlite-ops-project', openPath: 'main.fl', files: { 'main.fl': '#main\n  OK\n' }, indexedDbPaths: [], sqliteDatabasePaths: [], dirs: [] };
+const sqlitePayload = new Uint8Array(32);
+sqlitePayload.set(new TextEncoder().encode('SQLite format 3\0'));
+sqlitePayload[20] = 17;
+const sqliteOriginalMeta = await S.createSqliteDatabaseFile(sqliteProject, storage, 'db/orders.data', sqlitePayload);
+assert.equal(sqliteOriginalMeta.kind, 'sqlite');
+assert.equal(P.binaryProjectValueToBytes(sqliteProject.files['db/orders.data']).length, 0,
+  'SQLite project entries contain only an empty binary tree stub');
+assert.equal(P.binaryProjectValueToBytes(await S.readFile(sqliteProject, storage, 'db/orders.data')).length, 0,
+  'generic file reads expose only the SQLite stub, never the database payload');
+assert.deepEqual(Array.from(await S.readArchiveBytes(sqliteProject, storage, 'db/orders.data')), Array.from(sqlitePayload),
+  'archive export reads the real SQLite bytes');
+await assert.rejects(() => S.writeFile(sqliteProject, storage, 'db/orders.data', 'overwrite'), /cannot be edited/);
+await S.renameFile(sqliteProject, storage, 'db/orders.data', 'db/orders.renamed');
+const renamedSqliteMeta = await storage.getMetadata(sqliteProject.projectId, 'db/orders.renamed');
+assert.equal(renamedSqliteMeta.kind, 'sqlite');
+assert.equal(renamedSqliteMeta.storageId, sqliteOriginalMeta.storageId);
+assert.ok(sqliteProject.sqliteDatabasePaths.includes('db/orders.renamed'));
+await S.copyFile(sqliteProject, storage, 'db/orders.renamed', 'backup/orders.copy');
+const sqliteCopyMeta = await storage.getMetadata(sqliteProject.projectId, 'backup/orders.copy');
+assert.equal(sqliteCopyMeta.kind, 'sqlite');
+assert.notEqual(sqliteCopyMeta.storageId, renamedSqliteMeta.storageId);
+assert.deepEqual(Array.from(await S.readArchiveBytes(sqliteProject, storage, 'backup/orders.copy')), Array.from(sqlitePayload));
+await S.deleteFiles(sqliteProject, storage, ['db/orders.renamed', 'backup/orders.copy']);
+assert.equal(await storage.getMetadata(sqliteProject.projectId, 'db/orders.renamed'), null);
+assert.equal(await storage.getMetadata(sqliteProject.projectId, 'backup/orders.copy'), null);
+assert.deepEqual(Array.from(sqliteProject.sqliteDatabasePaths), []);
+await S.createSqliteDatabaseFile(sqliteProject, storage, 'tree/nested/orders.sqlite', sqlitePayload);
+await S.createFile(sqliteProject, storage, 'tree/readme.txt', 'ordinary project file', 'project');
+await S.createFile(sqliteProject, storage, 'tree/nested/cache.bin', 'indexeddb payload', 'indexeddb');
+const recursivePaths = P.filesUnderFolder(sqliteProject, 'tree');
+assert.deepEqual(Array.from(recursivePaths).sort(), ['tree/nested/cache.bin', 'tree/nested/orders.sqlite', 'tree/readme.txt']);
+assert.equal(await S.deleteFiles(sqliteProject, storage, recursivePaths), 3,
+  'recursive mixed-backend folder deletion removes SQLite, generic IndexedDB and project files');
+assert.equal(await storage.getMetadata(sqliteProject.projectId, 'tree/nested/orders.sqlite'), null);
+assert.equal(await storage.getMetadata(sqliteProject.projectId, 'tree/nested/cache.bin'), null);
+assert.equal(Object.hasOwn(sqliteProject.files, 'tree/readme.txt'), false);
+
+
+console.log('PASS: Stage837 SQLite-aware file operations + Stage836 + Stage833 exact in-memory rollback after failed orphan restore plus Stage831 orphan facade restore and Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');

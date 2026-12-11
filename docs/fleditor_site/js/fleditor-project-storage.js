@@ -81,6 +81,9 @@
       return project.files[p];
     }
     if (meta.storage !== 'indexeddb') throw new Error('Unsupported file storage backend: ' + meta.storage);
+    if (meta.kind === 'sqlite') {
+      return global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0));
+    }
     project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(p)));
     return P.bytesToProjectValue(await storage.readFile(project.projectId, p), p);
   }
@@ -92,6 +95,8 @@
     if (meta.storage === 'project') {
       project.files[p] = value;
       await persistProject(project, storage);
+    } else if (meta.storage === 'indexeddb' && meta.kind === 'sqlite') {
+      throw new Error('SQLite database files cannot be edited as ordinary project files; use dbsl.open(path).');
     } else if (meta.storage === 'indexeddb') {
       await storage.writeFile(project.projectId, p, bytesFromValue(value));
       payloadCache(project).set(p, value);
@@ -133,6 +138,28 @@
     return meta;
   }
 
+  async function createSqliteDatabaseFile(project, storage, path, bytes) {
+    requireProject(project);
+    requireStorage(storage);
+    if (typeof storage.createSqliteDatabaseFile !== 'function') {
+      throw new Error('Storage adapter cannot create SQLite project assets.');
+    }
+    const p = normalize(path);
+    ensureProjectId(project);
+    await storage.open();
+    if (await storage.getMetadata(project.projectId, p) || Object.prototype.hasOwnProperty.call(project.files, p)) {
+      throw new Error('Project file already exists: ' + p);
+    }
+    const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
+    const meta = await storage.createSqliteDatabaseFile(project.projectId, p, payload);
+    project.files[p] = global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0));
+    project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(p)));
+    project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(p)));
+    global.FleditorProject.ensureParentDirs(project, p);
+    await persistProject(project, storage);
+    return meta;
+  }
+
   async function renameFile(project, storage, oldPath, newPath) {
     const from = normalize(oldPath);
     const to = normalize(newPath);
@@ -145,7 +172,9 @@
       throw new Error('Project-backed file payload is missing: ' + from);
     }
     if (meta.storage === 'indexeddb' && !Object.prototype.hasOwnProperty.call(project.files, from)) {
-      project.files[from] = global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
+      project.files[from] = meta.kind === 'sqlite'
+        ? global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0))
+        : global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
     }
     const result = await storage.renameFile(project.projectId, from, to);
     if (meta.storage === 'project') {
@@ -158,6 +187,9 @@
       cache.set(to, project.files[to]);
       cache.delete(from);
       project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => path !== from).concat(to);
+      if (meta.kind === 'sqlite') {
+        project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => path !== from).concat(to);
+      }
     }
     global.FleditorProject.ensureParentDirs(project, to);
     await persistProject(project, storage);
@@ -181,13 +213,18 @@
       result = await storage.registerProjectFile(project.projectId, to);
     } else {
       if (!Object.prototype.hasOwnProperty.call(project.files, from)) {
-        project.files[from] = global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
+        project.files[from] = meta.kind === 'sqlite'
+          ? global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0))
+          : global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
       }
       payloadCache(project).set(from, project.files[from]);
       result = await storage.copyFile(project.projectId, from, to);
       project.files[to] = project.files[from];
       payloadCache(project).set(to, project.files[to]);
       project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(to)));
+      if (meta.kind === 'sqlite') {
+        project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(to)));
+      }
     }
     global.FleditorProject.ensureParentDirs(project, to);
     await persistProject(project, storage);
@@ -202,6 +239,7 @@
     delete project.files[p];
     payloadCache(project).delete(p);
     project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => path !== p);
+    project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => path !== p);
     await persistProject(project, storage);
     return removed;
   }
@@ -334,15 +372,25 @@
     requireStorage(storage);
     ensureProjectId(project);
     await storage.open();
-    let removed = 0;
-    for (const rawPath of paths || []) {
-      const p = normalize(rawPath);
-      const meta = await storage.getMetadata(project.projectId, p);
-      if (meta && await storage.deleteFile(project.projectId, p)) removed++;
-      delete project.files[p];
-      payloadCache(project).delete(p);
-      project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => path !== p);
+    const normalized = Array.from(new Set((paths || []).map(normalize)));
+    const records = [];
+    for (const path of normalized) {
+      const meta = await storage.getMetadata(project.projectId, path);
+      if (meta) records.push(meta);
     }
+    let removed = 0;
+    if (records.length && typeof storage.deleteFiles === 'function') {
+      removed = await storage.deleteFiles(project.projectId, records.map(record => record.path));
+    } else {
+      for (const record of records) if (await storage.deleteFile(project.projectId, record.path)) removed++;
+    }
+    for (const path of normalized) {
+      delete project.files[path];
+      payloadCache(project).delete(path);
+    }
+    const deleted = new Set(normalized);
+    project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => !deleted.has(path));
+    project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => !deleted.has(path));
     await persistProject(project, storage);
     return removed;
   }
@@ -606,6 +654,10 @@
     return bytesFromValue(project.files[p]);
   }
 
+  async function getFileMetadata(project, storage, path) {
+    return metadata(project, storage, path, true);
+  }
+
   async function listFiles(project, storage) {
     requireProject(project);
     ensureProjectId(project);
@@ -619,7 +671,7 @@
   }
 
   global.FleditorProjectStorage = {
-    readFile, writeFile, createFile, renameFile, copyFile, deleteFile, deleteFiles, listFiles,
+    readFile, writeFile, createFile, createSqliteDatabaseFile, renameFile, copyFile, deleteFile, deleteFiles, listFiles, getFileMetadata,
     hydrateIndexedDbFiles, persistProject, readArchiveBytes, auditProject, createRecoveryPlan, applyRecoveryPlan,
     listOrphanPayloads, inspectOrphanPayload, restoreOrphanPayload, deleteOrphanPayload,
     syncToMemfs, syncMemfsChangesToStorage

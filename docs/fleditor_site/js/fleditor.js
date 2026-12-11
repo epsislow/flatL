@@ -3358,8 +3358,51 @@
     });
   }
 
+  function isSqliteDatabaseBytes(bytes) {
+    const signature = 'SQLite format 3\0';
+    if (!bytes || bytes.length < 16) return false;
+    for (let i = 0; i < signature.length; i++) if (bytes[i] !== signature.charCodeAt(i)) return false;
+    return true;
+  }
+
+  async function downloadProjectFile(path) {
+    if (running) { await showAlert('Stop the runtime before downloading project files so SQLite changes are fully committed.', 'Download file'); return; }
+    const norm = P.normalizePath(path);
+    try {
+      let bytes;
+      if (storageAdapter && globalThis.FleditorProjectStorage) {
+        bytes = await globalThis.FleditorProjectStorage.readArchiveBytes(project, storageAdapter, norm);
+      } else {
+        bytes = projectValueToArchiveBytes(project.files[norm]);
+      }
+      const blob = new Blob([bytes], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = norm.split('/').pop() || 'download.bin';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+    } catch (error) {
+      await showAlert('Could not download file: ' + (error && error.message ? error.message : error), 'Download file');
+    }
+  }
+
   async function openFile(path) {
     const norm = P.resolveProjectFilePath(project, path);
+    if (storageAdapter && globalThis.FleditorProjectStorage) {
+      try {
+        const meta = await globalThis.FleditorProjectStorage.getFileMetadata(project, storageAdapter, norm);
+        if (meta && meta.kind === 'sqlite') {
+          await showAlert('This is a SQLite database asset. Open it from FlatL with dbsl.open(\'' + norm + '\') or download its database bytes; it is not an editable text file.', 'SQLite database');
+          return;
+        }
+      } catch (error) {
+        await showAlert('Could not inspect file storage: ' + error.message, 'Open file');
+        return;
+      }
+    }
     if (project.files[norm] == null && storageAdapter && globalThis.FleditorProjectStorage) {
       try {
         project.files[norm] = await globalThis.FleditorProjectStorage.readFile(project, storageAdapter, norm);
@@ -3680,11 +3723,13 @@
           label.classList.add('fleditor-tree-row-label--' + kind);
           row.tabIndex = 0;
           row.appendChild(label);
-          if (project.indexedDbPaths && project.indexedDbPaths.includes(node.path)) {
+          if (project.indexedDbPaths && project.indexedDbPaths.includes(node.path) &&
+              !(project.sqliteDatabasePaths && project.sqliteDatabasePaths.includes(node.path))) {
             const storageMark = document.createElement('span');
             storageMark.className = 'fleditor-tree-storage-badge';
-            storageMark.textContent = 'IDB';
+            storageMark.textContent = '◈';
             storageMark.title = 'Stored in IndexedDB';
+            storageMark.setAttribute('aria-label', 'Stored in IndexedDB');
             row.appendChild(storageMark);
           }
           if (node.path === open && dirty) {
@@ -3695,6 +3740,17 @@
             dirtyMark.setAttribute('aria-hidden', 'true');
             row.appendChild(dirtyMark);
           }
+          if (project.sqliteDatabasePaths && project.sqliteDatabasePaths.includes(node.path)) {
+            const databaseMark = document.createElement('span');
+            databaseMark.className = 'fleditor-tree-database-icon';
+            databaseMark.textContent = '▤';
+            databaseMark.title = 'SQLite database';
+            databaseMark.setAttribute('aria-label', 'SQLite database');
+            row.appendChild(databaseMark);
+          }
+          addTreeActionButton(row, 'fleditor-tree-download', 'Download file', '↓', function () {
+            downloadProjectFile(node.path);
+          });
           addTreeActionButton(row, 'fleditor-tree-rename', 'Rename file', '✎', function () {
             requestRenameFile(node.path);
           });
@@ -3784,8 +3840,10 @@
   }
 
   function performDeleteFile(path) {
+    if (running) { void showAlert('Stop the runtime before deleting project files.', 'Delete file'); return; }
     const norm = P.normalizePath(path);
     confirmDelete('Delete `' + norm + '`? This cannot be undone.', async function () {
+      if (running) { await showAlert('Stop the runtime before deleting project files.', 'Delete file'); return; }
       const wasOpen = currentOpenPath() === norm;
       try {
         if (storageAdapter && globalThis.FleditorProjectStorage) {
@@ -3803,9 +3861,11 @@
   }
 
   async function requestRenameFile(path) {
+    if (running) { await showAlert('Stop the runtime before renaming project files.', 'Rename file'); return; }
     const from = P.normalizePath(path);
     const raw = await showPrompt({ title: 'Rename file', message: 'New file path:', defaultValue: from });
     if (raw == null) return;
+    if (running) { await showAlert('Stop the runtime before renaming project files.', 'Rename file'); return; }
     const to = P.normalizePath(raw);
     if (!to) {
       await showAlert('Invalid path.', 'Rename file');
@@ -3840,9 +3900,11 @@
   }
 
   async function requestCopyFile(path) {
+    if (running) { await showAlert('Stop the runtime before copying project files.', 'Copy file'); return; }
     const from = P.normalizePath(path);
     const raw = await showPrompt({ title: 'Copy file', message: 'Destination file path:', defaultValue: suggestedCopyPath(from) });
     if (raw == null) return;
+    if (running) { await showAlert('Stop the runtime before copying project files.', 'Copy file'); return; }
     const to = P.normalizePath(raw);
     if (!to) {
       await showAlert('Invalid path.', 'Copy file');
@@ -3881,10 +3943,12 @@
   }
 
   function performDeleteFolder(dirPath) {
+    if (running) { void showAlert('Stop the runtime before deleting project folders.', 'Delete folder'); return; }
     const norm = P.normalizePath(dirPath);
     const files = P.filesUnderFolder(project, norm);
     if (files.length === 0) {
       confirmDelete('Delete folder `' + norm + '`?', async function () {
+        if (running) { await showAlert('Stop the runtime before deleting project folders.', 'Delete folder'); return; }
         P.removeEmptyFolder(project, norm);
         await persistProject();
         renderFileTree();
@@ -3896,6 +3960,7 @@
     confirmDelete(
       'Delete folder `' + norm + '` and ' + files.length + ' file(s)? This cannot be undone.',
       async function () {
+        if (running) { await showAlert('Stop the runtime before deleting project folders.', 'Delete folder'); return; }
         try {
           if (storageAdapter && globalThis.FleditorProjectStorage) {
             await globalThis.FleditorProjectStorage.deleteFiles(project, storageAdapter, files);
@@ -4130,16 +4195,24 @@
     });
   }
 
-  async function applyImportedProjectEntries(entries, mode, importedStorage) {
+  async function applyImportedProjectEntries(entries, mode, importedStorage, importedKinds) {
+    if (running) throw new Error('Stop the runtime before importing project files.');
     const imported = {};
     const dirs = new Set();
     const storageByPath = importedStorage || {};
+    const kindsByPath = importedKinds || {};
     for (const entry of entries) {
       const path = PA.safePath(entry.path);
       if (!path || path === PA.STORAGE_MANIFEST_PATH) throw new Error('Unsafe or reserved project path: ' + entry.path);
       if (Object.prototype.hasOwnProperty.call(imported, path)) throw new Error('Duplicate imported project path: ' + path);
-      imported[path] = { value: P.bytesToProjectValue(entry.bytes, path), bytes: new Uint8Array(entry.bytes),
-        storage: storageByPath[path] === 'indexeddb' ? 'indexeddb' : 'project' };
+      const kind = kindsByPath[path] === 'sqlite' ? 'sqlite' : null;
+      const backend = storageByPath[path] === 'indexeddb' ? 'indexeddb' : 'project';
+      if (kind === 'sqlite' && (backend !== 'indexeddb' || (entry.bytes.length && !isSqliteDatabaseBytes(entry.bytes)))) {
+        throw new Error('Invalid SQLite project archive entry: ' + path);
+      }
+      if (kind === 'sqlite' && !storageAdapter) throw new Error('SQLite project assets require IndexedDB support in this browser.');
+      imported[path] = { value: kind === 'sqlite' ? P.bytesToProjectValueBinary(new Uint8Array(0)) : P.bytesToProjectValue(entry.bytes, path),
+        bytes: new Uint8Array(entry.bytes), storage: backend, kind };
       const parts = path.split('/');
       parts.pop();
       let acc = '';
@@ -4150,7 +4223,8 @@
     const previous = {
       projectId: project.projectId, openPath: project.openPath,
       files: Object.assign({}, project.files), dirs: (project.dirs || []).slice(),
-      indexedDbPaths: (project.indexedDbPaths || []).slice()
+      indexedDbPaths: (project.indexedDbPaths || []).slice(),
+      sqliteDatabasePaths: (project.sqliteDatabasePaths || []).slice()
     };
     const adapter = storageAdapter && globalThis.FleditorProjectStorage ? storageAdapter : null;
     const rollback = async function (targetProjectId, backups, createdPaths) {
@@ -4168,13 +4242,18 @@
       const nextProjectId = P.createProjectId();
       project.projectId = nextProjectId;
       project.indexedDbPaths = [];
+      project.sqliteDatabasePaths = [];
       project.files = {};
       project.dirs = Array.from(dirs);
       try {
         if (adapter) {
           await adapter.open();
           for (const path of paths) {
-            if (imported[path].storage === 'indexeddb') {
+            if (imported[path].kind === 'sqlite') {
+              await adapter.createSqliteDatabaseFile(nextProjectId, path, imported[path].bytes);
+              project.indexedDbPaths.push(path);
+              project.sqliteDatabasePaths.push(path);
+            } else if (imported[path].storage === 'indexeddb') {
               await adapter.createIndexedDbFile(nextProjectId, path, imported[path].bytes);
               project.indexedDbPaths.push(path);
             } else {
@@ -4187,8 +4266,16 @@
         }
         if (!paths.length) project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
         const allPaths = Object.keys(project.files).sort();
-        const preferred = allPaths.find(p => p === P.DEFAULT_MAIN) || allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0];
-        project.openPath = preferred || P.DEFAULT_MAIN;
+        const editablePaths = allPaths.filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+        let preferred = editablePaths.find(path => path === P.DEFAULT_MAIN) ||
+          editablePaths.find(path => /\.fl$/i.test(path)) || editablePaths[0];
+        if (!preferred) {
+          preferred = P.DEFAULT_MAIN;
+          if ((project.sqliteDatabasePaths || []).includes(preferred)) preferred = 'project-main.fl';
+          while (Object.prototype.hasOwnProperty.call(project.files, preferred)) preferred = 'project-' + preferred;
+          project.files[preferred] = P.DEFAULT_SOURCE;
+        }
+        project.openPath = preferred;
         await persistProject();
         // Delete the old project only after the new project's metadata and payloads are durable.
         if (adapter && previousProjectId) await adapter.deleteProject(previousProjectId);
@@ -4201,6 +4288,7 @@
         project.files = previous.files;
         project.dirs = previous.dirs;
         project.indexedDbPaths = previous.indexedDbPaths;
+        project.sqliteDatabasePaths = previous.sqliteDatabasePaths;
         try { await persistProject(); } catch (_e) { /* preserve original failure */ }
         throw error;
       }
@@ -4213,29 +4301,52 @@
         for (const path of paths) {
           let existing = adapter ? await adapter.getMetadata(targetProjectId, path) : null;
           const backend = existing ? existing.storage : imported[path].storage;
+          const kind = existing ? (existing.kind || null) : imported[path].kind;
+          if (existing && ((existing.kind === 'sqlite') !== (imported[path].kind === 'sqlite'))) {
+            throw new Error('Cannot overwrite a SQLite database with a non-SQLite file or vice versa: ' + path);
+          }
+          if (!existing && imported[path].kind === 'sqlite' && backend !== 'indexeddb') {
+            throw new Error('SQLite project assets must use IndexedDB storage: ' + path);
+          }
           if (adapter && existing && existing.storage === 'indexeddb') {
             backups.set(path, new Uint8Array(await adapter.readFile(targetProjectId, path)));
           }
           if (adapter && !existing) {
-            if (backend === 'indexeddb') await adapter.createIndexedDbFile(targetProjectId, path, imported[path].bytes);
+            if (kind === 'sqlite') await adapter.createSqliteDatabaseFile(targetProjectId, path, imported[path].bytes);
+            else if (backend === 'indexeddb') await adapter.createIndexedDbFile(targetProjectId, path, imported[path].bytes);
             else await adapter.registerProjectFile(targetProjectId, path);
             createdPaths.push(path);
           } else if (adapter && backend === 'indexeddb') {
-            await adapter.writeFile(targetProjectId, path, imported[path].bytes);
+            if (kind === 'sqlite') await adapter.writeSqliteDatabaseFile(targetProjectId, path, imported[path].bytes);
+            else await adapter.writeFile(targetProjectId, path, imported[path].bytes);
           }
-          project.files[path] = imported[path].value;
+          project.files[path] = kind === 'sqlite'
+            ? P.bytesToProjectValueBinary(new Uint8Array(0)) : imported[path].value;
           if (backend === 'indexeddb') {
             project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(path)));
           } else {
             project.indexedDbPaths = (project.indexedDbPaths || []).filter(item => item !== path);
           }
+          if (kind === 'sqlite') project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(path)));
+          else project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(item => item !== path);
         }
         const existingDirs = new Set((project.dirs || []).map(P.normalizePath));
         dirs.forEach(d => existingDirs.add(d));
         project.dirs = Array.from(existingDirs).filter(Boolean);
         const allPaths = Object.keys(project.files).sort();
-        if (!allPaths.length) project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
-        if (!project.files[project.openPath]) project.openPath = allPaths.find(p => /\.fl$/i.test(p)) || allPaths[0] || P.DEFAULT_MAIN;
+        const editablePaths = allPaths.filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+        if (!editablePaths.length) {
+          let mainPath = P.DEFAULT_MAIN;
+          if ((project.sqliteDatabasePaths || []).includes(mainPath)) mainPath = 'project-main.fl';
+          while (Object.prototype.hasOwnProperty.call(project.files, mainPath)) mainPath = 'project-' + mainPath;
+          project.files[mainPath] = P.DEFAULT_SOURCE;
+          if (adapter) await adapter.registerProjectFile(targetProjectId, mainPath);
+          editablePaths.push(mainPath);
+        }
+        if (!project.files[project.openPath] || (project.sqliteDatabasePaths || []).includes(project.openPath)) {
+          project.openPath = editablePaths.find(path => path === P.DEFAULT_MAIN) ||
+            editablePaths.find(path => /\.fl$/i.test(path)) || editablePaths[0];
+        }
         await persistProject();
       } catch (error) {
         await rollback(targetProjectId, backups, createdPaths);
@@ -4244,6 +4355,7 @@
         project.files = previous.files;
         project.dirs = previous.dirs;
         project.indexedDbPaths = previous.indexedDbPaths;
+        project.sqliteDatabasePaths = previous.sqliteDatabasePaths;
         try { await persistProject(); } catch (_e) { /* preserve original failure */ }
         throw error;
       }
@@ -4269,7 +4381,7 @@
         : 'Merge ' + entries.length + ' files into the current project?' + (conflicts ? ' ' + conflicts + ' existing file(s) will be overwritten.' : '');
       const ok = await askProjectConfirm(mode === 'replace' ? 'Replace project' : 'Merge project', message, mode === 'replace' ? 'Replace' : 'Merge');
       if (!ok) return;
-      await applyImportedProjectEntries(entries, mode, archive.storage);
+      await applyImportedProjectEntries(entries, mode, archive.storage, archive.kinds);
       projectManageDialog.close();
       setStatus('project imported');
     } catch (error) {
@@ -4306,6 +4418,47 @@
     }
   }
 
+  async function handleSqliteImport(file) {
+    if (!file) return;
+    if (running) { await showAlert('Stop the runtime before importing a SQLite database.', 'Import SQLite database'); return; }
+    try {
+      if (!storageAdapter || !globalThis.FleditorProjectStorage) {
+        throw new Error('SQLite project assets require IndexedDB support in this browser.');
+      }
+      if (file.size > 50 * 1024 * 1024) throw new Error('SQLite database exceeds the 50 MB per-file import limit.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!isSqliteDatabaseBytes(bytes)) throw new Error('The selected file does not have a valid SQLite database header.');
+      const defaultPath = file.name || 'database.sqlite';
+      const rawPath = await showPrompt({ title: 'Import SQLite database', message: 'Project path:', defaultValue: defaultPath });
+      if (rawPath == null) return;
+      const path = PA.safePath(rawPath);
+      if (!path) throw new Error('Invalid project path.');
+      const service = globalThis.FleditorProjectStorage;
+      const existing = await service.getFileMetadata(project, storageAdapter, path);
+      if (existing && (existing.storage !== 'indexeddb' || existing.kind !== 'sqlite')) {
+        throw new Error('The destination already exists as a non-SQLite project file: ' + path);
+      }
+      const ok = await askProjectConfirm(existing ? 'Replace SQLite database' : 'Import SQLite database',
+        existing ? 'Replace the existing SQLite database at ' + path + '?' :
+          'Import ' + path + ' as a persistent SQLite project asset?', existing ? 'Replace database' : 'Import database');
+      if (!ok) return;
+      if (running) { await showAlert('Stop the runtime before importing a SQLite database.', 'Import SQLite database'); return; }
+      if (existing) {
+        await storageAdapter.writeSqliteDatabaseFile(project.projectId, path, bytes);
+        project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(path)));
+        project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(path)));
+        await service.persistProject(project, storageAdapter);
+      } else {
+        await service.createSqliteDatabaseFile(project, storageAdapter, path, bytes);
+      }
+      renderFileTree();
+      updateProjectExportCount();
+      setStatus('SQLite database imported');
+    } catch (error) {
+      await showAlert(error && error.message ? error.message : String(error), 'Import SQLite database');
+    }
+  }
+
   function initProjectManagement() {
     projectManageDialog = document.getElementById('projectManageModal');
     if (!projectManageDialog) return;
@@ -4316,6 +4469,7 @@
     const exportBtn = document.getElementById('projectExportBtn');
     const zipInput = document.getElementById('projectZipInput');
     const filesInput = document.getElementById('projectFilesInput');
+    const sqliteInput = document.getElementById('projectSqliteInput');
     const folderInput = document.getElementById('projectFolderInput');
     const storageAuditBtn = document.getElementById('projectStorageAuditBtn');
     const storageRecoveryBtn = document.getElementById('projectStorageRecoveryBtn');
@@ -4431,6 +4585,7 @@
       renderProjectExportSelectionPreservingState();
     });
     exportBtn.addEventListener('click', async function () {
+      if (running) { await showAlert('Stop the runtime before exporting the project so SQLite changes are fully committed.', 'Export project'); return; }
       try {
         await saveCurrentFile();
         await persistProject();
@@ -4440,15 +4595,16 @@
         for (const path of paths) {
           let backend = 'project';
           let bytes;
+          let kind = null;
           if (storageAdapter && globalThis.FleditorProjectStorage) {
             const metadata = await storageAdapter.getMetadata(project.projectId, path);
-            if (metadata) backend = metadata.storage;
+            if (metadata) { backend = metadata.storage; kind = metadata.kind || null; }
             bytes = await globalThis.FleditorProjectStorage.readArchiveBytes(project, storageAdapter, path);
           } else {
             bytes = projectValueToArchiveBytes(project.files[path]);
           }
           entries.push({ path, bytes });
-          manifestEntries.push({ path, storage: backend });
+          manifestEntries.push({ path, storage: backend, ...(kind ? { kind } : {}) });
         }
         if (!entries.length) return;
         entries.push({ path: PA.STORAGE_MANIFEST_PATH, bytes: PA.createStorageManifest(manifestEntries) });
@@ -4468,6 +4624,11 @@
       filesInput.value = '';
       filesInput.click();
     });
+    document.getElementById('projectImportSqliteBtn').addEventListener('click', function () {
+      projectManageDialog.close();
+      sqliteInput.value = '';
+      sqliteInput.click();
+    });
     document.getElementById('projectImportFolderBtn').addEventListener('click', function () {
       projectManageDialog.close();
       folderInput.value = '';
@@ -4475,10 +4636,13 @@
     });
     zipInput.addEventListener('change', function () { handleZipImport(zipInput.files && zipInput.files[0]); });
     filesInput.addEventListener('change', function () { handleLooseFileImport(filesInput.files, false); });
+    sqliteInput.addEventListener('change', function () { handleSqliteImport(sqliteInput.files && sqliteInput.files[0]); });
     folderInput.addEventListener('change', function () { handleLooseFileImport(folderInput.files, true); });
     document.getElementById('projectEmptyBtn').addEventListener('click', async function () {
+      if (running) { await showAlert('Stop the runtime before emptying the project.', 'Empty project'); return; }
       const ok = await askProjectConfirm('Empty project', 'Remove all project files and start with a blank main.fl? This cannot be undone.', 'Empty project');
       if (!ok) return;
+      if (running) { await showAlert('Stop the runtime before emptying the project.', 'Empty project'); return; }
       const previousProjectId = project.projectId;
       if (storageAdapter && previousProjectId) {
         try { await storageAdapter.deleteProject(previousProjectId); }
@@ -4486,6 +4650,7 @@
       }
       project.projectId = P.createProjectId();
       project.indexedDbPaths = [];
+      project.sqliteDatabasePaths = [];
       project.files = { [P.DEFAULT_MAIN]: '#main\n  OK\n' };
       project.dirs = [];
       project.openPath = P.DEFAULT_MAIN;
@@ -5059,7 +5224,24 @@
       indentUnit: 2,
       tabSize: 2,
     });
-    const open = currentOpenPath();
+    let open = currentOpenPath();
+    if (open && (project.sqliteDatabasePaths || []).includes(open)) {
+      const editable = P.listFilePaths(project).filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+      if (editable.length) {
+        open = editable.find(path => path === P.DEFAULT_MAIN) || editable.find(path => /\.fl$/i.test(path)) || editable[0];
+      } else {
+        open = P.DEFAULT_MAIN;
+        if ((project.sqliteDatabasePaths || []).includes(open)) open = 'project-main.fl';
+        while (Object.prototype.hasOwnProperty.call(project.files, open)) open = 'project-' + open;
+        project.files[open] = P.DEFAULT_SOURCE;
+      }
+      project.openPath = open;
+      if (storageAdapter && globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.persistProject(project, storageAdapter);
+      } else {
+        P.saveProject(project);
+      }
+    }
     if (open && project.files[open] != null) {
       loadFileIntoEditor(open);
     } else {

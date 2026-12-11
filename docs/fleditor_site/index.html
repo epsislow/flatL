@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=storage-recovery-2">
+  <link rel="stylesheet" href="css/fleditor.css?v=sqlite-project-ops-1">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-2">
 </head>
@@ -422,10 +422,12 @@
         <div class="fleditor-project-actions fleditor-project-actions--wrap">
           <button type="button" id="projectImportZipBtn" class="fleditor-io-btn">Import ZIP…</button>
           <button type="button" id="projectImportFilesBtn" class="fleditor-io-btn">Import files…</button>
+          <button type="button" id="projectImportSqliteBtn" class="fleditor-io-btn">Import SQLite…</button>
           <button type="button" id="projectImportFolderBtn" class="fleditor-io-btn">Import folder…</button>
         </div>
         <input type="file" id="projectZipInput" accept=".zip,application/zip" hidden>
         <input type="file" id="projectFilesInput" multiple hidden>
+        <input type="file" id="projectSqliteInput" accept=".db,.sqlite,.sqldb,application/octet-stream" hidden>
         <input type="file" id="projectFolderInput" webkitdirectory directory multiple hidden>
       </section>
       <section class="fleditor-project-section">
@@ -1094,11 +1096,11 @@
   <script src="js/fleditor-jsonl-parse.js?v=3"></script>
   <script src="js/fleditor-jsonl-adv-filter.js?v=3"></script>
   <script src="js/fleditor-jsonl-ui.js?v=5"></script>
-  <script src="js/fleditor-storage.js?v=6"></script>
+  <script src="js/fleditor-storage.js?v=7"></script>
   <script src="js/fleditor-project.js?v=9"></script>
-  <script src="js/fleditor-project-storage.js?v=8"></script>
+  <script src="js/fleditor-project-storage.js?v=9"></script>
   <script src="js/fleditor-dbsl-storage.js?v=1"></script>
-  <script src="js/fleditor-project-archive.js?v=2"></script>
+  <script src="js/fleditor-project-archive.js?v=3"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
@@ -1107,6 +1109,6 @@
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=97"></script>
+  <script src="js/fleditor.js?v=98"></script>
 </body>
 </html>

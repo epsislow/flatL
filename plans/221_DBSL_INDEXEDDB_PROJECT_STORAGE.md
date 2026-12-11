@@ -2,9 +2,10 @@
 
 ## Status
 
-Architecture decisions recorded. Stage835 implements the initial explicit SQLite
-asset metadata and IndexedDB storage primitives. The WASM runtime load/save bridge,
-Project Explorer integration, and the remaining verification items are still
+Stage835 implements explicit SQLite asset metadata and IndexedDB primitives;
+Stage836 adds the WASM runtime-boundary load/save bridge; Stage837 adds
+SQLite-aware Project Explorer operations and portable archive metadata. FlatL
+filesystem API interoperability and active-connection-aware rename/delete remain
 unfinished; this document does not claim the full design is complete.
 
 ## Goals
@@ -165,3 +166,28 @@ Run only the relevant targeted test cases during implementation; do not run the 
 - This bridge does not yet provide direct FlatL filesystem API interoperability,
   active-connection-aware rename/delete, Project Explorer DB editing, or a
   synchronous IndexedDB VFS. Large DBs are loaded whole into WASM memory.
+
+
+## Stage837 implementation boundary
+
+- Project-storage facade now exposes explicit SQLite asset creation and treats
+  database payloads as empty binary tree stubs. Generic editor writes reject
+  SQLite assets; archive reads and downloads use the actual IndexedDB bytes.
+- Rename preserves `kind: "sqlite"` and `storageId`; copy duplicates the bytes
+  into a new storage identity; delete and recursive directory deletion use a
+  single IndexedDB readwrite transaction for all metadata and payload removals.
+- Project ZIP manifest version 2 records `{storage: "indexeddb", kind: "sqlite"}`
+  for SQLite entries. Version 1 manifests remain supported. Import validates the
+  SQLite header only when the explicit kind marker is present; an empty payload
+  is also allowed for a newly-created placeholder database. `.db`/`.sqlite`
+  extensions do not classify ordinary files.
+- Project Explorer includes an explicit **Import SQLite** action and database
+  icon, and individual downloads read the real database payload.
+- The VM closes DBSL connections when the VM terminates. Project Explorer
+  mutations, database downloads and project ZIP export are blocked while a run
+  is active, so operations occur after the runtime has committed and released
+  its private workspace. This stage does not add a connection manager for
+  databases opened outside that VM lifecycle.
+- Direct FlatL filesystem calls (`fs.read/write/rename/delete`) are not yet
+  transparently routed to SQLite IndexedDB assets. Open database paths are not
+  available as ordinary editor files. `:mem:name` persistence remains separate.

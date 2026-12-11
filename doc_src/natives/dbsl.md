@@ -110,7 +110,15 @@ metadata marker and never infers database status from a filename extension.
 
 IndexedDB is not used as a synchronous SQLite VFS: the bridge performs
 asynchronous load/save at runtime boundaries. SQLite payloads are excluded from
-the generic project Base64/MEMFS snapshot. This first bridge does not yet make
-FlatL filesystem operations or Project Explorer edits backend-aware for open
-databases; those remain separate integration work. The native `dbsl.open(path)`
-behavior is unchanged.
+the generic project Base64/MEMFS snapshot. Project Explorer now treats SQLite assets as database files rather than editable
+text/binary stubs. The dedicated **Import SQLite** action validates the SQLite
+header and stores the bytes in IndexedDB; individual download and project ZIP
+export read the real database bytes. ZIP storage manifests carry an explicit
+`kind: "sqlite"` marker (manifest version 2), while version 1 manifests remain
+readable. Import never classifies a database from its extension.
+
+Rename preserves the SQLite kind and storage identity. Copy creates an
+independent database payload. File and recursive folder deletion remove the
+associated metadata and payload together in a single IndexedDB transaction.
+Ordinary file writes cannot overwrite a SQLite asset through the generic editor
+path. The native `dbsl.open(path)` behavior is unchanged.
