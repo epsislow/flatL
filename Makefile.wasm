@@ -133,7 +133,7 @@ WASM_DBSL_CFLAGS = -DFLAT_WITH_DBSL=1 -Iexternal/sqlite \
     -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
     -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_SHARED_CACHE
 DBSL_SRC = external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c
-WASM_DBSL_EXPORT = ,_flat_dbsl_set_path_prefix
+WASM_DBSL_EXPORT = ,_flat_dbsl_set_path_prefix,_flat_dbsl_clear_project_paths,_flat_dbsl_register_project_path
 else
 $(error dbsl must be 0 or 1)
 endif

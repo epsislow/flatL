@@ -121,4 +121,14 @@ Rename preserves the SQLite kind and storage identity. Copy creates an
 independent database payload. File and recursive folder deletion remove the
 associated metadata and payload together in a single IndexedDB transaction.
 Ordinary file writes cannot overwrite a SQLite asset through the generic editor
-path. The native `dbsl.open(path)` behavior is unchanged.
+path.
+
+In FLEditor/WASM, explicitly tagged project databases are also registered in a
+small `fs.*` overlay. `fs.exists`, `fs.isFile`, and `fs.listDir` can see them;
+`fs.remove` removes a closed database and its IndexedDB record is reconciled
+when the runtime finishes. An open database cannot be removed (`fs.remove.busy`),
+and directories containing database files remain non-empty. A new relative path
+opened with `dbsl.open(path)` is registered during that run and becomes visible
+to these `fs.*` operations immediately. Ordinary `.db` files are not included.
+The Native `dbsl.open(path)` and filesystem behavior are unchanged. The separate
+`file.*` handle API is not yet routed through this overlay.

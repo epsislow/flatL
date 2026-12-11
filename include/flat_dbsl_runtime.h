@@ -1,10 +1,12 @@
 #ifndef FLAT_DBSL_RUNTIME_H
 #define FLAT_DBSL_RUNTIME_H
 #include <stdint.h>
+#include <stddef.h>
 #include <sqlite3.h>
 #include "flat_value.h"
 #define FLAT_DBSL_MAX_CONNECTIONS 64
 #define FLAT_DBSL_MAX_STATEMENTS 128
+#define FLAT_DBSL_PROJECT_PATH_NAME_MAX 512
 typedef struct FlatDbslEntry { uint32_t id; sqlite3 *db; } FlatDbslEntry;
 typedef struct FlatDbslStatementEntry { uint32_t id; uint32_t db_id; sqlite3_stmt *stmt; } FlatDbslStatementEntry;
 typedef struct FlatDbslRuntime {
@@ -16,6 +18,17 @@ typedef struct FlatDbslRuntime {
 void flat_dbsl_runtime_init(FlatDbslRuntime *rt);
 /* WASM host hook: prefix relative project paths with a private DB workspace. */
 int flat_dbsl_set_path_prefix(const char *prefix);
+/* WASM project-filesystem overlay for explicitly tagged SQLite project assets. */
+int flat_dbsl_clear_project_paths(void);
+int flat_dbsl_register_project_path(const char *path);
+int flat_dbsl_unregister_project_path(const char *path);
+int flat_dbsl_resolve_project_path(const char *path, char *out, size_t out_sz);
+int flat_dbsl_project_path_is_open(const char *path);
+int flat_dbsl_project_dir_has_children(const char *path);
+/* Append existing SQLite children to names[0..*out_n), deduplicating by name. */
+int flat_dbsl_project_fs_merge_dir(const char *path,
+                                  char names[][FLAT_DBSL_PROJECT_PATH_NAME_MAX],
+                                  int max, int *out_n);
 void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt);
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz);
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz);

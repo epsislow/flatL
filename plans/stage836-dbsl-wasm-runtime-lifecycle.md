@@ -43,10 +43,10 @@ IndexedDB as a synchronous SQLite VFS.
 
 - This is a whole-file workspace: large databases consume WASM memory while a
   run is active.
-- This stage does not yet make FlatL filesystem operations operate on the
-  IndexedDB backend, nor does it provide Project Explorer editing/indicators,
-  connection-aware rename/delete, recursive mixed-backend deletion, or a direct
-  IndexedDB SQLite VFS.
+- Stage836 itself does not make FlatL filesystem operations operate on the
+  IndexedDB backend. Stage838 later adds the `fs.*` overlay for explicitly tagged
+  SQLite assets. The separate `file.*` handle API and active-connection-aware
+  Project Explorer rename/delete coordination remain unfinished.
 - The bridge persists new files discovered in the private workspace. A collision
   with an ordinary project file is rejected during persistence; the ordinary
   project payload is not overwritten.

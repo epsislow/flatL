@@ -5392,7 +5392,7 @@
       if (typeof FlatLModule !== 'function') {
         try {
           /* bust browser cache when wasm toolchain is rebuilt */
-          await loadScript('wasm/flatl.js?v=dbsl-sqlite-lifecycle-1');
+          await loadScript('wasm/flatl.js?v=dbsl-sqlite-fs-overlay-1');
         } catch (_e) {
           showBanner('WASM not built. Run: make -f Makefile.wasm fleditor-wasm');
           return null;
@@ -7015,13 +7015,13 @@
     let sqliteSession = null;
     try {
       await implicitSaveForRun();
-      if (storageAdapter && globalThis.FleditorDbslStorage) {
-        sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
-      }
       if (globalThis.FleditorProjectStorage) {
         await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
       } else {
         P.syncToMemfs(wasmModule, project.files);
+      }
+      if (storageAdapter && globalThis.FleditorDbslStorage) {
+        sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
       }
       const memfsBeforeRun = P.snapshotMemfsBytes(wasmModule);
       try {
@@ -7030,9 +7030,10 @@
         if (sqliteSession) {
           try {
             const sqliteReport = await globalThis.FleditorDbslStorage.persist(wasmModule, project, storageAdapter);
-            if (sqliteReport.saved) {
+            if (sqliteReport.saved || sqliteReport.removed) {
               renderFileTree();
-              term.write('\r\n[dbsl] saved SQLite project databases: ' + sqliteReport.paths.join(', ') + '\r\n');
+              if (sqliteReport.saved) term.write('\r\n[dbsl] saved SQLite project databases: ' + sqliteReport.paths.join(', ') + '\r\n');
+              if (sqliteReport.removed) term.write('\r\n[dbsl] removed SQLite project databases: ' + sqliteReport.removedPaths.join(', ') + '\r\n');
             }
           } finally {
             globalThis.FleditorDbslStorage.clearPathPrefix(wasmModule);

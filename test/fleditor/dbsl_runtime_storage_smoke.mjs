@@ -73,8 +73,8 @@ const FS = {
   isDir(mode) { return (mode & 0x4000) === 0x4000; }
 };
 
-const payloads = new Map([['data/orders.db', sqliteBytes(7)]]);
-const metadata = new Map([['data/orders.db', { projectId: 'p1', path: 'data/orders.db', storage: 'indexeddb', storageId: 's1', kind: 'sqlite' }]]);
+const payloads = new Map([['data/orders.db', sqliteBytes(7)], ['data/remove.sqlite', sqliteBytes(5)]]);
+const metadata = new Map([['data/orders.db', { projectId: 'p1', path: 'data/orders.db', storage: 'indexeddb', storageId: 's1', kind: 'sqlite' }], ['data/remove.sqlite', { projectId: 'p1', path: 'data/remove.sqlite', storage: 'indexeddb', storageId: 's2', kind: 'sqlite' }]]);
 const storage = {
   async open() {},
   async listSqliteDatabaseFiles(projectId) {
@@ -92,6 +92,11 @@ const storage = {
     assert.equal((await this.getMetadata(projectId, path)).kind, 'sqlite');
     payloads.set(path, new Uint8Array(bytes));
   },
+  async deleteFile(projectId, path) {
+    const meta = metadata.get(path);
+    if (!meta || meta.projectId !== projectId) return false;
+    metadata.delete(path); payloads.delete(path); return true;
+  },
   async createSqliteDatabaseFile(projectId, path, bytes) {
     assert.equal(metadata.has(path), false);
     const meta = { projectId, path, storage: 'indexeddb', storageId: 'new-' + path, kind: 'sqlite' };
@@ -104,6 +109,8 @@ const calls = [];
 const Module = {
   FS,
   _flat_dbsl_set_path_prefix() {},
+  _flat_dbsl_clear_project_paths() {},
+  _flat_dbsl_register_project_path() {},
   ccall(name, _returnType, _types, args) {
     calls.push([name, ...args]);
     return 0;
@@ -117,27 +124,35 @@ const project = {
 
 const api = context.FleditorDbslStorage;
 const session = await api.prepare(Module, project, storage);
-assert.equal(session.loaded, 1);
-assert.deepEqual([...files.keys()].sort(), ['/__flatl_sqlite__/data/orders.db']);
-assert.deepEqual([...api.listWorkspaceFiles(Module)], ['data/orders.db']);
-assert.equal(calls[0][0], 'flat_dbsl_set_path_prefix');
-assert.equal(calls[0][1], '/__flatl_sqlite__/');
+assert.equal(session.loaded, 2);
+assert.deepEqual([...files.keys()].sort(), ['/__flatl_sqlite__/data/orders.db', '/__flatl_sqlite__/data/remove.sqlite']);
+assert.deepEqual([...api.listWorkspaceFiles(Module)], ['data/orders.db', 'data/remove.sqlite']);
+assert.deepEqual(calls.slice(0, 2), [['flat_dbsl_clear_project_paths'], ['flat_dbsl_set_path_prefix', '/__flatl_sqlite__/']]);
+assert.ok(calls.some(call => call[0] === 'flat_dbsl_register_project_path' && call[1] === 'data/orders.db'));
+assert.ok(directories.has('/fleditor/data'), 'SQLite parent directories are visible to the normal project filesystem');
 
 const updated = sqliteBytes(9);
 FS.writeFile('/__flatl_sqlite__/data/orders.db', updated);
+files.delete('/__flatl_sqlite__/data/remove.sqlite');
 FS.writeFile('/__flatl_sqlite__/data/orders.db-journal', new Uint8Array([1, 2, 3]));
 FS.writeFile('/__flatl_sqlite__/new.db', sqliteBytes(11));
 const report = await api.persist(Module, project, storage);
 assert.equal(report.saved, 2);
+assert.equal(report.removed, 1);
+assert.equal(report.saved, 2, 'existing and newly-created database files are persisted independently of removed assets');
+assert.deepEqual(Array.from(report.removedPaths), ['data/remove.sqlite']);
 assert.deepEqual(Array.from(report.paths), ['data/orders.db', 'new.db']);
 assert.equal(payloads.get('data/orders.db')[20], 9);
+assert.equal(metadata.has('data/remove.sqlite'), false);
+assert.equal(Object.hasOwn(project.files, 'data/remove.sqlite'), false);
 assert.equal(payloads.get('new.db')[20], 11);
 assert.equal(metadata.get('new.db').kind, 'sqlite');
 assert.equal(project.files['new.db'], 'binary:');
 assert.ok(project.indexedDbPaths.includes('new.db'));
+assert.ok(!project.indexedDbPaths.includes('data/remove.sqlite'));
 assert.equal(persisted, 1, 'new SQLite database assets must be added to the project index');
 api.clearPathPrefix(Module);
-assert.deepEqual(calls.at(-1), ['flat_dbsl_set_path_prefix', '']);
+assert.deepEqual(calls.slice(-2), [['flat_dbsl_set_path_prefix', ''], ['flat_dbsl_clear_project_paths']]);
 
 assert.throws(() => context.FleditorStorage.normalizePath('../escape.db'), /parent path/);
-console.log('PASS dbsl_runtime_storage_smoke');
+console.log('PASS dbsl_runtime_storage_smoke: project path registration and deletion reconciliation');

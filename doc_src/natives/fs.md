@@ -30,7 +30,7 @@ Build toggle: `make … fs=0`.
 | `fs.isDir(path)` | BOOL | **`fs.isDir.args`** / **`.empty`** / **`.memory`**; missing / non-directory → `false` |
 | `fs.mkdir(path)` | NULL | **`fs.mkdir.args`** / **`.empty`** / **`.memory`** / **`fs.mkdir.exists`** / **`fs.mkdir`** |
 | `fs.listDir(path)` | LIST of STRING | **`fs.listDir.args`** / **`.empty`** / **`.memory`** / **`.missing`** / **`.not_dir`** / **`.limit`** / **`fs.listDir`** (host enumeration failure) / **`pool.full`** / **`list.full`** |
-| `fs.remove(path)` | NULL | **`fs.remove.args`** / **`.empty`** / **`.memory`** / **`.missing`** / **`.not_empty`** / **`fs.remove`** |
+| `fs.remove(path)` | NULL | **`fs.remove.args`** / **`.empty`** / **`.memory`** / **`.missing`** / **`.not_empty`** / **`.busy`** / **`fs.remove`** |
 
 Common rules:
 
@@ -38,6 +38,33 @@ Common rules:
 - `mkdir` creates **one** level (parent must exist); on POSIX the requested mode is `0755`, subject to the process umask. It is idempotent when the target is already a directory.
 - `listDir` returns names only (not full paths), excludes `.` / `..`, sorts names lexicographically by bytewise `strcmp`, and has a hard limit of **512 entries**. It fails instead of returning a partial list when the limit is exceeded.
 - `remove` deletes a regular file or an **empty** directory. It never recursively removes a directory tree.
+
+### FLEditor/WASM SQLite project assets
+
+When the FLEditor WASM runtime is built with `dbsl=1`, explicitly tagged SQLite
+project assets are visible through the `fs.*` metadata operations without copying
+their bytes into the ordinary `/fleditor` MEMFS tree:
+
+- `fs.exists(path)` and `fs.isFile(path)` resolve a registered SQLite project
+  path to its private runtime workspace file.
+- `fs.listDir(path)` merges ordinary MEMFS entries with existing SQLite project
+  database entries, including nested directory names.
+- `fs.isDir(path)` continues to classify the project directory containing a
+  database normally.
+- `fs.mkdir(path)` rejects an exact path already registered as a SQLite file
+  with `fs.mkdir.exists`.
+- `fs.remove(path)` removes a closed SQLite database from the private workspace;
+  its IndexedDB metadata and payload are deleted at the runtime persistence
+  boundary. Removing a database while a `dbsl` connection is open fails with
+  `fs.remove.busy`. A directory containing SQLite assets remains non-empty.
+- A database opened for the first time with `dbsl.open(path)` is registered in
+  this overlay during that run, so `fs.exists`, `fs.isFile` and `fs.listDir` can
+  observe it before the run ends.
+
+The overlay is driven by explicit SQLite metadata and runtime registrations,
+never by `.db`/`.sqlite` extensions. These rules apply to the FLEditor/WASM
+runtime; Native filesystem behavior is unchanged. The separate `file.*` handle
+API is not yet routed to the SQLite workspace.
 
 ## `fs.exists(path)`
 
@@ -138,4 +165,4 @@ use native path
 
 - [file.md](./file.md) — open/read/write handles; `file.sep()`
 - [path.md](./path.md) — `join` / `base` / `dir` / …
-- Implementation: `src/lib/mod_fs.c`, `src/common/flat_fs.c`
+- Implementation: `src/lib/mod_fs.c`, `src/common/flat_fs.c`, `src/lib/flat_dbsl_runtime.c`

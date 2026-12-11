@@ -75,11 +75,22 @@
       if (records.length) throw new Error('This WASM build does not include dbsl; rebuild with dbsl=1 to open project databases.');
       return null;
     }
+    if (typeof Module._flat_dbsl_clear_project_paths !== 'function' ||
+        typeof Module._flat_dbsl_register_project_path !== 'function') {
+      if (records.length) throw new Error('This WASM build lacks the SQLite project filesystem bridge; rebuild FLEditor WASM.');
+      return null;
+    }
+    Module.ccall('flat_dbsl_clear_project_paths', 'number', [], []);
+    const prefixRc = Module.ccall('flat_dbsl_set_path_prefix', 'number', ['string'], [WORKSPACE + '/']);
+    if (prefixRc !== 0) throw new Error('Could not configure the private SQLite workspace path.');
     removeWorkspace(Module);
     Module.FS.mkdirTree(WORKSPACE);
+    Module.FS.mkdirTree('/fleditor');
+    try {
     for (const rawDir of (project.dirs || [])) {
       const dir = normalizePath(rawDir);
       Module.FS.mkdirTree(WORKSPACE + '/' + dir);
+      Module.FS.mkdirTree('/fleditor/' + dir);
     }
     let loaded = 0;
     for (const record of records) {
@@ -91,24 +102,44 @@
       const bytes = await storage.readSqliteDatabaseFile(project.projectId, path);
       const target = absolutePath(path);
       const slash = target.lastIndexOf('/');
-      if (slash > WORKSPACE.length) Module.FS.mkdirTree(target.slice(0, slash));
+      if (slash > WORKSPACE.length) {
+        const parent = target.slice(0, slash);
+        Module.FS.mkdirTree(parent);
+        Module.FS.mkdirTree('/fleditor/' + path.slice(0, path.lastIndexOf('/')));
+      }
       Module.FS.writeFile(target, bytes);
+      const registerRc = Module.ccall('flat_dbsl_register_project_path', 'number', ['string'], [path]);
+      if (registerRc !== 0) throw new Error('Could not register SQLite project path: ' + path);
       loaded++;
     }
-    const prefixRc = Module.ccall('flat_dbsl_set_path_prefix', 'number', ['string'], [WORKSPACE + '/']);
-    if (prefixRc !== 0) throw new Error('Could not configure the private SQLite workspace path.');
     return { projectId: project.projectId, loaded, workspace: WORKSPACE };
+    } catch (error) {
+      try { Module.ccall('flat_dbsl_set_path_prefix', 'number', ['string'], ['']); } catch (_e) {}
+      try { Module.ccall('flat_dbsl_clear_project_paths', 'number', [], []); } catch (_e) {}
+      removeWorkspace(Module);
+      throw error;
+    }
   }
 
   async function persist(Module, project, storage) {
     requireProject(project);
     requireRuntime(Module);
     if (!storage || typeof storage.createSqliteDatabaseFile !== 'function' ||
-        typeof storage.writeSqliteDatabaseFile !== 'function') {
+        typeof storage.writeSqliteDatabaseFile !== 'function' || typeof storage.deleteFile !== 'function') {
       throw new Error('IndexedDB adapter does not support SQLite project assets.');
     }
     await storage.open();
     const files = listWorkspaceFiles(Module);
+    const present = new Set(files);
+    const records = await storage.listSqliteDatabaseFiles(project.projectId);
+    const removed = [];
+    for (const record of records) {
+      const path = normalizePath(record.path);
+      if (present.has(path)) continue;
+      await storage.deleteFile(project.projectId, path);
+      removed.push(path);
+      delete project.files[path];
+    }
     const saved = [];
     for (const relative of files) {
       const path = normalizePath(relative);
@@ -134,9 +165,9 @@
         project.files[path] = P.bytesToProjectValueBinary(new Uint8Array(0));
       }
     }
-    if (saved.length) {
-      project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(saved)));
-      project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(saved)));
+    if (saved.length || removed.length) {
+      project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).filter(path => !removed.includes(path)).concat(saved)));
+      project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).filter(path => !removed.includes(path)).concat(saved)));
       const P = global.FleditorProject;
       if (P && typeof P.ensureParentDirs === 'function') {
         for (const path of saved) P.ensureParentDirs(project, path);
@@ -145,12 +176,13 @@
         await global.FleditorProjectStorage.persistProject(project, storage);
       }
     }
-    return { saved: saved.length, paths: saved };
+    return { saved: saved.length, removed: removed.length, paths: saved, removedPaths: removed };
   }
 
   function clearPathPrefix(Module) {
     if (!Module || typeof Module.ccall !== 'function' || typeof Module._flat_dbsl_set_path_prefix !== 'function') return;
     Module.ccall('flat_dbsl_set_path_prefix', 'number', ['string'], ['']);
+    if (typeof Module._flat_dbsl_clear_project_paths === 'function') Module.ccall('flat_dbsl_clear_project_paths', 'number', [], []);
   }
 
   global.FleditorDbslStorage = { WORKSPACE, prepare, persist, clearPathPrefix, listWorkspaceFiles };

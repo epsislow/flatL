@@ -4,9 +4,12 @@
 
 Stage835 implements explicit SQLite asset metadata and IndexedDB primitives;
 Stage836 adds the WASM runtime-boundary load/save bridge; Stage837 adds
-SQLite-aware Project Explorer operations and portable archive metadata. FlatL
-filesystem API interoperability and active-connection-aware rename/delete remain
-unfinished; this document does not claim the full design is complete.
+SQLite-aware Project Explorer operations and portable archive metadata; Stage838
+adds the `fs.*` WASM filesystem overlay for explicitly tagged SQLite project
+assets, including connection-aware remove and runtime-boundary metadata cleanup.
+The separate `file.*` handle API, full active-connection-aware Project Explorer
+rename/delete coordination, and `:mem:name` persistence remain unfinished; this
+document does not claim the full design is complete.
 
 ## Goals
 
@@ -191,3 +194,26 @@ Run only the relevant targeted test cases during implementation; do not run the 
 - Direct FlatL filesystem calls (`fs.read/write/rename/delete`) are not yet
   transparently routed to SQLite IndexedDB assets. Open database paths are not
   available as ordinary editor files. `:mem:name` persistence remains separate.
+
+
+## Stage838 implementation boundary
+
+- `flat_dbsl_runtime` maintains a bounded per-run registry of explicitly tagged
+  project database paths. Existing IndexedDB assets are registered before the
+  program starts; a successful relative `dbsl.open(path)` registers a newly
+  created project database path immediately.
+- In the WASM build with DBSL enabled, `fs.exists`, `fs.isFile`, `fs.listDir`,
+  `fs.mkdir` collision checks, and `fs.remove` resolve or enumerate these paths
+  against `/__flatl_sqlite__/`. The normal `/fleditor` MEMFS tree remains free of
+  SQLite payloads. Directories containing registered database assets are
+  represented in `/fleditor` and remain non-empty to `fs.remove`.
+- `fs.remove` refuses an open database with `fs.remove.busy`. Once the file is
+  removed from the private workspace, the runtime-boundary persistence pass
+  removes its IndexedDB metadata/payload and project stub. The path registry is
+  cleared after persistence.
+- The FLEditor startup order now hydrates ordinary MEMFS first and prepares the
+  SQLite workspace second, so workspace parent directories cannot be erased by
+  the generic MEMFS synchronization.
+- The separate `file.*` handle API is not routed to SQLite paths in this stage.
+  Direct file reads/writes, file-handle/DBSL mutual exclusion, and Project
+  Explorer mutations while active remain separate integration work.

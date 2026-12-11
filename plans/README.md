@@ -383,3 +383,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage836 — DBSL WASM SQLite runtime lifecycle bridge](stage836-dbsl-wasm-runtime-lifecycle.md): loads explicit SQLite project assets into a private synchronous WASM workspace before runs and persists database files back to IndexedDB at runtime boundaries, excluding SQLite payloads from generic Base64/MEMFS snapshots.
 
 - [Stage837 — DBSL SQLite-aware project operations and portable archives](stage837-dbsl-sqlite-project-operations.md): adds database-aware rename/copy/delete, real-byte download and ZIP export, explicit SQLite import, and version-2 archive metadata while retaining version-1 compatibility and never classifying by extension.
+
+- [Stage838 — DBSL WASM filesystem overlay for SQLite project assets](stage838-dbsl-wasm-filesystem-overlay.md): makes explicitly tagged databases visible to `fs.exists`, `fs.isFile`, `fs.listDir`, and safe `fs.remove` during a WASM run, then reconciles removed assets at the runtime boundary.

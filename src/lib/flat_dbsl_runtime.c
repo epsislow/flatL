@@ -2,9 +2,61 @@
 #include <limits.h>
 #include "flat_number.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#if defined(__EMSCRIPTEN__)
+#include <sys/stat.h>
+#endif
 
 static char flat_dbsl_path_prefix[1024];
+#if defined(__EMSCRIPTEN__)
+#define FLAT_DBSL_MAX_PROJECT_PATHS 2048
+static char *flat_dbsl_project_paths[FLAT_DBSL_MAX_PROJECT_PATHS];
+static size_t flat_dbsl_project_path_count;
+static char *flat_dbsl_open_paths[FLAT_DBSL_MAX_CONNECTIONS];
+
+static int flat_dbsl_normalize_project_path(const char *path, char *out, size_t out_sz) {
+ size_t n = 0;
+ const char *p = path;
+ if (!path || !out || out_sz < 2) return -1;
+ if (strncmp(p, "/fleditor/", 10) == 0) p += 10;
+ else if (strcmp(p, "/fleditor") == 0) p += 9;
+ else if (p[0] == '/') return -1;
+ while (*p) {
+  const char *start;
+  size_t part;
+  while (*p == '/') p++;
+  if (!*p) break;
+  start = p;
+  while (*p && *p != '/') p++;
+  part = (size_t)(p - start);
+  if (part == 1 && start[0] == '.') continue;
+  if (part == 2 && start[0] == '.' && start[1] == '.') return -1;
+  if (part == 0 || part >= FLAT_DBSL_PROJECT_PATH_NAME_MAX || n + part + (n ? 1 : 0) >= out_sz) return -1;
+  if (n) out[n++] = '/';
+  memcpy(out + n, start, part);
+  n += part;
+ }
+ out[n] = 0;
+ return n ? 0 : -1;
+}
+
+static int flat_dbsl_project_path_index(const char *path) {
+ char normalized[4096];
+ size_t i;
+ if (flat_dbsl_normalize_project_path(path, normalized, sizeof(normalized)) != 0) return -1;
+ for (i = 0; i < flat_dbsl_project_path_count; i++)
+  if (strcmp(flat_dbsl_project_paths[i], normalized) == 0) return (int)i;
+ return -1;
+}
+
+static int flat_dbsl_project_file_exists(const char *relative) {
+ char absolute[4096];
+ struct stat st;
+ int n = snprintf(absolute, sizeof(absolute), "%s%s", flat_dbsl_path_prefix, relative);
+ return n > 0 && (size_t)n < sizeof(absolute) && stat(absolute, &st) == 0 && S_ISREG(st.st_mode);
+}
+#endif
 int flat_dbsl_set_path_prefix(const char *prefix) {
  size_t n = prefix ? strlen(prefix) : 0;
  if (n >= sizeof(flat_dbsl_path_prefix)) return -1;
@@ -12,6 +64,139 @@ int flat_dbsl_set_path_prefix(const char *prefix) {
  if (n) memcpy(flat_dbsl_path_prefix, prefix, n);
  flat_dbsl_path_prefix[n] = 0;
  return 0;
+}
+int flat_dbsl_clear_project_paths(void) {
+#if defined(__EMSCRIPTEN__)
+ size_t i;
+ for (i = 0; i < flat_dbsl_project_path_count; i++) free(flat_dbsl_project_paths[i]);
+ memset(flat_dbsl_project_paths, 0, sizeof(flat_dbsl_project_paths));
+ flat_dbsl_project_path_count = 0;
+#endif
+ return 0;
+}
+
+int flat_dbsl_register_project_path(const char *path) {
+#if defined(__EMSCRIPTEN__)
+ char normalized[4096];
+ char *copy;
+ if (flat_dbsl_normalize_project_path(path, normalized, sizeof(normalized)) != 0) return -1;
+ if (flat_dbsl_project_path_index(normalized) >= 0) return 0;
+ if (flat_dbsl_project_path_count >= FLAT_DBSL_MAX_PROJECT_PATHS) return -2;
+ copy = (char *)malloc(strlen(normalized) + 1);
+ if (!copy) return -3;
+ strcpy(copy, normalized);
+ flat_dbsl_project_paths[flat_dbsl_project_path_count++] = copy;
+#else
+ (void)path;
+#endif
+ return 0;
+}
+
+int flat_dbsl_unregister_project_path(const char *path) {
+#if defined(__EMSCRIPTEN__)
+ char normalized[4096];
+ int index;
+ size_t i;
+ if (flat_dbsl_normalize_project_path(path, normalized, sizeof(normalized)) != 0) return -1;
+ if (flat_dbsl_project_path_is_open(normalized)) return -2;
+ index = flat_dbsl_project_path_index(normalized);
+ if (index < 0) return 0;
+ free(flat_dbsl_project_paths[index]);
+ for (i = (size_t)index + 1; i < flat_dbsl_project_path_count; i++)
+  flat_dbsl_project_paths[i - 1] = flat_dbsl_project_paths[i];
+ flat_dbsl_project_paths[--flat_dbsl_project_path_count] = NULL;
+#else
+ (void)path;
+#endif
+ return 0;
+}
+
+int flat_dbsl_resolve_project_path(const char *path, char *out, size_t out_sz) {
+#if defined(__EMSCRIPTEN__)
+ char normalized[4096];
+ int n;
+ if (!out || !out_sz) return -1;
+ if (flat_dbsl_normalize_project_path(path, normalized, sizeof(normalized)) != 0 ||
+     flat_dbsl_project_path_index(normalized) < 0) return 0;
+ n = snprintf(out, out_sz, "%s%s", flat_dbsl_path_prefix, normalized);
+ if (n < 0 || (size_t)n >= out_sz) return -1;
+ return 1;
+#else
+ (void)path; (void)out; (void)out_sz;
+ return 0;
+#endif
+}
+
+int flat_dbsl_project_path_is_open(const char *path) {
+#if defined(__EMSCRIPTEN__)
+ char normalized[4096];
+ int i;
+ if (flat_dbsl_normalize_project_path(path, normalized, sizeof(normalized)) != 0) return 0;
+ for (i = 0; i < FLAT_DBSL_MAX_CONNECTIONS; i++)
+  if (flat_dbsl_open_paths[i] && strcmp(flat_dbsl_open_paths[i], normalized) == 0) return 1;
+#else
+ (void)path;
+#endif
+ return 0;
+}
+
+int flat_dbsl_project_fs_merge_dir(const char *path,
+                                   char names[][FLAT_DBSL_PROJECT_PATH_NAME_MAX],
+                                   int max, int *out_n) {
+#if defined(__EMSCRIPTEN__)
+ char directory[4096];
+ size_t i;
+ int count;
+ if (!names || !out_n || max <= 0 || *out_n < 0 || *out_n > max) return -1;
+ count = *out_n;
+ if (path && (!path[0] || strcmp(path, ".") == 0 || strcmp(path, "/fleditor") == 0 || strcmp(path, "/fleditor/") == 0)) directory[0] = 0;
+ else if (flat_dbsl_normalize_project_path(path, directory, sizeof(directory)) != 0) return -1;
+ for (i = 0; i < flat_dbsl_project_path_count; i++) {
+  const char *relative = flat_dbsl_project_paths[i];
+  const char *tail;
+  char name[FLAT_DBSL_PROJECT_PATH_NAME_MAX];
+  size_t len, j;
+  int duplicate = 0;
+  if (!flat_dbsl_project_file_exists(relative)) continue;
+  if (directory[0]) {
+   size_t dlen = strlen(directory);
+   if (strncmp(relative, directory, dlen) != 0 || relative[dlen] != '/') continue;
+   tail = relative + dlen + 1;
+  } else tail = relative;
+  if (!*tail) continue;
+  len = strcspn(tail, "/");
+  if (!len || len >= sizeof(name)) continue;
+  memcpy(name, tail, len); name[len] = 0;
+  for (j = 0; j < (size_t)count; j++) if (strcmp(names[j], name) == 0) { duplicate = 1; break; }
+  if (duplicate) continue;
+  if (count >= max) return -2;
+  strcpy(names[count++], name);
+ }
+ *out_n = count;
+ return 0;
+#else
+ (void)path; (void)names; (void)max;
+ return out_n ? 0 : -1;
+#endif
+}
+
+int flat_dbsl_project_dir_has_children(const char *path) {
+#if defined(__EMSCRIPTEN__)
+ char directory[4096];
+ size_t i;
+ if (path && (!path[0] || strcmp(path, ".") == 0 || strcmp(path, "/fleditor") == 0 || strcmp(path, "/fleditor/") == 0)) directory[0] = 0;
+ else if (flat_dbsl_normalize_project_path(path, directory, sizeof(directory)) != 0) return 0;
+ for (i = 0; i < flat_dbsl_project_path_count; i++) {
+  const char *relative = flat_dbsl_project_paths[i];
+  if (!flat_dbsl_project_file_exists(relative)) continue;
+  if (!directory[0]) return 1;
+  if (strncmp(relative, directory, strlen(directory)) == 0 && relative[strlen(directory)] == '/') return 1;
+ }
+ return 0;
+#else
+ (void)path;
+ return 0;
+#endif
 }
 #if defined(__EMSCRIPTEN__)
 static int flat_dbsl_resolve_path(const char *path, char *out, size_t out_sz) {
@@ -43,39 +228,104 @@ void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt) {
  }
  for (i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if (rt->entries[i].db) {
   sqlite3_close_v2(rt->entries[i].db); rt->entries[i].db=NULL; rt->entries[i].id=0;
+#if defined(__EMSCRIPTEN__)
+  free(flat_dbsl_open_paths[i]); flat_dbsl_open_paths[i]=NULL;
+#endif
  }
 }
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz) {
  int i, rc; sqlite3 *db=NULL; uint32_t id;
- if (!rt || !path || !out_id || !path[0]) return -1;
 #if defined(__EMSCRIPTEN__)
  char resolved_path[4096];
+ char normalized_project_path[4096];
+ char *open_project_path = NULL;
+ int registered_here = 0;
  const char *open_path = path;
+#endif
+ if (!rt || !path || !out_id || !path[0]) return -1;
+#if defined(__EMSCRIPTEN__)
  if (flat_dbsl_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
   if (err && err_sz) snprintf(err, err_sz, "dbsl.path.invalid");
   return -1;
  }
  open_path = resolved_path;
+ if (path[0] != '/' && path[0] != ':') {
+  if (flat_dbsl_normalize_project_path(path, normalized_project_path, sizeof(normalized_project_path)) != 0) {
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.project-path.invalid");
+   return -1;
+  }
+  if (flat_dbsl_project_path_index(normalized_project_path) < 0) {
+   if (flat_dbsl_register_project_path(normalized_project_path) != 0) {
+    if (err && err_sz) snprintf(err, err_sz, "dbsl.project-path.limit");
+    return -1;
+   }
+   registered_here = 1;
+  }
+  open_project_path = (char *)malloc(strlen(normalized_project_path) + 1);
+  if (!open_project_path) {
+   if (registered_here) (void)flat_dbsl_unregister_project_path(normalized_project_path);
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.project-path.memory");
+   return -1;
+  }
+  strcpy(open_project_path, normalized_project_path);
+ }
+ /* New project databases may be created in a directory made by fs.mkdir(). */
+ {
+  char parent[4096];
+  size_t j, n = strlen(open_path);
+  if (n < sizeof(parent)) {
+   memcpy(parent, open_path, n + 1);
+   for (j = n; j > 0; j--) if (parent[j - 1] == '/') { parent[j - 1] = 0; break; }
+   if (j > 0) {
+    char *q;
+    for (q = parent + 1; *q; q++) if (*q == '/') { *q = 0; (void)mkdir(parent, 0755); *q = '/'; }
+    (void)mkdir(parent, 0755);
+   }
+  }
+ }
 #else
  const char *open_path = path;
 #endif
  for (i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if (!rt->entries[i].db) break;
- if (i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.connections.limit"); return -1; }
- #if defined(__EMSCRIPTEN__)
+ if (i==FLAT_DBSL_MAX_CONNECTIONS) {
+#if defined(__EMSCRIPTEN__)
+  free(open_project_path);
+  if (registered_here) (void)flat_dbsl_unregister_project_path(normalized_project_path);
+#endif
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.connections.limit");
+  return -1;
+ }
+#if defined(__EMSCRIPTEN__)
  rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,NULL);
 #else
  rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
 #endif
- if (rc!=SQLITE_OK) { if(err&&err_sz) snprintf(err,err_sz,"%s",db?sqlite3_errmsg(db):sqlite3_errstr(rc)); if(db) sqlite3_close_v2(db); return -1; }
+ if (rc!=SQLITE_OK) {
+  if(err&&err_sz) snprintf(err,err_sz,"%s",db?sqlite3_errmsg(db):sqlite3_errstr(rc));
+  if(db) sqlite3_close_v2(db);
+#if defined(__EMSCRIPTEN__)
+  free(open_project_path);
+  if (registered_here) (void)flat_dbsl_unregister_project_path(normalized_project_path);
+#endif
+  return -1;
+ }
  id=rt->next_id++; if (!id) id=rt->next_id++;
+#if defined(__EMSCRIPTEN__)
+ flat_dbsl_open_paths[i] = open_project_path;
+#endif
  rt->entries[i].id=id; rt->entries[i].db=db; *out_id=id; return 0;
 }
+
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz) {
  int i,rc; if(!rt||!id) return -1;
  for(i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if(rt->entries[i].id==id && rt->entries[i].db) break;
  if(i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.invalid-handle"); return -1; }
  rc=sqlite3_close(rt->entries[i].db); if(rc!=SQLITE_OK) { if(err&&err_sz) snprintf(err,err_sz,"%s",sqlite3_errstr(rc)); return -1; }
- rt->entries[i].db=NULL; rt->entries[i].id=0; return 0;
+ rt->entries[i].db=NULL; rt->entries[i].id=0;
+#if defined(__EMSCRIPTEN__)
+ free(flat_dbsl_open_paths[i]); flat_dbsl_open_paths[i]=NULL;
+#endif
+ return 0;
 }
 
 static FlatDbslEntry *flat_dbsl_find_db(FlatDbslRuntime *rt, uint32_t id) {

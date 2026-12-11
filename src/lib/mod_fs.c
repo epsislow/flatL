@@ -3,6 +3,9 @@
 #include "flat_native_util.h"
 #include "flat_fs.h"
 #include "flat_value.h"
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+#include "flat_dbsl_runtime.h"
+#endif
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +16,34 @@ static int fs_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && why) snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", why);
     return -1;
 }
+
+
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+static const char *fs_resolve_project_path(const char *path, char resolved[4096]) {
+    int rc = flat_dbsl_resolve_project_path(path, resolved, 4096);
+    return rc == 1 ? resolved : path;
+}
+
+static int fs_is_project_sqlite_path(const char *path, char resolved[4096]) {
+    return flat_dbsl_resolve_project_path(path, resolved, 4096) == 1;
+}
+
+static int fs_merge_sqlite_names(const char *path, char names[][FLAT_FS_NAME_MAX], int *count) {
+    int i, j;
+    if (flat_dbsl_project_fs_merge_dir(path, names, FLAT_FS_LIST_MAX, count) != 0) return -1;
+    for (i = 0; i < *count; i++) {
+        for (j = i + 1; j < *count; j++) {
+            if (strcmp(names[j], names[i]) < 0) {
+                char tmp[FLAT_FS_NAME_MAX];
+                memcpy(tmp, names[i], sizeof(tmp));
+                memcpy(names[i], names[j], sizeof(tmp));
+                memcpy(names[j], tmp, sizeof(tmp));
+            }
+        }
+    }
+    return 0;
+}
+#endif
 
 static int fs_ok(FlatNativeCtx *ctx) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_OK;
@@ -79,7 +110,14 @@ int flat_native_fs_exists(FlatNativeCtx *ctx) {
     int yes;
     if (unary_path(ctx, &p, &len, "fs.exists.args", "fs.exists.empty", "fs.exists.memory") != 0)
         return -1;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        char resolved[4096];
+        yes = flat_fs_exists(fs_resolve_project_path(p, resolved));
+    }
+#else
     yes = flat_fs_exists(p);
+#endif
     free(p);
     fs_ok(ctx);
     return flat_value_set_bool(ctx->out, yes ? 1 : 0);
@@ -91,7 +129,14 @@ int flat_native_fs_is_file(FlatNativeCtx *ctx) {
     int yes;
     if (unary_path(ctx, &p, &len, "fs.isFile.args", "fs.isFile.empty", "fs.isFile.memory") != 0)
         return -1;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        char resolved[4096];
+        yes = flat_fs_is_file(fs_resolve_project_path(p, resolved));
+    }
+#else
     yes = flat_fs_is_file(p);
+#endif
     free(p);
     fs_ok(ctx);
     return flat_value_set_bool(ctx->out, yes ? 1 : 0);
@@ -103,7 +148,14 @@ int flat_native_fs_is_dir(FlatNativeCtx *ctx) {
     int yes;
     if (unary_path(ctx, &p, &len, "fs.isDir.args", "fs.isDir.empty", "fs.isDir.memory") != 0)
         return -1;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        char resolved[4096];
+        yes = flat_fs_is_dir(fs_resolve_project_path(p, resolved));
+    }
+#else
     yes = flat_fs_is_dir(p);
+#endif
     free(p);
     fs_ok(ctx);
     return flat_value_set_bool(ctx->out, yes ? 1 : 0);
@@ -115,6 +167,15 @@ int flat_native_fs_mkdir(FlatNativeCtx *ctx) {
     const char *why = NULL;
     if (unary_path(ctx, &p, &len, "fs.mkdir.args", "fs.mkdir.empty", "fs.mkdir.memory") != 0)
         return -1;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        char resolved[4096];
+        if (fs_is_project_sqlite_path(p, resolved)) {
+            free(p);
+            return fs_fail(ctx, "fs.mkdir.exists");
+        }
+    }
+#endif
     if (flat_fs_mkdir(p, &why) != 0) {
         free(p);
         return fs_fail(ctx, why ? why : "fs.mkdir");
@@ -131,10 +192,36 @@ int flat_native_fs_remove(FlatNativeCtx *ctx) {
     const char *why = NULL;
     if (unary_path(ctx, &p, &len, "fs.remove.args", "fs.remove.empty", "fs.remove.memory") != 0)
         return -1;
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    {
+        char resolved[4096];
+        if (fs_is_project_sqlite_path(p, resolved)) {
+            if (flat_dbsl_project_path_is_open(p)) {
+                free(p);
+                return fs_fail(ctx, "fs.remove.busy");
+            }
+            if (flat_fs_remove(resolved, &why) != 0) {
+                free(p);
+                return fs_fail(ctx, why ? why : "fs.remove");
+            }
+            (void)flat_dbsl_unregister_project_path(p);
+        } else {
+            if (flat_dbsl_project_dir_has_children(p)) {
+                free(p);
+                return fs_fail(ctx, "fs.remove.not_empty");
+            }
+            if (flat_fs_remove(p, &why) != 0) {
+                free(p);
+                return fs_fail(ctx, why ? why : "fs.remove");
+            }
+        }
+    }
+#else
     if (flat_fs_remove(p, &why) != 0) {
         free(p);
         return fs_fail(ctx, why ? why : "fs.remove");
     }
+#endif
     free(p);
     fs_ok(ctx);
     if (ctx->out) flat_value_set_null(ctx->out);
@@ -156,6 +243,12 @@ int flat_native_fs_list_dir(FlatNativeCtx *ctx) {
         free(p);
         return fs_fail(ctx, why ? why : "fs.listDir");
     }
+#if defined(__EMSCRIPTEN__) && defined(FLAT_WITH_DBSL) && FLAT_WITH_DBSL
+    if (fs_merge_sqlite_names(p, names, &n) != 0) {
+        free(p);
+        return fs_fail(ctx, "fs.listDir.limit");
+    }
+#endif
     free(p);
     if (n == 0) {
         if (flat_list_empty(ctx->coll, ctx->pool, &list_id) != 0)
