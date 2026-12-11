@@ -1,0 +1,10 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  ~ dbsl.prepare(db, 'SELEC broken SQL') -> badStmt
+    io.outln(panicIsExt())
+    io.outln(panicExtErrSource())
+    io.outln(panicExtErrCode())
+    io.outln(panicExtError())
+  dbsl.close(db)
+  OK

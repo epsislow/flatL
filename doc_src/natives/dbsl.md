@@ -35,6 +35,7 @@ Opens a database and returns its connection handle.
 - In FLEditor WASM, relative paths are resolved inside the private project SQLite workspace. Project database bytes are loaded from and saved to IndexedDB around a Run.
 - In FLEditor, `:memory:` is transient and is not persisted between Runs.
 - Opening a registered project SQLite path while a `file.*` handle owns that path fails with `dbsl.path.busy`.
+- If SQLite itself cannot open the path, the generic external error state records its diagnostic and primary/extended result codes. Path validation and project-workspace errors remain ordinary DBSl failures.
 
 ```flatl
 use native dbsl
@@ -56,8 +57,8 @@ db = dbsl.open('inventory.sqlite')
 Closes the connection identified by `db` and returns `true` on success.
 
 - Finalize every prepared statement belonging to the connection before closing it.
-- SQLite can reject a close while statements remain active.
-- Closing an invalid or already-closed handle causes a native panic.
+- SQLite can reject a close while statements remain active; this SQLite `BUSY` failure populates the generic external error state with its diagnostic and result codes.
+- Closing an invalid or already-closed handle causes a native panic without being mislabeled as a SQLite error.
 - Any connection still open when its VM terminates is closed automatically; explicit close is still recommended for predictable resource lifetime.
 
 ```flatl
@@ -69,7 +70,7 @@ dbsl.close(db)
 
 Executes SQL that does not need row-by-row results and returns `true` on success.
 
-Use it for schema statements and commands such as `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and transaction statements. One call may contain multiple SQL statements. SQL errors and constraint violations cause a native panic containing SQLite's error message.
+Use it for schema statements and commands such as `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`, and transaction statements. One call may contain multiple SQL statements. SQL errors and constraint violations cause a native panic containing SQLite's error message. SQLite-originated failures also populate the generic external error state.
 
 ```flatl
 db = dbsl.open(':memory:')
@@ -86,7 +87,7 @@ Use `prepare` and `bind` instead of concatenating program-supplied values into S
 
 DBSl failures are reported through the normal native panic mechanism. Without a modifier, a failing operation raises a PANIC with the FlatL operation as its reason. With `~`, the failure becomes logical failure and transfers to the associated indented `#or` handler (or explicit `#or` target).
 
-For SQLite-originated `dbsl.exec` failures, DBSl also records a task-local external error. The generic `panic` accessors expose the full message, provider (`sqlite3`), primary SQLite result code, and extended result code. The details remain available inside the `~` handler. See [External errors — `panicExt*`](../PANIC_EXTERNAL_ERRORS.md) for the complete API and lifecycle.
+For SQLite-originated failures from `dbsl.open`, `dbsl.close`, `dbsl.exec`, `dbsl.prepare`, `dbsl.bind`, `dbsl.step`, `dbsl.column`, and `dbsl.finalize`, DBSl also records a task-local external error when SQLite reports a non-OK result code. The generic `panic` accessors expose the message, provider (`sqlite3`), primary SQLite result code, and extended result code. The details remain available inside the `~` handler. FlatL argument, handle, type, and column-conversion errors remain ordinary DBSl native failures; they are not mislabeled as SQLite errors. See [External errors — `panicExt*`](../PANIC_EXTERNAL_ERRORS.md) for the complete API and lifecycle.
 
 ```flatl
 use native dbsl
@@ -112,6 +113,7 @@ Compiles exactly one SQL statement and returns a statement handle.
 
 - Use it for parameterized statements and queries that return rows.
 - Multiple SQL statements in one `prepare` call are rejected. Use `exec` for a batch of statements that does not need row results.
+- SQLite syntax/compile failures populate the generic external error state, including SQLite's primary and extended result codes.
 - A statement must be finalized with `dbsl.finalize(stmt)` before its connection can be explicitly closed.
 - Statements still active when the VM terminates are finalized automatically.
 
@@ -154,7 +156,7 @@ Advances the prepared statement and returns a BOOL.
 - `false`: the statement reached `SQLITE_DONE`; there are no more rows.
 - For an `INSERT`, `UPDATE`, or `DELETE`, a successful step normally returns `false` because those statements do not produce result rows (unless they use a row-producing clause such as `RETURNING`).
 - Call `step` again to advance to the next row. Completion does not implicitly reset the statement.
-- SQLite execution errors cause a native panic.
+- SQLite execution errors cause a native panic and populate the generic external error state, including SQLite's primary and extended result codes.
 
 ```flatl
 stmt = dbsl.prepare(db, 'SELECT 7')
@@ -194,6 +196,7 @@ Finalizes a prepared statement, releases its SQLite resources, and returns `true
 
 - Finalize statements when they are no longer needed, including after a query has returned all rows.
 - Finalizing does not commit or roll back a transaction.
+- If SQLite returns an error from finalization (for example, propagating an earlier statement execution error), the generic external error state is populated from the connection's SQLite diagnostic.
 - Reusing an invalid or already-finalized statement handle causes a native panic.
 - VM teardown automatically finalizes statements that remain active.
 

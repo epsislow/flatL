@@ -1,0 +1,13 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, 'SELECT 1')
+  ~ dbsl.close(db)
+    io.outln(panicIsExt())
+    io.outln(panicExtErrSource())
+    io.outln(panicExtErrCode())
+    io.outln(panicExtErrCode2())
+    io.outln(panicExtError())
+  ? dbsl.finalize(stmt)
+  dbsl.close(db)
+  OK

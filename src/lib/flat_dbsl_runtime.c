@@ -278,6 +278,7 @@ void flat_dbsl_runtime_destroy(FlatDbslRuntime *rt) {
 }
 int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char *err, unsigned long err_sz) {
  int i, rc; sqlite3 *db=NULL; uint32_t id;
+ if (rt) { rt->last_error_valid = 0; rt->last_error_message[0] = 0; rt->last_error_code = SQLITE_OK; rt->last_error_extended_code = SQLITE_OK; }
 #if defined(__EMSCRIPTEN__)
  char resolved_path[4096];
  char normalized_project_path[4096];
@@ -380,7 +381,15 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
  rc=sqlite3_open_v2(open_path,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,NULL);
 #endif
  if (rc!=SQLITE_OK) {
-  if(err&&err_sz) snprintf(err,err_sz,"%s",db?sqlite3_errmsg(db):sqlite3_errstr(rc));
+  const char *sqlite_message = db ? sqlite3_errmsg(db) : sqlite3_errstr(rc);
+  if (rt) {
+   rt->last_error_valid = 1;
+   rt->last_error_code = db ? sqlite3_errcode(db) : rc;
+   rt->last_error_extended_code = db ? sqlite3_extended_errcode(db) : rc;
+   snprintf(rt->last_error_message, sizeof(rt->last_error_message), "%s",
+            sqlite_message && sqlite_message[0] ? sqlite_message : sqlite3_errstr(rc));
+  }
+  if(err&&err_sz) snprintf(err,err_sz,"%s",sqlite_message ? sqlite_message : sqlite3_errstr(rc));
   if(db) sqlite3_close_v2(db);
 #if defined(__EMSCRIPTEN__)
   free(open_project_path);
@@ -397,9 +406,20 @@ int flat_dbsl_open(FlatDbslRuntime *rt, const char *path, uint32_t *out_id, char
 
 int flat_dbsl_close(FlatDbslRuntime *rt, uint32_t id, char *err, unsigned long err_sz) {
  int i,rc; if(!rt||!id) return -1;
+ rt->last_error_valid = 0; rt->last_error_message[0] = 0;
+ rt->last_error_code = SQLITE_OK; rt->last_error_extended_code = SQLITE_OK;
  for(i=0;i<FLAT_DBSL_MAX_CONNECTIONS;i++) if(rt->entries[i].id==id && rt->entries[i].db) break;
  if(i==FLAT_DBSL_MAX_CONNECTIONS) { if(err&&err_sz) snprintf(err,err_sz,"dbsl.invalid-handle"); return -1; }
- rc=sqlite3_close(rt->entries[i].db); if(rc!=SQLITE_OK) { if(err&&err_sz) snprintf(err,err_sz,"%s",sqlite3_errstr(rc)); return -1; }
+ rc=sqlite3_close(rt->entries[i].db); if(rc!=SQLITE_OK) {
+  sqlite3 *db = rt->entries[i].db;
+  rt->last_error_valid = 1;
+  rt->last_error_code = db ? sqlite3_errcode(db) : rc;
+  rt->last_error_extended_code = db ? sqlite3_extended_errcode(db) : rc;
+  snprintf(rt->last_error_message, sizeof(rt->last_error_message), "%s",
+           db ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
+  if(err&&err_sz) snprintf(err,err_sz,"%s",rt->last_error_message);
+  return -1;
+ }
  rt->entries[i].db=NULL; rt->entries[i].id=0;
 #if defined(__EMSCRIPTEN__)
  free(flat_dbsl_open_paths[i]); flat_dbsl_open_paths[i]=NULL;
@@ -474,6 +494,13 @@ int flat_dbsl_column(FlatDbslRuntime *rt,uint32_t stmt_id,int index,FlatValue *o
   case SQLITE_TEXT: data=sqlite3_column_text(e->stmt,index);n=sqlite3_column_bytes(e->stmt,index);break;
   case SQLITE_BLOB: data=sqlite3_column_blob(e->stmt,index);n=sqlite3_column_bytes(e->stmt,index);break;
   default: if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.type");return -1;
+ }
+ if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
+  int db_rc = sqlite3_errcode(sqlite3_db_handle(e->stmt));
+  if (db_rc != SQLITE_OK && db_rc != SQLITE_ROW && db_rc != SQLITE_DONE) {
+   if (err && err_sz) snprintf(err, err_sz, "%s", sqlite3_errmsg(sqlite3_db_handle(e->stmt)));
+   return -1;
+  }
  }
  if(n<0||(!data&&n)){if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.data");return -1;}
  if((size_t)n<=FLAT_INLINE_STR_MAX)return flat_value_set_str_inline(out,data?(const char*)data:"",(size_t)n);

@@ -14,6 +14,11 @@ typedef struct FlatDbslRuntime {
     FlatDbslStatementEntry statements[FLAT_DBSL_MAX_STATEMENTS];
     uint32_t next_id;
     uint32_t next_statement_id;
+    /* Last diagnostic produced directly by SQLite open/close operations. */
+    char last_error_message[1024];
+    int last_error_code;
+    int last_error_extended_code;
+    int last_error_valid;
 } FlatDbslRuntime;
 void flat_dbsl_runtime_init(FlatDbslRuntime *rt);
 /* WASM host hook: prefix relative project paths with a private DB workspace. */

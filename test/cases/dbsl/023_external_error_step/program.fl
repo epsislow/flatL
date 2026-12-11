@@ -1,0 +1,14 @@
+use native dbsl
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (email TEXT UNIQUE)')
+  dbsl.exec(db, "INSERT INTO users VALUES ('same@example.test')")
+  stmt = dbsl.prepare(db, 'INSERT INTO users VALUES (?)')
+  dbsl.bind(stmt, 1, 'same@example.test')
+  ~ dbsl.step(stmt) -> row
+    io.outln(panicIsExt())
+    io.outln(panicExtErrSource())
+    io.outln(panicExtErrCode())
+    io.outln(panicExtErrCode2())
+    io.outln(panicExtError())
+  OK

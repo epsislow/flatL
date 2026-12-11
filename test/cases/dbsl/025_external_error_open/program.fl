@@ -1,0 +1,9 @@
+use native dbsl
+#main
+  ~ dbsl.open('/') -> db
+    io.outln(panicIsExt())
+    io.outln(panicExtErrSource())
+    io.outln(panicExtErrCode())
+    io.outln(panicExtErrCode2())
+    io.outln(panicExtError())
+  OK

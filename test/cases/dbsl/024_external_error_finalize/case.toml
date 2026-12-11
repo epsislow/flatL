@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 24
+desc = "SQLite finalize propagates a statement execution error into the generic external error"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "2067"
