@@ -5216,6 +5216,12 @@
         if (hydrated.hydrated) {
           console.info('[storage] hydrated IndexedDB-backed project files:', hydrated.hydrated);
         }
+        if (globalThis.FleditorDbslStorage && typeof globalThis.FleditorDbslStorage.recoverProject === 'function') {
+          const recovered = await globalThis.FleditorDbslStorage.recoverProject(project, storageAdapter);
+          if (recovered.recovered) {
+            console.info('[storage] recovered pending SQLite project commits:', recovered.recovered);
+          }
+        }
         await globalThis.FleditorProjectStorage.persistProject(project, storageAdapter);
       }
     } catch (storageError) {

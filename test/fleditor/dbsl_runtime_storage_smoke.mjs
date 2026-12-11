@@ -19,7 +19,8 @@ context.FleditorProject = {
   ensureParentDirs(project, path) { project.dirs = Array.from(new Set([...(project.dirs || []), path.split('/').slice(0, -1).join('/')].filter(Boolean))); }
 };
 let persisted = 0;
-context.FleditorProjectStorage = { async persistProject() { persisted++; } };
+let failPersist = false;
+context.FleditorProjectStorage = { async persistProject() { if (failPersist) throw new Error('simulated project model persist failure'); persisted++; } };
 
 const encoder = new TextEncoder();
 const sqliteBytes = (marker = 1) => {
@@ -74,6 +75,7 @@ const FS = {
 };
 
 const payloads = new Map([['data/orders.db', sqliteBytes(7)], ['data/remove.sqlite', sqliteBytes(5)]]);
+const pendingCommits = [];
 const metadata = new Map([['data/orders.db', { projectId: 'p1', path: 'data/orders.db', storage: 'indexeddb', storageId: 's1', kind: 'sqlite' }], ['data/remove.sqlite', { projectId: 'p1', path: 'data/remove.sqlite', storage: 'indexeddb', storageId: 's2', kind: 'sqlite' }]]);
 const storage = {
   async open() {},
@@ -116,7 +118,20 @@ const storage = {
     for (const path of deletes) {
       if (metadata.has(path)) { metadata.delete(path); payloads.delete(path); removed.push(path); }
     }
-    return { saved: stagedWrites.map(item => item.path), removed };
+    const commitId = 'commit-' + (pendingCommits.length + 1);
+    pendingCommits.push({ commitId, savedPaths: stagedWrites.map(item => item.path), removedPaths: removed.slice() });
+    return { saved: stagedWrites.map(item => item.path), removed, commitId };
+  },
+  async listPendingSqliteDatabaseCommits(projectId) {
+    assert.equal(projectId, 'p1');
+    return pendingCommits.map(item => ({ ...item, savedPaths: item.savedPaths.slice(), removedPaths: item.removedPaths.slice() }));
+  },
+  async acknowledgeSqliteDatabaseCommits(projectId, commitIds) {
+    assert.equal(projectId, 'p1');
+    const selected = new Set(commitIds);
+    const before = pendingCommits.length;
+    for (let i = pendingCommits.length - 1; i >= 0; i--) if (selected.has(pendingCommits[i].commitId)) pendingCommits.splice(i, 1);
+    return before - pendingCommits.length;
   },
 };
 const calls = [];
@@ -165,6 +180,7 @@ assert.equal(project.files['new.db'], 'binary:');
 assert.ok(project.indexedDbPaths.includes('new.db'));
 assert.ok(!project.indexedDbPaths.includes('data/remove.sqlite'));
 assert.equal(persisted, 1, 'new SQLite database assets must be added to the project index');
+assert.equal(pendingCommits.length, 0, 'successful project-index persistence acknowledges its SQLite journal');
 
 const filesBeforeFailedCommit = { ...project.files };
 const metadataBeforeFailedCommit = new Map(metadata);
@@ -177,6 +193,47 @@ assert.deepEqual(project.files, filesBeforeFailedCommit, 'failed SQLite commit d
 assert.deepEqual([...metadata.keys()].sort(), [...metadataBeforeFailedCommit.keys()].sort(), 'failed SQLite commit leaves metadata unchanged');
 assert.deepEqual([...payloads.keys()].sort(), [...payloadsBeforeFailedCommit.keys()].sort(), 'failed SQLite commit leaves payload records unchanged');
 assert.equal(persisted, 1, 'failed SQLite commit must not persist a changed project index');
+
+// Simulate the cross-store failure: IndexedDB commits, but the project-model
+// save fails. A stale project snapshot must be repaired from the durable journal.
+const staleProject = {
+  projectId: project.projectId,
+  files: { ...project.files },
+  indexedDbPaths: (project.indexedDbPaths || []).filter(path => path !== 'data/orders.db'),
+  sqliteDatabasePaths: [],
+  dirs: (project.dirs || []).slice()
+};
+files.delete('/__flatl_sqlite__/data/orders.db');
+FS.writeFile('/__flatl_sqlite__/failure.db', sqliteBytes(17));
+failPersist = true;
+await assert.rejects(() => api.persist(Module, project, storage), /simulated project model persist failure/);
+failPersist = false;
+assert.equal(pendingCommits.length, 1, 'journal remains after project-model persistence failure');
+assert.equal(metadata.has('data/orders.db'), false, 'SQLite payload transaction already committed its deletion');
+assert.equal(metadata.has('failure.db'), true, 'SQLite payload transaction already committed its creation');
+failPersist = true;
+await assert.rejects(() => api.recoverProject(staleProject, storage), /simulated project model persist failure/);
+assert.equal(pendingCommits.length, 1, 'a failed recovery save must retain the journal for a later retry');
+failPersist = false;
+const recovered = await api.recoverProject(staleProject, storage);
+assert.equal(recovered.recovered, 1);
+assert.equal(recovered.acknowledged, 1);
+assert.equal(Object.hasOwn(staleProject.files, 'data/orders.db'), false, 'recovery removes stale deleted SQLite project stubs');
+assert.equal(staleProject.files['failure.db'], 'binary:', 'recovery creates the missing SQLite project stub');
+assert.ok(staleProject.indexedDbPaths.includes('failure.db'));
+assert.ok(!staleProject.indexedDbPaths.includes('data/orders.db'));
+assert.equal(pendingCommits.length, 0, 'recovery acknowledges journal only after project persistence succeeds');
+assert.equal(persisted, 2, 'recovery persists the reconciled project model');
+
+// A path may be claimed by a newer project-backed file before a delayed
+// recovery runs; the journal must not delete that replacement.
+metadata.set('reused.db', { projectId: 'p1', path: 'reused.db', storage: 'project' });
+staleProject.files['reused.db'] = 'new project-backed content';
+pendingCommits.push({ commitId: 'commit-reused-path', savedPaths: [], removedPaths: ['reused.db'] });
+const reusedRecovery = await api.recoverProject(staleProject, storage);
+assert.equal(reusedRecovery.recovered, 1);
+assert.equal(staleProject.files['reused.db'], 'new project-backed content');
+assert.equal(pendingCommits.length, 0);
 api.clearPathPrefix(Module);
 assert.deepEqual(calls.slice(-2), [['flat_dbsl_set_path_prefix', ''], ['flat_dbsl_clear_project_paths']]);
 

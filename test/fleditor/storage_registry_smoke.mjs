@@ -93,7 +93,7 @@ class FakeTransaction {
 
 class FakeDatabase {
   constructor(name) {
-    this.name = name; this.stores = new Map();
+    this.name = name; this.version = 0; this.stores = new Map();
     this.readwriteTail = Promise.resolve();
     this.objectStoreNames = { contains: value => this.stores.has(value) };
   }
@@ -117,14 +117,13 @@ class FakeDatabase {
 
 class FakeIndexedDB {
   constructor() { this.databases = new Map(); }
-  open(name) {
+  open(name, version = 1) {
     const request = { result: null, error: null };
     setTimeout(() => {
       let db = this.databases.get(name);
-      const isNew = !db;
       if (!db) { db = new FakeDatabase(name); this.databases.set(name, db); }
       request.result = db;
-      if (isNew) request.onupgradeneeded?.();
+      if (db.version < version) { db.version = version; request.onupgradeneeded?.(); }
       request.onsuccess?.();
     }, 0);
     return request;
@@ -226,6 +225,13 @@ const atomicResult = await storage.commitSqliteDatabaseFiles('project-A', [
 ], ['atomic/removed.db']);
 assert.deepEqual(atomicResult.saved, ['atomic/existing.db', 'atomic/new.db']);
 assert.deepEqual(atomicResult.removed, ['atomic/removed.db']);
+assert.ok(atomicResult.commitId, 'SQLite payload commit must create a durable project-index recovery journal');
+const pendingSqliteCommits = await storage.listPendingSqliteDatabaseCommits('project-A');
+assert.equal(pendingSqliteCommits.some(item => item.commitId === atomicResult.commitId &&
+  item.savedPaths.includes('atomic/new.db') && item.removedPaths.includes('atomic/removed.db')), true);
+assert.equal(await storage.acknowledgeSqliteDatabaseCommits('project-A', [atomicResult.commitId]), 1);
+assert.equal((await storage.listPendingSqliteDatabaseCommits('project-A')).some(item => item.commitId === atomicResult.commitId), false,
+  'successfully persisted project-index commits can be acknowledged');
 assert.equal((await storage.getMetadata('project-A', 'atomic/existing.db')).storageId, atomicExisting.storageId,
   'atomic updates preserve the existing SQLite storage identity');
 assert.equal((await storage.getMetadata('project-A', 'atomic/new.db')).kind, 'sqlite');
@@ -420,8 +426,35 @@ assert.equal(await storage.deleteOrphanPayload('project-C', 'project-C\0' + malf
   'malformed unreferenced payload can be deleted only through the explicit orphan-delete API');
 
 const deleted = await storage.deleteProject('project-A');
-assert.deepEqual(deleted, { metadata: 6, payloads: 6 });
+assert.deepEqual(deleted, { metadata: 6, payloads: 6, pendingCommits: 0 });
 assert.equal((await storage.getMetadata('project-B', 'data/orders.db')).storageId, b.storageId);
 
 storage.close();
+// Existing version-1 storage databases upgrade in place without losing records.
+const migrationIdb = new FakeIndexedDB();
+const legacyDb = new FakeDatabase('stage842-migration-test');
+legacyDb.version = 1;
+const legacyMeta = legacyDb.createObjectStore('fileMetadata', { keyPath: 'id' });
+legacyMeta.createIndex('byProject', 'projectId', { unique: false });
+const legacyPayloadStore = legacyDb.createObjectStore('filePayloads', { keyPath: 'id' });
+legacyPayloadStore.createIndex('byProject', 'projectId', { unique: false });
+legacyPayloadStore.createIndex('byStorageId', ['projectId', 'storageId'], { unique: true });
+legacyDb.stores.get('fileMetadata').records.set('migration-project\0legacy.txt', {
+  id: 'migration-project\0legacy.txt', projectId: 'migration-project', path: 'legacy.txt',
+  storage: 'indexeddb', storageId: 'legacy-storage'
+});
+legacyDb.stores.get('filePayloads').records.set('migration-project\0legacy-storage', {
+  id: 'migration-project\0legacy-storage', projectId: 'migration-project',
+  storageId: 'legacy-storage', path: 'legacy.txt', bytes: new Uint8Array([7, 8, 9])
+});
+migrationIdb.databases.set('stage842-migration-test', legacyDb);
+const upgradedStorage = new api.IndexedDbFileStorage({
+  indexedDB: migrationIdb, version: 2, databaseName: 'stage842-migration-test',
+  crypto: { randomUUID: () => 'upgraded-id', subtle: globalThis.crypto.subtle }
+});
+await upgradedStorage.open();
+assert.deepEqual(Array.from(await upgradedStorage.readFile('migration-project', 'legacy.txt')), [7, 8, 9],
+  'version-1 IndexedDB payloads survive the Stage842 journal-store migration');
+assert.ok(upgradedStorage.db.objectStoreNames.contains('sqliteProjectCommits'));
+
 console.log('PASS: Stage837 transactional mixed-backend batch deletion and imported SQLite identity + Stage835 explicit SQLite IndexedDB asset metadata plus Stage834 serialized concurrent orphan restore/delete races and Stage831 payload path synchronization and orphan inspect/restore/delete plus Stage830 transactional recovery, Stage829 audit and Stage824 registry create/read/write/rename/copy/delete and project isolation');

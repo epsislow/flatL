@@ -8,9 +8,10 @@
   'use strict';
 
   const DB_NAME = 'flatl-fleditor-storage';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const META_STORE = 'fileMetadata';
   const PAYLOAD_STORE = 'filePayloads';
+  const SQLITE_COMMIT_STORE = 'sqliteProjectCommits';
 
   function normalizePath(raw) {
     if (typeof raw !== 'string' || !raw.trim()) return '';
@@ -135,6 +136,10 @@
             const store = db.createObjectStore(PAYLOAD_STORE, { keyPath: 'id' });
             store.createIndex('byProject', 'projectId', { unique: false });
             store.createIndex('byStorageId', ['projectId', 'storageId'], { unique: true });
+          }
+          if (!db.objectStoreNames.contains(SQLITE_COMMIT_STORE)) {
+            const store = db.createObjectStore(SQLITE_COMMIT_STORE, { keyPath: 'id' });
+            store.createIndex('byProject', 'projectId', { unique: false });
           }
         };
         request.onsuccess = () => {
@@ -517,12 +522,13 @@
       for (const path of deletePaths) {
         if (writePaths.has(path)) throw new Error('SQLite path cannot be written and deleted in the same commit: ' + path);
       }
-      if (!writeRecords.length && !deletePaths.length) return { saved: [], removed: [] };
+      if (!writeRecords.length && !deletePaths.length) return { saved: [], removed: [], commitId: null };
 
       const db = this._requireOpen();
-      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE, SQLITE_COMMIT_STORE], 'readwrite');
       const metaStore = tx.objectStore(META_STORE);
       const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const commitStore = tx.objectStore(SQLITE_COMMIT_STORE);
       const done = transactionDone(tx);
       try {
         const paths = [...writeRecords.map(item => item.path), ...deletePaths];
@@ -575,11 +581,62 @@
           payloadStore.delete(payloadKey(pid, meta.storageId));
           removed.push(path);
         }
+        const commitId = makeStorageId(this.crypto);
+        commitStore.put({
+          id: pid + '\u0000' + commitId,
+          projectId: pid,
+          commitId,
+          createdAt: Date.now(),
+          savedPaths: saved.slice(),
+          removedPaths: removed.slice()
+        });
         await done;
-        return { saved, removed };
+        return { saved, removed, commitId };
       } catch (error) {
         try { tx.abort(); } catch (_e) { /* transaction may already have completed */ }
         try { await done; } catch (_e) { /* preserve original failure */ }
+        throw error;
+      }
+    }
+
+    async listPendingSqliteDatabaseCommits(projectId) {
+      const pid = requireProjectId(projectId);
+      const db = this._requireOpen();
+      const tx = db.transaction(SQLITE_COMMIT_STORE, 'readonly');
+      const records = await requestResult(tx.objectStore(SQLITE_COMMIT_STORE).index('byProject').getAll(pid));
+      await transactionDone(tx);
+      return records.filter(record => record && record.projectId === pid && typeof record.commitId === 'string')
+        .map(record => ({
+          commitId: record.commitId,
+          createdAt: record.createdAt,
+          savedPaths: Array.isArray(record.savedPaths) ? record.savedPaths.slice() : [],
+          removedPaths: Array.isArray(record.removedPaths) ? record.removedPaths.slice() : []
+        })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    }
+
+    async acknowledgeSqliteDatabaseCommits(projectId, commitIds) {
+      const pid = requireProjectId(projectId);
+      const ids = Array.from(new Set((Array.isArray(commitIds) ? commitIds : []).filter(id => typeof id === 'string' && id)));
+      if (!ids.length) return 0;
+      const db = this._requireOpen();
+      const tx = db.transaction(SQLITE_COMMIT_STORE, 'readwrite');
+      const store = tx.objectStore(SQLITE_COMMIT_STORE);
+      const done = transactionDone(tx);
+      let removed = 0;
+      try {
+        const records = await Promise.all(ids.map(id => requestResult(store.get(pid + '\u0000' + id))));
+        for (let i = 0; i < records.length; i++) {
+          const record = records[i];
+          if (record && record.projectId === pid && record.commitId === ids[i]) {
+            store.delete(record.id);
+            removed++;
+          }
+        }
+        await done;
+        return removed;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may have completed */ }
+        try { await done; } catch (_e) { /* preserve original error */ }
         throw error;
       }
     }
@@ -941,15 +998,18 @@
     async deleteProject(projectId) {
       const pid = requireProjectId(projectId);
       const db = this._requireOpen();
-      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE, SQLITE_COMMIT_STORE], 'readwrite');
       const metaStore = tx.objectStore(META_STORE);
       const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const commitStore = tx.objectStore(SQLITE_COMMIT_STORE);
       const metaRecords = await requestResult(metaStore.index('byProject').getAll(pid));
       const payloadRecords = await requestResult(payloadStore.index('byProject').getAll(pid));
+      const commitRecords = await requestResult(commitStore.index('byProject').getAll(pid));
       for (const record of metaRecords) metaStore.delete(record.id);
       for (const record of payloadRecords) payloadStore.delete(record.id);
+      for (const record of commitRecords) commitStore.delete(record.id);
       await transactionDone(tx);
-      return { metadata: metaRecords.length, payloads: payloadRecords.length };
+      return { metadata: metaRecords.length, payloads: payloadRecords.length, pendingCommits: commitRecords.length };
     }
   }
 

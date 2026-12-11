@@ -243,3 +243,10 @@ is not replaced.
 classification. Native behavior remains unchanged.
 - Project Explorer rename/delete coordination with an active run, a synchronous
 IndexedDB VFS, and `:mem:name` persistence remain out of scope.
+
+
+## Stage842 implementation boundary
+
+- SQLite workspace commits now include a durable journal entry in the same IndexedDB transaction as metadata and payload updates. The journal remains pending until the separate FLEditor project-model save succeeds.
+- Startup recovery reconciles journaled paths against authoritative SQLite metadata, recreates missing project-tree stubs, removes stale deleted-database stubs, preserves newer path owners, persists the repaired project model, and then acknowledges the journal. Failed project saves or recovery attempts leave the journal available for retry.
+- IndexedDB schema version 1 upgrades in place to version 2 without replacing existing metadata or payload records. The project model and IndexedDB are still separate persistence systems; no cross-store atomicity, OPFS, or cross-tab locking is claimed.

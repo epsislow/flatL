@@ -391,3 +391,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage840 — Project Explorer Runtime Coordination](stage840-project-explorer-runtime-coordination.md)
 
 - [Stage841 — SQLite Workspace Atomic Persistence](stage841-sqlite-workspace-atomic-persistence.md): commits all SQLite workspace writes, creates and removals in one IndexedDB transaction, preserving prior payloads on failure.
+- [Stage842 — SQLite Project Storage Recovery and Consistency](stage842-sqlite-project-storage-recovery.md): journals SQLite metadata/payload commits atomically and reconciles the separate FLEditor project index after interrupted persistence.

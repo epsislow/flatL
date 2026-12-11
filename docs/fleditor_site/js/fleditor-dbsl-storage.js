@@ -124,8 +124,9 @@
   async function persist(Module, project, storage) {
     requireProject(project);
     requireRuntime(Module);
-    if (!storage || typeof storage.commitSqliteDatabaseFiles !== 'function') {
-      throw new Error('IndexedDB adapter does not support atomic SQLite workspace commits.');
+    if (!storage || typeof storage.commitSqliteDatabaseFiles !== 'function' ||
+        typeof storage.acknowledgeSqliteDatabaseCommits !== 'function') {
+      throw new Error('IndexedDB adapter does not support journaled atomic SQLite workspace commits.');
     }
     await storage.open();
     const files = listWorkspaceFiles(Module);
@@ -151,6 +152,7 @@
     const committed = await storage.commitSqliteDatabaseFiles(project.projectId, writes, removed);
     const saved = committed.saved || [];
     const removedPaths = committed.removed || [];
+    let recoveryPending = false;
     for (const path of removedPaths) delete project.files[path];
     for (const path of saved) {
       if (!Object.prototype.hasOwnProperty.call(project.files, path)) {
@@ -169,11 +171,103 @@
       if (P && typeof P.ensureParentDirs === 'function') {
         for (const path of saved) P.ensureParentDirs(project, path);
       }
-      if (global.FleditorProjectStorage && typeof global.FleditorProjectStorage.persistProject === 'function') {
-        await global.FleditorProjectStorage.persistProject(project, storage);
+      if (!global.FleditorProjectStorage || typeof global.FleditorProjectStorage.persistProject !== 'function') {
+        throw new Error('FLEditor project storage cannot persist the SQLite project index.');
+      }
+      // The SQLite payload transaction also writes a durable recovery record.
+      // Keep that record until the separate project model save has succeeded.
+      await global.FleditorProjectStorage.persistProject(project, storage);
+      if (committed.commitId) {
+        try {
+          await storage.acknowledgeSqliteDatabaseCommits(project.projectId, [committed.commitId]);
+        } catch (_ackError) {
+          // A leftover journal entry is safe: startup reconciliation is idempotent.
+          recoveryPending = true;
+        }
       }
     }
-    return { saved: saved.length, removed: removedPaths.length, paths: saved, removedPaths };
+    return { saved: saved.length, removed: removedPaths.length, paths: saved, removedPaths, recoveryPending };
+  }
+
+  async function recoverProject(project, storage) {
+    requireProject(project);
+    if (!storage || typeof storage.listPendingSqliteDatabaseCommits !== 'function' ||
+        typeof storage.acknowledgeSqliteDatabaseCommits !== 'function') {
+      throw new Error('IndexedDB adapter does not support SQLite project recovery journals.');
+    }
+    await storage.open();
+    const pending = await storage.listPendingSqliteDatabaseCommits(project.projectId);
+    if (!pending.length) return { recovered: 0, commits: 0, saved: 0, removed: 0 };
+
+    const affected = new Set();
+    for (const commit of pending) {
+      for (const path of commit.savedPaths || []) affected.add(normalizePath(path));
+      for (const path of commit.removedPaths || []) affected.add(normalizePath(path));
+    }
+    const currentRecords = await storage.listSqliteDatabaseFiles(project.projectId);
+    const indexedPaths = new Set((project.indexedDbPaths || []).map(normalizePath).filter(Boolean));
+    const sqlitePaths = new Set();
+    let saved = 0;
+    let removed = 0;
+    const P = global.FleditorProject;
+
+    for (const path of affected) {
+      const meta = await storage.getMetadata(project.projectId, path);
+      if (meta && meta.storage === 'indexeddb' && meta.kind === 'sqlite') {
+        if (!P || typeof P.bytesToProjectValueBinary !== 'function') {
+          throw new Error('FLEditor project model cannot create a SQLite project-file stub.');
+        }
+        if (!Object.prototype.hasOwnProperty.call(project.files, path)) {
+          project.files[path] = P.bytesToProjectValueBinary(new Uint8Array(0));
+          saved++;
+        }
+        indexedPaths.add(path);
+        sqlitePaths.add(path);
+        if (P && typeof P.ensureParentDirs === 'function') P.ensureParentDirs(project, path);
+      } else if (!meta) {
+        // The journal proves this path participated in a SQLite commit. Since
+        // no newer metadata owns it, remove any stale project-model stub even
+        // if hydration already rebuilt indexedDbPaths without the deleted path.
+        if (Object.prototype.hasOwnProperty.call(project.files, path)) {
+          delete project.files[path];
+          removed++;
+        }
+        indexedPaths.delete(path);
+      } else if (meta.storage === 'indexeddb') {
+        // The path has since been reused by a generic IndexedDB file.
+        indexedPaths.add(path);
+      } else {
+        // A project-backed file now owns this path; preserve its payload.
+        indexedPaths.delete(path);
+      }
+    }
+
+    // Keep unrelated IndexedDB files indexed and rebuild the SQLite subset
+    // from authoritative metadata, not from stale project-model state.
+    for (const record of currentRecords) {
+      const path = normalizePath(record.path);
+      indexedPaths.add(path);
+      sqlitePaths.add(path);
+      if (!Object.prototype.hasOwnProperty.call(project.files, path)) {
+        if (!P || typeof P.bytesToProjectValueBinary !== 'function') {
+          throw new Error('FLEditor project model cannot create a SQLite project-file stub.');
+        }
+        project.files[path] = P.bytesToProjectValueBinary(new Uint8Array(0));
+        saved++;
+      }
+      if (P && typeof P.ensureParentDirs === 'function') P.ensureParentDirs(project, path);
+    }
+    project.indexedDbPaths = Array.from(indexedPaths);
+    project.sqliteDatabasePaths = Array.from(sqlitePaths);
+
+    if (!global.FleditorProjectStorage || typeof global.FleditorProjectStorage.persistProject !== 'function') {
+      throw new Error('FLEditor project storage cannot persist a recovered SQLite project index.');
+    }
+    // Do not acknowledge until this separate durable project save succeeds.
+    await global.FleditorProjectStorage.persistProject(project, storage);
+    const acknowledged = await storage.acknowledgeSqliteDatabaseCommits(project.projectId,
+      pending.map(commit => commit.commitId));
+    return { recovered: pending.length, commits: pending.length, saved, removed, acknowledged };
   }
 
   function clearPathPrefix(Module) {
@@ -182,5 +276,5 @@
     if (typeof Module._flat_dbsl_clear_project_paths === 'function') Module.ccall('flat_dbsl_clear_project_paths', 'number', [], []);
   }
 
-  global.FleditorDbslStorage = { WORKSPACE, prepare, persist, clearPathPrefix, listWorkspaceFiles };
+  global.FleditorDbslStorage = { WORKSPACE, prepare, persist, recoverProject, clearPathPrefix, listWorkspaceFiles };
 })(typeof window !== 'undefined' ? window : globalThis);
