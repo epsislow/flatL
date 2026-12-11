@@ -270,7 +270,7 @@ assert.equal(await recoveryStorage.getMetadata('rollback-project', 'rollback.txt
 assert.equal(rollbackProject.files['rollback.txt'], 'keep me');
 
 // Stage831: facade restores an orphan into an explicitly chosen path without changing storage identity.
-const orphanProject = { projectId: 'orphan-project', openPath: 'main.fl', files: { 'main.fl': '#main\n  OK\n' }, indexedDbPaths: [], dirs: [] };
+const orphanProject = { projectId: 'orphan-project', openPath: 'main.fl', files: { 'main.fl': '#main\n  OK\n' }, indexedDbPaths: ['legacy/indexed.bin'], dirs: ['existing-dir'] };
 const orphanBytes = new Uint8Array([0, 1, 2, 255]);
 let orphanReferenced = false;
 const orphanStorage = {
@@ -300,6 +300,9 @@ await assert.rejects(() => S.restoreOrphanPayload(orphanProject, orphanStorage, 
 P.saveProject = saveBeforeOrphanRestore;
 assert.equal(orphanReferenced, false, 'failed project persistence detaches metadata but keeps orphan payload');
 assert.equal(Object.hasOwn(orphanProject.files, 'recovered/new.bin'), false);
+assert.deepEqual(orphanProject.indexedDbPaths, ['legacy/indexed.bin'], 'failed restore restores the exact prior IndexedDB path index');
+assert.deepEqual(orphanProject.dirs, ['existing-dir'], 'failed restore removes parent directories created during the attempt');
+assert.deepEqual(Object.keys(orphanProject.files).sort(), ['main.fl'], 'failed restore leaves the project file map unchanged');
 const orphanRestored = await S.restoreOrphanPayload(orphanProject, orphanStorage, 'orphan-id', 'recovered/new.bin');
 assert.equal(orphanRestored.storageId, 'orphan-id');
 assert.equal(orphanReferenced, true);
@@ -308,4 +311,4 @@ assert.deepEqual(Array.from(orphanProject.indexedDbPaths), ['recovered/new.bin']
 const orphanPersisted = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
 assert.equal(Object.hasOwn(orphanPersisted.files, 'recovered/new.bin'), false, 'restored IndexedDB bytes stay out of localStorage project payload');
 
-console.log('PASS: Stage831 orphan facade restore plus Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');
+console.log('PASS: Stage833 exact in-memory rollback after failed orphan restore plus Stage831 orphan facade restore and Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');

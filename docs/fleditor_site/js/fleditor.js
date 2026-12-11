@@ -3403,24 +3403,17 @@
   function renderStorageRecoverySection() {
     if (!storageRecoverySection) return;
     function formatRecoveryBytes(value) {
-      if (!Number.isFinite(value) || value < 0) return 'Unknown size';
+      if (!Number.isFinite(value)) return 'Unknown size';
       if (value < 1024) return value + ' B';
       if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
-      return (value / (1024 * 1024)).toFixed(2) + ' MB';
+      if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB';
+      return (value / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
     }
     const token = ++storageRecoveryRenderToken;
     const itemsEl = document.getElementById('storageRecoveryItems');
     const countEl = document.getElementById('storageRecoveryCount');
     const toggle = document.getElementById('storageRecoveryToggle');
-    if (toggle && toggle.dataset.bound !== '1') {
-      toggle.dataset.bound = '1';
-      toggle.addEventListener('click', function () {
-        const expanded = toggle.getAttribute('aria-expanded') === 'true';
-        toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-        if (itemsEl) itemsEl.hidden = expanded;
-      });
-    }
-    if (!storageAdapter || !project || !project.projectId || !globalThis.FleditorProjectStorage) {
+    if (!itemsEl || !countEl || !toggle || !project || !storageAdapter || !globalThis.FleditorProjectStorage) {
       storageRecoverySection.hidden = true;
       return;
     }
@@ -3435,106 +3428,31 @@
         item.className = 'fleditor-storage-recovery-item';
         const title = document.createElement('strong');
         const payloadSuffix = String(orphan.payloadId || '').split('\u0000').pop();
-        const path = orphan.path || ('orphan-' + (orphan.storageId || payloadSuffix || 'payload') + '.bin');
-        const name = path.split('/').pop() || path;
-        title.textContent = name;
+        const filename = orphan.path ? orphan.path.split('/').pop() :
+          ('orphan-' + (orphan.storageId || payloadSuffix || 'payload') + '.bin');
+        title.textContent = filename;
+        item.appendChild(title);
         const detail = document.createElement('small');
         detail.textContent = (orphan.path || 'Original path unavailable') + ' · ' +
           (orphan.size == null ? 'Unknown size' : formatRecoveryBytes(orphan.size));
-        item.appendChild(title);
         item.appendChild(detail);
         const state = document.createElement('span');
-        state.className = orphan.restorable ? 'fleditor-storage-recovery-warning' : 'fleditor-storage-recovery-warning';
+        state.className = 'fleditor-storage-recovery-warning';
         state.textContent = orphan.restorable ? (orphan.path ? 'Orphan' : 'Orphan · choose path') : 'Needs inspection';
         item.appendChild(state);
         const actions = document.createElement('div');
         actions.className = 'fleditor-storage-recovery-actions';
         const inspectBtn = document.createElement('button');
-        inspectBtn.type = 'button'; inspectBtn.textContent = 'Inspect';
-        inspectBtn.addEventListener('click', async function () {
-          inspectBtn.disabled = true;
-          try {
-            const info = await globalThis.FleditorProjectStorage.inspectOrphanPayload(project, storageAdapter, orphan.payloadId);
-            const hashLabel = info.sha256 || (info.hashStatus === 'skipped-size-limit'
-              ? 'Skipped (payload exceeds 64 MiB)' : 'Unavailable in this browser');
-            let message = 'Path: ' + (info.path || 'Unavailable') + '\nSize: ' + (info.size == null ? 'Invalid' : formatRecoveryBytes(info.size)) +
-              '\nSignature: ' + info.signature + '\nSHA-256: ' + hashLabel +
-              '\nPayload key: ' + (info.keyValid ? 'valid' : 'mismatch') +
-              '\n\nHex preview (first 128 bytes):\n' + (info.hexPreview || '(unavailable)');
-            if (info.textPreview) message += '\n\nUTF-8 sample (first 256 bytes):\n' + info.textPreview;
-            if (!info.validBytes) message += '\n\nThis payload has an invalid byte representation and cannot be restored.';
-            await showAlert(message, 'Orphan payload inspection');
-          } catch (error) {
-            await showAlert('Could not inspect orphan payload: ' + (error.message || error), 'Storage Recovery');
-          } finally { inspectBtn.disabled = false; }
+        inspectBtn.type = 'button'; inspectBtn.textContent = 'Inspect / recover';
+        inspectBtn.addEventListener('click', function () {
+          openStorageRecoveryDialog(orphan, formatRecoveryBytes);
         });
         actions.appendChild(inspectBtn);
-        const exportBtn = document.createElement('button');
-        exportBtn.type = 'button'; exportBtn.textContent = 'Export';
-        exportBtn.addEventListener('click', async function () {
-          exportBtn.disabled = true;
-          try {
-            const info = await globalThis.FleditorProjectStorage.inspectOrphanPayload(project, storageAdapter, orphan.payloadId);
-            if (!info.validBytes) throw new Error('Payload bytes are invalid; export is unavailable.');
-            const payloadSuffix = String(info.payloadId || '').split('\u0000').pop();
-            const suggested = (info.path && info.path.split('/').pop()) || ('orphan-' + (info.storageId || payloadSuffix || 'payload') + '.bin');
-            const filename = globalThis.prompt('Filename for the exported original payload:', suggested);
-            if (filename == null || !filename.trim()) return;
-            const blob = new Blob([info.bytes], { type: 'application/octet-stream' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url; link.download = filename.trim();
-            document.body.appendChild(link); link.click(); link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-          } catch (error) {
-            await showAlert('Could not export orphan payload: ' + (error.message || error), 'Storage Recovery');
-          } finally { exportBtn.disabled = false; }
-        });
-        actions.appendChild(exportBtn);
-        if (orphan.restorable) {
-          const restoreBtn = document.createElement('button');
-          restoreBtn.type = 'button'; restoreBtn.textContent = 'Restore';
-          restoreBtn.addEventListener('click', async function () {
-            const destination = globalThis.prompt('Restore this IndexedDB file at this project path:', orphan.path || '');
-            if (destination == null || !destination.trim()) return;
-            const ok = await askProjectConfirm('Restore orphan payload',
-              'Restore the existing payload as an IndexedDB-backed project file at "' + destination.trim() + '"? An existing file or metadata entry will not be overwritten.',
-              'Restore file');
-            if (!ok) return;
-            restoreBtn.disabled = true;
-            try {
-              await globalThis.FleditorProjectStorage.restoreOrphanPayload(project, storageAdapter, orphan.storageId, destination);
-              renderFileTree();
-              updateProjectExportCount();
-              await showAlert('Payload restored at ' + destination.trim() + '. The original storageId and bytes were retained.', 'Storage Recovery');
-            } catch (error) {
-              await showAlert('Could not restore orphan payload: ' + (error.message || error), 'Storage Recovery');
-            } finally { restoreBtn.disabled = false; }
-          });
-          actions.appendChild(restoreBtn);
-        }
-        const deleteBtn = document.createElement('button');
-        deleteBtn.type = 'button'; deleteBtn.textContent = 'Delete';
-        deleteBtn.addEventListener('click', async function () {
-          const ok = await askProjectConfirm('Delete orphan payload permanently',
-            'Permanently delete this unreferenced IndexedDB payload? Its bytes cannot be recovered after deletion. This does not delete a normal project file.',
-            'Delete permanently');
-          if (!ok) return;
-          deleteBtn.disabled = true;
-          try {
-            await globalThis.FleditorProjectStorage.deleteOrphanPayload(project, storageAdapter, orphan.payloadId);
-            renderStorageRecoverySection();
-            await showAlert('Orphan payload deleted permanently.', 'Storage Recovery');
-          } catch (error) {
-            await showAlert('Could not delete orphan payload: ' + (error.message || error), 'Storage Recovery');
-          } finally { deleteBtn.disabled = false; }
-        });
-        actions.appendChild(deleteBtn);
         item.appendChild(actions);
         if (orphan.issues.length) {
           const issue = document.createElement('small');
           issue.textContent = orphan.restorable
-            ? 'Note: original path unavailable; choose a destination during restore.'
+            ? 'Original path unavailable; choose a destination during restore.'
             : 'Not restorable: ' + orphan.issues.join(', ');
           item.appendChild(issue);
         }
@@ -3543,6 +3461,126 @@
     }).catch(function () {
       if (token === storageRecoveryRenderToken) storageRecoverySection.hidden = true;
     });
+  }
+
+  async function openStorageRecoveryDialog(orphan, formatRecoveryBytes) {
+    const dialog = document.getElementById('storageRecoveryDialog');
+    const summary = document.getElementById('storageRecoveryDialogSummary');
+    const details = document.getElementById('storageRecoveryDialogDetails');
+    const pathField = document.getElementById('storageRecoveryPathField');
+    const pathInput = document.getElementById('storageRecoveryPath');
+    const exportNameInput = document.getElementById('storageRecoveryExportName');
+    const exportNameField = document.getElementById('storageRecoveryExportNameField');
+    const status = document.getElementById('storageRecoveryDialogStatus');
+    const exportBtn = document.getElementById('storageRecoveryExportBtn');
+    const restoreBtn = document.getElementById('storageRecoveryRestoreBtn');
+    const deleteBtn = document.getElementById('storageRecoveryDeleteBtn');
+    const closeBtn = document.getElementById('storageRecoveryCloseBtn');
+    if (!dialog || !summary || !details || !pathField || !pathInput || !exportNameInput ||
+        !exportNameField || !status || !exportBtn || !restoreBtn || !deleteBtn || !closeBtn) return;
+
+    try {
+      const service = globalThis.FleditorProjectStorage;
+      const info = await service.inspectOrphanPayload(project, storageAdapter, orphan.payloadId);
+      const filename = (info.path && info.path.split('/').pop()) ||
+        ('orphan-' + (info.storageId || String(info.payloadId || '').split('\u0000').pop() || 'payload') + '.bin');
+      summary.textContent = filename + ' · ' + (info.size == null ? 'Invalid byte payload' : formatRecoveryBytes(info.size));
+      const hashLabel = info.sha256 || (info.hashStatus === 'skipped-size-limit'
+        ? 'Skipped (payload exceeds 64 MiB)' : 'Unavailable in this browser');
+      let detailText = 'Original path: ' + (info.path || 'Unavailable') +
+        '\nStorage ID: ' + (info.storageId || 'Invalid / missing') +
+        '\nPayload key: ' + (info.keyValid ? 'valid' : 'mismatch') +
+        '\nByte representation: ' + (info.validBytes ? 'valid' : 'invalid') +
+        '\nDetected signature: ' + info.signature +
+        '\nSHA-256: ' + hashLabel +
+        '\n\nHex preview (first 128 bytes):\n' + (info.hexPreview || '(unavailable)');
+      if (info.textPreview) detailText += '\n\nUTF-8 sample (first 256 bytes):\n' + info.textPreview;
+      if (!info.validBytes) detailText += '\n\nThis payload cannot be exported or restored because its byte representation is invalid.';
+      details.textContent = detailText;
+      const canRestore = !!orphan.restorable && info.validBytes && info.keyValid;
+      pathInput.value = info.path || '';
+      pathField.hidden = !canRestore;
+      exportNameInput.value = filename;
+      exportNameField.hidden = !info.validBytes;
+      exportBtn.disabled = !info.validBytes;
+      restoreBtn.hidden = !canRestore;
+      restoreBtn.disabled = !canRestore;
+      deleteBtn.disabled = false;
+      status.textContent = canRestore
+        ? 'The payload is not currently linked to file metadata. No changes have been made.'
+        : 'This payload is not safe to restore. You may inspect it, export valid bytes, or delete it explicitly.';
+      dialog.showModal();
+      if (canRestore) pathInput.focus();
+
+      closeBtn.onclick = function () { dialog.close(); };
+      exportBtn.onclick = function () {
+        if (!info.validBytes) return;
+        const requestedName = exportNameInput.value.trim();
+        if (!requestedName) {
+          status.textContent = 'Enter a filename before exporting.';
+          exportNameInput.focus();
+          return;
+        }
+        const blob = new Blob([info.bytes], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = requestedName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        status.textContent = 'Original payload bytes exported without modification.';
+      };
+      restoreBtn.onclick = async function () {
+        const destination = pathInput.value.trim();
+        if (!destination) {
+          status.textContent = 'Enter a project-relative destination path.';
+          pathInput.focus();
+          return;
+        }
+        dialog.close();
+        const confirmed = await askProjectConfirm('Restore orphan payload',
+          'Restore the existing payload as an IndexedDB-backed project file at "' + destination + '"? Existing files and metadata will not be overwritten.',
+          'Restore file');
+        if (!confirmed) {
+          dialog.showModal();
+          return;
+        }
+        restoreBtn.disabled = true;
+        try {
+          await globalThis.FleditorProjectStorage.restoreOrphanPayload(project, storageAdapter, orphan.storageId, destination);
+          renderFileTree();
+          updateProjectExportCount();
+          renderStorageRecoverySection();
+          await showAlert('Payload restored at ' + destination + '. The original storageId and bytes were retained.', 'Storage Recovery');
+        } catch (error) {
+          await showAlert('Could not restore orphan payload: ' + (error.message || error), 'Storage Recovery');
+          dialog.showModal();
+        } finally { restoreBtn.disabled = false; }
+      };
+      deleteBtn.onclick = async function () {
+        dialog.close();
+        const confirmed = await askProjectConfirm('Delete orphan payload permanently',
+          'Permanently delete this unreferenced IndexedDB payload? Its bytes cannot be recovered after deletion. This does not delete a normal project file.',
+          'Delete permanently');
+        if (!confirmed) {
+          dialog.showModal();
+          return;
+        }
+        deleteBtn.disabled = true;
+        try {
+          await globalThis.FleditorProjectStorage.deleteOrphanPayload(project, storageAdapter, orphan.payloadId);
+          renderStorageRecoverySection();
+          await showAlert('Orphan payload deleted permanently.', 'Storage Recovery');
+        } catch (error) {
+          await showAlert('Could not delete orphan payload: ' + (error.message || error), 'Storage Recovery');
+          dialog.showModal();
+        } finally { deleteBtn.disabled = false; }
+      };
+    } catch (error) {
+      await showAlert('Could not inspect orphan payload: ' + (error.message || error), 'Storage Recovery');
+    }
   }
 
   function renderFileTree() {

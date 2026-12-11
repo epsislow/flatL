@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=storage-recovery-1">
+  <link rel="stylesheet" href="css/fleditor.css?v=storage-recovery-2">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-2">
 </head>
@@ -443,6 +443,26 @@
           <button type="button" id="projectRestoreBtn" class="fleditor-io-btn">Restore starter project</button>
         </div>
       </section>
+    </div>
+  </dialog>
+  <dialog id="storageRecoveryDialog" class="fleditor-io-modal fleditor-storage-recovery-dialog" aria-labelledby="storageRecoveryDialogTitle">
+    <div class="fleditor-io-form">
+      <h2 id="storageRecoveryDialogTitle" class="fleditor-io-title">Orphan payload</h2>
+      <p id="storageRecoveryDialogSummary" class="fleditor-io-hint"></p>
+      <pre id="storageRecoveryDialogDetails" class="fleditor-storage-recovery-details"></pre>
+      <label id="storageRecoveryPathField" class="fleditor-storage-recovery-path">Restore destination path
+        <input id="storageRecoveryPath" class="fleditor-io-input" type="text" autocomplete="off" spellcheck="false" placeholder="path/to/file.ext">
+      </label>
+      <label id="storageRecoveryExportNameField" class="fleditor-storage-recovery-path">Export filename
+        <input id="storageRecoveryExportName" class="fleditor-io-input" type="text" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="storageRecoveryDialogStatus" class="fleditor-io-hint" role="status" aria-live="polite"></p>
+      <div class="fleditor-io-actions fleditor-storage-recovery-dialog-actions">
+        <button type="button" id="storageRecoveryExportBtn" class="fleditor-io-btn">Export bytes</button>
+        <button type="button" id="storageRecoveryRestoreBtn" class="fleditor-io-btn fleditor-io-btn--primary">Restore</button>
+        <button type="button" id="storageRecoveryDeleteBtn" class="fleditor-io-btn fleditor-io-btn--danger">Delete permanently</button>
+        <button type="button" id="storageRecoveryCloseBtn" class="fleditor-io-btn">Close</button>
+      </div>
     </div>
   </dialog>
   <dialog id="projectConfirmModal" class="fleditor-io-modal" aria-labelledby="projectConfirmTitle">
@@ -1076,7 +1096,7 @@
   <script src="js/fleditor-jsonl-ui.js?v=5"></script>
   <script src="js/fleditor-storage.js?v=5"></script>
   <script src="js/fleditor-project.js?v=9"></script>
-  <script src="js/fleditor-project-storage.js?v=6"></script>
+  <script src="js/fleditor-project-storage.js?v=7"></script>
   <script src="js/fleditor-project-archive.js?v=2"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
@@ -1086,6 +1106,6 @@
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=96"></script>
+  <script src="js/fleditor.js?v=97"></script>
 </body>
 </html>

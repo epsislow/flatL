@@ -368,3 +368,10 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [220 — Task subscription wait primitives](220_TASK_SUBSCRIPTION_WAITS.md): API and implementation plan for cooperative waitForStarted/Completed/All/Idle.
 - [221 — DBSL IndexedDB project storage](221_DBSL_INDEXEDDB_PROJECT_STORAGE.md): mixed project/IndexedDB file storage, backend-aware file operations, Project Explorer indicators and recursive deletion, portable project import/export, and separation of project databases from persistent `:mem:name` databases (Archive 823 planning).
+
+
+## FLEditor storage recovery follow-up
+
+- [Stage832 — FLEditor Storage Recovery dialog](stage832-fleditor-storage-recovery-dialog.md): replaces browser prompts with an in-editor orphan inspector, editable restore destination and export filename, and explicit restore/delete confirmations.
+
+- [Stage833 — FLEditor orphan restore rollback integrity](stage833-fleditor-orphan-restore-rollback.md): restores the exact project files, IndexedDB path index, parent-directory list and editor cache state when orphan restoration or final project persistence fails.

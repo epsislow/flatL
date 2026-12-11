@@ -2660,6 +2660,44 @@ body.fleditor-resize-active * {
   font-size: 0.68rem;
 }
 
+.fleditor-storage-recovery-dialog {
+  width: min(680px, calc(100vw - 2rem));
+  max-width: min(680px, calc(100vw - 2rem));
+  max-height: min(88vh, 820px);
+  overflow: auto;
+}
+
+.fleditor-storage-recovery-details {
+  max-height: min(34vh, 260px);
+  overflow: auto;
+  margin: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 4px;
+  background: var(--fl-bg);
+  color: var(--fl-text-muted);
+  font: 0.74rem/1.45 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fleditor-storage-recovery-path {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--fl-text-muted);
+  font-size: 0.8rem;
+}
+
+.fleditor-storage-recovery-dialog-actions {
+  flex-wrap: wrap;
+}
+
+.fleditor-storage-recovery-dialog-actions button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .fleditor-storage-recovery-warning {
   color: var(--fl-warning, #d69a3b);
   font-size: 0.65rem;

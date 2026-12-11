@@ -373,21 +373,46 @@
     }
     if (typeof storage.restoreOrphanPayload !== 'function') throw new Error('Storage adapter cannot restore orphan payloads.');
     const restored = await storage.restoreOrphanPayload(project.projectId, storageId, path);
+    // Keep an exact in-memory snapshot. persistProject() updates the IndexedDB
+    // cache and project indexes before writing localStorage, so a failed final
+    // write must roll all of those mutations back, including parent dirs.
+    const hadFile = Object.prototype.hasOwnProperty.call(project.files, path);
+    const previousFile = project.files[path];
+    const indexedDbPathsBefore = Array.isArray(project.indexedDbPaths)
+      ? project.indexedDbPaths.slice() : project.indexedDbPaths;
+    const dirsBefore = Array.isArray(project.dirs) ? project.dirs.slice() : project.dirs;
+    const cache = payloadCache(project);
+    const cacheHadPath = cache.has(path);
+    const cachedValueBefore = cache.get(path);
     try {
       const bytes = await storage.readFile(project.projectId, path);
       project.files[path] = global.FleditorProject.bytesToProjectValue(bytes, path);
-      payloadCache(project).set(path, project.files[path]);
+      cache.set(path, project.files[path]);
       project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(path)));
       global.FleditorProject.ensureParentDirs(project, path);
       await persistProject(project, storage);
       return restored;
     } catch (error) {
-      delete project.files[path];
-      payloadCache(project).delete(path);
-      project.indexedDbPaths = (project.indexedDbPaths || []).filter(item => item !== path);
+      if (hadFile) project.files[path] = previousFile;
+      else delete project.files[path];
+      if (cacheHadPath) cache.set(path, cachedValueBefore);
+      else cache.delete(path);
+      if (indexedDbPathsBefore === undefined) delete project.indexedDbPaths;
+      else project.indexedDbPaths = indexedDbPathsBefore;
+      if (dirsBefore === undefined) delete project.dirs;
+      else project.dirs = dirsBefore;
+
       // Remove only the metadata association created above; retain the orphan payload and its path.
       if (typeof storage.detachRestoredOrphan === 'function') {
-        await storage.detachRestoredOrphan(project.projectId, path, storageId, restored.previousPath);
+        try {
+          await storage.detachRestoredOrphan(project.projectId, path, storageId, restored.previousPath);
+        } catch (rollbackError) {
+          const combined = new Error('Orphan restore failed and its storage association could not be rolled back: ' +
+            (rollbackError && rollbackError.message ? rollbackError.message : rollbackError));
+          combined.cause = error;
+          combined.rollbackError = rollbackError;
+          throw combined;
+        }
       }
       throw error;
     }
