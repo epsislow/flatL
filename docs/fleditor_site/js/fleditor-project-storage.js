@@ -40,6 +40,11 @@
     return result;
   }
 
+  function isCanonicalPath(path) {
+    try { return typeof path === 'string' && !!path && normalize(path) === path; }
+    catch (_error) { return false; }
+  }
+
   function bytesFromValue(value) {
     const P = global.FleditorProject;
     const payload = P.projectValueToMemfsPayload(value);
@@ -247,6 +252,7 @@
     requireStorage(storage);
     ensureProjectId(project);
     await storage.open();
+    if (typeof storage.syncPayloadPaths === 'function') await storage.syncPayloadPaths(project.projectId);
     const records = await storage.listMetadata(project.projectId);
     const indexedRecords = records.filter(record => record.storage === 'indexeddb');
     const hydratedFiles = {};
@@ -274,6 +280,7 @@
     if (storage) {
       requireStorage(storage);
       await storage.open();
+      if (typeof storage.syncPayloadPaths === 'function') await storage.syncPayloadPaths(project.projectId);
       const records = await storage.listMetadata(project.projectId);
       for (const record of records) {
         if (record.storage === 'indexeddb') indexedDbPaths.add(record.path);
@@ -326,6 +333,75 @@
     return removed;
   }
 
+  async function listOrphanPayloads(project, storage) {
+    requireProject(project);
+    requireStorage(storage);
+    ensureProjectId(project);
+    await storage.open();
+    if (typeof storage.listOrphanPayloads !== 'function') throw new Error('Storage adapter cannot list orphan payloads.');
+    return storage.listOrphanPayloads(project.projectId);
+  }
+
+  async function inspectOrphanPayload(project, storage, payloadId) {
+    requireProject(project);
+    requireStorage(storage);
+    ensureProjectId(project);
+    await storage.open();
+    if (typeof storage.inspectOrphanPayload !== 'function') throw new Error('Storage adapter cannot inspect orphan payloads.');
+    return storage.inspectOrphanPayload(project.projectId, payloadId);
+  }
+
+  async function restoreOrphanPayload(project, storage, storageId, destinationPath) {
+    requireProject(project);
+    requireStorage(storage);
+    ensureProjectId(project);
+    await storage.open();
+    const path = normalize(destinationPath);
+    const existingProjectPaths = Object.keys(project.files).map(normalize);
+    if (existingProjectPaths.some(existing => existing === path || path.startsWith(existing + '/') || existing.startsWith(path + '/'))) {
+      throw new Error('A project file or directory already conflicts with: ' + path);
+    }
+    const existingDirs = (project.dirs || []).map(normalize);
+    if (existingDirs.some(existing => existing === path || existing.startsWith(path + '/'))) {
+      throw new Error('A project directory already conflicts with: ' + path);
+    }
+    const metadataRecords = typeof storage.listMetadata === 'function'
+      ? await storage.listMetadata(project.projectId) : [];
+    if (metadataRecords.some(record => record && typeof record.path === 'string' &&
+        (record.path === path || path.startsWith(record.path + '/') || record.path.startsWith(path + '/')))) {
+      throw new Error('A project storage path already conflicts with: ' + path);
+    }
+    if (typeof storage.restoreOrphanPayload !== 'function') throw new Error('Storage adapter cannot restore orphan payloads.');
+    const restored = await storage.restoreOrphanPayload(project.projectId, storageId, path);
+    try {
+      const bytes = await storage.readFile(project.projectId, path);
+      project.files[path] = global.FleditorProject.bytesToProjectValue(bytes, path);
+      payloadCache(project).set(path, project.files[path]);
+      project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(path)));
+      global.FleditorProject.ensureParentDirs(project, path);
+      await persistProject(project, storage);
+      return restored;
+    } catch (error) {
+      delete project.files[path];
+      payloadCache(project).delete(path);
+      project.indexedDbPaths = (project.indexedDbPaths || []).filter(item => item !== path);
+      // Remove only the metadata association created above; retain the orphan payload and its path.
+      if (typeof storage.detachRestoredOrphan === 'function') {
+        await storage.detachRestoredOrphan(project.projectId, path, storageId, restored.previousPath);
+      }
+      throw error;
+    }
+  }
+
+  async function deleteOrphanPayload(project, storage, payloadId) {
+    requireProject(project);
+    requireStorage(storage);
+    ensureProjectId(project);
+    await storage.open();
+    if (typeof storage.deleteOrphanPayload !== 'function') throw new Error('Storage adapter cannot delete orphan payloads.');
+    return storage.deleteOrphanPayload(project.projectId, payloadId);
+  }
+
   async function auditProject(project, storage) {
     requireProject(project);
     requireStorage(storage);
@@ -335,6 +411,151 @@
       throw new Error('Storage adapter does not support project consistency audits.');
     }
     return storage.auditProject(project.projectId, Object.keys(project.files), project.indexedDbPaths || []);
+  }
+
+  async function createRecoveryPlan(project, storage) {
+    const report = await auditProject(project, storage);
+    const listedIndexedDb = new Set((project.indexedDbPaths || []).map(normalize));
+    const registerPaths = report.projectFilesMissingMetadata.filter(path => !listedIndexedDb.has(path));
+    const records = await storage.listMetadata(project.projectId);
+    const metadataByPath = new Map(records.map(record => [record.path, record]));
+    const unsafeStorageIds = new Set(report.invalidPayloads
+      .filter(item => item.storageId).map(item => item.storageId));
+    for (const item of report.invalidMetadata) {
+      if (item.reason === 'duplicate-payload-storage-id') {
+        const record = metadataByPath.get(item.path);
+        if (record && record.storageId) unsafeStorageIds.add(record.storageId);
+      }
+    }
+    const cachePaths = report.indexedDbCacheMissing.filter(path => {
+      const record = metadataByPath.get(path);
+      return record && record.storage === 'indexeddb' &&
+        !report.missingIndexedDbPayloads.some(item => item.path === path) &&
+        !unsafeStorageIds.has(record.storageId);
+    });
+    const indexedPaths = records.filter(record => record && record.projectId === project.projectId &&
+      record.storage === 'indexeddb' && isCanonicalPath(record.path) && typeof record.storageId === 'string' && record.storageId)
+      .map(record => record.path).sort();
+    const currentPaths = Array.from(new Set((project.indexedDbPaths || []).map(normalize))).sort();
+    const actions = [];
+    if (registerPaths.length) actions.push({
+      id: 'register-project-metadata', type: 'register-project-metadata', paths: registerPaths,
+      description: 'Register existing project-backed files that have no storage metadata.'
+    });
+    if (cachePaths.length) actions.push({
+      id: 'hydrate-indexeddb-cache', type: 'hydrate-indexeddb-cache', paths: cachePaths,
+      description: 'Restore editor cache entries from valid IndexedDB payloads.'
+    });
+    if (JSON.stringify(currentPaths) !== JSON.stringify(indexedPaths)) actions.push({
+      id: 'sync-indexeddb-paths', type: 'sync-indexeddb-paths', paths: indexedPaths,
+      description: 'Synchronize the project index with authoritative IndexedDB metadata.'
+    });
+    return {
+      projectId: project.projectId,
+      auditIssueCount: report.issueCount,
+      actions,
+      blocked: {
+        missingPayloads: report.missingIndexedDbPayloads.length,
+        staleMetadata: report.projectMetadataMissingFiles.length,
+        orphanPayloads: report.orphanIndexedDbPayloads.length,
+        invalidMetadata: report.invalidMetadata.length,
+        invalidPayloads: report.invalidPayloads.length
+      },
+      applicable: actions.length > 0
+    };
+  }
+
+  async function applyRecoveryPlan(project, storage, plan, selectedActionIds) {
+    requireProject(project);
+    requireStorage(storage);
+    if (!plan || plan.projectId !== project.projectId || !Array.isArray(plan.actions)) {
+      throw new Error('Invalid or mismatched storage recovery plan.');
+    }
+    const selected = new Set(Array.isArray(selectedActionIds) ? selectedActionIds : []);
+    const actions = plan.actions.filter(action => selected.has(action.id));
+    if (!actions.length) return { applied: [], registered: 0, hydrated: 0 };
+
+    // Rebuild the preview immediately before applying it. If the underlying
+    // project/storage changed since preview, require a fresh preview instead.
+    const fresh = await createRecoveryPlan(project, storage);
+    const freshById = new Map(fresh.actions.map(action => [action.id, action]));
+    for (const action of actions) {
+      const current = freshById.get(action.id);
+      if (!current || JSON.stringify(current.paths) !== JSON.stringify(action.paths)) {
+        throw new Error('Storage changed after the recovery preview. Run the audit and preview again.');
+      }
+    }
+
+    let registered = 0;
+    let hydrated = 0;
+    let recoveryToken = { registered: [] };
+    const previousIndexedDbPaths = (project.indexedDbPaths || []).slice();
+    const cacheAction = actions.find(action => action.type === 'hydrate-indexeddb-cache');
+    const previousCacheValues = new Map();
+    if (cacheAction) {
+      for (const path of cacheAction.paths) {
+        previousCacheValues.set(path, Object.prototype.hasOwnProperty.call(project.files, path)
+          ? project.files[path] : undefined);
+      }
+    }
+    try {
+      const registerAction = actions.filter(action => action.type === 'register-project-metadata');
+      if (registerAction.length) {
+        recoveryToken = await storage.applyRecovery(project.projectId, registerAction);
+        registered = recoveryToken.count;
+      }
+
+      if (cacheAction) {
+        for (const path of cacheAction.paths) {
+          const bytes = await storage.readFile(project.projectId, path);
+          project.files[path] = global.FleditorProject.bytesToProjectValue(bytes, path);
+          payloadCache(project).set(path, project.files[path]);
+          hydrated++;
+        }
+      }
+
+      if (actions.some(action => action.type === 'sync-indexeddb-paths')) {
+        const records = await storage.listMetadata(project.projectId);
+        project.indexedDbPaths = records.filter(record => record && record.projectId === project.projectId &&
+          record.storage === 'indexeddb' && isCanonicalPath(record.path) &&
+          typeof record.storageId === 'string' && record.storageId)
+          .map(record => record.path).sort();
+      }
+      // Persist only explicitly project-backed payloads. IndexedDB-backed values
+      // in project.files are an editor cache and must never be copied into the
+      // localStorage project record by the recovery path.
+      const records = await storage.listMetadata(project.projectId);
+      const metadataByPath = new Map(records.map(record => [record.path, record]));
+      const projectFiles = {};
+      for (const path of Object.keys(project.files)) {
+        const meta = metadataByPath.get(path);
+        if (meta && meta.storage === 'project') projectFiles[path] = project.files[path];
+      }
+      global.FleditorProject.saveProject({
+        projectId: project.projectId,
+        openPath: project.openPath,
+        files: projectFiles,
+        indexedDbPaths: project.indexedDbPaths || [],
+        dirs: project.dirs || []
+      });
+    } catch (error) {
+      for (const [path, previousValue] of previousCacheValues) {
+        if (previousValue === undefined) {
+          delete project.files[path];
+          payloadCache(project).delete(path);
+        } else {
+          project.files[path] = previousValue;
+          payloadCache(project).set(path, previousValue);
+        }
+      }
+      project.indexedDbPaths = previousIndexedDbPaths;
+      if (recoveryToken.registered && recoveryToken.registered.length &&
+          typeof storage.rollbackRecovery === 'function') {
+        await storage.rollbackRecovery(project.projectId, recoveryToken);
+      }
+      throw error;
+    }
+    return { applied: actions.map(action => action.id), registered, hydrated };
   }
 
   async function readArchiveBytes(project, storage, path) {
@@ -360,6 +581,8 @@
 
   global.FleditorProjectStorage = {
     readFile, writeFile, createFile, renameFile, copyFile, deleteFile, deleteFiles, listFiles,
-    hydrateIndexedDbFiles, persistProject, readArchiveBytes, auditProject, syncToMemfs, syncMemfsChangesToStorage
+    hydrateIndexedDbFiles, persistProject, readArchiveBytes, auditProject, createRecoveryPlan, applyRecoveryPlan,
+    listOrphanPayloads, inspectOrphanPayload, restoreOrphanPayload, deleteOrphanPayload,
+    syncToMemfs, syncMemfsChangesToStorage
   };
 })(typeof window !== 'undefined' ? window : globalThis);

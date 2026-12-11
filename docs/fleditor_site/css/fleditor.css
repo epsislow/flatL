@@ -2580,3 +2580,87 @@ body.fleditor-resize-active * {
   color: var(--fl-text-muted);
   font-size: 0.82rem;
 }
+
+
+.fleditor-storage-recovery {
+  margin: 0.45rem 0.35rem 0.6rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.fleditor-storage-recovery-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 0;
+  padding: 0.45rem 0.55rem;
+  color: var(--fl-text);
+  background: rgba(210, 155, 65, 0.08);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.fleditor-storage-recovery-count {
+  border: 1px solid var(--fl-border);
+  border-radius: 10px;
+  padding: 0.02rem 0.38rem;
+  color: var(--fl-warning, #d69a3b);
+  font-size: 0.68rem;
+}
+
+.fleditor-storage-recovery-items {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.4rem;
+}
+
+.fleditor-storage-recovery-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem 0.4rem;
+  align-items: center;
+  padding: 0.35rem;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 0.72rem;
+}
+
+.fleditor-storage-recovery-item strong,
+.fleditor-storage-recovery-item small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fleditor-storage-recovery-item small {
+  color: var(--fl-text-muted);
+  grid-column: 1;
+}
+
+.fleditor-storage-recovery-actions {
+  display: flex;
+  gap: 0.2rem;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+
+.fleditor-storage-recovery-actions button {
+  border: 1px solid var(--fl-border);
+  border-radius: 3px;
+  padding: 0.16rem 0.38rem;
+  color: var(--fl-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.68rem;
+}
+
+.fleditor-storage-recovery-warning {
+  color: var(--fl-warning, #d69a3b);
+  font-size: 0.65rem;
+}

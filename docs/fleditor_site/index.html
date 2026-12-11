@@ -7,7 +7,7 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ext/codemirror.min.css">
   <link rel="stylesheet" href="ext/xterm.css">
-  <link rel="stylesheet" href="css/fleditor.css?v=uiweb-dock-2">
+  <link rel="stylesheet" href="css/fleditor.css?v=storage-recovery-1">
   <link rel="stylesheet" href="css/fleditor-cm.css">
   <link rel="stylesheet" href="css/fleditor-settings.css?v=remote-udp-tunnel-2">
 </head>
@@ -34,6 +34,12 @@
           <button type="button" id="newFolderBtn" class="fleditor-sidebar-btn" title="New folder">+dir</button>
         </div>
         <div id="fileTree" class="fleditor-tree" role="tree"></div>
+        <section id="storageRecoverySection" class="fleditor-storage-recovery" hidden aria-label="Storage Recovery">
+          <button type="button" id="storageRecoveryToggle" class="fleditor-storage-recovery-toggle" aria-expanded="false">
+            <span>Storage Recovery</span><span id="storageRecoveryCount" class="fleditor-storage-recovery-count">0</span>
+          </button>
+          <div id="storageRecoveryItems" class="fleditor-storage-recovery-items" hidden></div>
+        </section>
         <div id="projectPanelResize" class="fleditor-splitter fleditor-splitter--east" role="separator"
           aria-orientation="vertical" aria-label="Resize project panel" tabindex="-1"></div>
       </aside>
@@ -427,6 +433,7 @@
         <p class="fleditor-project-hint">Check project metadata, IndexedDB payloads and the editor cache. The audit never changes or deletes data.</p>
         <div class="fleditor-project-actions">
           <button type="button" id="projectStorageAuditBtn" class="fleditor-io-btn">Check storage consistency</button>
+          <button type="button" id="projectStorageRecoveryBtn" class="fleditor-io-btn">Preview safe recovery</button>
         </div>
       </section>
       <section class="fleditor-project-section fleditor-project-section--danger">
@@ -1067,9 +1074,9 @@
   <script src="js/fleditor-jsonl-parse.js?v=3"></script>
   <script src="js/fleditor-jsonl-adv-filter.js?v=3"></script>
   <script src="js/fleditor-jsonl-ui.js?v=5"></script>
-  <script src="js/fleditor-storage.js?v=3"></script>
+  <script src="js/fleditor-storage.js?v=5"></script>
   <script src="js/fleditor-project.js?v=9"></script>
-  <script src="js/fleditor-project-storage.js?v=4"></script>
+  <script src="js/fleditor-project-storage.js?v=6"></script>
   <script src="js/fleditor-project-archive.js?v=2"></script>
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
@@ -1079,6 +1086,6 @@
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
   <script src="js/fleditor-uiweb-wasm.js?v=2"></script>
-  <script src="js/fleditor.js?v=94"></script>
+  <script src="js/fleditor.js?v=96"></script>
 </body>
 </html>

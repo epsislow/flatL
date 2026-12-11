@@ -181,4 +181,131 @@ assert.equal(finalReload.openPath, 'assets/data.bin');
 assert.equal(Object.hasOwn(finalReload.files, 'assets/data.bin'), false);
 await S.hydrateIndexedDbFiles(finalReload, storage);
 assert.equal(await S.readFile(finalReload, storage, 'assets/data.bin'), 'runtime changed');
-console.log('PASS: Stage829 project audit facade plus Stage828 archive byte reads and Stage827 editor cache, persistent IndexedDB separation, file operations and MEMFS routing');
+// Stage830 recovery preview/apply: metadata is registered only for existing
+// project-backed values, valid IndexedDB bytes hydrate the cache, and the
+// project's indexedDbPaths index is synchronized from metadata.
+const recoveryProject = {
+  projectId: 'recovery-project', openPath: 'legacy.txt',
+  files: { 'legacy.txt': 'legacy project bytes' }, indexedDbPaths: [], dirs: []
+};
+const recoveryRecords = new Map([
+  ['recovery-project\0binary/data.bin', { projectId: 'recovery-project', path: 'binary/data.bin', storage: 'indexeddb', storageId: 'recovery-id' }]
+]);
+const recoveryPayloads = new Map([['recovery-project\0binary/data.bin', new Uint8Array([65, 66, 67])]]);
+const recoveryStorage = {
+  async open() {},
+  async listMetadata(pid) { return [...recoveryRecords.values()].filter(item => item.projectId === pid); },
+  async getMetadata(pid, filePath) { return recoveryRecords.get(pid + '\0' + filePath) || null; },
+  async registerProjectFile(pid, filePath) {
+    const value = { projectId: pid, path: filePath, storage: 'project' };
+    recoveryRecords.set(pid + '\0' + filePath, value); return value;
+  },
+  async applyRecovery(pid, actions) {
+    const registered = [];
+    for (const action of actions) for (const filePath of action.paths) {
+      const key = pid + '\0' + filePath;
+      if (recoveryRecords.has(key)) throw new Error('Recovery plan is stale');
+      recoveryRecords.set(key, { projectId: pid, path: filePath, storage: 'project' });
+      registered.push(filePath);
+    }
+    return { registered, count: registered.length };
+  },
+  async rollbackRecovery(pid, token) {
+    let removed = 0;
+    for (const filePath of token.registered || []) {
+      if (recoveryRecords.delete(pid + '\0' + filePath)) removed++;
+    }
+    return { removed };
+  },
+  async readFile(pid, filePath) {
+    const bytes = recoveryPayloads.get(pid + '\0' + filePath);
+    if (!bytes) throw new Error('missing payload');
+    return new Uint8Array(bytes);
+  },
+  async auditProject(pid, files, indexedPaths) {
+    const recordsForProject = [...recoveryRecords.values()].filter(item => item.projectId === pid);
+    const metadataPaths = new Set(recordsForProject.map(item => item.path));
+    const indexedMetadata = recordsForProject.filter(item => item.storage === 'indexeddb');
+    const missingPayloads = indexedMetadata.filter(item => !recoveryPayloads.has(pid + '\0' + item.path))
+      .map(item => ({ path: item.path, storageId: item.storageId }));
+    return {
+      projectId: pid, checked: { metadata: recordsForProject.length, payloads: recoveryPayloads.size, projectFiles: files.length, indexedDbPaths: indexedPaths.length },
+      projectFilesMissingMetadata: files.filter(filePath => !metadataPaths.has(filePath)),
+      indexedDbCacheMissing: indexedMetadata.filter(item => !files.includes(item.path)).map(item => item.path),
+      missingIndexedDbPayloads: missingPayloads,
+      projectMetadataMissingFiles: recordsForProject.filter(item => item.storage === 'project' && !files.includes(item.path)).map(item => item.path),
+      orphanIndexedDbPayloads: [], invalidMetadata: [], invalidPayloads: [],
+      indexedDbPathMismatches: indexedMetadata.filter(item => !indexedPaths.includes(item.path)).map(item => ({ path: item.path, expected: 'indexeddb', listed: 'project-or-unlisted' })),
+      ok: false, issueCount: 0
+    };
+  }
+};
+const recoveryPlan = await S.createRecoveryPlan(recoveryProject, recoveryStorage);
+assert.deepEqual(Array.from(recoveryPlan.actions, action => action.id), [
+  'register-project-metadata', 'hydrate-indexeddb-cache', 'sync-indexeddb-paths'
+]);
+const recoveryApplied = await S.applyRecoveryPlan(recoveryProject, recoveryStorage, recoveryPlan,
+  recoveryPlan.actions.map(action => action.id));
+assert.equal(recoveryApplied.registered, 1);
+assert.equal(recoveryApplied.hydrated, 1);
+assert.equal(recoveryProject.files['binary/data.bin'], 'ABC');
+const recoveryPersisted = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
+assert.equal(Object.hasOwn(recoveryPersisted.files, 'binary/data.bin'), false, 'recovery must not duplicate IndexedDB cache bytes into localStorage');
+assert.equal(recoveryPersisted.files['legacy.txt'], 'legacy project bytes');
+assert.deepEqual(Array.from(recoveryProject.indexedDbPaths), ['binary/data.bin']);
+assert.equal((await recoveryStorage.getMetadata('recovery-project', 'legacy.txt')).storage, 'project');
+const stalePlan = await S.createRecoveryPlan(recoveryProject, recoveryStorage);
+assert.equal(stalePlan.applicable, false, 'a successful recovery should leave no applicable safe actions');
+
+const rollbackProject = { projectId: 'rollback-project', openPath: 'rollback.txt',
+  files: { 'rollback.txt': 'keep me' }, indexedDbPaths: [], dirs: [] };
+const rollbackPlan = await S.createRecoveryPlan(rollbackProject, recoveryStorage);
+const originalSaveProject = P.saveProject;
+P.saveProject = () => { throw new Error('simulated localStorage failure'); };
+await assert.rejects(() => S.applyRecoveryPlan(rollbackProject, recoveryStorage, rollbackPlan,
+  rollbackPlan.actions.map(action => action.id)), /simulated localStorage failure/);
+P.saveProject = originalSaveProject;
+assert.equal(await recoveryStorage.getMetadata('rollback-project', 'rollback.txt'), null,
+  'failed project persistence must roll back metadata created by recovery');
+assert.equal(rollbackProject.files['rollback.txt'], 'keep me');
+
+// Stage831: facade restores an orphan into an explicitly chosen path without changing storage identity.
+const orphanProject = { projectId: 'orphan-project', openPath: 'main.fl', files: { 'main.fl': '#main\n  OK\n' }, indexedDbPaths: [], dirs: [] };
+const orphanBytes = new Uint8Array([0, 1, 2, 255]);
+let orphanReferenced = false;
+const orphanStorage = {
+  async open() {},
+  async listOrphanPayloads() { return orphanReferenced ? [] : [{ payloadId: 'orphan-project\0orphan-id', storageId: 'orphan-id', path: 'old/location.bin', size: 4, restorable: true, issues: [] }]; },
+  async inspectOrphanPayload() { return { payloadId: 'orphan-project\0orphan-id', storageId: 'orphan-id', path: 'old/location.bin', size: 4, validBytes: true, bytes: orphanBytes }; },
+  async getMetadata(pid, filePath) {
+    if (orphanReferenced && filePath === 'recovered/new.bin') return { projectId: pid, path: filePath, storage: 'indexeddb', storageId: 'orphan-id' };
+    if (filePath === 'main.fl') return { projectId: pid, path: filePath, storage: 'project' };
+    return null;
+  },
+  async registerProjectFile(pid, filePath) { return { projectId: pid, path: filePath, storage: 'project' }; },
+  async restoreOrphanPayload(pid, storageId, destinationPath) {
+    if (orphanReferenced) throw new Error('not orphaned');
+    orphanReferenced = true;
+    return { projectId: pid, path: destinationPath, storage: 'indexeddb', storageId, previousPath: 'old/location.bin' };
+  },
+  async readFile() { return new Uint8Array(orphanBytes); },
+  async listMetadata(pid) { return orphanReferenced ? [{ projectId: pid, path: 'recovered/new.bin', storage: 'indexeddb', storageId: 'orphan-id' }] : []; },
+  async detachRestoredOrphan() { orphanReferenced = false; }
+};
+assert.equal((await S.listOrphanPayloads(orphanProject, orphanStorage)).length, 1);
+await assert.rejects(() => S.restoreOrphanPayload(orphanProject, orphanStorage, 'orphan-id', 'main.fl'), /project file or directory already conflicts/);
+const saveBeforeOrphanRestore = P.saveProject;
+P.saveProject = () => { throw new Error('simulated restore persistence failure'); };
+await assert.rejects(() => S.restoreOrphanPayload(orphanProject, orphanStorage, 'orphan-id', 'recovered/new.bin'), /simulated restore persistence failure/);
+P.saveProject = saveBeforeOrphanRestore;
+assert.equal(orphanReferenced, false, 'failed project persistence detaches metadata but keeps orphan payload');
+assert.equal(Object.hasOwn(orphanProject.files, 'recovered/new.bin'), false);
+const orphanRestored = await S.restoreOrphanPayload(orphanProject, orphanStorage, 'orphan-id', 'recovered/new.bin');
+assert.equal(orphanRestored.storageId, 'orphan-id');
+assert.equal(orphanReferenced, true);
+assert.ok(Object.hasOwn(orphanProject.files, 'recovered/new.bin'));
+assert.deepEqual(Array.from(orphanProject.indexedDbPaths), ['recovered/new.bin']);
+const orphanPersisted = JSON.parse(context.localStorage.getItem(P.PROJECT_KEY));
+assert.equal(Object.hasOwn(orphanPersisted.files, 'recovered/new.bin'), false, 'restored IndexedDB bytes stay out of localStorage project payload');
+
+console.log('PASS: Stage831 orphan facade restore plus Stage830 recovery preview/apply, Stage829 project audit facade, Stage828 archive byte reads and Stage827 editor cache and MEMFS routing');

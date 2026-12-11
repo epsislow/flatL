@@ -125,7 +125,7 @@ assert.throws(() => api.normalizeMetadata('p', 'x', { storage: 'indexeddb' }), /
 
 const storage = new api.IndexedDbFileStorage({
   indexedDB: new FakeIndexedDB(),
-  crypto: { randomUUID: (() => { let n = 0; return () => 'storage-' + (++n); })() },
+  crypto: { randomUUID: (() => { let n = 0; return () => 'storage-' + (++n); })(), subtle: globalThis.crypto.subtle },
   databaseName: 'stage824-test'
 });
 await storage.open();
@@ -145,11 +145,13 @@ await storage.renameFile('project-A', 'data/orders.db', 'data/orders.bin');
 const renamed = await storage.getMetadata('project-A', 'data/orders.bin');
 assert.equal(renamed.storageId, a.storageId);
 assert.equal(renamed.storage, 'indexeddb');
+assert.equal(storage.db.stores.get('filePayloads').records.get('project-A\0' + a.storageId).path, 'data/orders.bin', 'payload path follows rename');
 assert.deepEqual(Array.from(await storage.readFile('project-A', 'data/orders.bin')), [9, 8, 7]);
 assert.equal(await storage.getMetadata('project-A', 'data/orders.db'), null);
 
 const copied = await storage.copyFile('project-A', 'data/orders.bin', 'backup/copy.any');
 assert.notEqual(copied.storageId, renamed.storageId);
+assert.equal(storage.db.stores.get('filePayloads').records.get('project-A\0' + copied.storageId).path, 'backup/copy.any');
 await storage.writeFile('project-A', 'backup/copy.any', new Uint8Array([4, 5]));
 assert.deepEqual(Array.from(await storage.readFile('project-A', 'data/orders.bin')), [9, 8, 7]);
 
@@ -158,6 +160,13 @@ const normal = await storage.getMetadata('project-A', 'ordinary/file.db');
 assert.equal(normal.storage, 'project');
 assert.equal(normal.storageId, undefined);
 await assert.rejects(() => storage.writeFile('project-A', 'ordinary/file.db', new Uint8Array([1])), /project-backed/);
+
+const legacyPayload = storage.db.stores.get('filePayloads').records.get('project-A\0' + copied.storageId);
+delete legacyPayload.path;
+storage.db.stores.get('filePayloads').records.set(legacyPayload.id, legacyPayload);
+assert.deepEqual(await storage.syncPayloadPaths('project-A'), { updated: 1 });
+assert.equal(storage.db.stores.get('filePayloads').records.get(legacyPayload.id).path, 'backup/copy.any',
+  'legacy referenced payloads backfill their path from authoritative metadata');
 
 const b = await storage.createIndexedDbFile('project-B', 'data/orders.db', new Uint8Array([6]));
 assert.notEqual(b.storageId, a.storageId);
@@ -188,9 +197,79 @@ assert.equal(brokenAudit.invalidPayloads.some(item => item.reason === 'payload-k
 assert.equal(brokenAudit.projectFilesMissingMetadata.includes('lost-project.fl'), true);
 assert.equal(brokenAudit.projectMetadataMissingFiles.includes('ordinary/file.db'), true);
 assert.equal(brokenAudit.indexedDbPathMismatches.some(item => item.path === 'stale-idb.bin'), true);
+const recoveryResult = await storage.applyRecovery('project-C', [{
+  id: 'register-project-metadata', type: 'register-project-metadata', paths: ['src/legacy.fl', 'data/readme.txt']
+}]);
+assert.deepEqual(recoveryResult, { registered: ['src/legacy.fl', 'data/readme.txt'], count: 2 });
+assert.equal((await storage.getMetadata('project-C', 'src/legacy.fl')).storage, 'project');
+await assert.rejects(() => storage.applyRecovery('project-C', [{
+  id: 'register-project-metadata', type: 'register-project-metadata', paths: ['src/legacy.fl']
+}]), /plan is stale/);
+assert.deepEqual(await storage.rollbackRecovery('project-C', recoveryResult), { removed: 2 });
+assert.equal(await storage.getMetadata('project-C', 'src/legacy.fl'), null);
+
+// Stage831: payload paths survive orphaning and support safe inspection, restore and cleanup.
+const orphanBytes = new Uint8Array([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0, 1, 2]);
+const orphanId = 'orphan-stage831';
+storage.db.stores.get('filePayloads').records.set('project-C\0' + orphanId, {
+  id: 'project-C\0' + orphanId, projectId: 'project-C', storageId: orphanId,
+  path: 'data/recovered.db', bytes: orphanBytes
+});
+const orphanList = await storage.listOrphanPayloads('project-C');
+assert.equal(orphanList.length, 1);
+assert.equal(orphanList[0].path, 'data/recovered.db');
+assert.equal(orphanList[0].restorable, true);
+const orphanInfo = await storage.inspectOrphanPayload('project-C', 'project-C\0' + orphanId);
+assert.equal(orphanInfo.signature, 'SQLite database');
+assert.equal(orphanInfo.size, orphanBytes.length);
+assert.equal(orphanInfo.keyValid, true);
+assert.match(orphanInfo.sha256, /^[a-f0-9]{64}$/);
+assert.match(orphanInfo.hexPreview, /^53 51 4C 69/);
+await storage.registerProjectFile('project-C', 'occupied.db');
+await assert.rejects(() => storage.restoreOrphanPayload('project-C', orphanId, 'occupied.db'), /already conflicts/);
+const restoredOrphan = await storage.restoreOrphanPayload('project-C', orphanId, 'data/restored.sqlite');
+assert.equal(restoredOrphan.storageId, orphanId, 'restore retains original storageId');
+assert.equal((await storage.getMetadata('project-C', 'data/restored.sqlite')).storageId, orphanId);
+assert.equal((await storage.listOrphanPayloads('project-C')).length, 0, 'restored payload is no longer orphaned');
+assert.deepEqual(Array.from(await storage.readFile('project-C', 'data/restored.sqlite')), Array.from(orphanBytes));
+await storage.deleteFile('project-C', 'data/restored.sqlite');
+const deletableId = 'orphan-delete-stage831';
+storage.db.stores.get('filePayloads').records.set('project-C\0' + deletableId, {
+  id: 'project-C\0' + deletableId, projectId: 'project-C', storageId: deletableId,
+  path: 'old/unused.bin', bytes: new Uint8Array([7, 8, 9])
+});
+assert.equal(await storage.deleteOrphanPayload('project-C', 'project-C\0' + deletableId), true);
+assert.equal(storage.db.stores.get('filePayloads').records.has('project-C\0' + deletableId), false);
+
+const legacyOrphanId = 'orphan-no-path-stage831';
+storage.db.stores.get('filePayloads').records.set('project-C\0' + legacyOrphanId, {
+  id: 'project-C\0' + legacyOrphanId, projectId: 'project-C', storageId: legacyOrphanId,
+  bytes: new Uint8Array([11, 12])
+});
+const legacyOrphan = (await storage.listOrphanPayloads('project-C')).find(item => item.storageId === legacyOrphanId);
+assert.equal(legacyOrphan.path, '');
+assert.equal(legacyOrphan.restorable, true, 'valid legacy orphan without path can be restored using a manually supplied path');
+assert.ok(legacyOrphan.issues.includes('missing-or-invalid-path'));
+await storage.restoreOrphanPayload('project-C', legacyOrphanId, 'manual/recovered.bin');
+assert.deepEqual(Array.from(await storage.readFile('project-C', 'manual/recovered.bin')), [11, 12]);
+
+const malformedId = 'orphan-malformed-stage831';
+storage.db.stores.get('filePayloads').records.set('project-C\0' + malformedId, {
+  id: 'project-C\0' + malformedId, projectId: 'project-C', storageId: malformedId,
+  path: 'bad/invalid.bin', bytes: 'not bytes'
+});
+const malformedOrphan = (await storage.listOrphanPayloads('project-C')).find(item => item.storageId === malformedId);
+assert.equal(malformedOrphan.restorable, false);
+assert.ok(malformedOrphan.issues.includes('invalid-payload-bytes'));
+const malformedInfo = await storage.inspectOrphanPayload('project-C', 'project-C\0' + malformedId);
+assert.equal(malformedInfo.validBytes, false);
+await assert.rejects(() => storage.restoreOrphanPayload('project-C', malformedId, 'bad/restored.bin'), /invalid or cannot be restored/);
+assert.equal(await storage.deleteOrphanPayload('project-C', 'project-C\0' + malformedId), true,
+  'malformed unreferenced payload can be deleted only through the explicit orphan-delete API');
+
 const deleted = await storage.deleteProject('project-A');
 assert.deepEqual(deleted, { metadata: 3, payloads: 3 });
 assert.equal((await storage.getMetadata('project-B', 'data/orders.db')).storageId, b.storageId);
 
 storage.close();
-console.log('PASS: Stage829 storage consistency audit plus Stage824 registry create/read/write/rename/copy/delete and project isolation');
+console.log('PASS: Stage831 payload path synchronization and orphan inspect/restore/delete plus Stage830 transactional recovery, Stage829 audit and Stage824 registry create/read/write/rename/copy/delete and project isolation');

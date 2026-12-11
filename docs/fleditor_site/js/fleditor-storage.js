@@ -1,7 +1,8 @@
 /* FLEditor per-file storage registry and IndexedDB payload adapter.
  *
  * Stage 824 foundation, integrated with the FLEditor Project Explorer and
- * storage-aware project model in Stage 827.
+ * storage-aware project model in Stage 827; Stage831 adds payload path identity
+ * and explicit orphan inspection, restore, export and deletion operations.
  */
 (function (global) {
   'use strict';
@@ -163,9 +164,18 @@
       const done = transactionDone(tx);
       const key = metadataKey(meta.projectId, meta.path);
       const previous = await requestResult(metaStore.get(key));
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
       if (previous && previous.storage === 'indexeddb' &&
           (meta.storage !== 'indexeddb' || previous.storageId !== meta.storageId)) {
-        tx.objectStore(PAYLOAD_STORE).delete(payloadKey(meta.projectId, previous.storageId));
+        payloadStore.delete(payloadKey(meta.projectId, previous.storageId));
+      }
+      if (meta.storage === 'indexeddb') {
+        const payloadId = payloadKey(meta.projectId, meta.storageId);
+        const payload = await requestResult(payloadStore.get(payloadId));
+        if (payload && payload.id === payloadId && payload.storageId === meta.storageId) {
+          payload.path = meta.path;
+          payloadStore.put(payload);
+        }
       }
       metaStore.put({ ...meta, id: key });
       await done;
@@ -174,6 +184,42 @@
 
     async registerProjectFile(projectId, path) {
       return this.setMetadata(projectId, path, { storage: 'project' });
+    }
+
+    async syncPayloadPaths(projectId) {
+      const pid = requireProjectId(projectId);
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const done = transactionDone(tx);
+      const [metadataRecords, payloadRecords] = await Promise.all([
+        requestResult(tx.objectStore(META_STORE).index('byProject').getAll(pid)),
+        requestResult(tx.objectStore(PAYLOAD_STORE).index('byProject').getAll(pid))
+      ]);
+      const byStorageId = new Map();
+      const ambiguous = new Set();
+      for (const meta of metadataRecords) {
+        if (!meta || meta.storage !== 'indexeddb' || typeof meta.storageId !== 'string' || !meta.storageId ||
+            typeof meta.path !== 'string' || !meta.path) continue;
+        let canonicalPath = false;
+        try { canonicalPath = normalizePath(meta.path) === meta.path; } catch (_error) { /* invalid metadata path */ }
+        if (!canonicalPath) continue;
+        if (byStorageId.has(meta.storageId)) ambiguous.add(meta.storageId);
+        else byStorageId.set(meta.storageId, meta.path);
+      }
+      let updated = 0;
+      const store = tx.objectStore(PAYLOAD_STORE);
+      for (const payload of payloadRecords) {
+        if (!payload || typeof payload.storageId !== 'string' || ambiguous.has(payload.storageId) ||
+            !byStorageId.has(payload.storageId) || payload.id !== payloadKey(pid, payload.storageId)) continue;
+        const authoritativePath = byStorageId.get(payload.storageId);
+        if (payload.path !== authoritativePath) {
+          payload.path = authoritativePath;
+          store.put(payload);
+          updated++;
+        }
+      }
+      await done;
+      return { updated };
     }
 
     async listMetadata(projectId) {
@@ -288,6 +334,74 @@
       return report;
     }
 
+    async applyRecovery(projectId, actions) {
+      const pid = requireProjectId(projectId);
+      const selected = Array.isArray(actions) ? actions : [];
+      const registerPaths = [];
+      for (const action of selected) {
+        if (!action || action.type !== 'register-project-metadata' || !Array.isArray(action.paths)) {
+          throw new Error('Unsupported storage recovery action.');
+        }
+        for (const rawPath of action.paths) {
+          const path = normalizePath(rawPath);
+          if (!path) throw new Error('Recovery action contains an invalid path.');
+          registerPaths.push(path);
+        }
+      }
+      const uniquePaths = Array.from(new Set(registerPaths));
+      if (!uniquePaths.length) return { registered: [], count: 0 };
+      const db = this._requireOpen();
+      const tx = db.transaction(META_STORE, 'readwrite');
+      const store = tx.objectStore(META_STORE);
+      const done = transactionDone(tx);
+      const registered = [];
+      try {
+        for (const path of uniquePaths) {
+          const key = metadataKey(pid, path);
+          const existing = await requestResult(store.get(key));
+          if (existing) throw new Error('Recovery plan is stale; metadata now exists for: ' + path);
+          const meta = { id: key, projectId: pid, path, storage: 'project' };
+          store.put(meta);
+          registered.push(path);
+        }
+        await done;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
+        try { await done; } catch (_e) { /* preserve the original error */ }
+        throw error;
+      }
+      return { registered, count: registered.length };
+    }
+
+    async rollbackRecovery(projectId, recoveryResult) {
+      const pid = requireProjectId(projectId);
+      const paths = recoveryResult && Array.isArray(recoveryResult.registered)
+        ? recoveryResult.registered.map(normalizePath).filter(Boolean) : [];
+      if (!paths.length) return { removed: 0 };
+      const db = this._requireOpen();
+      const tx = db.transaction(META_STORE, 'readwrite');
+      const store = tx.objectStore(META_STORE);
+      const done = transactionDone(tx);
+      let removed = 0;
+      try {
+        for (const path of paths) {
+          const key = metadataKey(pid, path);
+          const existing = await requestResult(store.get(key));
+          // Roll back only the exact project metadata created by this recovery.
+          if (existing && existing.projectId === pid && existing.path === path && existing.storage === 'project') {
+            store.delete(key);
+            removed++;
+          }
+        }
+        await done;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
+        try { await done; } catch (_e) { /* preserve the original error */ }
+        throw error;
+      }
+      return { removed };
+    }
+
     async createIndexedDbFile(projectId, path, bytes) {
       const pid = requireProjectId(projectId);
       const p = normalizePath(path);
@@ -309,7 +423,7 @@
       metaStore.put({ ...meta, id: key });
       tx.objectStore(PAYLOAD_STORE).put({
         id: payloadKey(pid, storageId), projectId: pid, storageId,
-        bytes: payload
+        path: p, bytes: payload
       });
       await done;
       return meta;
@@ -338,9 +452,11 @@
       const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
       const db = this._requireOpen();
       const tx = db.transaction(PAYLOAD_STORE, 'readwrite');
-      tx.objectStore(PAYLOAD_STORE).put({
-        id: payloadKey(meta.projectId, meta.storageId),
-        projectId: meta.projectId, storageId: meta.storageId, bytes: payload
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const key = payloadKey(meta.projectId, meta.storageId);
+      payloadStore.put({
+        id: key, projectId: meta.projectId, storageId: meta.storageId,
+        path: meta.path, bytes: payload
       });
       await transactionDone(tx);
       return meta;
@@ -353,25 +469,40 @@
       if (!oldP || !newP) throw new Error('Both source and destination paths are required.');
       if (oldP === newP) return this.getMetadata(pid, oldP);
       const db = this._requireOpen();
-      const tx = db.transaction(META_STORE, 'readwrite');
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
       const store = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const done = transactionDone(tx);
       const oldKey = metadataKey(pid, oldP);
       const newKey = metadataKey(pid, newP);
       const existing = await requestResult(store.get(oldKey));
       if (!existing) {
         tx.abort();
+        try { await done; } catch (_e) { /* expected abort */ }
         throw new Error('Storage metadata not found for file: ' + oldP);
       }
       const collision = await requestResult(store.get(newKey));
       if (collision) {
         tx.abort();
+        try { await done; } catch (_e) { /* expected abort */ }
         throw new Error('Destination storage metadata already exists: ' + newP);
+      }
+      if (existing.storage === 'indexeddb') {
+        const pkey = payloadKey(pid, existing.storageId);
+        const payload = await requestResult(payloadStore.get(pkey));
+        if (!payload || payload.id !== pkey || payload.storageId !== existing.storageId) {
+          tx.abort();
+          try { await done; } catch (_e) { /* expected abort */ }
+          throw new Error('IndexedDB payload is missing or invalid for file: ' + oldP);
+        }
+        payload.path = newP;
+        payloadStore.put(payload);
       }
       existing.path = newP;
       existing.id = newKey;
       store.delete(oldKey);
       store.put(existing);
-      await transactionDone(tx);
+      await done;
       return this.getMetadata(pid, newP);
     }
 
@@ -412,6 +543,202 @@
       }
       await transactionDone(tx);
       return true;
+    }
+
+    async listOrphanPayloads(projectId) {
+      const pid = requireProjectId(projectId);
+      await this.syncPayloadPaths(pid);
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readonly');
+      const done = transactionDone(tx);
+      const [metadataRecords, payloadRecords] = await Promise.all([
+        requestResult(tx.objectStore(META_STORE).index('byProject').getAll(pid)),
+        requestResult(tx.objectStore(PAYLOAD_STORE).index('byProject').getAll(pid))
+      ]);
+      await done;
+      const referenced = new Map();
+      for (const meta of metadataRecords) {
+        if (meta && meta.storage === 'indexeddb' && typeof meta.storageId === 'string') {
+          referenced.set(meta.storageId, (referenced.get(meta.storageId) || 0) + 1);
+        }
+      }
+      const payloadCounts = new Map();
+      for (const record of payloadRecords) {
+        if (record && typeof record.storageId === 'string') {
+          payloadCounts.set(record.storageId, (payloadCounts.get(record.storageId) || 0) + 1);
+        }
+      }
+      return payloadRecords.filter(record => record &&
+        (typeof record.storageId !== 'string' || (referenced.get(record.storageId) || 0) === 0)).map(record => {
+          const bytesValid = record.bytes instanceof Uint8Array || record.bytes instanceof ArrayBuffer;
+          const keyValid = typeof record.storageId === 'string' && !!record.storageId && record.id === payloadKey(pid, record.storageId);
+          let path = '';
+          if (typeof record.path === 'string') {
+            try { const normalized = normalizePath(record.path); if (normalized === record.path) path = normalized; } catch (_error) { /* invalid path */ }
+          }
+          const duplicateStorageId = typeof record.storageId === 'string' && (payloadCounts.get(record.storageId) || 0) > 1;
+          return {
+            payloadId: record.id || null,
+            storageId: typeof record.storageId === 'string' ? record.storageId : '',
+            path,
+            size: bytesValid ? record.bytes.byteLength : null,
+            restorable: bytesValid && keyValid && !duplicateStorageId,
+            issues: [!keyValid ? 'payload-key-mismatch' : null, !bytesValid ? 'invalid-payload-bytes' : null,
+              !path ? 'missing-or-invalid-path' : null, duplicateStorageId ? 'duplicate-storage-id' : null].filter(Boolean)
+          };
+        }).sort((a, b) => a.path.localeCompare(b.path) || String(a.storageId || a.payloadId).localeCompare(String(b.storageId || b.payloadId)));
+    }
+
+    async inspectOrphanPayload(projectId, payloadId) {
+      const pid = requireProjectId(projectId);
+      if (typeof payloadId !== 'string' || !payloadId) throw new Error('A payload id is required.');
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readonly');
+      const done = transactionDone(tx);
+      const [record, metadataRecords] = await Promise.all([
+        requestResult(tx.objectStore(PAYLOAD_STORE).get(payloadId)),
+        requestResult(tx.objectStore(META_STORE).index('byProject').getAll(pid))
+      ]);
+      await done;
+      if (!record || record.projectId !== pid) throw new Error('Orphan payload not found.');
+      if (typeof record.storageId === 'string' && metadataRecords.some(meta => meta && meta.storage === 'indexeddb' && meta.storageId === record.storageId)) {
+        throw new Error('Payload is no longer orphaned; refresh Storage Recovery.');
+      }
+      const validBytes = record.bytes instanceof Uint8Array || record.bytes instanceof ArrayBuffer;
+      const bytes = validBytes ? (record.bytes instanceof Uint8Array ? new Uint8Array(record.bytes) : new Uint8Array(record.bytes)) : null;
+      const prefix = bytes ? Array.from(bytes.subarray(0, 16)) : [];
+      const starts = (...values) => values.every((value, index) => prefix[index] === value);
+      let signature = 'Unknown binary format';
+      if (starts(0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33)) signature = 'SQLite database';
+      else if (starts(0x50, 0x4b, 0x03, 0x04) || starts(0x50, 0x4b, 0x05, 0x06) || starts(0x50, 0x4b, 0x07, 0x08)) signature = 'ZIP archive';
+      else if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) signature = 'PNG image';
+      else if (starts(0x25, 0x50, 0x44, 0x46, 0x2d)) signature = 'PDF document';
+      else if (starts(0xff, 0xd8, 0xff)) signature = 'JPEG image';
+      else if (starts(0x47, 0x49, 0x46, 0x38)) signature = 'GIF image';
+      else if (starts(0x1f, 0x8b)) signature = 'GZIP data';
+      let sha256 = null;
+      let hashStatus = 'unavailable';
+      if (bytes && bytes.byteLength > 64 * 1024 * 1024) {
+        hashStatus = 'skipped-size-limit';
+      } else if (bytes && this.crypto && this.crypto.subtle && typeof this.crypto.subtle.digest === 'function') {
+        try {
+          const digest = await this.crypto.subtle.digest('SHA-256', bytes);
+          sha256 = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+          hashStatus = 'computed';
+        } catch (_error) { /* hashing is optional; the payload remains exportable */ }
+      }
+      const textSample = bytes ? new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 256)) : '';
+      const printable = textSample.length > 0 && !textSample.includes('�') &&
+        Array.from(textSample).filter(char => char === '\n' || char === '\r' || char === '\t' || char >= ' ').length / textSample.length >= 0.9;
+      return {
+        payloadId: record.id, storageId: record.storageId,
+        path: typeof record.path === 'string' ? record.path : '',
+        size: bytes ? bytes.byteLength : null,
+        validBytes: !!bytes,
+        keyValid: typeof record.storageId === 'string' && !!record.storageId && record.id === payloadKey(pid, record.storageId),
+        signature, sha256, hashStatus,
+        hexPreview: bytes ? Array.from(bytes.subarray(0, 128), value => value.toString(16).padStart(2, '0').toUpperCase()).join(' ') : '',
+        textPreview: printable ? textSample : null,
+        bytes
+      };
+    }
+
+    async restoreOrphanPayload(projectId, storageId, destinationPath) {
+      const pid = requireProjectId(projectId);
+      if (typeof storageId !== 'string' || !storageId) throw new Error('A storageId is required.');
+      const path = normalizePath(destinationPath);
+      if (!path) throw new Error('A destination path is required.');
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const done = transactionDone(tx);
+      const metaStore = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const key = payloadKey(pid, storageId);
+      try {
+        const [payload, metadataRecords, collision, payloadRecords] = await Promise.all([
+          requestResult(payloadStore.get(key)),
+          requestResult(metaStore.index('byProject').getAll(pid)),
+          requestResult(metaStore.get(metadataKey(pid, path))),
+          requestResult(payloadStore.index('byProject').getAll(pid))
+        ]);
+        if (!payload || payload.id !== key || payload.projectId !== pid || payload.storageId !== storageId ||
+            (!(payload.bytes instanceof Uint8Array) && !(payload.bytes instanceof ArrayBuffer))) {
+          throw new Error('Orphan payload is invalid or cannot be restored.');
+        }
+        if (metadataRecords.some(meta => meta && meta.storage === 'indexeddb' && meta.storageId === storageId)) {
+          throw new Error('Payload is no longer orphaned; refresh Storage Recovery.');
+        }
+        if (payloadRecords.filter(item => item && item.storageId === storageId).length !== 1) {
+          throw new Error('Payload storageId is ambiguous and cannot be restored.');
+        }
+        if (collision || metadataRecords.some(meta => meta && typeof meta.path === 'string' && meta.path !== path &&
+            (meta.path.startsWith(path + '/') || path.startsWith(meta.path + '/')))) {
+          throw new Error('A file or directory already conflicts with: ' + path);
+        }
+        const previousPath = typeof payload.path === 'string' ? payload.path : '';
+        payload.path = path;
+        payloadStore.put(payload);
+        const meta = { id: metadataKey(pid, path), projectId: pid, path, storage: 'indexeddb', storageId };
+        metaStore.put(meta);
+        await done;
+        return { projectId: pid, path, storage: 'indexeddb', storageId, previousPath };
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
+        try { await done; } catch (_e) { /* preserve original error */ }
+        throw error;
+      }
+    }
+
+    async detachRestoredOrphan(projectId, path, storageId, previousPath) {
+      const pid = requireProjectId(projectId);
+      const p = normalizePath(path);
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const done = transactionDone(tx);
+      const metaStore = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      try {
+        const key = metadataKey(pid, p);
+        const meta = await requestResult(metaStore.get(key));
+        const payloadKeyValue = payloadKey(pid, storageId);
+        const payload = await requestResult(payloadStore.get(payloadKeyValue));
+        if (meta && meta.storage === 'indexeddb' && meta.storageId === storageId && payload) {
+          metaStore.delete(key);
+          payload.path = typeof previousPath === 'string' ? previousPath : '';
+          payloadStore.put(payload);
+        }
+        await done;
+        return true;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
+        try { await done; } catch (_e) { /* preserve original */ }
+        throw error;
+      }
+    }
+
+    async deleteOrphanPayload(projectId, payloadId) {
+      const pid = requireProjectId(projectId);
+      if (typeof payloadId !== 'string' || !payloadId) throw new Error('A payload id is required.');
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
+      const done = transactionDone(tx);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const metaStore = tx.objectStore(META_STORE);
+      try {
+        const record = await requestResult(payloadStore.get(payloadId));
+        if (!record || record.projectId !== pid) throw new Error('Orphan payload not found.');
+        const metadataRecords = await requestResult(metaStore.index('byProject').getAll(pid));
+        if (metadataRecords.some(meta => meta && meta.storage === 'indexeddb' && meta.storageId === record.storageId)) {
+          throw new Error('Payload is referenced by file metadata and cannot be deleted as an orphan.');
+        }
+        payloadStore.delete(payloadId);
+        await done;
+        return true;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already be finished */ }
+        try { await done; } catch (_e) { /* preserve original error */ }
+        throw error;
+      }
     }
 
     async deleteProject(projectId) {
