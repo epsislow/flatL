@@ -24,9 +24,32 @@
     return parts.join('/');
   }
 
+  function createProjectId() {
+    const cryptoObject = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (cryptoObject && typeof cryptoObject.randomUUID === 'function') {
+      return cryptoObject.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    if (cryptoObject && typeof cryptoObject.getRandomValues === 'function') {
+      cryptoObject.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    return Array.from(bytes, function (value) {
+      return value.toString(16).padStart(2, '0');
+    }).join('');
+  }
+
+  function normalizeProjectId(value) {
+    return typeof value === 'string' && value.trim() ? value.trim() : createProjectId();
+  }
+
   function defaultProject() {
     return {
       version: 1,
+      projectId: createProjectId(),
       openPath: DEFAULT_MAIN,
       files: { [DEFAULT_MAIN]: DEFAULT_SOURCE },
       dirs: [],
@@ -39,6 +62,8 @@
       try {
         const data = JSON.parse(raw);
         if (data && data.files && typeof data.files === 'object') {
+          const hadProjectId = typeof data.projectId === 'string' && !!data.projectId.trim();
+          data.projectId = normalizeProjectId(data.projectId);
           data.openPath = normalizePath(data.openPath) || DEFAULT_MAIN;
           data.dirs = Array.isArray(data.dirs) ? data.dirs.map(normalizePath).filter(Boolean) : [];
           const files = {};
@@ -56,6 +81,11 @@
             if (files[data.openPath] == null) {
               files[data.openPath] = DEFAULT_SOURCE;
             }
+          }
+          // Persist the generated identity immediately when migrating a legacy
+          // project record, so reloads and future tabs resolve the same project.
+          if (!hadProjectId) {
+            saveProject(data);
           }
           return data;
         }
@@ -80,11 +110,43 @@
       PROJECT_KEY,
       JSON.stringify({
         version: 1,
+        projectId: normalizeProjectId(project.projectId),
         openPath: project.openPath,
         files: project.files,
         dirs: project.dirs || [],
       })
     );
+  }
+
+  /**
+   * Register the current project's existing files without changing their backend.
+   * Existing IndexedDB metadata is authoritative and is never downgraded.
+   * @returns {{ registered: number, existing: number, projectId: string }}
+   */
+  async function ensureStorageMetadata(project, storage) {
+    if (!project || !project.files || typeof project.files !== 'object') {
+      throw new Error('A valid project is required to initialize storage metadata.');
+    }
+    if (!storage || typeof storage.open !== 'function' ||
+        typeof storage.getMetadata !== 'function' ||
+        typeof storage.registerProjectFile !== 'function') {
+      throw new Error('A compatible FLEditor storage adapter is required.');
+    }
+    project.projectId = normalizeProjectId(project.projectId);
+    await storage.open();
+    let registered = 0;
+    let existing = 0;
+    const paths = Object.keys(project.files).map(normalizePath).filter(Boolean);
+    for (const filePath of paths) {
+      const metadata = await storage.getMetadata(project.projectId, filePath);
+      if (metadata) {
+        existing++;
+        continue;
+      }
+      await storage.registerProjectFile(project.projectId, filePath);
+      registered++;
+    }
+    return { registered, existing, projectId: project.projectId };
   }
 
   function memfsEntryPath(relPath) {
@@ -589,8 +651,10 @@
     MEMFS_ROOT,
     normalizePath,
     defaultProject,
+    createProjectId,
     loadProject,
     saveProject,
+    ensureStorageMetadata,
     memfsEntryPath,
     syncToMemfs,
     listMemfsRelFiles,

@@ -196,6 +196,7 @@
 
   /** @type {ReturnType<typeof P.loadProject>} */
   let project = null;
+  let storageAdapter = null;
   let dirty = false;
   let suppressChange = false;
   /** @type {null | (() => void)} */
@@ -4466,6 +4467,22 @@
       await P.hydrateProjectExamples(project);
       P.saveProject(project);
     }
+    // Stage 825: attach a stable project identity to the per-file storage
+    // registry. Storage initialization is non-destructive; on unsupported
+    // browsers the existing project filesystem remains usable.
+    try {
+      const Storage = globalThis.FleditorStorage;
+      if (Storage && typeof Storage.IndexedDbFileStorage === 'function') {
+        storageAdapter = new Storage.IndexedDbFileStorage();
+        const report = await P.ensureStorageMetadata(project, storageAdapter);
+        if (report.registered) {
+          console.info('[storage] registered project-backed files:', report.registered);
+        }
+      }
+    } catch (storageError) {
+      storageAdapter = null;
+      console.warn('[storage] initialization deferred; project filesystem remains active:', storageError);
+    }
     cm = CodeMirror.fromTextArea(document.getElementById('code'), {
       lineNumbers: true,
       theme: 'flatl-dark',
@@ -5879,7 +5896,11 @@
     setStatus('compiling bytecode');
     try {
       implicitSaveForRun();
-      P.syncToMemfs(wasmModule, project.files);
+      if (globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
+      } else {
+        P.syncToMemfs(wasmModule, project.files);
+      }
       const entryPath = runEntryPath();
       const errPtr = wasmModule._malloc(4096);
       const outTextPtr = wasmModule._malloc(4);
@@ -6242,10 +6263,16 @@
     };
     try {
       implicitSaveForRun();
-      P.syncToMemfs(wasmModule, project.files);
+      if (globalThis.FleditorProjectStorage) {
+        await globalThis.FleditorProjectStorage.syncToMemfs(wasmModule, project, storageAdapter);
+      } else {
+        P.syncToMemfs(wasmModule, project.files);
+      }
       const memfsBeforeRun = P.snapshotMemfsBytes(wasmModule);
       runOutcome = await runProjectEntry(wasmModule, runEntryPath());
-      const importReport = P.syncMemfsChangesToProject(wasmModule, project, memfsBeforeRun);
+      const importReport = storageAdapter && globalThis.FleditorProjectStorage
+        ? await globalThis.FleditorProjectStorage.syncMemfsChangesToStorage(wasmModule, project, storageAdapter, memfsBeforeRun)
+        : P.syncMemfsChangesToProject(wasmModule, project, memfsBeforeRun);
       const importMsg = P.formatMemfsImportReport(importReport);
       updateFbViewerConnection();
       if (importMsg) {
