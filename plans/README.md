@@ -398,3 +398,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage853 — DBSL named-memory persistence and Settings](stage853-dbsl-named-memory-persistence.md): persists `:mem:name:` snapshots independently of project files and adds Settings → DBSL Persistent memory and Drop.
 - [Stage855 — DBLM LMDB foundation and Emscripten feasibility probe](stage855-dblm-lmdb-foundation-and-wasm-probe.md): records the `dblm` architecture/roadmap and adds a real-LMDB C probe for native and Emscripten filesystem feasibility before module integration.
+- [Stage856 — DBLM LMDB probe DBI handle correction](stage855-dblm-lmdb-foundation-and-wasm-probe.md): fixes the standalone probe to pass the integer default-database handle (`0`) instead of `NULL` to LMDB APIs.

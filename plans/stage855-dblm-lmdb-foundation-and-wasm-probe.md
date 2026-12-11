@@ -103,3 +103,7 @@ Introduce the `dblm` project roadmap and establish a reproducible technical prob
 ## Current environment limitation
 
 The Stage854 working environment has neither `emcc`/`emcmake` nor an installed LMDB source/header package, and outbound GitHub access is unavailable. Therefore this stage can add the reproducible probe and roadmap, but cannot honestly vendor an upstream snapshot or claim a native/WASM execution result. The next execution with the upstream source and Emscripten toolchain must run the probe before the implementation roadmap advances.
+
+## Stage856 follow-up fix
+
+The standalone LMDB probe uses database handle `0` for the default database. `MDB_dbi` is an integer handle, not a pointer, so passing `NULL` to `mdb_put`, `mdb_get`, or `mdb_cursor_open` is invalid and fails strict Clang builds on both native and Emscripten targets.
