@@ -448,9 +448,11 @@ static int dblm_selector_matches(const DblmQuerySelector *selector, const void *
 static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr, char *out, size_t cap);
 
 typedef struct DblmDeleteKey {
-    unsigned char *data;
+    size_t offset;
     size_t len;
 } DblmDeleteKey;
+
+#define DBLM_QUERY_MAX_DELETE_COLLECT_BYTES (64u * 1024u * 1024u)
 
 typedef struct DblmDeleteCollect {
     FlatNativeCtx *ctx;
@@ -458,46 +460,86 @@ typedef struct DblmDeleteCollect {
     DblmDeleteKey *keys;
     size_t count;
     size_t capacity;
+    unsigned char *arena;
+    size_t arena_len;
+    size_t arena_capacity;
     int failed;
+    int exceeded;
 } DblmDeleteCollect;
 
 static int dblm_delete_collect_key(DblmDeleteCollect *collect,
                                   const void *key, size_t key_len) {
     DblmDeleteKey *next;
+    size_t descriptor_capacity = collect->capacity;
+    size_t arena_capacity = collect->arena_capacity;
+    size_t needed, cap, bytes;
+    unsigned char *arena;
     if (!collect || collect->failed) return -1;
-    if (collect->count == collect->capacity) {
-        size_t cap = collect->capacity ? collect->capacity * 2 : 32;
-        if (cap < collect->capacity || cap > SIZE_MAX / sizeof(*next)) {
-            collect->failed = 1; return -1;
-        }
-        next = (DblmDeleteKey *)realloc(collect->keys, cap * sizeof(*next));
-        if (!next) { collect->failed = 1; return -1; }
-        collect->keys = next; collect->capacity = cap;
+    if (key_len > SIZE_MAX - collect->arena_len) {
+        collect->failed = collect->exceeded = 1; return -1;
     }
-    collect->keys[collect->count].data = (unsigned char *)malloc(key_len ? key_len : 1);
-    if (!collect->keys[collect->count].data) { collect->failed = 1; return -1; }
-    if (key_len) memcpy(collect->keys[collect->count].data, key, key_len);
+    needed = collect->arena_len + key_len;
+    if (collect->count == descriptor_capacity) {
+        descriptor_capacity = descriptor_capacity ? descriptor_capacity * 2 : 32;
+        if (descriptor_capacity < collect->capacity ||
+            descriptor_capacity > SIZE_MAX / sizeof(*next)) {
+            collect->failed = collect->exceeded = 1; return -1;
+        }
+    }
+    if (needed > arena_capacity) {
+        cap = arena_capacity ? arena_capacity : 4096;
+        while (cap < needed) {
+            if (cap > SIZE_MAX / 2) { cap = needed; break; }
+            cap *= 2;
+        }
+        arena_capacity = cap;
+    }
+    if (descriptor_capacity > SIZE_MAX / sizeof(*next)) {
+        collect->failed = collect->exceeded = 1; return -1;
+    }
+    bytes = descriptor_capacity * sizeof(*next);
+    if (arena_capacity > SIZE_MAX - bytes || bytes + arena_capacity > DBLM_QUERY_MAX_DELETE_COLLECT_BYTES) {
+        collect->failed = collect->exceeded = 1; return -1;
+    }
+    if (descriptor_capacity != collect->capacity) {
+        next = (DblmDeleteKey *)realloc(collect->keys, descriptor_capacity * sizeof(*next));
+        if (!next) { collect->failed = collect->exceeded = 1; return -1; }
+        collect->keys = next;
+        collect->capacity = descriptor_capacity;
+    }
+    if (arena_capacity != collect->arena_capacity) {
+        arena = (unsigned char *)realloc(collect->arena, arena_capacity ? arena_capacity : 1);
+        if (!arena) { collect->failed = collect->exceeded = 1; return -1; }
+        collect->arena = arena;
+        collect->arena_capacity = arena_capacity;
+    }
+    collect->keys[collect->count].offset = collect->arena_len;
     collect->keys[collect->count].len = key_len;
+    if (key_len) memcpy(collect->arena + collect->arena_len, key, key_len);
+    collect->arena_len = needed;
     collect->count++;
     return 0;
 }
 
-static int dblm_delete_collect_item(const void *key, size_t key_len,
-                                    const void *value, size_t value_len, void *user) {
+static int dblm_delete_stream_item(const void *key, size_t key_len,
+                                   const void *value, size_t value_len, void *user) {
     DblmDeleteCollect *collect = (DblmDeleteCollect *)user;
-    int matched = 0, rc;
-    if (collect->query) {
-        rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
-        if (rc == -2) { collect->failed = 1; return -1; }
-        if (rc != 0 || !matched) return 0;
+    int matched = 1, rc;
+    (void)key; (void)key_len;
+    if (!collect || !collect->ctx) return -1;
+    if (!collect->query) return 1;
+    rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
+    if (rc == -2) {
+        snprintf(collect->ctx->panic_detail, sizeof(collect->ctx->panic_detail),
+                 "dblm.delete.memory");
+        return -1;
     }
-    return dblm_delete_collect_key(collect, key, key_len);
+    return rc == 0 && matched ? 1 : 0;
 }
 
 static void dblm_delete_collect_free(DblmDeleteCollect *collect) {
-    size_t i;
     if (!collect) return;
-    for (i = 0; i < collect->count; ++i) free(collect->keys[i].data);
+    free(collect->arena);
     free(collect->keys);
     memset(collect, 0, sizeof(*collect));
 }
@@ -512,7 +554,7 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
     uint32_t tx_id = 0;
     DblmDeleteCollect collect;
     char err[160] = {0};
-    int code = 0, owned_tx = 0, rc = -1;
+    int code = 0, owned_tx = 0, rc = -1, streamed = 0;
     size_t i;
     memset(&collect, 0, sizeof(collect));
     collect.ctx = ctx; collect.query = query;
@@ -522,39 +564,56 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
     owned_tx = 1;
     if (query) {
         int plan_rc = dblm_delete_try_linear_plan(ctx, tx_id, selector, query, &collect);
-        if (plan_rc < 0 || collect.failed) {
+        if (plan_rc < 0 || (collect.failed && !collect.exceeded)) {
             snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s",
                      collect.failed ? "dblm.delete.memory" : "dblm.delete.plan");
             goto done;
         }
         if (plan_rc == 0) {
-            /* Candidate planning/materialization is bounded. If it cannot be
-             * completed safely, collect the exact matches with the primary
-             * scan inside this same write transaction. */
             dblm_delete_collect_free(&collect);
             collect.ctx = ctx; collect.query = query;
-            if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
-                    selector->start, selector->start_len, selector->end, selector->end_len,
-                    dblm_delete_collect_item, &collect, err, sizeof(err), &code) != 0 || collect.failed) {
-                snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", collect.failed ? "dblm.delete.memory" : err);
+            /* If the indexed candidate program is unavailable or exceeds its
+             * bounded working set, evaluate and delete directly while walking
+             * the primary cursor. No unbounded key list is built. */
+            uint64_t streamed_deleted = 0;
+            if (flat_dblm_scan_delete(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    selector->kind, selector->start, selector->start_len,
+                    selector->end, selector->end_len, dblm_delete_stream_item,
+                    &collect, &streamed_deleted, err, sizeof(err), &code) != 0) {
+                if (!ctx->panic_detail[0])
+                    snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
                 goto done;
             }
+            *deleted += streamed_deleted;
+            streamed = 1;
         }
-    } else if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
-            selector->start, selector->start_len, selector->end, selector->end_len,
-            dblm_delete_collect_item, &collect, err, sizeof(err), &code) != 0 || collect.failed) {
-        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", collect.failed ? "dblm.delete.memory" : err);
-        goto done;
-    }
-    for (i = 0; i < collect.count; ++i) {
-        int did_delete = 0;
-        if (flat_dblm_del(ctx->dblm, tx_id, dblm_task_id(ctx),
-                collect.keys[i].data, collect.keys[i].len, &did_delete,
-                err, sizeof(err), &code) != 0) {
-            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
+    } else {
+        /* clear() and prefix deletion are naturally streaming: the write
+         * cursor removes each record and its secondary-index postings in the
+         * same transaction. */
+        uint64_t streamed_deleted = 0;
+        if (flat_dblm_scan_delete(ctx->dblm, tx_id, dblm_task_id(ctx),
+                selector->kind, selector->start, selector->start_len,
+                selector->end, selector->end_len, dblm_delete_stream_item,
+                &collect, &streamed_deleted, err, sizeof(err), &code) != 0) {
+            if (!ctx->panic_detail[0])
+                snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
             goto done;
         }
-        if (did_delete) (*deleted)++;
+        *deleted += streamed_deleted;
+        streamed = 1;
+    }
+    if (!streamed) {
+        for (i = 0; i < collect.count; ++i) {
+            int did_delete = 0;
+            if (flat_dblm_del(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    collect.arena + collect.keys[i].offset, collect.keys[i].len, &did_delete,
+                    err, sizeof(err), &code) != 0) {
+                snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
+                goto done;
+            }
+            if (did_delete) (*deleted)++;
+        }
     }
     if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), err, sizeof(err), &code) != 0) {
         owned_tx = 0; /* LMDB commit consumes the transaction even on failure. */
@@ -1412,6 +1471,10 @@ static int dblm_delete_try_linear_plan(FlatNativeCtx *ctx, uint32_t tx_id,
      * transaction handles and therefore reads estimates, postings and primary
      * values from exactly the snapshot that will perform the deletes. */
     rc = dblm_query_try_linear_plan(ctx, tx_id, query, &state, selector, NULL);
+    if (collect->exceeded) {
+        ctx->panic_detail[0] = '\0';
+        return 0;
+    }
     return rc;
 }
 

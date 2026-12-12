@@ -25,6 +25,9 @@ typedef enum FlatDblmSelectorKind {
 
 typedef int (*FlatDblmScanCallback)(const void *key, size_t key_len,
                                     const void *value, size_t value_len, void *user);
+/* Return 1 to delete the current record, 0 to keep it, or -1 on failure. */
+typedef int (*FlatDblmScanDeleteCallback)(const void *key, size_t key_len,
+                                          const void *value, size_t value_len, void *user);
 typedef int (*FlatDblmIndexLookupCallback)(const void *primary_key, size_t key_len,
                                            const void *primary_value, size_t value_len,
                                            void *user);
@@ -219,6 +222,13 @@ int flat_dblm_index_lookup_range(FlatDblmRuntime *rt, uint32_t id, uint64_t task
                                  FlatDblmIndexLookupCallback callback, void *user,
                                  uint64_t *out_count, char *err, size_t err_sz,
                                  int *out_lmdb_code);
+int flat_dblm_scan_delete(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                          FlatDblmSelectorKind selector_kind,
+                          const void *start, size_t start_len,
+                          const void *end, size_t end_len,
+                          FlatDblmScanDeleteCallback callback, void *user,
+                          uint64_t *out_deleted, char *err, size_t err_sz,
+                          int *out_lmdb_code);
 int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                    FlatDblmSelectorKind selector_kind,
                    const void *start, size_t start_len,

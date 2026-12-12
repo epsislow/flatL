@@ -2931,6 +2931,109 @@ int flat_dblm_index_lookup_range(FlatDblmRuntime *rt, uint32_t id, uint64_t task
                                            out_lmdb_code);
 }
 
+int flat_dblm_scan_delete(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                          FlatDblmSelectorKind selector_kind,
+                          const void *start, size_t start_len,
+                          const void *end, size_t end_len,
+                          FlatDblmScanDeleteCallback callback, void *user,
+                          uint64_t *out_deleted, char *err, size_t err_sz,
+                          int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    FlatDblmTransaction *tx_owner = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value, bound;
+    uint64_t deleted = 0;
+    int explicit_txn = 0, rc, decision;
+    MDB_cursor_op op;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out_deleted) *out_deleted = 0;
+    if (!callback || !out_deleted || selector_kind < FLAT_DBLM_SELECT_ALL ||
+        selector_kind > FLAT_DBLM_SELECT_RANGE) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.scan_delete.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn,
+                     err, err_sz) != 0) return -1;
+    if (!explicit_txn) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.scan_delete.transaction_required");
+        return -1;
+    }
+    tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
+    if (!tx_owner) return -1;
+    if (selector_kind != FLAT_DBLM_SELECT_ALL) {
+        if (dblm_validate_key(global->env, start, start_len, &bound, err, err_sz) != 0)
+            return -1;
+        if (selector_kind == FLAT_DBLM_SELECT_RANGE) {
+            MDB_val end_bound;
+            if (dblm_validate_key(global->env, end, end_len, &end_bound, err, err_sz) != 0)
+                return -1;
+            if (dblm_bytes_compare(start, start_len, end, end_len) > 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dblm.selector.range_order");
+                return -1;
+            }
+        }
+    }
+    rc = mdb_cursor_open(txn, global->dbi, &cursor);
+    if (rc != 0) goto fail;
+    memset(&key, 0, sizeof key);
+    memset(&value, 0, sizeof value);
+    if (selector_kind == FLAT_DBLM_SELECT_ALL) op = MDB_FIRST;
+    else {
+        key.mv_data = (void *)start;
+        key.mv_size = start_len;
+        op = selector_kind == FLAT_DBLM_SELECT_EXACT ? MDB_SET : MDB_SET_RANGE;
+    }
+    rc = mdb_cursor_get(cursor, &key, &value, (MDB_cursor_op)op);
+    if (rc == MDB_NOTFOUND) rc = 0;
+    else if (rc != 0) goto fail;
+    else {
+        for (;;) {
+            if (dblm_is_catalog_key(key.mv_data, key.mv_size)) {
+                if (selector_kind == FLAT_DBLM_SELECT_EXACT) break;
+                rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+                if (rc == MDB_NOTFOUND) { rc = 0; break; }
+                if (rc != 0) goto fail;
+                continue;
+            }
+            if (selector_kind == FLAT_DBLM_SELECT_EXACT &&
+                dblm_bytes_compare(key.mv_data, key.mv_size, start, start_len) != 0) break;
+            if (selector_kind == FLAT_DBLM_SELECT_PREFIX &&
+                (key.mv_size < start_len || memcmp(key.mv_data, start, start_len) != 0)) break;
+            if (selector_kind == FLAT_DBLM_SELECT_RANGE &&
+                dblm_bytes_compare(key.mv_data, key.mv_size, end, end_len) > 0) break;
+            decision = callback(key.mv_data, key.mv_size, value.mv_data, value.mv_size, user);
+            if (decision < 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dblm.scan_delete.callback");
+                rc = EINVAL;
+                goto fail;
+            }
+            if (decision > 0) {
+                rc = dblm_index_update_record(txn, global, tx_owner,
+                        key.mv_data, key.mv_size, value.mv_data, value.mv_size, NULL, 0);
+                if (rc != 0) goto fail;
+                rc = mdb_cursor_del(cursor, 0);
+                if (rc != 0) goto fail;
+                deleted++;
+            }
+            if (selector_kind == FLAT_DBLM_SELECT_EXACT) break;
+            rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+            if (rc == MDB_NOTFOUND) { rc = 0; break; }
+            if (rc != 0) goto fail;
+        }
+    }
+    mdb_cursor_close(cursor);
+    *out_deleted = deleted;
+    return 0;
+fail:
+    if (cursor) mdb_cursor_close(cursor);
+    if (rc > 0) {
+        dblm_error(err, err_sz, "scan_delete", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    }
+    return -1;
+}
+
 int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                    FlatDblmSelectorKind selector_kind,
                    const void *start, size_t start_len,

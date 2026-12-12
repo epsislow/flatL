@@ -1,0 +1,49 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'drop/01', '{"group":"drop","status":"active"}')
+  dblm.set(db, 'drop/02', '{"group":"drop","status":"idle"}')
+  dblm.set(db, 'drop/03', '{"group":"drop","status":"active"}')
+  dblm.set(db, 'drop/04', '{"group":"drop","status":"idle"}')
+  dblm.set(db, 'drop/05', '{"group":"drop","status":"active"}')
+  dblm.set(db, 'keep/01', '{"group":"keep","status":"active"}')
+  dblm.set(db, 'keep/02', '{"group":"keep","status":"idle"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+
+  dblm.delPrefixKeys(db, 'drop/') == 5
+  dblm.count(db) == 2
+  dblm.has(db, 'drop/01') == false
+  dblm.has(db, 'drop/02') == false
+  dblm.has(db, 'drop/03') == false
+  dblm.has(db, 'drop/04') == false
+  dblm.has(db, 'drop/05') == false
+  active_hits = dblm.indexLookup(db, 'by_status', 'active')
+  idle_hits = dblm.indexLookup(db, 'by_status', 'idle')
+  list.len(active_hits) == 1
+  list.len(idle_hits) == 1
+  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.indexCheck(db, 'by_group').valid == true
+  group_hits = dblm.indexLookup(db, 'by_group', 'keep')
+  list.len(group_hits) == 2
+
+  # Unsupported OR plan falls back to a streaming primary-cursor delete.
+  dblm.delWhere(db, 'keep/*', '$.status = "active" or $.group = "keep"') == 2
+  dblm.count(db) == 0
+  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.indexCheck(db, 'by_group').valid == true
+
+  dblm.set(db, 'wipe/01', '{"status":"active"}')
+  dblm.set(db, 'wipe/02', '{"status":"idle"}')
+  dblm.clear(db) == 2
+  dblm.count(db) == 0
+  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.indexCheck(db, 'by_group').valid == true
+  active_hits = dblm.indexLookup(db, 'by_status', 'active')
+  list.len(active_hits) == 0
+  io.outln('dblm-streaming-delete-ok')
+  dblm.close(db)
+  OK
