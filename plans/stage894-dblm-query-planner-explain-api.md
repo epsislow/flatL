@@ -11,7 +11,7 @@ read-only and advisory; it does not execute the query or scan primary records.
 `dblm.explain(dbOrTransaction, keysSelector, query) -> OBJECT`
 
 The returned object contains `plan`, `reason`, and `indexes`. `plan` is
-`primary_scan`, `single_index`, or `multi_index_intersection`. Each selected
+`primary_scan`, `single_index`, `multi_index_intersection`, or `multi_index_union`. Each selected
 index entry contains its catalog name, JSON path, posting estimate, and order.
 Single-index plans report estimate `-1` because the runtime keeps that lookup
 streaming and does not issue a separate cardinality estimate. Multi-index

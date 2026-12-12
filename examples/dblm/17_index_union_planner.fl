@@ -1,0 +1,28 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a/one', '{"state":"ready","kind":"rare","active":true}')
+  dblm.set(db, 'a/two', '{"state":"ready","kind":"common","active":true}')
+  dblm.set(db, 'b/one', '{"state":"idle","kind":"rare","active":true}')
+  dblm.set(db, 'b/two', '{"state":"idle","kind":"common","active":false}')
+  dblm.indexDefine(db, 'by_state', 'state')
+  dblm.indexBuild(db, 'by_state')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_kind')
+  q = '$.state = "ready" or $.kind = "rare"'
+  explanation = dblm.explain(db, '*', q)
+  explanation.plan == 'multi_index_union'
+  explanation.reason == 'ready_equality_indexes_for_all_or_branches'
+  list.len(explanation.indexes) == 2
+  hits = dblm.find(db, '*', q, 20, 0)
+  list.len(hits) == 3
+  dblm.count(db, '*', q) == 3
+  q_late = '$.missing = "x" and $.state = "ready" or $.kind = "rare"'
+  dblm.explain(db, '*', q_late).plan == 'multi_index_union'
+  dblm.count(db, '*', q_late) == 2
+  page = dblm.find(db, 'a*', q, 1, 1)
+  list.len(page) == 1
+  io.outln('dblm-query-index-union-ok')
+  dblm.close(db)
+  OK

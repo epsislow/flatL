@@ -705,6 +705,158 @@ static int dblm_query_encode_hint(const void *plan, size_t ordinal,
     return *encoded ? 1 : 0;
 }
 
+static int dblm_query_candidate_less(const DblmQueryCandidateSet *set,
+                                    const DblmQueryCandidate *a,
+                                    const DblmQueryCandidate *b) {
+    size_t n = a->key_len < b->key_len ? a->key_len : b->key_len;
+    int cmp = n ? memcmp(set->key_arena + a->key_offset,
+                         set->key_arena + b->key_offset, n) : 0;
+    if (cmp) return cmp < 0;
+    return a->key_len < b->key_len;
+}
+
+static void dblm_query_candidate_merge_sort(DblmQueryCandidateSet *set,
+                                             DblmQueryCandidate *tmp,
+                                             size_t lo, size_t hi) {
+    size_t mid, i, j, k;
+    if (hi - lo < 2) return;
+    mid = lo + (hi - lo) / 2;
+    dblm_query_candidate_merge_sort(set, tmp, lo, mid);
+    dblm_query_candidate_merge_sort(set, tmp, mid, hi);
+    i = lo; j = mid; k = lo;
+    while (i < mid && j < hi)
+        tmp[k++] = dblm_query_candidate_less(set, &set->items[i], &set->items[j])
+                 ? set->items[i++] : set->items[j++];
+    while (i < mid) tmp[k++] = set->items[i++];
+    while (j < hi) tmp[k++] = set->items[j++];
+    memcpy(set->items + lo, tmp + lo, (hi - lo) * sizeof(*tmp));
+}
+
+static int dblm_query_encode_union_hint(const void *plan, size_t branch, size_t ordinal,
+                                        char *path, unsigned char **encoded,
+                                        size_t *encoded_len) {
+    char string_value[FLAT_INLINE_STR_MAX + 1];
+    size_t string_len = 0;
+    double number_value = 0.0;
+    int bool_value = 0, type = 0, j;
+    uint64_t bits;
+    *encoded = NULL; *encoded_len = 0;
+    if (!flat_json_query_index_union_hint_at(plan, branch, ordinal, path,
+            FLAT_DBLM_INDEX_PATH_MAX + 1, &type, string_value,
+            sizeof(string_value), &string_len, &number_value, &bool_value)) return 0;
+    if (type == 1) {
+        *encoded_len = string_len + 1; *encoded = (unsigned char *)malloc(*encoded_len);
+        if (*encoded) { (*encoded)[0] = 1; if (string_len) memcpy(*encoded + 1, string_value, string_len); }
+    } else if (type == 3) {
+        *encoded_len = 2; *encoded = (unsigned char *)malloc(2);
+        if (*encoded) { (*encoded)[0] = 3; (*encoded)[1] = bool_value ? 1 : 0; }
+    } else if (type == 2) {
+        if (number_value == 0.0) number_value = 0.0;
+        memcpy(&bits, &number_value, sizeof(bits));
+        *encoded_len = 9; *encoded = (unsigned char *)malloc(9);
+        if (*encoded) { (*encoded)[0] = 2; for (j = 0; j < 8; ++j) (*encoded)[j + 1] = (unsigned char)(bits >> (56 - j * 8)); }
+    }
+    return *encoded ? 1 : 0;
+}
+
+/* Returns 1 when the OR was handled, 0 for a safe primary-scan fallback,
+ * and -1 for a database/runtime error. */
+static int dblm_query_try_union(FlatNativeCtx *ctx, uint32_t id, const void *plan,
+                                DblmQueryState *state, const DblmQuerySelector *selector) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    char names[2][49], paths[2][FLAT_DBLM_INDEX_PATH_MAX + 1];
+    unsigned char *keys[2] = {NULL, NULL};
+    size_t key_lens[2] = {0, 0}, def_count = 0, branch, i;
+    uint32_t tx_id = 0;
+    int code = 0, owned_tx = 0, rc = 0, fallback = 0;
+    char tx_err[128] = {0};
+    uint64_t ignored = 0;
+    DblmQueryCandidateSet candidates;
+    DblmQueryCandidate *tmp = NULL;
+    size_t branches = flat_json_query_index_union_branch_count(plan);
+    memset(&candidates, 0, sizeof(candidates));
+    if (!branches) return 0;
+    ctx->panic_detail[0] = '\0';
+    if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
+                        tx_err, sizeof(tx_err), &code) == 0) owned_tx = 1;
+    else tx_id = id;
+    if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
+            FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto union_done; }
+    for (branch = 0; branch < branches; ++branch) {
+        size_t di, ordinal, hint_count = flat_json_query_index_union_hint_count(plan, branch);
+        int found = 0;
+        for (ordinal = 0; ordinal < hint_count; ++ordinal) {
+            unsigned char *encoded = NULL; size_t encoded_len = 0;
+            char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+            if (!dblm_query_encode_union_hint(plan, branch, ordinal, path, &encoded, &encoded_len)) continue;
+            for (di = 0; di < def_count; ++di)
+                if (defs[di].ready && strcmp(defs[di].path, path) == 0) break;
+            if (di == def_count) { free(encoded); continue; }
+            snprintf(paths[branch], sizeof(paths[branch]), "%s", path);
+            snprintf(names[branch], sizeof(names[branch]), "%s", defs[di].name);
+            keys[branch] = encoded; key_lens[branch] = encoded_len; found = 1; break;
+        }
+        if (!found) { fallback = 1; goto union_done; }
+    }
+    candidates.collect = 1;
+    for (branch = 0; branch < branches; ++branch) {
+        if (flat_dblm_index_lookup(ctx->dblm, tx_id, dblm_task_id(ctx),
+                names[branch], strlen(names[branch]), paths[branch], strlen(paths[branch]),
+                keys[branch], key_lens[branch], UINT64_MAX, 0,
+                dblm_query_candidate_callback, &candidates, &ignored,
+                ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            fallback = 1; ctx->panic_detail[0] = '\0'; goto union_done;
+        }
+    }
+    if (candidates.failed) { fallback = 1; goto union_done; }
+    if (candidates.count > 1) {
+        tmp = (DblmQueryCandidate *)malloc(candidates.count * sizeof(*tmp));
+        if (!tmp) { fallback = 1; goto union_done; }
+        dblm_query_candidate_merge_sort(&candidates, tmp, 0, candidates.count);
+        free(tmp); tmp = NULL;
+        /* Compact duplicate primary keys from overlapping OR branches. */
+        for (i = 1, branch = 1; i < candidates.count; ++i) {
+            DblmQueryCandidate *prev = &candidates.items[branch - 1];
+            DblmQueryCandidate *cur = &candidates.items[i];
+            if (prev->key_len == cur->key_len &&
+                (!cur->key_len || memcmp(candidates.key_arena + prev->key_offset,
+                                         candidates.key_arena + cur->key_offset,
+                                         cur->key_len) == 0)) continue;
+            if (branch != i) candidates.items[branch] = *cur;
+            branch++;
+        }
+        candidates.count = branch;
+    }
+    candidates.collect = 0;
+    state->selector = selector; state->index_candidates = 1;
+    for (i = 0; i < candidates.count; ++i) {
+        FlatValue value;
+        const void *bytes = NULL;
+        size_t len = 0;
+        int found = 0, cb;
+        if (flat_dblm_get(ctx->dblm, tx_id, dblm_task_id(ctx),
+                dblm_query_candidate_key(&candidates, &candidates.items[i]),
+                candidates.items[i].key_len, &value, ctx->pool, &found,
+                ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto union_done; }
+        if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
+        cb = dblm_query_scan_item(dblm_query_candidate_key(&candidates, &candidates.items[i]),
+                                  candidates.items[i].key_len, bytes, len, state);
+        if (cb < 0) { rc = -1; goto union_done; }
+        if (cb > 0) break;
+    }
+    rc = 1;
+union_done:
+    if (owned_tx) {
+        if (rc < 0 || fallback) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
+    }
+    free(tmp); free(keys[0]); free(keys[1]); dblm_query_candidates_free(&candidates);
+    if (fallback) { ctx->panic_detail[0] = '\0'; return 0; }
+    if (rc < 0 && !ctx->panic_detail[0]) snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.index.union.failed");
+    return rc;
+}
+
 static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *plan,
                                 DblmQueryState *state, const DblmQuerySelector *selector) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
@@ -726,6 +878,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     DblmQueryCandidateSet candidates;
     memset(&candidates, 0, sizeof(candidates));
     hint_count = flat_json_query_index_hint_count(plan);
+    if (flat_json_query_index_union_branch_count(plan)) {
+        int union_rc = dblm_query_try_union(ctx, id, plan, state, selector);
+        if (union_rc != 0) return union_rc;
+    }
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
     if (!hint_count && dblm_query_explain_enabled())
         fprintf(stderr, "DBLM-EXPLAIN plan=primary_scan reason=no_safe_equality_hints\n");
@@ -1289,13 +1445,54 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
         }
         if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
     }
-    if (hint_count == 0) { plan_name = "primary_scan"; snprintf(reason,sizeof(reason),"no_safe_equality_hints"); }
+    if (hint_count == 0) {
+        size_t union_branches = flat_json_query_index_union_branch_count(plan);
+        plan_name = "primary_scan"; snprintf(reason,sizeof(reason),"no_safe_equality_hints");
+        if (union_branches == 2) {
+            ctx->panic_detail[0] = '\0';
+            if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
+                                tx_err, sizeof(tx_err), &code) == 0) { effective_id = tx_id; owned_tx = 1; }
+            else effective_id = id;
+            if (flat_dblm_index_list(ctx->dblm, effective_id, dblm_task_id(ctx), defs,
+                    FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+                    sizeof(ctx->panic_detail), &code) != 0) {
+                if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+                flat_json_query_free(plan);
+                return dblm_lmdb_fail(ctx, "dblm.explain.failed", code);
+            }
+            for (h = 0; h < union_branches; ++h) {
+                size_t di, ordinal, hint_count = flat_json_query_index_union_hint_count(plan, h);
+                int found = 0;
+                for (ordinal = 0; ordinal < hint_count; ++ordinal) {
+                    unsigned char *encoded = NULL; size_t encoded_len = 0;
+                    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+                    if (!dblm_query_encode_union_hint(plan, h, ordinal, path, &encoded, &encoded_len)) continue;
+                    for (di = 0; di < def_count; ++di)
+                        if (defs[di].ready && strcmp(defs[di].path, path) == 0) break;
+                    if (di == def_count) { free(encoded); continue; }
+                    snprintf(paths[h], sizeof(paths[h]), "%s", path);
+                    snprintf(names[h], sizeof(names[h]), "%s", defs[di].name);
+                    keys[h] = encoded; key_lens[h] = encoded_len; found = 1; break;
+                }
+                if (!found) break;
+                selected++;
+            }
+            if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+            if (selected == union_branches) {
+                plan_name = "multi_index_union";
+                snprintf(reason, sizeof(reason), "ready_equality_indexes_for_all_or_branches");
+            } else {
+                for (h = 0; h < selected; ++h) { free(keys[h]); keys[h] = NULL; }
+                selected = 0;
+            }
+        }
+    }
     if (selected) {
         char item_keys[4][FLAT_OBJ_KEY_MAX+1] = {{"name"},{"path"},{"estimate"},{"order"}};
         for (i = 0; i < selected; ++i) {
             FlatValue vals[4], item;
             if (dblm_explain_set_text(ctx,&vals[0],names[i]) != 0 || dblm_explain_set_text(ctx,&vals[1],paths[i]) != 0 ||
-                flat_value_set_number(&vals[2], selected == 1 ? -1.0 : (double)estimates[i]) != 0 ||
+                flat_value_set_number(&vals[2], (selected == 1 || strcmp(plan_name, "multi_index_union") == 0) ? -1.0 : (double)estimates[i]) != 0 ||
                 flat_value_set_number(&vals[3], (double)i) != 0 ||
                 flat_obj_build(ctx->coll,ctx->pool,(const char (*)[FLAT_OBJ_KEY_MAX+1])item_keys,vals,4,&object_id) != 0 ||
                 flat_value_set_object(&item,object_id) != 0) { failed=1; break; }

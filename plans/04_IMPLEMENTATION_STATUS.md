@@ -5712,3 +5712,24 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added DBLM test #80 for prefix/range boundaries, ordering, pagination, empty prefix, multi-value postings and write-transaction visibility/rollback. Added `examples/dblm/16_range_prefix_index_lookup.fl`.
 - Validation: Native build passed; DBLM tests `dblm[1-77,79-80]` passed 78/78. Test #78 was not rerun in this environment because its integration target requires the TF-PSA Crypto archive; it had passed in the user's previous Stage900 validation. Actual Emscripten/WASM build was not run.
 - See [Stage901 — DBLM Range and Prefix Index Lookup](stage901-dblm-range-prefix-index-lookup.md).
+
+
+## Archive 902 — DBLM Index Union Planning
+
+- Added conservative union planning for a single OR node under AND-only ancestry when both OR arms have a safe direct-property scalar equality and matching READY indexes.
+- Candidate primary keys from both posting lists are sorted and deduplicated before full JSON_QUERY evaluation; selectors, ordering, pagination and count semantics remain unchanged.
+- Explicit transaction snapshots are reused. Missing branch indexes or unsupported OR shapes fall back to the primary scan.
+- `dblm.explain()` reports `multi_index_union`; tests #81 and #82 cover union, overlap deduplication and fallback.
+- See [Stage902 — DBLM Index Union Planning](stage902-dblm-index-union-planning.md).
+
+
+## Stage903 — DBLM online secondary-index rebuild (approved design checkpoint)
+
+- User-approved API: `dblm.indexRebuildStart(db, name)` creates a new online rebuild or resumes the persisted incomplete rebuild; repeated calls are create-or-resume and do not reset progress or create duplicate shadow indexes.
+- `dblm.indexRebuildStep(db, name, batchSize)` advances a bounded batch under caller control.
+- `dblm.indexRebuildStatus(db, name)` is optional/read-only and can be called at any time. With an active READY index and no pending rebuild it reports `READY`, `rebuilding: false`, `progress: 100`; an incomplete rebuild reports its persisted state/progress; a missing index is distinct.
+- `dblm.indexRebuildStop(db, name)` stops an active rebuild and cleans temporary resources. `dblm.indexRebuildDrop(db, name)` discards a persisted incomplete/paused rebuild. Both preserve the active READY index and are idempotent.
+- Existing synchronous `dblm.indexRebuild(db, name)` remains compatible and resumes/drives an incomplete online rebuild to completion; otherwise it performs a complete rebuild.
+- `dblm.open()` discovers and retains incomplete rebuild state but does not automatically process batches. The application controls resume and scheduling.
+- The active READY index remains readable and maintained during shadow construction. Durable delta journaling captures concurrent inserts/updates/deletes; finalization replays deltas and atomically publishes the shadow index through catalog metadata.
+- This archive records and freezes the user-approved design; the online rebuild runtime/API implementation and tests have not yet landed. The next implementation work must follow this plan rather than silently changing the API contract. See [Stage903 — DBLM Online Secondary-Index Rebuild](stage903-dblm-online-index-rebuild.md).

@@ -558,6 +558,94 @@ int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,
                                          number_value, bool_value);
 }
 
+/* Union planning is deliberately narrow: find exactly one OR reachable only
+ * through AND ancestors, and require each OR arm to contain a safe equality
+ * reachable only through AND nodes. Other predicates remain residual filters. */
+static int jq_find_union_or(const JqAst *ast, int id, int *or_id, int *count) {
+    const JqNode *node;
+    if (!ast || id < 0 || id >= ast->count) return 0;
+    node = &ast->n[id];
+    if (node->k == JN_OR) { *or_id = id; (*count)++; return 1; }
+    if (node->k == JN_AND) {
+        jq_find_union_or(ast, node->a, or_id, count);
+        jq_find_union_or(ast, node->b, or_id, count);
+    }
+    return 1;
+}
+
+static size_t jq_collect_branch_hints(const JqAst *ast, int id,
+                                     const JqNode **out, size_t cap) {
+    const JqNode *node;
+    size_t n = 0;
+    if (!ast || id < 0 || id >= ast->count || !out || !cap) return 0;
+    node = &ast->n[id];
+    if (jq_index_node_safe(node)) { out[0] = node; return 1; }
+    if (node->k == JN_AND) {
+        n = jq_collect_branch_hints(ast, node->a, out, cap);
+        if (n < cap) n += jq_collect_branch_hints(ast, node->b, out + n, cap - n);
+    }
+    return n;
+}
+
+size_t flat_json_query_index_union_branch_count(const void *plan) {
+    const JqAst *ast = (const JqAst *)plan;
+    int or_id = -1, count = 0;
+    if (!ast || !jq_find_union_or(ast, ast->root, &or_id, &count) || count != 1)
+        return 0;
+    {
+        const JqNode *hints[32];
+        if (!jq_collect_branch_hints(ast, ast->n[or_id].a, hints, 32) ||
+            !jq_collect_branch_hints(ast, ast->n[or_id].b, hints, 32)) return 0;
+    }
+    return 2;
+}
+
+size_t flat_json_query_index_union_hint_count(const void *plan, size_t branch) {
+    const JqAst *ast = (const JqAst *)plan;
+    const JqNode *hints[32];
+    int or_id = -1, count = 0;
+    if (!ast || branch > 1 || !jq_find_union_or(ast, ast->root, &or_id, &count) || count != 1) return 0;
+    return jq_collect_branch_hints(ast, branch == 0 ? ast->n[or_id].a : ast->n[or_id].b, hints, 32);
+}
+
+int flat_json_query_index_union_hint_at(const void *plan, size_t branch, size_t ordinal,
+                                        char *path, size_t path_cap,
+                                        int *value_type, char *string_value,
+                                        size_t string_cap, size_t *string_len,
+                                        double *number_value, int *bool_value) {
+    const JqAst *ast = (const JqAst *)plan;
+    const JqNode *node, *hints[32];
+    size_t hint_count;
+    int or_id = -1, count = 0, i;
+    size_t used = 0;
+    if (!ast || branch > 1 || !path || !path_cap || !value_type || !string_len ||
+        !number_value || !bool_value || !jq_find_union_or(ast, ast->root, &or_id, &count) ||
+        count != 1) return 0;
+    hint_count = jq_collect_branch_hints(ast, branch == 0 ? ast->n[or_id].a : ast->n[or_id].b, hints, 32);
+    if (ordinal >= hint_count) return 0;
+    node = hints[ordinal];
+    for (i = 0; i < node->path.n; ++i) {
+        size_t n = strlen(node->path.s[i].key);
+        if (used + (i ? 1 : 0) + n >= path_cap) return 0;
+        if (i) path[used++] = '.';
+        memcpy(path + used, node->path.s[i].key, n); used += n;
+    }
+    path[used] = '\0'; *string_len = 0;
+    if (node->vals[0].tag == VAL_STR_INLINE) {
+        size_t n = node->vals[0].u.ins.len;
+        if (!string_value || n > string_cap) return 0;
+        if (n) memcpy(string_value, node->vals[0].u.ins.bytes, n);
+        *string_len = n; *value_type = 1;
+    } else if (node->vals[0].tag == VAL_NUMBER) {
+        *number_value = flat_number_as_f64(&node->vals[0]);
+        if (!isfinite(*number_value)) return 0;
+        *value_type = 2;
+    } else {
+        *bool_value = node->vals[0].u.boolean ? 1 : 0; *value_type = 3;
+    }
+    return 1;
+}
+
 /* Shared evaluator entry point for DBLM. Each candidate JSON document is
  * parsed into short-lived pools so a large LMDB scan does not grow the VM's
  * long-lived collection/string pools. */

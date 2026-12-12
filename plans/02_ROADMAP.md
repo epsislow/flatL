@@ -3046,3 +3046,7 @@ cleanup will be covered with its scheduler-aware implementation. See
 ### FLEditor Runtime / Tasks Monitoring
 
 Runtime and Tasks telemetry is implemented in Archive 616. The WASM bridge exposes aggregate runtime lifecycle/scheduler counters and bounded per-task lifecycle snapshots; the existing Monitoring sections render these values and retain the last snapshot after disconnect. See `plans/137_RUNTIME_TASKS_TELEMETRY.md`.
+
+## Stage903 — DBLM online secondary-index rebuild
+
+Implement the user-approved resumable online rebuild workflow. `indexRebuildStart()` is create-or-resume, `indexRebuildStep()` advances bounded batches, `indexRebuildStatus()` is optional and reports READY when no rebuild is pending, `indexRebuildStop()` / `indexRebuildDrop()` discard temporary rebuild state without affecting the active READY index, and the existing synchronous `indexRebuild()` resumes and completes an interrupted rebuild. Persist progress and delta journaling across process restarts; `dblm.open()` discovers incomplete work but does not automatically run batches. Keep the active index readable and maintained until an atomic catalog publication of the rebuilt shadow index. See [Stage903 plan](stage903-dblm-online-index-rebuild.md).
