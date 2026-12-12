@@ -196,17 +196,18 @@ The current WASM build compiles the same LMDB implementation. FLEditor-specific 
 
 ## Secondary index definitions
 
-Stage880 adds a persistent catalog for opt-in JSON-path index definitions. These APIs register schema metadata only; they do **not** create index entries, backfill records, or accelerate queries yet. Do not treat a definition as query-ready until a later stage adds materialization and atomic write maintenance.
+Stage880 added a persistent catalog for opt-in JSON-path index definitions. Stage881 adds explicit materialization with `dblm.indexBuild()` and atomic maintenance of READY indexes by `dblm.set()` and `dblm.del()`. Definitions remain non-queryable until built; JSON_QUERY still scans the selected primary-key range and does not yet use secondary indexes.
 
 | Function | Signature | Returns | Behavior |
 |---|---|---|---|
 | `dblm.indexDefine` | `dblm.indexDefine(db, name, jsonPath, unique?)` | BOOL | Persist a new definition. `unique` defaults to `false`; duplicate names are rejected. |
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | BOOL | Remove a definition; returns `false` if it does not exist. |
-| `dblm.indexList` | `dblm.indexList(db)` | LIST | Return `{name,path,unique}` objects ordered by name. |
+| `dblm.indexList` | `dblm.indexList(db)` | LIST | Return `{name,path,unique,ready}` objects ordered by name. |
+| `dblm.indexBuild` | `dblm.indexBuild(db, name)` | BOOL | Atomically backfill and publish the named secondary index. A ready index is left unchanged. |
 
 The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 
-Definitions are stored in the reserved named DBI `__flat_dblm_index_catalog_v1`, separate from primary records. The catalog format is versioned and validated when listed. Definitions persist across environment close/reopen and are shared by handles for the same environment. The internal LMDB named-DBI descriptor is reserved and hidden from primary KV reads, writes, cursors, scans and counts. Schema operations require a DB handle and use their own write transaction; they reject a nested same-thread explicit writer with `dblm.index.write_active`.
+Definitions are stored in the reserved named DBI `__flat_dblm_index_catalog_v1`, separate from primary records. The catalog format is versioned and validated when listed. `indexBuild` creates a named DBI, backfills it in one write transaction, and publishes its READY state in that same transaction. A unique build fails with `dblm.index.unique` if existing records contain duplicate scalar values. READY index entries are updated or removed in the same LMDB transaction as the primary write or delete. JSON objects are traversed by the configured dot path; only STRING, NUMBER and BOOL leaves are indexed. Missing paths, invalid JSON, arrays at the root and unsupported leaf types produce no index entry. String, number and boolean values use distinct type tags. Definitions persist across environment close/reopen and are shared by handles for the same environment. The internal LMDB named-DBI descriptor is reserved and hidden from primary KV reads, writes, cursors, scans and counts. Schema operations require a DB handle and use their own write transaction; they reject a nested same-thread explicit writer with `dblm.index.write_active`. `indexList` includes `ready`, distinguishing definitions from materialized indexes.
 
 ```flat
 use native dblm
@@ -214,6 +215,8 @@ use native dblm
   db = dblm.open('inventory.lmdb')
   dblm.indexDefine(db, 'by_email', 'profile.email', true)
   dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexBuild(db, 'by_status')
   io.outln(dblm.indexList(db))
   dblm.indexDrop(db, 'by_status')
   dblm.close(db)

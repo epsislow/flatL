@@ -18,14 +18,14 @@ The following signatures are the proposed contract for the implementation stage:
 
 | Function | Signature | Contract |
 |---|---|---|
-The API is being delivered incrementally. Stage880 implements the definition catalog (`indexDefine`, `indexDrop`, `indexList`) only. Materialized index creation/backfill, write maintenance and exact lookup follow in a later stage; a definition is not query-ready.
+The API is delivered incrementally. Stage880 implements the persistent definition catalog. Stage881 adds atomic materialization/backfill and write maintenance; exact lookup and JSON_QUERY planner integration remain deferred. A definition is not query-ready until `indexBuild` publishes READY.
 
 | Function | Signature | Contract |
 |---|---|---|
 | `dblm.indexDefine` | `dblm.indexDefine(db, name, jsonPath, unique?)` | Persist an index definition; reject an existing name. `unique` defaults to `false`. |
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Remove a definition; return `false` when the name does not exist. |
 | `dblm.indexList` | `dblm.indexList(db)` | Return definitions in deterministic name order. |
-| `dblm.indexBuild` | `dblm.indexBuild(db, name)` | Future operation to backfill a previously defined index and mark it query-ready atomically. |
+| `dblm.indexBuild` | `dblm.indexBuild(db, name)` | Backfill a previously defined index and mark it query-ready atomically (implemented in Stage881). |
 | `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Future exact lookup by one scalar value; returns primary keys in LMDB byte order. |
 
 Schema definition/drop are operations on a DB handle, not an already-open transaction handle. Future lookup accepts either a DB or transaction handle and observes that transaction's snapshot. `limit`/`offset` follow the non-negative pagination rules used by `dblm.find`; a zero limit returns an empty list.
@@ -82,11 +82,11 @@ Schema definition/drop are operations on a DB handle, not an already-open transa
 - Online/chunked rebuild and background index maintenance.
 - FLEditor IndexedDB persistence/export changes.
 
-## Stage880 and follow-up sequence
+## Stage880–Stage882 delivery sequence
 
-1. Stage880 adds a versioned persistent catalog and definition CRUD only. Definitions are explicitly not query-ready.
-2. The next implementation stage adds typed scalar extraction/encoding, named index DBIs, atomic backfill/READY publication and write maintenance in the same transaction as primary `set`/`del` operations.
-3. A later stage adds exact index lookup and only then considers JSON_QUERY planner integration.
+1. Stage880 adds a versioned persistent catalog and definition CRUD. Definitions are explicitly not query-ready.
+2. Stage881 adds typed scalar extraction, named DBIs, atomic backfill/READY publication and same-transaction maintenance on set/delete. `indexList` reports readiness.
+3. Stage882 can add exact-value lookup after validating persisted indexes across reopen and transactional write paths.
 
 ## Acceptance for this stage
 

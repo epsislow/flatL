@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 34
+desc = "duplicate values abort unique index backfill without publishing READY"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stderr_contains = "dblm.index.unique"

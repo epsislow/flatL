@@ -29,6 +29,7 @@ typedef struct FlatDblmIndexDef {
     char name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
     int unique;
+    int ready;
 } FlatDblmIndexDef;
 
 typedef struct FlatDblmEntry {
@@ -118,6 +119,9 @@ int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,
                            const char *name, size_t name_len,
                            const char *path, size_t path_len, int unique,
                            char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_build(FlatDblmRuntime *rt, uint32_t id,
+                          const char *name, size_t name_len,
+                          char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code);

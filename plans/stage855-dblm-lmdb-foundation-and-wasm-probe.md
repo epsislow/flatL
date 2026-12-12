@@ -125,9 +125,9 @@ Stage876 adds `dblm.begin(db, mode?)`, `dblm.commit(tx)`, and `dblm.abort(tx)`. 
 
 ## Stage879 — Secondary-index contract
 
-Stage879 specifies the initial opt-in JSON-path secondary-index contract, including scalar type tags, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill, write-transaction consistency, failure behavior and explicit non-goals. It is design-only; implementation begins in Stage880. See `stage879-dblm-secondary-index-contract.md`.
+Stage879 specifies the initial opt-in JSON-path secondary-index contract, including scalar type tags, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill, write-transaction consistency, failure behavior and explicit non-goals. It is design-only; Stage880 implemented the catalog and Stage881 implements materialization and write maintenance. See `stage879-dblm-secondary-index-contract.md`.
 
 
 ## Stage880 — Persistent index catalog
 
-Stage880 adds the versioned `__flat_dblm_index_catalog_v1` DBI and Native APIs `dblm.indexDefine`, `dblm.indexDrop` and `dblm.indexList`. Definitions persist across close/reopen and are validated on read. Index entries, backfill, write maintenance and lookup are explicitly deferred until they can be delivered atomically. See `stage880-dblm-index-catalog.md`.
+Stage880 adds the versioned `__flat_dblm_index_catalog_v1` DBI and Native APIs `dblm.indexDefine`, `dblm.indexDrop` and `dblm.indexList`. Stage881 adds `dblm.indexBuild`, typed scalar index DBIs, atomic backfill/READY publication, and same-transaction index maintenance for primary set/delete. Exact lookup and JSON_QUERY planner acceleration remain deferred. See `stage880-dblm-index-catalog.md` and `stage881-dblm-index-materialization.md`.

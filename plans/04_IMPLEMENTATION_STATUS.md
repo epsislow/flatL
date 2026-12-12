@@ -5535,3 +5535,15 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added tests `dblm[28-31]` for catalog persistence/list/drop, invalid definitions, duplicate definitions and active-writer guard.
 - Validation: Native build passed; focused DBLM `dblm[1-5,7-32]` passed 31/31; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM source is in the WASM source list. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
 - See [Stage880 DBLM index catalog](stage880-dblm-index-catalog.md).
+
+
+## Archive 881 — DBLM Index Materialization & Atomic Maintenance
+
+- Added `dblm.indexBuild(db, name)`. It creates a named index DBI, backfills JSON scalar values from the primary DBI, and publishes the catalog READY marker in one LMDB write transaction. Rebuilding an already READY index is idempotent. A duplicate value in a unique index aborts the build and leaves the definition not READY.
+- Index keys are typed so STRING, NUMBER and BOOL values do not collide. JSON dot paths traverse objects; unsupported or missing leaves are omitted. Non-unique DBIs use `MDB_DUPSORT` with the primary key as duplicate data; unique DBIs reject duplicate scalar values.
+- `dblm.set` and `dblm.del` now maintain all READY indexes in the same LMDB transaction as the primary record. Unique collisions are preflighted before index mutations and fail with `dblm.index.unique`. Definitions can be listed with a `ready` flag. Dropping a READY definition also drops its named DBI.
+- Extended reserved descriptor filtering and primary count handling for all internal index DBIs.
+- Added runnable example `examples/dblm/06_index_build.fl` and tests #33–#39 for unique build/write enforcement, duplicate-build rollback, set/delete maintenance, READY persistence after reopen, explicit-transaction abort/commit and drop/rebuild.
+- Exact index lookup and JSON_QUERY planner acceleration remain deferred to Stage882.
+- Validation: Native build passed; focused DBLM `dblm[1-5,7-39]` passed 38/38; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM sources are included. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
+- See [Stage881 DBLM index materialization](stage881-dblm-index-materialization.md).

@@ -1,0 +1,15 @@
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/1', '{"sku":"A-100","stock":12}')
+  dblm.set(db, 'product/2', '{"sku":"B-200","stock":4}')
+  dblm.indexDefine(db, 'by_sku', 'sku', true)
+  dblm.indexDefine(db, 'by_stock', 'stock')
+  dblm.indexBuild(db, 'by_sku')
+  dblm.indexBuild(db, 'by_stock')
+  io.outln(dblm.indexList(db))
+  # Subsequent writes maintain READY indexes in the same LMDB transaction.
+  dblm.set(db, 'product/1', '{"sku":"A-101","stock":10}')
+  dblm.del(db, 'product/2')
+  dblm.close(db)
+  OK

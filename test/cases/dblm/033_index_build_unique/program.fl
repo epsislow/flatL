@@ -1,0 +1,9 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"profile":{"email":"a@example.test"}}')
+  dblm.set(db, 'b', '{"profile":{"email":"b@example.test"}}')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.set(db, 'c', '{"profile":{"email":"a@example.test"}}')
+  OK

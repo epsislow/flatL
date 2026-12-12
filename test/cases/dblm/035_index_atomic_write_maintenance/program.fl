@@ -1,0 +1,15 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"email":"a@example.test"}')
+  dblm.set(db, 'b', '{"email":"b@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.set(db, 'a', '{"email":"c@example.test"}')
+  dblm.set(db, 'b', '{"email":"a@example.test"}')
+  dblm.del(db, 'b')
+  dblm.set(db, 'c', '{"email":"a@example.test"}')
+  dblm.count(db) == 2
+  io.outln('dblm-index-maintenance-ok')
+  dblm.close(db)
+  OK
