@@ -1,0 +1,5 @@
+use native dblm
+
+#main
+  dblm.close(999)
+  OK

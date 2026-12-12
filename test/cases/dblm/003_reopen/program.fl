@@ -1,0 +1,15 @@
+use native dblm
+
+#main
+  db = dblm.open('persistent-store')
+  dblm.set(db, 'record/1', 'persisted-value')
+  dblm.sync(db)
+  dblm.close(db)
+  reopened = dblm.open('persistent-store')
+  value = dblm.get(reopened, 'record/1')
+  count = dblm.count(reopened)
+  dblm.close(reopened)
+  value == 'persisted-value'
+  count == 1
+  io.outln('dblm-reopen-ok')
+  OK

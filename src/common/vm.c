@@ -24,6 +24,9 @@
 #if FLAT_WITH_DBSL
 #include "flat_dbsl_runtime.h"
 #endif
+#if FLAT_WITH_DBLM
+#include "flat_dblm_runtime.h"
+#endif
 #include "flat_clock_runtime.h"
 #include "flat_rng.h"
 #if FLAT_WITH_DOM
@@ -126,6 +129,9 @@ typedef struct {
     FlatCsvRuntime *csv;
 #if FLAT_WITH_DBSL
     FlatDbslRuntime dbsl;
+#endif
+#if FLAT_WITH_DBLM
+    FlatDblmRuntime dblm;
 #endif
     FlatClockRuntime clock;
     int resources_active;
@@ -1319,11 +1325,15 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
             ctx.task_bridge = &st->task_bridge;
 #if FLAT_WITH_DBSL
             ctx.dbsl = &st->dbsl;
-            ctx.external_error = &st->external_error;
 #else
             ctx.dbsl = NULL;
-            ctx.external_error = &st->external_error;
 #endif
+#if FLAT_WITH_DBLM
+            ctx.dblm = &st->dblm;
+#else
+            ctx.dblm = NULL;
+#endif
+            ctx.external_error = &st->external_error;
             st->executor.call_instr_id = ctx.call_instr_id;
             ctx.csv = st->csv;
             ctx.clock = &st->clock;
@@ -1665,6 +1675,9 @@ static void vm_teardown(VmState *st, int rc) {
     }
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_destroy(&st->dbsl);
+#endif
+#if FLAT_WITH_DBLM
+    flat_dblm_runtime_destroy(&st->dblm);
 #endif
 #if FLAT_WITH_HTTP
     flat_http_runtime_destroy(&st->http);
@@ -2350,6 +2363,11 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
 #else
     ctx.dbsl = NULL;
 #endif
+#if FLAT_WITH_DBLM
+    ctx.dblm = &st->dblm;
+#else
+    ctx.dblm = NULL;
+#endif
     ctx.external_error = &st->external_error;
     st->executor.call_instr_id = ctx.call_instr_id;
     ctx.csv = st->csv;
@@ -2970,6 +2988,9 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
     if (!st) return NULL;
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_init(&st->dbsl);
+#endif
+#if FLAT_WITH_DBLM
+    flat_dblm_runtime_init(&st->dblm);
 #endif
     if (vm_state_initialize(st, bc, opts, entry_label) != 0) {
         free(st);

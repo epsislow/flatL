@@ -1,0 +1,26 @@
+use native dblm
+use native bytes
+
+#main
+  db = dblm.open('binary-store')
+  first = bytes.write('A'; 't1')
+  zero = bytes.write(0; 'u8')
+  last = bytes.write('B'; 't1')
+  binary = bytes.concat(bytes.concat(first, zero), last)
+  large = str.repeat('z', 2048)
+  dblm.set(db, 'binary', binary)
+  dblm.set(db, 'large', large)
+  binary_copy = dblm.get(db, 'binary')
+  large_copy = dblm.get(db, 'large')
+  first_copy = bytes.read(binary_copy, 0; 't1')
+  zero_copy = bytes.read(binary_copy, 1; 'u8')
+  last_copy = bytes.read(binary_copy, 2; 't1')
+  binary_copy == binary
+  first_copy == 'A'
+  zero_copy == 0
+  last_copy == 'B'
+  bytes.len(binary_copy) == 3
+  bytes.len(large_copy) == 2048
+  dblm.close(db)
+  io.outln('dblm-binary-values-ok')
+  OK

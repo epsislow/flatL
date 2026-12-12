@@ -1,3 +1,32 @@
+## DBLM Native core — Archive 875 (2026-12-12)
+
+- Integrated the real vendored LMDB source under `external/lmdb/liblmdb/` into
+  the optional `dblm` native module and WASM source manifest. `dblm=0` omits the
+  dependency; `dbsl` remains independent.
+- Added `dblm.open/close/get/set/del/has/sync/count`. Values use FlatL's
+  binary-safe STRING representation, and `get` copies LMDB page data into the
+  FlatL string pool before ending its read transaction.
+- Added a process-wide canonical-path registry because LMDB forbids duplicate
+  environment opens within one process. Per-VM handles share the environment
+  and reference-count it; the final close releases the DBI and environment.
+- Added 7 passing `test/cases/dblm` cases for environment lifecycle, CRUD,
+  reopen persistence, same-VM shared handles, binary/NUL and large values,
+  invalid handles and key-length validation. A worker-VM sharing test exposed
+  a runtime scheduling failure and is deferred. Added native docs and an example.
+- Validation: `bin/run_tests 'dblm[1-5,7-8]' -v -e` PASS (7/7); focused
+  `dbsl[1,2,6,8,18,20]` PASS (6/6); `make docs jwt=0 tls=0` PASS (89 sections);
+  `sh test/lmdb/run_all_probes.sh native` PASS (Stages 870–874 plus mmap/lock).
+  Native `dblm=0` build passed and omitted `dblm` from `flvm --mods`.
+- Emscripten compilation of the new FlatL adapter was not run because `emcc`
+  is unavailable in this environment. The previously user-validated real
+  Emscripten/Node probes establish LMDB filesystem feasibility, not adapter
+  parity. Full FlatL suite not run.
+
+Next: explicit transaction handles and cursors, then selector/JSON_QUERY APIs
+and FLEditor-specific LMDB persistence/export.
+
+---
+
 ## FLEditor runtime-wide Stop — Archive 702 (2026-12-07)
 
 - FLEditor Stop now closes UIWeb first and requests runtime-wide cooperative

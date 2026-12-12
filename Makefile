@@ -150,6 +150,22 @@ $(error dbsl_compile must be 0 or 1)
 endif
 endif
 
+# Optional LMDB ordered key/value store. The vendored upstream source is
+# compiled directly; dbsl (SQLite) remains a separate module and dependency.
+dblm ?= 1
+ifeq ($(dblm),0)
+CFLAGS += -DFLAT_WITH_DBLM=0
+DBLM_SRC =
+DBLM_CFLAGS =
+else ifeq ($(dblm),1)
+CFLAGS += -DFLAT_WITH_DBLM=1
+DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
+           src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
+DBLM_CFLAGS = -Iexternal/lmdb/liblmdb
+else
+$(error dblm must be 0 or 1)
+endif
+
 # Quiet progress (default). V=1 → classic Make command echo + no step labels.
 V ?= 0
 ifneq ($(V),1)
@@ -342,7 +358,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -386,15 +402,18 @@ ifeq ($(dbsl),1)
 CPPFLAGS += $(DBSL_CFLAGS)
 VM_EXTRA_LIBS += $(DBSL_LIBS)
 endif
+ifeq ($(dblm),1)
+CPPFLAGS += $(DBLM_CFLAGS)
+endif
 
 # Reuse the native VM/runtime objects across the many C integration harnesses.
 # Each harness still compiles and links its own test source; only the identical
 # FB/VM/platform translation units are shared. The config stamp invalidates the
 # cache when compiler or feature flags change (including sanitizer builds).
-FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS)
+FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS) $(DBLM_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -510,6 +529,8 @@ help:
 	@echo "  dbsl=1 dbsl_compile=1  default: bundle SQLite 3.55.0 for native builds"
 	@echo "  dbsl_compile=0    link system SQLite via pkg-config sqlite3"
 	@echo "  dbsl=0            omit SQLite dependency"
+	@echo "  dblm=1            bundle LMDB ordered key/value module (default)"
+	@echo "  dblm=0            omit LMDB dependency and module"
 	@echo "  make rebuild | make rebuild dom_compile=0 | make rebuild dom=0"
 	@echo "  flc|flvm|flatl --mods   list modules built into the binary"
 	@echo ""

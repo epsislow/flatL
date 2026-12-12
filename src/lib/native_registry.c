@@ -537,6 +537,14 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dbsl", "step", "dbsl.step(stmt)"),
     META_SIG("dbsl", "column", "dbsl.column(stmt, index)"),
     META_SIG("dbsl", "finalize", "dbsl.finalize(stmt)"),
+    META_SIG("dblm", "open", "dblm.open(path)"),
+    META_SIG("dblm", "close", "dblm.close(db)"),
+    META_SIG("dblm", "get", "dblm.get(db, key)"),
+    META_SIG("dblm", "set", "dblm.set(db, key, value)"),
+    META_SIG("dblm", "del", "dblm.del(db, key)"),
+    META_SIG("dblm", "has", "dblm.has(db, key)"),
+    META_SIG("dblm", "sync", "dblm.sync(db)"),
+    META_SIG("dblm", "count", "dblm.count(db)"),
     META_SIG("panic", "isExt", "panic.isExt()"),
     META_SIG("panic", "extError", "panic.extError()"),
     META_SIG("panic", "extErrCode", "panic.extErrCode()"),
@@ -584,6 +592,9 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_CSV,
 #if FLAT_WITH_DBSL
         FLAT_NATIVE_MODULE_DBSL,
+#endif
+#if FLAT_WITH_DBLM
+        FLAT_NATIVE_MODULE_DBLM,
 #endif
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,
@@ -659,6 +670,7 @@ int flat_native_is_optional_id(uint16_t id) {
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_COUNT) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;

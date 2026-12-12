@@ -1,0 +1,11 @@
+use native dblm
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"name":"Keyboard","stock":12}')
+  record = dblm.get(db, 'product/101')
+  io.outln(record)
+  io.outln(dblm.count(db))
+  dblm.sync(db)
+  dblm.close(db)
+  OK

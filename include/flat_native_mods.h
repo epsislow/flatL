@@ -49,6 +49,9 @@
 #ifndef FLAT_WITH_DBSL
 #define FLAT_WITH_DBSL 0
 #endif
+#ifndef FLAT_WITH_DBLM
+#define FLAT_WITH_DBLM 0
+#endif
 #ifndef FLAT_WITH_JWT
 #define FLAT_WITH_JWT (FLAT_WITH_HASH && FLAT_WITH_ENC)
 #endif

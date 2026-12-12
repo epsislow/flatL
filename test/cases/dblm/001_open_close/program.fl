@@ -1,0 +1,7 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  dblm.close(db)
+  io.outln('dblm-open-close-ok')
+  OK

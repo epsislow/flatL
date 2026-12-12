@@ -528,6 +528,14 @@ typedef enum {
     FLAT_NATIVE_DBSL_STEP,
     FLAT_NATIVE_DBSL_COLUMN,
     FLAT_NATIVE_DBSL_FINALIZE,
+    FLAT_NATIVE_DBLM_OPEN,
+    FLAT_NATIVE_DBLM_CLOSE,
+    FLAT_NATIVE_DBLM_GET,
+    FLAT_NATIVE_DBLM_SET,
+    FLAT_NATIVE_DBLM_DEL,
+    FLAT_NATIVE_DBLM_HAS,
+    FLAT_NATIVE_DBLM_SYNC,
+    FLAT_NATIVE_DBLM_COUNT,
     FLAT_NATIVE_PANIC_IS_EXT,
     FLAT_NATIVE_PANIC_EXT_ERROR,
     FLAT_NATIVE_PANIC_EXT_ERR_CODE,
@@ -557,6 +565,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_TLS "tls"
 #define FLAT_NATIVE_MODULE_WSS "wss"
 #define FLAT_NATIVE_MODULE_DBSL "dbsl"
+#define FLAT_NATIVE_MODULE_DBLM "dblm"
 
 #define FLAT_NATIVE_CORE_COUNT ((int)FLAT_NATIVE_MATH_TRIG_SIN)
 #define FLAT_NATIVE_MODULE_MATH_TRIG "math.trig"
@@ -581,6 +590,7 @@ struct FlatDateRunState;
 struct FlatEnvContext;
 struct FlatPathContext;
 struct FlatTaskNativeBridge;
+struct FlatDblmRuntime;
 
 typedef struct FlatExternalError {
     char *message;
@@ -637,6 +647,7 @@ typedef struct {
     FlatNativeRuntimeContext *native_runtime; /* per-VM optional-native authorization */
     struct FlatTaskNativeBridge *task_bridge; /* present only for runtime-owned task VMs */
     struct FlatDbslRuntime *dbsl; /* per-VM SQLite connection registry */
+    struct FlatDblmRuntime *dblm; /* per-VM LMDB handle registry */
     FlatExternalError *external_error; /* per-VM/task external dependency error */
 } FlatNativeCtx;
 

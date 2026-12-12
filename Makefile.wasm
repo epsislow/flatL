@@ -141,6 +141,20 @@ else
 $(error dbsl must be 0 or 1)
 endif
 
+# LMDB ordered key/value store. Uses the same real LMDB source as Native;
+# browser persistence/export integration is handled separately by FLEditor.
+dblm ?= 1
+ifeq ($(dblm),0)
+WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=0
+DBLM_SRC =
+else ifeq ($(dblm),1)
+WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb
+DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
+    src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
+else
+$(error dblm must be 0 or 1)
+endif
+
 bytes ?= 1
 ifeq ($(bytes),0)
 WASM_BYTES_CFLAGS = -DFLAT_WITH_BYTES=0
@@ -165,7 +179,7 @@ step_begin = printf '  %-20s ' "$(1)"
 step_end = echo OK
 endif
 
-WASM_CFLAGS = -Wall -Wextra -Wno-unused-but-set-variable -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_DBSL_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
+WASM_CFLAGS = -Wall -Wextra -Wno-unused-but-set-variable -std=c11 -Iinclude -DFLAT_WITH_TLS=0 -DFLAT_WASM_BUILD -D_GNU_SOURCE -O2 $(WASM_HTTP_CFLAGS) $(WASM_DOM_CFLAGS) $(WASM_ENV_CFLAGS) $(WASM_PATH_CFLAGS) $(WASM_FS_CFLAGS) $(WASM_ENC_CFLAGS) $(WASM_RE_CFLAGS) $(WASM_HASH_CFLAGS) $(WASM_DBSL_CFLAGS) $(WASM_DBLM_CFLAGS) $(WASM_JWT_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(WASM_BYTES_CFLAGS)
 WASM_LDFLAGS = \
   -s MODULARIZE=1 \
   -s EXPORT_NAME=FlatLModule \
@@ -197,7 +211,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
-                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
+                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(DBLM_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \

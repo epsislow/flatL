@@ -106,4 +106,11 @@ The Stage854 working environment has neither `emcc`/`emcmake` nor an installed L
 
 ## Stage856 follow-up fix
 
-The standalone LMDB probe uses database handle `0` for the default database. `MDB_dbi` is an integer handle, not a pointer, so passing `NULL` to `mdb_put`, `mdb_get`, or `mdb_cursor_open` is invalid and fails strict Clang builds on both native and Emscripten targets.
+The default database is selected with `mdb_dbi_open(txn, NULL, 0, &dbi)`. `MDB_dbi` is an integer handle, not a pointer, but it is still necessary to open the default DBI and pass the returned handle to `mdb_put`, `mdb_get`, and cursor APIs; assuming DBI 0 without opening it leaves the transaction DBI slot invalid.
+
+
+## Later validation and Stage875 integration baseline
+
+- LMDB 0.9.90 is now vendored at `external/lmdb/liblmdb/` with its upstream license and notices.
+- The user ran the real Emscripten + Node Stage 870–874 probes successfully, including WRITEMAP commits, advanced transaction behavior, clean-close recovery, forced-process termination, transaction-phase recovery, shared mmap and file locking.
+- Stage875 adds the initial FlatL `dblm` Native core and the same LMDB sources to the WASM build manifest. This does not yet complete explicit transactions, cursors, JSON_QUERY selectors, or FLEditor IndexedDB persistence; see `stage875-dblm-native-core.md`.

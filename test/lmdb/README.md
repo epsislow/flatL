@@ -1,19 +1,19 @@
 # LMDB runtime probes
 
-These probes are intentionally independent of the FlatL native-module registry. They check the selected real LMDB source against the target runtime/filesystem. The source directory must contain `lmdb.h`, `mdb.c`, `midl.h`, and `midl.c`. Set `LMDB_ROOT=/path/to/liblmdb` when the source is not at `external/lmdb`.
+These probes are intentionally independent of the FlatL native-module registry. They check the selected real LMDB source against the target runtime/filesystem. The source directory must contain `lmdb.h`, `mdb.c`, `midl.h`, and `midl.c`. Set `LMDB_ROOT=/path/to/liblmdb` when the source is not at `external/lmdb/liblmdb`.
 
 ## Run the complete probe set
 
 Run all probes under Emscripten + Node (default):
 
 ```sh
-LMDB_ROOT="$HOME/lmdb/libraries/liblmdb" sh test/lmdb/run_all_probes.sh wasm
+sh test/lmdb/run_all_probes.sh wasm
 ```
 
 Run the same probes natively:
 
 ```sh
-LMDB_ROOT="$HOME/lmdb/libraries/liblmdb" sh test/lmdb/run_all_probes.sh native
+sh test/lmdb/run_all_probes.sh native
 ```
 
 The combined runner executes:

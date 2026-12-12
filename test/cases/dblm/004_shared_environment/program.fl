@@ -1,0 +1,14 @@
+use native dblm
+
+#main
+  first = dblm.open('shared-store')
+  second = dblm.open('shared-store')
+  dblm.set(first, 'shared', 'visible')
+  value = dblm.get(second, 'shared')
+  dblm.close(first)
+  still_visible = dblm.get(second, 'shared')
+  dblm.close(second)
+  value == 'visible'
+  still_visible == 'visible'
+  io.outln('dblm-shared-environment-ok')
+  OK

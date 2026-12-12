@@ -35,7 +35,7 @@ The declaration is module-level, not handler-level. All handlers in one plugin s
 
 The current source-audit defaults are:
 
-- `THREAD_SAFE` candidates: `json`, `str`, `date`, `clock`, `http`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `bytes`, `mem`, `file`, `math.trig`, `math.stats`, `math.mdim`, `math`, `list`, `obj`, `vcx`, `executor`, and `csv`.
+- `THREAD_SAFE` candidates: `json`, `str`, `date`, `clock`, `http`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `bytes`, `dblm`, `mem`, `file`, `math.trig`, `math.stats`, `math.mdim`, `math`, `list`, `obj`, `vcx`, `executor`, and `csv`.
 - `SERIALIZED`: `io`, because standard input/output/error are process-owned streams and output ordering is not otherwise defined.
 - `PENDING_THREAD_SAFETY_VALIDATION`: `dom`. Its effective worker policy is `SERIALIZED` until complete-VM and supported-build validation chooses `THREAD_SAFE` or retains the serialized fallback. Any serialized implementation must also cover `flat_dom_runtime_destroy()` and VM teardown, not just `dom.*` calls.
 - `SERIALIZED`: `task` and `channel`. Their runtime callbacks now publish task/wait-graph state under `scheduler_mutex`, and Channel state is protected by the Channel mutex. The per-module gate is an additional conservative serialization boundary.

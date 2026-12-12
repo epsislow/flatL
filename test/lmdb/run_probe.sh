@@ -3,7 +3,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 MODE=${1:-native}
-LMDB_ROOT=${LMDB_ROOT:-"$ROOT/external/lmdb"}
+LMDB_ROOT=${LMDB_ROOT:-"$ROOT/external/lmdb/liblmdb"}
 OUT=${TMPDIR:-/tmp}/flatl-lmdb-stage855-probe
 
 for file in lmdb.h mdb.c midl.h midl.c; do

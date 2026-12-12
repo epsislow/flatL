@@ -1,0 +1,32 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'alpha', 'one')
+  dblm.set(db, 'beta', 'two')
+  dblm.set(db, 'empty', '')
+  dblm.set(db, 'alpha', 'updated')
+  alpha = dblm.get(db, 'alpha')
+  beta = dblm.get(db, 'beta')
+  empty = dblm.get(db, 'empty')
+  missing = dblm.get(db, 'missing')
+  has_alpha = dblm.has(db, 'alpha')
+  has_missing = dblm.has(db, 'missing')
+  count_before = dblm.count(db)
+  removed = dblm.del(db, 'beta')
+  removed_missing = dblm.del(db, 'missing')
+  count_after = dblm.count(db)
+  dblm.sync(db)
+  dblm.close(db)
+  alpha == 'updated'
+  beta == 'two'
+  missing == null
+  has_alpha == true
+  has_missing == false
+  empty == ''
+  count_before == 3
+  removed == true
+  removed_missing == false
+  count_after == 2
+  io.outln('dblm-kv-crud-ok')
+  OK
