@@ -1626,6 +1626,82 @@ int flat_native_dblm_index_lookup(FlatNativeCtx *ctx) {
     return flat_value_set_list(ctx->out, list_id);
 }
 
+
+static int dblm_native_index_lookup_string(FlatNativeCtx *ctx, int is_range) {
+    char buf[2048], *args[6], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0, i;
+    uint32_t id, list_id;
+    uint64_t limit = FLAT_LIST_MAX_ELEMS, offset = 0, found = 0;
+    FlatValue first, second;
+    const void *first_bytes = NULL, *second_bytes = NULL;
+    size_t first_len = 0, second_len = 0;
+    DblmIndexLookupState state;
+    int expected_min = is_range ? 4 : 3;
+    int expected_max = is_range ? 6 : 5;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool || !ctx->coll)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 6, &argc) != 0 ||
+        argc < expected_min || argc > expected_max || dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0 ||
+        flat_native_parse_expr(ctx, args[2], &first) != 0 ||
+        (first.tag != VAL_STR_INLINE && first.tag != VAL_STR_REF))
+        return dblm_fail(ctx, is_range ? "dblm.indexLookupRange.args" : "dblm.indexLookupPrefix.args");
+    if (dblm_value_view(ctx, &first, &first_bytes, &first_len) != 0)
+        return dblm_fail(ctx, is_range ? "dblm.indexLookupRange.value" : "dblm.indexLookupPrefix.value");
+    if (is_range) {
+        if (flat_native_parse_expr(ctx, args[3], &second) != 0 ||
+            (second.tag != VAL_STR_INLINE && second.tag != VAL_STR_REF) ||
+            dblm_value_view(ctx, &second, &second_bytes, &second_len) != 0)
+            return dblm_fail(ctx, "dblm.indexLookupRange.value");
+    }
+    if (argc >= (is_range ? 5 : 4) &&
+        dblm_parse_nonnegative(ctx, args[is_range ? 4 : 3], FLAT_LIST_MAX_ELEMS, &limit) != 0)
+        return dblm_fail(ctx, is_range ? "dblm.indexLookupRange.limit" : "dblm.indexLookupPrefix.limit");
+    if (argc == expected_max &&
+        dblm_parse_nonnegative(ctx, args[is_range ? 5 : 4], UINT32_MAX, &offset) != 0)
+        return dblm_fail(ctx, is_range ? "dblm.indexLookupRange.offset" : "dblm.indexLookupPrefix.offset");
+    memset(&state, 0, sizeof(state));
+    state.ctx = ctx;
+    state.limit = (int)limit;
+    ctx->panic_detail[0] = 0;
+    if (is_range) {
+        if (flat_dblm_index_lookup_range(ctx->dblm, id, dblm_task_id(ctx), name, strlen(name),
+                                         first_bytes, first_len, second_bytes, second_len,
+                                         limit, offset, dblm_index_lookup_collect, &state, &found,
+                                         ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+            free(state.items);
+            return dblm_lmdb_fail(ctx, "dblm.indexLookupRange.failed", code);
+        }
+    } else {
+        if (flat_dblm_index_lookup_prefix(ctx->dblm, id, dblm_task_id(ctx), name, strlen(name),
+                                          first_bytes, first_len, limit, offset,
+                                          dblm_index_lookup_collect, &state, &found,
+                                          ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+            free(state.items);
+            return dblm_lmdb_fail(ctx, "dblm.indexLookupPrefix.failed", code);
+        }
+    }
+    if (flat_list_build(ctx->coll, ctx->pool, state.items, state.count, &list_id) != 0) {
+        for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+        free(state.items);
+        return dblm_fail(ctx, "dblm.indexLookup.memory");
+    }
+    for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+    free(state.items);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_list(ctx->out, list_id);
+}
+
+int flat_native_dblm_index_lookup_prefix(FlatNativeCtx *ctx) {
+    return dblm_native_index_lookup_string(ctx, 0);
+}
+
+int flat_native_dblm_index_lookup_range(FlatNativeCtx *ctx) {
+    return dblm_native_index_lookup_string(ctx, 1);
+}
+
 int flat_native_dblm_index_list(FlatNativeCtx *ctx) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     FlatValue items[FLAT_DBLM_MAX_INDEXES];

@@ -5701,3 +5701,14 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - The cache is transaction-local, avoiding stale cross-transaction definitions after index schema changes.
 - No public API or persistent format changes.
 - Added DBLM test #75 covering batch writes, updates/deletes, integrity, schema changes between transactions, and abort behavior.
+
+
+## Stage901 — DBLM range and prefix index lookup
+
+- Added `dblm.indexLookupPrefix(dbOrTransaction, name, prefix, limit?, offset?)` and `dblm.indexLookupRange(dbOrTransaction, name, start, end, limit?, offset?)`. Both return primary keys from READY secondary indexes and preserve the caller's LMDB transaction snapshot.
+- Prefix lookup uses `MDB_SET_RANGE` and stops as soon as the ordered index key no longer begins with the requested STRING prefix. An empty prefix matches all STRING postings.
+- Range lookup is inclusive and bytewise over STRING index values. Results follow encoded index-value order and primary-key duplicate order. Numeric and BOOL range comparisons remain unsupported; exact typed lookups are unchanged.
+- Both APIs support pagination and multi-value indexes without scanning primary records.
+- Added DBLM test #80 for prefix/range boundaries, ordering, pagination, empty prefix, multi-value postings and write-transaction visibility/rollback. Added `examples/dblm/16_range_prefix_index_lookup.fl`.
+- Validation: Native build passed; DBLM tests `dblm[1-77,79-80]` passed 78/78. Test #78 was not rerun in this environment because its integration target requires the TF-PSA Crypto archive; it had passed in the user's previous Stage900 validation. Actual Emscripten/WASM build was not run.
+- See [Stage901 — DBLM Range and Prefix Index Lookup](stage901-dblm-range-prefix-index-lookup.md).

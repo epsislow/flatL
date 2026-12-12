@@ -564,6 +564,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "indexBuild", "dblm.indexBuild(db, name) -> BOOL"),
     META_SIG("dblm", "indexRebuild", "dblm.indexRebuild(db, name) -> BOOL"),
     META_SIG("dblm", "indexLookup", "dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?) -> LIST<STRING>"),
+    META_SIG("dblm", "indexLookupPrefix", "dblm.indexLookupPrefix(dbOrTransaction, name, prefix, limit?, offset?) -> LIST<STRING>"),
+    META_SIG("dblm", "indexLookupRange", "dblm.indexLookupRange(dbOrTransaction, name, start, end, limit?, offset?) -> LIST<STRING> (inclusive STRING range, bytewise order)"),
     META_SIG("dblm", "indexCheck", "dblm.indexCheck(dbOrTransaction, name) -> {valid,checkedRecords,expectedEntries,actualEntries,missingEntries,orphanEntries}"),
     META_SIG("dblm", "explain", "dblm.explain(dbOrTransaction, keysSelector, query) -> {plan,reason,indexes}"),
 
