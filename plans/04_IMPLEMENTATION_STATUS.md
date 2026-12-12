@@ -5492,3 +5492,13 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Updated `make rebuild` recipe output to include `dblm+` by default and propagated `dblm` through recursive Native/WASM build invocations. WASM LMDB compilation suppresses the upstream sign-compare and unused-parameter warning classes without editing vendored LMDB source.
 - Validation: Native build passed; focused `dblm[1-5,7-12]` passed 11/11; `make -n rebuild` showed `dblm+` and propagated `dblm=1`. Host compiler check confirms the configured warning classes are suppressed. Selected upstream LMDB Native probes for Stage870, Stage872 and Stage874 also passed. Actual Emscripten build was not run in this environment because `emcc` is unavailable; user-side Termux rebuild remains the WASM confirmation. Full FlatL suites were not run by design.
 - See [Stage876 DBLM transaction plan](stage876-dblm-transactions.md).
+
+
+## Archive 877 — DBLM Ordered Cursors
+
+- Added `dblm.cursor`, `first`, `last`, `next`, `prev`, `seek`, `cursorKey`, `cursorValue` and `cursorClose` for ordered LMDB traversal. `seek` uses LMDB range positioning (first key >= target).
+- DB-backed cursors own a read-only snapshot and retain the shared environment independently of the originating DB handle. Transaction-backed cursors borrow the explicit transaction; commit/abort is rejected until the cursor is closed.
+- Cursor handles are task/thread-owned and use a separate numeric handle range. Key/value access copies bytes into FlatL-owned values. VM teardown closes cursors before aborting transactions and releasing DB handles.
+- Added focused tests `dblm[13-18]` for ordered forward/backward iteration, range seek, transaction-backed cursors, empty DBs, environment retention after DB-handle close, and rejection of commit while a borrowed cursor remains open.
+- Validation: Native build passed; focused `dblm[1-5,7-18]` passed 17/17. Full FlatL suites and actual Emscripten/WASM build were not run in this environment.
+- See [Stage877 DBLM cursor plan](stage877-dblm-cursors.md).

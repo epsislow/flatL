@@ -401,3 +401,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage856 — DBLM LMDB probe DBI handle correction](stage855-dblm-lmdb-foundation-and-wasm-probe.md): fixes the standalone probe to pass the integer default-database handle (`0`) instead of `NULL` to LMDB APIs.
 - [Stage875 — DBLM Native core and shared LMDB environments](stage875-dblm-native-core.md): adds the initial Native/WASM build integration, binary-safe KV API, process-wide LMDB environment registry, tests and native documentation.
 - [Stage876 — DBLM explicit transactions](stage876-dblm-transactions.md): adds task/thread-owned read/write transaction handles, commit/abort, transaction-aware KV operations, VM cleanup and Makefile recipe visibility.
+
+- [Stage877 — DBLM ordered cursors](stage877-dblm-cursors.md): adds task/thread-owned cursor handles, ordered traversal and range seek, stable DB-backed snapshots, explicit-transaction cursor borrowing and lifecycle checks.

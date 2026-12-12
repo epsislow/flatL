@@ -1,0 +1,8 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'key', 'value')
+  cur = dblm.cursor(tx)
+  dblm.commit(tx)
+  OK

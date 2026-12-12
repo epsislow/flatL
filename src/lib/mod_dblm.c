@@ -314,3 +314,85 @@ int flat_native_dblm_count(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_number(ctx->out, (double)count);
 }
+
+
+int flat_native_dblm_cursor(FlatNativeCtx *ctx) {
+    char buf[256], *args[1];
+    int count, code = 0;
+    uint32_t source_id, cursor_id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 1, &count) != 0 || count != 1 ||
+        dblm_parse_id(ctx, args[0], &source_id) != 0) return dblm_fail(ctx, "dblm.cursor.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_cursor_open(ctx->dblm, source_id, dblm_task_id(ctx), &cursor_id,
+                              ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.cursor.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)cursor_id);
+}
+
+int flat_native_dblm_cursor_close(FlatNativeCtx *ctx) {
+    char buf[128], *args[1];
+    int count, code = 0;
+    uint32_t cursor_id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 1, &count) != 0 || count != 1 ||
+        dblm_parse_id(ctx, args[0], &cursor_id) != 0) return dblm_fail(ctx, "dblm.cursorClose.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_cursor_close(ctx->dblm, cursor_id, dblm_task_id(ctx),
+                               ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.cursorClose.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+static int dblm_native_cursor_move(FlatNativeCtx *ctx, int operation, int with_key) {
+    char buf[4096], *args[2];
+    int count, code = 0, found = 0;
+    uint32_t cursor_id;
+    FlatValue key_value;
+    const void *key = NULL;
+    size_t key_len = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
+        count != (with_key ? 2 : 1) || dblm_parse_id(ctx, args[0], &cursor_id) != 0 ||
+        (with_key && dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0))
+        return dblm_fail(ctx, "dblm.cursor.move.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_cursor_move(ctx->dblm, cursor_id, dblm_task_id(ctx), operation,
+                              key, key_len, &found, ctx->panic_detail,
+                              sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.cursor.move.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, found);
+}
+
+int flat_native_dblm_first(FlatNativeCtx *ctx) { return dblm_native_cursor_move(ctx, 0, 0); }
+int flat_native_dblm_last(FlatNativeCtx *ctx) { return dblm_native_cursor_move(ctx, 1, 0); }
+int flat_native_dblm_next(FlatNativeCtx *ctx) { return dblm_native_cursor_move(ctx, 2, 0); }
+int flat_native_dblm_prev(FlatNativeCtx *ctx) { return dblm_native_cursor_move(ctx, 3, 0); }
+int flat_native_dblm_seek(FlatNativeCtx *ctx) { return dblm_native_cursor_move(ctx, 4, 1); }
+
+static int dblm_native_cursor_get(FlatNativeCtx *ctx, int want_key) {
+    char buf[128], *args[1];
+    int count, code = 0;
+    uint32_t cursor_id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 1, &count) != 0 || count != 1 ||
+        dblm_parse_id(ctx, args[0], &cursor_id) != 0)
+        return dblm_fail(ctx, "dblm.cursor.value.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_cursor_value(ctx->dblm, cursor_id, dblm_task_id(ctx), want_key,
+                               ctx->out, ctx->pool, ctx->panic_detail,
+                               sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.cursor.value.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_dblm_cursor_key(FlatNativeCtx *ctx) { return dblm_native_cursor_get(ctx, 1); }
+int flat_native_dblm_cursor_value(FlatNativeCtx *ctx) { return dblm_native_cursor_get(ctx, 0); }

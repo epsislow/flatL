@@ -1,0 +1,24 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'aa', '1')
+  dblm.set(db, 'cc', '3')
+  dblm.set(db, 'ee', '5')
+  cur = dblm.cursor(db)
+  found = dblm.seek(cur, 'bb')
+  key = dblm.cursorKey(cur)
+  value = dblm.cursorValue(cur)
+  exact = dblm.seek(cur, 'cc')
+  exact_key = dblm.cursorKey(cur)
+  missing = dblm.seek(cur, 'zz')
+  closed = dblm.cursorClose(cur)
+  dblm.close(db)
+  found == true
+  key == 'cc'
+  value == '3'
+  exact == true
+  exact_key == 'cc'
+  missing == false
+  closed == true
+  io.outln('dblm-cursor-seek-ok')
+  OK

@@ -1,0 +1,42 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'c', 'three')
+  dblm.set(db, 'a', 'one')
+  dblm.set(db, 'b', 'two')
+
+  cur = dblm.cursor(db)
+  first = dblm.first(cur)
+  key1 = dblm.cursorKey(cur)
+  value1 = dblm.cursorValue(cur)
+  next1 = dblm.next(cur)
+  key2 = dblm.cursorKey(cur)
+  value2 = dblm.cursorValue(cur)
+  next2 = dblm.next(cur)
+  key3 = dblm.cursorKey(cur)
+  next3 = dblm.next(cur)
+  prev1 = dblm.prev(cur)
+  prev_key = dblm.cursorKey(cur)
+  last = dblm.last(cur)
+  last_key = dblm.cursorKey(cur)
+  end_next = dblm.next(cur)
+  closed = dblm.cursorClose(cur)
+  dblm.close(db)
+
+  first == true
+  key1 == 'a'
+  value1 == 'one'
+  next1 == true
+  key2 == 'b'
+  value2 == 'two'
+  next2 == true
+  key3 == 'c'
+  next3 == false
+  prev1 == true
+  prev_key == 'b'
+  last == true
+  last_key == 'c'
+  end_next == false
+  closed == true
+  io.outln('dblm-cursor-iteration-ok')
+  OK

@@ -1,0 +1,22 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'b', 'two')
+  dblm.set(tx, 'a', 'one')
+  cur = dblm.cursor(tx)
+  found = dblm.first(cur)
+  key = dblm.cursorKey(cur)
+  value = dblm.cursorValue(cur)
+  closed = dblm.cursorClose(cur)
+  committed = dblm.commit(tx)
+  persisted = dblm.get(db, 'a')
+  dblm.close(db)
+  found == true
+  key == 'a'
+  value == 'one'
+  closed == true
+  committed == true
+  persisted == 'one'
+  io.outln('dblm-cursor-transaction-ok')
+  OK

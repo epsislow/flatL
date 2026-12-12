@@ -1,0 +1,24 @@
+use native dblm
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', 'Keyboard')
+  dblm.set(db, 'product/102', 'Mouse')
+  dblm.set(db, 'product/103', 'Monitor')
+
+  cur = dblm.cursor(db)
+  dblm.first(cur)
+  io.outln(dblm.cursorKey(cur))
+  io.outln(dblm.cursorValue(cur))
+  dblm.next(cur)
+  io.outln(dblm.cursorKey(cur))
+  io.outln(dblm.cursorValue(cur))
+  dblm.next(cur)
+  io.outln(dblm.cursorKey(cur))
+  io.outln(dblm.cursorValue(cur))
+
+  dblm.seek(cur, 'product/102')
+  io.outln(dblm.cursorKey(cur))
+  dblm.cursorClose(cur)
+  dblm.close(db)
+  OK

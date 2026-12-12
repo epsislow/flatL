@@ -43,6 +43,15 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_BEGIN) return flat_native_dblm_begin(ctx);
     if (id == FLAT_NATIVE_DBLM_COMMIT) return flat_native_dblm_commit(ctx);
     if (id == FLAT_NATIVE_DBLM_ABORT) return flat_native_dblm_abort(ctx);
+    if (id == FLAT_NATIVE_DBLM_CURSOR) return flat_native_dblm_cursor(ctx);
+    if (id == FLAT_NATIVE_DBLM_CURSOR_CLOSE) return flat_native_dblm_cursor_close(ctx);
+    if (id == FLAT_NATIVE_DBLM_FIRST) return flat_native_dblm_first(ctx);
+    if (id == FLAT_NATIVE_DBLM_LAST) return flat_native_dblm_last(ctx);
+    if (id == FLAT_NATIVE_DBLM_NEXT) return flat_native_dblm_next(ctx);
+    if (id == FLAT_NATIVE_DBLM_PREV) return flat_native_dblm_prev(ctx);
+    if (id == FLAT_NATIVE_DBLM_SEEK) return flat_native_dblm_seek(ctx);
+    if (id == FLAT_NATIVE_DBLM_CURSOR_KEY) return flat_native_dblm_cursor_key(ctx);
+    if (id == FLAT_NATIVE_DBLM_CURSOR_VALUE) return flat_native_dblm_cursor_value(ctx);
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
     if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);

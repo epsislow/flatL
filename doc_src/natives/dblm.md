@@ -84,6 +84,43 @@ use native dblm
   OK
 ```
 
+## Ordered cursors
+
+`dblm.cursor(dbOrTransaction)` opens a cursor and returns a cursor handle. A cursor opened from a DB handle owns a separate read-only transaction and therefore reads from a stable snapshot until the cursor is closed. It also retains the environment, so the originating DB handle may be closed while the cursor remains active.
+
+A cursor opened from an explicit transaction borrows that transaction. Close the cursor before calling `dblm.commit(tx)` or `dblm.abort(tx)`; ending a transaction with open cursors is rejected with `dblm.tx.cursor_open`.
+
+| Function | Signature | Returns | Behavior |
+|---|---|---|---|
+| `dblm.cursor` | `dblm.cursor(dbOrTransaction)` | NUMBER | Open an ordered cursor. |
+| `dblm.first` | `dblm.first(cursor)` | BOOL | Move to the first record; `false` when empty. |
+| `dblm.last` | `dblm.last(cursor)` | BOOL | Move to the last record; `false` when empty. |
+| `dblm.next` | `dblm.next(cursor)` | BOOL | Move to the next record; `false` at the end. |
+| `dblm.prev` | `dblm.prev(cursor)` | BOOL | Move to the previous record; `false` at the beginning. |
+| `dblm.seek` | `dblm.seek(cursor, key)` | BOOL | Move to the first key greater than or equal to `key` (LMDB `MDB_SET_RANGE`). |
+| `dblm.cursorKey` | `dblm.cursorKey(cursor)` | STRING | Copy the current record's key. Requires a valid cursor position. |
+| `dblm.cursorValue` | `dblm.cursorValue(cursor)` | STRING | Copy the current record's value. Requires a valid cursor position. |
+| `dblm.cursorClose` | `dblm.cursorClose(cursor)` | BOOL | Close the cursor and release its snapshot/environment reference if owned. |
+
+Cursor handles, like transaction handles, are bound to their creating FlatL task and OS thread. Keys and values are copied into FlatL-owned memory; LMDB-mapped pointers never escape the cursor operation. Always close cursors explicitly; VM teardown closes any remaining cursors before aborting transactions and releasing DB handles.
+
+```flat
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', 'Keyboard')
+  dblm.set(db, 'product/102', 'Mouse')
+  cur = dblm.cursor(db)
+  dblm.first(cur)
+  io.outln(dblm.cursorKey(cur))
+  io.outln(dblm.cursorValue(cur))
+  dblm.next(cur)
+  io.outln(dblm.cursorKey(cur))
+  dblm.cursorClose(cur)
+  dblm.close(db)
+  OK
+```
+
 ## Error handling and lifecycle
 
 Invalid handles, invalid argument types, empty keys, and key lengths beyond LMDB's limit produce a `dblm.*` native failure. Errors returned by LMDB populate the generic external-error API with provider `lmdb` and the LMDB result code.
@@ -105,4 +142,4 @@ The current WASM build compiles the same LMDB implementation. FLEditor-specific 
 
 ## Planned follow-up APIs
 
-Cursor handles, key selectors, `dblm.find(db, keysSelector, query, limit, offset)`, and full-match `dblm.count(db, keysSelector, query)` are later integration steps. `find` will reuse FlatL's existing `JSON_QUERY` evaluator. They are not part of this API slice yet.
+Key selectors, `dblm.find(db, keysSelector, query, limit, offset)`, and full-match `dblm.count(db, keysSelector, query)` remain later integration steps. `find` will reuse FlatL's existing `JSON_QUERY` evaluator. They are not part of this API slice yet.

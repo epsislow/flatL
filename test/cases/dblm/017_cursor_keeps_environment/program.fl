@@ -1,0 +1,17 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'key', 'value')
+  cur = dblm.cursor(db)
+  db_closed = dblm.close(db)
+  found = dblm.first(cur)
+  key = dblm.cursorKey(cur)
+  value = dblm.cursorValue(cur)
+  cur_closed = dblm.cursorClose(cur)
+  db_closed == true
+  found == true
+  key == 'key'
+  value == 'value'
+  cur_closed == true
+  io.outln('dblm-cursor-keeps-environment-ok')
+  OK

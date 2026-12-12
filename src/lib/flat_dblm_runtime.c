@@ -115,9 +115,17 @@ static int dblm_canonical_path(const char *path, char *out, size_t out_sz) {
 
 static int dblm_local_slot(FlatDblmRuntime *rt, uint32_t id) {
     int i;
-    if (!rt || !id || (id & FLAT_DBLM_TX_HANDLE_BIT)) return -1;
+    if (!rt || !id || (id & (FLAT_DBLM_TX_HANDLE_BIT | FLAT_DBLM_CURSOR_HANDLE_BIT))) return -1;
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i)
         if (rt->entries[i].id == id) return i;
+    return -1;
+}
+
+static int dblm_cursor_slot(FlatDblmRuntime *rt, uint32_t id) {
+    int i;
+    if (!rt || !(id & FLAT_DBLM_CURSOR_HANDLE_BIT) || (id & FLAT_DBLM_TX_HANDLE_BIT)) return -1;
+    for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i)
+        if (rt->cursors[i].id == id) return i;
     return -1;
 }
 
@@ -205,6 +213,7 @@ void flat_dblm_runtime_init(FlatDblmRuntime *rt) {
     memset(rt, 0, sizeof *rt);
     rt->next_id = 1;
     rt->next_tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
+    rt->next_cursor_id = FLAT_DBLM_CURSOR_HANDLE_BIT | 1u;
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i) rt->entries[i].global_index = -1;
     for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) rt->transactions[i].global_index = -1;
 }
@@ -276,6 +285,7 @@ int flat_dblm_begin(FlatDblmRuntime *rt, uint32_t db_id, int readonly,
     tx_id = rt->next_tx_id++;
     if (!(tx_id & FLAT_DBLM_TX_HANDLE_BIT)) {
         rt->next_tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
+    rt->next_cursor_id = FLAT_DBLM_CURSOR_HANDLE_BIT | 1u;
         tx_id = rt->next_tx_id++;
     }
     if (!tx_id) tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
@@ -297,6 +307,10 @@ int flat_dblm_commit(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
     tx = dblm_transaction_for(rt, tx_id, task_id, err, err_sz);
     if (!tx) return -1;
     slot = dblm_tx_slot(rt, tx_id);
+    if (tx->cursor_count) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.cursor_open");
+        return -1;
+    }
     rc = mdb_txn_commit((MDB_txn *)tx->txn);
     tx->txn = NULL; /* LMDB frees the transaction even when commit reports an error. */
     dblm_tx_clear(rt, slot);
@@ -316,15 +330,180 @@ int flat_dblm_abort(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
     tx = dblm_transaction_for(rt, tx_id, task_id, err, err_sz);
     if (!tx) return -1;
     slot = dblm_tx_slot(rt, tx_id);
+    if (tx->cursor_count) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.cursor_open");
+        return -1;
+    }
     mdb_txn_abort((MDB_txn *)tx->txn);
     tx->txn = NULL;
     dblm_tx_clear(rt, slot);
     return 0;
 }
 
+
+static int dblm_validate_key(MDB_env *env, const void *key, size_t key_len, MDB_val *out, char *err, size_t err_sz);
+
+static FlatDblmCursor *dblm_cursor_for(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                      char *err, size_t err_sz) {
+    int slot = dblm_cursor_slot(rt, id);
+    FlatDblmCursor *cur;
+    if (slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.handle"); return NULL; }
+    cur = &rt->cursors[slot];
+    if (cur->owner_task_id != task_id || !dblm_same_thread(cur->owner_thread, dblm_current_thread())) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.owner");
+        return NULL;
+    }
+    if (!cur->cursor || !cur->txn || !dblm_global_at(cur->global_index)) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.closed");
+        return NULL;
+    }
+    return cur;
+}
+
+static void dblm_cursor_clear(FlatDblmRuntime *rt, int slot) {
+    FlatDblmCursor *cur = &rt->cursors[slot];
+    int global_index = cur->global_index;
+    uint32_t tx_id = cur->tx_id;
+    int owns_txn = cur->owns_txn;
+    if (cur->cursor) mdb_cursor_close((MDB_cursor *)cur->cursor);
+    if (owns_txn && cur->txn) mdb_txn_abort((MDB_txn *)cur->txn);
+    if (tx_id) {
+        int tx_slot = dblm_tx_slot(rt, tx_id);
+        if (tx_slot >= 0 && rt->transactions[tx_slot].cursor_count)
+            rt->transactions[tx_slot].cursor_count--;
+    }
+    memset(cur, 0, sizeof *cur);
+    cur->global_index = -1;
+    if (owns_txn) dblm_release_global_ref(global_index);
+}
+
+int flat_dblm_cursor_open(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                          uint32_t *out_cursor_id, char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    FlatDblmTransaction *tx = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursor = NULL;
+    uint32_t cursor_id;
+    int slot = -1, i, owns_txn = 0, global_index = -1, rc;
+    FlatDblmThreadId thread_id = dblm_current_thread();
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !out_cursor_id) { if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.args"); return -1; }
+    for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i) if (!rt->cursors[i].id) { slot = i; break; }
+    if (slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.capacity"); return -1; }
+    if (id & FLAT_DBLM_TX_HANDLE_BIT) {
+        tx = dblm_transaction_for(rt, id, task_id, err, err_sz);
+        if (!tx) return -1;
+        global_index = tx->global_index;
+        global = dblm_global_at(global_index);
+        txn = (MDB_txn *)tx->txn;
+        if (!global) { if (err && err_sz) snprintf(err, err_sz, "dblm.tx.closed"); return -1; }
+    } else {
+        int db_slot = dblm_local_slot(rt, id);
+        if (db_slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.handle.invalid"); return -1; }
+        global_index = rt->entries[db_slot].global_index;
+        global = dblm_global_at(global_index);
+        if (!global) { if (err && err_sz) snprintf(err, err_sz, "dblm.handle.invalid"); return -1; }
+        dblm_lock();
+        if (!dblm_global_at(global_index)) { dblm_unlock(); if (err && err_sz) snprintf(err, err_sz, "dblm.handle.invalid"); return -1; }
+        flat_dblm_global_envs[global_index].refs++;
+        dblm_unlock();
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) { dblm_release_global_ref(global_index); dblm_error(err, err_sz, "cursor.begin", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1; }
+        owns_txn = 1;
+    }
+    rc = mdb_cursor_open(txn, global->dbi, &cursor);
+    if (rc != 0) {
+        if (owns_txn) { mdb_txn_abort(txn); dblm_release_global_ref(global_index); }
+        dblm_error(err, err_sz, "cursor.open", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1;
+    }
+    cursor_id = rt->next_cursor_id++;
+    if (!(cursor_id & FLAT_DBLM_CURSOR_HANDLE_BIT) || (cursor_id & FLAT_DBLM_TX_HANDLE_BIT)) {
+        rt->next_cursor_id = FLAT_DBLM_CURSOR_HANDLE_BIT | 1u;
+        cursor_id = rt->next_cursor_id++;
+    }
+    rt->cursors[slot].id = cursor_id;
+    rt->cursors[slot].global_index = global_index;
+    rt->cursors[slot].txn = txn;
+    rt->cursors[slot].cursor = cursor;
+    rt->cursors[slot].tx_id = tx ? id : 0;
+    rt->cursors[slot].owner_task_id = task_id;
+    rt->cursors[slot].owner_thread = thread_id;
+    rt->cursors[slot].owns_txn = owns_txn;
+    if (tx) tx->cursor_count++;
+    *out_cursor_id = cursor_id;
+    return 0;
+}
+
+int flat_dblm_cursor_close(FlatDblmRuntime *rt, uint32_t cursor_id, uint64_t task_id,
+                           char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmCursor *cur;
+    int slot;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    cur = dblm_cursor_for(rt, cursor_id, task_id, err, err_sz);
+    if (!cur) return -1;
+    slot = dblm_cursor_slot(rt, cursor_id);
+    dblm_cursor_clear(rt, slot);
+    return 0;
+}
+
+int flat_dblm_cursor_move(FlatDblmRuntime *rt, uint32_t cursor_id, uint64_t task_id,
+                          int operation, const void *key, size_t key_len, int *out_found,
+                          char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmCursor *cur;
+    MDB_val k, v;
+    MDB_cursor_op op;
+    int rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out_found) *out_found = 0;
+    if (!out_found || !(cur = dblm_cursor_for(rt, cursor_id, task_id, err, err_sz))) return -1;
+    switch (operation) {
+        case 0: op = MDB_FIRST; break;
+        case 1: op = MDB_LAST; break;
+        case 2: op = MDB_NEXT; break;
+        case 3: op = MDB_PREV; break;
+        case 4:
+            if (dblm_validate_key(dblm_global_at(cur->global_index)->env, key, key_len, &k, err, err_sz) != 0) return -1;
+            op = MDB_SET_RANGE; break;
+        default: if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.operation"); return -1;
+    }
+    rc = mdb_cursor_get((MDB_cursor *)cur->cursor, &k, &v, op);
+    if (rc == MDB_NOTFOUND) return 0;
+    if (rc != 0) { dblm_error(err, err_sz, "cursor.move", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1; }
+    *out_found = 1;
+    return 0;
+}
+
+int flat_dblm_cursor_value(FlatDblmRuntime *rt, uint32_t cursor_id, uint64_t task_id,
+                           int want_key, FlatValue *out, FlatStringPool *pool,
+                           char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmCursor *cur;
+    MDB_val k, v;
+    MDB_val *selected;
+    int rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!out || !(cur = dblm_cursor_for(rt, cursor_id, task_id, err, err_sz))) return -1;
+    rc = mdb_cursor_get((MDB_cursor *)cur->cursor, &k, &v, MDB_GET_CURRENT);
+    if (rc != 0) { if (rc == MDB_NOTFOUND && err && err_sz) snprintf(err, err_sz, "dblm.cursor.position"); else dblm_error(err, err_sz, "cursor.current", rc); if (out_lmdb_code) *out_lmdb_code = rc == MDB_NOTFOUND ? 0 : rc; return -1; }
+    selected = want_key ? &k : &v;
+    if (selected->mv_size <= FLAT_INLINE_STR_MAX)
+        return flat_value_set_str_inline(out, (const char *)selected->mv_data, selected->mv_size);
+    else {
+        uint32_t ref;
+        if (!pool || flat_pool_alloc_copy(pool, selected->mv_data, selected->mv_size, &ref) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.memory");
+            return -1;
+        }
+        if (flat_value_set_str_ref(out, ref) != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.memory"); return -1; }
+        return 0;
+    }
+}
+
 void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
     int i;
     if (!rt) return;
+    /* Cursors must be closed before their owning transactions are ended. */
+    for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i)
+        if (rt->cursors[i].id) dblm_cursor_clear(rt, i);
     /* VM/task teardown aborts every still-open transaction before releasing DB
      * handles. This also covers panic and cooperative task cancellation. */
     for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
@@ -412,7 +591,7 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
     }
     dblm_unlock();
     id = rt->next_id++;
-    if (!id || (id & FLAT_DBLM_TX_HANDLE_BIT)) {
+    if (!id || (id & (FLAT_DBLM_TX_HANDLE_BIT | FLAT_DBLM_CURSOR_HANDLE_BIT))) {
         rt->next_id = 1;
         id = rt->next_id++;
     }

@@ -1,0 +1,13 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  cur = dblm.cursor(db)
+  empty_first = dblm.first(cur)
+  empty_last = dblm.last(cur)
+  closed = dblm.cursorClose(cur)
+  dblm.close(db)
+  empty_first == false
+  empty_last == false
+  closed == true
+  io.outln('dblm-cursor-empty-ok')
+  OK
