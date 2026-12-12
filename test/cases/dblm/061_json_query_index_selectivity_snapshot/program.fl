@@ -1,0 +1,20 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"group":"g","active":true}')
+  dblm.set(db, 'b', '{"group":"g","active":false}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'c', '{"group":"g","active":true}')
+  hits = dblm.find(tx, '*', '$.group = "g" and $.active = true', 10, 0)
+  list.len(hits) == 2
+  dblm.count(tx, '*', '$.group = "g" and $.active = true') == 2
+  dblm.abort(tx)
+  dblm.count(db, '*', '$.group = "g" and $.active = true') == 1
+  io.outln('dblm-json-query-selectivity-snapshot-ok')
+  dblm.close(db)
+  OK

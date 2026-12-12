@@ -526,8 +526,6 @@ static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr,
 typedef struct DblmQueryCandidate {
     unsigned char *key;
     size_t key_len;
-    unsigned char *value;
-    size_t value_len;
     int keep;
 } DblmQueryCandidate;
 
@@ -535,6 +533,7 @@ typedef struct DblmQueryCandidateSet {
     DblmQueryCandidate *items;
     size_t count;
     size_t capacity;
+    size_t marked;
     int collect;
     int failed;
 } DblmQueryCandidateSet;
@@ -568,10 +567,17 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
                                          const void *value, size_t value_len,
                                          void *user) {
     DblmQueryCandidateSet *set = (DblmQueryCandidateSet *)user;
+    (void)value; (void)value_len;
     if (!set || set->failed) return -1;
     if (!set->collect) {
         size_t at = dblm_query_candidate_find(set, key, key_len);
-        if (at != SIZE_MAX) set->items[at].keep = 1;
+        if (at != SIZE_MAX && !set->items[at].keep) {
+            set->items[at].keep = 1;
+            set->marked++;
+            /* Every current candidate is present in this posting list. The
+             * intersection is complete; stop the LMDB duplicate walk early. */
+            if (set->marked == set->count) return 1;
+        }
         return 0;
     }
     if (set->count >= DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
@@ -590,13 +596,9 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
         DblmQueryCandidate *c = &set->items[set->count];
         memset(c, 0, sizeof(*c));
         c->key = (unsigned char *)malloc(key_len ? key_len : 1);
-        c->value = (unsigned char *)malloc(value_len ? value_len : 1);
-        if (!c->key || !c->value) {
-            free(c->key); free(c->value); set->failed = 1; return -1;
-        }
+        if (!c->key) { set->failed = 1; return -1; }
         if (key_len) memcpy(c->key, key, key_len);
-        if (value_len) memcpy(c->value, value, value_len);
-        c->key_len = key_len; c->value_len = value_len; c->keep = 1;
+        c->key_len = key_len; c->keep = 1;
         set->count++;
     }
     return 0;
@@ -605,7 +607,7 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
 static void dblm_query_candidates_free(DblmQueryCandidateSet *set) {
     size_t i;
     if (!set) return;
-    for (i = 0; i < set->count; ++i) { free(set->items[i].key); free(set->items[i].value); }
+    for (i = 0; i < set->count; ++i) free(set->items[i].key);
     free(set->items); memset(set, 0, sizeof(*set));
 }
 
@@ -643,6 +645,7 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     char names[8][49];
     unsigned char *keys[8] = {0};
     size_t key_lens[8] = {0}, selected = 0, def_count = 0, hint_count, h, i;
+    uint64_t estimates[8] = {0};
     int code = 0, owned_tx = 0, effective_id = id, rc = 0, fallback = 0;
     uint32_t tx_id = 0;
     char tx_err[128] = {0};
@@ -685,7 +688,46 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         return 0;
     }
 
+    if (selected > 1) {
+        /* Count duplicates for each equality key using LMDB's cursor count.
+         * This is metadata-only: it does not fetch primary records or allocate
+         * candidate arrays. All estimates share the planner's read snapshot. */
+        for (h = 0; h < selected; ++h) {
+            if (flat_dblm_index_estimate(ctx->dblm, effective_id, dblm_task_id(ctx),
+                                         names[h], strlen(names[h]), paths[h], strlen(paths[h]),
+                                         keys[h], key_lens[h], &estimates[h],
+                                         ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+                if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+                for (i = 0; i < selected; ++i) free(keys[i]);
+                ctx->panic_detail[0] = '\0';
+                return 0; /* Stale or unavailable estimate: use the primary scan. */
+            }
+        }
+        /* Small fixed-size insertion sort: start the intersection with the
+         * narrowest posting list and progressively shrink that candidate set. */
+        for (h = 1; h < selected; ++h) {
+            size_t j = h;
+            while (j > 0 && estimates[j] < estimates[j - 1]) {
+                uint64_t estimate_tmp = estimates[j]; estimates[j] = estimates[j - 1]; estimates[j - 1] = estimate_tmp;
+                size_t len_tmp = key_lens[j]; key_lens[j] = key_lens[j - 1]; key_lens[j - 1] = len_tmp;
+                unsigned char *key_tmp = keys[j]; keys[j] = keys[j - 1]; keys[j - 1] = key_tmp;
+                char name_tmp[49], path_tmp[FLAT_DBLM_INDEX_PATH_MAX + 1];
+                memcpy(name_tmp, names[j], strlen(names[j]) + 1);
+                memcpy(names[j], names[j - 1], strlen(names[j - 1]) + 1);
+                memcpy(names[j - 1], name_tmp, strlen(name_tmp) + 1);
+                memcpy(path_tmp, paths[j], strlen(paths[j]) + 1);
+                memcpy(paths[j], paths[j - 1], strlen(paths[j - 1]) + 1);
+                memcpy(paths[j - 1], path_tmp, strlen(path_tmp) + 1);
+                --j;
+            }
+        }
+    }
+
     state->selector = selector; state->index_candidates = 1;
+    /* An equality posting with cardinality zero makes the complete AND
+     * predicate impossible. Avoid even opening its cursor or allocating the
+     * first candidate set. */
+    if (selected > 1 && estimates[0] == 0) { rc = 1; goto done; }
     if (selected == 1) {
         /* Keep the single-index fast path streaming: it can stop as soon as
          * find has filled its page without materializing every candidate. */
@@ -725,6 +767,7 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     candidates.collect = 0;
     for (h = 1; h < selected && candidates.count; ++h) {
         for (i = 0; i < candidates.count; ++i) candidates.items[i].keep = 0;
+        candidates.marked = 0;
         ignored = 0;
         if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
                                    names[h], strlen(names[h]), paths[h], strlen(paths[h]),
@@ -740,16 +783,30 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
                     if (w != i) candidates.items[w] = candidates.items[i];
                     w++;
                 } else {
-                    free(candidates.items[i].key); free(candidates.items[i].value);
+                    free(candidates.items[i].key);
                 }
             }
             candidates.count = w;
         }
     }
     for (i = 0; i < candidates.count; ++i) {
-        int cb = dblm_query_scan_item(candidates.items[i].key, candidates.items[i].key_len,
-                                      candidates.items[i].value, candidates.items[i].value_len,
-                                      state);
+        FlatValue candidate_value;
+        const void *value_bytes = NULL;
+        size_t value_len = 0;
+        int found = 0;
+        int cb;
+        /* Keep only primary keys during intersection. Fetch the JSON payload
+         * after the candidate set has been reduced, within the same snapshot. */
+        if (flat_dblm_get(ctx->dblm, effective_id, dblm_task_id(ctx),
+                          candidates.items[i].key, candidates.items[i].key_len,
+                          &candidate_value, ctx->pool, &found,
+                          ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            rc = -1; goto done;
+        }
+        if (!found || dblm_value_view(ctx, &candidate_value, &value_bytes, &value_len) != 0)
+            continue;
+        cb = dblm_query_scan_item(candidates.items[i].key, candidates.items[i].key_len,
+                                  value_bytes, value_len, state);
         if (cb < 0) { rc = -1; goto done; }
         if (cb > 0) break;
     }

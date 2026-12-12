@@ -415,3 +415,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage883 — DBLM JSON_QUERY secondary-index planner](stage883-dblm-json-query-index-planner.md): adds conservative scalar-equality planning for `dblm.find` and filtered `dblm.count`, retaining full JSON_QUERY evaluation and primary-scan fallback.
 
 - [Stage884 — DBLM Multi-Index Intersection](stage884-dblm-multi-index-intersection.md)
+
+- [Stage885 — DBLM selectivity-aware index planning](stage885-dblm-selectivity-aware-planner.md): estimates exact equality-key cardinalities with LMDB duplicate counts and starts multi-index intersection with the smallest candidate set.
+
+- [Stage886 — DBLM Adaptive Intersection & Early Termination](stage886-dblm-adaptive-intersection.md): short-circuits zero-cardinality predicates, stops posting scans once all current candidates are found, and retains only primary keys until final JSON evaluation.

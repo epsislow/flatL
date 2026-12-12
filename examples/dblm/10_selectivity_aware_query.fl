@@ -1,0 +1,20 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"category":"keyboard","sku":"KB-101","active":true}')
+  dblm.set(db, 'product/102', '{"category":"keyboard","sku":"KB-102","active":true}')
+  dblm.set(db, 'product/103', '{"category":"mouse","sku":"MS-103","active":true}')
+  dblm.indexDefine(db, 'by_category', 'category')
+  dblm.indexBuild(db, 'by_category')
+  dblm.indexDefine(db, 'by_sku', 'sku', true)
+  dblm.indexBuild(db, 'by_sku')
+
+  # The unique SKU index is estimated at one candidate and becomes the
+  # intersection's starting point, even though category is listed first.
+  hits = dblm.find(db, 'product/*', '$.category = "keyboard" and $.sku = "KB-102"', 10, 0)
+  io.outln(hits)
+  io.outln(dblm.count(db, 'product/*', '$.category = "keyboard" and $.sku = "KB-102"'))
+  dblm.close(db)
+  OK

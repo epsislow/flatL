@@ -5577,3 +5577,24 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 Implemented conservative intersection of up to eight READY scalar JSON-path indexes for safe equality predicates under AND-only ancestry. Catalog reads, index lookups and primary values share one LMDB read snapshot; explicit transactions reuse their own snapshot. Candidate keys are intersected, restored to bytewise primary-key order, and checked by the full JSON_QUERY evaluator.
 
 - Validation Stage884: Native build passed; DBLM focused regression `dblm[1-5,7-58]` passed 57/57; JSON_QUERY regression `json[44-50]` passed 7/7. Actual Emscripten linking and full FlatL suites were not run.
+
+
+## Stage885 — DBLM selectivity-aware index planning
+
+Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the matching secondary-index key. For two or more candidate indexes, the planner estimates each set in the same snapshot and orders intersection from smallest to largest. Unique indexes naturally estimate at most one result. Single-index lookup retains its streaming path without an estimate. If the estimate cannot be safely obtained, the planner falls back to the primary-key scan. Full JSON_QUERY evaluation remains authoritative.
+
+- Added runnable example `examples/dblm/10_selectivity_aware_query.fl`.
+- Added tests #59–#62 for differing cardinalities, zero matches, explicit write snapshots and unique-index participation.
+- Validation: Native build passed; focused DBLM `dblm[1-5,7-62]` passed 61/61; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); example compiled and executed; host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm` source-manifest check passed. Actual Emscripten linking and full FlatL suites were not run in this environment.
+- See [Stage885 DBLM selectivity-aware index planning](stage885-dblm-selectivity-aware-planner.md).
+
+
+## Stage886 — DBLM Adaptive Intersection & Early Termination
+
+- A zero-cardinality equality estimate now short-circuits a multi-index AND query before opening lookup cursors or allocating candidate storage.
+- Intersection candidates now retain only primary keys; JSON payloads are fetched after reduction through the same effective LMDB transaction snapshot. This avoids copying every payload into temporary heap allocations.
+- Subsequent index posting scans stop as soon as every current candidate has been observed. Each intersection pass compacts the candidate array and frees rejected keys immediately.
+- The public DBLM API, full JSON_QUERY verification, selector/order/pagination semantics, candidate cap and transaction snapshot behavior remain unchanged.
+- Added DBLM test #63 for skewed posting sets, large JSON payloads, final-value retrieval and pagination.
+- Validation: Native build and plugin shared-library build passed; focused DBLM `dblm[1-5,7-63]` passed 62/62; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm` source-manifest check passed. Actual Emscripten linking and full FlatL suites were not run in this environment.
+- See [Stage886 DBLM adaptive intersection plan](stage886-dblm-adaptive-intersection.md).

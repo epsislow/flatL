@@ -1,0 +1,25 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k/01', '{"group":"rare","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.set(db, 'k/02', '{"group":"rare","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.set(db, 'k/03', '{"group":"common","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.set(db, 'k/04', '{"group":"common","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.set(db, 'k/05', '{"group":"common","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.set(db, 'k/06', '{"group":"common","active":true,"payload":"012345678901234567890123456789012345678901234567890123456789"}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  hits = dblm.find(db, '*', '$.group = "rare" and $.active = true', 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'k/01'
+  list.get(hits, 0).value.payload == '012345678901234567890123456789012345678901234567890123456789'
+  dblm.count(db, '*', '$.group = "rare" and $.active = true') == 2
+  page = dblm.find(db, '*', '$.group = "rare" and $.active = true', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'k/02'
+  io.outln('dblm-json-query-adaptive-intersection-payload-ok')
+  dblm.close(db)
+  OK

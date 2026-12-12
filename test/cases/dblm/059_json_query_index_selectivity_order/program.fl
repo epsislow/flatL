@@ -1,0 +1,23 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"region":"west","active":true,"tier":"gold"}')
+  dblm.set(db, 'b', '{"region":"west","active":true,"tier":"silver"}')
+  dblm.set(db, 'c', '{"region":"west","active":false,"tier":"gold"}')
+  dblm.set(db, 'd', '{"region":"east","active":true,"tier":"gold"}')
+  dblm.set(db, 'e', '{"region":"west","active":true,"tier":"gold"}')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  dblm.indexDefine(db, 'by_tier', 'tier')
+  dblm.indexBuild(db, 'by_tier')
+  hits = dblm.find(db, '*', '$.region = "west" and $.active = true and $.tier = "gold"', 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'a'
+  list.get(hits, 1).key == 'e'
+  dblm.count(db, '*', '$.region = "west" and $.active = true and $.tier = "gold"') == 2
+  io.outln('dblm-json-query-selectivity-order-ok')
+  dblm.close(db)
+  OK
