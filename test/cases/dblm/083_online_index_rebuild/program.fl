@@ -1,0 +1,166 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"email":"a@example.test","tags":["one","shared"]}')
+  dblm.set(db, 'user/2', '{"email":"b@example.test","tags":["two","shared"]}')
+  dblm.set(db, 'user/3', '{"email":"c@example.test","tags":["three"]}')
+  dblm.set(db, 'user/4', '{"email":"d@example.test","tags":[]}')
+
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+
+  ready = dblm.indexRebuildStatus(db, 'by_email')
+  ready.state == 'READY'
+  ready.rebuilding == false
+  ready.progress == 100
+  missing = dblm.indexRebuildStatus(db, 'missing_index')
+  missing.state == 'NOT_FOUND'
+
+  # Start and scan only the first primary record.
+  dblm.indexRebuildStart(db, 'by_email')
+  started = dblm.indexRebuildStatus(db, 'by_email')
+  started.state == 'BUILDING'
+  started.rebuilding == true
+  started.total == 4
+  step = dblm.indexRebuildStep(db, 'by_email', 1)
+  step.done == false
+  step.processed == 1
+  step.progress == 25
+  count_during_rebuild = dblm.count(db)
+  count_during_rebuild == 4
+
+  # Repeated Start is create-or-resume and must not reset scan progress.
+  dblm.indexRebuildStart(db, 'by_email')
+  resumed = dblm.indexRebuildStatus(db, 'by_email')
+  resumed.processed == 1
+
+  # Keep a reader snapshot across publication; do not start other readers while
+  # this LMDB reader slot is held on the same thread.
+  read_tx = dblm.begin(db, 'read')
+  read_status = dblm.indexRebuildStatus(read_tx, 'by_email')
+  read_status.state == 'BUILDING'
+  old_snapshot = dblm.indexLookup(read_tx, 'by_email', 'a@example.test')
+  list.len(old_snapshot) == 1
+  list.get(old_snapshot, 0) == 'user/1'
+
+  # This creates a stale duplicate in the shadow scan: user/1 originally had
+  # a@example.test, then user/1 moves to z and user/2 moves from b to a.
+  dblm.set(db, 'user/1', '{"email":"z@example.test","tags":["one","shared"]}')
+  dblm.set(db, 'user/2', '{"email":"a@example.test","tags":["two","shared"]}')
+  dblm.set(db, 'user/5', '{"email":"e@example.test","tags":["five"]}')
+  dblm.del(db, 'user/4')
+
+  # The synchronous entrypoint resumes this online operation and drives it to READY.
+  dblm.indexRebuild(db, 'by_email')
+
+  # The pre-publication reader continues to use the old physical index snapshot.
+  old_status_after = dblm.indexRebuildStatus(read_tx, 'by_email')
+  old_status_after.state == 'BUILDING'
+  old_snapshot_after = dblm.indexLookup(read_tx, 'by_email', 'a@example.test')
+  list.len(old_snapshot_after) == 1
+  list.get(old_snapshot_after, 0) == 'user/1'
+  dblm.commit(read_tx)
+
+  complete = dblm.indexRebuildStatus(db, 'by_email')
+  complete.state == 'READY'
+  complete.rebuilding == false
+  complete.progress == 100
+  a = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(a) == 1
+  list.get(a, 0) == 'user/2'
+  z = dblm.indexLookup(db, 'by_email', 'z@example.test')
+  list.len(z) == 1
+  list.get(z, 0) == 'user/1'
+  e = dblm.indexLookup(db, 'by_email', 'e@example.test')
+  list.len(e) == 1
+  list.get(e, 0) == 'user/5'
+  removed = dblm.indexLookup(db, 'by_email', 'd@example.test')
+  list.len(removed) == 0
+  check = dblm.indexCheck(db, 'by_email')
+  check.valid == true
+  check.checkedRecords == 4
+  check.expectedEntries == 4
+  check.actualEntries == 4
+
+  # A rebuilt unique index is still maintained by ordinary writes.
+  dblm.set(db, 'user/6', '{"email":"f@example.test","tags":["six"]}')
+  dblm.set(db, 'user/3', '{"email":"g@example.test","tags":["three"]}')
+  f = dblm.indexLookup(db, 'by_email', 'f@example.test')
+  list.len(f) == 1
+  list.get(f, 0) == 'user/6'
+  old_c = dblm.indexLookup(db, 'by_email', 'c@example.test')
+  list.len(old_c) == 0
+  g = dblm.indexLookup(db, 'by_email', 'g@example.test')
+  list.len(g) == 1
+  list.get(g, 0) == 'user/3'
+  maintained_check = dblm.indexCheck(db, 'by_email')
+  maintained_check.valid == true
+  maintained_check.expectedEntries == 5
+  maintained_check.actualEntries == 5
+
+  # Close/reopen simulates a process restart: incomplete work becomes PAUSED.
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.close(db)
+  db = dblm.open('store')
+  paused = dblm.indexRebuildStatus(db, 'by_email')
+  paused.state == 'PAUSED'
+  dblm.indexRebuildStart(db, 'by_email')
+  resumed_again = dblm.indexRebuildStatus(db, 'by_email')
+  resumed_again.state == 'BUILDING'
+  dblm.indexRebuild(db, 'by_email')
+  restart_status = dblm.indexRebuildStatus(db, 'by_email')
+  restart_status.state == 'READY'
+
+  # The incremental API can itself drive a non-unique rebuild to READY.
+  dblm.indexRebuildStart(db, 'by_tag')
+  scan_step = dblm.indexRebuildStep(db, 'by_tag', 1000)
+  scan_step.done == false
+  finish_step = dblm.indexRebuildStep(db, 'by_tag', 1000)
+  finish_step.done == true
+  finish_step.state == 'READY'
+
+  # Stop an active rebuild and preserve the currently published index.
+  dblm.indexRebuildStart(db, 'by_tag')
+  dblm.indexRebuildStep(db, 'by_tag', 1)
+  stopped = dblm.indexRebuildStop(db, 'by_tag')
+  stopped == true
+  stop_status = dblm.indexRebuildStatus(db, 'by_tag')
+  stop_status.state == 'READY'
+  shared = dblm.indexLookup(db, 'by_tag', 'shared')
+  list.len(shared) == 2
+
+  # Drop a paused rebuild after reopening; Drop is distinct from Stop.
+  dblm.indexRebuildStart(db, 'by_tag')
+  dblm.indexRebuildStep(db, 'by_tag', 1)
+  dblm.close(db)
+  db = dblm.open('store')
+  paused_tag = dblm.indexRebuildStatus(db, 'by_tag')
+  paused_tag.state == 'PAUSED'
+  dropped = dblm.indexRebuildDrop(db, 'by_tag')
+  dropped == true
+  drop_status = dblm.indexRebuildStatus(db, 'by_tag')
+  drop_status.state == 'READY'
+  shared_after_drop = dblm.indexLookup(db, 'by_tag', 'shared')
+  list.len(shared_after_drop) == 2
+  no_op_drop = dblm.indexRebuildDrop(db, 'by_tag')
+  no_op_drop == false
+
+  # The synchronous API resumes and drives an existing online rebuild.
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.indexRebuild(db, 'by_email')
+  sync_status = dblm.indexRebuildStatus(db, 'by_email')
+  sync_status.state == 'READY'
+  sync_check = dblm.indexCheck(db, 'by_email')
+  sync_check.valid == true
+  dblm.indexDrop(db, 'by_email')
+  dropped_index_status = dblm.indexRebuildStatus(db, 'by_email')
+  dropped_index_status.state == 'NOT_FOUND'
+
+  io.outln('dblm-online-index-rebuild-ok')
+  dblm.close(db)
+  OK

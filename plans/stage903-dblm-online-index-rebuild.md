@@ -10,7 +10,7 @@ The existing synchronous `dblm.indexRebuild(db, name)` API remains supported and
 
 - `dblm.indexRebuildStart(db, name) -> BOOL`: start a new online rebuild, or resume the persisted incomplete rebuild for the same logical index. Repeated calls must not create duplicate shadow indexes or reset progress. If a rebuild is already active, return its existing state/result without starting a second worker or advancing its cursor.
 - `dblm.indexRebuildStep(db, name, batchSize) -> OBJECT`: process at most `batchSize` primary records and report whether the rebuild is complete. The caller controls scheduling and cadence.
-- `dblm.indexRebuildStatus(db, name) -> OBJECT`: read-only status query, valid whether or not a rebuild exists. For an ordinary active index with no rebuild, report `state: "READY"`, `rebuilding: false`, and `progress: 100`. For an in-progress rebuild, report its persisted state and progress. A missing logical index is reported distinctly (or follows the established DBLM missing-index error convention); do not conflate it with a READY index.
+- `dblm.indexRebuildStatus(dbOrTransaction, name) -> OBJECT`: read-only status query, valid whether or not a rebuild exists and consistent with the selected transaction snapshot. For an ordinary active index with no rebuild, report `state: "READY"`, `rebuilding: false`, and `progress: 100`. For an in-progress rebuild, report its persisted state and progress. A missing logical index is reported as `NOT_FOUND`; a defined but not-yet-built index returns the established `dblm.index.not_ready` error. Do not conflate either with a READY index.
 - `dblm.indexRebuildStop(db, name) -> BOOL`: stop an active rebuild and remove its temporary shadow index, delta journal, and rebuild metadata. It must not affect the active READY index.
 - `dblm.indexRebuildDrop(db, name) -> BOOL`: remove a persisted incomplete/paused rebuild and its temporary resources. It must not affect the active READY index. This is the administrative cleanup path for an interrupted rebuild.
 - `dblm.indexRebuild(db, name) -> BOOL`: preserve the existing synchronous API. If an incomplete online rebuild exists, resume it and drive it to completion; otherwise perform a complete rebuild. It must not start a second rebuild over an existing one.
@@ -56,6 +56,10 @@ The status object should expose useful bounded progress fields such as processed
 - At finalization, replay the journal, validate uniqueness and consistency, then atomically switch the catalog's active physical DBI reference and update the in-memory DBI cache.
 - Clean old physical DBIs and temporary journal data only when safe with respect to LMDB snapshots and persisted metadata.
 - Account for LMDB `maxdbs`, process/thread concurrency, transaction ownership, crash points, and cleanup failures.
+
+## Implementation status (Stage904)
+
+The Stage903-approved design was implemented in Stage904. Runtime details and validation results are recorded in `plans/04_IMPLEMENTATION_STATUS.md`. The implementation includes persisted shadow/source/delta DBIs, transactional write journaling, resumable scan/replay/unique-validation phases, catalog v3 physical DBI publication, restart PAUSED recovery, and the five new public APIs.
 
 ## Tests and validation targets
 

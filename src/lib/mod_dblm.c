@@ -1694,6 +1694,110 @@ int flat_native_dblm_index_rebuild(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+static const char *dblm_rebuild_state_name(FlatDblmIndexRebuildState state) {
+    switch (state) {
+        case FLAT_DBLM_REBUILD_READY: return "READY";
+        case FLAT_DBLM_REBUILD_BUILDING: return "BUILDING";
+        case FLAT_DBLM_REBUILD_PAUSED: return "PAUSED";
+        case FLAT_DBLM_REBUILD_NOT_FOUND: default: return "NOT_FOUND";
+    }
+}
+
+static int dblm_rebuild_status_value(FlatNativeCtx *ctx,
+                                     const FlatDblmIndexRebuildStatus *status) {
+    static const char *const key_names[6] = {
+        "state", "rebuilding", "processed", "total", "progress", "done"
+    };
+    char keys[6][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    FlatValue values[6], object;
+    uint32_t object_id; size_t i;
+    const char *state;
+    if (!ctx || !status) return -1;
+    state = dblm_rebuild_state_name(status->state);
+    if (flat_value_set_str_inline(&values[0], state, strlen(state)) != 0 ||
+        flat_value_set_bool(&values[1], status->rebuilding != 0) != 0 ||
+        flat_value_set_number(&values[2], (double)status->processed) != 0 ||
+        flat_value_set_number(&values[3], (double)status->total) != 0 ||
+        flat_value_set_number(&values[4], (double)status->progress) != 0 ||
+        flat_value_set_bool(&values[5], status->done != 0) != 0) return -1;
+    for (i = 0; i < 6; ++i) snprintf(keys[i], sizeof(keys[i]), "%s", key_names[i]);
+    if (flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
+                       values, 6, &object_id) != 0 || flat_value_set_object(&object, object_id) != 0)
+        return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out, object_id);
+}
+
+int flat_native_dblm_index_rebuild_start(FlatNativeCtx *ctx) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0; uint32_t id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 || dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, "dblm.indexRebuildStart.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_rebuild_start(ctx->dblm, id, name, strlen(name),
+                                      ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexRebuildStart.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_index_rebuild_step(FlatNativeCtx *ctx) {
+    char buf[512], *args[3], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0; uint32_t id, batch_size;
+    FlatDblmIndexRebuildStatus status;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 3, &argc) != 0 || argc != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 || dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0 ||
+        dblm_parse_id(ctx, args[2], &batch_size) != 0)
+        return dblm_fail(ctx, "dblm.indexRebuildStep.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_rebuild_step(ctx->dblm, id, name, strlen(name), batch_size, &status,
+                                     ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexRebuildStep.failed", code);
+    return dblm_rebuild_status_value(ctx, &status);
+}
+
+int flat_native_dblm_index_rebuild_status(FlatNativeCtx *ctx) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0; uint32_t id;
+    FlatDblmIndexRebuildStatus status;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 || dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, "dblm.indexRebuildStatus.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_rebuild_status(ctx->dblm, id, dblm_task_id(ctx), name, strlen(name), &status,
+                                       ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexRebuildStatus.failed", code);
+    return dblm_rebuild_status_value(ctx, &status);
+}
+
+static int flat_native_dblm_index_rebuild_cleanup(FlatNativeCtx *ctx, int drop) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0, changed = 0; uint32_t id; int rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 || dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, drop ? "dblm.indexRebuildDrop.args" : "dblm.indexRebuildStop.args");
+    ctx->panic_detail[0] = 0;
+    if (drop) rc = flat_dblm_index_rebuild_drop(ctx->dblm, id, name, strlen(name), &changed,
+                                               ctx->panic_detail, sizeof(ctx->panic_detail), &code);
+    else rc = flat_dblm_index_rebuild_stop(ctx->dblm, id, name, strlen(name), &changed,
+                                          ctx->panic_detail, sizeof(ctx->panic_detail), &code);
+    if (rc != 0) return dblm_lmdb_fail(ctx, drop ? "dblm.indexRebuildDrop.failed" : "dblm.indexRebuildStop.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, changed != 0);
+}
+
+int flat_native_dblm_index_rebuild_stop(FlatNativeCtx *ctx) {
+    return flat_native_dblm_index_rebuild_cleanup(ctx, 0);
+}
+int flat_native_dblm_index_rebuild_drop(FlatNativeCtx *ctx) {
+    return flat_native_dblm_index_rebuild_cleanup(ctx, 1);
+}
+
 int flat_native_dblm_index_drop(FlatNativeCtx *ctx) {
     char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     int argc, code = 0, dropped = 0;

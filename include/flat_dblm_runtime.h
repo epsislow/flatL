@@ -12,6 +12,7 @@
 #define FLAT_DBLM_MAX_INDEXES 32
 #define FLAT_DBLM_INDEX_NAME_MAX 48
 #define FLAT_DBLM_INDEX_PATH_MAX 256
+#define FLAT_DBLM_INDEX_DBI_NAME_MAX 64
 #define FLAT_DBLM_TX_HANDLE_BIT UINT32_C(0x80000000)
 #define FLAT_DBLM_CURSOR_HANDLE_BIT UINT32_C(0x40000000)
 
@@ -31,9 +32,27 @@ typedef int (*FlatDblmIndexLookupCallback)(const void *primary_key, size_t key_l
 typedef struct FlatDblmIndexDef {
     char name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+    char physical_name[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
     int unique;
     int ready;
 } FlatDblmIndexDef;
+
+
+typedef enum FlatDblmIndexRebuildState {
+    FLAT_DBLM_REBUILD_NOT_FOUND = 0,
+    FLAT_DBLM_REBUILD_READY = 1,
+    FLAT_DBLM_REBUILD_BUILDING = 2,
+    FLAT_DBLM_REBUILD_PAUSED = 3
+} FlatDblmIndexRebuildState;
+
+typedef struct FlatDblmIndexRebuildStatus {
+    FlatDblmIndexRebuildState state;
+    uint64_t processed;
+    uint64_t total;
+    unsigned progress;
+    int rebuilding;
+    int done;
+} FlatDblmIndexRebuildStatus;
 
 typedef struct FlatDblmIndexCheck {
     uint64_t checked_records;
@@ -140,6 +159,23 @@ int flat_dblm_index_build(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_index_rebuild(FlatDblmRuntime *rt, uint32_t id,
                             const char *name, size_t name_len,
                             char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild_start(FlatDblmRuntime *rt, uint32_t id,
+                                  const char *name, size_t name_len,
+                                  char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, uint32_t batch_size,
+                                 FlatDblmIndexRebuildStatus *out,
+                                 char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild_status(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                   const char *name, size_t name_len,
+                                   FlatDblmIndexRebuildStatus *out,
+                                   char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild_stop(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, int *out_stopped,
+                                 char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild_drop(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, int *out_dropped,
+                                 char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code);

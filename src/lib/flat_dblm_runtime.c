@@ -25,13 +25,26 @@
 
 #define FLAT_DBLM_GLOBAL_ENVS 64
 #define FLAT_DBLM_CATALOG_DBI_NAME "__flat_dblm_index_catalog_v1"
+#define FLAT_DBLM_REBUILD_DBI_NAME "__flat_dblm_rebuild_meta_v1"
 #define FLAT_DBLM_INDEX_DBI_PREFIX "__flat_dblm_idx_"
 #define FLAT_DBLM_INDEX_DBI_PREFIX_LEN (sizeof(FLAT_DBLM_INDEX_DBI_PREFIX) - 1)
+
+#define FLAT_DBLM_REBUILD_META_VERSION 1u
+#define FLAT_DBLM_REBUILD_META_HEADER 31u
+#define FLAT_DBLM_REBUILD_PHASE_SCAN 1u
+#define FLAT_DBLM_REBUILD_PHASE_REPLAY 2u
+#define FLAT_DBLM_REBUILD_PHASE_VALIDATE 3u
+#define FLAT_DBLM_REBUILD_PHASE_PUBLISH 4u
+#define FLAT_DBLM_REBUILD_LIFE_BUILDING 1u
+#define FLAT_DBLM_REBUILD_LIFE_PAUSED 2u
+#define FLAT_DBLM_REBUILD_SEQ_KEY "\0seq"
+
 
 typedef struct FlatDblmGlobalEnv {
     MDB_env *env;
     MDB_dbi dbi;
     MDB_dbi catalog_dbi;
+    MDB_dbi rebuild_dbi;
     MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     char index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     unsigned index_count;
@@ -199,7 +212,7 @@ static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
  * cannot invalidate an active transaction. */
 static void dblm_release_global_ref(int global_index) {
     MDB_env *env = NULL;
-    MDB_dbi dbi = 0, catalog_dbi = 0, index_dbis[FLAT_DBLM_MAX_INDEXES];
+    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, index_dbis[FLAT_DBLM_MAX_INDEXES];
     unsigned index_count = 0, i;
     dblm_lock();
     if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
@@ -208,7 +221,7 @@ static void dblm_release_global_ref(int global_index) {
         FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
         if (--g->refs == 0) {
             g->state = 3; /* Keep the path reserved until LMDB has fully closed. */
-            env = g->env; dbi = g->dbi; catalog_dbi = g->catalog_dbi;
+            env = g->env; dbi = g->dbi; catalog_dbi = g->catalog_dbi; rebuild_dbi = g->rebuild_dbi;
             index_count = g->index_count;
             for (i = 0; i < index_count; ++i) index_dbis[i] = g->index_dbis[i];
         }
@@ -216,6 +229,7 @@ static void dblm_release_global_ref(int global_index) {
     dblm_unlock();
     if (!env) return;
     for (i = 0; i < index_count; ++i) mdb_dbi_close(env, index_dbis[i]);
+    mdb_dbi_close(env, rebuild_dbi);
     mdb_dbi_close(env, catalog_dbi);
     mdb_dbi_close(env, dbi);
     mdb_env_close(env);
@@ -407,6 +421,8 @@ int flat_dblm_abort(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
 static int dblm_is_catalog_key(const void *key, size_t key_len);
 static int dblm_index_name_valid(const char *name, size_t len);
 static int dblm_index_path_valid(const char *path, size_t len);
+static int dblm_index_catalog_decode(const MDB_val *value, const void *name, size_t name_len, FlatDblmIndexDef *out);
+static uint64_t dblm_u64_decode(const unsigned char *p);
 static int dblm_validate_key(MDB_env *env, const void *key, size_t key_len, MDB_val *out, char *err, size_t err_sz);
 
 static FlatDblmCursor *dblm_cursor_for(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
@@ -601,8 +617,10 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
     uint32_t id;
     MDB_env *env = NULL;
     MDB_txn *txn = NULL;
-    MDB_dbi dbi = 0, catalog_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
+    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
     char opened_index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
+    char keep_dbis[FLAT_DBLM_MAX_INDEXES * 4][FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+    size_t keep_dbi_count = 0;
     unsigned opened_index_count = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !path || !path[0] || !out_id || strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
@@ -655,36 +673,118 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
 
     rc = mdb_env_create(&env);
     if (rc == 0) rc = mdb_env_set_maxreaders(env, 256);
-    if (rc == 0) rc = mdb_env_set_maxdbs(env, 64);
+    if (rc == 0) rc = mdb_env_set_maxdbs(env, 256);
     if (rc == 0) rc = mdb_env_open(env, canonical, 0, 0664);
     if (rc == 0) rc = mdb_txn_begin(env, NULL, 0, &txn);
     if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &rebuild_dbi);
     if (rc == 0) {
         MDB_cursor *ic = NULL; MDB_val ik, iv;
         rc = mdb_cursor_open(txn, catalog_dbi, &ic);
         if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_FIRST);
         while (rc == 0) {
-            if (iv.mv_size >= 3 && ((unsigned char *)iv.mv_data)[0] == 2 && ((unsigned char *)iv.mv_data)[2] == 1) {
-                char iname[FLAT_DBLM_INDEX_NAME_MAX + 1];
-                char dbname[FLAT_DBLM_INDEX_DBI_PREFIX_LEN + FLAT_DBLM_INDEX_NAME_MAX + 1];
-                MDB_dbi idbi; size_t path_len;
-                if (ik.mv_size == 0 || ik.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
-                    opened_index_count >= FLAT_DBLM_MAX_INDEXES || iv.mv_size < 4) { rc = MDB_BAD_VALSIZE; break; }
-                memcpy(iname, ik.mv_data, ik.mv_size); iname[ik.mv_size] = 0;
-                path_len = iv.mv_size - 3;
-                if (!dblm_index_name_valid(iname, ik.mv_size) || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
-                    !dblm_index_path_valid((const char *)iv.mv_data + 3, path_len)) { rc = MDB_BAD_VALSIZE; break; }
-                snprintf(dbname, sizeof(dbname), "%s%s", FLAT_DBLM_INDEX_DBI_PREFIX, iname);
-                rc = mdb_dbi_open(txn, dbname, 0, &idbi);
-                if (rc != 0) break;
-                snprintf(opened_index_names[opened_index_count], sizeof(opened_index_names[opened_index_count]), "%s", iname);
-                opened_index_dbis[opened_index_count++] = idbi;
+            if (ik.mv_size == 0 || ik.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
+                opened_index_count >= FLAT_DBLM_MAX_INDEXES) { rc = MDB_BAD_VALSIZE; break; }
+            {
+                FlatDblmIndexDef def; MDB_dbi idbi;
+                if (dblm_index_catalog_decode(&iv, ik.mv_data, ik.mv_size, &def) != 0) { rc = MDB_BAD_VALSIZE; break; }
+                if (def.ready) {
+                    rc = mdb_dbi_open(txn, def.physical_name, 0, &idbi);
+                    if (rc != 0) break;
+                    snprintf(opened_index_names[opened_index_count], sizeof(opened_index_names[opened_index_count]), "%s", def.name);
+                    opened_index_dbis[opened_index_count++] = idbi;
+                    if (keep_dbi_count < FLAT_DBLM_MAX_INDEXES * 4)
+                        snprintf(keep_dbis[keep_dbi_count++], sizeof(keep_dbis[0]), "%s", def.physical_name);
+                }
             }
             if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_NEXT);
         }
         if (ic) mdb_cursor_close(ic);
         if (rc == MDB_NOTFOUND) rc = 0;
+    }
+    /* A process opening an environment with persisted rebuild metadata is
+     * recovering an interrupted operation. Preserve all work, but mark it
+     * PAUSED until the application explicitly calls indexRebuildStart(). */
+    if (rc == 0) {
+        MDB_cursor *rcur = NULL; MDB_val rk, rv;
+        rc = mdb_cursor_open(txn, rebuild_dbi, &rcur);
+        if (rc == 0) rc = mdb_cursor_get(rcur, &rk, &rv, MDB_FIRST);
+        while (rc == 0) {
+            if (!((rk.mv_size == sizeof(FLAT_DBLM_REBUILD_SEQ_KEY) - 1 &&
+                   memcmp(rk.mv_data, FLAT_DBLM_REBUILD_SEQ_KEY, sizeof(FLAT_DBLM_REBUILD_SEQ_KEY) - 1) == 0) ||
+                  (rk.mv_size == 8 && memcmp(rk.mv_data, "\0orphans", 8) == 0))) {
+                unsigned char *copy;
+                uint64_t generation;
+                char shadow_name[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+                char source_name[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+                char delta_name[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+                if (rv.mv_size < FLAT_DBLM_REBUILD_META_HEADER ||
+                    ((unsigned char *)rv.mv_data)[0] != FLAT_DBLM_REBUILD_META_VERSION) { rc = MDB_BAD_VALSIZE; break; }
+                generation = dblm_u64_decode((const unsigned char *)rv.mv_data + 3);
+                snprintf(shadow_name, sizeof(shadow_name), FLAT_DBLM_INDEX_DBI_PREFIX "s%016llx", (unsigned long long)generation);
+                snprintf(source_name, sizeof(source_name), FLAT_DBLM_INDEX_DBI_PREFIX "v%016llx", (unsigned long long)generation);
+                snprintf(delta_name, sizeof(delta_name), FLAT_DBLM_INDEX_DBI_PREFIX "d%016llx", (unsigned long long)generation);
+                if (keep_dbi_count + 3 > FLAT_DBLM_MAX_INDEXES * 4) { rc = MDB_BAD_VALSIZE; break; }
+                snprintf(keep_dbis[keep_dbi_count++], sizeof(keep_dbis[0]), "%s", shadow_name);
+                snprintf(keep_dbis[keep_dbi_count++], sizeof(keep_dbis[0]), "%s", source_name);
+                snprintf(keep_dbis[keep_dbi_count++], sizeof(keep_dbis[0]), "%s", delta_name);
+                copy = (unsigned char *)malloc(rv.mv_size);
+                if (!copy) { rc = ENOMEM; break; }
+                memcpy(copy, rv.mv_data, rv.mv_size); copy[2] = FLAT_DBLM_REBUILD_LIFE_PAUSED;
+                rv.mv_data = copy;
+                rc = mdb_cursor_put(rcur, &rk, &rv, MDB_CURRENT);
+                free(copy);
+                if (rc != 0) break;
+            }
+            rc = mdb_cursor_get(rcur, &rk, &rv, MDB_NEXT);
+        }
+        if (rcur) mdb_cursor_close(rcur);
+        if (rc == MDB_NOTFOUND) rc = 0;
+    }
+    /* Remove abandoned internal index generations after a fresh process open.
+     * No LMDB reader from the previous process can still hold these DBIs. */
+    if (rc == 0) {
+        MDB_cursor *oc = NULL; MDB_val ok, ov;
+        char (*orphans)[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1] = NULL;
+        size_t orphan_count = 0, orphan_capacity = 0, oi;
+        rc = mdb_cursor_open(txn, dbi, &oc);
+        if (rc == 0) rc = mdb_cursor_get(oc, &ok, &ov, MDB_FIRST);
+        while (rc == 0) {
+            if (ok.mv_size > FLAT_DBLM_INDEX_DBI_PREFIX_LEN &&
+                ok.mv_size <= FLAT_DBLM_INDEX_DBI_NAME_MAX &&
+                memcmp(ok.mv_data, FLAT_DBLM_INDEX_DBI_PREFIX, FLAT_DBLM_INDEX_DBI_PREFIX_LEN) == 0) {
+                char candidate[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1]; int keep = 0;
+                memcpy(candidate, ok.mv_data, ok.mv_size); candidate[ok.mv_size] = '\0';
+                for (oi = 0; oi < keep_dbi_count; ++oi)
+                    if (strcmp(candidate, keep_dbis[oi]) == 0) { keep = 1; break; }
+                if (!keep) {
+                    if (orphan_count == orphan_capacity) {
+                        size_t next_capacity = orphan_capacity ? orphan_capacity * 2 : 8;
+                        char (*next)[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1] =
+                            (char (*)[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1])realloc(orphans, next_capacity * sizeof(*orphans));
+                        if (!next) { rc = ENOMEM; break; }
+                        orphans = next; orphan_capacity = next_capacity;
+                    }
+                    snprintf(orphans[orphan_count++], sizeof(orphans[0]), "%s", candidate);
+                }
+            }
+            rc = mdb_cursor_get(oc, &ok, &ov, MDB_NEXT);
+        }
+        if (oc) mdb_cursor_close(oc);
+        if (rc == MDB_NOTFOUND) rc = 0;
+        for (oi = 0; rc == 0 && oi < orphan_count; ++oi) {
+            MDB_dbi orphan_dbi;
+            rc = mdb_dbi_open(txn, orphans[oi], 0, &orphan_dbi);
+            if (rc == 0) rc = mdb_drop(txn, orphan_dbi, 1);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        }
+        free(orphans);
+        if (rc == 0) {
+            MDB_val orphan_key; orphan_key.mv_data = (void *)"\0orphans"; orphan_key.mv_size = 8;
+            rc = mdb_del(txn, rebuild_dbi, &orphan_key, NULL);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        }
     }
     if (rc == 0) { rc = mdb_txn_commit(txn); txn = NULL; }
     if (rc != 0) {
@@ -704,7 +804,7 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
     dblm_lock();
     {
         FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
-        g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi;
+        g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi; g->rebuild_dbi = rebuild_dbi;
         g->index_count = opened_index_count;
         for (i = 0; i < (int)opened_index_count; ++i) {
             g->index_dbis[i] = opened_index_dbis[i];
@@ -727,11 +827,15 @@ opened:
 
 static int dblm_is_catalog_key(const void *key, size_t key_len) {
     static const char reserved[] = FLAT_DBLM_CATALOG_DBI_NAME;
+    static const char rebuild_reserved[] = FLAT_DBLM_REBUILD_DBI_NAME;
     const char *s = (const char *)key;
     if (!key) return 0;
     if ((key_len == sizeof(reserved) - 1 ||
          (key_len == sizeof(reserved) && s[sizeof(reserved) - 1] == '\0')) &&
         memcmp(key, reserved, sizeof(reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(rebuild_reserved) - 1 ||
+         (key_len == sizeof(rebuild_reserved) && s[sizeof(rebuild_reserved) - 1] == '\0')) &&
+        memcmp(key, rebuild_reserved, sizeof(rebuild_reserved) - 1) == 0) return 1;
     /* All internal named DBIs use this namespace; their LMDB descriptors are
      * stored in the primary DBI and must remain invisible to public KV APIs. */
     if (key_len >= FLAT_DBLM_INDEX_DBI_PREFIX_LEN &&
@@ -1007,33 +1111,36 @@ int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t
     {
         MDB_cursor *cursor = NULL;
         MDB_val name, defv;
-        uint64_t internal = 1; /* catalog DBI descriptor */
+        uint64_t internal = 2; /* catalog and rebuild metadata DBI descriptors */
         unsigned catalog_entries = 0;
+        MDB_stat rebuild_stat;
+        MDB_val special_key, special_value;
+        uint64_t rebuild_count = 0, orphan_count = 0;
         rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
         if (rc == 0) rc = mdb_cursor_get(cursor, &name, &defv, MDB_FIRST);
         while (rc == 0) {
-            const unsigned char *record = (const unsigned char *)defv.mv_data;
+            FlatDblmIndexDef parsed;
             if (++catalog_entries > FLAT_DBLM_MAX_INDEXES ||
-                name.mv_size == 0 || name.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
-                !dblm_index_name_valid((const char *)name.mv_data, name.mv_size) ||
-                defv.mv_size < 3 || (record[0] != 1 && record[0] != 2) ||
-                record[1] > 1 || (record[0] == 2 && record[2] > 1)) {
-                rc = MDB_BAD_VALSIZE;
-                break;
+                dblm_index_catalog_decode(&defv, name.mv_data, name.mv_size, &parsed) != 0) {
+                rc = MDB_BAD_VALSIZE; break;
             }
-            if (record[0] == 2 && record[2] == 1) {
-                size_t path_len = defv.mv_size - 3;
-                if (!dblm_index_path_valid((const char *)record + 3, path_len)) {
-                    rc = MDB_BAD_VALSIZE;
-                    break;
-                }
-                internal++;
-            }
+            if (parsed.ready) internal++;
             rc = mdb_cursor_get(cursor, &name, &defv, MDB_NEXT);
         }
         if (cursor) mdb_cursor_close(cursor);
         if (rc == MDB_NOTFOUND) rc = 0;
         if (rc != 0) { if (!explicit_txn) mdb_txn_abort(txn); goto fail; }
+        rc = mdb_stat(txn, global->rebuild_dbi, &rebuild_stat);
+        if (rc != 0) { if (!explicit_txn) mdb_txn_abort(txn); goto fail; }
+        rebuild_count = rebuild_stat.ms_entries;
+        special_key.mv_data = (void *)FLAT_DBLM_REBUILD_SEQ_KEY; special_key.mv_size = sizeof(FLAT_DBLM_REBUILD_SEQ_KEY) - 1;
+        if (mdb_get(txn, global->rebuild_dbi, &special_key, &special_value) == 0 && rebuild_count) rebuild_count--;
+        special_key.mv_data = (void *)"\0orphans"; special_key.mv_size = 8;
+        if (mdb_get(txn, global->rebuild_dbi, &special_key, &special_value) == 0 && special_value.mv_size == 8) {
+            orphan_count = dblm_u64_decode((const unsigned char *)special_value.mv_data);
+            if (rebuild_count) rebuild_count--;
+        }
+        internal += rebuild_count * 3 + orphan_count;
         *out_count = stat.ms_entries >= internal ? (uint64_t)stat.ms_entries - internal : 0;
     }
     if (!explicit_txn) mdb_txn_abort(txn);
@@ -1100,6 +1207,176 @@ static int dblm_index_schema_begin(FlatDblmGlobalEnv *global, MDB_txn **txn,
 static int dblm_index_dbi_name(const char *name, char *out, size_t out_sz) {
     int n = snprintf(out, out_sz, "%s%s", FLAT_DBLM_INDEX_DBI_PREFIX, name);
     return n > 0 && (size_t)n < out_sz ? 0 : -1;
+}
+
+static int dblm_index_catalog_decode(const MDB_val *value, const void *name, size_t name_len,
+                                     FlatDblmIndexDef *out) {
+    const unsigned char *p;
+    size_t off, path_len, physical_len;
+    if (!value || !name || !out || name_len == 0 || name_len > FLAT_DBLM_INDEX_NAME_MAX || value->mv_size < 3)
+        return -1;
+    p = (const unsigned char *)value->mv_data;
+    memset(out, 0, sizeof(*out));
+    memcpy(out->name, name, name_len); out->name[name_len] = '\0';
+    if (p[0] == 1 || p[0] == 2) {
+        if (p[1] > 1 || (p[0] == 2 && p[2] > 1)) return -1;
+        off = p[0] == 2 ? 3 : 2;
+        if (value->mv_size < off) return -1;
+        path_len = value->mv_size - off;
+        if (path_len > FLAT_DBLM_INDEX_PATH_MAX) return -1;
+        memcpy(out->path, p + off, path_len); out->path[path_len] = '\0';
+        out->unique = p[1] != 0;
+        out->ready = p[0] == 2 && p[2] != 0;
+        if (dblm_index_dbi_name(out->name, out->physical_name, sizeof(out->physical_name)) != 0) return -1;
+    } else if (p[0] == 3) {
+        if (value->mv_size < 6 || p[1] > 1 || p[2] > 1) return -1;
+        path_len = (size_t)p[3] | ((size_t)p[4] << 8);
+        off = 5;
+        if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX || value->mv_size < off + path_len + 1) return -1;
+        memcpy(out->path, p + off, path_len); out->path[path_len] = '\0';
+        physical_len = value->mv_size - off - path_len;
+        if (physical_len == 0 || physical_len > FLAT_DBLM_INDEX_DBI_NAME_MAX) return -1;
+        memcpy(out->physical_name, p + off + path_len, physical_len); out->physical_name[physical_len] = '\0';
+        out->unique = p[1] != 0; out->ready = p[2] != 0;
+        if (strncmp(out->physical_name, FLAT_DBLM_INDEX_DBI_PREFIX, FLAT_DBLM_INDEX_DBI_PREFIX_LEN) != 0) return -1;
+    } else return -1;
+    if (!dblm_index_name_valid(out->name, name_len) || !dblm_index_path_valid(out->path, strlen(out->path))) return -1;
+    return 0;
+}
+
+typedef struct DblmRebuildMeta {
+    unsigned phase;
+    unsigned life;
+    uint64_t generation;
+    uint64_t processed;
+    uint64_t total;
+    const unsigned char *cursor;
+    uint32_t cursor_len;
+} DblmRebuildMeta;
+
+static void dblm_u64_encode(unsigned char *p, uint64_t value) {
+    unsigned i; for (i = 0; i < 8; ++i) p[i] = (unsigned char)(value >> (i * 8));
+}
+static uint64_t dblm_u64_decode(const unsigned char *p) {
+    uint64_t value = 0; int i; for (i = 7; i >= 0; --i) value = (value << 8) | p[i]; return value;
+}
+static void dblm_u32_encode(unsigned char *p, uint32_t value) {
+    p[0] = (unsigned char)value; p[1] = (unsigned char)(value >> 8);
+    p[2] = (unsigned char)(value >> 16); p[3] = (unsigned char)(value >> 24);
+}
+static uint32_t dblm_u32_decode(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static int dblm_rebuild_meta_decode(const MDB_val *value, DblmRebuildMeta *meta) {
+    const unsigned char *p;
+    if (!value || !meta || value->mv_size < FLAT_DBLM_REBUILD_META_HEADER) return -1;
+    p = (const unsigned char *)value->mv_data;
+    if (p[0] != FLAT_DBLM_REBUILD_META_VERSION ||
+        p[1] < FLAT_DBLM_REBUILD_PHASE_SCAN || p[1] > FLAT_DBLM_REBUILD_PHASE_PUBLISH ||
+        (p[2] != FLAT_DBLM_REBUILD_LIFE_BUILDING && p[2] != FLAT_DBLM_REBUILD_LIFE_PAUSED)) return -1;
+    meta->phase = p[1]; meta->life = p[2];
+    meta->generation = dblm_u64_decode(p + 3);
+    meta->processed = dblm_u64_decode(p + 11);
+    meta->total = dblm_u64_decode(p + 19);
+    meta->cursor_len = dblm_u32_decode(p + 27);
+    if (meta->cursor_len != value->mv_size - FLAT_DBLM_REBUILD_META_HEADER) return -1;
+    meta->cursor = p + FLAT_DBLM_REBUILD_META_HEADER;
+    return meta->generation ? 0 : -1;
+}
+static unsigned char *dblm_rebuild_meta_encode(const DblmRebuildMeta *meta, size_t *out_len) {
+    unsigned char *p; size_t n;
+    if (!meta || !out_len || meta->cursor_len > UINT32_MAX ||
+        (meta->cursor_len && !meta->cursor)) return NULL;
+    n = FLAT_DBLM_REBUILD_META_HEADER + meta->cursor_len;
+    p = (unsigned char *)malloc(n);
+    if (!p) return NULL;
+    p[0] = FLAT_DBLM_REBUILD_META_VERSION; p[1] = (unsigned char)meta->phase;
+    p[2] = (unsigned char)meta->life;
+    dblm_u64_encode(p + 3, meta->generation);
+    dblm_u64_encode(p + 11, meta->processed);
+    dblm_u64_encode(p + 19, meta->total);
+    dblm_u32_encode(p + 27, meta->cursor_len);
+    if (meta->cursor_len) memcpy(p + FLAT_DBLM_REBUILD_META_HEADER, meta->cursor, meta->cursor_len);
+    *out_len = n; return p;
+}
+static void dblm_rebuild_db_names(uint64_t generation, char *shadow, char *source, char *delta) {
+    snprintf(shadow, FLAT_DBLM_INDEX_DBI_NAME_MAX + 1, FLAT_DBLM_INDEX_DBI_PREFIX "s%016llx", (unsigned long long)generation);
+    snprintf(source, FLAT_DBLM_INDEX_DBI_NAME_MAX + 1, FLAT_DBLM_INDEX_DBI_PREFIX "v%016llx", (unsigned long long)generation);
+    snprintf(delta, FLAT_DBLM_INDEX_DBI_NAME_MAX + 1, FLAT_DBLM_INDEX_DBI_PREFIX "d%016llx", (unsigned long long)generation);
+}
+static int dblm_rebuild_meta_get(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                 const char *name, size_t name_len,
+                                 DblmRebuildMeta *meta, int *found) {
+    MDB_val k, v; int rc;
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    rc = mdb_get(txn, global->rebuild_dbi, &k, &v);
+    if (rc == MDB_NOTFOUND) { if (found) *found = 0; return 0; }
+    if (rc != 0) return rc;
+    if (dblm_rebuild_meta_decode(&v, meta) != 0) return MDB_BAD_VALSIZE;
+    if (found) *found = 1;
+    return 0;
+}
+static int dblm_rebuild_meta_put(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                 const char *name, size_t name_len,
+                                 const DblmRebuildMeta *meta) {
+    MDB_val k, v; unsigned char *record; size_t record_len;
+    record = dblm_rebuild_meta_encode(meta, &record_len);
+    if (!record) return ENOMEM;
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    v.mv_data = record; v.mv_size = record_len;
+    { int rc = mdb_put(txn, global->rebuild_dbi, &k, &v, 0); free(record); return rc; }
+}
+static int dblm_rebuild_open_dbs(MDB_txn *txn, const DblmRebuildMeta *meta,
+                                 MDB_dbi *shadow, MDB_dbi *source, MDB_dbi *delta) {
+    char sn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], vn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], dn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+    int rc;
+    dblm_rebuild_db_names(meta->generation, sn, vn, dn);
+    rc = mdb_dbi_open(txn, sn, 0, shadow);
+    if (rc == 0) rc = mdb_dbi_open(txn, vn, 0, source);
+    if (rc == 0) rc = mdb_dbi_open(txn, dn, 0, delta);
+    return rc;
+}
+static int dblm_rebuild_journal_update(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                      const char *index_name, size_t index_name_len,
+                                      const void *primary_key, size_t primary_len,
+                                      const void *new_value, size_t new_len) {
+    DblmRebuildMeta meta; MDB_dbi shadow, source, delta; MDB_val k, v;
+    unsigned char *record = NULL; size_t record_len; int found = 0, rc;
+    rc = dblm_rebuild_meta_get(txn, global, index_name, index_name_len, &meta, &found);
+    if (rc != 0 || !found) return rc;
+    rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+    if (rc != 0) return rc;
+    record_len = new_value ? new_len + 1 : 1;
+    record = (unsigned char *)malloc(record_len);
+    if (!record) return ENOMEM;
+    record[0] = new_value ? 1 : 0;
+    if (new_value && new_len) memcpy(record + 1, new_value, new_len);
+    k.mv_data = (void *)primary_key; k.mv_size = primary_len;
+    v.mv_data = record; v.mv_size = record_len;
+    rc = mdb_put(txn, delta, &k, &v, 0);
+    free(record);
+    return rc;
+}
+
+static unsigned char *dblm_index_catalog_encode_v3(const FlatDblmIndexDef *def,
+                                                    const char *physical_name, size_t *out_len) {
+    size_t path_len, physical_len, n;
+    unsigned char *record;
+    if (!def || !physical_name || !out_len) return NULL;
+    path_len = strlen(def->path); physical_len = strlen(physical_name);
+    if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX || physical_len == 0 ||
+        physical_len > FLAT_DBLM_INDEX_DBI_NAME_MAX ||
+        strncmp(physical_name, FLAT_DBLM_INDEX_DBI_PREFIX, FLAT_DBLM_INDEX_DBI_PREFIX_LEN) != 0)
+        return NULL;
+    n = 5 + path_len + physical_len;
+    record = (unsigned char *)malloc(n);
+    if (!record) return NULL;
+    record[0] = 3; record[1] = (unsigned char)(def->unique != 0); record[2] = 1;
+    record[3] = (unsigned char)(path_len & 0xff); record[4] = (unsigned char)((path_len >> 8) & 0xff);
+    memcpy(record + 5, def->path, path_len);
+    memcpy(record + 5 + path_len, physical_name, physical_len);
+    *out_len = n;
+    return record;
 }
 
 typedef struct DblmExtractedKeys {
@@ -1207,7 +1484,12 @@ static int dblm_index_insert(MDB_txn *txn, MDB_dbi dbi, int unique,
     MDB_val k, v; int rc;
     k.mv_data = (void *)index_key; k.mv_size = index_len;
     v.mv_data = (void *)primary_key; v.mv_size = primary_len;
-    rc = mdb_put(txn, dbi, &k, &v, unique ? MDB_NOOVERWRITE : MDB_NODUPDATA);
+    if (unique) {
+        unsigned int flags = 0;
+        rc = mdb_dbi_flags(txn, dbi, &flags);
+        if (rc != 0) return rc;
+        rc = mdb_put(txn, dbi, &k, &v, (flags & MDB_DUPSORT) ? MDB_NODUPDATA : MDB_NOOVERWRITE);
+    } else rc = mdb_put(txn, dbi, &k, &v, MDB_NODUPDATA);
     return rc;
 }
 
@@ -1217,10 +1499,18 @@ static int dblm_index_remove(MDB_txn *txn, MDB_dbi dbi, int unique,
     MDB_val k, v; int rc;
     k.mv_data = (void *)index_key; k.mv_size = index_len;
     if (unique) {
+        unsigned int flags = 0;
+        rc = mdb_dbi_flags(txn, dbi, &flags);
+        if (rc != 0) return rc;
         rc = mdb_get(txn, dbi, &k, &v);
         if (rc == MDB_NOTFOUND) return 0;
         if (rc != 0) return rc;
         if (v.mv_size != primary_len || memcmp(v.mv_data, primary_key, primary_len) != 0) return 0;
+        if (flags & MDB_DUPSORT) {
+            v.mv_data = (void *)primary_key; v.mv_size = primary_len;
+            rc = mdb_del(txn, dbi, &k, &v);
+            return rc == MDB_NOTFOUND ? 0 : rc;
+        }
         return mdb_del(txn, dbi, &k, NULL);
     }
     v.mv_data = (void *)primary_key; v.mv_size = primary_len;
@@ -1240,19 +1530,10 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
     rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
     while (rc == 0) {
-        size_t off, plen;
-        if (n >= FLAT_DBLM_MAX_INDEXES || k.mv_size == 0 || k.mv_size > FLAT_DBLM_INDEX_NAME_MAX || v.mv_size < 3) { rc = MDB_BAD_VALSIZE; break; }
-        off = ((unsigned char *)v.mv_data)[0] == 2 ? 3 : 2;
-        if ((((unsigned char *)v.mv_data)[0] != 1 && ((unsigned char *)v.mv_data)[0] != 2) ||
-            ((unsigned char *)v.mv_data)[1] > 1 || v.mv_size < off ||
-            (off == 3 && ((unsigned char *)v.mv_data)[2] > 1)) { rc = MDB_BAD_VALSIZE; break; }
-        plen = v.mv_size - off;
-        if (plen > FLAT_DBLM_INDEX_PATH_MAX) { rc = MDB_BAD_VALSIZE; break; }
-        memcpy(defs[n].name, k.mv_data, k.mv_size); defs[n].name[k.mv_size] = 0;
-        memcpy(defs[n].path, (unsigned char *)v.mv_data + off, plen); defs[n].path[plen] = 0;
-        defs[n].unique = ((unsigned char *)v.mv_data)[1] != 0;
-        defs[n].ready = off == 3 && ((unsigned char *)v.mv_data)[2] != 0;
-        if (!dblm_index_name_valid(defs[n].name, k.mv_size) || !dblm_index_path_valid(defs[n].path, plen)) { rc = MDB_BAD_VALSIZE; break; }
+        if (n >= FLAT_DBLM_MAX_INDEXES ||
+            dblm_index_catalog_decode(&v, k.mv_data, k.mv_size, &defs[n]) != 0) {
+            rc = MDB_BAD_VALSIZE; break;
+        }
         n++; rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
     }
     if (cursor) mdb_cursor_close(cursor);
@@ -1272,14 +1553,15 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
     return rc;
 }
 
-static int dblm_index_open_ready(FlatDblmGlobalEnv *global, FlatDblmIndexDef *defs,
-                                 size_t count, MDB_dbi *dbis) {
+static int dblm_index_open_ready(FlatDblmGlobalEnv *global, MDB_txn *txn,
+                                 FlatDblmIndexDef *defs, size_t count, MDB_dbi *dbis) {
     size_t i; int rc;
     for (i = 0; i < count; ++i) {
         if (!defs[i].ready) { dbis[i] = 0; continue; }
-        rc = dblm_index_cache_get(global, defs[i].name, &dbis[i]);
-        if (rc != 0) return MDB_BAD_DBI;
+        rc = mdb_dbi_open(txn, defs[i].physical_name, 0, &dbis[i]);
+        if (rc != 0) return rc;
     }
+    (void)global;
     return 0;
 }
 
@@ -1293,7 +1575,7 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     DblmExtractedKeys new_sets[FLAT_DBLM_MAX_INDEXES] = {0};
     size_t count = 0, i, j; int rc = dblm_index_defs_txn(global, txn, tx_owner, defs, &count);
     if (rc != 0) return rc;
-    rc = dblm_index_open_ready(global, defs, count, dbis); if (rc != 0) return rc;
+    rc = dblm_index_open_ready(global, txn, defs, count, dbis); if (rc != 0) return rc;
     for (i = 0; i < count; ++i) if (defs[i].ready) {
         if (old_value && dblm_index_extract(&defs[i], old_value, old_len, &old_sets[i]) < 0) { rc = ENOMEM; goto done; }
         if (new_value && dblm_index_extract(&defs[i], new_value, new_len, &new_sets[i]) < 0) { rc = ENOMEM; goto done; }
@@ -1316,6 +1598,14 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
             rc = dblm_index_insert(txn, dbis[i], defs[i].unique, new_sets[i].keys[j], new_sets[i].lens[j], primary_key, primary_len);
             if (rc != 0) goto done;
         }
+    /* If an online rebuild is registered for this index, journal the latest
+     * primary value in the same LMDB write transaction as the active-index
+     * maintenance and primary-record mutation. */
+    for (i = 0; i < count; ++i) if (defs[i].ready) {
+        rc = dblm_rebuild_journal_update(txn, global, defs[i].name, strlen(defs[i].name),
+                                         primary_key, primary_len, new_value, new_len);
+        if (rc != 0) goto done;
+    }
     rc = 0;
 done:
     for (i = 0; i < FLAT_DBLM_MAX_INDEXES; ++i) { dblm_index_keys_free(&old_sets[i]); dblm_index_keys_free(&new_sets[i]); }
@@ -1337,30 +1627,16 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
     rc = mdb_get(txn, global->catalog_dbi, &k, &catalog_value);
     if (rc == MDB_NOTFOUND) { mdb_txn_abort(txn); if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_found"); return -1; }
     if (rc != 0) goto fail;
-    memset(&def, 0, sizeof(def)); memcpy(def.name, name, name_len); def.name[name_len] = 0;
-    if (catalog_value.mv_size < 3 ||
-        (((unsigned char *)catalog_value.mv_data)[0] != 1 && ((unsigned char *)catalog_value.mv_data)[0] != 2) ||
-        ((unsigned char *)catalog_value.mv_data)[1] > 1 ||
-        (((unsigned char *)catalog_value.mv_data)[0] == 2 && ((unsigned char *)catalog_value.mv_data)[2] > 1)) {
-        rc = MDB_BAD_VALSIZE; goto fail;
-    }
-    def.unique = ((unsigned char *)catalog_value.mv_data)[1] != 0;
-    def.ready = ((unsigned char *)catalog_value.mv_data)[0] == 2 &&
-                ((unsigned char *)catalog_value.mv_data)[2] != 0;
+    memset(&def, 0, sizeof(def));
+    if (dblm_index_catalog_decode(&catalog_value, name, name_len, &def) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
     if (def.ready && !rebuild) { mdb_txn_abort(txn); return 0; }
     if (rebuild && !def.ready) {
         mdb_txn_abort(txn);
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
         return -1;
     }
-    {
-        size_t off = ((unsigned char *)catalog_value.mv_data)[0] == 2 ? 3 : 2;
-        size_t plen = catalog_value.mv_size - off;
-        if (plen > FLAT_DBLM_INDEX_PATH_MAX) { rc = MDB_BAD_VALSIZE; goto fail; }
-        memcpy(def.path, (unsigned char *)catalog_value.mv_data + off, plen); def.path[plen] = 0;
-        if (!dblm_index_path_valid(def.path, plen)) { rc = MDB_BAD_VALSIZE; goto fail; }
-    }
-    if (dblm_index_dbi_name(name, dbname, sizeof(dbname)) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
+    if (def.physical_name[0]) snprintf(dbname, sizeof(dbname), "%s", def.physical_name);
+    else if (dblm_index_dbi_name(name, dbname, sizeof(dbname)) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
     if (def.ready) {
         if (dblm_index_cache_get(global, name, &index_dbi) != 0) {
             rc = mdb_dbi_open(txn, dbname, 0, &index_dbi);
@@ -1368,10 +1644,7 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
         }
         rc = mdb_dbi_flags(txn, index_dbi, &dbi_flags);
         if (rc != 0) goto fail;
-        if (((dbi_flags & MDB_DUPSORT) != 0) == (def.unique != 0)) {
-            rc = MDB_INCOMPATIBLE;
-            goto fail;
-        }
+        if (!def.unique && !(dbi_flags & MDB_DUPSORT)) { rc = MDB_INCOMPATIBLE; goto fail; }
         /* Empty and repopulate the existing DBI in this same write
          * transaction. Readers on older snapshots keep the old contents;
          * abort restores them if any part of the rebuild fails. */
@@ -1436,7 +1709,442 @@ int flat_dblm_index_build(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_index_rebuild(FlatDblmRuntime *rt, uint32_t id,
                             const char *name, size_t name_len,
                             char *err, size_t err_sz, int *out_lmdb_code) {
-    return dblm_index_build_internal(rt, id, name, name_len, 1, err, err_sz, out_lmdb_code);
+    FlatDblmIndexRebuildStatus status;
+    int rc;
+    rc = flat_dblm_index_rebuild_start(rt, id, name, name_len, err, err_sz, out_lmdb_code);
+    if (rc != 0) return -1;
+    do {
+        rc = flat_dblm_index_rebuild_step(rt, id, name, name_len, 4096, &status,
+                                          err, err_sz, out_lmdb_code);
+        if (rc != 0) return -1;
+    } while (!status.done);
+    return 0;
+}
+
+
+static int dblm_rebuild_total_records(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                      uint64_t *out_total) {
+    MDB_stat primary_stat, meta_stat;
+    MDB_cursor *cursor = NULL; MDB_val k, v;
+    uint64_t ready = 0, rebuilds = 0, orphans = 0, internal;
+    int rc;
+    MDB_val seq_key, seq_value, orphan_key, orphan_value;
+    if (!out_total) return EINVAL;
+    rc = mdb_stat(txn, global->dbi, &primary_stat);
+    if (rc != 0) return rc;
+    rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
+    if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+    while (rc == 0) {
+        FlatDblmIndexDef def;
+        if (dblm_index_catalog_decode(&v, k.mv_data, k.mv_size, &def) != 0) { rc = MDB_BAD_VALSIZE; break; }
+        if (def.ready) ready++;
+        rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+    }
+    if (cursor) { mdb_cursor_close(cursor); cursor = NULL; }
+    if (rc == MDB_NOTFOUND) rc = 0;
+    if (rc != 0) return rc;
+    rc = mdb_stat(txn, global->rebuild_dbi, &meta_stat);
+    if (rc != 0) return rc;
+    seq_key.mv_data = (void *)FLAT_DBLM_REBUILD_SEQ_KEY;
+    seq_key.mv_size = sizeof(FLAT_DBLM_REBUILD_SEQ_KEY) - 1;
+    rc = mdb_get(txn, global->rebuild_dbi, &seq_key, &seq_value);
+    if (rc != 0 && rc != MDB_NOTFOUND) return rc;
+    orphan_key.mv_data = (void *)"\0orphans"; orphan_key.mv_size = 8;
+    rc = mdb_get(txn, global->rebuild_dbi, &orphan_key, &orphan_value);
+    if (rc == 0 && orphan_value.mv_size == 8) orphans = dblm_u64_decode((const unsigned char *)orphan_value.mv_data);
+    else if (rc != MDB_NOTFOUND) return MDB_BAD_VALSIZE;
+    rebuilds = meta_stat.ms_entries;
+    if (mdb_get(txn, global->rebuild_dbi, &seq_key, &seq_value) == 0) {
+        if (rebuilds) rebuilds--;
+    }
+    if (mdb_get(txn, global->rebuild_dbi, &orphan_key, &orphan_value) == 0) {
+        if (rebuilds) rebuilds--;
+    }
+    /* The main DBI contains one descriptor per named DBI: catalog, rebuild
+     * metadata, active indexes, three DBIs per rebuild, and empty old-index
+     * generations retained for existing MVCC readers. */
+    internal = 2 + ready + rebuilds * 3 + orphans;
+    *out_total = primary_stat.ms_entries > internal ? (uint64_t)primary_stat.ms_entries - internal : 0;
+    return 0;
+}
+
+static int dblm_rebuild_cleanup_txn(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                    const char *name, size_t name_len,
+                                    const DblmRebuildMeta *meta) {
+    MDB_dbi shadow, source, delta; MDB_val k; int rc;
+    rc = dblm_rebuild_open_dbs(txn, meta, &shadow, &source, &delta);
+    if (rc != 0) return rc;
+    rc = mdb_drop(txn, shadow, 1);
+    if (rc == 0) rc = mdb_drop(txn, source, 1);
+    if (rc == 0) rc = mdb_drop(txn, delta, 1);
+    if (rc != 0) return rc;
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    return mdb_del(txn, global->rebuild_dbi, &k, NULL);
+}
+
+int flat_dblm_index_rebuild_start(FlatDblmRuntime *rt, uint32_t id,
+                                  const char *name, size_t name_len,
+                                  char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
+    MDB_txn *txn = NULL; MDB_val k, v, seq_key, seq_value;
+    FlatDblmIndexDef def; DblmRebuildMeta meta; MDB_dbi shadow, source, delta;
+    uint64_t generation = 0, total_records = 0; unsigned char seq_buf[8]; int rc, found = 0;
+    char sn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], vn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], dn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!global || !dblm_index_name_valid(name, name_len)) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.name"); return -1; }
+    if (dblm_index_schema_begin(global, &txn, err, err_sz, out_lmdb_code, "indexRebuildStart") != 0) return -1;
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    rc = mdb_get(txn, global->catalog_dbi, &k, &v);
+    if (rc == MDB_NOTFOUND) { mdb_txn_abort(txn); if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_found"); return -1; }
+    if (rc != 0) goto fail;
+    if (dblm_index_catalog_decode(&v, name, name_len, &def) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
+    if (!def.ready) { mdb_txn_abort(txn); if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready"); return -1; }
+    rc = dblm_rebuild_meta_get(txn, global, name, name_len, &meta, &found);
+    if (rc != 0) goto fail;
+    if (found) {
+        rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+        if (rc != 0) goto fail;
+        meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
+        rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
+        if (rc != 0) goto fail;
+        rc = mdb_txn_commit(txn); txn = NULL;
+        if (rc != 0) goto fail;
+        return 0;
+    }
+    seq_key.mv_data = (void *)FLAT_DBLM_REBUILD_SEQ_KEY;
+    seq_key.mv_size = sizeof(FLAT_DBLM_REBUILD_SEQ_KEY) - 1;
+    rc = mdb_get(txn, global->rebuild_dbi, &seq_key, &seq_value);
+    if (rc == 0) {
+        if (seq_value.mv_size != 8) { rc = MDB_BAD_VALSIZE; goto fail; }
+        generation = dblm_u64_decode((const unsigned char *)seq_value.mv_data);
+    } else if (rc != MDB_NOTFOUND) goto fail;
+    if (generation == UINT64_MAX) { rc = MDB_MAP_FULL; goto fail; }
+    generation++;
+    dblm_u64_encode(seq_buf, generation);
+    seq_value.mv_data = seq_buf; seq_value.mv_size = sizeof(seq_buf);
+    rc = mdb_put(txn, global->rebuild_dbi, &seq_key, &seq_value, 0);
+    if (rc != 0) goto fail;
+    rc = dblm_rebuild_total_records(txn, global, &total_records);
+    if (rc != 0) goto fail;
+    dblm_rebuild_db_names(generation, sn, vn, dn);
+    rc = mdb_dbi_open(txn, sn, MDB_CREATE | MDB_DUPSORT, &shadow);
+    if (rc == 0) rc = mdb_dbi_open(txn, vn, MDB_CREATE, &source);
+    if (rc == 0) rc = mdb_dbi_open(txn, dn, MDB_CREATE, &delta);
+    if (rc != 0) goto fail;
+    memset(&meta, 0, sizeof(meta));
+    meta.phase = FLAT_DBLM_REBUILD_PHASE_SCAN;
+    meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
+    meta.generation = generation;
+    meta.total = total_records;
+    rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
+    if (rc != 0) goto fail;
+    rc = mdb_txn_commit(txn); txn = NULL;
+    if (rc != 0) goto fail;
+    return 0;
+fail:
+    if (txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "indexRebuildStart", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
+int flat_dblm_index_rebuild_status(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                   const char *name, size_t name_len,
+                                   FlatDblmIndexRebuildStatus *out,
+                                   char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL; MDB_txn *txn = NULL; MDB_val k, v;
+    FlatDblmIndexDef def; DblmRebuildMeta meta; int explicit_txn = 0, rc, found = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!out || !dblm_index_name_valid(name, name_len) ||
+        dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.indexRebuildStatus.args");
+        return -1;
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    rc = mdb_get(txn, global->catalog_dbi, &k, &v);
+    if (rc == MDB_NOTFOUND) {
+        out->state = FLAT_DBLM_REBUILD_NOT_FOUND;
+        if (!explicit_txn) mdb_txn_abort(txn);
+        return 0;
+    }
+    if (rc != 0) goto fail;
+    if (dblm_index_catalog_decode(&v, name, name_len, &def) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
+    if (!def.ready) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
+        return -1;
+    }
+    rc = dblm_rebuild_meta_get(txn, global, name, name_len, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found) {
+        out->state = def.ready ? FLAT_DBLM_REBUILD_READY : FLAT_DBLM_REBUILD_NOT_FOUND;
+        out->progress = def.ready ? 100u : 0u;
+        out->done = def.ready ? 1 : 0;
+    } else {
+        out->state = meta.life == FLAT_DBLM_REBUILD_LIFE_PAUSED ? FLAT_DBLM_REBUILD_PAUSED : FLAT_DBLM_REBUILD_BUILDING;
+        out->rebuilding = 1;
+        out->processed = meta.processed;
+        out->total = meta.total;
+        out->progress = meta.total ? (unsigned)((meta.processed >= meta.total ? 99 : (meta.processed * 100) / meta.total)) : 0u;
+        if (out->progress > 99) out->progress = 99;
+    }
+    if (!explicit_txn) mdb_txn_abort(txn);
+    return 0;
+fail:
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "indexRebuildStatus", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
+int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, uint32_t batch_size,
+                                 FlatDblmIndexRebuildStatus *out,
+                                 char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
+    MDB_txn *txn = NULL; MDB_cursor *cursor = NULL;
+    MDB_val k, v, catalog_value;
+    MDB_dbi shadow = 0, source = 0, delta = 0, old_dbi = 0;
+    FlatDblmIndexDef def; DblmRebuildMeta meta;
+    int rc, found = 0, done = 0, publish = 0;
+    unsigned processed_now = 0;
+    unsigned char *last_key = NULL; size_t last_key_len = 0;
+    char sn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], vn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1], dn[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!global || !out || !dblm_index_name_valid(name, name_len) || batch_size == 0 || batch_size > 1000000) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.indexRebuildStep.args");
+        return -1;
+    }
+    if (dblm_index_schema_begin(global, &txn, err, err_sz, out_lmdb_code, "indexRebuildStep") != 0) return -1;
+    k.mv_data = (void *)name; k.mv_size = name_len;
+    rc = mdb_get(txn, global->catalog_dbi, &k, &catalog_value);
+    if (rc != 0) goto fail;
+    if (dblm_index_catalog_decode(&catalog_value, name, name_len, &def) != 0 || !def.ready) { rc = MDB_BAD_VALSIZE; goto fail; }
+    rc = dblm_rebuild_meta_get(txn, global, name, name_len, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found) { mdb_txn_abort(txn); if (err && err_sz) snprintf(err, err_sz, "dblm.indexRebuild.not_found"); return -1; }
+    if (meta.life != FLAT_DBLM_REBUILD_LIFE_BUILDING) { mdb_txn_abort(txn); if (err && err_sz) snprintf(err, err_sz, "dblm.indexRebuild.not_started"); return -1; }
+    rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+    if (rc != 0) goto fail;
+    dblm_rebuild_db_names(meta.generation, sn, vn, dn);
+
+    if (meta.phase == FLAT_DBLM_REBUILD_PHASE_SCAN) {
+        rc = mdb_cursor_open(txn, global->dbi, &cursor);
+        if (rc != 0) goto fail;
+        if (meta.cursor_len) {
+            k.mv_data = (void *)meta.cursor; k.mv_size = meta.cursor_len;
+            rc = mdb_cursor_get(cursor, &k, &v, MDB_SET_RANGE);
+            if (rc == 0 && k.mv_size == meta.cursor_len && memcmp(k.mv_data, meta.cursor, meta.cursor_len) == 0)
+                rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+        } else rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+        if (rc == MDB_NOTFOUND) { rc = 0; meta.phase = FLAT_DBLM_REBUILD_PHASE_REPLAY; meta.cursor_len = 0; }
+        while (rc == 0 && processed_now < batch_size) {
+            if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
+                DblmExtractedKeys extracted; size_t ei;
+                if (dblm_index_extract(&def, v.mv_data, v.mv_size, &extracted) < 0) { rc = ENOMEM; break; }
+                for (ei = 0; ei < extracted.count; ++ei) {
+                    MDB_val ik, iv; ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei]; iv = k;
+                    rc = mdb_put(txn, shadow, &ik, &iv, MDB_NODUPDATA);
+                    if (rc != 0 && rc != MDB_KEYEXIST) break;
+                    rc = 0;
+                }
+                dblm_index_keys_free(&extracted);
+                if (rc != 0) break;
+                rc = mdb_put(txn, source, &k, &v, 0);
+                if (rc != 0) break;
+                free(last_key); last_key = (unsigned char *)malloc(k.mv_size);
+                if (!last_key) { rc = ENOMEM; break; }
+                memcpy(last_key, k.mv_data, k.mv_size); last_key_len = k.mv_size;
+                meta.processed++; processed_now++;
+            }
+            rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+        }
+        if (cursor) { mdb_cursor_close(cursor); cursor = NULL; }
+        if (rc == MDB_NOTFOUND) { rc = 0; meta.phase = FLAT_DBLM_REBUILD_PHASE_REPLAY; meta.cursor_len = 0; free(last_key); last_key = NULL; last_key_len = 0; }
+        else if (rc == 0 && last_key) { meta.cursor = last_key; meta.cursor_len = (uint32_t)last_key_len; }
+    } else if (meta.phase == FLAT_DBLM_REBUILD_PHASE_REPLAY) {
+        rc = mdb_cursor_open(txn, delta, &cursor);
+        if (rc != 0) goto fail;
+        rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+        while (rc == 0 && processed_now < batch_size) {
+            MDB_val old_source; int old_rc;
+            old_rc = mdb_get(txn, source, &k, &old_source);
+            if (old_rc == 0) {
+                DblmExtractedKeys old_keys; size_t ei;
+                if (dblm_index_extract(&def, old_source.mv_data, old_source.mv_size, &old_keys) < 0) { rc = ENOMEM; break; }
+                for (ei = 0; ei < old_keys.count; ++ei) {
+                    rc = dblm_index_remove(txn, shadow, 0, old_keys.keys[ei], old_keys.lens[ei], k.mv_data, k.mv_size);
+                    if (rc != 0) break;
+                }
+                dblm_index_keys_free(&old_keys);
+                if (rc != 0) break;
+            } else if (old_rc != MDB_NOTFOUND) { rc = old_rc; break; }
+            if (v.mv_size < 1 || (((unsigned char *)v.mv_data)[0] != 0 && ((unsigned char *)v.mv_data)[0] != 1)) { rc = MDB_BAD_VALSIZE; break; }
+            if (((unsigned char *)v.mv_data)[0] == 1) {
+                size_t new_len = v.mv_size - 1; unsigned char *new_copy = NULL;
+                DblmExtractedKeys new_keys; size_t ei;
+                if (new_len) { new_copy = (unsigned char *)malloc(new_len); if (!new_copy) { rc = ENOMEM; break; } memcpy(new_copy, (unsigned char *)v.mv_data + 1, new_len); }
+                if (dblm_index_extract(&def, new_copy, new_len, &new_keys) < 0) { free(new_copy); rc = ENOMEM; break; }
+                for (ei = 0; ei < new_keys.count; ++ei) {
+                    MDB_val ik, iv; ik.mv_data = new_keys.keys[ei]; ik.mv_size = new_keys.lens[ei]; iv = k;
+                    rc = mdb_put(txn, shadow, &ik, &iv, MDB_NODUPDATA);
+                    if (rc == MDB_KEYEXIST) rc = 0;
+                    if (rc != 0) break;
+                }
+                dblm_index_keys_free(&new_keys);
+                if (rc == 0) { MDB_val sv; sv.mv_data = new_copy; sv.mv_size = new_len; rc = mdb_put(txn, source, &k, &sv, 0); }
+                free(new_copy);
+                if (rc != 0) break;
+            } else {
+                rc = mdb_del(txn, source, &k, NULL);
+                if (rc == MDB_NOTFOUND) rc = 0;
+                if (rc != 0) break;
+            }
+            rc = mdb_del(txn, delta, &k, NULL);
+            if (rc != 0) break;
+            processed_now++;
+            rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+        }
+        if (cursor) { mdb_cursor_close(cursor); cursor = NULL; }
+        if (rc == MDB_NOTFOUND) { rc = 0; meta.phase = def.unique ? FLAT_DBLM_REBUILD_PHASE_VALIDATE : FLAT_DBLM_REBUILD_PHASE_PUBLISH; meta.cursor_len = 0; }
+    } else if (meta.phase == FLAT_DBLM_REBUILD_PHASE_VALIDATE) {
+        rc = mdb_cursor_open(txn, shadow, &cursor);
+        if (rc != 0) goto fail;
+        if (meta.cursor_len) {
+            k.mv_data = (void *)meta.cursor; k.mv_size = meta.cursor_len;
+            rc = mdb_cursor_get(cursor, &k, &v, MDB_SET_RANGE);
+            if (rc == 0 && k.mv_size == meta.cursor_len && memcmp(k.mv_data, meta.cursor, meta.cursor_len) == 0)
+                rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT_NODUP);
+        } else rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+        while (rc == 0 && processed_now < batch_size) {
+            size_t duplicates = 0;
+            rc = mdb_cursor_count(cursor, &duplicates);
+            if (rc != 0) break;
+            if (duplicates > 1) { rc = MDB_KEYEXIST; break; }
+            free(last_key); last_key = (unsigned char *)malloc(k.mv_size);
+            if (!last_key) { rc = ENOMEM; break; }
+            memcpy(last_key, k.mv_data, k.mv_size); last_key_len = k.mv_size;
+            processed_now++;
+            rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT_NODUP);
+        }
+        if (cursor) { mdb_cursor_close(cursor); cursor = NULL; }
+        if (rc == MDB_NOTFOUND) { rc = 0; meta.phase = FLAT_DBLM_REBUILD_PHASE_PUBLISH; meta.cursor_len = 0; free(last_key); last_key = NULL; last_key_len = 0; }
+        else if (rc == 0 && last_key) { meta.cursor = last_key; meta.cursor_len = (uint32_t)last_key_len; }
+    }
+    if (rc != 0) goto fail;
+
+    if (meta.phase == FLAT_DBLM_REBUILD_PHASE_PUBLISH) {
+        MDB_stat delta_stat;
+        rc = mdb_stat(txn, delta, &delta_stat);
+        if (rc != 0) goto fail;
+        if (delta_stat.ms_entries != 0) {
+            meta.phase = FLAT_DBLM_REBUILD_PHASE_REPLAY;
+            meta.cursor_len = 0;
+        } else {
+            size_t record_len; unsigned char *record;
+            MDB_val catalog_key, catalog_record;
+            char old_physical[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+            snprintf(old_physical, sizeof(old_physical), "%s", def.physical_name);
+            record = dblm_index_catalog_encode_v3(&def, sn, &record_len);
+            if (!record) { rc = ENOMEM; goto fail; }
+            catalog_key.mv_data = (void *)name; catalog_key.mv_size = name_len;
+            catalog_record.mv_data = record; catalog_record.mv_size = record_len;
+            rc = mdb_put(txn, global->catalog_dbi, &catalog_key, &catalog_record, 0);
+            free(record);
+            if (rc != 0) goto fail;
+            rc = mdb_del(txn, global->rebuild_dbi, &catalog_key, NULL);
+            if (rc != 0) goto fail;
+            rc = mdb_dbi_open(txn, old_physical, 0, &old_dbi);
+            if (rc == 0) rc = mdb_drop(txn, old_dbi, 0); /* old snapshots keep their MVCC view */
+            if (rc != 0) goto fail;
+            rc = mdb_drop(txn, source, 1);
+            if (rc == 0) rc = mdb_drop(txn, delta, 1);
+            if (rc != 0) goto fail;
+            /* Track the empty old DBI descriptor so progress estimates remain
+             * accurate; it is reclaimed when the environment is reopened. */
+            {
+                MDB_val orphan_key, orphan_value; uint64_t orphans = 0; unsigned char obuf[8];
+                orphan_key.mv_data = (void *)"\0orphans"; orphan_key.mv_size = 8;
+                rc = mdb_get(txn, global->rebuild_dbi, &orphan_key, &orphan_value);
+                if (rc == 0 && orphan_value.mv_size == 8) orphans = dblm_u64_decode((const unsigned char *)orphan_value.mv_data);
+                else if (rc != MDB_NOTFOUND) goto fail;
+                orphans++; dblm_u64_encode(obuf, orphans);
+                orphan_value.mv_data = obuf; orphan_value.mv_size = 8;
+                rc = mdb_put(txn, global->rebuild_dbi, &orphan_key, &orphan_value, 0);
+                if (rc != 0) goto fail;
+            }
+            publish = 1; done = 1;
+        }
+    }
+    if (!done) {
+        meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
+        rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
+        if (rc != 0) goto fail;
+    }
+    dblm_lock();
+    rc = mdb_txn_commit(txn); txn = NULL;
+    if (rc == 0 && publish) dblm_index_cache_add(global, name, shadow);
+    dblm_unlock();
+    if (rc != 0) goto fail;
+    free(last_key);
+    out->state = done ? FLAT_DBLM_REBUILD_READY : FLAT_DBLM_REBUILD_BUILDING;
+    out->processed = meta.processed; out->total = meta.total;
+    out->progress = done ? 100u : (meta.total ? (unsigned)((meta.processed >= meta.total ? 99 : (meta.processed * 100) / meta.total)) : 0u);
+    if (out->progress > 99 && !done) out->progress = 99;
+    out->rebuilding = done ? 0 : 1; out->done = done;
+    return 0;
+fail:
+    free(last_key);
+    if (cursor) mdb_cursor_close(cursor);
+    if (txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "indexRebuildStep", rc);
+    if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
+static int dblm_index_rebuild_cleanup(FlatDblmRuntime *rt, uint32_t id,
+                                      const char *name, size_t name_len, int require_building,
+                                      int *out_changed, char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, id); MDB_txn *txn = NULL;
+    DblmRebuildMeta meta; int rc, found = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out_changed) *out_changed = 0;
+    if (!global || !out_changed || !dblm_index_name_valid(name, name_len)) { if (err && err_sz) snprintf(err, err_sz, "dblm.indexRebuild.cleanup.args"); return -1; }
+    if (dblm_index_schema_begin(global, &txn, err, err_sz, out_lmdb_code, "indexRebuildCleanup") != 0) return -1;
+    rc = dblm_rebuild_meta_get(txn, global, name, name_len, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found || (require_building && meta.life != FLAT_DBLM_REBUILD_LIFE_BUILDING)) {
+        mdb_txn_abort(txn); return 0;
+    }
+    rc = dblm_rebuild_cleanup_txn(txn, global, name, name_len, &meta);
+    if (rc != 0) goto fail;
+    rc = mdb_txn_commit(txn); txn = NULL;
+    if (rc != 0) goto fail;
+    *out_changed = 1;
+    return 0;
+fail:
+    if (txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "indexRebuildCleanup", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
+int flat_dblm_index_rebuild_stop(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, int *out_stopped,
+                                 char *err, size_t err_sz, int *out_lmdb_code) {
+    return dblm_index_rebuild_cleanup(rt, id, name, name_len, 1, out_stopped, err, err_sz, out_lmdb_code);
+}
+int flat_dblm_index_rebuild_drop(FlatDblmRuntime *rt, uint32_t id,
+                                 const char *name, size_t name_len, int *out_dropped,
+                                 char *err, size_t err_sz, int *out_lmdb_code) {
+    return dblm_index_rebuild_cleanup(rt, id, name, name_len, 0, out_dropped, err, err_sz, out_lmdb_code);
 }
 
 int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,
@@ -1481,7 +2189,7 @@ int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_txn *txn = NULL; MDB_val k, v; MDB_dbi index_dbi = 0; int rc, dropped_index = 0;
+    MDB_txn *txn = NULL; MDB_val k, v; MDB_dbi index_dbi = 0; int rc, dropped_index = 0; FlatDblmIndexDef drop_def;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_dropped) *out_dropped = 0;
     if (!global || !out_dropped || !dblm_index_name_valid(name, name_len)) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.name"); return -1; }
@@ -1490,8 +2198,19 @@ int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
     rc = mdb_get(txn, global->catalog_dbi, &k, &v);
     if (rc == MDB_NOTFOUND) { mdb_txn_abort(txn); return 0; }
     if (rc != 0) goto fail;
-    if (v.mv_size >= 3 && ((unsigned char *)v.mv_data)[0] == 2 && ((unsigned char *)v.mv_data)[2]) {
-        if (dblm_index_cache_get(global, name, &index_dbi) != 0) { rc = MDB_BAD_DBI; goto fail; }
+    if (dblm_index_catalog_decode(&v, name, name_len, &drop_def) != 0) { rc = MDB_BAD_VALSIZE; goto fail; }
+    {
+        DblmRebuildMeta pending; int pending_found = 0;
+        rc = dblm_rebuild_meta_get(txn, global, name, name_len, &pending, &pending_found);
+        if (rc != 0) goto fail;
+        if (pending_found) {
+            rc = dblm_rebuild_cleanup_txn(txn, global, name, name_len, &pending);
+            if (rc != 0) goto fail;
+        }
+    }
+    if (drop_def.ready) {
+        rc = mdb_dbi_open(txn, drop_def.physical_name, 0, &index_dbi);
+        if (rc != 0) goto fail;
         rc = mdb_drop(txn, index_dbi, 1);
         if (rc != 0) goto fail;
         dropped_index = 1;
@@ -1510,8 +2229,8 @@ fail:
     if (txn) mdb_txn_abort(txn);
     if (dropped_index) {
         MDB_txn *restore_txn = NULL; MDB_dbi restored = 0;
-        char restore_name[FLAT_DBLM_INDEX_DBI_PREFIX_LEN + FLAT_DBLM_INDEX_NAME_MAX + 1];
-        snprintf(restore_name, sizeof(restore_name), "%s%.*s", FLAT_DBLM_INDEX_DBI_PREFIX, (int)name_len, name);
+        char restore_name[FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
+        snprintf(restore_name, sizeof(restore_name), "%s", drop_def.physical_name);
         dblm_lock();
         dblm_index_cache_remove(global, name);
         if (mdb_txn_begin(global->env, NULL, 0, &restore_txn) == 0) {
@@ -1543,28 +2262,9 @@ int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if (rc == 0) rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
     while (rc == 0) {
-        if (count >= capacity || k.mv_size == 0 || k.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
-            v.mv_size < 3 || (((unsigned char *)v.mv_data)[0] != 1 && ((unsigned char *)v.mv_data)[0] != 2) ||
-            ((unsigned char *)v.mv_data)[1] > 1 ||
-            (((unsigned char *)v.mv_data)[0] == 2 && ((unsigned char *)v.mv_data)[2] > 1) ||
-            v.mv_size - (((unsigned char *)v.mv_data)[0] == 2 ? 3 : 2) > FLAT_DBLM_INDEX_PATH_MAX) {
+        if (count >= capacity || dblm_index_catalog_decode(&v, k.mv_data, k.mv_size, &out[count]) != 0) {
             if (err && err_sz) snprintf(err, err_sz, count >= capacity ? "dblm.index.capacity" : "dblm.index.catalog_corrupt");
             rc = MDB_BAD_VALSIZE; break;
-        }
-        memcpy(out[count].name, k.mv_data, k.mv_size); out[count].name[k.mv_size] = '\0';
-         { size_t off = ((unsigned char *)v.mv_data)[0] == 2 ? 3 : 2; size_t plen = v.mv_size - off;
-            memcpy(out[count].path, (unsigned char *)v.mv_data + off, plen); out[count].path[plen] = '\0';
-            out[count].ready = off == 3 ? ((unsigned char *)v.mv_data)[2] : 0;
-            if (!dblm_index_name_valid(out[count].name, k.mv_size) || !dblm_index_path_valid(out[count].path, plen)) {
-                if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-                rc = MDB_BAD_VALSIZE; break;
-            }
-        }
-        out[count].unique = ((unsigned char *)v.mv_data)[1] ? 1 : 0;
-        if (!dblm_index_name_valid(out[count].name, k.mv_size)) {
-            if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-            rc = MDB_BAD_VALSIZE;
-            break;
         }
         count++;
         rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
@@ -1588,18 +2288,15 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_cursor *primary = NULL, *index = NULL;
     MDB_val ck, cv, pk, pv, ik, iv;
     MDB_dbi index_dbi = 0;
-    char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     FlatDblmIndexDef def;
     int explicit_txn = 0, rc;
     unsigned int flags = 0;
-    size_t path_off;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out) memset(out, 0, sizeof(*out));
     if (!out || !dblm_index_name_valid(name, name_len)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexCheck.args");
         return -1;
     }
-    memcpy(safe_name, name, name_len); safe_name[name_len] = '\0';
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
     if (!explicit_txn) {
@@ -1613,35 +2310,19 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         goto fail_no_lmdb;
     }
     if (rc != 0) goto fail;
-    if (cv.mv_size < 3 ||
-        (((unsigned char *)cv.mv_data)[0] != 1 && ((unsigned char *)cv.mv_data)[0] != 2) ||
-        ((unsigned char *)cv.mv_data)[1] > 1 ||
-        (((unsigned char *)cv.mv_data)[0] == 2 && ((unsigned char *)cv.mv_data)[2] > 1)) {
+    if (dblm_index_catalog_decode(&cv, name, name_len, &def) != 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
         rc = MDB_BAD_VALSIZE; goto fail;
     }
-    path_off = ((unsigned char *)cv.mv_data)[0] == 2 ? 3 : 2;
-    if (path_off != 3 || !((unsigned char *)cv.mv_data)[2]) {
+    if (!def.ready) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
         goto fail_no_lmdb;
     }
-    if (cv.mv_size - path_off > FLAT_DBLM_INDEX_PATH_MAX ||
-        !dblm_index_path_valid((const char *)cv.mv_data + path_off, cv.mv_size - path_off)) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-        rc = MDB_BAD_VALSIZE; goto fail;
-    }
-    memset(&def, 0, sizeof(def));
-    memcpy(def.name, name, name_len); def.name[name_len] = '\0';
-    memcpy(def.path, (const char *)cv.mv_data + path_off, cv.mv_size - path_off);
-    def.path[cv.mv_size - path_off] = '\0';
-    def.unique = ((unsigned char *)cv.mv_data)[1] != 0; def.ready = 1;
-    if (dblm_index_cache_get(global, safe_name, &index_dbi) != 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing");
-        goto fail_no_lmdb;
-    }
+    rc = mdb_dbi_open(txn, def.physical_name, 0, &index_dbi);
+    if (rc != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing"); goto fail; }
     rc = mdb_dbi_flags(txn, index_dbi, &flags);
     if (rc != 0) goto fail;
-    if (((flags & MDB_DUPSORT) != 0) == (def.unique != 0)) {
+    if (!def.unique && !(flags & MDB_DUPSORT)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_flags");
         goto fail_no_lmdb;
     }
@@ -1731,7 +2412,7 @@ int flat_dblm_index_estimate(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_cursor *cursor = NULL;
     MDB_val catalog_key, catalog_value, key, data;
     MDB_dbi index_dbi = 0;
-    char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    FlatDblmIndexDef catalog_def;
     size_t duplicate_count = 0;
     int explicit_txn = 0, rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
@@ -1741,8 +2422,6 @@ int flat_dblm_index_estimate(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexEstimate.args");
         return -1;
     }
-    memcpy(safe_name, name, name_len);
-    safe_name[name_len] = '\0';
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
     if (!explicit_txn) {
@@ -1757,38 +2436,23 @@ int flat_dblm_index_estimate(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         goto fail_no_lmdb;
     }
     if (rc != 0) goto fail;
-    if (catalog_value.mv_size < 3 ||
-        (((unsigned char *)catalog_value.mv_data)[0] != 1 && ((unsigned char *)catalog_value.mv_data)[0] != 2) ||
-        ((unsigned char *)catalog_value.mv_data)[1] > 1 ||
-        (((unsigned char *)catalog_value.mv_data)[0] == 2 && ((unsigned char *)catalog_value.mv_data)[2] > 1)) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-        rc = MDB_BAD_VALSIZE;
-        goto fail;
-    }
     {
-        size_t path_off = ((unsigned char *)catalog_value.mv_data)[0] == 2 ? 3 : 2;
-        size_t path_len = catalog_value.mv_size - path_off;
-        if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
-            !dblm_index_path_valid((const char *)catalog_value.mv_data + path_off, path_len)) {
+        if (dblm_index_catalog_decode(&catalog_value, name, name_len, &catalog_def) != 0) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-            rc = MDB_BAD_VALSIZE;
-            goto fail;
+            rc = MDB_BAD_VALSIZE; goto fail;
         }
-        if (expected_path && (path_len != expected_path_len ||
-            memcmp((const char *)catalog_value.mv_data + path_off, expected_path, path_len) != 0)) {
+        if (!catalog_def.ready) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
+            goto fail_no_lmdb;
+        }
+        if (expected_path && (strlen(catalog_def.path) != expected_path_len ||
+            memcmp(catalog_def.path, expected_path, expected_path_len) != 0)) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.path_changed");
             goto fail_no_lmdb;
         }
     }
-    if (((unsigned char *)catalog_value.mv_data)[0] != 2 ||
-        ((unsigned char *)catalog_value.mv_data)[2] != 1) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
-        goto fail_no_lmdb;
-    }
-    if (dblm_index_cache_get(global, safe_name, &index_dbi) != 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing");
-        goto fail_no_lmdb;
-    }
+    rc = mdb_dbi_open(txn, catalog_def.physical_name, 0, &index_dbi);
+    if (rc != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing"); goto fail; }
     rc = mdb_cursor_open(txn, index_dbi, &cursor);
     if (rc != 0) goto fail;
     key.mv_data = (void *)index_key;
@@ -1834,7 +2498,7 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_cursor *cursor = NULL;
     MDB_val catalog_key, catalog_value, key, primary, primary_value;
     MDB_dbi index_dbi = 0;
-    char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    FlatDblmIndexDef catalog_def;
     int explicit_txn = 0, rc;
     uint64_t seen = 0, emitted = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
@@ -1844,8 +2508,6 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexLookup.args");
         return -1;
     }
-    memcpy(safe_name, name, name_len);
-    safe_name[name_len] = '\0';
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
     if (!explicit_txn) {
@@ -1860,37 +2522,23 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         goto fail_no_lmdb;
     }
     if (rc != 0) goto fail;
-    if (catalog_value.mv_size < 3 ||
-        (((unsigned char *)catalog_value.mv_data)[0] != 1 && ((unsigned char *)catalog_value.mv_data)[0] != 2) ||
-        ((unsigned char *)catalog_value.mv_data)[1] > 1 ||
-        (((unsigned char *)catalog_value.mv_data)[0] == 2 && ((unsigned char *)catalog_value.mv_data)[2] > 1)) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-        rc = MDB_BAD_VALSIZE;
-        goto fail;
-    }
     {
-        size_t path_off = ((unsigned char *)catalog_value.mv_data)[0] == 2 ? 3 : 2;
-        size_t path_len = catalog_value.mv_size - path_off;
-        if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
-            !dblm_index_path_valid((const char *)catalog_value.mv_data + path_off, path_len)) {
+        if (dblm_index_catalog_decode(&catalog_value, name, name_len, &catalog_def) != 0) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-            rc = MDB_BAD_VALSIZE;
-            goto fail;
+            rc = MDB_BAD_VALSIZE; goto fail;
         }
-        if (expected_path && (path_len != expected_path_len ||
-            memcmp((const char *)catalog_value.mv_data + path_off, expected_path, path_len) != 0)) {
+        if (!catalog_def.ready) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
+            goto fail_no_lmdb;
+        }
+        if (expected_path && (strlen(catalog_def.path) != expected_path_len ||
+            memcmp(catalog_def.path, expected_path, expected_path_len) != 0)) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.path_changed");
             goto fail_no_lmdb;
         }
     }
-    if (((unsigned char *)catalog_value.mv_data)[0] != 2 || ((unsigned char *)catalog_value.mv_data)[2] != 1) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
-        goto fail_no_lmdb;
-    }
-    if (dblm_index_cache_get(global, safe_name, &index_dbi) != 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing");
-        goto fail_no_lmdb;
-    }
+    rc = mdb_dbi_open(txn, catalog_def.physical_name, 0, &index_dbi);
+    if (rc != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing"); goto fail; }
     if (limit == 0) {
         if (!explicit_txn) mdb_txn_abort(txn);
         return 0;
@@ -1965,7 +2613,7 @@ static int dblm_index_lookup_string_select(FlatDblmRuntime *rt, uint32_t id,
     MDB_cursor *cursor = NULL;
     MDB_val catalog_key, catalog_value, key, primary, primary_value;
     MDB_dbi index_dbi = 0;
-    char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    FlatDblmIndexDef catalog_def;
     unsigned char *bound = NULL;
     size_t bound_len;
     int explicit_txn = 0, rc, have_entry = 0;
@@ -1985,8 +2633,6 @@ static int dblm_index_lookup_string_select(FlatDblmRuntime *rt, uint32_t id,
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexLookup.args");
         return -1;
     }
-    memcpy(safe_name, name, name_len);
-    safe_name[name_len] = '\0';
     bound_len = start_len + 1;
     bound = (unsigned char *)malloc(bound_len);
     if (!bound) {
@@ -2011,32 +2657,18 @@ static int dblm_index_lookup_string_select(FlatDblmRuntime *rt, uint32_t id,
         goto fail_no_lmdb;
     }
     if (rc != 0) goto fail;
-    if (catalog_value.mv_size < 3 ||
-        (((unsigned char *)catalog_value.mv_data)[0] != 1 && ((unsigned char *)catalog_value.mv_data)[0] != 2) ||
-        ((unsigned char *)catalog_value.mv_data)[1] > 1 ||
-        (((unsigned char *)catalog_value.mv_data)[0] == 2 && ((unsigned char *)catalog_value.mv_data)[2] > 1)) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-        rc = MDB_BAD_VALSIZE;
-        goto fail;
-    }
     {
-        size_t path_off = ((unsigned char *)catalog_value.mv_data)[0] == 2 ? 3 : 2;
-        size_t path_len = catalog_value.mv_size - path_off;
-        if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
-            !dblm_index_path_valid((const char *)catalog_value.mv_data + path_off, path_len)) {
+        if (dblm_index_catalog_decode(&catalog_value, name, name_len, &catalog_def) != 0) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
-            rc = MDB_BAD_VALSIZE;
-            goto fail;
+            rc = MDB_BAD_VALSIZE; goto fail;
+        }
+        if (!catalog_def.ready) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
+            goto fail_no_lmdb;
         }
     }
-    if (((unsigned char *)catalog_value.mv_data)[0] != 2 || ((unsigned char *)catalog_value.mv_data)[2] != 1) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
-        goto fail_no_lmdb;
-    }
-    if (dblm_index_cache_get(global, safe_name, &index_dbi) != 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing");
-        goto fail_no_lmdb;
-    }
+    rc = mdb_dbi_open(txn, catalog_def.physical_name, 0, &index_dbi);
+    if (rc != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing"); goto fail; }
     if (limit == 0) {
         free(bound);
         if (!explicit_txn) mdb_txn_abort(txn);

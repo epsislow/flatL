@@ -210,10 +210,21 @@ Stage880 added a persistent catalog for opt-in JSON-path index definitions. Stag
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | BOOL | Remove a definition; returns `false` if it does not exist. |
 | `dblm.indexList` | `dblm.indexList(dbOrTransaction)` | LIST | Return `{name,path,unique,ready}` objects ordered by name from the selected snapshot. |
 | `dblm.indexBuild` | `dblm.indexBuild(db, name)` | BOOL | Atomically backfill and publish the named secondary index. A ready index is left unchanged. |
-| `dblm.indexRebuild` | `dblm.indexRebuild(db, name)` | BOOL | Atomically replace all entries of an existing READY index from current primary records. Readers see either the old or rebuilt index snapshot. |
+| `dblm.indexRebuild` | `dblm.indexRebuild(db, name)` | BOOL | Synchronously resume or run an online rebuild to completion. |
+| `dblm.indexRebuildStart` | `dblm.indexRebuildStart(db, name)` | BOOL | Create a new online rebuild or resume its persisted incomplete state. Repeated calls do not reset progress. |
+| `dblm.indexRebuildStep` | `dblm.indexRebuildStep(db, name, batchSize)` | OBJECT | Process at most `batchSize` primary records or rebuild-journal entries and return progress. |
+| `dblm.indexRebuildStatus` | `dblm.indexRebuildStatus(dbOrTransaction, name)` | OBJECT | Read-only state/progress query from the selected snapshot; returns READY when no rebuild is pending. |
+| `dblm.indexRebuildStop` | `dblm.indexRebuildStop(db, name)` | BOOL | Stop an active rebuild and remove its temporary resources; preserve the active READY index. |
+| `dblm.indexRebuildDrop` | `dblm.indexRebuildDrop(db, name)` | BOOL | Discard an incomplete rebuild, including a paused rebuild recovered after restart; preserve the active READY index. |
 | `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?)` | LIST<STRING> | Exact typed-value lookup; returns matching primary keys in bytewise order. |
 
-`indexRebuild` requires an existing READY definition. It clears and repopulates that named DBI inside one LMDB write transaction, then commits the replacement atomically. Until commit, concurrent readers retain their previous snapshot; new readers see the rebuilt contents after commit. If extraction, LMDB insertion, or a unique constraint fails, the transaction is aborted and the previously committed index remains intact. The definition and READY state are preserved. `indexBuild` remains idempotent and does not rebuild an already READY index. Schema operations reject a same-thread active explicit writer with `dblm.index.write_active`.
+`indexRebuildStart` requires an existing READY definition. It creates a shadow index and durable source/delta stores, or resumes the incomplete rebuild already recorded for that logical index. Repeated calls are create-or-resume and never reset the saved cursor. `indexRebuildStep` advances bounded work with `batchSize` in the range 1–1,000,000; applications control its cadence. The active READY index remains queryable and normal `set`/`del` operations continue maintaining it while also journaling the latest primary-record state in the same LMDB write transaction. The shadow scan and delta replay are restartable. A unique index uses duplicate-capable shadow postings during construction so a stale duplicate in the scan can be reconciled by later journal entries; uniqueness is checked before publication.
+
+When the shadow is caught up and validated, the catalog is atomically switched to the new physical DBI. Readers using an older LMDB snapshot continue resolving the old physical index; new readers resolve the published index. `indexRebuildStatus` is read-only and can be called with a DB handle or explicit transaction handle; transaction handles report the state visible in that LMDB snapshot. With no pending rebuild, an existing READY index reports `{state: "READY", rebuilding: false, progress: 100}`. A missing logical index reports `NOT_FOUND`; a defined but not-yet-built index returns `dblm.index.not_ready`; a rebuild recovered at environment open reports `PAUSED`. Opening the environment discovers and preserves incomplete work but does not execute batches. `indexRebuildStart` explicitly resumes it.
+
+`indexRebuildStop` removes an active rebuild's temporary stores. `indexRebuildDrop` removes any incomplete rebuild, including one in `PAUSED` state after restart. Both preserve the active READY index and return false when there is no eligible rebuild. `indexRebuild` preserves its synchronous BOOL contract: it creates or resumes an online rebuild and repeatedly advances it to completion. `indexBuild` remains idempotent and does not rebuild an already READY index. Schema operations reject a same-thread active explicit writer with `dblm.index.write_active`.
+
+The status object contains `state`, `rebuilding`, `processed`, `total`, `progress`, and `done`. `state` is one of `READY`, `BUILDING`, `PAUSED`, or `NOT_FOUND`. `processed` counts primary records scanned; `total` is the record-count estimate captured at Start; `progress` is an integer percentage capped at 99 until atomic publication, then 100. `done` is true for READY and for a Step result that just completed publication. `Stop` is for an active BUILDING operation; `Drop` also accepts PAUSED work. Both are idempotent and return false when there is nothing eligible to remove.
 
 The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 
@@ -227,6 +238,8 @@ use native dblm
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_email')
   dblm.indexBuild(db, 'by_status')
+  dblm.indexRebuildStart(db, 'by_email')
+  io.outln(dblm.indexRebuildStep(db, 'by_email', 1000))
   dblm.indexRebuild(db, 'by_email')
   io.outln(dblm.indexList(db))
   dblm.indexDrop(db, 'by_status')
