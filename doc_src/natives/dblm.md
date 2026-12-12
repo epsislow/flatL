@@ -194,6 +194,19 @@ make -f Makefile.wasm dblm=0
 
 The current WASM build compiles the same LMDB implementation. FLEditor-specific IndexedDB persistence/export for LMDB environment directories is a separate follow-up; this module does not classify LMDB files as SQLite project assets.
 
-## Planned follow-up APIs
+## Secondary indexes (planned)
 
-Secondary indexes, additional named DBIs and FLEditor IndexedDB persistence/export remain separate follow-up work. The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration.
+The secondary-index contract is specified, but the APIs below are not implemented yet. The initial design is opt-in and supports one nested JSON object property path with STRING, NUMBER or BOOL leaf values. Missing properties, `null`, objects, arrays, malformed JSON and arbitrary binary values do not produce index entries. Non-unique indexes allow multiple primary keys for one typed value; unique indexes reject conflicting writes.
+
+Proposed API:
+
+| Function | Proposed signature | Purpose |
+|---|---|---|
+| `dblm.indexCreate` | `dblm.indexCreate(db, name, jsonPath, unique?)` | Create and backfill an index atomically. |
+| `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Remove derived index data and metadata, not primary records. |
+| `dblm.indexList` | `dblm.indexList(db)` | List registered definitions. |
+| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Exact typed-value lookup returning primary keys. |
+
+Index entries are derived data stored in separate named LMDB DBIs. Every future primary write must update the primary record and all affected index entries in the same LMDB write transaction. Index creation must backfill and publish metadata atomically. These APIs are design targets, not available calls in the current build. Automatic JSON_QUERY planner acceleration, array/multi-value indexes, compound indexes and online rebuild are out of scope for the first implementation.
+
+See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md). The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration. Additional named DBIs and FLEditor IndexedDB persistence/export remain separate follow-up work.

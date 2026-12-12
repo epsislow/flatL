@@ -405,3 +405,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage877 — DBLM ordered cursors](stage877-dblm-cursors.md): adds task/thread-owned cursor handles, ordered traversal and range seek, stable DB-backed snapshots, explicit-transaction cursor borrowing and lifecycle checks.
 
 - [Stage878 — DBLM key selectors and JSON_QUERY](stage878-dblm-query-selectors.md): adds exact/prefix/range/all selectors, `dblm.find()` pagination and filtered `dblm.count()` using the shared JSON_QUERY evaluator.
+
+- [Stage879 — DBLM secondary-index contract](stage879-dblm-secondary-index-contract.md): specifies the opt-in JSON-path index API, typed scalar encoding, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill and primary/index transaction consistency.

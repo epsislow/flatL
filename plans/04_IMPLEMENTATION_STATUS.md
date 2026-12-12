@@ -5514,3 +5514,13 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added focused tests `dblm[19-27]` for prefix/exact/range/all selectors, escaped metacharacters, JSON filtering, malformed values, pagination, transaction visibility, invalid selector/query and wildcard semantics.
 - Validation: Native build passed; combined `dblm[1-5,7-27]` passed 26/26; existing `json[44-50]` JSON_QUERY regression cases passed 7/7; `make docs jwt=0 tls=0` passed (89 sections). Full FlatL suites and actual Emscripten/WASM build were not run in this environment.
 - See [Stage878 DBLM query/selectors plan](stage878-dblm-query-selectors.md).
+
+
+## Archive 879 — DBLM Secondary Index Contract
+
+- Defined the initial opt-in JSON-path secondary-index contract before implementation: proposed `indexCreate`, `indexDrop`, `indexList` and exact `indexLookup` APIs; supported scalar types; path grammar; typed index-key representation; unique/non-unique semantics; named DBI/catalog layout; backfill and lifecycle rules.
+- Specified that all primary/index mutations must share one LMDB write transaction, including convenience writes and explicit write transactions. Unique conflicts must leave both primary data and all index entries unchanged.
+- Explicitly kept automatic JSON_QUERY planner acceleration, array/multi-value and compound indexes, online rebuild, and FLEditor persistence out of scope. The APIs are documented as planned, not implemented.
+- Updated the Stage861 roadmap, Native DBLM reference and plans index. No runtime source or test behavior changed in this design-only archive.
+- Validation: `make docs jwt=0 tls=0` and documentation consistency checks.
+- See [Stage879 DBLM secondary-index contract](stage879-dblm-secondary-index-contract.md).

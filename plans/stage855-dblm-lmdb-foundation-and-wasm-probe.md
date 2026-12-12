@@ -76,7 +76,9 @@ Introduce the `dblm` project roadmap and establish a reproducible technical prob
 
 ### Stage861 — Secondary-index groundwork
 
-- Specify an opt-in secondary-index representation and atomic maintenance in the same LMDB write transaction as the primary JSON value.
+- Stage879 now defines the opt-in secondary-index contract, typed scalar representation, catalog/DBI layout, uniqueness semantics, lifecycle, transaction atomicity and recovery boundaries.
+- Implement the versioned catalog and named-DBI lifecycle, then atomic backfill and metadata publication.
+- Integrate index maintenance into every primary write before exposing an index as query-ready.
 - Keep index encoding, ordering, duplicate handling, and stale-index recovery explicit.
 - Do not claim JSON_QUERY predicates are index-accelerated until the planner can prove an applicable index.
 
@@ -119,3 +121,8 @@ The default database is selected with `mdb_dbi_open(txn, NULL, 0, &dbi)`. `MDB_d
 ## Stage876 — Explicit transaction integration
 
 Stage876 adds `dblm.begin(db, mode?)`, `dblm.commit(tx)`, and `dblm.abort(tx)`. Existing `get`, `set`, `del`, `has`, and `count` accept transaction handles as their first argument to participate in the explicit transaction. Read-only snapshots, task/thread ownership, environment reference retention, and VM teardown abort are implemented and covered by focused cases. See `stage876-dblm-transactions.md`. Stage877 adds ordered cursors (`first`, `last`, `next`, `prev`, range `seek`, current key/value access and close), including DB-owned snapshots and cursors borrowed from explicit transactions. Stage878 adds exact/prefix/inclusive-range/all key selectors and JSON_QUERY-backed `find`/filtered `count`; see `stage878-dblm-query-selectors.md`.
+
+
+## Stage879 — Secondary-index contract
+
+Stage879 specifies the initial opt-in JSON-path secondary-index contract, including scalar type tags, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill, write-transaction consistency, failure behavior and explicit non-goals. It is design-only; implementation begins in Stage880. See `stage879-dblm-secondary-index-contract.md`.
