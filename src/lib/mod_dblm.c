@@ -545,7 +545,19 @@ typedef struct DblmQueryCandidateSet {
     int match_mode; /* 1=sparse position vector, 2=inline bitmap, 3=heap bitmap */
     int collect;
     int failed;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    size_t telemetry_peak_bytes;
+#endif
 } DblmQueryCandidateSet;
+
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+static void dblm_query_candidates_account(DblmQueryCandidateSet *set) {
+    size_t bytes = set->capacity * sizeof(*set->items) + set->arena_capacity +
+                   set->matched_capacity * sizeof(*set->matched_indices);
+    if (set->match_mode == 3 && set->count) bytes += (set->count + 7u) / 8u;
+    if (bytes > set->telemetry_peak_bytes) set->telemetry_peak_bytes = bytes;
+}
+#endif
 
 static const unsigned char *dblm_query_candidate_key(const DblmQueryCandidateSet *set,
                                                        const DblmQueryCandidate *candidate) {
@@ -613,6 +625,9 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
         next = (DblmQueryCandidate *)realloc(set->items, cap * sizeof(*next));
         if (!next) { set->failed = 1; return -1; }
         set->items = next; set->capacity = cap;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        dblm_query_candidates_account(set);
+#endif
     }
     {
         DblmQueryCandidate *c = &set->items[set->count];
@@ -629,12 +644,18 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
             arena = (unsigned char *)realloc(set->key_arena, cap ? cap : 1);
             if (!arena) { set->failed = 1; return -1; }
             set->key_arena = arena; set->arena_capacity = cap;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            dblm_query_candidates_account(set);
+#endif
         }
         c->key_offset = set->arena_len;
         c->key_len = key_len;
         if (key_len) memcpy(set->key_arena + set->arena_len, key, key_len);
         set->arena_len = needed;
         set->count++;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        dblm_query_candidates_account(set);
+#endif
     }
     return 0;
 }
@@ -685,6 +706,11 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     size_t previous_before = 0, previous_survivors = 0;
     uint64_t estimates[8] = {0};
     int code = 0, owned_tx = 0, effective_id = id, rc = 0, fallback = 0;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    size_t telemetry_initial = 0, telemetry_passes = 0;
+    size_t telemetry_inline = 0, telemetry_sparse = 0, telemetry_bitmap = 0;
+    size_t telemetry_final = 0;
+#endif
     uint32_t tx_id = 0;
     char tx_err[128] = {0};
     uint64_t ignored = 0;
@@ -804,6 +830,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
      * order directly: the packed arena avoids one heap allocation per key,
      * and no separate qsort/copy pass is needed. */
     candidates.collect = 0;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    telemetry_initial = candidates.count;
+    dblm_query_candidates_account(&candidates);
+#endif
     for (h = 1; h < selected && candidates.count; ++h) {
         size_t pass_before = candidates.count;
         size_t bitmap_len = (candidates.count + 7u) / 8u;
@@ -859,13 +889,26 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         if (candidates.count <= 64) {
             /* Tiny sets use an inline word: no heap allocation for a bitmap. */
             candidates.match_mode = 2;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            telemetry_inline++;
+#endif
         } else if (previous_before && sparse_cost < bitmap_cost) {
             candidates.match_mode = 1;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            telemetry_sparse++;
+#endif
         } else {
             candidates.match_mode = 3;
             candidates.matched_bits = (unsigned char *)calloc(bitmap_len ? bitmap_len : 1, 1);
             if (!candidates.matched_bits) { fallback = 1; rc = 0; goto done; }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            telemetry_bitmap++;
+            dblm_query_candidates_account(&candidates);
+#endif
         }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        telemetry_passes++;
+#endif
         ignored = 0;
         if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
                                    names[h], strlen(names[h]), paths[h], strlen(paths[h]),
@@ -901,7 +944,14 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         candidates.match_mode = 0;
         previous_before = pass_before;
         previous_survivors = candidates.count;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        telemetry_final = candidates.count;
+        dblm_query_candidates_account(&candidates);
+#endif
     }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    if (!telemetry_passes) telemetry_final = candidates.count;
+#endif
     for (i = 0; i < candidates.count; ++i) {
         FlatValue candidate_value;
         const void *value_bytes = NULL;
@@ -929,6 +979,19 @@ done:
         if (rc < 0 || fallback) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
         else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
     }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    {
+        const char *trace = getenv("FLAT_DBLM_TRACE");
+        if (selected > 1 && trace && strcmp(trace, "1") == 0) {
+            fprintf(stderr, "DBLM-INTERSECTION indexes=%lu initial=%lu final=%lu passes=%lu inline=%lu sparse=%lu bitmap=%lu peak_temp_bytes=%lu fallback=%d\n",
+                    (unsigned long)selected, (unsigned long)telemetry_initial,
+                    (unsigned long)(telemetry_final ? telemetry_final : candidates.count),
+                    (unsigned long)telemetry_passes, (unsigned long)telemetry_inline,
+                    (unsigned long)telemetry_sparse, (unsigned long)telemetry_bitmap,
+                    (unsigned long)candidates.telemetry_peak_bytes, fallback);
+        }
+    }
+#endif
     for (h = 0; h < selected; ++h) free(keys[h]);
     dblm_query_candidates_free(&candidates);
     if (fallback) { ctx->panic_detail[0] = '\0'; return 0; }

@@ -153,6 +153,14 @@ endif
 # Optional LMDB ordered key/value store. The vendored upstream source is
 # compiled directly; dbsl (SQLite) remains a separate module and dependency.
 dblm ?= 1
+# Optional diagnostic counters for multi-index JSON_QUERY intersections.
+# Use make rebuild dblm_trace=1; this emits one DBLM-INTERSECTION line per query.
+dblm_trace ?= 0
+ifeq ($(dblm_trace),1)
+CFLAGS += -DFLAT_DBLM_INTERSECTION_TELEMETRY=1
+else ifneq ($(dblm_trace),0)
+$(error dblm_trace must be 0 or 1)
+endif
 ifeq ($(dblm),0)
 CFLAGS += -DFLAT_WITH_DBLM=0
 DBLM_SRC =
@@ -679,9 +687,9 @@ rebuild-native:
 fleditor-wasm-optional:
 	@if command -v emcc >/dev/null 2>&1; then \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm-clean; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) fleditor-wasm-clean; \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) fleditor-wasm; \
 	else \
 		if [ "$(V)" = "1" ]; then echo "skipped fleditor-wasm — no emcc on PATH"; \
 		else printf '  %-20s ' "fleditor-wasm"; echo SKIP; fi; \

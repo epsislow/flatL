@@ -5634,3 +5634,11 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added DBLM test #69: three correlated indexes with long primary keys. It exercises a dense first pass followed by a selective sparse pass and verifies exact find/count results and ordering.
 - Added `test/bench/dblm_intersection_matrix.sh` and performance case #35. The matrix compares 2/4/8 indexes with short keys and 2/4 indexes with long keys; it reports result counts and five-query elapsed times.
 - Validation: focused DBLM tests through #69, JSON_QUERY regressions, performance cases #34/#35, native build, docs generation and Emscripten-conditional syntax/source-manifest checks. No full FlatL suite; no actual Emscripten build unless `emcc` is available.
+
+
+### Stage892 — DBLM intersection runtime telemetry
+
+- Added opt-in `dblm_trace=1` diagnostics for Native and WASM builds. Default builds compile all telemetry counters and output code out.
+- With runtime variable `FLAT_DBLM_TRACE=1`, multi-index queries report selected index count, initial/final candidates, pass count, inline/sparse/heap-bitmap strategy counts, peak estimated temporary candidate storage, and fallback status. The memory figure covers candidate descriptors, packed key arena, and membership storage; it is not process RSS.
+- Added `test/bench/dblm_intersection_telemetry.sh` to verify both sparse and bitmap strategies and peak memory reporting against the 2/4/8-index matrix.
+- No public API or persistent format changes.

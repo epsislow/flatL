@@ -144,11 +144,17 @@ endif
 # LMDB ordered key/value store. Uses the same real LMDB source as Native;
 # browser persistence/export integration is handled separately by FLEditor.
 dblm ?= 1
+dblm_trace ?= 0
+ifeq ($(dblm_trace),1)
+WASM_DBLM_TRACE_CFLAGS = -DFLAT_DBLM_INTERSECTION_TELEMETRY=1
+else ifneq ($(dblm_trace),0)
+$(error dblm_trace must be 0 or 1)
+endif
 ifeq ($(dblm),0)
 WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=0
 DBLM_SRC =
 else ifeq ($(dblm),1)
-WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb -Wno-sign-compare -Wno-unused-parameter
+WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb -Wno-sign-compare -Wno-unused-parameter $(WASM_DBLM_TRACE_CFLAGS)
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
     src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
 else
