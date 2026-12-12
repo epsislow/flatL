@@ -1,17 +1,21 @@
 #include "flat_dblm_runtime.h"
 #include "flat_sync.h"
 #include <stdatomic.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
 #include <windows.h>
 #include <direct.h>
+#include <sys/stat.h>
 #define TEST_MKDIR(p) _mkdir(p)
+#define TEST_RMDIR(p) _rmdir(p)
 #else
 #include <sys/stat.h>
 #include <unistd.h>
 #define TEST_MKDIR(p) mkdir((p), 0775)
+#define TEST_RMDIR(p) rmdir(p)
 #endif
 
 #define WORKERS 8
@@ -33,9 +37,7 @@ static void *open_worker(void *opaque) {
     if (flat_dblm_open(&w->runtime, w->path, &id, err, sizeof err, &lmdb) != 0) {
         fprintf(stderr, "concurrent open failed: %s (%d)\n", err, lmdb);
         w->result = 1;
-        return NULL;
-    }
-    if (flat_dblm_close(&w->runtime, id, err, sizeof err, &lmdb) != 0) {
+    } else if (flat_dblm_close(&w->runtime, id, err, sizeof err, &lmdb) != 0) {
         fprintf(stderr, "concurrent close failed: %s (%d)\n", err, lmdb);
         w->result = 1;
     }
@@ -47,13 +49,39 @@ int main(void) {
     Worker workers[WORKERS];
     atomic_int go;
     char root[512];
-    unsigned i;
+    char data_file[sizeof root + 16];
+    char lock_file[sizeof root + 16];
+    const char *temp_root;
+    unsigned i, created = 0;
+    int failed = 0;
+    struct stat st;
 #if defined(_WIN32)
-    snprintf(root, sizeof root, "dblm-registry-concurrency-%lu", (unsigned long)GetCurrentProcessId());
+    temp_root = getenv("TEMP");
+    if (!temp_root || !temp_root[0]) temp_root = getenv("TMP");
+    if (!temp_root || !temp_root[0]) temp_root = ".";
+    if (snprintf(root, sizeof root, "%s\\dblm-registry-concurrency-%lu",
+                 temp_root, (unsigned long)GetCurrentProcessId()) >= (int)sizeof root) {
+        fprintf(stderr, "temporary path too long\n");
+        return 1;
+    }
 #else
-    snprintf(root, sizeof root, "/tmp/dblm-registry-concurrency-%ld", (long)getpid());
+    temp_root = getenv("TMPDIR");
+    if (!temp_root || !temp_root[0]) temp_root = "/tmp";
+    if (snprintf(root, sizeof root, "%s/dblm-registry-concurrency-%ld",
+                 temp_root, (long)getpid()) >= (int)sizeof root) {
+        fprintf(stderr, "temporary path too long\n");
+        return 1;
+    }
 #endif
-    (void)TEST_MKDIR(root);
+    if (TEST_MKDIR(root) != 0 && errno != EEXIST) {
+        perror("create test directory");
+        return 1;
+    }
+    if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "test path is not a directory: %s\n", root);
+        return 1;
+    }
+
     atomic_init(&go, 0);
     memset(workers, 0, sizeof workers);
     for (i = 0; i < WORKERS; ++i) {
@@ -61,13 +89,27 @@ int main(void) {
         workers[i].go = &go;
         if (flat_thread_create(&workers[i].thread, open_worker, &workers[i]) != 0) {
             fprintf(stderr, "thread create failed at %u\n", i);
-            return 1;
+            failed = 1;
+            break;
         }
+        created++;
     }
     atomic_store_explicit(&go, 1, memory_order_release);
-    for (i = 0; i < WORKERS; ++i) {
-        if (flat_thread_join(&workers[i].thread) != 0 || workers[i].result) return 1;
+    for (i = 0; i < created; ++i) {
+        if (flat_thread_join(&workers[i].thread) != 0) {
+            fprintf(stderr, "thread join failed at %u\n", i);
+            failed = 1;
+        }
+        if (workers[i].result) failed = 1;
     }
+
+    if (snprintf(data_file, sizeof data_file, "%s/data.mdb", root) < (int)sizeof data_file)
+        (void)remove(data_file);
+    if (snprintf(lock_file, sizeof lock_file, "%s/lock.mdb", root) < (int)sizeof lock_file)
+        (void)remove(lock_file);
+    (void)TEST_RMDIR(root);
+
+    if (failed) return 1;
     puts("dblm-registry-concurrency-ok");
     return 0;
 }
