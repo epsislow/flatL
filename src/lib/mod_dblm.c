@@ -522,6 +522,7 @@ static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr,
 }
 
 #define DBLM_QUERY_MAX_INTERSECTION_CANDIDATES 262144u
+#define DBLM_QUERY_MAX_LINEAR_PLAN_BYTES (64u * 1024u * 1024u)
 
 typedef struct DblmQueryCandidate {
     size_t key_offset;
@@ -539,6 +540,7 @@ typedef struct DblmQueryCandidateSet {
     size_t capacity;
     size_t arena_len;
     size_t arena_capacity;
+    size_t max_bytes; /* optional per-set allocation ceiling */
     size_t marked;
     size_t merge_pos;
     uint64_t small_matched_bits;
@@ -631,6 +633,14 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
         if (cap > DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) cap = DBLM_QUERY_MAX_INTERSECTION_CANDIDATES;
         DblmQueryCandidate *next;
         if (cap < set->capacity || cap > SIZE_MAX / sizeof(*next)) { set->failed = 1; return -1; }
+        if (set->max_bytes) {
+            size_t bytes = cap * sizeof(*next);
+            if (set->arena_capacity > SIZE_MAX - bytes) { set->failed = 1; return -1; }
+            bytes += set->arena_capacity;
+            if (set->matched_capacity > (SIZE_MAX - bytes) / sizeof(*set->matched_indices)) { set->failed = 1; return -1; }
+            bytes += set->matched_capacity * sizeof(*set->matched_indices);
+            if (bytes > set->max_bytes) { set->failed = 1; return -1; }
+        }
         next = (DblmQueryCandidate *)realloc(set->items, cap * sizeof(*next));
         if (!next) { set->failed = 1; return -1; }
         set->items = next; set->capacity = cap;
@@ -649,6 +659,14 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
             while (cap < needed) {
                 if (cap > SIZE_MAX / 2) { cap = needed; break; }
                 cap *= 2;
+            }
+            if (set->max_bytes) {
+                size_t bytes = set->capacity * sizeof(*set->items);
+                if (cap > SIZE_MAX - bytes) { set->failed = 1; return -1; }
+                bytes += cap;
+                if (set->matched_capacity > (SIZE_MAX - bytes) / sizeof(*set->matched_indices)) { set->failed = 1; return -1; }
+                bytes += set->matched_capacity * sizeof(*set->matched_indices);
+                if (bytes > set->max_bytes) { set->failed = 1; return -1; }
             }
             arena = (unsigned char *)realloc(set->key_arena, cap ? cap : 1);
             if (!arena) { set->failed = 1; return -1; }
@@ -730,6 +748,399 @@ static void dblm_query_candidate_merge_sort(DblmQueryCandidateSet *set,
     while (i < mid) tmp[k++] = set->items[i++];
     while (j < hi) tmp[k++] = set->items[j++];
     memcpy(set->items + lo, tmp + lo, (hi - lo) * sizeof(*tmp));
+}
+
+
+/* Stage905: a query is recursively lowered once into a linear sequence of
+ * index scans and set operations. Execution itself is iterative over slots. */
+typedef enum {
+    DBLM_LINEAR_INDEX_SCAN = 1,
+    DBLM_LINEAR_UNION = 2,
+    DBLM_LINEAR_INTERSECTION = 3
+} DblmLinearOpKind;
+
+typedef struct {
+    DblmLinearOpKind kind;
+    int left_slot;
+    int right_slot;
+    int ast_node;
+    char index_name[49];
+    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+    unsigned char *index_key;
+    size_t index_key_len;
+    uint64_t estimated_count;
+} DblmLinearOp;
+
+typedef struct {
+    DblmLinearOp ops[256];
+    size_t count;
+    int root_slot;
+    uint64_t total_records;
+} DblmLinearPlan;
+
+static void dblm_linear_plan_free(DblmLinearPlan *plan) {
+    size_t i;
+    if (!plan) return;
+    for (i = 0; i < plan->count; ++i) free(plan->ops[i].index_key);
+    memset(plan, 0, sizeof(*plan));
+    plan->root_slot = -1;
+}
+
+static void dblm_linear_plan_truncate(DblmLinearPlan *plan, size_t count) {
+    if (!plan) return;
+    while (plan->count > count) {
+        --plan->count;
+        free(plan->ops[plan->count].index_key);
+        memset(&plan->ops[plan->count], 0, sizeof(plan->ops[plan->count]));
+    }
+}
+
+static uint64_t dblm_linear_estimate_binary(DblmLinearOpKind kind,
+                                            uint64_t left, uint64_t right,
+                                            uint64_t total) {
+    long double estimate;
+    uint64_t cap;
+    if (!total) return 0;
+    if (kind == DBLM_LINEAR_INTERSECTION) {
+        estimate = ((long double)left * (long double)right) / (long double)total;
+        cap = left < right ? left : right;
+    } else {
+        estimate = (long double)left + (long double)right -
+                   (((long double)left * (long double)right) / (long double)total);
+        cap = total;
+    }
+    if (estimate < 0.0L) estimate = 0.0L;
+    if (estimate > (long double)cap) estimate = (long double)cap;
+    return (uint64_t)(estimate + 0.5L);
+}
+
+static int dblm_linear_encode_node(const void *query, size_t node,
+                                   char *path, unsigned char **encoded,
+                                   size_t *encoded_len) {
+    char string_value[FLAT_INLINE_STR_MAX + 1];
+    size_t string_len = 0, i;
+    double number_value = 0.0;
+    int bool_value = 0, type = 0;
+    uint64_t bits;
+    *encoded = NULL; *encoded_len = 0;
+    if (!flat_json_query_index_hint_at_node(query, node, path,
+            FLAT_DBLM_INDEX_PATH_MAX + 1, &type, string_value,
+            sizeof(string_value), &string_len, &number_value, &bool_value)) return 0;
+    if (type == 1) {
+        *encoded_len = string_len + 1;
+        *encoded = (unsigned char *)malloc(*encoded_len);
+        if (*encoded) { (*encoded)[0] = 1; if (string_len) memcpy(*encoded + 1, string_value, string_len); }
+    } else if (type == 3) {
+        *encoded_len = 2; *encoded = (unsigned char *)malloc(2);
+        if (*encoded) { (*encoded)[0] = 3; (*encoded)[1] = bool_value ? 1 : 0; }
+    } else if (type == 2) {
+        if (number_value == 0.0) number_value = 0.0;
+        memcpy(&bits, &number_value, sizeof(bits));
+        *encoded_len = 9; *encoded = (unsigned char *)malloc(9);
+        if (*encoded) for (i = 0; i < 9; ++i)
+            (*encoded)[i] = i == 0 ? 2 : (unsigned char)(bits >> (56 - (i - 1) * 8));
+    }
+    return *encoded ? 1 : 0;
+}
+
+/* Returns 1 when a safe candidate plan exists for this subtree, otherwise 0.
+ * AND may retain either indexed child as a superset; OR requires both sides. */
+static int dblm_linear_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
+                                 const void *query, const FlatDblmIndexDef *defs,
+                                 size_t def_count, uint64_t total_records,
+                                 DblmLinearPlan *plan, int node_id,
+                                 unsigned depth, int *out_slot) {
+    int kind = 0, left_node = -1, right_node = -1;
+    size_t checkpoint, di;
+    if (!plan || depth > 256 || plan->count >= 256 ||
+        !flat_json_query_node_info(query, (size_t)node_id, &kind, &left_node, &right_node)) return 0;
+    checkpoint = plan->count;
+    if (kind == 1 || kind == 2) {
+        int left_slot = -1, right_slot = -1;
+        int left_ok, right_ok;
+        left_ok = dblm_linear_plan_node(ctx, tx_id, query, defs, def_count,
+                    total_records, plan, left_node, depth + 1, &left_slot);
+        if (!left_ok) dblm_linear_plan_truncate(plan, checkpoint);
+        {
+            size_t right_checkpoint = plan->count;
+            right_ok = dblm_linear_plan_node(ctx, tx_id, query, defs, def_count,
+                        total_records, plan, right_node, depth + 1, &right_slot);
+            if (!right_ok) dblm_linear_plan_truncate(plan, right_checkpoint);
+        }
+        if (kind == 1) {
+            if (!left_ok && !right_ok) { dblm_linear_plan_truncate(plan, checkpoint); return 0; }
+            if (left_ok && !right_ok) { *out_slot = left_slot; return 1; }
+            if (!left_ok && right_ok) { *out_slot = right_slot; return 1; }
+        } else if (!left_ok || !right_ok) {
+            dblm_linear_plan_truncate(plan, checkpoint);
+            return 0;
+        }
+        if (plan->count >= 256) { dblm_linear_plan_truncate(plan, checkpoint); return 0; }
+        {
+            DblmLinearOp *op = &plan->ops[plan->count];
+            memset(op, 0, sizeof(*op));
+            op->kind = kind == 1 ? DBLM_LINEAR_INTERSECTION : DBLM_LINEAR_UNION;
+            op->left_slot = left_slot;
+            op->right_slot = right_slot;
+            op->ast_node = node_id;
+            op->estimated_count = dblm_linear_estimate_binary(op->kind,
+                plan->ops[left_slot].estimated_count,
+                plan->ops[right_slot].estimated_count, total_records);
+            *out_slot = (int)plan->count++;
+        }
+        return 1;
+    }
+    if (kind != 5) return 0;
+    {
+        char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+        unsigned char *encoded = NULL;
+        size_t encoded_len = 0;
+        uint64_t estimate = 0;
+        int found = 0, code = 0;
+        char err[128] = {0};
+        if (!dblm_linear_encode_node(query, (size_t)node_id, path, &encoded, &encoded_len)) return 0;
+        for (di = 0; di < def_count; ++di) {
+            if (defs[di].ready && strcmp(defs[di].path, path) == 0) { found = 1; break; }
+        }
+        if (!found) { free(encoded); return 0; }
+        if (flat_dblm_index_estimate(ctx->dblm, tx_id, dblm_task_id(ctx),
+                defs[di].name, strlen(defs[di].name), path, strlen(path),
+                encoded, encoded_len, &estimate, err, sizeof(err), &code) != 0) {
+            free(encoded); ctx->panic_detail[0] = '\0'; return 0;
+        }
+        {
+            DblmLinearOp *op = &plan->ops[plan->count];
+            memset(op, 0, sizeof(*op));
+            op->kind = DBLM_LINEAR_INDEX_SCAN;
+            op->left_slot = op->right_slot = -1;
+            op->ast_node = node_id;
+            snprintf(op->index_name, sizeof(op->index_name), "%s", defs[di].name);
+            snprintf(op->path, sizeof(op->path), "%s", path);
+            op->index_key = encoded;
+            op->index_key_len = encoded_len;
+            op->estimated_count = estimate;
+            *out_slot = (int)plan->count++;
+        }
+        return 1;
+    }
+}
+
+static int dblm_linear_set_append(DblmQueryCandidateSet *dst,
+                                  const DblmQueryCandidateSet *src) {
+    size_t i;
+    dst->collect = 1;
+    for (i = 0; i < src->count; ++i) {
+        const DblmQueryCandidate *item = &src->items[i];
+        if (dblm_query_candidate_callback(src->key_arena + item->key_offset,
+                item->key_len, NULL, 0, dst) != 0) return -1;
+    }
+    return 0;
+}
+
+static void dblm_linear_set_sort_unique(DblmQueryCandidateSet *set) {
+    DblmQueryCandidate *tmp;
+    size_t i, out;
+    if (set->count < 2) return;
+    tmp = (DblmQueryCandidate *)malloc(set->count * sizeof(*tmp));
+    if (!tmp) { set->failed = 1; return; }
+    dblm_query_candidate_merge_sort(set, tmp, 0, set->count);
+    free(tmp);
+    for (i = 1, out = 1; i < set->count; ++i) {
+        DblmQueryCandidate *prev = &set->items[out - 1];
+        DblmQueryCandidate *cur = &set->items[i];
+        if (prev->key_len == cur->key_len &&
+            (!cur->key_len || memcmp(set->key_arena + prev->key_offset,
+                                     set->key_arena + cur->key_offset, cur->key_len) == 0)) continue;
+        if (out != i) set->items[out] = *cur;
+        out++;
+    }
+    set->count = out;
+}
+
+static int dblm_linear_set_union(DblmQueryCandidateSet *out,
+                                 const DblmQueryCandidateSet *a,
+                                 const DblmQueryCandidateSet *b,
+                                 size_t max_bytes) {
+    memset(out, 0, sizeof(*out));
+    out->max_bytes = max_bytes;
+    if (dblm_linear_set_append(out, a) != 0 || dblm_linear_set_append(out, b) != 0 || out->failed) return -1;
+    out->collect = 0;
+    dblm_linear_set_sort_unique(out);
+    return out->failed ? -1 : 0;
+}
+
+static size_t dblm_linear_live_bytes(const DblmQueryCandidateSet *slots, size_t count) {
+    size_t i, total = 0;
+    for (i = 0; i < count; ++i) {
+        size_t bytes = slots[i].capacity * sizeof(*slots[i].items) +
+                       slots[i].arena_capacity +
+                       slots[i].matched_capacity * sizeof(*slots[i].matched_indices);
+        if (slots[i].match_mode == 3 && slots[i].count)
+            bytes += (slots[i].count + 7u) / 8u;
+        if (bytes > SIZE_MAX - total) return SIZE_MAX;
+        total += bytes;
+    }
+    return total;
+}
+
+static int dblm_linear_set_intersection(DblmQueryCandidateSet *out,
+                                        const DblmQueryCandidateSet *a,
+                                        const DblmQueryCandidateSet *b,
+                                        size_t max_bytes) {
+    size_t i = 0, j = 0;
+    memset(out, 0, sizeof(*out));
+    out->max_bytes = max_bytes;
+    out->collect = 1;
+    while (i < a->count && j < b->count) {
+        const DblmQueryCandidate *ai = &a->items[i], *bj = &b->items[j];
+        const unsigned char *ak = a->key_arena + ai->key_offset;
+        const unsigned char *bk = b->key_arena + bj->key_offset;
+        size_t n = ai->key_len < bj->key_len ? ai->key_len : bj->key_len;
+        int cmp = n ? memcmp(ak, bk, n) : 0;
+        if (!cmp) cmp = ai->key_len < bj->key_len ? -1 : ai->key_len > bj->key_len ? 1 : 0;
+        if (cmp < 0) i++;
+        else if (cmp > 0) j++;
+        else {
+            if (dblm_query_candidate_callback(ak, ai->key_len, NULL, 0, out) != 0) return -1;
+            i++; j++;
+        }
+    }
+    out->collect = 0;
+    return out->failed ? -1 : 0;
+}
+
+/* 1=handled, 0=use safe primary scan, -1=database/runtime failure. */
+static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
+                                      const void *query, DblmQueryState *state,
+                                      const DblmQuerySelector *selector) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    DblmLinearPlan plan;
+    DblmQueryCandidateSet slots[256];
+    size_t def_count = 0, i;
+    uint32_t tx_id = 0;
+    int code = 0, owned_tx = 0, rc = 0, fallback = 0, root_slot = -1;
+    int has_composite = 0;
+    char tx_err[128] = {0};
+    uint64_t total_records = 0, ignored = 0;
+    memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
+    memset(slots, 0, sizeof(slots));
+    ctx->panic_detail[0] = '\0';
+    if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
+                        tx_err, sizeof(tx_err), &code) == 0) owned_tx = 1;
+    else tx_id = id;
+    if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
+            FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0) {
+        rc = -1; goto linear_done;
+    }
+    /* Lower first using exact posting cardinalities. Only ask for the total
+     * record count if a usable plan was found; ordinary scans should not pay
+     * for planner statistics. */
+    if (!dblm_linear_plan_node(ctx, tx_id, query, defs, def_count,
+            0, &plan, flat_json_query_root_node(query), 0, &root_slot)) {
+        fallback = 1; goto linear_done;
+    }
+    for (i = 0; i < plan.count; ++i)
+        if (plan.ops[i].kind == DBLM_LINEAR_UNION ||
+            plan.ops[i].kind == DBLM_LINEAR_INTERSECTION) has_composite = 1;
+    if (has_composite && flat_dblm_count(ctx->dblm, tx_id, dblm_task_id(ctx), &total_records,
+            ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+        fallback = 1; ctx->panic_detail[0] = '\0'; goto linear_done;
+    }
+    plan.total_records = total_records;
+    for (i = 0; i < plan.count; ++i) {
+        if (plan.ops[i].kind == DBLM_LINEAR_UNION ||
+            plan.ops[i].kind == DBLM_LINEAR_INTERSECTION) {
+            plan.ops[i].estimated_count = dblm_linear_estimate_binary(
+                plan.ops[i].kind,
+                plan.ops[plan.ops[i].left_slot].estimated_count,
+                plan.ops[plan.ops[i].right_slot].estimated_count,
+                total_records);
+            if (plan.ops[i].kind == DBLM_LINEAR_INTERSECTION &&
+                plan.ops[plan.ops[i].left_slot].estimated_count >
+                plan.ops[plan.ops[i].right_slot].estimated_count) {
+                int swap = plan.ops[i].left_slot;
+                plan.ops[i].left_slot = plan.ops[i].right_slot;
+                plan.ops[i].right_slot = swap;
+            }
+        }
+    }
+    plan.root_slot = root_slot;
+    if (root_slot < 0 ||
+        (plan.ops[root_slot].kind == DBLM_LINEAR_INDEX_SCAN &&
+         plan.ops[root_slot].estimated_count == 0)) {
+        state->selector = selector; state->index_candidates = 1;
+        rc = 1; goto linear_done;
+    }
+    /* If the estimated candidate set is already larger than the bounded
+     * materialization budget, a primary scan is safer and often cheaper. */
+    if (plan.ops[root_slot].estimated_count > DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
+        fallback = 1; goto linear_done;
+    }
+    for (i = 0; i < plan.count; ++i) {
+        DblmLinearOp *op = &plan.ops[i];
+        DblmQueryCandidateSet *out = &slots[i];
+        if (op->kind == DBLM_LINEAR_INDEX_SCAN) {
+            size_t live_bytes = dblm_linear_live_bytes(slots, plan.count);
+            if (live_bytes >= DBLM_QUERY_MAX_LINEAR_PLAN_BYTES) { fallback = 1; goto linear_done; }
+            out->max_bytes = DBLM_QUERY_MAX_LINEAR_PLAN_BYTES - live_bytes;
+            out->collect = 1;
+            if (flat_dblm_index_lookup(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    op->index_name, strlen(op->index_name), op->path, strlen(op->path),
+                    op->index_key, op->index_key_len, UINT64_MAX, 0,
+                    dblm_query_candidate_callback, out, &ignored,
+                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0 || out->failed) {
+                fallback = 1; ctx->panic_detail[0] = '\0'; goto linear_done;
+            }
+            out->collect = 0;
+        } else if (op->kind == DBLM_LINEAR_UNION ||
+                   op->kind == DBLM_LINEAR_INTERSECTION) {
+            DblmQueryCandidateSet *left_set = &slots[op->left_slot];
+            DblmQueryCandidateSet *right_set = &slots[op->right_slot];
+            size_t live_bytes = dblm_linear_live_bytes(slots, plan.count);
+            size_t remaining = live_bytes >= DBLM_QUERY_MAX_LINEAR_PLAN_BYTES
+                             ? 0 : DBLM_QUERY_MAX_LINEAR_PLAN_BYTES - live_bytes;
+            if (!remaining) { fallback = 1; goto linear_done; }
+            if ((op->kind == DBLM_LINEAR_UNION && dblm_linear_set_union(out, left_set, right_set, remaining) != 0) ||
+                (op->kind == DBLM_LINEAR_INTERSECTION && dblm_linear_set_intersection(out, left_set, right_set, remaining) != 0)) {
+                fallback = 1; goto linear_done;
+            }
+            /* Expression trees do not share subplans: once a parent slot is
+             * materialized, its two input slots are dead and can be released. */
+            dblm_query_candidates_free(left_set);
+            dblm_query_candidates_free(right_set);
+        }
+        if (dblm_linear_live_bytes(slots, plan.count) > DBLM_QUERY_MAX_LINEAR_PLAN_BYTES) {
+            fallback = 1; goto linear_done;
+        }
+    }
+    state->selector = selector; state->index_candidates = 1;
+    for (i = 0; i < slots[root_slot].count; ++i) {
+        FlatValue value;
+        const void *bytes = NULL;
+        size_t len = 0;
+        int found = 0, cb;
+        const DblmQueryCandidate *candidate = &slots[root_slot].items[i];
+        if (flat_dblm_get(ctx->dblm, tx_id, dblm_task_id(ctx),
+                dblm_query_candidate_key(&slots[root_slot], candidate), candidate->key_len,
+                &value, ctx->pool, &found, ctx->panic_detail,
+                sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto linear_done; }
+        if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
+        cb = dblm_query_scan_item(dblm_query_candidate_key(&slots[root_slot], candidate),
+                                  candidate->key_len, bytes, len, state);
+        if (cb < 0) { rc = -1; goto linear_done; }
+        if (cb > 0) break;
+    }
+    rc = 1;
+linear_done:
+    if (owned_tx) {
+        if (rc < 0 || fallback) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
+    }
+    for (i = 0; i < 256; ++i) dblm_query_candidates_free(&slots[i]);
+    dblm_linear_plan_free(&plan);
+    if (fallback) return 0;
+    return rc;
 }
 
 static int dblm_query_encode_union_hint(const void *plan, size_t branch, size_t ordinal,
@@ -877,6 +1288,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     uint64_t ignored = 0;
     DblmQueryCandidateSet candidates;
     memset(&candidates, 0, sizeof(candidates));
+    {
+        int linear_rc = dblm_query_try_linear_plan(ctx, id, plan, state, selector);
+        if (linear_rc != 0) return linear_rc;
+    }
     hint_count = flat_json_query_index_hint_count(plan);
     if (flat_json_query_index_union_branch_count(plan)) {
         int union_rc = dblm_query_try_union(ctx, id, plan, state, selector);
@@ -1363,7 +1778,8 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
     char buf[8192], *args[3], selector_text[512], query_text[4096];
     const void *selector_bytes;
     size_t selector_len, hint_count, h, i, selected = 0, def_count = 0;
-    FlatValue selector_value, object_value, index_items[8];
+    FlatValue selector_value, object_value, indexes_value, operations_value;
+    FlatValue index_items[8], operation_items[256];
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     char paths[8][FLAT_DBLM_INDEX_PATH_MAX + 1], names[8][49];
     unsigned char *keys[8] = {0};
@@ -1371,12 +1787,21 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
     uint64_t estimates[8] = {0};
     DblmQuerySelector selector;
     void *plan = NULL;
-    uint32_t id, tx_id = 0, indexes_list = 0, object_id = 0;
+    uint32_t id, tx_id = 0, indexes_list = 0, operations_list = 0, object_id = 0;
     int argc, code = 0, owned_tx = 0, failed = 0;
+    DblmLinearPlan linear_plan;
+    int linear_root = -1, linear_ready = 0;
+    double linear_estimate = -1.0;
     uint32_t effective_id;
     char tx_err[128] = {0}, reason[64] = "no_safe_equality_hints";
     const char *plan_name = "primary_scan";
-    char object_keys[3][FLAT_OBJ_KEY_MAX + 1] = {{"plan"}, {"reason"}, {"indexes"}};
+    char object_keys[5][FLAT_OBJ_KEY_MAX + 1] = {
+        {"plan"}, {"reason"}, {"indexes"}, {"operations"}, {"estimatedCount"}
+    };
+    memset(&linear_plan, 0, sizeof(linear_plan));
+    memset(&indexes_value, 0, sizeof(indexes_value));
+    memset(&operations_value, 0, sizeof(operations_value));
+    linear_plan.root_slot = -1;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
         return dblm_fail(ctx, "dblm.context");
     if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 3, &argc) != 0 || argc != 3 ||
@@ -1502,13 +1927,112 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
         for (i = 0; i < selected && !failed; ++i) flat_value_release(ctx->coll,ctx->pool,&index_items[i]);
     } else if (flat_list_build(ctx->coll,ctx->pool,index_items,0,&indexes_list) != 0) failed=1;
     if (!failed) {
-        FlatValue vals[3];
+        if (flat_value_set_list(&indexes_value, indexes_list) != 0) failed = 1;
+        else flat_value_retain(ctx->coll, ctx->pool, &indexes_value);
+    }
+    /* Build the same linear plan used by find/count. Explain exposes the
+     * actual instruction stream and its cardinality estimates. */
+    {
+        FlatDblmIndexDef linear_defs[FLAT_DBLM_MAX_INDEXES];
+        size_t linear_def_count = 0;
+        uint64_t total_records = 0;
+        uint32_t linear_tx = 0;
+        int linear_owned = 0, linear_has_composite = 0, linear_stats_ok = 1;
+        char linear_err[128] = {0};
+        ctx->panic_detail[0] = '\0';
+        if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &linear_tx,
+                linear_err, sizeof(linear_err), &code) == 0) linear_owned = 1;
+        else linear_tx = id;
+        if (flat_dblm_index_list(ctx->dblm, linear_tx, dblm_task_id(ctx),
+                linear_defs, FLAT_DBLM_MAX_INDEXES, &linear_def_count,
+                ctx->panic_detail, sizeof(ctx->panic_detail), &code) == 0 &&
+            dblm_linear_plan_node(ctx, linear_tx, plan, linear_defs, linear_def_count,
+                0, &linear_plan, flat_json_query_root_node(plan), 0,
+                &linear_root)) {
+            size_t op_index;
+            for (op_index = 0; op_index < linear_plan.count; ++op_index)
+                if (linear_plan.ops[op_index].kind == DBLM_LINEAR_UNION ||
+                    linear_plan.ops[op_index].kind == DBLM_LINEAR_INTERSECTION)
+                    linear_has_composite = 1;
+            if (linear_has_composite && flat_dblm_count(ctx->dblm, linear_tx,
+                    dblm_task_id(ctx), &total_records, ctx->panic_detail,
+                    sizeof(ctx->panic_detail), &code) != 0) {
+                linear_stats_ok = 0;
+            }
+            for (op_index = 0; linear_stats_ok && op_index < linear_plan.count; ++op_index) {
+                if (linear_plan.ops[op_index].kind == DBLM_LINEAR_UNION ||
+                    linear_plan.ops[op_index].kind == DBLM_LINEAR_INTERSECTION) {
+                    linear_plan.ops[op_index].estimated_count = dblm_linear_estimate_binary(
+                        linear_plan.ops[op_index].kind,
+                        linear_plan.ops[linear_plan.ops[op_index].left_slot].estimated_count,
+                        linear_plan.ops[linear_plan.ops[op_index].right_slot].estimated_count,
+                        total_records);
+                    if (linear_plan.ops[op_index].kind == DBLM_LINEAR_INTERSECTION &&
+                        linear_plan.ops[linear_plan.ops[op_index].left_slot].estimated_count >
+                        linear_plan.ops[linear_plan.ops[op_index].right_slot].estimated_count) {
+                        int swap = linear_plan.ops[op_index].left_slot;
+                        linear_plan.ops[op_index].left_slot = linear_plan.ops[op_index].right_slot;
+                        linear_plan.ops[op_index].right_slot = swap;
+                    }
+                }
+            }
+            linear_ready = linear_stats_ok && linear_plan.count != 0;
+            linear_plan.root_slot = linear_root;
+            if (linear_ready) linear_estimate = (double)linear_plan.ops[linear_root].estimated_count;
+            if (linear_ready && (strcmp(plan_name, "primary_scan") == 0 ||
+                (strcmp(plan_name, "single_index") == 0 && linear_plan.count > 1))) {
+                plan_name = "linear_index_plan";
+                snprintf(reason, sizeof(reason), "cost_based_linear_plan");
+            }
+        }
+        if (linear_owned) (void)flat_dblm_abort(ctx->dblm, linear_tx,
+                dblm_task_id(ctx), linear_err, sizeof(linear_err), &code);
+        ctx->panic_detail[0] = '\0';
+    }
+    if (linear_ready && linear_plan.count) {
+        char op_keys[7][FLAT_OBJ_KEY_MAX + 1] = {
+            {"op"}, {"slot"}, {"left"}, {"right"}, {"index"}, {"path"}, {"estimate"}
+        };
+        for (i = 0; i < linear_plan.count; ++i) {
+            DblmLinearOp *op = &linear_plan.ops[i];
+            FlatValue vals[7], item;
+            const char *op_name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" :
+                                  op->kind == DBLM_LINEAR_UNION ? "union" : "intersection";
+            if (dblm_explain_set_text(ctx, &vals[0], op_name) != 0 ||
+                flat_value_set_number(&vals[1], (double)i) != 0 ||
+                flat_value_set_number(&vals[2], (double)op->left_slot) != 0 ||
+                flat_value_set_number(&vals[3], (double)op->right_slot) != 0 ||
+                dblm_explain_set_text(ctx, &vals[4], op->index_name) != 0 ||
+                dblm_explain_set_text(ctx, &vals[5], op->path) != 0 ||
+                flat_value_set_number(&vals[6], (double)op->estimated_count) != 0 ||
+                flat_obj_build(ctx->coll, ctx->pool,
+                    (const char (*)[FLAT_OBJ_KEY_MAX + 1])op_keys, vals, 7, &object_id) != 0 ||
+                flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
+            flat_value_retain(ctx->coll, ctx->pool, &item);
+            operation_items[i] = item;
+        }
+        if (!failed && flat_list_build(ctx->coll, ctx->pool, operation_items,
+                (int)linear_plan.count, &operations_list) != 0) failed = 1;
+        for (i = 0; i < linear_plan.count && !failed; ++i)
+            flat_value_release(ctx->coll, ctx->pool, &operation_items[i]);
+    } else if (flat_list_build(ctx->coll, ctx->pool, operation_items, 0, &operations_list) != 0) failed = 1;
+    if (!failed) {
+        if (flat_value_set_list(&operations_value, operations_list) != 0) failed = 1;
+        else flat_value_retain(ctx->coll, ctx->pool, &operations_value);
+    }
+    if (!failed) {
+        FlatValue vals[5];
         if (dblm_explain_set_text(ctx,&vals[0],plan_name) != 0 || dblm_explain_set_text(ctx,&vals[1],reason) != 0 ||
-            flat_value_set_list(&vals[2],indexes_list) != 0 ||
-            flat_obj_build(ctx->coll,ctx->pool,(const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys,vals,3,&object_id) != 0 ||
+            (vals[2] = indexes_value, 0) ||
+            (vals[3] = operations_value, 0) ||
+            flat_value_set_number(&vals[4], linear_ready ? linear_estimate : -1.0) != 0 ||
+            flat_obj_build(ctx->coll,ctx->pool,(const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys,vals,5,&object_id) != 0 ||
             flat_value_set_object(&object_value,object_id) != 0) failed=1;
     }
+    if (indexes_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &indexes_value);
+    if (operations_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &operations_value);
     for (i = 0; i < 8; ++i) free(keys[i]);
+    dblm_linear_plan_free(&linear_plan);
     flat_json_query_free(plan);
     if (failed) return dblm_fail(ctx,"dblm.explain.memory");
     *ctx->io_status = FLAT_IO_OK;

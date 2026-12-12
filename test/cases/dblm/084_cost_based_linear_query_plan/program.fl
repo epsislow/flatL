@@ -1,0 +1,58 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k1', '{"status":"active","country":"RO","tier":"silver","region":"NA"}')
+  dblm.set(db, 'k2', '{"status":"active","country":"US","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k3', '{"status":"idle","country":"RO","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k4', '{"status":"idle","country":"US","tier":"gold","region":"EU"}')
+  dblm.set(db, 'k5', '{"status":"active","country":"US","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k6', '{"status":"idle","country":"RO","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k7', '{"status":"idle","country":"US","tier":"silver","region":"NA"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+  dblm.indexDefine(db, 'by_tier', 'tier')
+  dblm.indexBuild(db, 'by_tier')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+
+  q = '(($.status = "active" or $.country = "RO") and ($.tier = "gold" or $.region = "EU"))'
+  explanation = dblm.explain(db, '*', q)
+  explanation.plan == 'linear_index_plan'
+  explanation.reason == 'cost_based_linear_plan'
+  list.len(explanation.operations) == 7
+  list.get(explanation.operations, 0).op == 'index_scan'
+  list.get(explanation.operations, 0).estimate == 3
+  list.get(explanation.operations, 1).estimate == 3
+  list.get(explanation.operations, 2).estimate == 5
+  list.get(explanation.operations, 2).op == 'union'
+  list.get(explanation.operations, 5).op == 'union'
+  list.get(explanation.operations, 6).op == 'intersection'
+  list.get(explanation.operations, 6).left == 2
+  list.get(explanation.operations, 6).right == 5
+  explanation.estimatedCount == 4
+  hits = dblm.find(db, '*', q, 20, 0)
+  list.len(hits) == 4
+  list.get(hits, 0).key == 'k2'
+  list.get(hits, 1).key == 'k3'
+  list.get(hits, 2).key == 'k5'
+  item3 = list.get(hits, 3)
+  item3.key == 'k6'
+  dblm.count(db, '*', q) == 4
+
+  q2 = '($.status = "active" or ($.country = "RO" and $.tier = "gold"))'
+  explanation_nested = dblm.explain(db, '*', q2)
+  explanation_nested.plan == 'multi_index_union'
+  explanation_nested.estimatedCount == 4
+  list.len(explanation_nested.operations) == 5
+  list.get(explanation_nested.operations, 3).op == 'intersection'
+  list.get(explanation_nested.operations, 4).op == 'union'
+  hits_nested = dblm.find(db, '*', q2, 20, 0)
+  list.len(hits_nested) == 4
+  dblm.count(db, '*', q2) == 4
+
+  io.outln('dblm-cost-based-linear-plan-ok')
+  dblm.close(db)
+  OK

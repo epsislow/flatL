@@ -57,6 +57,17 @@ void *flat_json_query_compile(const char *expression);
 int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
                           const void *json, size_t json_len, int *out_match);
 void flat_json_query_free(void *plan);
+/* Read-only AST inspection for native query planners. Node kinds are stable
+ * within this API: 1=AND, 2=OR, 3=NOT, 4=EXISTS, 5=CMP, others=opaque. */
+size_t flat_json_query_node_count(const void *plan);
+int flat_json_query_root_node(const void *plan);
+int flat_json_query_node_info(const void *plan, size_t node,
+                              int *kind, int *left, int *right);
+int flat_json_query_index_hint_at_node(const void *plan, size_t node,
+                                       char *path, size_t path_cap,
+                                       int *value_type, char *string_value,
+                                       size_t string_cap, size_t *string_len,
+                                       double *number_value, int *bool_value);
 /* Returns 1 for a safe equality predicate under AND-only ancestry, 0 when
  * the expression cannot be conservatively narrowed by a scalar path index. */
 int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,

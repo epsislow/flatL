@@ -305,28 +305,47 @@ Runnable example: `examples/dblm/11_query_planner_explain.fl`.
 ### Structured query planner explanation
 
 `dblm.explain(dbOrTransaction, keysSelector, query)` returns a structured
-object describing the access path the JSON_QUERY planner can use, without
-executing the query or scanning primary records. The result has:
+object describing the physical candidate plan without executing the query or
+scanning primary records. In addition to the compatibility summary fields, it
+returns:
 
-- `plan`: `primary_scan`, `single_index`, `multi_index_intersection`, or `multi_index_union`;
-- `reason`: a concise explanation such as `no_safe_equality_hints`,
-  `no_ready_matching_index`, `one_ready_equality_index`,
-  `ready_equality_indexes`, `ready_equality_indexes_for_all_or_branches`, or `estimate_unavailable`;
-- `indexes`: selected READY indexes in planner order. Each item contains
-  `name`, `path`, `estimate`, and `order`. A single-index plan reports
-  `estimate = -1` because the streaming lookup path does not run a separate
-  cardinality estimate.
+- `operations`: the linear execution program. Each item has `op`, `slot`,
+  `left`, `right`, `index`, `path`, and `estimate`. Operations are emitted in
+  dependency order. `index_scan` creates a candidate set in its output slot;
+  `union` and `intersection` consume the two referenced input slots and write
+  their result to the output slot. Leaf operations use `left = right = -1`.
+- `estimatedCount`: estimated cardinality of the final candidate set, or `-1`
+  when no usable indexed plan could be built.
 
-For intersection plans, `estimate` is the exact posting cardinality observed
-inside one LMDB read snapshot; indexes are ordered from the smallest posting
-list to the largest. Union plans report `estimate = -1` because branch posting
-cardinalities are not estimated or reordered. An empty `indexes` list means
-the planner recommends the primary scan. The selector is validated as part of the call; it is applied to
-primary keys after index candidate narrowing by the normal query operation.
-The returned plan is advisory: `dblm.find()` and filtered `dblm.count()` still
-perform full JSON_QUERY evaluation and remain authoritative. The function
-accepts DB and explicit transaction handles, so estimates use the caller's
-snapshot when supplied.
+The `plan` field retains the existing summary names (`primary_scan`,
+`single_index`, `multi_index_intersection`, and `multi_index_union`) and uses
+`linear_index_plan` when a more complex nested boolean tree is represented by
+the linear program. `reason` gives the selection reason. `indexes` remains the
+compatibility list of selected index hints.
+
+Planning recursively lowers supported AND/OR trees, but execution is
+iterative over the resulting slot list. An AND can retain one indexed child as
+a safe superset when the other child has no usable index; an OR requires safe
+candidate plans for both children. NOT and unsupported predicates remain
+residual conditions. The original JSON_QUERY evaluator checks every candidate,
+so the candidate plan never defines final query semantics.
+
+Each equality `index_scan` obtains its exact posting cardinality from the same
+LMDB read snapshot. Composite cardinalities are estimates: for `AND`, the
+planner uses the independence estimate `left * right / totalRecords`; for
+`OR`, it uses `left + right - left * right / totalRecords`, clamped to valid
+set-size bounds. These are cost estimates, not correctness assumptions or
+persisted statistics. `estimatedCount` can therefore differ from the actual
+number of matches when predicates are correlated. The planner only reads the
+total record count when the plan contains a composite operation.
+
+`dblm.find()` and filtered `dblm.count()` use the same recursive lowering and
+linear operations. Candidate sets are bounded to 262,144 keys; an unavailable
+estimate, allocation failure, or cap overflow safely falls back to the primary
+scan. `COUNT` and `QUERY` retain their existing selector, pagination, explicit
+transaction snapshot, and full JSON_QUERY verification semantics. The function
+accepts DB and explicit transaction handles, so posting cardinalities and
+record totals use the caller's snapshot when supplied.
 
 Example: `examples/dblm/12_query_planner_explain_api.fl`. The union planner is demonstrated in `examples/dblm/17_index_union_planner.fl`; `dblm.explain()` reports `multi_index_union` for a supported indexed OR expression.
 

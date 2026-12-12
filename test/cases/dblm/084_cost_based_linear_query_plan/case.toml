@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 84
+desc = "lower nested AND/OR expressions into a cost-estimated linear index plan shared by find, count and explain"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-cost-based-linear-plan-ok"

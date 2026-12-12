@@ -485,6 +485,71 @@ static int jq_index_node_safe(const JqNode *node) {
            node->vals[0].tag == VAL_NUMBER || node->vals[0].tag == VAL_BOOL;
 }
 
+size_t flat_json_query_node_count(const void *plan) {
+    const JqAst *ast = (const JqAst *)plan;
+    return ast ? (size_t)ast->count : 0;
+}
+
+int flat_json_query_root_node(const void *plan) {
+    const JqAst *ast = (const JqAst *)plan;
+    return ast ? ast->root : -1;
+}
+
+int flat_json_query_node_info(const void *plan, size_t node,
+                              int *kind, int *left, int *right) {
+    const JqAst *ast = (const JqAst *)plan;
+    if (!ast || node >= (size_t)ast->count || !kind || !left || !right) return 0;
+    switch (ast->n[node].k) {
+        case JN_AND: *kind = 1; break;
+        case JN_OR: *kind = 2; break;
+        case JN_NOT: *kind = 3; break;
+        case JN_EXISTS: *kind = 4; break;
+        case JN_CMP: *kind = 5; break;
+        default: *kind = 0; break;
+    }
+    *left = ast->n[node].a;
+    *right = ast->n[node].b;
+    return 1;
+}
+
+int flat_json_query_index_hint_at_node(const void *plan, size_t node_id,
+                                       char *path, size_t path_cap,
+                                       int *value_type, char *string_value,
+                                       size_t string_cap, size_t *string_len,
+                                       double *number_value, int *bool_value) {
+    const JqAst *ast = (const JqAst *)plan;
+    const JqNode *node;
+    size_t used = 0;
+    int i;
+    if (!ast || node_id >= (size_t)ast->count || !path || !path_cap ||
+        !value_type || !string_len || !number_value || !bool_value) return 0;
+    node = &ast->n[node_id];
+    if (!jq_index_node_safe(node)) return 0;
+    for (i = 0; i < node->path.n; ++i) {
+        size_t n = strlen(node->path.s[i].key);
+        if (used + (i ? 1 : 0) + n >= path_cap) return 0;
+        if (i) path[used++] = '.';
+        memcpy(path + used, node->path.s[i].key, n);
+        used += n;
+    }
+    path[used] = '\0';
+    *string_len = 0;
+    if (node->vals[0].tag == VAL_STR_INLINE) {
+        size_t n = node->vals[0].u.ins.len;
+        if (!string_value || n > string_cap) return 0;
+        if (n) memcpy(string_value, node->vals[0].u.ins.bytes, n);
+        *string_len = n; *value_type = 1;
+    } else if (node->vals[0].tag == VAL_NUMBER) {
+        *number_value = flat_number_as_f64(&node->vals[0]);
+        if (!isfinite(*number_value)) return 0;
+        *value_type = 2;
+    } else {
+        *bool_value = node->vals[0].u.boolean ? 1 : 0;
+        *value_type = 3;
+    }
+    return 1;
+}
+
 static size_t jq_collect_index_nodes(const JqAst *ast, int id,
                                      const JqNode **out, size_t cap) {
     const JqNode *node;

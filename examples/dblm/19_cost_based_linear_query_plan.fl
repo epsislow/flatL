@@ -1,0 +1,31 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k1', '{"status":"active","country":"RO","tier":"silver","region":"NA"}')
+  dblm.set(db, 'k2', '{"status":"active","country":"US","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k3', '{"status":"idle","country":"RO","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k4', '{"status":"idle","country":"US","tier":"gold","region":"EU"}')
+  dblm.set(db, 'k5', '{"status":"active","country":"US","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k6', '{"status":"idle","country":"RO","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k7', '{"status":"idle","country":"US","tier":"silver","region":"NA"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+  dblm.indexDefine(db, 'by_tier', 'tier')
+  dblm.indexBuild(db, 'by_tier')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+
+  q = '(($.status = "active" or $.country = "RO") and ($.tier = "gold" or $.region = "EU"))'
+  explanation = dblm.explain(db, '*', q)
+  io.outln(explanation.plan)
+  list.len(explanation.operations) == 7
+  io.outln('linear plan exposes seven operations')
+  hits = dblm.find(db, '*', q, 20, 0)
+  list.len(hits) == 4
+  dblm.count(db, '*', q) == 4
+  io.outln('find and count agree')
+  dblm.close(db)
+  OK
