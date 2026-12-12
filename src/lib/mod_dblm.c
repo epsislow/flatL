@@ -551,6 +551,15 @@ typedef struct DblmQueryCandidateSet {
 } DblmQueryCandidateSet;
 
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+static int dblm_query_explain_enabled(void) {
+    const char *value = getenv("FLAT_DBLM_EXPLAIN");
+    return value && strcmp(value, "1") == 0;
+}
+
+static const char *dblm_query_hint_type_name(int type) {
+    return type == 1 ? "string" : type == 2 ? "number" : type == 3 ? "bool" : "unknown";
+}
+
 static void dblm_query_candidates_account(DblmQueryCandidateSet *set) {
     size_t bytes = set->capacity * sizeof(*set->items) + set->arena_capacity +
                    set->matched_capacity * sizeof(*set->matched_indices);
@@ -717,6 +726,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     DblmQueryCandidateSet candidates;
     memset(&candidates, 0, sizeof(candidates));
     hint_count = flat_json_query_index_hint_count(plan);
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    if (!hint_count && dblm_query_explain_enabled())
+        fprintf(stderr, "DBLM-EXPLAIN plan=primary_scan reason=no_safe_equality_hints\n");
+#endif
     if (!hint_count) return 0;
     ctx->panic_detail[0] = '\0';
     /* Establish one read snapshot before reading the catalog. For an explicit
@@ -735,19 +748,55 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
         unsigned char *encoded = NULL; size_t encoded_len = 0; int type = 0;
         size_t def_index;
-        if (!dblm_query_encode_hint(plan, h, path, &type, &encoded, &encoded_len)) continue;
+        if (!dblm_query_encode_hint(plan, h, path, &type, &encoded, &encoded_len)) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            if (dblm_query_explain_enabled())
+                fprintf(stderr, "DBLM-EXPLAIN hint=%lu status=unsupported_value\n", (unsigned long)h);
+#endif
+            continue;
+        }
         for (def_index = 0; def_index < def_count; ++def_index)
-            if (defs[def_index].ready && strcmp(defs[def_index].path, path) == 0) break;
-        if (def_index == def_count) { free(encoded); continue; }
+            if (strcmp(defs[def_index].path, path) == 0) break;
+        if (def_index == def_count) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            if (dblm_query_explain_enabled())
+                fprintf(stderr, "DBLM-EXPLAIN hint=%lu path=%s type=%s status=no_matching_index\n",
+                        (unsigned long)h, path, dblm_query_hint_type_name(type));
+#endif
+            free(encoded); continue;
+        }
+        if (!defs[def_index].ready) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            if (dblm_query_explain_enabled())
+                fprintf(stderr, "DBLM-EXPLAIN hint=%lu path=%s index=%s status=index_not_ready\n",
+                        (unsigned long)h, path, defs[def_index].name);
+#endif
+            free(encoded); continue;
+        }
         /* Avoid intersecting the same physical index twice. */
         for (i = 0; i < selected; ++i) if (strcmp(paths[i], path) == 0) break;
-        if (i != selected) { free(encoded); continue; }
+        if (i != selected) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+            if (dblm_query_explain_enabled())
+                fprintf(stderr, "DBLM-EXPLAIN hint=%lu path=%s status=duplicate_path\n", (unsigned long)h, path);
+#endif
+            free(encoded); continue;
+        }
         snprintf(paths[selected], sizeof(paths[selected]), "%s", path);
         snprintf(names[selected], sizeof(names[selected]), "%s", defs[def_index].name);
         keys[selected] = encoded; key_lens[selected] = encoded_len;
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        if (dblm_query_explain_enabled())
+            fprintf(stderr, "DBLM-EXPLAIN hint=%lu path=%s index=%s type=%s status=selected\n",
+                    (unsigned long)h, path, defs[def_index].name, dblm_query_hint_type_name(type));
+#endif
         selected++;
     }
     if (!selected) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        if (dblm_query_explain_enabled())
+            fprintf(stderr, "DBLM-EXPLAIN plan=primary_scan reason=no_ready_matching_index\n");
+#endif
         if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
         return 0;
     }
@@ -761,6 +810,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
                                          names[h], strlen(names[h]), paths[h], strlen(paths[h]),
                                          keys[h], key_lens[h], &estimates[h],
                                          ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+                if (dblm_query_explain_enabled())
+                    fprintf(stderr, "DBLM-EXPLAIN plan=primary_scan reason=estimate_unavailable index=%s\n", names[h]);
+#endif
                 if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
                 for (i = 0; i < selected; ++i) free(keys[i]);
                 ctx->panic_detail[0] = '\0';
@@ -787,11 +840,30 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         }
     }
 
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    if (dblm_query_explain_enabled()) {
+        fprintf(stderr, "DBLM-EXPLAIN plan=%s selected_indexes=%lu\n",
+                selected == 1 ? "single_index" : "multi_index_intersection", (unsigned long)selected);
+        for (h = 0; h < selected; ++h) {
+            if (selected == 1)
+                fprintf(stderr, "DBLM-EXPLAIN order=%lu index=%s path=%s estimate=not_run\n",
+                        (unsigned long)h, names[h], paths[h]);
+            else
+                fprintf(stderr, "DBLM-EXPLAIN order=%lu index=%s path=%s estimate=%llu\n",
+                        (unsigned long)h, names[h], paths[h], (unsigned long long)estimates[h]);
+        }
+    }
+#endif
     state->selector = selector; state->index_candidates = 1;
     /* An equality posting with cardinality zero makes the complete AND
      * predicate impossible. Avoid even opening its cursor or allocating the
      * first candidate set. */
-    if (selected > 1 && estimates[0] == 0) { rc = 1; goto done; }
+    if (selected > 1 && estimates[0] == 0) {
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        if (dblm_query_explain_enabled()) fprintf(stderr, "DBLM-EXPLAIN decision=empty_result reason=zero_cardinality\n");
+#endif
+        rc = 1; goto done;
+    }
     if (selected == 1) {
         /* Keep the single-index fast path streaming: it can stop as soon as
          * find has filled its page without materializing every candidate. */
@@ -802,6 +874,9 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
                                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
             rc = -1; goto done;
         }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        if (dblm_query_explain_enabled()) fprintf(stderr, "DBLM-EXPLAIN decision=single_index_streaming\n");
+#endif
         rc = 1; goto done;
     }
     if (!state->count_only && state->limit == 0) {
@@ -814,6 +889,9 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
                                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
             rc = -1; goto done;
         }
+#ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+        if (dblm_query_explain_enabled()) fprintf(stderr, "DBLM-EXPLAIN decision=empty_page reason=limit_zero\n");
+#endif
         rc = 1; goto done;
     }
     candidates.collect = 1;
@@ -908,6 +986,11 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         }
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
         telemetry_passes++;
+        if (dblm_query_explain_enabled())
+            fprintf(stderr, "DBLM-EXPLAIN pass=%lu index=%s candidates=%lu posting_estimate=%llu expected=%lu strategy=%s\n",
+                    (unsigned long)h, names[h], (unsigned long)pass_before,
+                    (unsigned long long)estimates[h], (unsigned long)expected,
+                    candidates.match_mode == 1 ? "sparse" : candidates.match_mode == 2 ? "inline_bitmap" : "heap_bitmap");
 #endif
         ignored = 0;
         if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
@@ -980,6 +1063,8 @@ done:
         else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
     }
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
+    if (fallback && dblm_query_explain_enabled())
+        fprintf(stderr, "DBLM-EXPLAIN decision=primary_scan_fallback reason=intersection_resource_limit_or_allocation\n");
     {
         const char *trace = getenv("FLAT_DBLM_TRACE");
         if (selected > 1 && trace && strcmp(trace, "1") == 0) {

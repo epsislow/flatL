@@ -1,0 +1,18 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'ready/a', '{"state":"ready","kind":"rare"}')
+  dblm.set(db, 'ready/b', '{"state":"ready","kind":"rare"}')
+  dblm.set(db, 'idle/a', '{"state":"idle","kind":"common"}')
+  dblm.set(db, 'idle/b', '{"state":"idle","kind":"common"}')
+  dblm.indexDefine(db, 'by_state', 'state')
+  dblm.indexBuild(db, 'by_state')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_kind')
+  hits = dblm.find(db, '*', '$.state = "ready" and $.kind = "rare"', 20, 0)
+  list.len(hits) == 2
+  dblm.count(db, '*', '$.state = "ready" and $.kind = "rare"') == 2
+  io.outln('dblm-query-planner-explain-ok')
+  dblm.close(db)
+  OK

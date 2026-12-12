@@ -5642,3 +5642,18 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - With runtime variable `FLAT_DBLM_TRACE=1`, multi-index queries report selected index count, initial/final candidates, pass count, inline/sparse/heap-bitmap strategy counts, peak estimated temporary candidate storage, and fallback status. The memory figure covers candidate descriptors, packed key arena, and membership storage; it is not process RSS.
 - Added `test/bench/dblm_intersection_telemetry.sh` to verify both sparse and bitmap strategies and peak memory reporting against the 2/4/8-index matrix.
 - No public API or persistent format changes.
+
+## DBLM JSON_QUERY planner explain — Archive 893
+
+- Added opt-in `DBLM-EXPLAIN` diagnostics to diagnostic DBLM builds. It reports
+  safe equality hints, matching index status, selected index order and exact
+  posting cardinality estimates, per-pass candidate counts and selected
+  sparse/inline-bitmap/heap-bitmap strategy, and selected primary-scan/empty
+  result decisions.
+- Explain is enabled with `make rebuild dblm_trace=1` plus
+  `FLAT_DBLM_EXPLAIN=1`; output goes to stderr. Existing
+  `FLAT_DBLM_TRACE=1` summary remains independent.
+- No public API, persistent format, planner eligibility or query semantics
+  changed. Full JSON_QUERY evaluation remains authoritative.
+- Added DBLM test #70 and runnable example
+  `examples/dblm/11_query_planner_explain.fl`.

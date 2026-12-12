@@ -268,3 +268,17 @@ To validate a Native diagnostic build against the intersection benchmark matrix:
 ```sh
 sh test/bench/dblm_intersection_telemetry.sh .
 ```
+
+### JSON_QUERY planner explain diagnostics
+
+For diagnostic builds, compile DBLM planner instrumentation with
+`make rebuild dblm_trace=1`. Set `FLAT_DBLM_EXPLAIN=1` when running the program
+to print `DBLM-EXPLAIN` records to stderr. These explain records describe safe
+equality hints, matching READY indexes, selected index order and posting
+cardinality estimates, each intersection pass and its membership strategy,
+and primary-scan fallback reasons. The existing `FLAT_DBLM_TRACE=1` summary
+remains independently available. Both are opt-in; normal builds and normal
+runs remain quiet. Explain output is diagnostic only and does not change query
+results or the JSON_QUERY evaluator's authority.
+
+Runnable example: `examples/dblm/11_query_planner_explain.fl`.
