@@ -61,9 +61,13 @@ Build a diagnostic Native runtime with `make rebuild-native dblm_trace=1`, then 
 Run `sh test/bench/dblm_planner_vs_scan.sh .` to compare the cost-based
 multi-index plan with a logically equivalent primary scan at 1%, 10%, 50%,
 and 90% selectivity. Both query variants use duplicated fields populated with
-the same values, so their result counts are checked before timings are
-reported. The output includes `EXPLAIN ANALYZE` elapsed microseconds, primary
-records fetched, and full-predicate evaluations for each path. The default
+the same values. Each run now checks the indexed and primary-scan
+`explainAnalyze()` counts, their `recordsMatched` metrics, and independent
+`dblm.count()` results against the known generated hit count; equal but
+incorrect results (including two zero counts) fail with the diagnostic values
+printed before the assertion. The output includes `EXPLAIN ANALYZE` elapsed
+microseconds, primary records fetched, and full-predicate evaluations for each
+path. The default
 dataset is 4,096 records; set `FLAT_DBLM_COMPARE_ROWS` (minimum 1,024) and
 `FLAT_DBLM_COMPARE_ROUNDS` (1–25) to adjust the workload. Results are
 informational and have no machine-dependent pass threshold.

@@ -65,3 +65,8 @@ No public API or default limit changes are authorized by this audit plan alone. 
 - Add and run targeted benchmark regression tests for all four selectivities.
 - Confirm both result correctness and clean database/runtime shutdown; no `Aborted` output.
 - Preserve Native and WASM compatibility considerations in any proposed configuration API.
+
+
+## Stage913 benchmark follow-up
+
+The Stage911 benchmark's equality-only assertion was insufficient: two incorrect zero counts could compare equal, and the script asserted before printing its diagnostic output. Stage913 adds independent checks against the generated expected hit count for both `explainAnalyze()` results, both `execution.recordsMatched` values, and both `dblm.count()` paths. It prints all six values before assertions so a mismatch is diagnosable. The resource-limits audit remains outstanding and is not considered completed by this benchmark fix.

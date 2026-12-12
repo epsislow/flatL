@@ -59,18 +59,32 @@ run_selectivity() {
   for($ROUNDS, round, '#warm_scan')
   indexed = dblm.explainAnalyze(db, '*', '\$.status = "hit" and \$.zone = "hit"')
   scanned = dblm.explainAnalyze(db, '*', '\$.mirror = "hit" and \$.mirror_zone = "hit"')
-  indexed.actualCount == scanned.actualCount
-  indexed.plan == 'linear_index_plan'
-  scanned.plan == 'primary_scan'
-  io.outln('DBLM-COMPARE rows=$ROWS selectivity=${pct}% hits=$hits')
+  indexed_count = dblm.count(db, '*', '\$.status = "hit" and \$.zone = "hit"')
+  primary_count = dblm.count(db, '*', '\$.mirror = "hit" and \$.mirror_zone = "hit"')
+  io.outln('DBLM-COMPARE rows=$ROWS selectivity=${pct}% expected=$hits')
   io.outln('indexed EXPLAIN ANALYZE')
   io.outln(indexed)
   io.outln('primary EXPLAIN ANALYZE')
   io.outln(scanned)
-  io.outln('indexed_matched')
+  io.outln('indexed_explain_matched')
   io.outln(indexed.actualCount)
-  io.outln('primary_matched')
+  io.outln('primary_explain_matched')
   io.outln(scanned.actualCount)
+  io.outln('indexed_count_matched')
+  io.outln(indexed_count)
+  io.outln('primary_count_matched')
+  io.outln(primary_count)
+  # Equality between two wrong results is not a valid benchmark. Verify each
+  # execution path independently against the known generated hit count.
+  indexed.actualCount == $hits
+  scanned.actualCount == $hits
+  indexed.execution.recordsMatched == $hits
+  scanned.execution.recordsMatched == $hits
+  indexed_count == $hits
+  primary_count == $hits
+  indexed.actualCount == scanned.actualCount
+  indexed.plan == 'linear_index_plan'
+  scanned.plan == 'primary_scan'
   dblm.close(db)
   OK
 #warm_indexed
