@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 32
+desc = "reserved LMDB named-DBI descriptor key cannot be overwritten by primary KV operations"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stderr_contains = "dblm.key.reserved"

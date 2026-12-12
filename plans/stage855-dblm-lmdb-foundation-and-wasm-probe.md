@@ -76,9 +76,9 @@ Introduce the `dblm` project roadmap and establish a reproducible technical prob
 
 ### Stage861 — Secondary-index groundwork
 
-- Stage879 now defines the opt-in secondary-index contract, typed scalar representation, catalog/DBI layout, uniqueness semantics, lifecycle, transaction atomicity and recovery boundaries.
-- Implement the versioned catalog and named-DBI lifecycle, then atomic backfill and metadata publication.
-- Integrate index maintenance into every primary write before exposing an index as query-ready.
+- Stage879 defines the opt-in secondary-index contract. Stage880 implements the persistent versioned definition catalog (`indexDefine`, `indexDrop`, `indexList`); definitions are not query-ready.
+- Add typed scalar encoding, named index DBIs and atomic backfill.
+- Integrate index maintenance into every primary write before exposing index reads.
 - Keep index encoding, ordering, duplicate handling, and stale-index recovery explicit.
 - Do not claim JSON_QUERY predicates are index-accelerated until the planner can prove an applicable index.
 
@@ -126,3 +126,8 @@ Stage876 adds `dblm.begin(db, mode?)`, `dblm.commit(tx)`, and `dblm.abort(tx)`. 
 ## Stage879 — Secondary-index contract
 
 Stage879 specifies the initial opt-in JSON-path secondary-index contract, including scalar type tags, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill, write-transaction consistency, failure behavior and explicit non-goals. It is design-only; implementation begins in Stage880. See `stage879-dblm-secondary-index-contract.md`.
+
+
+## Stage880 — Persistent index catalog
+
+Stage880 adds the versioned `__flat_dblm_index_catalog_v1` DBI and Native APIs `dblm.indexDefine`, `dblm.indexDrop` and `dblm.indexList`. Definitions persist across close/reopen and are validated on read. Index entries, backfill, write maintenance and lookup are explicitly deferred until they can be delivered atomically. See `stage880-dblm-index-catalog.md`.

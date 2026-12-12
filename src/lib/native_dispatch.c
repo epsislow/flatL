@@ -53,6 +53,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_CURSOR_KEY) return flat_native_dblm_cursor_key(ctx);
     if (id == FLAT_NATIVE_DBLM_CURSOR_VALUE) return flat_native_dblm_cursor_value(ctx);
     if (id == FLAT_NATIVE_DBLM_FIND) return flat_native_dblm_find(ctx);
+    if (id == FLAT_NATIVE_DBLM_INDEX_DEFINE) return flat_native_dblm_index_define(ctx);
+    if (id == FLAT_NATIVE_DBLM_INDEX_DROP) return flat_native_dblm_index_drop(ctx);
+    if (id == FLAT_NATIVE_DBLM_INDEX_LIST) return flat_native_dblm_index_list(ctx);
 
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);

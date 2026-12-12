@@ -9,6 +9,9 @@
 #define FLAT_DBLM_PATH_MAX 1024
 #define FLAT_DBLM_MAX_TRANSACTIONS 32
 #define FLAT_DBLM_MAX_CURSORS 64
+#define FLAT_DBLM_MAX_INDEXES 32
+#define FLAT_DBLM_INDEX_NAME_MAX 48
+#define FLAT_DBLM_INDEX_PATH_MAX 256
 #define FLAT_DBLM_TX_HANDLE_BIT UINT32_C(0x80000000)
 #define FLAT_DBLM_CURSOR_HANDLE_BIT UINT32_C(0x40000000)
 
@@ -21,6 +24,12 @@ typedef enum FlatDblmSelectorKind {
 
 typedef int (*FlatDblmScanCallback)(const void *key, size_t key_len,
                                     const void *value, size_t value_len, void *user);
+
+typedef struct FlatDblmIndexDef {
+    char name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+    int unique;
+} FlatDblmIndexDef;
 
 typedef struct FlatDblmEntry {
     uint32_t id;
@@ -105,6 +114,16 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,
+                           const char *name, size_t name_len,
+                           const char *path, size_t path_len, int unique,
+                           char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
+                         const char *name, size_t name_len, int *out_dropped,
+                         char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
+                         FlatDblmIndexDef *out, size_t capacity, size_t *out_count,
+                         char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                    FlatDblmSelectorKind selector_kind,
                    const void *start, size_t start_len,

@@ -1,0 +1,28 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexDefine(db, 'by_stock', 'stock')
+  dblm.set(db, 'record/1', '{"profile":{"email":"a@example.test"},"stock":1}')
+  dblm.count(db) == 1
+  found = dblm.find(db, '*', '$.stock >= 1', 10, 0)
+  io.outln(found)
+  io.outln(dblm.indexList(db))
+  dblm.close(db)
+
+  db = dblm.open('store')
+  defs = dblm.indexList(db)
+  dblm.count(db) == 1
+  cur = dblm.cursor(db)
+  dblm.first(cur) == true
+  dblm.cursorKey(cur) == 'record/1'
+  dblm.cursorClose(cur)
+  io.outln(defs)
+  dropped = dblm.indexDrop(db, 'by_email')
+  missing = dblm.indexDrop(db, 'by_email')
+  io.outln(dropped)
+  io.outln(missing)
+  io.outln(dblm.indexList(db))
+  dblm.close(db)
+  io.outln('dblm-index-catalog-ok')
+  OK

@@ -5524,3 +5524,14 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Updated the Stage861 roadmap, Native DBLM reference and plans index. No runtime source or test behavior changed in this design-only archive.
 - Validation: `make docs jwt=0 tls=0` and documentation consistency checks.
 - See [Stage879 DBLM secondary-index contract](stage879-dblm-secondary-index-contract.md).
+
+
+## Archive 880 — DBLM Persistent Index Catalog
+
+- Added the reserved named DBI `__flat_dblm_index_catalog_v1` and configured capacity for up to 64 named DBIs before environment open. The LMDB descriptor record is hidden from primary KV reads/writes, cursors, scans and counts. The catalog is separate from the primary default DBI and is closed with the shared environment.
+- Added `dblm.indexDefine(db, name, jsonPath, unique?)`, `dblm.indexDrop(db, name)` and `dblm.indexList(db)`. Definitions persist across close/reopen (maximum 32); list returns deterministic `{name,path,unique}` objects.
+- Validated names and the initial simple dot-path grammar. Duplicate definitions fail rather than overwrite; malformed catalog records fail closed. Schema operations use their own write transaction and reject a nested same-thread explicit writer.
+- This stage stores schema metadata only. It does not create per-index data DBIs, backfill, maintain writes or expose lookup. The next implementation stage must add backfill and `set`/`del` maintenance together before index reads are made available.
+- Added tests `dblm[28-31]` for catalog persistence/list/drop, invalid definitions, duplicate definitions and active-writer guard.
+- Validation: Native build passed; focused DBLM `dblm[1-5,7-32]` passed 31/31; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM source is in the WASM source list. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
+- See [Stage880 DBLM index catalog](stage880-dblm-index-catalog.md).

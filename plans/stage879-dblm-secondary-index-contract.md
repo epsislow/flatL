@@ -18,12 +18,17 @@ The following signatures are the proposed contract for the implementation stage:
 
 | Function | Signature | Contract |
 |---|---|---|
-| `dblm.indexCreate` | `dblm.indexCreate(db, name, jsonPath, unique?)` | Create an index and populate it from existing primary records. Returns `true`; rejects an existing name. `unique` defaults to `false`. |
-| `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Drop the named index and its metadata. Returns `true`; returns `false` when the name does not exist. |
-| `dblm.indexList` | `dblm.indexList(db)` | Return index definitions in deterministic name order. |
-| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Exact lookup by one scalar value; returns primary keys in LMDB byte order. This is a direct index API, not JSON_QUERY planner integration. |
+The API is being delivered incrementally. Stage880 implements the definition catalog (`indexDefine`, `indexDrop`, `indexList`) only. Materialized index creation/backfill, write maintenance and exact lookup follow in a later stage; a definition is not query-ready.
 
-Creation/drop are schema operations on a DB handle, not operations on an already-open transaction handle. Lookup accepts either a DB or transaction handle and observes that transaction's snapshot. `limit`/`offset` follow the non-negative pagination rules used by `dblm.find`; a zero limit returns an empty list.
+| Function | Signature | Contract |
+|---|---|---|
+| `dblm.indexDefine` | `dblm.indexDefine(db, name, jsonPath, unique?)` | Persist an index definition; reject an existing name. `unique` defaults to `false`. |
+| `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Remove a definition; return `false` when the name does not exist. |
+| `dblm.indexList` | `dblm.indexList(db)` | Return definitions in deterministic name order. |
+| `dblm.indexBuild` | `dblm.indexBuild(db, name)` | Future operation to backfill a previously defined index and mark it query-ready atomically. |
+| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Future exact lookup by one scalar value; returns primary keys in LMDB byte order. |
+
+Schema definition/drop are operations on a DB handle, not an already-open transaction handle. Future lookup accepts either a DB or transaction handle and observes that transaction's snapshot. `limit`/`offset` follow the non-negative pagination rules used by `dblm.find`; a zero limit returns an empty list.
 
 ## JSON path contract (initial version)
 
@@ -45,12 +50,12 @@ Creation/drop are schema operations on a DB handle, not operations on an already
 
 ## Lifecycle and consistency
 
-- `indexCreate` backfills existing primary records and publishes the catalog entry atomically. If extraction, uniqueness validation, LMDB insertion or commit fails, neither a partial index nor a visible catalog entry may remain.
+- `indexBuild` backfills existing primary records for a persisted `indexDefine` definition and publishes the READY state atomically. If extraction, uniqueness validation, LMDB insertion or commit fails, no partial index may be exposed as ready.
 - `set` reads the old primary value, removes its prior extracted index entry (if any), extracts the new value and inserts the new entry before committing the primary replacement.
 - `del` removes the old extracted index entry and primary record in one transaction. Deleting a missing primary key remains a no-op and must not alter an index.
 - A non-JSON or unsupported JSON value is a valid primary KV value; it simply has no entry in any JSON-path index.
 - If a unique index rejects an update, the primary value and all index entries remain unchanged.
-- Dropping an index affects only derived index data and metadata; it never deletes primary records.
+- `indexDrop` removes derived index data and definition metadata; it never deletes primary records.
 - Rebuild is expected to be atomic. If future scale requirements require chunked online rebuild, that must introduce an explicit BUILDING state and write-capture protocol rather than exposing a partially populated index as ready.
 
 ## Transaction behavior
@@ -77,13 +82,11 @@ Creation/drop are schema operations on a DB handle, not operations on an already
 - Online/chunked rebuild and background index maintenance.
 - FLEditor IndexedDB persistence/export changes.
 
-## Stage880 implementation sequence
+## Stage880 and follow-up sequence
 
-1. Add versioned catalog metadata and safe named-DBI lifecycle.
-2. Implement typed scalar extraction/encoding and a single canonical numeric encoding path.
-3. Implement create/backfill/list/drop with atomic catalog publication.
-4. Add focused tests for persistence, duplicate values, unique conflicts, unsupported JSON values, malformed metadata and rollback.
-5. In a subsequent stage, integrate index maintenance into all primary writes and add lookup. Do not expose a partially maintained index as query-ready.
+1. Stage880 adds a versioned persistent catalog and definition CRUD only. Definitions are explicitly not query-ready.
+2. The next implementation stage adds typed scalar extraction/encoding, named index DBIs, atomic backfill/READY publication and write maintenance in the same transaction as primary `set`/`del` operations.
+3. A later stage adds exact index lookup and only then considers JSON_QUERY planner integration.
 
 ## Acceptance for this stage
 

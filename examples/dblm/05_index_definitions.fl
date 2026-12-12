@@ -1,0 +1,11 @@
+# DBLM index definitions are persistent schema metadata.
+# Stage880 does not materialize or query index entries yet.
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexDefine(db, 'by_status', 'status', false)
+  io.outln(dblm.indexList(db))
+  dblm.indexDrop(db, 'by_status')
+  dblm.close(db)
+  OK

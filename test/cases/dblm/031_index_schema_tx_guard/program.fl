@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  tx = dblm.begin(db, 'write')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  OK

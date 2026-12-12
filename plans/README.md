@@ -407,3 +407,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage878 — DBLM key selectors and JSON_QUERY](stage878-dblm-query-selectors.md): adds exact/prefix/range/all selectors, `dblm.find()` pagination and filtered `dblm.count()` using the shared JSON_QUERY evaluator.
 
 - [Stage879 — DBLM secondary-index contract](stage879-dblm-secondary-index-contract.md): specifies the opt-in JSON-path index API, typed scalar encoding, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill and primary/index transaction consistency.
+
+- [Stage880 — DBLM persistent index catalog](stage880-dblm-index-catalog.md): adds versioned persistent index definitions and Native define/drop/list APIs; materialized entries and write maintenance are deferred until they can be made atomic.

@@ -684,3 +684,100 @@ static int dblm_native_cursor_get(FlatNativeCtx *ctx, int want_key) {
 
 int flat_native_dblm_cursor_key(FlatNativeCtx *ctx) { return dblm_native_cursor_get(ctx, 1); }
 int flat_native_dblm_cursor_value(FlatNativeCtx *ctx) { return dblm_native_cursor_get(ctx, 0); }
+
+
+int flat_native_dblm_index_define(FlatNativeCtx *ctx) {
+    char buf[1024], *args[4], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+    int argc, code = 0, unique = 0;
+    uint32_t id;
+    FlatValue flag;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 4, &argc) != 0 ||
+        (argc != 3 && argc != 4) || dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0 ||
+        dblm_parse_text_arg(ctx, args[2], path, sizeof(path)) != 0)
+        return dblm_fail(ctx, "dblm.indexDefine.args");
+    if (argc == 4) {
+        if (flat_native_parse_expr(ctx, args[3], &flag) != 0 || flag.tag != VAL_BOOL)
+            return dblm_fail(ctx, "dblm.indexDefine.unique");
+        unique = flag.u.boolean ? 1 : 0;
+    }
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_define(ctx->dblm, id, name, strlen(name), path, strlen(path), unique,
+                               ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexDefine.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_index_drop(FlatNativeCtx *ctx) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0, dropped = 0;
+    uint32_t id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, "dblm.indexDrop.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_drop(ctx->dblm, id, name, strlen(name), &dropped,
+                             ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexDrop.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, dropped);
+}
+
+int flat_native_dblm_index_list(FlatNativeCtx *ctx) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    FlatValue items[FLAT_DBLM_MAX_INDEXES];
+    char keys[3][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    size_t count = 0, i;
+    uint32_t list_id;
+    uint32_t id;
+    char buf[256], *args[1];
+    int argc, code = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 1, &argc) != 0 || argc != 1 ||
+        dblm_parse_id(ctx, args[0], &id) != 0)
+        return dblm_fail(ctx, "dblm.indexList.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_list(ctx->dblm, id, defs, FLAT_DBLM_MAX_INDEXES, &count,
+                             ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexList.failed", code);
+    snprintf(keys[0], sizeof(keys[0]), "name");
+    snprintf(keys[1], sizeof(keys[1]), "path");
+    snprintf(keys[2], sizeof(keys[2]), "unique");
+    for (i = 0; i < count; ++i) {
+        FlatValue values[3], object;
+        uint32_t object_id, path_ref;
+        if (flat_value_set_str_inline(&values[0], defs[i].name, strlen(defs[i].name)) != 0)
+            goto memory_fail;
+        if (strlen(defs[i].path) <= FLAT_INLINE_STR_MAX) {
+            if (flat_value_set_str_inline(&values[1], defs[i].path, strlen(defs[i].path)) != 0)
+                goto memory_fail;
+        } else {
+            if (flat_pool_alloc_copy(ctx->pool, defs[i].path, strlen(defs[i].path), &path_ref) != 0 ||
+                flat_value_set_str_ref(&values[1], path_ref) != 0)
+                goto memory_fail;
+        }
+        if (flat_value_set_bool(&values[2], defs[i].unique) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
+                           values, 3, &object_id) != 0 ||
+            flat_value_set_object(&object, object_id) != 0)
+            goto memory_fail;
+        flat_value_retain(ctx->coll, ctx->pool, &object);
+        items[i] = object;
+    }
+    if (flat_list_build(ctx->coll, ctx->pool, items, (int)count, &list_id) != 0)
+        goto memory_fail;
+    for (i = 0; i < count; ++i) flat_value_release(ctx->coll, ctx->pool, &items[i]);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_list(ctx->out, list_id);
+memory_fail:
+    while (i > 0) { --i; flat_value_release(ctx->coll, ctx->pool, &items[i]); }
+    return dblm_fail(ctx, "dblm.indexList.memory");
+}

@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, '__flat_dblm_index_catalog_v1', 'corrupt')
+  OK

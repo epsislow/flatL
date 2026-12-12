@@ -194,19 +194,32 @@ make -f Makefile.wasm dblm=0
 
 The current WASM build compiles the same LMDB implementation. FLEditor-specific IndexedDB persistence/export for LMDB environment directories is a separate follow-up; this module does not classify LMDB files as SQLite project assets.
 
-## Secondary indexes (planned)
+## Secondary index definitions
 
-The secondary-index contract is specified, but the APIs below are not implemented yet. The initial design is opt-in and supports one nested JSON object property path with STRING, NUMBER or BOOL leaf values. Missing properties, `null`, objects, arrays, malformed JSON and arbitrary binary values do not produce index entries. Non-unique indexes allow multiple primary keys for one typed value; unique indexes reject conflicting writes.
+Stage880 adds a persistent catalog for opt-in JSON-path index definitions. These APIs register schema metadata only; they do **not** create index entries, backfill records, or accelerate queries yet. Do not treat a definition as query-ready until a later stage adds materialization and atomic write maintenance.
 
-Proposed API:
+| Function | Signature | Returns | Behavior |
+|---|---|---|---|
+| `dblm.indexDefine` | `dblm.indexDefine(db, name, jsonPath, unique?)` | BOOL | Persist a new definition. `unique` defaults to `false`; duplicate names are rejected. |
+| `dblm.indexDrop` | `dblm.indexDrop(db, name)` | BOOL | Remove a definition; returns `false` if it does not exist. |
+| `dblm.indexList` | `dblm.indexList(db)` | LIST | Return `{name,path,unique}` objects ordered by name. |
 
-| Function | Proposed signature | Purpose |
-|---|---|---|
-| `dblm.indexCreate` | `dblm.indexCreate(db, name, jsonPath, unique?)` | Create and backfill an index atomically. |
-| `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Remove derived index data and metadata, not primary records. |
-| `dblm.indexList` | `dblm.indexList(db)` | List registered definitions. |
-| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Exact typed-value lookup returning primary keys. |
+The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 
-Index entries are derived data stored in separate named LMDB DBIs. Every future primary write must update the primary record and all affected index entries in the same LMDB write transaction. Index creation must backfill and publish metadata atomically. These APIs are design targets, not available calls in the current build. Automatic JSON_QUERY planner acceleration, array/multi-value indexes, compound indexes and online rebuild are out of scope for the first implementation.
+Definitions are stored in the reserved named DBI `__flat_dblm_index_catalog_v1`, separate from primary records. The catalog format is versioned and validated when listed. Definitions persist across environment close/reopen and are shared by handles for the same environment. The internal LMDB named-DBI descriptor is reserved and hidden from primary KV reads, writes, cursors, scans and counts. Schema operations require a DB handle and use their own write transaction; they reject a nested same-thread explicit writer with `dblm.index.write_active`.
 
-See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md). The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration. Additional named DBIs and FLEditor IndexedDB persistence/export remain separate follow-up work.
+```flat
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexDefine(db, 'by_status', 'status')
+  io.outln(dblm.indexList(db))
+  dblm.indexDrop(db, 'by_status')
+  dblm.close(db)
+  OK
+```
+
+The current stage does not create per-index DBIs, backfill existing records, maintain index entries on `set`/`del`, or expose `indexLookup`. Those operations must be implemented together before any index reads are exposed. Automatic JSON_QUERY planner acceleration, array/multi-value indexes, compound indexes and online rebuild remain later work.
+
+See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md) and [Stage880 — DBLM Persistent Index Catalog](../../plans/stage880-dblm-index-catalog.md). The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration. FLEditor IndexedDB persistence/export remains separate follow-up work.
