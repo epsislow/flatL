@@ -1,0 +1,59 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k1', '{"status":"active","country":"RO","tier":"silver","region":"NA"}')
+  dblm.set(db, 'k2', '{"status":"active","country":"US","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k3', '{"status":"idle","country":"RO","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k4', '{"status":"idle","country":"US","tier":"gold","region":"EU"}')
+  dblm.set(db, 'k5', '{"status":"active","country":"US","tier":"silver","region":"EU"}')
+  dblm.set(db, 'k6', '{"status":"idle","country":"RO","tier":"gold","region":"NA"}')
+  dblm.set(db, 'k7', '{"status":"idle","country":"US","tier":"silver","region":"NA"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+  dblm.indexDefine(db, 'by_tier', 'tier')
+  dblm.indexBuild(db, 'by_tier')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+
+  q = '(($.status = "active" or $.country = "RO") and ($.tier = "gold" or $.region = "EU"))'
+  analysis = dblm.explainAnalyze(db, '*', q)
+  analysis.plan == 'linear_index_plan'
+  analysis.reason == 'cost_based_linear_plan'
+  analysis.rootSlot == 6
+  analysis.estimatedCount == 4
+  analysis.actualCount == 4
+  list.len(analysis.operations) == 7
+  list.get(analysis.operations, 0).op == 'index_scan'
+  list.get(analysis.operations, 0).actualCount == 3
+  list.get(analysis.operations, 1).actualCount == 3
+  list.get(analysis.operations, 2).op == 'union'
+  list.get(analysis.operations, 2).left == 0
+  list.get(analysis.operations, 2).right == 1
+  list.get(analysis.operations, 2).actualCount == 5
+  list.get(analysis.operations, 5).op == 'union'
+  list.get(analysis.operations, 5).actualCount == 5
+  list.get(analysis.operations, 6).op == 'intersection'
+  list.get(analysis.operations, 6).actualCount == 4
+  list.get(analysis.operations, 6).left == 2
+  list.get(analysis.operations, 6).right == 5
+  analysis.execution.recordsFetched == 4
+  analysis.execution.recordsEvaluated == 4
+  analysis.execution.recordsMatched == 4
+  analysis.execution.fallback == false
+
+  scan_analysis = dblm.explainAnalyze(db, '*', '$.status len > 0')
+  scan_analysis.plan == 'primary_scan'
+  scan_analysis.rootSlot == -1
+  scan_analysis.estimatedCount == -1
+  scan_analysis.actualCount == 7
+  list.len(scan_analysis.operations) == 0
+  scan_analysis.execution.recordsFetched == 7
+  scan_analysis.execution.recordsEvaluated == 7
+  scan_analysis.execution.recordsMatched == 7
+  scan_analysis.execution.fallback == false
+
+  io.outln('dblm-explain-analyze-ok')
+  dblm.close(db)

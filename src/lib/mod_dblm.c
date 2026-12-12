@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 static int dblm_fail(FlatNativeCtx *ctx, const char *reason) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
@@ -327,7 +328,17 @@ typedef struct DblmQueryState {
     FlatValue *items;
     int item_count;
     int item_capacity;
+    uint64_t records_fetched;
+    uint64_t records_evaluated;
 } DblmQueryState;
+
+typedef struct DblmLinearMetrics {
+    int64_t actual_counts[256];
+    uint64_t records_fetched;
+    uint64_t records_evaluated;
+    uint64_t records_matched;
+    int fallback;
+} DblmLinearMetrics;
 
 static int dblm_selector_decode(const char *src, size_t len, char *out,
                                 size_t cap, size_t *out_len) {
@@ -436,7 +447,9 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
     FlatNativeCtx *ctx = state->ctx;
     int matched = 0;
     if (state->index_candidates && !dblm_selector_matches(state->selector, key, key_len)) return 0;
+    if (!state->index_candidates) state->records_fetched++;
     if (!state->count_only && state->limit == 0) return 1;
+    state->records_evaluated++;
     {
         int query_rc = flat_json_query_match(ctx, state->plan, value, value_len, &matched);
         if (query_rc == -2) {
@@ -1012,7 +1025,8 @@ static int dblm_linear_set_intersection(DblmQueryCandidateSet *out,
 /* 1=handled, 0=use safe primary scan, -1=database/runtime failure. */
 static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
                                       const void *query, DblmQueryState *state,
-                                      const DblmQuerySelector *selector) {
+                                      const DblmQuerySelector *selector,
+                                      DblmLinearMetrics *metrics) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     DblmLinearPlan plan;
     DblmQueryCandidateSet slots[256];
@@ -1024,6 +1038,10 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     uint64_t total_records = 0, ignored = 0;
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(slots, 0, sizeof(slots));
+    if (metrics) {
+        memset(metrics, 0, sizeof(*metrics));
+        for (i = 0; i < 256; ++i) metrics->actual_counts[i] = -1;
+    }
     ctx->panic_detail[0] = '\0';
     if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
                         tx_err, sizeof(tx_err), &code) == 0) owned_tx = 1;
@@ -1069,6 +1087,7 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     if (root_slot < 0 ||
         (plan.ops[root_slot].kind == DBLM_LINEAR_INDEX_SCAN &&
          plan.ops[root_slot].estimated_count == 0)) {
+        if (metrics && root_slot >= 0) metrics->actual_counts[root_slot] = 0;
         state->selector = selector; state->index_candidates = 1;
         rc = 1; goto linear_done;
     }
@@ -1110,6 +1129,7 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
             dblm_query_candidates_free(left_set);
             dblm_query_candidates_free(right_set);
         }
+        if (metrics) metrics->actual_counts[i] = (uint64_t)out->count;
         if (dblm_linear_live_bytes(slots, plan.count) > DBLM_QUERY_MAX_LINEAR_PLAN_BYTES) {
             fallback = 1; goto linear_done;
         }
@@ -1126,6 +1146,7 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
                 &value, ctx->pool, &found, ctx->panic_detail,
                 sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto linear_done; }
         if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
+        state->records_fetched++;
         cb = dblm_query_scan_item(dblm_query_candidate_key(&slots[root_slot], candidate),
                                   candidate->key_len, bytes, len, state);
         if (cb < 0) { rc = -1; goto linear_done; }
@@ -1133,6 +1154,12 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     }
     rc = 1;
 linear_done:
+    if (metrics) {
+        metrics->records_fetched = state->records_fetched;
+        metrics->records_evaluated = state->records_evaluated;
+        metrics->records_matched = state->matched;
+        metrics->fallback = fallback;
+    }
     if (owned_tx) {
         if (rc < 0 || fallback) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
         else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
@@ -1251,6 +1278,7 @@ static int dblm_query_try_union(FlatNativeCtx *ctx, uint32_t id, const void *pla
                 candidates.items[i].key_len, &value, ctx->pool, &found,
                 ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto union_done; }
         if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
+        state->records_fetched++;
         cb = dblm_query_scan_item(dblm_query_candidate_key(&candidates, &candidates.items[i]),
                                   candidates.items[i].key_len, bytes, len, state);
         if (cb < 0) { rc = -1; goto union_done; }
@@ -1289,7 +1317,7 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     DblmQueryCandidateSet candidates;
     memset(&candidates, 0, sizeof(candidates));
     {
-        int linear_rc = dblm_query_try_linear_plan(ctx, id, plan, state, selector);
+        int linear_rc = dblm_query_try_linear_plan(ctx, id, plan, state, selector, NULL);
         if (linear_rc != 0) return linear_rc;
     }
     hint_count = flat_json_query_index_hint_count(plan);
@@ -2037,6 +2065,199 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
     if (failed) return dblm_fail(ctx,"dblm.explain.memory");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_object(ctx->out,object_id);
+}
+
+
+static uint64_t dblm_explain_now_us(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
+    char buf[8192], *args[3], selector_text[512], query_text[4096];
+    const void *selector_bytes;
+    size_t selector_len, i, def_count = 0;
+    FlatValue selector_value, object_value, indexes_value, operations_value, execution_value;
+    FlatValue index_items[256], operation_items[256];
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    DblmQuerySelector selector;
+    DblmLinearPlan plan;
+    DblmQueryState state;
+    DblmLinearMetrics metrics;
+    void *query = NULL;
+    uint32_t id, tx_id = 0, query_id = 0, indexes_list = 0, operations_list = 0, object_id = 0;
+    int argc, code = 0, owned_tx = 0, failed = 0, root_slot = -1, optimized = 0;
+    uint64_t total_records = 0, started, elapsed;
+    double estimated = -1.0;
+    char tx_err[128] = {0}, reason[64] = "no_safe_index_plan";
+    const char *plan_name = "primary_scan";
+    char object_keys[8][FLAT_OBJ_KEY_MAX + 1] = {
+        {"plan"}, {"reason"}, {"indexes"}, {"operations"},
+        {"estimatedCount"}, {"rootSlot"}, {"actualCount"}, {"execution"}
+    };
+    memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
+    memset(&state, 0, sizeof(state));
+    memset(&metrics, 0, sizeof(metrics));
+    memset(&indexes_value, 0, sizeof(indexes_value));
+    memset(&operations_value, 0, sizeof(operations_value));
+    memset(&execution_value, 0, sizeof(execution_value));
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 3, &argc) != 0 || argc != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        flat_native_parse_expr(ctx, args[1], &selector_value) != 0 ||
+        dblm_value_view(ctx, &selector_value, &selector_bytes, &selector_len) != 0 ||
+        !selector_len || selector_len >= sizeof(selector_text) || memchr(selector_bytes, 0, selector_len) != NULL ||
+        dblm_parse_text_arg(ctx, args[2], query_text, sizeof(query_text)) != 0)
+        return dblm_fail(ctx, "dblm.explainAnalyze.args");
+    memcpy(selector_text, selector_bytes, selector_len); selector_text[selector_len] = '\0';
+    if (dblm_parse_selector(selector_text, &selector) != 0) return dblm_fail(ctx, "dblm.selector.invalid");
+    query = flat_json_query_compile(query_text);
+    if (!query) return dblm_fail(ctx, "dblm.query.invalid");
+
+    /* Build the same lowered linear instruction stream and estimates as explain(). */
+    ctx->panic_detail[0] = '\0';
+    if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
+            tx_err, sizeof(tx_err), &code) == 0) owned_tx = 1;
+    else tx_id = id;
+    query_id = tx_id;
+    if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
+            FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) == 0 &&
+        dblm_linear_plan_node(ctx, tx_id, query, defs, def_count, 0,
+            &plan, flat_json_query_root_node(query), 0, &root_slot)) {
+        int composite = 0;
+        for (i = 0; i < plan.count; ++i)
+            if (plan.ops[i].kind != DBLM_LINEAR_INDEX_SCAN) composite = 1;
+        if (composite && flat_dblm_count(ctx->dblm, tx_id, dblm_task_id(ctx),
+                &total_records, ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            plan.count = 0; root_slot = -1;
+        } else {
+            for (i = 0; i < plan.count; ++i) {
+                DblmLinearOp *op = &plan.ops[i];
+                if (op->kind != DBLM_LINEAR_INDEX_SCAN) {
+                    op->estimated_count = dblm_linear_estimate_binary(op->kind,
+                        plan.ops[op->left_slot].estimated_count,
+                        plan.ops[op->right_slot].estimated_count, total_records);
+                    if (op->kind == DBLM_LINEAR_INTERSECTION &&
+                        plan.ops[op->left_slot].estimated_count > plan.ops[op->right_slot].estimated_count) {
+                        int swap = op->left_slot; op->left_slot = op->right_slot; op->right_slot = swap;
+                    }
+                }
+            }
+            plan.root_slot = root_slot;
+            if (plan.count && root_slot >= 0) {
+                estimated = (double)plan.ops[root_slot].estimated_count;
+                plan_name = "linear_index_plan";
+                snprintf(reason, sizeof(reason), "cost_based_linear_plan");
+            }
+        }
+    }
+    state.ctx = ctx; state.plan = query; state.count_only = 1; state.selector = &selector;
+    started = dblm_explain_now_us();
+    /* Keep the planning snapshot open through execution. The shared executor
+     * receives the explicit transaction handle and therefore reuses it. */
+    optimized = dblm_query_try_linear_plan(ctx, query_id, query, &state, &selector, &metrics);
+    if (optimized < 0) {
+        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        dblm_linear_plan_free(&plan); flat_json_query_free(query);
+        return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
+    }
+    if (optimized == 0) {
+        /* A primary scan is the normal plan when no safe index program exists;
+         * mark fallback only when an indexed program was actually abandoned. */
+        metrics.fallback = plan.count != 0;
+        state.index_candidates = 0;
+        if (flat_dblm_scan(ctx->dblm, query_id, dblm_task_id(ctx), selector.kind,
+                selector.start, selector.start_len, selector.end, selector.end_len,
+                dblm_query_scan_item, &state, ctx->panic_detail,
+                sizeof(ctx->panic_detail), &code) != 0) {
+            if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+            dblm_linear_plan_free(&plan); flat_json_query_free(query);
+            return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
+        }
+    }
+    if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+    elapsed = dblm_explain_now_us() - started;
+    metrics.records_fetched = state.records_fetched;
+    metrics.records_evaluated = state.records_evaluated;
+    metrics.records_matched = state.matched;
+    if (metrics.fallback && strcmp(plan_name, "primary_scan") != 0)
+        snprintf(reason, sizeof(reason), "linear_plan_fallback_to_primary_scan");
+
+    /* Compatibility index list: one entry for each index-scan instruction. */
+    {
+        int n = 0;
+        char keys[4][FLAT_OBJ_KEY_MAX + 1] = {{"name"},{"path"},{"estimate"},{"order"}};
+        for (i = 0; i < plan.count && n < 256; ++i) if (plan.ops[i].kind == DBLM_LINEAR_INDEX_SCAN) {
+            FlatValue v[4], item;
+            if (dblm_explain_set_text(ctx, &v[0], plan.ops[i].index_name) != 0 ||
+                dblm_explain_set_text(ctx, &v[1], plan.ops[i].path) != 0 ||
+                flat_value_set_number(&v[2], (double)plan.ops[i].estimated_count) != 0 ||
+                flat_value_set_number(&v[3], (double)n) != 0 ||
+                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 4, &object_id) != 0 ||
+                flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
+            flat_value_retain(ctx->coll, ctx->pool, &item); index_items[n++] = item;
+        }
+        if (!failed && flat_list_build(ctx->coll, ctx->pool, index_items, n, &indexes_list) != 0) failed = 1;
+        for (i = 0; i < (size_t)n && !failed; ++i) flat_value_release(ctx->coll, ctx->pool, &index_items[i]);
+    }
+    if (!failed && flat_value_set_list(&indexes_value, indexes_list) == 0) flat_value_retain(ctx->coll, ctx->pool, &indexes_value); else failed = 1;
+
+    if (!failed) {
+        char keys[8][FLAT_OBJ_KEY_MAX + 1] = {{"op"},{"slot"},{"left"},{"right"},{"index"},{"path"},{"estimate"},{"actualCount"}};
+        for (i = 0; i < plan.count; ++i) {
+            DblmLinearOp *op = &plan.ops[i]; FlatValue v[8], item;
+            const char *name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" : op->kind == DBLM_LINEAR_UNION ? "union" : "intersection";
+            if (dblm_explain_set_text(ctx, &v[0], name) != 0 ||
+                flat_value_set_number(&v[1], (double)i) != 0 ||
+                flat_value_set_number(&v[2], (double)op->left_slot) != 0 ||
+                flat_value_set_number(&v[3], (double)op->right_slot) != 0 ||
+                dblm_explain_set_text(ctx, &v[4], op->index_name) != 0 ||
+                dblm_explain_set_text(ctx, &v[5], op->path) != 0 ||
+                flat_value_set_number(&v[6], (double)op->estimated_count) != 0 ||
+                flat_value_set_number(&v[7], (double)metrics.actual_counts[i]) != 0 ||
+                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 8, &object_id) != 0 ||
+                flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
+            flat_value_retain(ctx->coll, ctx->pool, &item); operation_items[i] = item;
+        }
+        if (!failed && flat_list_build(ctx->coll, ctx->pool, operation_items, (int)plan.count, &operations_list) != 0) failed = 1;
+        for (i = 0; i < plan.count && !failed; ++i) flat_value_release(ctx->coll, ctx->pool, &operation_items[i]);
+    }
+    if (!failed && flat_value_set_list(&operations_value, operations_list) == 0) flat_value_retain(ctx->coll, ctx->pool, &operations_value); else failed = 1;
+
+    if (!failed) {
+        char ek[5][FLAT_OBJ_KEY_MAX + 1] = {{"elapsedUs"},{"recordsFetched"},{"recordsEvaluated"},{"recordsMatched"},{"fallback"}};
+        FlatValue ev[5];
+        if (flat_value_set_number(&ev[0], (double)elapsed) != 0 ||
+            flat_value_set_number(&ev[1], (double)metrics.records_fetched) != 0 ||
+            flat_value_set_number(&ev[2], (double)metrics.records_evaluated) != 0 ||
+            flat_value_set_number(&ev[3], (double)metrics.records_matched) != 0 ||
+            flat_value_set_bool(&ev[4], metrics.fallback) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])ek, ev, 5, &object_id) != 0 ||
+            flat_value_set_object(&execution_value, object_id) != 0) failed = 1;
+        else flat_value_retain(ctx->coll, ctx->pool, &execution_value);
+    }
+    if (!failed) {
+        FlatValue v[8];
+        if (dblm_explain_set_text(ctx, &v[0], plan_name) != 0 ||
+            dblm_explain_set_text(ctx, &v[1], reason) != 0 ||
+            (v[2] = indexes_value, 0) || (v[3] = operations_value, 0) ||
+            flat_value_set_number(&v[4], estimated) != 0 ||
+            flat_value_set_number(&v[5], (double)root_slot) != 0 ||
+            flat_value_set_number(&v[6], (double)metrics.records_matched) != 0 ||
+            (v[7] = execution_value, 0) ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys, v, 8, &object_id) != 0 ||
+            flat_value_set_object(&object_value, object_id) != 0) failed = 1;
+    }
+    if (indexes_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &indexes_value);
+    if (operations_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &operations_value);
+    if (execution_value.tag == VAL_OBJECT) flat_value_release(ctx->coll, ctx->pool, &execution_value);
+    dblm_linear_plan_free(&plan); flat_json_query_free(query);
+    if (failed) return dblm_fail(ctx, "dblm.explainAnalyze.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out, object_id);
 }
 
 

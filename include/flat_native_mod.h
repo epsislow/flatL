@@ -593,4 +593,5 @@ int flat_native_dblm_index_lookup_prefix(FlatNativeCtx *ctx);
 int flat_native_dblm_index_lookup_range(FlatNativeCtx *ctx);
 int flat_native_dblm_index_check(FlatNativeCtx *ctx);
 int flat_native_dblm_explain(FlatNativeCtx *ctx);
+int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx);
 

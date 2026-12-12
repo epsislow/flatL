@@ -349,6 +349,39 @@ record totals use the caller's snapshot when supplied.
 
 Example: `examples/dblm/12_query_planner_explain_api.fl`. The union planner is demonstrated in `examples/dblm/17_index_union_planner.fl`; `dblm.explain()` reports `multi_index_union` for a supported indexed OR expression.
 
+### EXPLAIN ANALYZE
+
+`dblm.explainAnalyze(dbOrTransaction, keysSelector, query)` executes the query
+once and returns one JSON object. It never returns matching records or keys;
+`dblm.find()` and filtered `dblm.count()` remain the APIs for query results.
+The object keeps the planner summary fields and adds `rootSlot`, `actualCount`,
+and `execution` measurements. `actualCount` is the number of records that
+passed the complete JSON_QUERY evaluator.
+
+Every item in `operations` has the same `op`, `slot`, `left`, `right`, `index`,
+`path`, and `estimate` fields as `dblm.explain()`, plus `actualCount`. For an
+`index_scan`, this is the number of posting keys materialized; for `union` and
+`intersection`, it is the number of distinct candidate keys produced in that
+slot. The `left` and `right` fields identify the input slots, and `slot`
+identifies the output. `rootSlot` identifies the final candidate slot, or `-1`
+when no indexed plan is available.
+
+The `execution` object contains `elapsedUs`, `recordsFetched`,
+`recordsEvaluated`, `recordsMatched`, and `fallback`. `recordsFetched` counts
+primary records fetched for candidate verification (or records visited by a
+primary scan); `recordsEvaluated` counts calls to the full JSON_QUERY evaluator;
+`recordsMatched` is the final match count. `fallback` is true only when an
+indexed candidate program was abandoned and execution continued with a primary
+scan. A primary scan selected normally is not reported as a fallback.
+
+The operation-level `actualCount` values describe candidate-set sizes, not
+final query matches; residual predicates may reduce the final `actualCount`. An
+operation not reached because execution fell back reports `-1` for `actualCount`.
+The API measures the query execution path and does not execute the query a
+second time to gather statistics. For a DB handle, it holds one read snapshot
+through planning and execution; an explicit transaction uses the caller’s
+snapshot. Example: `examples/dblm/20_query_planner_explain_analyze.fl`.
+
 ### Secondary-index integrity check
 
 `dblm.indexCheck(dbOrTransaction, name)` validates one READY secondary index without modifying it. It runs both sides of the comparison in one LMDB snapshot: it scans primary records and verifies that every supported scalar has its exact typed posting, then scans the index and verifies that every posting points to an existing primary record whose current JSON value still produces that indexed key. Invalid JSON and missing/unsupported paths are consistently treated as non-indexed values, matching index build and write maintenance.

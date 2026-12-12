@@ -1,0 +1,16 @@
+use native dblm
+#main
+  db = dblm.open('planner-explain-analyze.db')
+  dblm.set(db, 'ready/a', '{"status":"ready","group":"rare"}')
+  dblm.set(db, 'ready/b', '{"status":"ready","group":"rare"}')
+  dblm.set(db, 'idle/a', '{"status":"idle","group":"common"}')
+  dblm.set(db, 'idle/b', '{"status":"idle","group":"common"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready" and $.group = "rare"')
+  io.outln(analysis)
+  dblm.close(db)
+  OK

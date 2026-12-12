@@ -3056,3 +3056,8 @@ Implementation delivered in Stage904. The runtime persists generation-scoped sha
 ## Stage905 — DBLM cost-based linear query planning
 
 Replace the one-OR/AND-hint candidate planning limitation with recursive lowering of supported boolean expression trees into a linear sequence of `index_scan`, `union`, and `intersection` operations. Execution consumes numbered candidate slots iteratively; `dblm.find()` and filtered `dblm.count()` share this plan lowering and executor. `dblm.explain()` exposes the operation list, slot dependencies, exact leaf posting cardinalities, and estimated composite/root cardinalities. Composite estimates use a bounded independence heuristic from the total record count; unsupported predicates remain residual checks under the full JSON_QUERY evaluator. Candidate slots have bounded key counts and a shared live-memory budget with primary-scan fallback. See [Stage905 plan](stage905-dblm-cost-based-linear-query-planner.md).
+
+
+## Stage906 — DBLM EXPLAIN ANALYZE
+
+Add `dblm.explainAnalyze()` as a JSON-only companion to `dblm.explain()`. Execute the query once, returning the plan, estimates, per-operation actual candidate counts, final matched count, and execution metrics without returning query result records or keys. See [Stage906 plan](stage906-dblm-explain-analyze.md).
