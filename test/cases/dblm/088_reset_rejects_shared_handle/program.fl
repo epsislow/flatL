@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  other = dblm.open('store')
+  dblm.reset(db)
+  OK

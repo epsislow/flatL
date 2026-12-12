@@ -116,6 +116,11 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_close(FlatDblmRuntime *rt, uint32_t id, char *err, size_t err_sz,
                     int *out_lmdb_code);
+int flat_dblm_reset_begin(FlatDblmRuntime *rt, uint32_t id,
+                          char *err, size_t err_sz);
+void flat_dblm_reset_end(FlatDblmRuntime *rt, uint32_t id);
+int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
+                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_begin(FlatDblmRuntime *rt, uint32_t db_id, int readonly,
                     uint64_t task_id, uint32_t *out_tx_id, char *err, size_t err_sz,
                     int *out_lmdb_code);

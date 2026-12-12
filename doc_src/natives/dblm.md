@@ -42,8 +42,17 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | `dblm.has` | `dblm.has(db, key)` | BOOL | Test key existence. |
 | `dblm.count` | `dblm.count(db)` | NUMBER | Count all records in the default database. |
 | `dblm.sync` | `dblm.sync(db)` | BOOL | Force environment data to stable storage. |
+| `dblm.delWhere` | `dblm.delWhere(db, keysSelector, query)` | NUMBER | Delete all records matching the selector and `JSON_QUERY`; returns the number deleted. The selection and deletions run in one write transaction. |
+| `dblm.delPrefixKeys` | `dblm.delPrefixKeys(db, prefix)` | NUMBER | Delete all records whose keys begin with the byte/string prefix; returns the number deleted. |
+| `dblm.clear` | `dblm.clear(db)` | NUMBER | Delete all public records while preserving index definitions and READY state; returns the number deleted. |
+| `dblm.reset` | `dblm.reset(db)` | BOOL | Destructively clear all public records and remove all index definitions, leaving the same path ready for fresh use. |
+
 
 Each convenience write uses one LMDB write transaction; each read uses a read-only transaction. LMDB's normal durability defaults are retained: `MDB_WRITEMAP` and `MDB_NOSYNC` are not enabled.
+
+Bulk delete operations use a single LMDB write transaction for selection and deletion. `delWhere()` currently evaluates the JSON_QUERY predicate against the selected primary records inside that snapshot; it does not yet lower the predicate into the index query planner. Each deleted record is passed through the normal index-maintenance path, so READY indexes are updated atomically with the primary data. `delPrefixKeys()` and `clear()` use the same path. A failure aborts the transaction and leaves the database unchanged.
+
+`clear()` keeps all index definitions and their READY status, but removes their entries as records are deleted. `reset()` is intentionally destructive and cannot be undone with `dblm.abort()`: in one LMDB write transaction it removes all public records, drops every internal secondary-index DBI (including online-rebuild generations), drops the catalog and rebuild-metadata DBIs, and recreates empty catalog/rebuild DBIs. The same environment path and handle remain usable. It does not unlink `data.mdb` or `lock.mdb`; LMDB reuses or reclaims their pages according to its normal storage behavior. Reset requires exclusive ownership of the environment in the current process: it rejects other open DB handles, active transactions, and active cursors with `dblm.reset.busy`. Coordinate reset with any other process that may be using the same environment.
 
 ## Explicit transactions
 

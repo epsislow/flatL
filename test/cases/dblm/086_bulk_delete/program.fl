@@ -1,0 +1,38 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/1', '{"category":"peripherals","active":true,"stock":10}')
+  dblm.set(db, 'product/2', '{"category":"peripherals","active":false,"stock":3}')
+  dblm.set(db, 'product/3', '{"category":"storage","active":true,"stock":7}')
+  dblm.set(db, 'archive/1', '{"category":"peripherals","active":true,"stock":20}')
+  dblm.indexDefine(db, 'by_category', 'category')
+  dblm.indexBuild(db, 'by_category')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+
+  removed = dblm.delWhere(db, 'product/*', '$.active = true')
+  removed == 2
+  dblm.count(db) == 2
+  dblm.has(db, 'product/1') == false
+  dblm.has(db, 'product/3') == false
+  dblm.has(db, 'product/2') == true
+  dblm.has(db, 'archive/1') == true
+  category_hits = dblm.indexLookup(db, 'by_category', 'peripherals', 20, 0)
+  list.len(category_hits) == 2
+  inactive_hits = dblm.indexLookup(db, 'by_active', false)
+  list.len(inactive_hits) == 1
+
+  removed_prefix = dblm.delPrefixKeys(db, 'product/')
+  removed_prefix == 1
+  dblm.count(db) == 1
+  dblm.has(db, 'product/2') == false
+  dblm.has(db, 'archive/1') == true
+  category_after_prefix = dblm.indexLookup(db, 'by_category', 'peripherals')
+  list.len(category_after_prefix) == 1
+
+  dblm.delPrefixKeys(db, 'missing/') == 0
+  dblm.delWhere(db, '*', '$.category = "unknown"') == 0
+  io.outln('dblm-bulk-delete-ok')
+  dblm.close(db)
+  OK

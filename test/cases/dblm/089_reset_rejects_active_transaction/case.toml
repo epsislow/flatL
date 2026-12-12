@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 89
+desc = "DBLM reset rejects an active transaction on the environment"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.reset.busy"

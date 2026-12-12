@@ -1,0 +1,25 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"email":"a@example.test"}')
+  dblm.set(db, 'user/2', '{"email":"b@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexRebuildStart(db, 'by_email')
+  step = dblm.indexRebuildStep(db, 'by_email', 1)
+  step.done == false
+  dblm.reset(db) == true
+  dblm.count(db) == 0
+  indexes = dblm.indexList(db)
+  list.len(indexes) == 0
+  status = dblm.indexRebuildStatus(db, 'by_email')
+  status.state == 'NOT_FOUND'
+  dblm.close(db)
+  db2 = dblm.open('store')
+  dblm.count(db2) == 0
+  reopened_indexes = dblm.indexList(db2)
+  list.len(reopened_indexes) == 0
+  dblm.close(db2)
+  io.outln('dblm-reset-online-rebuild-ok')
+  OK

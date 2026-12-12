@@ -441,6 +441,187 @@ static int dblm_selector_matches(const DblmQuerySelector *selector, const void *
     }
 }
 
+
+static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr, char *out, size_t cap);
+
+typedef struct DblmDeleteKey {
+    unsigned char *data;
+    size_t len;
+} DblmDeleteKey;
+
+typedef struct DblmDeleteCollect {
+    FlatNativeCtx *ctx;
+    const void *query;
+    DblmDeleteKey *keys;
+    size_t count;
+    size_t capacity;
+    int failed;
+} DblmDeleteCollect;
+
+static int dblm_delete_collect_item(const void *key, size_t key_len,
+                                    const void *value, size_t value_len, void *user) {
+    DblmDeleteCollect *collect = (DblmDeleteCollect *)user;
+    int matched = 0, rc;
+    DblmDeleteKey *next;
+    if (collect->query) {
+        rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
+        if (rc == -2) { collect->failed = 1; return -1; }
+        if (rc != 0 || !matched) return 0;
+    }
+    if (collect->count == collect->capacity) {
+        size_t cap = collect->capacity ? collect->capacity * 2 : 32;
+        next = (DblmDeleteKey *)realloc(collect->keys, cap * sizeof(*next));
+        if (!next) { collect->failed = 1; return -1; }
+        collect->keys = next; collect->capacity = cap;
+    }
+    collect->keys[collect->count].data = (unsigned char *)malloc(key_len ? key_len : 1);
+    if (!collect->keys[collect->count].data) { collect->failed = 1; return -1; }
+    if (key_len) memcpy(collect->keys[collect->count].data, key, key_len);
+    collect->keys[collect->count].len = key_len;
+    collect->count++;
+    return 0;
+}
+
+static void dblm_delete_collect_free(DblmDeleteCollect *collect) {
+    size_t i;
+    if (!collect) return;
+    for (i = 0; i < collect->count; ++i) free(collect->keys[i].data);
+    free(collect->keys);
+    memset(collect, 0, sizeof(*collect));
+}
+
+static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
+                                const DblmQuerySelector *selector, const void *query,
+                                uint64_t *deleted) {
+    uint32_t tx_id = 0;
+    DblmDeleteCollect collect;
+    char err[160] = {0};
+    int code = 0, owned_tx = 0, rc = -1;
+    size_t i;
+    memset(&collect, 0, sizeof(collect));
+    collect.ctx = ctx; collect.query = query;
+    if (flat_dblm_begin(ctx->dblm, db_id, 0, dblm_task_id(ctx), &tx_id,
+            err, sizeof(err), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.delete.begin", code);
+    owned_tx = 1;
+    if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
+            selector->start, selector->start_len, selector->end, selector->end_len,
+            dblm_delete_collect_item, &collect, err, sizeof(err), &code) != 0 || collect.failed) {
+        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", collect.failed ? "dblm.delete.memory" : err);
+        goto done;
+    }
+    for (i = 0; i < collect.count; ++i) {
+        int did_delete = 0;
+        if (flat_dblm_del(ctx->dblm, tx_id, dblm_task_id(ctx),
+                collect.keys[i].data, collect.keys[i].len, &did_delete,
+                err, sizeof(err), &code) != 0) {
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
+            goto done;
+        }
+        if (did_delete) (*deleted)++;
+    }
+    if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), err, sizeof(err), &code) != 0) {
+        owned_tx = 0; /* LMDB commit consumes the transaction even on failure. */
+        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", err);
+        goto done;
+    }
+    owned_tx = 0;
+    rc = 0;
+done:
+    if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), err, sizeof(err), &code);
+    dblm_delete_collect_free(&collect);
+    if (rc != 0) return dblm_lmdb_fail(ctx, "dblm.delete.failed", code);
+    return 0;
+}
+
+int flat_native_dblm_del_where(FlatNativeCtx *ctx) {
+    char buf[4096], *args[3], selector_text[2048], query_text[2048];
+    const void *selector_bytes;
+    size_t selector_len;
+    FlatValue selector_value;
+    DblmQuerySelector selector;
+    void *query = NULL;
+    uint32_t id;
+    uint64_t deleted = 0;
+    int argc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 3, &argc) != 0 || argc != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        flat_native_parse_expr(ctx, args[1], &selector_value) != 0 ||
+        dblm_value_view(ctx, &selector_value, &selector_bytes, &selector_len) != 0 ||
+        !selector_len || selector_len >= sizeof(selector_text) || memchr(selector_bytes, 0, selector_len) ||
+        dblm_parse_text_arg(ctx, args[2], query_text, sizeof(query_text)) != 0)
+        return dblm_fail(ctx, "dblm.delWhere.args");
+    memcpy(selector_text, selector_bytes, selector_len); selector_text[selector_len] = 0;
+    if (dblm_parse_selector(selector_text, &selector) != 0) return dblm_fail(ctx, "dblm.selector.invalid");
+    query = flat_json_query_compile(query_text);
+    if (!query) return dblm_fail(ctx, "dblm.query.invalid");
+    ctx->panic_detail[0] = 0;
+    if (dblm_delete_selected(ctx, id, &selector, query, &deleted) != 0) {
+        flat_json_query_free(query); return -1;
+    }
+    flat_json_query_free(query);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)deleted);
+}
+
+int flat_native_dblm_del_prefix_keys(FlatNativeCtx *ctx) {
+    char buf[4096], *args[2];
+    uint32_t id;
+    FlatValue prefix_value;
+    const void *prefix;
+    size_t prefix_len;
+    DblmQuerySelector selector;
+    uint64_t deleted = 0;
+    int argc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_key(ctx, args[1], &prefix_value, &prefix, &prefix_len) != 0 || !prefix_len)
+        return dblm_fail(ctx, "dblm.delPrefixKeys.args");
+    memset(&selector, 0, sizeof(selector));
+    selector.kind = FLAT_DBLM_SELECT_PREFIX;
+    if (prefix_len >= sizeof(selector.start)) return dblm_fail(ctx, "dblm.delPrefixKeys.prefix");
+    memcpy(selector.start, prefix, prefix_len); selector.start[prefix_len] = 0; selector.start_len = prefix_len;
+    ctx->panic_detail[0] = 0;
+    if (dblm_delete_selected(ctx, id, &selector, NULL, &deleted) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)deleted);
+}
+
+int flat_native_dblm_clear(FlatNativeCtx *ctx) {
+    uint32_t id;
+    DblmQuerySelector selector;
+    uint64_t deleted = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "clear") != 0) return -1;
+    memset(&selector, 0, sizeof(selector)); selector.kind = FLAT_DBLM_SELECT_ALL;
+    ctx->panic_detail[0] = 0;
+    if (dblm_delete_selected(ctx, id, &selector, NULL, &deleted) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)deleted);
+}
+
+int flat_native_dblm_reset(FlatNativeCtx *ctx) {
+    uint32_t id;
+    int code = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "reset") != 0) return -1;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_reset(ctx->dblm, id, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0) {
+        if (code == 0 && strcmp(ctx->panic_detail, "dblm.reset.busy") == 0)
+            return dblm_fail(ctx, "dblm.reset.busy");
+        return dblm_lmdb_fail(ctx, "dblm.reset.failed", code);
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 static int dblm_query_scan_item(const void *key, size_t key_len,
                                 const void *value, size_t value_len, void *user) {
     DblmQueryState *state = (DblmQueryState *)user;

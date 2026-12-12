@@ -1,0 +1,37 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a/1', '{"kind":"a"}')
+  dblm.set(db, 'b/1', '{"kind":"b"}')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_kind')
+  removed = dblm.clear(db)
+  removed == 2
+  dblm.count(db) == 0
+  indexes = dblm.indexList(db)
+  list.len(indexes) == 1
+  first_index = list.get(indexes, 0)
+  first_index.name == 'by_kind'
+  first_index.ready == true
+  cleared_check = dblm.indexCheck(db, 'by_kind')
+  cleared_check.valid == true
+
+  dblm.set(db, 'after/clear', '{"kind":"c"}')
+  after_clear_check = dblm.indexCheck(db, 'by_kind')
+  after_clear_check.valid == true
+  dblm.reset(db) == true
+  dblm.count(db) == 0
+  reset_indexes = dblm.indexList(db)
+  list.len(reset_indexes) == 0
+  dblm.set(db, 'fresh/1', '{"kind":"fresh"}')
+  dblm.count(db) == 1
+  dblm.close(db)
+
+  db2 = dblm.open('store')
+  dblm.count(db2) == 1
+  reopened_indexes = dblm.indexList(db2)
+  list.len(reopened_indexes) == 0
+  dblm.close(db2)
+  io.outln('dblm-clear-reset-ok')
+  OK
