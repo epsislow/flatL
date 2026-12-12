@@ -70,3 +70,8 @@ No public API or default limit changes are authorized by this audit plan alone. 
 ## Stage913 benchmark follow-up
 
 The Stage911 benchmark's equality-only assertion was insufficient: two incorrect zero counts could compare equal, and the script asserted before printing its diagnostic output. Stage913 adds independent checks against the generated expected hit count for both `explainAnalyze()` results, both `execution.recordsMatched` values, and both `dblm.count()` paths. It prints all six values before assertions so a mismatch is diagnosable. The resource-limits audit remains outstanding and is not considered completed by this benchmark fix.
+
+
+## Stage914 follow-up — JSON_QUERY allocation pressure
+
+The Termux benchmark abort was localized by GDB to Android Scudo allocation from `jq_path_values()` during `flat_json_query_match()` in the primary scan. Stage914 replaces per-evaluation maximum-sized path-value arrays with small, geometrically growing arrays capped at the existing `JQ_MAX_VALUES`. A nested wildcard regression test covers growth beyond the initial capacity. The user reports six benchmark executions across two batches without another abort. This is practical evidence for the mitigation, not proof of the exact allocator-level trigger. The broader resource-limits audit remains open.
