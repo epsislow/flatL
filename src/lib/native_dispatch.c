@@ -40,6 +40,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_HAS) return flat_native_dblm_has(ctx);
     if (id == FLAT_NATIVE_DBLM_SYNC) return flat_native_dblm_sync(ctx);
     if (id == FLAT_NATIVE_DBLM_COUNT) return flat_native_dblm_count(ctx);
+    if (id == FLAT_NATIVE_DBLM_BEGIN) return flat_native_dblm_begin(ctx);
+    if (id == FLAT_NATIVE_DBLM_COMMIT) return flat_native_dblm_commit(ctx);
+    if (id == FLAT_NATIVE_DBLM_ABORT) return flat_native_dblm_abort(ctx);
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
     if (id == FLAT_NATIVE_TASK_SHUTDOWN) return flat_native_task_shutdown(ctx);

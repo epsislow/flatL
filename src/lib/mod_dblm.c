@@ -13,6 +13,10 @@ static int dblm_fail(FlatNativeCtx *ctx, const char *reason) {
     return -1;
 }
 
+static uint64_t dblm_task_id(const FlatNativeCtx *ctx) {
+    return ctx && ctx->task_bridge ? ctx->task_bridge->task_id : 0;
+}
+
 static int dblm_lmdb_fail(FlatNativeCtx *ctx, const char *fallback, int code) {
     if (ctx && ctx->external_error && code)
         (void)flat_external_error_set(ctx->external_error, "lmdb", ctx->panic_detail,
@@ -136,6 +140,34 @@ int flat_native_dblm_close(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+int flat_native_dblm_begin(FlatNativeCtx *ctx) {
+    char buf[512], *args[2];
+    int count, code = 0, readonly = 0;
+    uint32_t db_id, tx_id;
+    FlatValue mode_value;
+    const void *mode_bytes;
+    size_t mode_len;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
+        (count != 1 && count != 2) || dblm_parse_id(ctx, args[0], &db_id) != 0)
+        return dblm_fail(ctx, "dblm.begin.args");
+    if (count == 2) {
+        if (flat_native_parse_expr(ctx, args[1], &mode_value) != 0 ||
+            dblm_value_view(ctx, &mode_value, &mode_bytes, &mode_len) != 0)
+            return dblm_fail(ctx, "dblm.begin.mode");
+        if (mode_len == 4 && memcmp(mode_bytes, "read", 4) == 0) readonly = 1;
+        else if (!(mode_len == 5 && memcmp(mode_bytes, "write", 5) == 0))
+            return dblm_fail(ctx, "dblm.begin.mode");
+    }
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_begin(ctx->dblm, db_id, readonly, dblm_task_id(ctx), &tx_id,
+                        ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.begin.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)tx_id);
+}
+
 int flat_native_dblm_set(FlatNativeCtx *ctx) {
     char buf[8192], *args[3];
     int count, code = 0;
@@ -152,7 +184,7 @@ int flat_native_dblm_set(FlatNativeCtx *ctx) {
         dblm_value_view(ctx, &data_value, &data, &data_len) != 0)
         return dblm_fail(ctx, "dblm.set.args");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_set(ctx->dblm, id, key, key_len, data, data_len,
+    if (flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, data, data_len,
                       ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.set.failed", code);
     *ctx->io_status = FLAT_IO_OK;
@@ -181,7 +213,7 @@ int flat_native_dblm_get(FlatNativeCtx *ctx) {
     if (dblm_parse_db_key(ctx, buf, args, &id, &key_value, &key, &key_len) != 0)
         return dblm_fail(ctx, "dblm.get.args");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_get(ctx->dblm, id, key, key_len, ctx->out, ctx->pool, &found,
+    if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len, ctx->out, ctx->pool, &found,
                       ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
     *ctx->io_status = FLAT_IO_OK;
@@ -200,7 +232,7 @@ int flat_native_dblm_has(FlatNativeCtx *ctx) {
     if (dblm_parse_db_key(ctx, buf, args, &id, &key_value, &key, &key_len) != 0)
         return dblm_fail(ctx, "dblm.has.args");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_has(ctx->dblm, id, key, key_len, &found,
+    if (flat_dblm_has(ctx->dblm, id, dblm_task_id(ctx), key, key_len, &found,
                       ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.has.failed", code);
     *ctx->io_status = FLAT_IO_OK;
@@ -219,7 +251,7 @@ int flat_native_dblm_del(FlatNativeCtx *ctx) {
     if (dblm_parse_db_key(ctx, buf, args, &id, &key_value, &key, &key_len) != 0)
         return dblm_fail(ctx, "dblm.del.args");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_del(ctx->dblm, id, key, key_len, &deleted,
+    if (flat_dblm_del(ctx->dblm, id, dblm_task_id(ctx), key, key_len, &deleted,
                       ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.del.failed", code);
     *ctx->io_status = FLAT_IO_OK;
@@ -235,6 +267,30 @@ static int dblm_parse_single_id(FlatNativeCtx *ctx, uint32_t *id, const char *op
         return dblm_fail(ctx, reason);
     }
     return 0;
+}
+
+int flat_native_dblm_commit(FlatNativeCtx *ctx) {
+    uint32_t id; int code = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm) return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "commit") != 0) return -1;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_commit(ctx->dblm, id, dblm_task_id(ctx), ctx->panic_detail,
+                         sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.commit.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_abort(FlatNativeCtx *ctx) {
+    uint32_t id; int code = 0;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm) return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "abort") != 0) return -1;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_abort(ctx->dblm, id, dblm_task_id(ctx), ctx->panic_detail,
+                        sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.abort.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
 }
 
 int flat_native_dblm_sync(FlatNativeCtx *ctx) {
@@ -253,7 +309,7 @@ int flat_native_dblm_count(FlatNativeCtx *ctx) {
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm) return dblm_fail(ctx, "dblm.context");
     if (dblm_parse_single_id(ctx, &id, "count") != 0) return -1;
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_count(ctx->dblm, id, &count, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+    if (flat_dblm_count(ctx->dblm, id, dblm_task_id(ctx), &count, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.count.failed", code);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_number(ctx->out, (double)count);

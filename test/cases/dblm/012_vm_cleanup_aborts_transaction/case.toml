@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 12
+desc = "VM teardown aborts a write transaction left open at normal program completion"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src} && {root}/bin/flc -o {tmp}/verify.fb {root}/test/cases/dblm/012_vm_cleanup_aborts_transaction/verify.fl"
+run = "cd {tmp} && {root}/bin/flvm out.fb && {root}/bin/flvm verify.fb"
+expect_exit = 0
+stdout_contains = "dblm-vm-cleanup-aborts-transaction-ok"

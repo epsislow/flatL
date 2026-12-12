@@ -1,0 +1,8 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'not-committed', 'must disappear')
+  io.outln('dblm-open-transaction-left-for-vm-cleanup')
+  OK

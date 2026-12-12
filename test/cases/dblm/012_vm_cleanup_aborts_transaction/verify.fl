@@ -1,0 +1,11 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  exists = dblm.has(db, 'not-committed')
+  count = dblm.count(db)
+  dblm.close(db)
+  exists == false
+  count == 0
+  io.outln('dblm-vm-cleanup-aborts-transaction-ok')
+  OK

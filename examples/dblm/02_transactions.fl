@@ -1,0 +1,23 @@
+use native dblm
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'stock/keyboard', '12')
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'stock/keyboard', '10')
+  dblm.set(tx, 'stock/mouse', '25')
+  io.outln(dblm.count(tx))
+  dblm.commit(tx)
+
+  read_tx = dblm.begin(db, 'read')
+  io.outln(dblm.get(read_tx, 'stock/keyboard'))
+  dblm.commit(read_tx)
+
+  rollback_tx = dblm.begin(db)
+  dblm.set(rollback_tx, 'stock/keyboard', '0')
+  dblm.abort(rollback_tx)
+
+  io.outln(dblm.get(db, 'stock/keyboard'))
+  dblm.close(db)
+  OK

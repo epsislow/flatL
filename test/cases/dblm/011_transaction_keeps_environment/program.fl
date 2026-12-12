@@ -1,0 +1,17 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  tx = dblm.begin(db, 'write')
+  dblm.close(db)
+
+  dblm.set(tx, 'survives-close', 'yes')
+  dblm.commit(tx)
+
+  reopened = dblm.open('store')
+  value = dblm.get(reopened, 'survives-close')
+  dblm.close(reopened)
+
+  value == 'yes'
+  io.outln('dblm-transaction-environment-ref-ok')
+  OK

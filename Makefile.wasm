@@ -148,7 +148,7 @@ ifeq ($(dblm),0)
 WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=0
 DBLM_SRC =
 else ifeq ($(dblm),1)
-WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb
+WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb -Wno-sign-compare -Wno-unused-parameter
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
     src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
 else

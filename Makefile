@@ -187,13 +187,14 @@ _mod_re := $(if $(filter 1,$(re)),$(if $(filter 1,$(re_compile)),re+,re*))
 _mod_hash := $(if $(filter 1,$(hash)),hash+)
 _mod_bytes := $(if $(filter 1,$(bytes)),bytes)
 _mod_dbsl := $(if $(filter 1,$(dbsl)),$(if $(filter 1,$(dbsl_compile)),dbsl+,dbsl*))
-RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl))
+_mod_dblm := $(if $(filter 1,$(dblm)),dblm+)
+RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl) $(_mod_dblm))
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
 MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile)
+	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dblm=$(dblm)
 
 ifeq ($(V),1)
 step_begin = :
@@ -529,7 +530,7 @@ help:
 	@echo "  dbsl=1 dbsl_compile=1  default: bundle SQLite 3.55.0 for native builds"
 	@echo "  dbsl_compile=0    link system SQLite via pkg-config sqlite3"
 	@echo "  dbsl=0            omit SQLite dependency"
-	@echo "  dblm=1            bundle LMDB ordered key/value module (default)"
+	@echo "  dblm=1            bundle LMDB ordered key/value module (default; shown as dblm+)"
 	@echo "  dblm=0            omit LMDB dependency and module"
 	@echo "  make rebuild | make rebuild dom_compile=0 | make rebuild dom=0"
 	@echo "  flc|flvm|flatl --mods   list modules built into the binary"
@@ -678,9 +679,9 @@ rebuild-native:
 fleditor-wasm-optional:
 	@if command -v emcc >/dev/null 2>&1; then \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm-clean; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm-clean; \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm; \
 	else \
 		if [ "$(V)" = "1" ]; then echo "skipped fleditor-wasm — no emcc on PATH"; \
 		else printf '  %-20s ' "fleditor-wasm"; echo SKIP; fi; \
@@ -924,7 +925,7 @@ export FLEDITOR_NODE_HINT
 
 fleditor-wasm:
 	$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) fleditor-wasm
+		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm
 
 fleditor-rebuild: rebuild
 	@$(if $(filter 1,$(V)),echo "Tip: hard-refresh the browser after compiler changes (Ctrl+Shift+R).",:)

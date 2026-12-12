@@ -45,6 +45,32 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 
 Each convenience write uses one LMDB write transaction; each read uses a read-only transaction. LMDB's normal durability defaults are retained: `MDB_WRITEMAP` and `MDB_NOSYNC` are not enabled.
 
+## Explicit transactions
+
+`dblm.begin(db, mode?)` opens an explicit transaction and returns a transaction handle. `mode` is `"write"` (the default) or `"read"`. The existing KV functions accept either a database handle or a transaction handle as their first argument, so the same `get`, `set`, `del`, `has`, and `count` operations can be grouped atomically:
+
+- `dblm.commit(tx)` commits and releases the transaction.
+- `dblm.abort(tx)` rolls back and releases the transaction.
+- `dblm.begin(db, "read")` creates a stable read snapshot. Writes through that handle are rejected.
+
+```flat
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'product/101', '{"stock":12}')
+  dblm.set(tx, 'product/102', '{"stock":8}')
+  dblm.commit(tx)
+
+  read_tx = dblm.begin(db, 'read')
+  first = dblm.get(read_tx, 'product/101')
+  dblm.commit(read_tx)
+  dblm.close(db)
+  OK
+```
+
+Transaction handles are bound to the FlatL task and OS thread that created them. They cannot be transferred to another task/thread. Keep write transactions short and do not yield or wait while one is open: LMDB serializes writers per environment. A second write transaction on the same environment and OS thread is rejected instead of deadlocking. An active transaction holds its own environment reference, so closing the originating DB handle does not invalidate it. Any uncommitted transactions are aborted automatically when the owning VM/task is destroyed, including normal completion, panic and cancellation cleanup.
+
 ```flat
 use native dblm
 #main
@@ -79,4 +105,4 @@ The current WASM build compiles the same LMDB implementation. FLEditor-specific 
 
 ## Planned follow-up APIs
 
-Explicit transaction and cursor handles, key selectors, `dblm.find(db, keysSelector, query, limit, offset)`, and full-match `dblm.count(db, keysSelector, query)` are later integration steps. `find` will reuse FlatL's existing `JSON_QUERY` evaluator. They are not part of this initial API slice.
+Cursor handles, key selectors, `dblm.find(db, keysSelector, query, limit, offset)`, and full-match `dblm.count(db, keysSelector, query)` are later integration steps. `find` will reuse FlatL's existing `JSON_QUERY` evaluator. They are not part of this API slice yet.

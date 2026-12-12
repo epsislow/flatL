@@ -5481,3 +5481,14 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Windows/MSYS2, Termux/Android and Emscripten/WASM builds are not run in this
   environment. Existing `bin/` artifacts are preserved in the archive; rebuild
   after extraction. See [Plan 214](214_NATIVE_WSS_RUNTIME_OWNERSHIP_AND_SHUTDOWN.md).
+
+
+## Archive 876 — DBLM Explicit Transactions
+
+- Added `dblm.begin(db, mode?)`, `dblm.commit(tx)` and `dblm.abort(tx)`. The default mode is write; `"read"` creates a read-only snapshot. Existing KV operations accept DB or transaction handles as their first argument.
+- Transaction handles are separated from DB handles by a reserved high-bit range, are bound to their creating FlatL task and OS thread, and hold their own reference to the shared LMDB environment. Read-only transactions reject writes.
+- VM teardown aborts outstanding transactions before releasing DB handles. The focused cleanup case leaves a write transaction uncommitted, then opens the same environment in a second VM process and verifies that the write was rolled back.
+- Added tests `dblm[9-12]` for commit/abort, read snapshot stability, environment retention after DB-handle close, and VM teardown rollback.
+- Updated `make rebuild` recipe output to include `dblm+` by default and propagated `dblm` through recursive Native/WASM build invocations. WASM LMDB compilation suppresses the upstream sign-compare and unused-parameter warning classes without editing vendored LMDB source.
+- Validation: Native build passed; focused `dblm[1-5,7-12]` passed 11/11; `make -n rebuild` showed `dblm+` and propagated `dblm=1`. Host compiler check confirms the configured warning classes are suppressed. Selected upstream LMDB Native probes for Stage870, Stage872 and Stage874 also passed. Actual Emscripten build was not run in this environment because `emcc` is unavailable; user-side Termux rebuild remains the WASM confirmation. Full FlatL suites were not run by design.
+- See [Stage876 DBLM transaction plan](stage876-dblm-transactions.md).

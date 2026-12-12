@@ -7,15 +7,37 @@
 
 #define FLAT_DBLM_MAX_HANDLES 32
 #define FLAT_DBLM_PATH_MAX 1024
+#define FLAT_DBLM_MAX_TRANSACTIONS 32
+#define FLAT_DBLM_TX_HANDLE_BIT UINT32_C(0x80000000)
 
 typedef struct FlatDblmEntry {
     uint32_t id;
     int global_index;
 } FlatDblmEntry;
 
+#if defined(_WIN32)
+typedef uint32_t FlatDblmThreadId;
+#elif defined(__EMSCRIPTEN__)
+typedef uintptr_t FlatDblmThreadId;
+#else
+#include <pthread.h>
+typedef pthread_t FlatDblmThreadId;
+#endif
+
+typedef struct FlatDblmTransaction {
+    uint32_t id;
+    int global_index;
+    void *txn;
+    uint64_t owner_task_id;
+    FlatDblmThreadId owner_thread;
+    int readonly;
+} FlatDblmTransaction;
+
 typedef struct FlatDblmRuntime {
     FlatDblmEntry entries[FLAT_DBLM_MAX_HANDLES];
+    FlatDblmTransaction transactions[FLAT_DBLM_MAX_TRANSACTIONS];
     uint32_t next_id;
+    uint32_t next_tx_id;
 } FlatDblmRuntime;
 
 void flat_dblm_runtime_init(FlatDblmRuntime *rt);
@@ -24,21 +46,28 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_close(FlatDblmRuntime *rt, uint32_t id, char *err, size_t err_sz,
                     int *out_lmdb_code);
-int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_begin(FlatDblmRuntime *rt, uint32_t db_id, int readonly,
+                    uint64_t task_id, uint32_t *out_tx_id, char *err, size_t err_sz,
+                    int *out_lmdb_code);
+int flat_dblm_commit(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
+                     char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_abort(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
+                    char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, const void *value, size_t value_len,
                   char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
                   int *out_found, char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_deleted,
                   char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_has(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_has(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_found,
                   char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
                    char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t *out_count,
+int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code);
 
 #endif

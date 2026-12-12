@@ -114,3 +114,8 @@ The default database is selected with `mdb_dbi_open(txn, NULL, 0, &dbi)`. `MDB_d
 - LMDB 0.9.90 is now vendored at `external/lmdb/liblmdb/` with its upstream license and notices.
 - The user ran the real Emscripten + Node Stage 870–874 probes successfully, including WRITEMAP commits, advanced transaction behavior, clean-close recovery, forced-process termination, transaction-phase recovery, shared mmap and file locking.
 - Stage875 adds the initial FlatL `dblm` Native core and the same LMDB sources to the WASM build manifest. This does not yet complete explicit transactions, cursors, JSON_QUERY selectors, or FLEditor IndexedDB persistence; see `stage875-dblm-native-core.md`.
+
+
+## Stage876 — Explicit transaction integration
+
+Stage876 adds `dblm.begin(db, mode?)`, `dblm.commit(tx)`, and `dblm.abort(tx)`. Existing `get`, `set`, `del`, `has`, and `count` accept transaction handles as their first argument to participate in the explicit transaction. Read-only snapshots, task/thread ownership, environment reference retention, and VM teardown abort are implemented and covered by focused cases. See `stage876-dblm-transactions.md`. Cursors, selectors and JSON_QUERY filtering remain subsequent work.

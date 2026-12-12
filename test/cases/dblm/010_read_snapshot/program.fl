@@ -1,0 +1,20 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'version', 'before')
+
+  read_tx = dblm.begin(db, 'read')
+  first_snapshot = dblm.get(read_tx, 'version')
+  dblm.set(db, 'version', 'after')
+  second_snapshot = dblm.get(read_tx, 'version')
+  dblm.commit(read_tx)
+
+  latest = dblm.get(db, 'version')
+  dblm.close(db)
+
+  first_snapshot == 'before'
+  second_snapshot == 'before'
+  latest == 'after'
+  io.outln('dblm-read-snapshot-ok')
+  OK

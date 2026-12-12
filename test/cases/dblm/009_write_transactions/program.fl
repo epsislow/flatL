@@ -1,0 +1,39 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'state', 'initial')
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'state', 'committed')
+  dblm.set(tx, 'created', 'yes')
+  tx_state = dblm.get(tx, 'state')
+  tx_count = dblm.count(tx)
+  committed = dblm.commit(tx)
+
+  committed_state = dblm.get(db, 'state')
+  committed_created = dblm.has(db, 'created')
+  committed_count = dblm.count(db)
+
+  rollback_tx = dblm.begin(db)
+  dblm.set(rollback_tx, 'state', 'discarded')
+  dblm.set(rollback_tx, 'temporary', 'no')
+  aborted = dblm.abort(rollback_tx)
+
+  final_state = dblm.get(db, 'state')
+  temporary_exists = dblm.has(db, 'temporary')
+  final_count = dblm.count(db)
+  dblm.close(db)
+
+  tx_state == 'committed'
+  tx_count == 2
+  committed == true
+  committed_state == 'committed'
+  committed_created == true
+  committed_count == 2
+  aborted == true
+  final_state == 'committed'
+  temporary_exists == false
+  final_count == 2
+  io.outln('dblm-write-transactions-ok')
+  OK

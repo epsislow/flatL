@@ -3,7 +3,6 @@
 #include "lmdb.h"
 
 #include <errno.h>
-#include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,9 +11,13 @@
 
 #if defined(_WIN32)
 #include <direct.h>
-#include <stdlib.h>
+#include <windows.h>
 #define dblm_mkdir(path) _mkdir(path)
+#elif defined(__EMSCRIPTEN__)
+#include <unistd.h>
+#define dblm_mkdir(path) mkdir((path), 0775)
 #else
+#include <pthread.h>
 #include <unistd.h>
 #define dblm_mkdir(path) mkdir((path), 0775)
 #endif
@@ -26,10 +29,12 @@ typedef struct FlatDblmGlobalEnv {
     MDB_dbi dbi;
     char path[FLAT_DBLM_PATH_MAX];
     unsigned refs;
+    int writer_active;
+    FlatDblmThreadId writer_thread;
 } FlatDblmGlobalEnv;
 
 /* LMDB explicitly forbids opening the same environment more than once in one
- * process. Per-VM handles therefore share a process-wide environment registry. */
+ * process. Per-VM handles and transaction handles share this registry. */
 static FlatDblmGlobalEnv flat_dblm_global_envs[FLAT_DBLM_GLOBAL_ENVS];
 static atomic_flag flat_dblm_global_lock = ATOMIC_FLAG_INIT;
 
@@ -38,6 +43,26 @@ static void dblm_lock(void) {
 }
 static void dblm_unlock(void) {
     atomic_flag_clear_explicit(&flat_dblm_global_lock, memory_order_release);
+}
+
+static FlatDblmThreadId dblm_current_thread(void) {
+#if defined(_WIN32)
+    return (FlatDblmThreadId)GetCurrentThreadId();
+#elif defined(__EMSCRIPTEN__)
+    /* The current WASM build is single-threaded. Task ownership is still
+     * checked independently through FlatL's task bridge. */
+    return (FlatDblmThreadId)1;
+#else
+    return pthread_self();
+#endif
+}
+
+static int dblm_same_thread(FlatDblmThreadId a, FlatDblmThreadId b) {
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    return a == b;
+#else
+    return pthread_equal(a, b) != 0;
+#endif
 }
 
 static void dblm_error(char *err, size_t err_sz, const char *op, int rc) {
@@ -90,26 +115,98 @@ static int dblm_canonical_path(const char *path, char *out, size_t out_sz) {
 
 static int dblm_local_slot(FlatDblmRuntime *rt, uint32_t id) {
     int i;
-    if (!rt || !id) return -1;
+    if (!rt || !id || (id & FLAT_DBLM_TX_HANDLE_BIT)) return -1;
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i)
         if (rt->entries[i].id == id) return i;
     return -1;
 }
 
-static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
-    int slot = dblm_local_slot(rt, id);
-    int global_index;
-    if (slot < 0) return NULL;
-    global_index = rt->entries[slot].global_index;
+static int dblm_tx_slot(FlatDblmRuntime *rt, uint32_t id) {
+    int i;
+    if (!rt || !(id & FLAT_DBLM_TX_HANDLE_BIT)) return -1;
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i)
+        if (rt->transactions[i].id == id) return i;
+    return -1;
+}
+
+static FlatDblmGlobalEnv *dblm_global_at(int global_index) {
     if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return NULL;
     if (!flat_dblm_global_envs[global_index].env) return NULL;
     return &flat_dblm_global_envs[global_index];
 }
 
+static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
+    int slot = dblm_local_slot(rt, id);
+    if (slot < 0) return NULL;
+    return dblm_global_at(rt->entries[slot].global_index);
+}
+
+/* A transaction owns an extra environment reference, so closing the DB handle
+ * cannot invalidate an active transaction. */
+static void dblm_release_global_ref(int global_index) {
+    dblm_lock();
+    if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
+        flat_dblm_global_envs[global_index].env && flat_dblm_global_envs[global_index].refs) {
+        if (--flat_dblm_global_envs[global_index].refs == 0) {
+            mdb_dbi_close(flat_dblm_global_envs[global_index].env,
+                          flat_dblm_global_envs[global_index].dbi);
+            mdb_env_close(flat_dblm_global_envs[global_index].env);
+            memset(&flat_dblm_global_envs[global_index], 0,
+                   sizeof flat_dblm_global_envs[global_index]);
+        }
+    }
+    dblm_unlock();
+}
+
+static FlatDblmTransaction *dblm_transaction_for(FlatDblmRuntime *rt, uint32_t id,
+                                                  uint64_t task_id, char *err,
+                                                  size_t err_sz) {
+    int slot = dblm_tx_slot(rt, id);
+    FlatDblmTransaction *tx;
+    if (slot < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.handle");
+        return NULL;
+    }
+    tx = &rt->transactions[slot];
+    if (tx->owner_task_id != task_id || !dblm_same_thread(tx->owner_thread, dblm_current_thread())) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.owner");
+        return NULL;
+    }
+    if (!tx->txn || !dblm_global_at(tx->global_index)) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.closed");
+        return NULL;
+    }
+    return tx;
+}
+
+static void dblm_tx_clear(FlatDblmRuntime *rt, int slot) {
+    FlatDblmTransaction *tx = &rt->transactions[slot];
+    int global_index = tx->global_index;
+    int readonly = tx->readonly;
+    FlatDblmThreadId owner_thread = tx->owner_thread;
+    if (!readonly) {
+        dblm_lock();
+        if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
+            flat_dblm_global_envs[global_index].env &&
+            flat_dblm_global_envs[global_index].writer_active &&
+            dblm_same_thread(flat_dblm_global_envs[global_index].writer_thread, owner_thread)) {
+            flat_dblm_global_envs[global_index].writer_active = 0;
+        }
+        dblm_unlock();
+    }
+    memset(tx, 0, sizeof *tx);
+    tx->global_index = -1;
+    dblm_release_global_ref(global_index);
+}
+
 void flat_dblm_runtime_init(FlatDblmRuntime *rt) {
+    int i;
     if (!rt) return;
     memset(rt, 0, sizeof *rt);
     rt->next_id = 1;
+    rt->next_tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
+    for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i) rt->entries[i].global_index = -1;
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) rt->transactions[i].global_index = -1;
 }
 
 int flat_dblm_close(FlatDblmRuntime *rt, uint32_t id, char *err, size_t err_sz,
@@ -122,31 +219,127 @@ int flat_dblm_close(FlatDblmRuntime *rt, uint32_t id, char *err, size_t err_sz,
         return -1;
     }
     global_index = rt->entries[slot].global_index;
-    dblm_lock();
-    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS ||
-        !flat_dblm_global_envs[global_index].env || !flat_dblm_global_envs[global_index].refs) {
-        dblm_unlock();
-        if (err && err_sz) snprintf(err, err_sz, "dblm.close.registry");
-        return -1;
-    }
-    if (--flat_dblm_global_envs[global_index].refs == 0) {
-        mdb_dbi_close(flat_dblm_global_envs[global_index].env, flat_dblm_global_envs[global_index].dbi);
-        mdb_env_close(flat_dblm_global_envs[global_index].env);
-        memset(&flat_dblm_global_envs[global_index], 0, sizeof flat_dblm_global_envs[global_index]);
-    }
-    dblm_unlock();
     memset(&rt->entries[slot], 0, sizeof rt->entries[slot]);
     rt->entries[slot].global_index = -1;
+    dblm_release_global_ref(global_index);
+    return 0;
+}
+
+int flat_dblm_begin(FlatDblmRuntime *rt, uint32_t db_id, int readonly,
+                    uint64_t task_id, uint32_t *out_tx_id, char *err, size_t err_sz,
+                    int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, db_id);
+    FlatDblmThreadId thread_id = dblm_current_thread();
+    MDB_txn *txn = NULL;
+    uint32_t tx_id;
+    int slot = -1, i, rc, global_index;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!global || !out_tx_id) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.begin.handle");
+        return -1;
+    }
+    global_index = rt->entries[dblm_local_slot(rt, db_id)].global_index;
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i)
+        if (!rt->transactions[i].id && slot < 0) slot = i;
+    if (slot < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.capacity");
+        return -1;
+    }
+    dblm_lock();
+    if (!dblm_global_at(global_index)) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.begin.handle");
+        return -1;
+    }
+    if (!readonly && flat_dblm_global_envs[global_index].writer_active &&
+        dblm_same_thread(flat_dblm_global_envs[global_index].writer_thread, thread_id)) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.write_active");
+        return -1;
+    }
+    flat_dblm_global_envs[global_index].refs++;
+    dblm_unlock();
+
+    rc = mdb_txn_begin(global->env, NULL, readonly ? MDB_RDONLY : 0, &txn);
+    if (rc != 0) {
+        dblm_release_global_ref(global_index);
+        dblm_error(err, err_sz, "begin", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        return -1;
+    }
+    if (!readonly) {
+        dblm_lock();
+        flat_dblm_global_envs[global_index].writer_active = 1;
+        flat_dblm_global_envs[global_index].writer_thread = thread_id;
+        dblm_unlock();
+    }
+    tx_id = rt->next_tx_id++;
+    if (!(tx_id & FLAT_DBLM_TX_HANDLE_BIT)) {
+        rt->next_tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
+        tx_id = rt->next_tx_id++;
+    }
+    if (!tx_id) tx_id = FLAT_DBLM_TX_HANDLE_BIT | 1u;
+    rt->transactions[slot].id = tx_id;
+    rt->transactions[slot].global_index = global_index;
+    rt->transactions[slot].txn = txn;
+    rt->transactions[slot].owner_task_id = task_id;
+    rt->transactions[slot].owner_thread = thread_id;
+    rt->transactions[slot].readonly = readonly ? 1 : 0;
+    *out_tx_id = tx_id;
+    return 0;
+}
+
+int flat_dblm_commit(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
+                     char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmTransaction *tx;
+    int slot, rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    tx = dblm_transaction_for(rt, tx_id, task_id, err, err_sz);
+    if (!tx) return -1;
+    slot = dblm_tx_slot(rt, tx_id);
+    rc = mdb_txn_commit((MDB_txn *)tx->txn);
+    tx->txn = NULL; /* LMDB frees the transaction even when commit reports an error. */
+    dblm_tx_clear(rt, slot);
+    if (rc != 0) {
+        dblm_error(err, err_sz, "commit", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        return -1;
+    }
+    return 0;
+}
+
+int flat_dblm_abort(FlatDblmRuntime *rt, uint32_t tx_id, uint64_t task_id,
+                    char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmTransaction *tx;
+    int slot;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    tx = dblm_transaction_for(rt, tx_id, task_id, err, err_sz);
+    if (!tx) return -1;
+    slot = dblm_tx_slot(rt, tx_id);
+    mdb_txn_abort((MDB_txn *)tx->txn);
+    tx->txn = NULL;
+    dblm_tx_clear(rt, slot);
     return 0;
 }
 
 void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
     int i;
     if (!rt) return;
+    /* VM/task teardown aborts every still-open transaction before releasing DB
+     * handles. This also covers panic and cooperative task cancellation. */
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
+        if (rt->transactions[i].id) {
+            if (rt->transactions[i].txn)
+                mdb_txn_abort((MDB_txn *)rt->transactions[i].txn);
+            dblm_tx_clear(rt, i);
+        }
+    }
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i) {
         if (rt->entries[i].id) {
-            char ignored[64]; int code = 0;
-            (void)flat_dblm_close(rt, rt->entries[i].id, ignored, sizeof ignored, &code);
+            int global_index = rt->entries[i].global_index;
+            memset(&rt->entries[i], 0, sizeof rt->entries[i]);
+            rt->entries[i].global_index = -1;
+            dblm_release_global_ref(global_index);
         }
     }
     memset(rt, 0, sizeof *rt);
@@ -219,7 +412,10 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
     }
     dblm_unlock();
     id = rt->next_id++;
-    if (!id) id = rt->next_id++;
+    if (!id || (id & FLAT_DBLM_TX_HANDLE_BIT)) {
+        rt->next_id = 1;
+        id = rt->next_id++;
+    }
     rt->entries[local_slot].id = id;
     rt->entries[local_slot].global_index = global_index;
     *out_id = id;
@@ -243,150 +439,198 @@ static int dblm_validate_key(MDB_env *env, const void *key, size_t key_len,
     return 0;
 }
 
-int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id,
-                  const void *key, size_t key_len, const void *value, size_t value_len,
-                  char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
-    MDB_dbi dbi = global ? global->dbi : 0;
-    MDB_txn *txn = NULL;
-    MDB_val k, v;
-    int rc;
-    if (out_lmdb_code) *out_lmdb_code = 0;
-    if (!env || (!value && value_len) || dblm_validate_key(env, key, key_len, &k, err, err_sz) != 0) return -1;
-    v.mv_size = value_len; v.mv_data = (void *)value;
-    rc = mdb_txn_begin(env, NULL, 0, &txn);
-    if (rc == 0) rc = mdb_put(txn, dbi, &k, &v, 0);
-    if (rc != 0) {
-        if (txn) mdb_txn_abort(txn);
-        dblm_error(err, err_sz, "set", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
-        return -1;
+/* Resolve either a database handle (implicit transaction) or an explicit
+ * transaction handle. Explicit transactions are always task/thread-affine. */
+static int dblm_resolve(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                        int write, FlatDblmGlobalEnv **out_global,
+                        MDB_txn **out_txn, int *out_explicit,
+                        char *err, size_t err_sz) {
+    if (id & FLAT_DBLM_TX_HANDLE_BIT) {
+        FlatDblmTransaction *tx = dblm_transaction_for(rt, id, task_id, err, err_sz);
+        FlatDblmGlobalEnv *global;
+        if (!tx) return -1;
+        if (write && tx->readonly) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.tx.read_only");
+            return -1;
+        }
+        global = dblm_global_at(tx->global_index);
+        if (!global) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.tx.closed");
+            return -1;
+        }
+        *out_global = global;
+        *out_txn = (MDB_txn *)tx->txn;
+        *out_explicit = 1;
+        return 0;
     }
-    rc = mdb_txn_commit(txn);
-    if (rc != 0) {
-        dblm_error(err, err_sz, "set", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
+    *out_global = dblm_global_for(rt, id);
+    *out_txn = NULL;
+    *out_explicit = 0;
+    if (!*out_global) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.handle.invalid");
         return -1;
     }
     return 0;
 }
 
-int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id,
-                  const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
-                  int *out_found, char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
-    MDB_dbi dbi = global ? global->dbi : 0;
+int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                  const void *key, size_t key_len, const void *value, size_t value_len,
+                  char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_val k, v;
-    int rc;
+    int explicit_txn = 0, rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
+        (!value && value_len) || dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, 0, &txn);
+        if (rc != 0) goto fail;
+    }
+    v.mv_size = value_len; v.mv_data = (void *)value;
+    rc = mdb_put(txn, global->dbi, &k, &v, 0);
+    if (rc != 0) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        goto fail;
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_commit(txn);
+        if (rc != 0) goto fail;
+    }
+    return 0;
+fail:
+    dblm_error(err, err_sz, "set", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
+int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                  const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
+                  int *out_found, char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_val k, v;
+    int explicit_txn = 0, rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_found) *out_found = 0;
-    if (!env || !out || !out_found || dblm_validate_key(env, key, key_len, &k, err, err_sz) != 0) return -1;
-    rc = mdb_txn_begin(env, NULL, MDB_RDONLY, &txn);
-    if (rc == 0) rc = mdb_get(txn, dbi, &k, &v);
+    if (!out || !out_found ||
+        dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_get(txn, global->dbi, &k, &v);
     if (rc == MDB_NOTFOUND) {
-        mdb_txn_abort(txn);
+        if (!explicit_txn) mdb_txn_abort(txn);
         return flat_value_set_null(out);
     }
     if (rc != 0) {
-        if (txn) mdb_txn_abort(txn);
-        dblm_error(err, err_sz, "get", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
-        return -1;
+        if (!explicit_txn) mdb_txn_abort(txn);
+        goto fail;
     }
     if (v.mv_size <= FLAT_INLINE_STR_MAX) {
         if (flat_value_set_str_inline(out, (const char *)v.mv_data, v.mv_size) != 0) {
-            mdb_txn_abort(txn);
+            if (!explicit_txn) mdb_txn_abort(txn);
             if (err && err_sz) snprintf(err, err_sz, "dblm.get.value");
             return -1;
         }
     } else {
         uint32_t ref;
         if (!pool || flat_pool_alloc_copy(pool, v.mv_data, v.mv_size, &ref) != 0) {
-            mdb_txn_abort(txn);
+            if (!explicit_txn) mdb_txn_abort(txn);
             if (err && err_sz) snprintf(err, err_sz, "dblm.memory");
             return -1;
         }
         if (flat_value_set_str_ref(out, ref) != 0) {
-            mdb_txn_abort(txn);
+            if (!explicit_txn) mdb_txn_abort(txn);
             if (err && err_sz) snprintf(err, err_sz, "dblm.memory");
             return -1;
         }
     }
     *out_found = 1;
-    mdb_txn_abort(txn);
+    if (!explicit_txn) mdb_txn_abort(txn);
     return 0;
+fail:
+    dblm_error(err, err_sz, "get", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
 }
 
-int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_deleted,
                   char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
-    MDB_dbi dbi = global ? global->dbi : 0;
+    FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_val k;
-    int rc;
+    int explicit_txn = 0, rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_deleted) *out_deleted = 0;
-    if (!env || !out_deleted || dblm_validate_key(env, key, key_len, &k, err, err_sz) != 0) return -1;
-    rc = mdb_txn_begin(env, NULL, 0, &txn);
-    if (rc == 0) rc = mdb_del(txn, dbi, &k, NULL);
+    if (!out_deleted || dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, 0, &txn);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_del(txn, global->dbi, &k, NULL);
     if (rc == MDB_NOTFOUND) {
-        mdb_txn_abort(txn);
+        if (!explicit_txn) mdb_txn_abort(txn);
         return 0;
     }
     if (rc != 0) {
-        if (txn) mdb_txn_abort(txn);
-        dblm_error(err, err_sz, "del", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
-        return -1;
+        if (!explicit_txn) mdb_txn_abort(txn);
+        goto fail;
     }
-    rc = mdb_txn_commit(txn);
-    if (rc != 0) {
-        dblm_error(err, err_sz, "del", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
-        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_commit(txn);
+        if (rc != 0) goto fail;
     }
     *out_deleted = 1;
     return 0;
+fail:
+    dblm_error(err, err_sz, "del", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
 }
 
-int flat_dblm_has(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_has(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_found,
                   char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
-    MDB_dbi dbi = global ? global->dbi : 0;
+    FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_val k, v;
-    int rc;
+    int explicit_txn = 0, rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_found) *out_found = 0;
-    if (!env || !out_found || dblm_validate_key(env, key, key_len, &k, err, err_sz) != 0) return -1;
-    rc = mdb_txn_begin(env, NULL, MDB_RDONLY, &txn);
-    if (rc == 0) rc = mdb_get(txn, dbi, &k, &v);
-    if (txn) mdb_txn_abort(txn);
-    if (rc == MDB_NOTFOUND) return 0;
-    if (rc != 0) {
-        dblm_error(err, err_sz, "has", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
+    if (!out_found || dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
     }
+    rc = mdb_get(txn, global->dbi, &k, &v);
+    if (!explicit_txn) mdb_txn_abort(txn);
+    if (rc == MDB_NOTFOUND) return 0;
+    if (rc != 0) goto fail;
     *out_found = 1;
     return 0;
+fail:
+    dblm_error(err, err_sz, "has", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
 }
 
 int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
                    char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
     int rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    if (!env) { if (err && err_sz) snprintf(err, err_sz, "dblm.sync.handle"); return -1; }
-    rc = mdb_env_sync(env, 1);
+    if (!global) { if (err && err_sz) snprintf(err, err_sz, "dblm.sync.handle"); return -1; }
+    rc = mdb_env_sync(global->env, 1);
     if (rc != 0) {
         dblm_error(err, err_sz, "sync", rc);
         if (out_lmdb_code) *out_lmdb_code = rc;
@@ -395,24 +639,28 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
     return 0;
 }
 
-int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t *out_count,
+int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_env *env = global ? global->env : NULL;
-    MDB_dbi dbi = global ? global->dbi : 0;
+    FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_stat stat;
-    int rc;
+    int explicit_txn = 0, rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    if (!env || !out_count) { if (err && err_sz) snprintf(err, err_sz, "dblm.count.handle"); return -1; }
-    rc = mdb_txn_begin(env, NULL, MDB_RDONLY, &txn);
-    if (rc == 0) rc = mdb_stat(txn, dbi, &stat);
-    if (txn) mdb_txn_abort(txn);
-    if (rc != 0) {
-        dblm_error(err, err_sz, "count", rc);
-        if (out_lmdb_code) *out_lmdb_code = rc;
+    if (!out_count || dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.count.handle");
         return -1;
     }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_stat(txn, global->dbi, &stat);
+    if (!explicit_txn) mdb_txn_abort(txn);
+    if (rc != 0) goto fail;
     *out_count = (uint64_t)stat.ms_entries;
     return 0;
+fail:
+    dblm_error(err, err_sz, "count", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
 }
