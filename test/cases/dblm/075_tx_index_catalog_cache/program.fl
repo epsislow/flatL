@@ -1,0 +1,52 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('store')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'u/1', '{"email":"a@example.test","n":1}')
+  dblm.set(tx, 'u/2', '{"email":"b@example.test","n":2}')
+  dblm.set(tx, 'u/3', '{"email":"a@example.test","n":3}')
+  dblm.set(tx, 'u/1', '{"email":"c@example.test","n":4}')
+  dblm.del(tx, 'u/2')
+  dblm.commit(tx)
+
+  a = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(a) == 1
+  list.get(a, 0) == 'u/3'
+  c = dblm.indexLookup(db, 'by_email', 'c@example.test')
+  list.len(c) == 1
+  list.get(c, 0) == 'u/1'
+  report = dblm.indexCheck(db, 'by_email')
+  report.valid == true
+  report.checkedRecords == 2
+  report.expectedEntries == 2
+  report.actualEntries == 2
+
+  tx2 = dblm.begin(db, 'write')
+  dblm.set(tx2, 'u/4', '{"email":"d@example.test"}')
+  dblm.set(tx2, 'u/5', '{"email":"e@example.test"}')
+  dblm.commit(tx2)
+
+  d = dblm.indexLookup(db, 'by_email', 'd@example.test')
+  list.len(d) == 1
+  list.get(d, 0) == 'u/4'
+  report2 = dblm.indexCheck(db, 'by_email')
+  report2.valid == true
+  report2.checkedRecords == 4
+  report2.expectedEntries == 4
+  report2.actualEntries == 4
+
+  tx3 = dblm.begin(db, 'write')
+  dblm.set(tx3, 'u/6', '{"group":"g3"}')
+  dblm.abort(tx3)
+  no_g3 = dblm.indexLookup(db, 'by_email', 'g3')
+  list.len(no_g3) == 0
+  dblm.indexCheck(db, 'by_email').valid == true
+
+  io.outln('dblm-tx-index-cache-ok')
+  dblm.close(db)
+  OK

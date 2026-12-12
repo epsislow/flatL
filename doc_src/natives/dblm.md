@@ -69,6 +69,8 @@ use native dblm
   OK
 ```
 
+For write transactions, DBLM lazily reads and validates the secondary-index catalog on the first `set` or `del`, then reuses those definitions for subsequent writes in the same transaction. The cache belongs to that transaction's LMDB snapshot, so it cannot leak definitions across transactions or across schema changes. It is released on commit, abort, or runtime teardown. This removes repeated catalog cursor scans from batches such as loops of `dblm.set(tx, ...)` while preserving the existing atomic maintenance of every READY index. Convenience writes using a DB handle retain their existing one-operation transaction behavior.
+
 Transaction handles are bound to the FlatL task and OS thread that created them. They cannot be transferred to another task/thread. Keep write transactions short and do not yield or wait while one is open: LMDB serializes writers per environment. A second write transaction on the same environment and OS thread is rejected instead of deadlocking. An active transaction holds its own environment reference, so closing the originating DB handle does not invalidate it. Any uncommitted transactions are aborted automatically when the owning VM/task is destroyed, including normal completion, panic and cancellation cleanup.
 
 ```flat

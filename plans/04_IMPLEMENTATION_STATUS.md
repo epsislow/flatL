@@ -5691,3 +5691,13 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - `dblm.indexBuild()` remains idempotent and continues to leave READY indexes unchanged.
 - Added DBLM test #73 for unique/non-unique rebuilds, lookup results, integrity checks, and continued set/delete maintenance.
 - No persistent format changes and no automatic repair in `indexCheck()`.
+
+
+## Stage897 — DBLM transaction-local index catalog cache
+
+- Explicit write transactions lazily cache validated secondary-index definitions from their own LMDB snapshot on the first `set`/`del`.
+- Subsequent writes in the same transaction reuse the cache instead of rescanning the catalog.
+- Cache storage is allocated on demand and released on commit, abort, or runtime teardown.
+- The cache is transaction-local, avoiding stale cross-transaction definitions after index schema changes.
+- No public API or persistent format changes.
+- Added DBLM test #75 covering batch writes, updates/deletes, integrity, schema changes between transactions, and abort behavior.

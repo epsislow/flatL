@@ -251,6 +251,7 @@ static void dblm_tx_clear(FlatDblmRuntime *rt, int slot) {
         }
         dblm_unlock();
     }
+    free(tx->index_defs);
     memset(tx, 0, sizeof *tx);
     tx->global_index = -1;
     dblm_release_global_ref(global_index);
@@ -765,6 +766,7 @@ static int dblm_resolve(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
 }
 
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                   FlatDblmTransaction *tx_owner,
                                    const void *primary_key, size_t primary_len,
                                    const void *old_value, size_t old_len,
                                    const void *new_value, size_t new_len);
@@ -776,10 +778,15 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_txn *txn = NULL;
     MDB_val k, v, old;
     int explicit_txn = 0, rc, have_old = 0;
+    FlatDblmTransaction *tx_owner = NULL;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
         (!value && value_len) || dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
+    if (explicit_txn) {
+        tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
+        if (!tx_owner) return -1;
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, 0, &txn);
         if (rc != 0) goto fail;
@@ -787,7 +794,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = mdb_get(txn, global->dbi, &k, &old);
     if (rc == 0) have_old = 1;
     else if (rc != MDB_NOTFOUND) goto fail_txn;
-    rc = dblm_index_update_record(txn, global, key, key_len,
+    rc = dblm_index_update_record(txn, global, tx_owner, key, key_len,
                                   have_old ? old.mv_data : NULL, have_old ? old.mv_size : 0,
                                   value, value_len);
     if (rc != 0) goto fail_txn;
@@ -869,11 +876,16 @@ int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_txn *txn = NULL;
     MDB_val k, old;
     int explicit_txn = 0, rc;
+    FlatDblmTransaction *tx_owner = NULL;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_deleted) *out_deleted = 0;
     if (!out_deleted || dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
         dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
+    if (explicit_txn) {
+        tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
+        if (!tx_owner) return -1;
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, 0, &txn);
         if (rc != 0) goto fail;
@@ -881,7 +893,7 @@ int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = mdb_get(txn, global->dbi, &k, &old);
     if (rc == MDB_NOTFOUND) { if (!explicit_txn) mdb_txn_abort(txn); return 0; }
     if (rc != 0) goto fail_txn;
-    rc = dblm_index_update_record(txn, global, key, key_len, old.mv_data, old.mv_size, NULL, 0);
+    rc = dblm_index_update_record(txn, global, tx_owner, key, key_len, old.mv_data, old.mv_size, NULL, 0);
     if (rc != 0) goto fail_txn;
     rc = mdb_del(txn, global->dbi, &k, NULL);
     if (rc != 0) goto fail_txn;
@@ -1122,8 +1134,14 @@ static int dblm_index_remove(MDB_txn *txn, MDB_dbi dbi, int unique,
 }
 
 static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
+                               FlatDblmTransaction *tx_owner,
                                FlatDblmIndexDef *defs, size_t *count) {
     MDB_cursor *cursor = NULL; MDB_val k, v; int rc; size_t n = 0;
+    if (tx_owner && tx_owner->index_defs_cached) {
+        *count = tx_owner->index_def_count;
+        if (*count) memcpy(defs, tx_owner->index_defs, *count * sizeof(*defs));
+        return 0;
+    }
     rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
     while (rc == 0) {
@@ -1143,7 +1161,19 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
         n++; rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
     }
     if (cursor) mdb_cursor_close(cursor);
-    if (rc == MDB_NOTFOUND) { *count = n; return 0; }
+    if (rc == MDB_NOTFOUND) {
+        *count = n;
+        if (tx_owner) {
+            if (n) {
+                tx_owner->index_defs = (FlatDblmIndexDef *)malloc(n * sizeof(*tx_owner->index_defs));
+                if (!tx_owner->index_defs) return ENOMEM;
+                memcpy(tx_owner->index_defs, defs, n * sizeof(*defs));
+            }
+            tx_owner->index_def_count = n;
+            tx_owner->index_defs_cached = 1;
+        }
+        return 0;
+    }
     return rc;
 }
 
@@ -1159,6 +1189,7 @@ static int dblm_index_open_ready(FlatDblmGlobalEnv *global, FlatDblmIndexDef *de
 }
 
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                   FlatDblmTransaction *tx_owner,
                                    const void *primary_key, size_t primary_len,
                                    const void *old_value, size_t old_len,
                                    const void *new_value, size_t new_len) {
@@ -1166,7 +1197,7 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     unsigned char *old_keys[FLAT_DBLM_MAX_INDEXES] = {0};
     unsigned char *new_keys[FLAT_DBLM_MAX_INDEXES] = {0};
     size_t old_lens[FLAT_DBLM_MAX_INDEXES] = {0}, new_lens[FLAT_DBLM_MAX_INDEXES] = {0};
-    size_t count = 0, i; int rc = dblm_index_defs_txn(global, txn, defs, &count);
+    size_t count = 0, i; int rc = dblm_index_defs_txn(global, txn, tx_owner, defs, &count);
     if (rc != 0) return rc;
     rc = dblm_index_open_ready(global, defs, count, dbis);
     if (rc != 0) return rc;

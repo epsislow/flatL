@@ -65,6 +65,10 @@ typedef struct FlatDblmTransaction {
     FlatDblmThreadId owner_thread;
     int readonly;
     unsigned cursor_count;
+    /* Index catalog snapshot cache: valid for this transaction's LMDB snapshot. */
+    int index_defs_cached;
+    size_t index_def_count;
+    FlatDblmIndexDef *index_defs;
 } FlatDblmTransaction;
 
 typedef struct FlatDblmCursor {
