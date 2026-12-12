@@ -1,0 +1,117 @@
+diff --git a/test/lmdb/lock_probe.c b/test/lmdb/lock_probe.c
+new file mode 100644
+--- /dev/null
++++ b/test/lmdb/lock_probe.c
+@@ -0,0 +1,77 @@
++#define _POSIX_C_SOURCE 200809L
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++static int fail(const char *operation)
++{
++    int saved_errno = errno;
++    fprintf(stderr, "FAIL: %s: errno=%d (%s)\n",
++            operation, saved_errno, strerror(saved_errno));
++    return 1;
++}
++
++int main(void)
++{
++    int fd = -1;
++    int result = 1;
++    char path[4096];
++    const char *tmpdir = getenv("TMPDIR");
++    struct flock lock;
++
++    if (tmpdir == NULL || tmpdir[0] == '\0')
++        tmpdir = "/tmp";
++    if (snprintf(path, sizeof(path), "%s/flatl-lmdb-lock-probe.lock", tmpdir) >=
++        (int)sizeof(path)) {
++        fprintf(stderr, "FAIL: TMPDIR path is too long\n");
++        return 1;
++    }
++
++    (void)unlink(path);
++    fd = open(path, O_CREAT | O_RDWR, 0600);
++    if (fd < 0)
++        return fail("open(lock file)");
++
++    memset(&lock, 0, sizeof(lock));
++    lock.l_type = F_WRLCK;
++    lock.l_whence = SEEK_SET;
++    lock.l_start = 0;
++    lock.l_len = 1;
++
++    if (fcntl(fd, F_SETLK, &lock) != 0) {
++        result = fail("fcntl(F_SETLK, F_WRLCK)");
++        goto done;
++    }
++
++    memset(&lock, 0, sizeof(lock));
++    lock.l_type = F_WRLCK;
++    lock.l_whence = SEEK_SET;
++    lock.l_start = 0;
++    lock.l_len = 1;
++    if (fcntl(fd, F_GETLK, &lock) != 0) {
++        result = fail("fcntl(F_GETLK)");
++        goto done;
++    }
++
++    lock.l_type = F_UNLCK;
++    lock.l_whence = SEEK_SET;
++    lock.l_start = 0;
++    lock.l_len = 1;
++    if (fcntl(fd, F_SETLK, &lock) != 0) {
++        result = fail("fcntl(F_SETLK, F_UNLCK)");
++        goto done;
++    }
++
++    puts("PASS: open lock file, fcntl(F_SETLK), F_GETLK, F_UNLCK");
++    result = 0;
++
++done:
++    if (fd >= 0)
++        (void)close(fd);
++    (void)unlink(path);
++    return result;
++}
+diff --git a/test/lmdb/run_lock_probe.sh b/test/lmdb/run_lock_probe.sh
+new file mode 100755
+--- /dev/null
++++ b/test/lmdb/run_lock_probe.sh
+@@ -0,0 +1,30 @@
++#!/bin/sh
++set -eu
++
++ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++MODE=${1:-native}
++OUT=${TMPDIR:-/tmp}/flatl-lmdb-lock-probe
++
++case "$MODE" in
++    native)
++        CC=${CC:-cc}
++        "$CC" -std=c11 -O2 -Wall -Wextra \
++            "$ROOT/test/lmdb/lock_probe.c" -o "$OUT"
++        "$OUT"
++        ;;
++    wasm)
++        EMCC=${EMCC:-emcc}
++        NODE=${NODE:-node}
++        command -v "$EMCC" >/dev/null 2>&1 || { echo "Emscripten compiler not found: $EMCC" >&2; exit 2; }
++        command -v "$NODE" >/dev/null 2>&1 || { echo "Node.js not found: $NODE" >&2; exit 2; }
++        "$EMCC" -std=c11 -O2 -Wall -Wextra \
++            "$ROOT/test/lmdb/lock_probe.c" \
++            -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1 -sALLOW_MEMORY_GROWTH=1 \
++            -o "$OUT.js"
++        "$NODE" "$OUT.js"
++        ;;
++    *)
++        echo "Usage: $0 [native|wasm]" >&2
++        exit 2
++        ;;
++esac

@@ -1,0 +1,57 @@
+--- a/test/lmdb/wasm_probe.c
++++ b/test/lmdb/wasm_probe.c
+@@ -33,6 +33,7 @@
+     MDB_env *env = NULL;
+     MDB_txn *txn = NULL;
+     MDB_cursor *cursor = NULL;
++    MDB_dbi dbi = 0;
+     MDB_val key, value;
+     int rc;
+     int result = 1;
+@@ -51,11 +52,14 @@
+     rc = mdb_txn_begin(env, NULL, 0, &txn);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_txn_begin(write)", rc); goto done; }
+ 
++    rc = mdb_dbi_open(txn, NULL, 0, &dbi);
++    if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_dbi_open(write)", rc); goto done; }
++
+     key.mv_data = (void *)PROBE_KEY;
+     key.mv_size = sizeof(PROBE_KEY) - 1;
+     value.mv_data = (void *)PROBE_VALUE;
+     value.mv_size = sizeof(PROBE_VALUE) - 1;
+-    rc = mdb_put(txn, 0, &key, &value, 0);
++    rc = mdb_put(txn, dbi, &key, &value, 0);
+     if (rc != MDB_SUCCESS) {
+         mdb_txn_abort(txn); txn = NULL;
+         result = fail_mdb("mdb_put", rc); goto done;
+@@ -70,7 +74,7 @@
+ 
+     key.mv_data = (void *)PROBE_KEY;
+     key.mv_size = sizeof(PROBE_KEY) - 1;
+-    rc = mdb_get(txn, 0, &key, &value);
++    rc = mdb_get(txn, dbi, &key, &value);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_get", rc); goto done; }
+     if (value.mv_size != sizeof(PROBE_VALUE) - 1 ||
+         memcmp(value.mv_data, PROBE_VALUE, sizeof(PROBE_VALUE) - 1) != 0) {
+@@ -78,7 +82,7 @@
+         goto done;
+     }
+ 
+-    rc = mdb_cursor_open(txn, 0, &cursor);
++    rc = mdb_cursor_open(txn, dbi, &cursor);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_cursor_open", rc); goto done; }
+     rc = mdb_cursor_get(cursor, &key, &value, MDB_FIRST);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_cursor_get(MDB_FIRST)", rc); goto done; }
+@@ -108,9 +112,11 @@
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_env_open(reopen)", rc); goto done; }
+     rc = mdb_txn_begin(env, NULL, MDB_RDONLY, &txn);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_txn_begin(reopen)", rc); goto done; }
++    rc = mdb_dbi_open(txn, NULL, 0, &dbi);
++    if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_dbi_open(reopen)", rc); goto done; }
+     key.mv_data = (void *)PROBE_KEY;
+     key.mv_size = sizeof(PROBE_KEY) - 1;
+-    rc = mdb_get(txn, 0, &key, &value);
++    rc = mdb_get(txn, dbi, &key, &value);
+     if (rc != MDB_SUCCESS) { result = fail_mdb("mdb_get(reopen)", rc); goto done; }
+     if (value.mv_size != sizeof(PROBE_VALUE) - 1 ||
+         memcmp(value.mv_data, PROBE_VALUE, sizeof(PROBE_VALUE) - 1) != 0) {

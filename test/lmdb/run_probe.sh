@@ -27,7 +27,7 @@ case "$MODE" in
         NODE=${NODE:-node}
         command -v "$EMCC" >/dev/null 2>&1 || { echo "Emscripten compiler not found: $EMCC" >&2; exit 2; }
         command -v "$NODE" >/dev/null 2>&1 || { echo "Node.js not found: $NODE" >&2; exit 2; }
-        "$EMCC" -std=c11 -O2 -Wall -Wextra -I"$LMDB_ROOT" \
+        "$EMCC" -DMDB_DIAGNOSTIC -std=c11 -O2 -Wall -Wextra -I"$LMDB_ROOT" \
             "$ROOT/test/lmdb/wasm_probe.c" "$LMDB_ROOT/mdb.c" "$LMDB_ROOT/midl.c" \
             -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1 -sALLOW_MEMORY_GROWTH=1 \
             -o "$OUT.js"
