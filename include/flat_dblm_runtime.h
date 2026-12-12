@@ -24,7 +24,9 @@ typedef enum FlatDblmSelectorKind {
 
 typedef int (*FlatDblmScanCallback)(const void *key, size_t key_len,
                                     const void *value, size_t value_len, void *user);
-typedef int (*FlatDblmIndexLookupCallback)(const void *primary_key, size_t key_len, void *user);
+typedef int (*FlatDblmIndexLookupCallback)(const void *primary_key, size_t key_len,
+                                           const void *primary_value, size_t value_len,
+                                           void *user);
 
 typedef struct FlatDblmIndexDef {
     char name[FLAT_DBLM_INDEX_NAME_MAX + 1];
@@ -126,11 +128,12 @@ int flat_dblm_index_build(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                          FlatDblmIndexDef *out, size_t capacity, size_t *out_count,
                          char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                            const char *name, size_t name_len,
+                           const char *expected_path, size_t expected_path_len,
                            const void *index_key, size_t index_key_len,
                            uint64_t limit, uint64_t offset,
                            FlatDblmIndexLookupCallback callback, void *user,

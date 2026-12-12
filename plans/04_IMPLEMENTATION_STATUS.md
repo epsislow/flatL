@@ -5559,3 +5559,14 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - JSON_QUERY planner acceleration, range/prefix index lookup, array/multi-value and compound indexes remain deferred.
 - Validation: Native build passed; focused DBLM `dblm[1-5,7-47]` passed 46/46; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM sources are included. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
 - See [Stage882 DBLM exact index lookup](stage882-dblm-index-lookup.md).
+
+
+## Archive 883 — DBLM JSON_QUERY Secondary-Index Planner
+
+- Added conservative JSON_QUERY hint extraction for scalar equality (`=`) on direct dot-separated property paths. A hint is selected only through AND nodes; the recognizer does not descend into OR or NOT branches. Supported constants are STRING, NUMBER and BOOL.
+- `dblm.find` and filtered `dblm.count` now consult READY index definitions and use one exact-value index to narrow candidates when the query contains a compatible predicate. The original complete JSON_QUERY plan is still evaluated for every candidate, and the original key selector is enforced before match pagination/counting.
+- The index cursor and primary-value reads share one LMDB transaction snapshot. Index catalog listing now accepts explicit transaction handles, so query planning works inside write/read transaction snapshots, including uncommitted index updates.
+- Unsupported predicates, wildcard/array paths, OR/NOT-only expressions, missing indexes and stale/unavailable index metadata retain the authoritative primary-key scan fallback. No index intersection/union, range/prefix planning or multi-value indexes were added.
+- Added runnable example `examples/dblm/08_query_index_planner.fl` and tests #48–#53 for STRING equality plus AND/selector filtering, NUMBER/BOOL typed equality, OR/wildcard fallback, pagination ordering, explicit write-transaction visibility and before/after scan-index equivalence.
+- Validation: Native build passed; focused DBLM `dblm[1-5,7-53]` passed 52/52; JSON_QUERY regression `json[44-50]` passed 7/7; docs generation passed (89 sections); runnable planner example compiled and executed; host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm` source-manifest check passed. Actual Emscripten build and full FlatL suites were not run in this environment.
+- See [Stage883 DBLM JSON_QUERY index planner](stage883-dblm-json-query-index-planner.md).

@@ -411,3 +411,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage880 — DBLM persistent index catalog](stage880-dblm-index-catalog.md): adds versioned persistent index definitions and Native define/drop/list APIs.
 - [Stage881 — DBLM index materialization and atomic maintenance](stage881-dblm-index-materialization.md): adds typed scalar indexes, atomic backfill/READY publication, and same-transaction set/delete maintenance.
 - [Stage882 — DBLM exact secondary-index lookup](stage882-dblm-index-lookup.md): adds typed exact-value lookup, deterministic primary-key results, pagination, and DB/transaction snapshot support.
+
+- [Stage883 — DBLM JSON_QUERY secondary-index planner](stage883-dblm-json-query-index-planner.md): adds conservative scalar-equality planning for `dblm.find` and filtered `dblm.count`, retaining full JSON_QUERY evaluation and primary-scan fallback.

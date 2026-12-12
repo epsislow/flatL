@@ -560,7 +560,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "find", "dblm.find(dbOrTransaction, keysSelector, query, limit, offset) -> LIST<{key,value}>"),
     META_SIG("dblm", "indexDefine", "dblm.indexDefine(db, name, jsonPath, unique?) -> BOOL"),
     META_SIG("dblm", "indexDrop", "dblm.indexDrop(db, name) -> BOOL"),
-    META_SIG("dblm", "indexList", "dblm.indexList(db) -> LIST<{name,path,unique,ready}>"),
+    META_SIG("dblm", "indexList", "dblm.indexList(dbOrTransaction) -> LIST<{name,path,unique,ready}>"),
     META_SIG("dblm", "indexBuild", "dblm.indexBuild(db, name) -> BOOL"),
     META_SIG("dblm", "indexLookup", "dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?) -> LIST<STRING>"),
 

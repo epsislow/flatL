@@ -672,6 +672,7 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
         flat_dblm_global_envs[global_index].env = env;
         flat_dblm_global_envs[global_index].dbi = dbi;
         flat_dblm_global_envs[global_index].catalog_dbi = catalog_dbi;
+
         flat_dblm_global_envs[global_index].index_count = opened_index_count;
         for (i = 0; i < (int)opened_index_count; ++i) {
             flat_dblm_global_envs[global_index].index_dbis[i] = opened_index_dbis[i];
@@ -1365,16 +1366,22 @@ fail:
     dblm_error(err, err_sz, "index.drop", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1;
 }
 
-int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
+int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                          FlatDblmIndexDef *out, size_t capacity, size_t *out_count,
                          char *err, size_t err_sz, int *out_lmdb_code) {
-    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
-    MDB_txn *txn = NULL; MDB_cursor *cursor = NULL; MDB_val k, v; int rc;
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL; MDB_cursor *cursor = NULL; MDB_val k, v;
+    int rc, explicit_txn = 0;
     size_t count = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_count) *out_count = 0;
-    if (!global || !out || !out_count) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.list.args"); return -1; }
-    rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+    if (!out || !out_count || dblm_resolve(rt, id, task_id, 0, &global, &txn,
+                                           &explicit_txn, err, err_sz) != 0) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.index.list.args");
+        return -1;
+    }
+    if (!explicit_txn) rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+    else rc = 0;
     if (rc == 0) rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
     while (rc == 0) {
@@ -1405,7 +1412,7 @@ int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
         rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
     }
     if (cursor) mdb_cursor_close(cursor);
-    if (txn) mdb_txn_abort(txn);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
     if (rc != MDB_NOTFOUND) {
         if (rc != MDB_BAD_VALSIZE) { dblm_error(err, err_sz, "index.list", rc); if (out_lmdb_code) *out_lmdb_code = rc; }
         return -1;
@@ -1417,6 +1424,7 @@ int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
 
 int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                            const char *name, size_t name_len,
+                           const char *expected_path, size_t expected_path_len,
                            const void *index_key, size_t index_key_len,
                            uint64_t limit, uint64_t offset,
                            FlatDblmIndexLookupCallback callback, void *user,
@@ -1425,7 +1433,7 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_cursor *cursor = NULL;
-    MDB_val catalog_key, catalog_value, key, primary;
+    MDB_val catalog_key, catalog_value, key, primary, primary_value;
     MDB_dbi index_dbi = 0;
     char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     int explicit_txn = 0, rc;
@@ -1470,6 +1478,11 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             rc = MDB_BAD_VALSIZE;
             goto fail;
         }
+        if (expected_path && (path_len != expected_path_len ||
+            memcmp((const char *)catalog_value.mv_data + path_off, expected_path, path_len) != 0)) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.path_changed");
+            goto fail_no_lmdb;
+        }
     }
     if (((unsigned char *)catalog_value.mv_data)[0] != 2 || ((unsigned char *)catalog_value.mv_data)[2] != 1) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
@@ -1492,8 +1505,16 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     else if (rc != 0) goto fail;
     else {
         for (;;) {
-            if (seen++ >= offset) {
-                int cb = callback(primary.mv_data, primary.mv_size, user);
+            MDB_val primary_key = primary;
+            rc = mdb_get(txn, global->dbi, &primary_key, &primary_value);
+            if (rc == MDB_NOTFOUND) {
+                /* A committed index and primary record are updated atomically;
+                 * this is defensive against a damaged/inconsistent database. */
+                rc = 0;
+            } else if (rc != 0) goto fail;
+            else if (seen++ >= offset) {
+                int cb = callback(primary.mv_data, primary.mv_size,
+                                  primary_value.mv_data, primary_value.mv_size, user);
                 if (cb < 0) {
                     if (err && err_sz) snprintf(err, err_sz, "dblm.indexLookup.callback");
                     rc = -1;

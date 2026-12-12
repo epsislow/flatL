@@ -1,0 +1,26 @@
+use native dblm
+use native list
+#main
+  # DBLM JSON_QUERY equality planner example.
+  # A READY scalar index narrows candidates, while the full JSON_QUERY
+  # expression is still evaluated for every candidate record.
+  db = dblm.open('data')
+
+  dblm.set(db, 'user/1', '{"email":"ada@example.test","active":true,"role":"admin"}')
+  dblm.set(db, 'user/2', '{"email":"grace@example.test","active":true,"role":"user"}')
+  dblm.set(db, 'user/3', '{"email":"ada@example.test","active":false,"role":"user"}')
+
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+
+  # The email equality can use by_email; active=true is still evaluated
+  # by the original JSON_QUERY matcher after the index narrows candidates.
+  admins = dblm.find(db, 'user/*', '$.email = "ada@example.test" and $.active = true', 20, 0)
+  io.outln('matching users query completed')
+  io.outln('matching count query completed')
+
+  # OR and wildcard predicates remain correct via the primary-key scan.
+  either = dblm.find(db, '*', '$.role = "admin" or $.role = "user"', 20, 0)
+  io.outln('OR fallback query completed')
+  dblm.close(db)
+  OK

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 49
+desc = "use typed number and boolean secondary indexes for JSON_QUERY equality"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-query-index-typed-ok"

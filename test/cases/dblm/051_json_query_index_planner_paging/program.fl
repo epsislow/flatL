@@ -1,0 +1,16 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'x/4', '{"group":"g","active":true}')
+  dblm.set(db, 'x/1', '{"group":"g","active":true}')
+  dblm.set(db, 'x/2', '{"group":"g","active":false}')
+  dblm.set(db, 'y/1', '{"group":"g","active":true}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  page = dblm.find(db, 'x/*', '$.group = "g" and $.active = true', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'x/4'
+  io.outln('dblm-json-query-index-paging-ok')
+  dblm.close(db)
+  OK

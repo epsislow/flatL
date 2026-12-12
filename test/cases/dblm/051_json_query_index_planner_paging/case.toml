@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 51
+desc = "apply find offset and limit after selector and JSON_QUERY filtering on indexed candidates"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-query-index-paging-ok"

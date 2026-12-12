@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 50
+desc = "retain full-scan semantics for OR and wildcard JSON_QUERY expressions despite available scalar indexes"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-query-index-fallback-ok"

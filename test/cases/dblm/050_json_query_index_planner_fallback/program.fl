@@ -1,0 +1,17 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"email":"same@example.test","tags":["red","blue"]}')
+  dblm.set(db, 'b', '{"email":"other@example.test","tags":["blue"]}')
+  dblm.set(db, 'c', '{"email":"other@example.test","tags":["green"]}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  either = dblm.find(db, '*', '$.email = "same@example.test" or $.email = "other@example.test"', 10, 0)
+  list.len(either) == 3
+  wildcard = dblm.find(db, '*', '$.tags[*] = "blue"', 10, 0)
+  list.len(wildcard) == 2
+  dblm.count(db, '*', '$.tags[*] = "blue"') == 2
+  io.outln('dblm-json-query-index-fallback-ok')
+  dblm.close(db)
+  OK

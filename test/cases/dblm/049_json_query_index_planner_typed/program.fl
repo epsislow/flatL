@@ -1,0 +1,20 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'n/1', '{"score":12,"enabled":true}')
+  dblm.set(db, 'n/2', '{"score":"12","enabled":false}')
+  dblm.set(db, 'n/3', '{"score":12.5,"enabled":true}')
+  dblm.indexDefine(db, 'by_score', 'score')
+  dblm.indexBuild(db, 'by_score')
+  dblm.indexDefine(db, 'by_enabled', 'enabled')
+  dblm.indexBuild(db, 'by_enabled')
+  numeric = dblm.find(db, '*', '$.score = 12', 10, 0)
+  list.len(numeric) == 1
+  list.get(numeric, 0).key == 'n/1'
+  enabled = dblm.find(db, '*', '$.enabled = true', 10, 0)
+  list.len(enabled) == 2
+  dblm.count(db, '*', '$.enabled = true') == 2
+  io.outln('dblm-json-query-index-typed-ok')
+  dblm.close(db)
+  OK

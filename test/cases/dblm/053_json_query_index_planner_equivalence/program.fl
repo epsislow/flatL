@@ -1,0 +1,16 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'p/3', '{"email":"same@example.test","active":true}')
+  dblm.set(db, 'p/1', '{"email":"same@example.test","active":true}')
+  dblm.set(db, 'p/2', '{"email":"same@example.test","active":false}')
+  dblm.set(db, 'q/1', '{"email":"same@example.test","active":true}')
+  scan_count = dblm.count(db, 'p/*', '$.email = "same@example.test" and $.active = true')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  indexed_count = dblm.count(db, 'p/*', '$.email = "same@example.test" and $.active = true')
+  scan_count == indexed_count
+  io.outln('dblm-json-query-index-equivalence-ok')
+  dblm.close(db)
+  OK
