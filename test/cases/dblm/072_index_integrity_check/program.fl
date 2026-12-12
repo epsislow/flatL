@@ -1,0 +1,43 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"email":"a@example.test","status":"active"}')
+  dblm.set(db, 'user/2', '{"email":"b@example.test","status":"active"}')
+  dblm.set(db, 'user/3', '{"status":"pending","tags":["new"]}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+
+  email_check = dblm.indexCheck(db, 'by_email')
+  email_check.valid == true
+  email_check.checkedRecords == 3
+  email_check.expectedEntries == 2
+  email_check.actualEntries == 2
+  email_check.missingEntries == 0
+  email_check.orphanEntries == 0
+
+  status_check = dblm.indexCheck(db, 'by_status')
+  status_check.valid == true
+  status_check.checkedRecords == 3
+  status_check.expectedEntries == 3
+  status_check.actualEntries == 3
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'user/4', '{"email":"c@example.test","status":"active"}')
+  tx_check = dblm.indexCheck(tx, 'by_email')
+  tx_check.valid == true
+  tx_check.checkedRecords == 4
+  tx_check.expectedEntries == 3
+  tx_check.actualEntries == 3
+  dblm.abort(tx)
+
+  after_abort = dblm.indexCheck(db, 'by_email')
+  after_abort.valid == true
+  after_abort.checkedRecords == 3
+  after_abort.expectedEntries == 2
+  after_abort.actualEntries == 2
+  io.outln('dblm-index-integrity-check-ok')
+  dblm.close(db)
+  OK

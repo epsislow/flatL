@@ -5657,3 +5657,26 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
   changed. Full JSON_QUERY evaluation remains authoritative.
 - Added DBLM test #70 and runnable example
   `examples/dblm/11_query_planner_explain.fl`.
+
+## Stage894 — DBLM structured query planner explanation
+
+- Added `dblm.explain(dbOrTransaction, keysSelector, query) -> OBJECT`.
+- The structured result reports `plan`, `reason`, and selected `indexes`; each
+  index entry includes its name, JSON path, planner order, and posting estimate.
+- Multi-index estimates are gathered from one read snapshot and sorted using
+  the same selectivity ordering as query execution. Single-index plans report
+  estimate `-1` because the normal path streams its posting list.
+- The API validates the selector but does not execute the query or scan
+  primary records. Full JSON_QUERY evaluation remains authoritative in
+  `find`/filtered `count`.
+- Added test #71 and runnable example
+  `examples/dblm/12_query_planner_explain_api.fl`; retained diagnostic test #70.
+- No persistent format changes.
+
+## Stage895 — DBLM secondary-index integrity check
+
+- Added `dblm.indexCheck(dbOrTransaction, name) -> OBJECT`, a read-only two-pass consistency check using one LMDB snapshot.
+- The report includes `valid`, checked primary records, expected and actual posting totals, missing postings, and orphan/stale postings. A stale posting can be counted in both directions.
+- The check validates READY catalog state and expected LMDB DUPSORT configuration, supports DB and explicit transaction handles, and sees uncommitted writes in a write transaction.
+- Added DBLM test #72 and runnable example `examples/dblm/13_index_integrity_check.fl`.
+- No automatic repair and no persistent format changes.

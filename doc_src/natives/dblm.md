@@ -249,7 +249,7 @@ use native list
 
 Array/multi-value indexes, compound indexes, range/prefix index lookup, index union planning and online rebuild remain later work. The planner intersects up to eight READY scalar indexes for safe equality predicates. When multiple indexes are available, it obtains exact equality-key cardinalities with LMDB duplicate counts and starts with the smallest posting list; estimates do not read primary records and share the same transaction snapshot as the subsequent lookups. A unique index naturally estimates to zero or one result. A zero estimate short-circuits the AND query; intersection also stops scanning a posting list once all current candidates have been found. Only primary keys are retained during intersection, packed into a shared byte arena and referenced by offset/length descriptors; JSON values are fetched after reduction in the same snapshot. If an estimate cannot be trusted, planning falls back to the primary scan. All final JSON_QUERY evaluation remains authoritative.
 
-The informational benchmark `test/bench/dblm_adaptive_intersection.sh` compares uniform, dense and highly skewed distributions; set `FLAT_DBLM_BENCH_ROWS` to adjust the dataset size. `test/bench/dblm_intersection_matrix.sh` compares 2/4/8-index queries with short keys and 2/4-index queries with long keys. Stage891 calibrates the sparse/bitmap cost estimate using per-pass membership allocations and candidate-descriptor work; primary-key bytes are excluded because both strategies share the packed key arena. See [Stage891 — DBLM Intersection Cost Model Calibration](../../plans/stage891-dblm-intersection-cost-calibration.md). See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md), [Stage880 — DBLM Persistent Index Catalog](../../plans/stage880-dblm-index-catalog.md), [Stage881 — DBLM Index Materialization](../../plans/stage881-dblm-index-materialization.md), [Stage882 — DBLM Exact Index Lookup](../../plans/stage882-dblm-index-lookup.md) and [Stage883 — DBLM JSON_QUERY Index Planner](../../plans/stage883-dblm-json-query-index-planner.md), [Stage884 — DBLM Multi-Index Intersection](../../plans/stage884-dblm-multi-index-intersection.md), [Stage885 — DBLM Selectivity-Aware Index Planning](../../plans/stage885-dblm-selectivity-aware-planner.md), [Stage886 — DBLM Adaptive Intersection & Early Termination](../../plans/stage886-dblm-adaptive-intersection.md), and [Stage887 — DBLM Merge-Based Intersection](../../plans/stage887-dblm-merge-intersection.md), and [Stage888 — DBLM Packed Candidate Arena](../../plans/stage888-dblm-packed-candidate-arena.md), and [Stage890 — DBLM Adaptive Intersection Strategy](../../plans/stage890-dblm-adaptive-intersection-strategy.md). FLEditor IndexedDB persistence/export remains separate follow-up work.
+The informational benchmark `test/bench/dblm_adaptive_intersection.sh` compares uniform, dense and highly skewed distributions; set `FLAT_DBLM_BENCH_ROWS` to adjust the dataset size. `test/bench/dblm_intersection_matrix.sh` compares 2/4/8-index queries with short keys and 2/4-index queries with long keys. Stage891 calibrates the sparse/bitmap cost estimate using per-pass membership allocations and candidate-descriptor work; primary-key bytes are excluded because both strategies share the packed key arena. See [Stage891 — DBLM Intersection Cost Model Calibration](../../plans/stage891-dblm-intersection-cost-calibration.md). See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md), [Stage880 — DBLM Persistent Index Catalog](../../plans/stage880-dblm-index-catalog.md), [Stage881 — DBLM Index Materialization](../../plans/stage881-dblm-index-materialization.md), [Stage882 — DBLM Exact Index Lookup](../../plans/stage882-dblm-index-lookup.md) and [Stage883 — DBLM JSON_QUERY Index Planner](../../plans/stage883-dblm-json-query-index-planner.md), [Stage884 — DBLM Multi-Index Intersection](../../plans/stage884-dblm-multi-index-intersection.md), [Stage885 — DBLM Selectivity-Aware Index Planning](../../plans/stage885-dblm-selectivity-aware-planner.md), [Stage886 — DBLM Adaptive Intersection & Early Termination](../../plans/stage886-dblm-adaptive-intersection.md), and [Stage887 — DBLM Merge-Based Intersection](../../plans/stage887-dblm-merge-intersection.md), and [Stage888 — DBLM Packed Candidate Arena](../../plans/stage888-dblm-packed-candidate-arena.md), [Stage894 — DBLM structured query planner explanation](../../plans/stage894-dblm-query-planner-explain-api.md), and [Stage895 — DBLM secondary-index integrity check](../../plans/stage895-dblm-index-integrity-check.md), and [Stage890 — DBLM Adaptive Intersection Strategy](../../plans/stage890-dblm-adaptive-intersection-strategy.md). FLEditor IndexedDB persistence/export remains separate follow-up work.
 
 ### Optional intersection telemetry
 
@@ -282,3 +282,54 @@ runs remain quiet. Explain output is diagnostic only and does not change query
 results or the JSON_QUERY evaluator's authority.
 
 Runnable example: `examples/dblm/11_query_planner_explain.fl`.
+
+### Structured query planner explanation
+
+`dblm.explain(dbOrTransaction, keysSelector, query)` returns a structured
+object describing the access path the JSON_QUERY planner can use, without
+executing the query or scanning primary records. The result has:
+
+- `plan`: `primary_scan`, `single_index`, or `multi_index_intersection`;
+- `reason`: a concise explanation such as `no_safe_equality_hints`,
+  `no_ready_matching_index`, `one_ready_equality_index`,
+  `ready_equality_indexes`, or `estimate_unavailable`;
+- `indexes`: selected READY indexes in planner order. Each item contains
+  `name`, `path`, `estimate`, and `order`. A single-index plan reports
+  `estimate = -1` because the streaming lookup path does not run a separate
+  cardinality estimate.
+
+For multi-index plans, `estimate` is the exact posting cardinality observed
+inside one LMDB read snapshot; indexes are ordered from the smallest posting
+list to the largest. An empty `indexes` list means the planner recommends the
+primary scan. The selector is validated as part of the call; it is applied to
+primary keys after index candidate narrowing by the normal query operation.
+The returned plan is advisory: `dblm.find()` and filtered `dblm.count()` still
+perform full JSON_QUERY evaluation and remain authoritative. The function
+accepts DB and explicit transaction handles, so estimates use the caller's
+snapshot when supplied.
+
+Example: `examples/dblm/12_query_planner_explain_api.fl`.
+
+### Secondary-index integrity check
+
+`dblm.indexCheck(dbOrTransaction, name)` validates one READY secondary index without modifying it. It runs both sides of the comparison in one LMDB snapshot: it scans primary records and verifies that every supported scalar has its exact typed posting, then scans the index and verifies that every posting points to an existing primary record whose current JSON value still produces that indexed key. Invalid JSON and missing/unsupported paths are consistently treated as non-indexed values, matching index build and write maintenance.
+
+The returned object contains `valid`, `checkedRecords`, `expectedEntries`, `actualEntries`, `missingEntries`, and `orphanEntries`. `missingEntries` counts expected postings absent from the index. `orphanEntries` counts stored postings whose primary record is missing or whose current indexed value no longer matches the posting. A mismatched posting can therefore contribute to both counters: the expected posting is missing and the stale posting is orphaned. `valid` is true only when both error counters are zero and expected/actual entry totals agree. The operation is read-only and accepts DB handles and explicit read/write transaction handles, including uncommitted changes visible in that transaction. The cost is proportional to the primary records plus index entries; it is intended for diagnostics/maintenance, not the hot query path. Missing definitions fail with `dblm.index.not_found`, unbuilt definitions with `dblm.index.not_ready`, and missing READY DBIs with `dblm.index.dbi_missing`. No repair is attempted.
+
+```flat
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  report = dblm.indexCheck(db, 'by_email')
+  if report.valid
+    io.outln('index is consistent')
+  else
+    io.outln(report)
+  end
+  dblm.close(db)
+  OK
+```
+
+See `examples/dblm/13_index_integrity_check.fl` and DBLM test #72.

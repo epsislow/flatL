@@ -1195,6 +1195,166 @@ int flat_native_dblm_find(FlatNativeCtx *ctx) {
 }
 
 
+static int dblm_explain_set_text(FlatNativeCtx *ctx, FlatValue *value, const char *text) {
+    size_t n = strlen(text);
+    uint32_t ref;
+    if (n <= FLAT_INLINE_STR_MAX) return flat_value_set_str_inline(value, text, n);
+    if (flat_pool_alloc_copy(ctx->pool, text, n, &ref) != 0) return -1;
+    return flat_value_set_str_ref(value, ref);
+}
+
+int flat_native_dblm_explain(FlatNativeCtx *ctx) {
+    char buf[8192], *args[3], selector_text[512], query_text[4096];
+    const void *selector_bytes;
+    size_t selector_len, hint_count, h, i, selected = 0, def_count = 0;
+    FlatValue selector_value, object_value, index_items[8];
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    char paths[8][FLAT_DBLM_INDEX_PATH_MAX + 1], names[8][49];
+    unsigned char *keys[8] = {0};
+    size_t key_lens[8] = {0};
+    uint64_t estimates[8] = {0};
+    DblmQuerySelector selector;
+    void *plan = NULL;
+    uint32_t id, tx_id = 0, indexes_list = 0, object_id = 0;
+    int argc, code = 0, owned_tx = 0, failed = 0;
+    uint32_t effective_id;
+    char tx_err[128] = {0}, reason[64] = "no_safe_equality_hints";
+    const char *plan_name = "primary_scan";
+    char object_keys[3][FLAT_OBJ_KEY_MAX + 1] = {{"plan"}, {"reason"}, {"indexes"}};
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 3, &argc) != 0 || argc != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        flat_native_parse_expr(ctx, args[1], &selector_value) != 0 ||
+        dblm_value_view(ctx, &selector_value, &selector_bytes, &selector_len) != 0 ||
+        !selector_len || selector_len >= sizeof(selector_text) || memchr(selector_bytes, 0, selector_len) != NULL ||
+        dblm_parse_text_arg(ctx, args[2], query_text, sizeof(query_text)) != 0)
+        return dblm_fail(ctx, "dblm.explain.args");
+    memcpy(selector_text, selector_bytes, selector_len); selector_text[selector_len] = '\0';
+    if (dblm_parse_selector(selector_text, &selector) != 0) return dblm_fail(ctx, "dblm.selector.invalid");
+    plan = flat_json_query_compile(query_text);
+    if (!plan) return dblm_fail(ctx, "dblm.query.invalid");
+    hint_count = flat_json_query_index_hint_count(plan);
+    if (hint_count) {
+        ctx->panic_detail[0] = '\0';
+        if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id, tx_err, sizeof(tx_err), &code) == 0) {
+            effective_id = tx_id; owned_tx = 1;
+        } else effective_id = id;
+        if (flat_dblm_index_list(ctx->dblm, effective_id, dblm_task_id(ctx), defs,
+                                 FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+            flat_json_query_free(plan);
+            return dblm_lmdb_fail(ctx, "dblm.explain.failed", code);
+        }
+        snprintf(reason, sizeof(reason), "no_ready_matching_index");
+        for (h = 0; h < hint_count && selected < 8; ++h) {
+            char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+            unsigned char *encoded = NULL; size_t encoded_len = 0; int type = 0;
+            size_t di;
+            if (!dblm_query_encode_hint(plan, h, path, &type, &encoded, &encoded_len)) continue;
+            for (di = 0; di < def_count; ++di) if (strcmp(defs[di].path, path) == 0) break;
+            if (di == def_count || !defs[di].ready) { free(encoded); continue; }
+            for (i = 0; i < selected; ++i) if (strcmp(paths[i], path) == 0) break;
+            if (i != selected) { free(encoded); continue; }
+            snprintf(paths[selected], sizeof(paths[selected]), "%s", path);
+            snprintf(names[selected], sizeof(names[selected]), "%s", defs[di].name);
+            keys[selected] = encoded; key_lens[selected] = encoded_len; selected++;
+        }
+        if (selected) {
+            snprintf(reason, sizeof(reason), "ready_equality_indexes");
+            if (selected > 1) {
+                for (h = 0; h < selected; ++h) {
+                    if (flat_dblm_index_estimate(ctx->dblm, effective_id, dblm_task_id(ctx),
+                            names[h], strlen(names[h]), paths[h], strlen(paths[h]), keys[h], key_lens[h],
+                            &estimates[h], ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+                        snprintf(reason, sizeof(reason), "estimate_unavailable");
+                        ctx->panic_detail[0] = '\0';
+                        selected = 0; break;
+                    }
+                }
+                for (h = 1; h < selected; ++h) {
+                    size_t j = h;
+                    while (j && estimates[j] < estimates[j-1]) {
+                        uint64_t et = estimates[j]; estimates[j] = estimates[j-1]; estimates[j-1] = et;
+                        unsigned char *kt = keys[j]; keys[j] = keys[j-1]; keys[j-1] = kt;
+                        size_t lt = key_lens[j]; key_lens[j] = key_lens[j-1]; key_lens[j-1] = lt;
+                        char nt[49], pt[FLAT_DBLM_INDEX_PATH_MAX+1];
+                        strcpy(nt,names[j]); strcpy(names[j],names[j-1]); strcpy(names[j-1],nt);
+                        strcpy(pt,paths[j]); strcpy(paths[j],paths[j-1]); strcpy(paths[j-1],pt); j--;
+                    }
+                }
+            }
+            if (selected == 1) { plan_name = "single_index"; snprintf(reason,sizeof(reason),"one_ready_equality_index"); }
+            else if (selected > 1) plan_name = "multi_index_intersection";
+        }
+        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+    }
+    if (hint_count == 0) { plan_name = "primary_scan"; snprintf(reason,sizeof(reason),"no_safe_equality_hints"); }
+    if (selected) {
+        char item_keys[4][FLAT_OBJ_KEY_MAX+1] = {{"name"},{"path"},{"estimate"},{"order"}};
+        for (i = 0; i < selected; ++i) {
+            FlatValue vals[4], item;
+            if (dblm_explain_set_text(ctx,&vals[0],names[i]) != 0 || dblm_explain_set_text(ctx,&vals[1],paths[i]) != 0 ||
+                flat_value_set_number(&vals[2], selected == 1 ? -1.0 : (double)estimates[i]) != 0 ||
+                flat_value_set_number(&vals[3], (double)i) != 0 ||
+                flat_obj_build(ctx->coll,ctx->pool,(const char (*)[FLAT_OBJ_KEY_MAX+1])item_keys,vals,4,&object_id) != 0 ||
+                flat_value_set_object(&item,object_id) != 0) { failed=1; break; }
+            flat_value_retain(ctx->coll,ctx->pool,&item); index_items[i]=item;
+        }
+        if (!failed && flat_list_build(ctx->coll,ctx->pool,index_items,(int)selected,&indexes_list) != 0) failed=1;
+        for (i = 0; i < selected && !failed; ++i) flat_value_release(ctx->coll,ctx->pool,&index_items[i]);
+    } else if (flat_list_build(ctx->coll,ctx->pool,index_items,0,&indexes_list) != 0) failed=1;
+    if (!failed) {
+        FlatValue vals[3];
+        if (dblm_explain_set_text(ctx,&vals[0],plan_name) != 0 || dblm_explain_set_text(ctx,&vals[1],reason) != 0 ||
+            flat_value_set_list(&vals[2],indexes_list) != 0 ||
+            flat_obj_build(ctx->coll,ctx->pool,(const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys,vals,3,&object_id) != 0 ||
+            flat_value_set_object(&object_value,object_id) != 0) failed=1;
+    }
+    for (i = 0; i < 8; ++i) free(keys[i]);
+    flat_json_query_free(plan);
+    if (failed) return dblm_fail(ctx,"dblm.explain.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out,object_id);
+}
+
+
+int flat_native_dblm_index_check(FlatNativeCtx *ctx) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    FlatDblmIndexCheck report;
+    FlatValue values[6], object;
+    char keys[6][FLAT_OBJ_KEY_MAX + 1] = {
+        {"valid"}, {"checkedRecords"}, {"expectedEntries"},
+        {"actualEntries"}, {"missingEntries"}, {"orphanEntries"}
+    };
+    uint32_t id, object_id;
+    int argc, code = 0;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, "dblm.indexCheck.args");
+    ctx->panic_detail[0] = '\0';
+    if (flat_dblm_index_check(ctx->dblm, id, dblm_task_id(ctx), name, strlen(name), &report,
+                              ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexCheck.failed", code);
+    if (flat_value_set_bool(&values[0], report.missing_entries == 0 && report.orphan_entries == 0 &&
+                            report.expected_entries == report.actual_entries) != 0 ||
+        flat_value_set_number(&values[1], (double)report.checked_records) != 0 ||
+        flat_value_set_number(&values[2], (double)report.expected_entries) != 0 ||
+        flat_value_set_number(&values[3], (double)report.actual_entries) != 0 ||
+        flat_value_set_number(&values[4], (double)report.missing_entries) != 0 ||
+        flat_value_set_number(&values[5], (double)report.orphan_entries) != 0 ||
+        flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
+                       values, 6, &object_id) != 0 ||
+        flat_value_set_object(&object, object_id) != 0)
+        return dblm_fail(ctx, "dblm.indexCheck.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out, object_id);
+}
+
+
 int flat_native_dblm_cursor(FlatNativeCtx *ctx) {
     char buf[256], *args[1];
     int count, code = 0;

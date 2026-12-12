@@ -1,0 +1,23 @@
+# Structured query planner explanation
+# Returns the planner's selected access path and posting estimates without
+# scanning records or evaluating the query. It does not execute the query.
+use native dblm
+use native list
+#main
+  db = dblm.open('planner-explain-api.db')
+  dblm.set(db, 'ready/a', '{"status":"ready","group":"rare"}')
+  dblm.set(db, 'ready/b', '{"status":"ready","group":"rare"}')
+  dblm.set(db, 'idle/a', '{"status":"idle","group":"common"}')
+  dblm.set(db, 'idle/b', '{"status":"idle","group":"common"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  explanation = dblm.explain(db, '*', '$.status = "ready" and $.group = "rare"')
+  io.outln('plan=' + explanation.plan)
+  io.outln('reason=' + explanation.reason)
+  io.outln('selected indexes=' + str(list.len(explanation.indexes)))
+  rows = dblm.find(db, '*', '$.status = "ready" and $.group = "rare"', 20, 0)
+  io.outln('matches=' + str(list.len(rows)))
+  dblm.close(db)
+  OK

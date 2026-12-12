@@ -1,0 +1,18 @@
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"sku":"A-100","status":"active"}')
+  dblm.set(db, 'product/102', '{"sku":"B-200","status":"active"}')
+  dblm.set(db, 'product/103', '{"status":"pending"}')
+
+  dblm.indexDefine(db, 'by_sku', 'sku', true)
+  dblm.indexBuild(db, 'by_sku')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+
+  sku_report = dblm.indexCheck(db, 'by_sku')
+  status_report = dblm.indexCheck(db, 'by_status')
+  io.outln(sku_report)
+  io.outln(status_report)
+  dblm.close(db)
+  OK

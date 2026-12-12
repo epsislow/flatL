@@ -429,3 +429,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage891 — DBLM Intersection Cost Model Calibration](stage891-dblm-intersection-cost-calibration.md): calibrates sparse versus bitmap selection from actual per-pass allocations and descriptor work; adds a 2/4/8-index short/long-key benchmark matrix.
 
 - [Stage892 — DBLM intersection runtime telemetry](stage892-dblm-intersection-runtime-telemetry.md)
+
+- [Stage893 — DBLM JSON_QUERY planner explain diagnostics](stage893-dblm-query-planner-explain.md): adds opt-in stderr explanations for index selection, estimates, intersection strategies and fallback decisions.
+- [Stage894 — DBLM structured query planner explanation](stage894-dblm-query-planner-explain-api.md): adds `dblm.explain()` returning a structured plan summary and ordered index estimates without executing the query.
+- [Stage895 — DBLM secondary-index integrity check](stage895-dblm-index-integrity-check.md): adds a read-only, snapshot-consistent audit of expected and stored secondary-index postings.
