@@ -1,0 +1,9 @@
+suite = "perf"
+id = 34
+categ = "perf"
+desc = "Informational DBLM adaptive-intersection benchmark: uniform, dense and highly skewed distributions"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_adaptive_intersection.sh {root}"
+expect_exit = 0
+stdout_contains = "skewed"
+show_output = true

@@ -1,0 +1,23 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k/01', '{"a":"yes","b":true,"c":"north"}')
+  dblm.set(db, 'k/02', '{"a":"yes","b":true,"c":"south"}')
+  dblm.set(db, 'k/03', '{"a":"yes","b":false,"c":"north"}')
+  dblm.set(db, 'k/04', '{"a":"no","b":true,"c":"north"}')
+  dblm.set(db, 'k/05', '{"a":"yes","b":true,"c":"north"}')
+  dblm.indexDefine(db, 'by_a', 'a')
+  dblm.indexBuild(db, 'by_a')
+  dblm.indexDefine(db, 'by_b', 'b')
+  dblm.indexBuild(db, 'by_b')
+  dblm.indexDefine(db, 'by_c', 'c')
+  dblm.indexBuild(db, 'by_c')
+  hits = dblm.find(db, '*', '$.a = "yes" and $.b = true and $.c = "north"', 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'k/01'
+  list.get(hits, 1).key == 'k/05'
+  dblm.count(db, '*', '$.a = "yes" and $.b = true and $.c = "north"') == 2
+  io.outln('dblm-adaptive-small-ok')
+  dblm.close(db)
+  OK

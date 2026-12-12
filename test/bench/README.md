@@ -44,3 +44,8 @@ benchmark. In particular, its transport callback counts accepted messages
 rather than writing them to a WebSocket or relay. Compare runs only on the same
 machine/build configuration; use a separate E2E harness when measuring relay,
 bridge, and network costs.
+
+
+### DBLM adaptive index intersection
+
+Run `sh test/bench/dblm_adaptive_intersection.sh .` from the repository root (or `FLAT_DBLM_BENCH_ROWS=5000 sh test/bench/dblm_adaptive_intersection.sh .`). The benchmark builds isolated LMDB environments for uniform, dense and highly skewed distributions, then reports matching-record counts and elapsed microseconds for five filtered-count repetitions. The default 5,000-row skewed workload exercises the sparse membership strategy; increase the row count only when the environment map size and available disk space permit it. This is an informational benchmark, not a pass/fail latency threshold.

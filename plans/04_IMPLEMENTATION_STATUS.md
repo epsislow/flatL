@@ -5617,3 +5617,12 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added test #65 with 50 long keys to exercise arena growth, multi-index results, ordering and count.
 - Validation: Native build and plugin shared-library build passed; focused DBLM `dblm[1-5,7-65]` passed 64/64; JSON_QUERY regression `json[44-50]` passed 7/7; documentation generation passed (89 sections).
 - Host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm jwt=0 tls=0` source-manifest check passed. Actual Emscripten linking and full FlatL suites were not run.
+
+
+## Stage890 — DBLM adaptive intersection strategy
+
+- Added three membership strategies for multi-index intersections: inline 64-bit bitmap for at most 64 candidates, heap bitmap for dense larger sets, and a compact survivor arena for very sparse passes.
+- Representation selection uses the candidate count, average key length, and the actual survivor ratio observed in the previous pass, bounded by the next index's exact posting cardinality. The first pass conservatively uses bitmap membership because no overlap observation exists yet.
+- Sparse survivors are copied into a compact key arena with offset descriptors; dense survivors are marked in a bitmap and compacted in place. Allocation or overflow failure retains the safe primary-scan fallback.
+- Added DBLM tests #66–#68 for tiny, dense and skewed/long-key intersections. Added `test/bench/dblm_adaptive_intersection.sh` and performance case #34 for uniform, dense and highly skewed distributions.
+- No public API or persistent index format changes. Native and WASM compile the same planner source.

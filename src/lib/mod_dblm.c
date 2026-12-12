@@ -532,12 +532,17 @@ typedef struct DblmQueryCandidateSet {
     DblmQueryCandidate *items;
     unsigned char *key_arena;
     unsigned char *matched_bits;
+    uint32_t *matched_indices;
+    size_t matched_count;
+    size_t matched_capacity;
     size_t count;
     size_t capacity;
     size_t arena_len;
     size_t arena_capacity;
     size_t marked;
     size_t merge_pos;
+    uint64_t small_matched_bits;
+    int match_mode; /* 1=sparse position vector, 2=inline bitmap, 3=heap bitmap */
     int collect;
     int failed;
 } DblmQueryCandidateSet;
@@ -566,9 +571,28 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
             if (cmp < 0) { set->merge_pos++; continue; }
             if (cmp == 0) {
                 size_t at = set->merge_pos++;
-                unsigned char mask = (unsigned char)(1u << (at & 7));
-                unsigned char *slot = &set->matched_bits[at >> 3];
-                if (!(*slot & mask)) { *slot |= mask; set->marked++; }
+                if (set->match_mode == 1) {
+                    uint32_t *next;
+                    size_t cap;
+                    if (at > UINT32_MAX) { set->failed = 1; return -1; }
+                    if (set->matched_count == set->matched_capacity) {
+                        cap = set->matched_capacity ? set->matched_capacity * 2 : 8;
+                        if (cap < set->matched_capacity || cap > set->count) cap = set->count;
+                        if (cap > SIZE_MAX / sizeof(*next)) { set->failed = 1; return -1; }
+                        next = (uint32_t *)realloc(set->matched_indices, cap * sizeof(*next));
+                        if (!next) { set->failed = 1; return -1; }
+                        set->matched_indices = next; set->matched_capacity = cap;
+                    }
+                    set->matched_indices[set->matched_count++] = (uint32_t)at;
+                    set->marked++;
+                } else if (set->match_mode == 2) {
+                    set->small_matched_bits |= (uint64_t)1u << at;
+                    set->marked++;
+                } else {
+                    unsigned char mask = (unsigned char)(1u << (at & 7));
+                    unsigned char *slot = &set->matched_bits[at >> 3];
+                    if (!(*slot & mask)) { *slot |= mask; set->marked++; }
+                }
                 /* Every current candidate is present in this posting list. */
                 if (set->marked == set->count) return 1;
             }
@@ -618,6 +642,7 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
 static void dblm_query_candidates_free(DblmQueryCandidateSet *set) {
     if (!set) return;
     free(set->matched_bits);
+    free(set->matched_indices);
     free(set->key_arena);
     free(set->items);
     memset(set, 0, sizeof(*set));
@@ -657,6 +682,7 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     char names[8][49];
     unsigned char *keys[8] = {0};
     size_t key_lens[8] = {0}, selected = 0, def_count = 0, hint_count, h, i;
+    size_t previous_before = 0, previous_survivors = 0;
     uint64_t estimates[8] = {0};
     int code = 0, owned_tx = 0, effective_id = id, rc = 0, fallback = 0;
     uint32_t tx_id = 0;
@@ -779,12 +805,52 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
      * and no separate qsort/copy pass is needed. */
     candidates.collect = 0;
     for (h = 1; h < selected && candidates.count; ++h) {
+        size_t pass_before = candidates.count;
         size_t bitmap_len = (candidates.count + 7u) / 8u;
-        free(candidates.matched_bits);
-        candidates.matched_bits = (unsigned char *)calloc(bitmap_len ? bitmap_len : 1, 1);
-        if (!candidates.matched_bits) { fallback = 1; rc = 0; goto done; }
+        size_t expected = estimates[h] < candidates.count ? (size_t)estimates[h] : candidates.count;
+        size_t average_key_len = candidates.count ? (candidates.arena_len / candidates.count) : 0;
+        size_t sparse_unit, sparse_cost, bitmap_cost;
+        free(candidates.matched_bits); candidates.matched_bits = NULL;
+        free(candidates.matched_indices); candidates.matched_indices = NULL;
+        candidates.matched_count = candidates.matched_capacity = 0;
+        candidates.small_matched_bits = 0;
         candidates.marked = 0;
         candidates.merge_pos = 0;
+        /* Once one pass has measured the actual survivor ratio, use that
+         * observed selectivity to predict the next overlap. The index posting
+         * cardinality remains an upper bound; this avoids assuming independent
+         * distributions or allocating a sparse result for an unobserved first
+         * intersection. */
+        if (previous_before && previous_survivors < previous_before) {
+            long double predicted = ((long double)candidates.count *
+                                     (long double)previous_survivors) /
+                                    (long double)previous_before;
+            size_t overlap = predicted >= (long double)candidates.count
+                           ? candidates.count : (size_t)predicted;
+            if (predicted > 0.0L && overlap == 0) overlap = 1;
+            if (overlap < expected) expected = overlap;
+        }
+        /* Sparse membership stores 32-bit candidate positions; dense
+         * membership stores one bit per candidate. The cost estimate includes
+         * average key bytes as a weighted merge/compaction working-set term,
+         * so long primary keys make the planner more conservative about the
+         * sparse path. */
+        if (average_key_len > (SIZE_MAX - sizeof(uint32_t)) / 8u) { fallback = 1; rc = 0; goto done; }
+        sparse_unit = sizeof(uint32_t) + (average_key_len + 7u) / 8u;
+        if (expected && sparse_unit > SIZE_MAX / expected) { fallback = 1; rc = 0; goto done; }
+        sparse_cost = expected * sparse_unit;
+        if (average_key_len && candidates.count > (SIZE_MAX - bitmap_len) / ((average_key_len + 7u) / 8u)) { fallback = 1; rc = 0; goto done; }
+        bitmap_cost = bitmap_len + candidates.count * ((average_key_len + 7u) / 8u);
+        if (candidates.count <= 64) {
+            /* Tiny sets use an inline word: no heap allocation for a bitmap. */
+            candidates.match_mode = 2;
+        } else if (sparse_cost < bitmap_cost) {
+            candidates.match_mode = 1;
+        } else {
+            candidates.match_mode = 3;
+            candidates.matched_bits = (unsigned char *)calloc(bitmap_len ? bitmap_len : 1, 1);
+            if (!candidates.matched_bits) { fallback = 1; rc = 0; goto done; }
+        }
         ignored = 0;
         if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
                                    names[h], strlen(names[h]), paths[h], strlen(paths[h]),
@@ -793,18 +859,33 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
                                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
             rc = -1; goto done;
         }
-        {
+        if (candidates.match_mode == 1) {
+            for (i = 0; i < candidates.matched_count; ++i) {
+                size_t source = candidates.matched_indices[i];
+                if (i != source) candidates.items[i] = candidates.items[source];
+            }
+            candidates.count = candidates.matched_count;
+            free(candidates.matched_indices); candidates.matched_indices = NULL;
+            candidates.matched_count = candidates.matched_capacity = 0;
+        } else {
             size_t w = 0;
             for (i = 0; i < candidates.count; ++i) {
-                if (candidates.matched_bits[i >> 3] & (unsigned char)(1u << (i & 7))) {
+                int matched;
+                if (candidates.match_mode == 2)
+                    matched = (candidates.small_matched_bits & ((uint64_t)1u << i)) != 0;
+                else
+                    matched = (candidates.matched_bits[i >> 3] & (unsigned char)(1u << (i & 7))) != 0;
+                if (matched) {
                     if (w != i) candidates.items[w] = candidates.items[i];
                     w++;
                 }
             }
             candidates.count = w;
-            free(candidates.matched_bits);
-            candidates.matched_bits = NULL;
         }
+        free(candidates.matched_bits); candidates.matched_bits = NULL;
+        candidates.match_mode = 0;
+        previous_before = pass_before;
+        previous_survivors = candidates.count;
     }
     for (i = 0; i < candidates.count; ++i) {
         FlatValue candidate_value;

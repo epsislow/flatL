@@ -423,3 +423,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage887 — DBLM Merge-Based Intersection](stage887-dblm-merge-intersection.md): uses a forward merge cursor and compact membership bitset to reduce per-candidate work and memory during multi-index intersection.
 
 - [Stage888 — DBLM Packed Candidate Arena](stage888-dblm-packed-candidate-arena.md): stores sorted candidate primary keys in a shared byte arena with offset descriptors, eliminating per-key heap allocations and redundant candidate sorting.
+
+- [Stage890 — DBLM Adaptive Intersection Strategy](stage890-dblm-adaptive-intersection-strategy.md): selects inline bitmap, heap bitmap or sparse packed survivors using candidate cardinality, observed overlap and average primary-key length; adds uniform/dense/skewed benchmark harness.
