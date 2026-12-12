@@ -1,0 +1,15 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"kind":"a","active":true}')
+  dblm.set(db, 'b', '{"kind":"b","active":true}')
+  dblm.set(db, 'c', '{"kind":"c","active":true}')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_kind')
+  hits = dblm.find(db, '*', '$.active = true and ($.kind = "a" or $.kind = "b")', 10, 0)
+  list.len(hits) == 2
+  dblm.count(db, '*', '$.active = true and ($.kind = "a" or $.kind = "b")') == 2
+  io.outln('dblm-json-query-index-or-guard-ok')
+  dblm.close(db)
+  OK

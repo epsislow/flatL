@@ -1,0 +1,15 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('data')
+  dblm.set(db, 'user/1', '{"team":"blue","active":true,"role":"admin"}')
+  dblm.set(db, 'user/2', '{"team":"blue","active":false,"role":"user"}')
+  dblm.set(db, 'user/3', '{"team":"red","active":true,"role":"user"}')
+  dblm.indexDefine(db, 'by_team', 'team')
+  dblm.indexBuild(db, 'by_team')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  selected = dblm.find(db, 'user/*', '$.team = "blue" and $.active = true', 20, 0)
+  io.outln(list.len(selected))
+  dblm.close(db)
+  OK

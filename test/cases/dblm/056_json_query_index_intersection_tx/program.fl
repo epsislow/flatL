@@ -1,0 +1,20 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"email":"old@example.test","active":true}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'a', '{"email":"new@example.test","active":true}')
+  pending = dblm.find(tx, '*', '$.email = "new@example.test" and $.active = true', 10, 0)
+  list.len(pending) == 1
+  list.get(pending, 0).key == 'a'
+  dblm.count(tx, '*', '$.email = "new@example.test" and $.active = true') == 1
+  dblm.count(db, '*', '$.email = "old@example.test" and $.active = true') == 1
+  dblm.commit(tx)
+  io.outln('dblm-json-query-index-intersection-tx-ok')
+  dblm.close(db)
+  OK

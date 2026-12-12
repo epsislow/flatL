@@ -5570,3 +5570,10 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added runnable example `examples/dblm/08_query_index_planner.fl` and tests #48–#53 for STRING equality plus AND/selector filtering, NUMBER/BOOL typed equality, OR/wildcard fallback, pagination ordering, explicit write-transaction visibility and before/after scan-index equivalence.
 - Validation: Native build passed; focused DBLM `dblm[1-5,7-53]` passed 52/52; JSON_QUERY regression `json[44-50]` passed 7/7; docs generation passed (89 sections); runnable planner example compiled and executed; host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm` source-manifest check passed. Actual Emscripten build and full FlatL suites were not run in this environment.
 - See [Stage883 DBLM JSON_QUERY index planner](stage883-dblm-json-query-index-planner.md).
+
+
+## Stage884 — DBLM multi-index intersection
+
+Implemented conservative intersection of up to eight READY scalar JSON-path indexes for safe equality predicates under AND-only ancestry. Catalog reads, index lookups and primary values share one LMDB read snapshot; explicit transactions reuse their own snapshot. Candidate keys are intersected, restored to bytewise primary-key order, and checked by the full JSON_QUERY evaluator.
+
+- Validation Stage884: Native build passed; DBLM focused regression `dblm[1-5,7-58]` passed 57/57; JSON_QUERY regression `json[44-50]` passed 7/7. Actual Emscripten linking and full FlatL suites were not run.

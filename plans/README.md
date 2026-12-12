@@ -413,3 +413,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage882 — DBLM exact secondary-index lookup](stage882-dblm-index-lookup.md): adds typed exact-value lookup, deterministic primary-key results, pagination, and DB/transaction snapshot support.
 
 - [Stage883 — DBLM JSON_QUERY secondary-index planner](stage883-dblm-json-query-index-planner.md): adds conservative scalar-equality planning for `dblm.find` and filtered `dblm.count`, retaining full JSON_QUERY evaluation and primary-scan fallback.
+
+- [Stage884 — DBLM Multi-Index Intersection](stage884-dblm-multi-index-intersection.md)

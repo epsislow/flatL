@@ -1,0 +1,16 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"region":"west","active":true}')
+  dblm.set(db, 'b', '{"region":"east","active":true}')
+  dblm.set(db, 'c', '{"region":"west","active":false}')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  hits = dblm.find(db, '*', '$.region = "west" and $.active = true', 10, 0)
+  list.len(hits) == 1
+  list.get(hits, 0).key == 'a'
+  dblm.count(db, '*', '$.region = "west" and $.active = true') == 1
+  io.outln('dblm-json-query-index-late-hint-ok')
+  dblm.close(db)
+  OK

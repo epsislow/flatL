@@ -1,0 +1,19 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'k/5', '{"a":"x","b":7}')
+  dblm.set(db, 'k/1', '{"a":"x","b":7}')
+  dblm.set(db, 'k/3', '{"a":"x","b":7}')
+  dblm.set(db, 'k/2', '{"a":"x","b":8}')
+  dblm.indexDefine(db, 'by_a', 'a')
+  dblm.indexBuild(db, 'by_a')
+  dblm.indexDefine(db, 'by_b', 'b')
+  dblm.indexBuild(db, 'by_b')
+  page = dblm.find(db, 'k/*', '$.a = "x" and $.b = 7', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'k/3'
+  dblm.count(db, 'k/*', '$.a = "x" and $.b = 7') == 3
+  io.outln('dblm-json-query-index-intersection-paging-ok')
+  dblm.close(db)
+  OK

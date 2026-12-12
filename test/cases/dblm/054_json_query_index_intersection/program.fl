@@ -1,0 +1,21 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'r/4', '{"email":"same@example.test","active":true,"team":"red"}')
+  dblm.set(db, 'r/1', '{"email":"same@example.test","active":false,"team":"red"}')
+  dblm.set(db, 'r/3', '{"email":"same@example.test","active":true,"team":"blue"}')
+  dblm.set(db, 'r/2', '{"email":"other@example.test","active":true,"team":"red"}')
+  dblm.set(db, 'z/1', '{"email":"same@example.test","active":true,"team":"red"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  hits = dblm.find(db, 'r/*', '$.email = "same@example.test" and $.active = true', 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'r/3'
+  list.get(hits, 1).key == 'r/4'
+  dblm.count(db, 'r/*', '$.email = "same@example.test" and $.active = true') == 2
+  io.outln('dblm-json-query-index-intersection-ok')
+  dblm.close(db)
+  OK

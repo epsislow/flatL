@@ -63,6 +63,12 @@ int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,
                                int *value_type, char *string_value,
                                size_t string_cap, size_t *string_len,
                                double *number_value, int *bool_value);
+size_t flat_json_query_index_hint_count(const void *plan);
+int flat_json_query_index_hint_at(const void *plan, size_t ordinal,
+                                  char *path, size_t path_cap,
+                                  int *value_type, char *string_value,
+                                  size_t string_cap, size_t *string_len,
+                                  double *number_value, int *bool_value);
 
 int flat_native_math_trig_sin(FlatNativeCtx *ctx);
 int flat_native_math_trig_cos(FlatNativeCtx *ctx);

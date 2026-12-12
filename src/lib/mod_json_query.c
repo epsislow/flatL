@@ -475,42 +475,55 @@ int flat_native_json_check(FlatNativeCtx *ctx) { return jq_run(ctx,0); }
 int flat_native_json_find(FlatNativeCtx *ctx) { return jq_run(ctx,1); }
 int flat_native_json_count(FlatNativeCtx *ctx) { return jq_run(ctx,2); }
 
-static const JqNode *jq_find_index_equality(const JqAst *ast, int id) {
-    const JqNode *node;
-    if (!ast || id < 0 || id >= ast->count) return NULL;
-    node = &ast->n[id];
-    if (node->k == JN_AND) {
-        const JqNode *found = jq_find_index_equality(ast, node->a);
-        return found ? found : jq_find_index_equality(ast, node->b);
-    }
-    /* Do not descend through OR or NOT: a single indexed branch would not
-     * be a complete candidate set for those expressions. */
-    if (node->k != JN_CMP || strcmp(node->op, "=") != 0 || node->val_n != 1)
-        return NULL;
-    if (node->path.n <= 0) return NULL;
-    {
-        int i;
-        for (i = 0; i < node->path.n; ++i)
-            if (node->path.s[i].k != JS_KEY) return NULL;
-    }
-    if (node->vals[0].tag != VAL_STR_INLINE &&
-        node->vals[0].tag != VAL_NUMBER && node->vals[0].tag != VAL_BOOL)
-        return NULL;
-    return node;
+static int jq_index_node_safe(const JqNode *node) {
+    int i;
+    if (!node || node->k != JN_CMP || strcmp(node->op, "=") != 0 || node->val_n != 1 ||
+        node->path.n <= 0) return 0;
+    for (i = 0; i < node->path.n; ++i)
+        if (node->path.s[i].k != JS_KEY) return 0;
+    return node->vals[0].tag == VAL_STR_INLINE ||
+           node->vals[0].tag == VAL_NUMBER || node->vals[0].tag == VAL_BOOL;
 }
 
-int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,
-                               int *value_type, char *string_value,
-                               size_t string_cap, size_t *string_len,
-                               double *number_value, int *bool_value) {
-    const JqAst *ast = (const JqAst *)plan;
+static size_t jq_collect_index_nodes(const JqAst *ast, int id,
+                                     const JqNode **out, size_t cap) {
     const JqNode *node;
-    size_t used = 0;
+    size_t n = 0;
+    if (!ast || id < 0 || id >= ast->count || !out || !cap) return 0;
+    node = &ast->n[id];
+    if (node->k == JN_AND) {
+        n = jq_collect_index_nodes(ast, node->a, out, cap);
+        if (n < cap) n += jq_collect_index_nodes(ast, node->b, out + n, cap - n);
+    } else if (jq_index_node_safe(node)) {
+        out[0] = node;
+        n = 1;
+    }
+    /* OR and NOT are deliberately opaque: narrowing from either branch can
+     * omit valid matches. */
+    return n;
+}
+
+size_t flat_json_query_index_hint_count(const void *plan) {
+    const JqNode *nodes[32];
+    return jq_collect_index_nodes((const JqAst *)plan,
+                                  plan ? ((const JqAst *)plan)->root : -1,
+                                  nodes, 32);
+}
+
+int flat_json_query_index_hint_at(const void *plan, size_t ordinal,
+                                  char *path, size_t path_cap,
+                                  int *value_type, char *string_value,
+                                  size_t string_cap, size_t *string_len,
+                                  double *number_value, int *bool_value) {
+    const JqNode *nodes[32], *node;
+    size_t count, used = 0;
     int i;
+    const JqAst *ast = (const JqAst *)plan;
     if (!ast || !path || !path_cap || !value_type || !string_len ||
         !number_value || !bool_value) return 0;
-    node = jq_find_index_equality(ast, ast->root);
-    if (!node) return 0;
+    count = jq_collect_index_nodes(ast, ast->root, nodes, 32);
+    if (ordinal >= count) return 0;
+    node = nodes[ordinal];
     for (i = 0; i < node->path.n; ++i) {
         size_t n = strlen(node->path.s[i].key);
         if (used + (i ? 1 : 0) + n >= path_cap) return 0;
@@ -534,6 +547,15 @@ int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,
         *value_type = 3;
     }
     return 1;
+}
+
+int flat_json_query_index_hint(const void *plan, char *path, size_t path_cap,
+                               int *value_type, char *string_value,
+                               size_t string_cap, size_t *string_len,
+                               double *number_value, int *bool_value) {
+    return flat_json_query_index_hint_at(plan, 0, path, path_cap, value_type,
+                                         string_value, string_cap, string_len,
+                                         number_value, bool_value);
 }
 
 /* Shared evaluator entry point for DBLM. Each candidate JSON document is

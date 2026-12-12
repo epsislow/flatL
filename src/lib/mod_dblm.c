@@ -521,60 +521,249 @@ static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr,
     return 0;
 }
 
-static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *plan,
-                                DblmQueryState *state, const DblmQuerySelector *selector) {
-    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
-    char string_value[FLAT_INLINE_STR_MAX + 1];
-    size_t string_len = 0, def_count = 0, encoded_len = 0, i;
-    double number_value = 0.0;
-    int value_type = 0, bool_value = 0, code = 0;
-    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
-    unsigned char *encoded = NULL;
-    uint64_t ignored = 0;
-    if (!flat_json_query_index_hint(plan, path, sizeof(path), &value_type,
-                                    string_value, sizeof(string_value), &string_len,
-                                    &number_value, &bool_value)) return 0;
-    ctx->panic_detail[0] = '\0';
-    if (flat_dblm_index_list(ctx->dblm, id, dblm_task_id(ctx), defs, FLAT_DBLM_MAX_INDEXES, &def_count,
-                             ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
-        ctx->panic_detail[0] = '\0';
-        return 0; /* If catalog metadata is unavailable, retain the primary scan. */
+#define DBLM_QUERY_MAX_INTERSECTION_CANDIDATES 262144u
+
+typedef struct DblmQueryCandidate {
+    unsigned char *key;
+    size_t key_len;
+    unsigned char *value;
+    size_t value_len;
+    int keep;
+} DblmQueryCandidate;
+
+typedef struct DblmQueryCandidateSet {
+    DblmQueryCandidate *items;
+    size_t count;
+    size_t capacity;
+    int collect;
+    int failed;
+} DblmQueryCandidateSet;
+
+static int dblm_query_candidate_cmp(const void *a, const void *b) {
+    const DblmQueryCandidate *x = (const DblmQueryCandidate *)a;
+    const DblmQueryCandidate *y = (const DblmQueryCandidate *)b;
+    size_t n = x->key_len < y->key_len ? x->key_len : y->key_len;
+    int c = n ? memcmp(x->key, y->key, n) : 0;
+    if (c) return c;
+    return x->key_len < y->key_len ? -1 : x->key_len > y->key_len ? 1 : 0;
+}
+
+static size_t dblm_query_candidate_find(DblmQueryCandidateSet *set,
+                                        const void *key, size_t key_len) {
+    size_t lo = 0, hi = set->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        DblmQueryCandidate *c = &set->items[mid];
+        size_t n = c->key_len < key_len ? c->key_len : key_len;
+        int cmp = n ? memcmp(c->key, key, n) : 0;
+        if (!cmp) cmp = c->key_len < key_len ? -1 : c->key_len > key_len ? 1 : 0;
+        if (cmp < 0) lo = mid + 1; else hi = mid;
     }
-    for (i = 0; i < def_count; ++i)
-        if (defs[i].ready && strcmp(defs[i].path, path) == 0) break;
-    if (i == def_count) return 0;
-    if (value_type == 1) {
-        encoded_len = string_len + 1; encoded = (unsigned char *)malloc(encoded_len);
-        if (encoded) { encoded[0] = 1; if (string_len) memcpy(encoded + 1, string_value, string_len); }
-    } else if (value_type == 3) {
-        encoded_len = 2; encoded = (unsigned char *)malloc(encoded_len);
-        if (encoded) { encoded[0] = 3; encoded[1] = bool_value ? 1 : 0; }
-    } else if (value_type == 2) {
+    if (lo < set->count && set->items[lo].key_len == key_len &&
+        (!key_len || memcmp(set->items[lo].key, key, key_len) == 0)) return lo;
+    return SIZE_MAX;
+}
+
+static int dblm_query_candidate_callback(const void *key, size_t key_len,
+                                         const void *value, size_t value_len,
+                                         void *user) {
+    DblmQueryCandidateSet *set = (DblmQueryCandidateSet *)user;
+    if (!set || set->failed) return -1;
+    if (!set->collect) {
+        size_t at = dblm_query_candidate_find(set, key, key_len);
+        if (at != SIZE_MAX) set->items[at].keep = 1;
+        return 0;
+    }
+    if (set->count >= DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
+        set->failed = 1; return -1;
+    }
+    if (set->count == set->capacity) {
+        size_t cap = set->capacity ? set->capacity * 2 : 32;
+        if (cap > DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) cap = DBLM_QUERY_MAX_INTERSECTION_CANDIDATES;
+        DblmQueryCandidate *next;
+        if (cap < set->capacity || cap > SIZE_MAX / sizeof(*next)) { set->failed = 1; return -1; }
+        next = (DblmQueryCandidate *)realloc(set->items, cap * sizeof(*next));
+        if (!next) { set->failed = 1; return -1; }
+        set->items = next; set->capacity = cap;
+    }
+    {
+        DblmQueryCandidate *c = &set->items[set->count];
+        memset(c, 0, sizeof(*c));
+        c->key = (unsigned char *)malloc(key_len ? key_len : 1);
+        c->value = (unsigned char *)malloc(value_len ? value_len : 1);
+        if (!c->key || !c->value) {
+            free(c->key); free(c->value); set->failed = 1; return -1;
+        }
+        if (key_len) memcpy(c->key, key, key_len);
+        if (value_len) memcpy(c->value, value, value_len);
+        c->key_len = key_len; c->value_len = value_len; c->keep = 1;
+        set->count++;
+    }
+    return 0;
+}
+
+static void dblm_query_candidates_free(DblmQueryCandidateSet *set) {
+    size_t i;
+    if (!set) return;
+    for (i = 0; i < set->count; ++i) { free(set->items[i].key); free(set->items[i].value); }
+    free(set->items); memset(set, 0, sizeof(*set));
+}
+
+static int dblm_query_encode_hint(const void *plan, size_t ordinal,
+                                  char *path, int *value_type,
+                                  unsigned char **encoded, size_t *encoded_len) {
+    char string_value[FLAT_INLINE_STR_MAX + 1];
+    size_t string_len = 0;
+    double number_value = 0.0;
+    int bool_value = 0;
+    *encoded = NULL; *encoded_len = 0;
+    if (!flat_json_query_index_hint_at(plan, ordinal, path, FLAT_DBLM_INDEX_PATH_MAX + 1,
+                                       value_type, string_value, sizeof(string_value),
+                                       &string_len, &number_value, &bool_value)) return 0;
+    if (*value_type == 1) {
+        *encoded_len = string_len + 1; *encoded = (unsigned char *)malloc(*encoded_len);
+        if (*encoded) { (*encoded)[0] = 1; if (string_len) memcpy(*encoded + 1, string_value, string_len); }
+    } else if (*value_type == 3) {
+        *encoded_len = 2; *encoded = (unsigned char *)malloc(2);
+        if (*encoded) { (*encoded)[0] = 3; (*encoded)[1] = bool_value ? 1 : 0; }
+    } else if (*value_type == 2) {
         uint64_t bits; int j;
         if (number_value == 0.0) number_value = 0.0;
         memcpy(&bits, &number_value, sizeof(bits));
-        encoded_len = 9; encoded = (unsigned char *)malloc(encoded_len);
-        if (encoded) { encoded[0] = 2; for (j = 0; j < 8; ++j) encoded[j + 1] = (unsigned char)(bits >> (56 - j * 8)); }
+        *encoded_len = 9; *encoded = (unsigned char *)malloc(9);
+        if (*encoded) { (*encoded)[0] = 2; for (j = 0; j < 8; ++j) (*encoded)[j + 1] = (unsigned char)(bits >> (56 - j * 8)); }
     }
-    if (!encoded) return 0;
-    state->selector = selector; state->index_candidates = 1;
+    return *encoded ? 1 : 0;
+}
+
+static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *plan,
+                                DblmQueryState *state, const DblmQuerySelector *selector) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    char paths[8][FLAT_DBLM_INDEX_PATH_MAX + 1];
+    char names[8][49];
+    unsigned char *keys[8] = {0};
+    size_t key_lens[8] = {0}, selected = 0, def_count = 0, hint_count, h, i;
+    int code = 0, owned_tx = 0, effective_id = id, rc = 0, fallback = 0;
+    uint32_t tx_id = 0;
+    char tx_err[128] = {0};
+    uint64_t ignored = 0;
+    DblmQueryCandidateSet candidates;
+    memset(&candidates, 0, sizeof(candidates));
+    hint_count = flat_json_query_index_hint_count(plan);
+    if (!hint_count) return 0;
     ctx->panic_detail[0] = '\0';
-    if (flat_dblm_index_lookup(ctx->dblm, id, dblm_task_id(ctx), defs[i].name,
-                               strlen(defs[i].name), path, strlen(path),
-                               encoded, encoded_len, UINT64_MAX, 0,
-                               dblm_query_scan_item, state, &ignored,
-                               ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
-        free(encoded);
-        if (strcmp(ctx->panic_detail, "dblm.index.not_found") == 0 ||
-            strcmp(ctx->panic_detail, "dblm.index.not_ready") == 0 ||
-            strcmp(ctx->panic_detail, "dblm.index.dbi_missing") == 0 ||
-            strcmp(ctx->panic_detail, "dblm.index.path_changed") == 0) {
-            ctx->panic_detail[0] = '\0'; state->index_candidates = 0; return 0;
-        }
-        return -1;
+    /* Establish one read snapshot before reading the catalog. For an explicit
+     * transaction handle, begin() fails and the caller's snapshot is reused. */
+    if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
+                        tx_err, sizeof(tx_err), &code) == 0) {
+        effective_id = tx_id; owned_tx = 1;
     }
-    free(encoded);
-    return 1;
+    if (flat_dblm_index_list(ctx->dblm, effective_id, dblm_task_id(ctx), defs,
+                             FLAT_DBLM_MAX_INDEXES, &def_count,
+                             ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        ctx->panic_detail[0] = '\0'; return 0;
+    }
+    for (h = 0; h < hint_count && selected < 8; ++h) {
+        char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+        unsigned char *encoded = NULL; size_t encoded_len = 0; int type = 0;
+        size_t def_index;
+        if (!dblm_query_encode_hint(plan, h, path, &type, &encoded, &encoded_len)) continue;
+        for (def_index = 0; def_index < def_count; ++def_index)
+            if (defs[def_index].ready && strcmp(defs[def_index].path, path) == 0) break;
+        if (def_index == def_count) { free(encoded); continue; }
+        /* Avoid intersecting the same physical index twice. */
+        for (i = 0; i < selected; ++i) if (strcmp(paths[i], path) == 0) break;
+        if (i != selected) { free(encoded); continue; }
+        snprintf(paths[selected], sizeof(paths[selected]), "%s", path);
+        snprintf(names[selected], sizeof(names[selected]), "%s", defs[def_index].name);
+        keys[selected] = encoded; key_lens[selected] = encoded_len;
+        selected++;
+    }
+    if (!selected) {
+        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        return 0;
+    }
+
+    state->selector = selector; state->index_candidates = 1;
+    if (selected == 1) {
+        /* Keep the single-index fast path streaming: it can stop as soon as
+         * find has filled its page without materializing every candidate. */
+        if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
+                                   names[0], strlen(names[0]), paths[0], strlen(paths[0]),
+                                   keys[0], key_lens[0], UINT64_MAX, 0,
+                                   dblm_query_scan_item, state, &ignored,
+                                   ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            rc = -1; goto done;
+        }
+        rc = 1; goto done;
+    }
+    if (!state->count_only && state->limit == 0) {
+        /* Validate the first READY index, but avoid building an intersection
+         * when the requested result page is empty. */
+        if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
+                                   names[0], strlen(names[0]), paths[0], strlen(paths[0]),
+                                   keys[0], key_lens[0], 0, 0,
+                                   dblm_query_candidate_callback, &candidates, &ignored,
+                                   ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            rc = -1; goto done;
+        }
+        rc = 1; goto done;
+    }
+    candidates.collect = 1;
+    if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
+                               names[0], strlen(names[0]), paths[0], strlen(paths[0]),
+                               keys[0], key_lens[0], UINT64_MAX, 0,
+                               dblm_query_candidate_callback, &candidates, &ignored,
+                               ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+        if (candidates.failed) { fallback = 1; rc = 0; }
+        else rc = -1;
+        goto done;
+    }
+    if (candidates.count > 1)
+        qsort(candidates.items, candidates.count, sizeof(*candidates.items), dblm_query_candidate_cmp);
+    candidates.collect = 0;
+    for (h = 1; h < selected && candidates.count; ++h) {
+        for (i = 0; i < candidates.count; ++i) candidates.items[i].keep = 0;
+        ignored = 0;
+        if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
+                                   names[h], strlen(names[h]), paths[h], strlen(paths[h]),
+                                   keys[h], key_lens[h], UINT64_MAX, 0,
+                                   dblm_query_candidate_callback, &candidates, &ignored,
+                                   ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+            rc = -1; goto done;
+        }
+        {
+            size_t w = 0;
+            for (i = 0; i < candidates.count; ++i) {
+                if (candidates.items[i].keep) {
+                    if (w != i) candidates.items[w] = candidates.items[i];
+                    w++;
+                } else {
+                    free(candidates.items[i].key); free(candidates.items[i].value);
+                }
+            }
+            candidates.count = w;
+        }
+    }
+    for (i = 0; i < candidates.count; ++i) {
+        int cb = dblm_query_scan_item(candidates.items[i].key, candidates.items[i].key_len,
+                                      candidates.items[i].value, candidates.items[i].value_len,
+                                      state);
+        if (cb < 0) { rc = -1; goto done; }
+        if (cb > 0) break;
+    }
+    rc = 1;
+done:
+    if (owned_tx) {
+        if (rc < 0 || fallback) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+        else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code) != 0) rc = -1;
+    }
+    for (h = 0; h < selected; ++h) free(keys[h]);
+    dblm_query_candidates_free(&candidates);
+    if (fallback) { ctx->panic_detail[0] = '\0'; return 0; }
+    if (rc < 0 && ctx->panic_detail[0] == '\0') snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.index.intersection.failed");
+    return rc;
 }
 
 static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {

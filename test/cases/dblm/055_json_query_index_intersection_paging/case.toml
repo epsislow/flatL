@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 55
+desc = "preserve primary-key ordering and pagination after multi-index intersection"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-query-index-intersection-paging-ok"
