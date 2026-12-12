@@ -1,0 +1,7 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexLookup(db, 'by_email', null)
+  OK

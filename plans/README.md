@@ -409,4 +409,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage879 — DBLM secondary-index contract](stage879-dblm-secondary-index-contract.md): specifies the opt-in JSON-path index API, typed scalar encoding, unique/non-unique storage, named DBIs, catalog metadata, atomic backfill and primary/index transaction consistency.
 
 - [Stage880 — DBLM persistent index catalog](stage880-dblm-index-catalog.md): adds versioned persistent index definitions and Native define/drop/list APIs.
-- [Stage881 — DBLM index materialization and atomic maintenance](stage881-dblm-index-materialization.md): adds typed scalar indexes, atomic backfill/READY publication, and same-transaction set/delete maintenance; lookup remains deferred.
+- [Stage881 — DBLM index materialization and atomic maintenance](stage881-dblm-index-materialization.md): adds typed scalar indexes, atomic backfill/READY publication, and same-transaction set/delete maintenance.
+- [Stage882 — DBLM exact secondary-index lookup](stage882-dblm-index-lookup.md): adds typed exact-value lookup, deterministic primary-key results, pagination, and DB/transaction snapshot support.

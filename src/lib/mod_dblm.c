@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 static int dblm_fail(FlatNativeCtx *ctx, const char *reason) {
@@ -745,6 +746,115 @@ int flat_native_dblm_index_drop(FlatNativeCtx *ctx) {
         return dblm_lmdb_fail(ctx, "dblm.indexDrop.failed", code);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, dropped);
+}
+
+
+typedef struct DblmIndexLookupState {
+    FlatNativeCtx *ctx;
+    FlatValue *items;
+    int count;
+    int capacity;
+    int limit;
+} DblmIndexLookupState;
+
+static int dblm_index_lookup_collect(const void *key, size_t key_len, void *user) {
+    DblmIndexLookupState *state = (DblmIndexLookupState *)user;
+    FlatNativeCtx *ctx = state->ctx;
+    FlatValue value;
+    if (state->count >= state->limit) return 1;
+    if (key_len <= FLAT_INLINE_STR_MAX) {
+        if (flat_value_set_str_inline(&value, (const char *)key, key_len) != 0) return -1;
+    } else {
+        uint32_t ref_id;
+        if (flat_pool_alloc_copy(ctx->pool, key, key_len, &ref_id) != 0 ||
+            flat_value_set_str_ref(&value, ref_id) != 0) return -1;
+    }
+    if (state->count == state->capacity) {
+        int next_capacity = state->capacity ? state->capacity * 2 : 16;
+        FlatValue *next;
+        if (next_capacity > state->limit) next_capacity = state->limit;
+        next = (FlatValue *)realloc(state->items, (size_t)next_capacity * sizeof(*next));
+        if (!next) return -1;
+        state->items = next;
+        state->capacity = next_capacity;
+    }
+    flat_value_retain(ctx->coll, ctx->pool, &value);
+    state->items[state->count++] = value;
+    return state->count >= state->limit ? 1 : 0;
+}
+
+int flat_native_dblm_index_lookup(FlatNativeCtx *ctx) {
+    char buf[2048], *args[5], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0, i;
+    uint32_t id, list_id;
+    uint64_t limit = FLAT_LIST_MAX_ELEMS, offset = 0, found = 0;
+    FlatValue value;
+    const void *bytes = NULL;
+    size_t len = 0;
+    unsigned char *encoded = NULL;
+    size_t encoded_len = 0;
+    DblmIndexLookupState state;
+    double number;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool || !ctx->coll)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 5, &argc) != 0 ||
+        argc < 3 || argc > 5 || dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0 ||
+        flat_native_parse_expr(ctx, args[2], &value) != 0)
+        return dblm_fail(ctx, "dblm.indexLookup.args");
+    if (argc >= 4 && dblm_parse_nonnegative(ctx, args[3], FLAT_LIST_MAX_ELEMS, &limit) != 0)
+        return dblm_fail(ctx, "dblm.indexLookup.limit");
+    if (argc == 5 && dblm_parse_nonnegative(ctx, args[4], UINT32_MAX, &offset) != 0)
+        return dblm_fail(ctx, "dblm.indexLookup.offset");
+    if (value.tag == VAL_STR_INLINE || value.tag == VAL_STR_REF) {
+        if (dblm_value_view(ctx, &value, &bytes, &len) != 0 || len > SIZE_MAX - 1)
+            return dblm_fail(ctx, "dblm.indexLookup.value");
+        encoded = (unsigned char *)malloc(len + 1);
+        if (!encoded) return dblm_fail(ctx, "dblm.indexLookup.memory");
+        encoded[0] = 1;
+        if (len) memcpy(encoded + 1, bytes, len);
+        encoded_len = len + 1;
+    } else if (value.tag == VAL_NUMBER) {
+        uint64_t bits;
+        int j;
+        number = flat_number_as_f64(&value);
+        if (!isfinite(number)) return dblm_fail(ctx, "dblm.indexLookup.value");
+        if (number == 0.0) number = 0.0;
+        memcpy(&bits, &number, sizeof(bits));
+        encoded = (unsigned char *)malloc(9);
+        if (!encoded) return dblm_fail(ctx, "dblm.indexLookup.memory");
+        encoded[0] = 2;
+        for (j = 0; j < 8; ++j) encoded[j + 1] = (unsigned char)(bits >> (56 - j * 8));
+        encoded_len = 9;
+    } else if (value.tag == VAL_BOOL) {
+        encoded = (unsigned char *)malloc(2);
+        if (!encoded) return dblm_fail(ctx, "dblm.indexLookup.memory");
+        encoded[0] = 3; encoded[1] = value.u.boolean ? 1 : 0; encoded_len = 2;
+    } else return dblm_fail(ctx, "dblm.indexLookup.value");
+
+    memset(&state, 0, sizeof(state));
+    state.ctx = ctx;
+    state.limit = (int)limit;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_lookup(ctx->dblm, id, dblm_task_id(ctx), name, strlen(name),
+                               encoded, encoded_len, limit, offset,
+                               dblm_index_lookup_collect, &state, &found,
+                               ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+        free(encoded);
+        for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+        free(state.items);
+        return dblm_lmdb_fail(ctx, "dblm.indexLookup.failed", code);
+    }
+    free(encoded);
+    if (flat_list_build(ctx->coll, ctx->pool, state.items, state.count, &list_id) != 0) {
+        for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+        free(state.items);
+        return dblm_fail(ctx, "dblm.indexLookup.memory");
+    }
+    for (i = 0; i < state.count; ++i) flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+    free(state.items);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_list(ctx->out, list_id);
 }
 
 int flat_native_dblm_index_list(FlatNativeCtx *ctx) {

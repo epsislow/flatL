@@ -1,0 +1,21 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"sku":"A-100","stock":12}')
+  dblm.set(db, 'product/102', '{"sku":"A-100","stock":8}')
+  dblm.set(db, 'product/103', '{"sku":"B-200","stock":4}')
+
+  dblm.indexDefine(db, 'by_sku', 'sku')
+  dblm.indexBuild(db, 'by_sku')
+
+  products = dblm.indexLookup(db, 'by_sku', 'A-100', 20, 0)
+  io.outln(list.len(products))
+  io.outln(list.get(products, 0))
+  io.outln(list.get(products, 1))
+
+  # A page may start at an offset within the duplicate-key set.
+  second_page = dblm.indexLookup(db, 'by_sku', 'A-100', 1, 1)
+  io.outln(list.get(second_page, 0))
+  dblm.close(db)
+  OK

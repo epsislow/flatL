@@ -57,6 +57,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_INDEX_DROP) return flat_native_dblm_index_drop(ctx);
     if (id == FLAT_NATIVE_DBLM_INDEX_LIST) return flat_native_dblm_index_list(ctx);
     if (id == FLAT_NATIVE_DBLM_INDEX_BUILD) return flat_native_dblm_index_build(ctx);
+    if (id == FLAT_NATIVE_DBLM_INDEX_LOOKUP) return flat_native_dblm_index_lookup(ctx);
 
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);

@@ -1,0 +1,24 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"email":"old@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'a', '{"email":"new@example.test"}')
+  in_tx = dblm.indexLookup(tx, 'by_email', 'new@example.test')
+  old_in_tx = dblm.indexLookup(tx, 'by_email', 'old@example.test')
+  outside = dblm.indexLookup(db, 'by_email', 'old@example.test')
+  list.len(in_tx) == 1
+  list.get(in_tx, 0) == 'a'
+  list.len(old_in_tx) == 0
+  list.len(outside) == 1
+  list.get(outside, 0) == 'a'
+  dblm.commit(tx)
+  after = dblm.indexLookup(db, 'by_email', 'new@example.test')
+  list.len(after) == 1
+  list.get(after, 0) == 'a'
+  io.outln('dblm-index-lookup-explicit-tx-ok')
+  dblm.close(db)
+  OK

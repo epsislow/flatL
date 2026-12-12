@@ -1,0 +1,24 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"v":12,"flag":true}')
+  dblm.set(db, 'b', '{"v":"12","flag":false}')
+  dblm.set(db, 'c', '{"v":12.5,"flag":true}')
+  dblm.indexDefine(db, 'by_v', 'v')
+  dblm.indexDefine(db, 'by_flag', 'flag')
+  dblm.indexBuild(db, 'by_v')
+  dblm.indexBuild(db, 'by_flag')
+  number_hits = dblm.indexLookup(db, 'by_v', 12)
+  string_hits = dblm.indexLookup(db, 'by_v', '12')
+  bool_hits = dblm.indexLookup(db, 'by_flag', true)
+  list.len(number_hits) == 1
+  list.get(number_hits, 0) == 'a'
+  list.len(string_hits) == 1
+  list.get(string_hits, 0) == 'b'
+  list.len(bool_hits) == 2
+  list.get(bool_hits, 0) == 'a'
+  list.get(bool_hits, 1) == 'c'
+  io.outln('dblm-index-lookup-typed-ok')
+  dblm.close(db)
+  OK

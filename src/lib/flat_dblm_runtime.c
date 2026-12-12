@@ -1414,6 +1414,118 @@ int flat_dblm_index_list(FlatDblmRuntime *rt, uint32_t id,
     return 0;
 }
 
+
+int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                           const char *name, size_t name_len,
+                           const void *index_key, size_t index_key_len,
+                           uint64_t limit, uint64_t offset,
+                           FlatDblmIndexLookupCallback callback, void *user,
+                           uint64_t *out_count, char *err, size_t err_sz,
+                           int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursor = NULL;
+    MDB_val catalog_key, catalog_value, key, primary;
+    MDB_dbi index_dbi = 0;
+    char safe_name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int explicit_txn = 0, rc;
+    uint64_t seen = 0, emitted = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out_count) *out_count = 0;
+    if (!callback || !out_count || !dblm_index_name_valid(name, name_len) ||
+        !index_key || !index_key_len) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.indexLookup.args");
+        return -1;
+    }
+    memcpy(safe_name, name, name_len);
+    safe_name[name_len] = '\0';
+    if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    catalog_key.mv_data = (void *)name;
+    catalog_key.mv_size = name_len;
+    rc = mdb_get(txn, global->catalog_dbi, &catalog_key, &catalog_value);
+    if (rc == MDB_NOTFOUND) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_found");
+        goto fail_no_lmdb;
+    }
+    if (rc != 0) goto fail;
+    if (catalog_value.mv_size < 3 ||
+        (((unsigned char *)catalog_value.mv_data)[0] != 1 && ((unsigned char *)catalog_value.mv_data)[0] != 2) ||
+        ((unsigned char *)catalog_value.mv_data)[1] > 1 ||
+        (((unsigned char *)catalog_value.mv_data)[0] == 2 && ((unsigned char *)catalog_value.mv_data)[2] > 1)) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
+        rc = MDB_BAD_VALSIZE;
+        goto fail;
+    }
+    {
+        size_t path_off = ((unsigned char *)catalog_value.mv_data)[0] == 2 ? 3 : 2;
+        size_t path_len = catalog_value.mv_size - path_off;
+        if (!path_len || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
+            !dblm_index_path_valid((const char *)catalog_value.mv_data + path_off, path_len)) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
+            rc = MDB_BAD_VALSIZE;
+            goto fail;
+        }
+    }
+    if (((unsigned char *)catalog_value.mv_data)[0] != 2 || ((unsigned char *)catalog_value.mv_data)[2] != 1) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready");
+        goto fail_no_lmdb;
+    }
+    if (dblm_index_cache_get(global, safe_name, &index_dbi) != 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing");
+        goto fail_no_lmdb;
+    }
+    if (limit == 0) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        return 0;
+    }
+    rc = mdb_cursor_open(txn, index_dbi, &cursor);
+    if (rc != 0) goto fail;
+    key.mv_data = (void *)index_key;
+    key.mv_size = index_key_len;
+    rc = mdb_cursor_get(cursor, &key, &primary, MDB_SET);
+    if (rc == MDB_NOTFOUND) rc = 0;
+    else if (rc != 0) goto fail;
+    else {
+        for (;;) {
+            if (seen++ >= offset) {
+                int cb = callback(primary.mv_data, primary.mv_size, user);
+                if (cb < 0) {
+                    if (err && err_sz) snprintf(err, err_sz, "dblm.indexLookup.callback");
+                    rc = -1;
+                    goto fail;
+                }
+                emitted++;
+                if (cb > 0 || emitted >= limit) break;
+            }
+            rc = mdb_cursor_get(cursor, &key, &primary, MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) { rc = 0; break; }
+            if (rc != 0) goto fail;
+        }
+    }
+    if (cursor) mdb_cursor_close(cursor);
+    if (!explicit_txn) mdb_txn_abort(txn);
+    *out_count = emitted;
+    return 0;
+fail:
+    if (cursor) mdb_cursor_close(cursor);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (rc > 0) {
+        dblm_error(err, err_sz, "index.lookup", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    } else if (rc < 0 && err && err_sz && !err[0]) {
+        snprintf(err, err_sz, "dblm.indexLookup.failed");
+    }
+    return -1;
+fail_no_lmdb:
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    return -1;
+}
+
 int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                    FlatDblmSelectorKind selector_kind,
                    const void *start, size_t start_len,

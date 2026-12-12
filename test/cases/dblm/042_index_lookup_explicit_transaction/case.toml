@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 42
+desc = "lookup observes index changes in explicit write transaction snapshot"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-index-lookup-explicit-tx-ok"

@@ -1,0 +1,29 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'b', '{"email":"same@example.test"}')
+  dblm.set(db, 'a', '{"email":"same@example.test"}')
+  dblm.set(db, 'c', '{"email":"other@example.test"}')
+  dblm.set(db, 'd', '{"email":""}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  hits = dblm.indexLookup(db, 'by_email', 'same@example.test')
+  list.len(hits) == 2
+  list.get(hits, 0) == 'a'
+  list.get(hits, 1) == 'b'
+  page = dblm.indexLookup(db, 'by_email', 'same@example.test', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0) == 'b'
+  empty = dblm.indexLookup(db, 'by_email', 'missing@example.test')
+  list.len(empty) == 0
+  zero_page = dblm.indexLookup(db, 'by_email', 'same@example.test', 0, 0)
+  list.len(zero_page) == 0
+  past_end = dblm.indexLookup(db, 'by_email', 'same@example.test', 2, 9)
+  list.len(past_end) == 0
+  empty_value = dblm.indexLookup(db, 'by_email', '')
+  list.len(empty_value) == 1
+  list.get(empty_value, 0) == 'd'
+  io.outln('dblm-index-lookup-nonunique-ok')
+  dblm.close(db)
+  OK

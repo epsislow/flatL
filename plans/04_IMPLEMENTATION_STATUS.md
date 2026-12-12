@@ -5547,3 +5547,15 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Exact index lookup and JSON_QUERY planner acceleration remain deferred to Stage882.
 - Validation: Native build passed; focused DBLM `dblm[1-5,7-39]` passed 38/38; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM sources are included. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
 - See [Stage881 DBLM index materialization](stage881-dblm-index-materialization.md).
+
+
+## Archive 882 — DBLM Exact Secondary-Index Lookup
+
+- Added `dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?) -> LIST<STRING>`. It accepts STRING, NUMBER or BOOL values and uses the same typed encoding as index build and write maintenance.
+- Unique indexes return at most one primary key; non-unique indexes traverse all duplicate values in LMDB bytewise order. `limit` defaults to 1024, `offset` to zero, and both are validated as non-negative integers. A zero limit still validates index existence/readiness.
+- Lookup supports DB handles and explicit read/write transaction handles. It reads through the transaction snapshot, including uncommitted secondary-index changes in a write transaction. Primary keys are copied into FlatL-owned STRING values before the LMDB cursor closes.
+- Added stable errors for missing, not-ready and catalog-READY-but-missing-DBI indexes, and rejects non-scalar query values.
+- Added runnable example `examples/dblm/07_index_lookup.fl` and tests #40–#47 for non-unique results/order/pagination, typed values, explicit read/write transaction snapshots, not-ready/missing indexes, reopen persistence and invalid query values.
+- JSON_QUERY planner acceleration, range/prefix index lookup, array/multi-value and compound indexes remain deferred.
+- Validation: Native build passed; focused DBLM `dblm[1-5,7-47]` passed 46/46; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host compiler `__EMSCRIPTEN__` syntax check passed and `make -n fleditor-wasm` confirmed the DBLM sources are included. Actual Emscripten/WASM build and full FlatL suites were not run in this environment.
+- See [Stage882 DBLM exact index lookup](stage882-dblm-index-lookup.md).

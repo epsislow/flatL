@@ -1,0 +1,15 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'p/1', '{"sku":"A-100"}')
+  dblm.indexDefine(db, 'by_sku', 'sku', true)
+  dblm.indexBuild(db, 'by_sku')
+  dblm.close(db)
+  db = dblm.open('store')
+  hits = dblm.indexLookup(db, 'by_sku', 'A-100')
+  list.len(hits) == 1
+  list.get(hits, 0) == 'p/1'
+  io.outln('dblm-index-lookup-reopen-ok')
+  dblm.close(db)
+  OK

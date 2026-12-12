@@ -18,7 +18,7 @@ The following signatures are the proposed contract for the implementation stage:
 
 | Function | Signature | Contract |
 |---|---|---|
-The API is delivered incrementally. Stage880 implements the persistent definition catalog. Stage881 adds atomic materialization/backfill and write maintenance; exact lookup and JSON_QUERY planner integration remain deferred. A definition is not query-ready until `indexBuild` publishes READY.
+The API is delivered incrementally. Stage880 implements the persistent definition catalog. Stage881 adds atomic materialization/backfill and write maintenance. Stage882 adds exact scalar lookup over READY indexes. Automatic JSON_QUERY planner integration remains deferred. A definition is not query-ready until `indexBuild` publishes READY.
 
 | Function | Signature | Contract |
 |---|---|---|
@@ -26,7 +26,7 @@ The API is delivered incrementally. Stage880 implements the persistent definitio
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | Remove a definition; return `false` when the name does not exist. |
 | `dblm.indexList` | `dblm.indexList(db)` | Return definitions in deterministic name order. |
 | `dblm.indexBuild` | `dblm.indexBuild(db, name)` | Backfill a previously defined index and mark it query-ready atomically (implemented in Stage881). |
-| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit, offset)` | Future exact lookup by one scalar value; returns primary keys in LMDB byte order. |
+| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?)` | Exact lookup by one scalar value; returns primary keys in LMDB byte order. |
 
 Schema definition/drop are operations on a DB handle, not an already-open transaction handle. Future lookup accepts either a DB or transaction handle and observes that transaction's snapshot. `limit`/`offset` follow the non-negative pagination rules used by `dblm.find`; a zero limit returns an empty list.
 
@@ -86,7 +86,7 @@ Schema definition/drop are operations on a DB handle, not an already-open transa
 
 1. Stage880 adds a versioned persistent catalog and definition CRUD. Definitions are explicitly not query-ready.
 2. Stage881 adds typed scalar extraction, named DBIs, atomic backfill/READY publication and same-transaction maintenance on set/delete. `indexList` reports readiness.
-3. Stage882 can add exact-value lookup after validating persisted indexes across reopen and transactional write paths.
+3. Stage882 adds exact-value lookup, typed query encoding, pagination, DB/transaction snapshot support and persistence validation. JSON_QUERY planner acceleration remains out of scope.
 
 ## Acceptance for this stage
 

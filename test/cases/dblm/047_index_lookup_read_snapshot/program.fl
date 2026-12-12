@@ -1,0 +1,21 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"email":"old@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  read_tx = dblm.begin(db, 'read')
+  dblm.set(db, 'a', '{"email":"new@example.test"}')
+  old_snapshot = dblm.indexLookup(read_tx, 'by_email', 'old@example.test')
+  absent_snapshot = dblm.indexLookup(read_tx, 'by_email', 'new@example.test')
+  list.len(old_snapshot) == 1
+  list.get(old_snapshot, 0) == 'a'
+  list.len(absent_snapshot) == 0
+  dblm.commit(read_tx)
+  latest = dblm.indexLookup(db, 'by_email', 'new@example.test')
+  list.len(latest) == 1
+  list.get(latest, 0) == 'a'
+  io.outln('dblm-index-lookup-read-snapshot-ok')
+  dblm.close(db)
+  OK

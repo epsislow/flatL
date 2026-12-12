@@ -204,6 +204,7 @@ Stage880 added a persistent catalog for opt-in JSON-path index definitions. Stag
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | BOOL | Remove a definition; returns `false` if it does not exist. |
 | `dblm.indexList` | `dblm.indexList(db)` | LIST | Return `{name,path,unique,ready}` objects ordered by name. |
 | `dblm.indexBuild` | `dblm.indexBuild(db, name)` | BOOL | Atomically backfill and publish the named secondary index. A ready index is left unchanged. |
+| `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?)` | LIST<STRING> | Exact typed-value lookup; returns matching primary keys in bytewise order. |
 
 The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 
@@ -223,6 +224,25 @@ use native dblm
   OK
 ```
 
-The current stage does not create per-index DBIs, backfill existing records, maintain index entries on `set`/`del`, or expose `indexLookup`. Those operations must be implemented together before any index reads are exposed. Automatic JSON_QUERY planner acceleration, array/multi-value indexes, compound indexes and online rebuild remain later work.
+`indexLookup` accepts only STRING, NUMBER or BOOL query values; the query type must match the indexed JSON scalar type. `limit` defaults to 1024 and is capped at FlatL's maximum list length; `offset` defaults to zero. Both must be non-negative integers. A zero limit returns an empty list after validating that the index exists and is READY. Missing indexes fail with `dblm.index.not_found`; definitions that have not been built fail with `dblm.index.not_ready`; a READY catalog entry whose named DBI is missing fails closed with `dblm.index.dbi_missing`. A unique index returns at most one primary key; a non-unique index returns all matching primary keys, ordered bytewise. Lookup accepts DB handles and explicit read/write transaction handles and observes their LMDB snapshot, including uncommitted index updates in a write transaction. The returned list contains the original primary-key bytes represented as FlatL STRING values.
 
-See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md) and [Stage880 — DBLM Persistent Index Catalog](../../plans/stage880-dblm-index-catalog.md). The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration. FLEditor IndexedDB persistence/export remains separate follow-up work.
+```flat
+use native dblm
+use native list
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"sku":"A-100","stock":12}')
+  dblm.set(db, 'product/102', '{"sku":"A-100","stock":8}')
+  dblm.indexDefine(db, 'by_sku', 'sku')
+  dblm.indexBuild(db, 'by_sku')
+
+  products = dblm.indexLookup(db, 'by_sku', 'A-100', 20, 0)
+  io.outln(list.len(products))
+  io.outln(list.get(products, 0))
+  dblm.close(db)
+  OK
+```
+
+Automatic JSON_QUERY planner acceleration, array/multi-value indexes, compound indexes, range/prefix lookup and online rebuild remain later work. `dblm.find` and filtered `dblm.count` continue to scan their selected primary-key range and do not yet use secondary indexes.
+
+See [Stage879 — DBLM Secondary Index Contract](../../plans/stage879-dblm-secondary-index-contract.md), [Stage880 — DBLM Persistent Index Catalog](../../plans/stage880-dblm-index-catalog.md), [Stage881 — DBLM Index Materialization](../../plans/stage881-dblm-index-materialization.md) and [Stage882 — DBLM Exact Index Lookup](../../plans/stage882-dblm-index-lookup.md). The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration. FLEditor IndexedDB persistence/export remains separate follow-up work.
