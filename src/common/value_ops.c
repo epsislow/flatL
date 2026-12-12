@@ -432,7 +432,7 @@ static int parse_number_at(const char **p, FlatValue *out) {
 static int parse_paren_call(const char *rhs, FlatValue *out, FlatStringPool *pool,
                             FlatCollectionPool *coll, FlatValue *vars, int var_count,
                             const char (*var_names)[64]) {
-    char *inner;
+    char inner[2048];
     char name[64];
     const char *p = rhs;
     char *close;
@@ -441,64 +441,77 @@ static int parse_paren_call(const char *rhs, FlatValue *out, FlatStringPool *poo
     uint32_t new_id;
     FlatValue item;
 
-    size_t inner_len;
-    int result = -1;
-
-    if (parse_ident(&p, name, sizeof name) != 0) return -1;
+    if (parse_ident(&p, name, sizeof name) != 0) {
+        return -1;
+    }
     p = skip_ws(p);
-    if (*p != '(') return -1;
-    inner_len = strlen(p + 1);
-    inner = (char *)malloc(inner_len + 1);
-    if (!inner) return -1;
-    memcpy(inner, p + 1, inner_len + 1);
+    if (*p != '(') {
+        return -1;
+    }
+    snprintf(inner, sizeof inner, "%s", p + 1);
     close = strrchr(inner, ')');
-    if (!close) { free(inner); return -1; }
+    if (!close) {
+        return -1;
+    }
     *close = '\0';
 
     if (strcmp(name, "__list__") == 0 && inner[0] == '\0') {
-        if (coll && flat_list_empty(coll, pool, &new_id) == 0)
-            result = flat_value_set_list(out, new_id);
-        free(inner);
-        return result;
+        if (!coll || flat_list_empty(coll, pool, &new_id) != 0) {
+            return -1;
+        }
+        return flat_value_set_list(out, new_id);
     }
     if (strcmp(name, "__list_push__") == 0) {
         char *ip = inner;
         tok = flat_str_next(&ip, ',');
-        if (!tok) { free(inner); return -1; }
+        if (!tok) {
+            return -1;
+        }
         vi = find_var_index(trim(tok), var_count, var_names);
-        if (vi < 0 || vars[vi].tag != VAL_LIST) { free(inner); return -1; }
-        if (!ip || *ip == '\0') { free(inner); return -1; }
+        if (vi < 0 || vars[vi].tag != VAL_LIST) {
+            return -1;
+        }
+        if (!ip || *ip == '\0') {
+            return -1;
+        }
         p = skip_ws(ip);
-        if (flat_value_parse_at(&p, &item, pool, coll, vars, var_count, var_names) == 0 &&
-            flat_list_push_copy(coll, pool, vars[vi].u.coll_id, &item, &new_id) == 0)
-            result = flat_value_set_list(out, new_id);
-        free(inner);
-        return result;
+        if (flat_value_parse_at(&p, &item, pool, coll, vars, var_count, var_names) != 0) {
+            return -1;
+        }
+        if (flat_list_push_copy(coll, pool, vars[vi].u.coll_id, &item, &new_id) != 0) {
+            return -1;
+        }
+        return flat_value_set_list(out, new_id);
     }
     if (strcmp(name, "__list_len__") == 0) {
         int len = 0;
         tok = trim(inner);
         vi = find_var_index(tok, var_count, var_names);
-        if (vi >= 0 && vars[vi].tag == VAL_LIST && coll &&
-            flat_list_len(coll, vars[vi].u.coll_id, &len) == 0)
-            result = flat_value_set_number(out, (double)len);
-        free(inner);
-        return result;
+        if (vi < 0 || vars[vi].tag != VAL_LIST || !coll) {
+            return -1;
+        }
+        if (flat_list_len(coll, vars[vi].u.coll_id, &len) != 0) {
+            return -1;
+        }
+        return flat_value_set_number(out, (double)len);
     }
     if (strcmp(name, "__list_get__") == 0) {
         int ix;
         char *ip = inner;
         tok = flat_str_next(&ip, ',');
-        if (!tok) { free(inner); return -1; }
-        vi = find_var_index(trim(tok), var_count, var_names);
-        if (vi >= 0 && vars[vi].tag == VAL_LIST && coll && ip && *ip != '\0') {
-            ix = (int)strtol(trim(ip), NULL, 10);
-            result = flat_list_get(coll, vars[vi].u.coll_id, ix, out);
+        if (!tok) {
+            return -1;
         }
-        free(inner);
-        return result;
+        vi = find_var_index(trim(tok), var_count, var_names);
+        if (vi < 0 || vars[vi].tag != VAL_LIST || !coll) {
+            return -1;
+        }
+        if (!ip || *ip == '\0') {
+            return -1;
+        }
+        ix = (int)strtol(trim(ip), NULL, 10);
+        return flat_list_get(coll, vars[vi].u.coll_id, ix, out);
     }
-    free(inner);
     return -1;
 }
 
@@ -632,7 +645,7 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
                                       const char (*var_names)[64], const FlatSchemaCatalog *schemas,
                                       FlatSlotType *literal_type_out, int *has_literal_type_out,
                                       char *panic, size_t panic_sz) {
-    char *rhs;
+    char rhs[4096];
     const char *p;
     const char *colon;
     char spec[256];
@@ -645,10 +658,10 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
     if (has_literal_type_out) {
         *has_literal_type_out = 0;
     }
-    if (!rhs_in || !out) return -1;
-    rhs = (char *)malloc(strlen(rhs_in) + 1);
-    if (!rhs) return -1;
-    memcpy(rhs, rhs_in, strlen(rhs_in) + 1);
+    if (!rhs_in || !out) {
+        return -1;
+    }
+    snprintf(rhs, sizeof rhs, "%s", rhs_in);
     trim(rhs);
     colon = list_rhs_type_suffix(rhs);
 
@@ -657,10 +670,8 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
             if (panic && panic_sz > 0) {
                 snprintf(panic, panic_sz, "pool.full");
             }
-            free(rhs);
             return -1;
         }
-        free(rhs);
         return 0;
     }
     /* Blob literal ^…^hex[:tN] — parse before list `:suffix` logic; set panic why. */
@@ -672,25 +683,21 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
         if (flat_lit_parse_blob_at(&bp, &bytes, &blen, why, sizeof why) != 0) {
             snprintf(panic, panic_sz, "%s", why[0] ? why : "lit.hex");
             free(bytes);
-            free(rhs);
             return -1;
         }
         bp = skip_ws(bp);
         if (*bp != '\0') {
             snprintf(panic, panic_sz, "lit.hex.trailing");
             free(bytes);
-            free(rhs);
             return -1;
         }
         if (blen == 0) {
             free(bytes);
-            free(rhs);
             return flat_value_set_str_inline(out, "", 0);
         }
         if (blen <= FLAT_INLINE_STR_MAX) {
             int ok = flat_value_set_str_inline(out, (const char *)bytes, blen);
             free(bytes);
-            free(rhs);
             return ok;
         }
         {
@@ -698,11 +705,9 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
             if (!pool || flat_pool_alloc_copy(pool, bytes, blen, &id) != 0) {
                 free(bytes);
                 snprintf(panic, panic_sz, "pool.full");
-                free(rhs);
                 return -1;
             }
             free(bytes);
-            free(rhs);
             return flat_value_set_str_ref(out, id);
         }
     }
@@ -710,13 +715,15 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
         (strncmp(rhs, "__list__", 8) == 0 || strncmp(rhs, "__list_push__", 13) == 0 ||
          strncmp(rhs, "__list_len__", 12) == 0 || strncmp(rhs, "__list_get__", 12) == 0)) {
         if (parse_paren_call(rhs, out, pool, coll, vars, var_count, var_names) == 0) {
-            free(rhs);
             return 0;
         }
     }
     p = rhs;
     if (colon) {
         size_t n = (size_t)(colon - rhs);
+        if (n >= sizeof rhs) {
+            return -1;
+        }
         rhs[n] = '\0';
         trim(rhs);
         p = rhs;
@@ -733,22 +740,18 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
                 snprintf(panic, panic_sz, "assign.parse");
             }
         }
-        free(rhs);
         return -1;
     }
     p = skip_ws(p);
     if (*p != '\0') {
-        free(rhs);
         return -1;
     }
     if (!colon || out->tag != VAL_LIST) {
-        free(rhs);
         return 0;
     }
     snprintf(spec, sizeof spec, "%s", colon + 1);
     trim(spec);
     if (flat_slot_type_parse_spec(spec, &lit_ty, schemas, panic, panic_sz) != 0) {
-        free(rhs);
         return -1;
     }
     if (lit_ty.list_rank > 0) {
@@ -758,14 +761,12 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
             int vr = flat_list_value_rank(coll, out->u.coll_id);
             if (vr >= 0 && vr != (int)lit_ty.list_rank) {
                 snprintf(panic, panic_sz, "type.assign.list.depth");
-                free(rhs);
                 return -1;
             }
         }
         staged = *out;
         if (flat_list_typed_check_value(&lit_ty, out, pool, coll, schemas, &staged, panic,
                                         panic_sz) != 0) {
-            free(rhs);
             return -1;
         }
         *out = staged;
@@ -776,7 +777,6 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
     if (has_literal_type_out) {
         *has_literal_type_out = lit_ty.list_rank > 0 || lit_ty.kind != FLAT_SLOT_TYPE_NONE ? 1 : 0;
     }
-    free(rhs);
     return 0;
 }
 

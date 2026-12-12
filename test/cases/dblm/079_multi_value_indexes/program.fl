@@ -1,0 +1,83 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"tags":["php","database","php",7,true,null],"uniqueTags":["u1","u1"]}')
+  dblm.set(db, 'user/2', '{"tags":["database","runtime"],"uniqueTags":["u2"]}')
+  dblm.set(db, 'user/3', '{"tags":[],"uniqueTags":[]}')
+  dblm.set(db, 'user/4', '{"tags":"legacy","uniqueTags":"u3"}')
+
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  dblm.indexDefine(db, 'by_unique_tag', 'uniqueTags', true)
+  dblm.indexBuild(db, 'by_unique_tag')
+
+  php = dblm.indexLookup(db, 'by_tag', 'php')
+  list.len(php) == 1
+  list.get(php, 0) == 'user/1'
+  database = dblm.indexLookup(db, 'by_tag', 'database')
+  list.len(database) == 2
+  list.get(database, 0) == 'user/1'
+  list.get(database, 1) == 'user/2'
+  runtime = dblm.indexLookup(db, 'by_tag', 'runtime')
+  list.len(runtime) == 1
+  list.get(runtime, 0) == 'user/2'
+  seven = dblm.indexLookup(db, 'by_tag', 7)
+  list.len(seven) == 1
+  truth = dblm.indexLookup(db, 'by_tag', true)
+  list.len(truth) == 1
+  legacy = dblm.indexLookup(db, 'by_tag', 'legacy')
+  list.len(legacy) == 1
+  unique_one = dblm.indexLookup(db, 'by_unique_tag', 'u1')
+  list.len(unique_one) == 1
+  list.get(unique_one, 0) == 'user/1'
+  unique_check = dblm.indexCheck(db, 'by_unique_tag')
+  unique_check.valid == true
+  unique_check.expectedEntries == 3
+  unique_check.actualEntries == 3
+
+  check = dblm.indexCheck(db, 'by_tag')
+  check.valid == true
+  check.checkedRecords == 4
+  check.expectedEntries == 7
+  check.actualEntries == 7
+  check.missingEntries == 0
+  check.orphanEntries == 0
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'user/1', '{"tags":["transaction-only"]}')
+  tx_lookup = dblm.indexLookup(tx, 'by_tag', 'transaction-only')
+  list.len(tx_lookup) == 1
+  dblm.abort(tx)
+  rolled_back = dblm.indexLookup(db, 'by_tag', 'php')
+  list.len(rolled_back) == 1
+  transaction_only = dblm.indexLookup(db, 'by_tag', 'transaction-only')
+  list.len(transaction_only) == 0
+
+  dblm.set(db, 'user/1', '{"tags":["runtime","runtime","flatl"]}')
+  php_after = dblm.indexLookup(db, 'by_tag', 'php')
+  list.len(php_after) == 0
+  runtime_after = dblm.indexLookup(db, 'by_tag', 'runtime')
+  list.len(runtime_after) == 2
+  flatl = dblm.indexLookup(db, 'by_tag', 'flatl')
+  list.len(flatl) == 1
+
+  dblm.del(db, 'user/2')
+  database_after = dblm.indexLookup(db, 'by_tag', 'database')
+  list.len(database_after) == 0
+  final_check = dblm.indexCheck(db, 'by_tag')
+  final_check.valid == true
+  final_check.expectedEntries == 3
+  final_check.actualEntries == 3
+
+  dblm.indexRebuild(db, 'by_tag')
+  rebuilt = dblm.indexLookup(db, 'by_tag', 'flatl')
+  list.len(rebuilt) == 1
+  rebuilt_check = dblm.indexCheck(db, 'by_tag')
+  rebuilt_check.valid == true
+  rebuilt_check.expectedEntries == 3
+  rebuilt_check.actualEntries == 3
+
+  io.outln('dblm-multi-value-index-ok')
+  dblm.close(db)
+  OK

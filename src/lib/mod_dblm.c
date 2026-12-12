@@ -172,30 +172,24 @@ int flat_native_dblm_begin(FlatNativeCtx *ctx) {
 }
 
 int flat_native_dblm_set(FlatNativeCtx *ctx) {
-    char *buf, *args[3];
-    int count, code = 0, rc;
+    char buf[8192], *args[3];
+    int count, code = 0;
     uint32_t id;
     FlatValue key_value, data_value;
     const void *key, *data;
-    size_t key_len, data_len, n;
+    size_t key_len, data_len;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
-    n = strlen(ctx->inner);
-    if (n == SIZE_MAX || !(buf = (char *)malloc(n + 1)))
-        return dblm_fail(ctx, "dblm.set.args");
-    if (dblm_split_args(ctx->inner, buf, n + 1, args, 3, &count) != 0 || count != 3 ||
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 3, &count) != 0 || count != 3 ||
         dblm_parse_id(ctx, args[0], &id) != 0 ||
         dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0 ||
         flat_native_parse_expr(ctx, args[2], &data_value) != 0 ||
-        dblm_value_view(ctx, &data_value, &data, &data_len) != 0) {
-        free(buf);
+        dblm_value_view(ctx, &data_value, &data, &data_len) != 0)
         return dblm_fail(ctx, "dblm.set.args");
-    }
     ctx->panic_detail[0] = 0;
-    rc = flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, data, data_len,
-                       ctx->panic_detail, sizeof ctx->panic_detail, &code);
-    free(buf);
-    if (rc != 0) return dblm_lmdb_fail(ctx, "dblm.set.failed", code);
+    if (flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, data, data_len,
+                      ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.set.failed", code);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 79
+desc = "DBLM indexes each distinct scalar in array-valued JSON paths and maintains postings"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-multi-value-index-ok"

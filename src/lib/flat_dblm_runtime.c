@@ -1102,20 +1102,71 @@ static int dblm_index_dbi_name(const char *name, char *out, size_t out_sz) {
     return n > 0 && (size_t)n < out_sz ? 0 : -1;
 }
 
-/* Returns 1 when the JSON path resolves to a supported scalar, 0 when it
- * does not, and -1 only for allocation failure. The encoded key is typed. */
-static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, size_t json_len,
-                              unsigned char **out_key, size_t *out_len) {
-    FlatStringPool *pool = NULL;
-    FlatCollectionPool *coll = NULL;
-    FlatValue value;
-    char *source = NULL, path[FLAT_DBLM_INDEX_PATH_MAX + 1], *part, *save = NULL;
+typedef struct DblmExtractedKeys {
+    unsigned char **keys;
+    size_t *lens;
+    size_t count;
+} DblmExtractedKeys;
+
+static void dblm_index_keys_free(DblmExtractedKeys *set) {
+    size_t i;
+    if (!set) return;
+    for (i = 0; i < set->count; ++i) free(set->keys[i]);
+    free(set->keys); free(set->lens); memset(set, 0, sizeof(*set));
+}
+
+static int dblm_index_encode_scalar(FlatStringPool *pool, const FlatValue *value,
+                                    unsigned char **out, size_t *out_len) {
     unsigned char *encoded = NULL;
+    *out = NULL; *out_len = 0;
+    if (value->tag == VAL_STR_INLINE || value->tag == VAL_STR_REF) {
+        const void *bytes; size_t len;
+        if (value->tag == VAL_STR_INLINE) { bytes = value->u.ins.bytes; len = value->u.ins.len; }
+        else bytes = flat_pool_read(pool, value->u.ref_id, &len);
+        if (!bytes || len > SIZE_MAX - 1) return 0;
+        encoded = (unsigned char *)malloc(len + 1);
+        if (!encoded) return -1;
+        encoded[0] = 1; if (len) memcpy(encoded + 1, bytes, len); *out_len = len + 1;
+    } else if (value->tag == VAL_BOOL) {
+        encoded = (unsigned char *)malloc(2); if (!encoded) return -1;
+        encoded[0] = 3; encoded[1] = value->u.boolean ? 1 : 0; *out_len = 2;
+    } else if (value->tag == VAL_NUMBER) {
+        double d = flat_number_as_f64(value); uint64_t bits; int i;
+        if (d != d) return 0;
+        if (d == 0.0) d = 0.0;
+        memcpy(&bits, &d, sizeof(bits));
+        encoded = (unsigned char *)malloc(9); if (!encoded) return -1;
+        encoded[0] = 2;
+        for (i = 0; i < 8; ++i) encoded[i + 1] = (unsigned char)(bits >> (56 - i * 8));
+        *out_len = 9;
+    } else return 0;
+    *out = encoded; return 1;
+}
+
+static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_t len) {
+    size_t i; unsigned char **keys; size_t *lens;
+    for (i = 0; i < set->count; ++i) {
+        if (set->lens[i] == len && memcmp(set->keys[i], key, len) == 0) { free(key); return 0; }
+    }
+    keys = (unsigned char **)realloc(set->keys, (set->count + 1) * sizeof(*keys));
+    if (!keys) { free(key); return -1; }
+    set->keys = keys;
+    lens = (size_t *)realloc(set->lens, (set->count + 1) * sizeof(*lens));
+    if (!lens) { free(key); return -1; }
+    set->lens = lens; set->keys[set->count] = key; set->lens[set->count] = len; set->count++;
+    return 0;
+}
+
+/* Extracts one posting for a scalar or one posting per distinct scalar list
+ * element. Unsupported values are ignored; a resolved list may be empty. */
+static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, size_t json_len,
+                              DblmExtractedKeys *out) {
+    FlatStringPool *pool = NULL; FlatCollectionPool *coll = NULL;
+    FlatValue value; char *source = NULL, path[FLAT_DBLM_INDEX_PATH_MAX + 1], *part, *save = NULL;
     int rc = 0;
-    *out_key = NULL; *out_len = 0;
+    memset(out, 0, sizeof(*out));
     if (!json || !json_len || json_len == SIZE_MAX || memchr(json, 0, json_len)) return 0;
-    source = (char *)malloc(json_len + 1);
-    if (!source) return -1;
+    source = (char *)malloc(json_len + 1); if (!source) return -1;
     memcpy(source, json, json_len); source[json_len] = 0;
     pool = flat_pool_create(); coll = flat_coll_create();
     if (!pool || !coll) { rc = -1; goto done; }
@@ -1125,35 +1176,28 @@ static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, siz
     while (part) {
         FlatValue next;
         if (value.tag != VAL_OBJECT || flat_obj_get(coll, value.u.coll_id, part, &next) != 0) goto done;
-        value = next;
-        part = strtok_r(NULL, ".", &save);
+        value = next; part = strtok_r(NULL, ".", &save);
     }
-    if (value.tag == VAL_STR_INLINE || value.tag == VAL_STR_REF) {
-        const void *bytes; size_t len;
-        if (value.tag == VAL_STR_INLINE) { bytes = value.u.ins.bytes; len = value.u.ins.len; }
-        else bytes = flat_pool_read(pool, value.u.ref_id, &len);
-        if (!bytes || len > SIZE_MAX - 1) goto done;
-        encoded = (unsigned char *)malloc(len + 1);
-        if (!encoded) { rc = -1; goto done; }
-        encoded[0] = 1; if (len) memcpy(encoded + 1, bytes, len); *out_len = len + 1;
-    } else if (value.tag == VAL_BOOL) {
-        encoded = (unsigned char *)malloc(2); if (!encoded) { rc = -1; goto done; }
-        encoded[0] = 3; encoded[1] = value.u.boolean ? 1 : 0; *out_len = 2;
-    } else if (value.tag == VAL_NUMBER) {
-        double d = flat_number_as_f64(&value); uint64_t bits; int i;
-        if (d != d) goto done;
-        if (d == 0.0) d = 0.0; /* canonicalize negative zero */
-        memcpy(&bits, &d, sizeof(bits));
-        encoded = (unsigned char *)malloc(9); if (!encoded) { rc = -1; goto done; }
-        encoded[0] = 2;
-        for (i = 0; i < 8; ++i) encoded[i + 1] = (unsigned char)(bits >> (56 - i * 8));
-        *out_len = 9;
-    } else goto done;
-    *out_key = encoded; encoded = NULL; rc = 1;
+    if (value.tag == VAL_LIST) {
+        int len = 0, i;
+        if (flat_list_len(coll, value.u.coll_id, &len) != 0 || len < 0) goto done;
+        for (i = 0; i < len; ++i) {
+            FlatValue item; unsigned char *key = NULL; size_t key_len = 0;
+            int er;
+            if (flat_list_get(coll, value.u.coll_id, (uint32_t)i, &item) != 0) continue;
+            er = dblm_index_encode_scalar(pool, &item, &key, &key_len);
+            if (er < 0 || (er > 0 && dblm_index_keys_add(out, key, key_len) != 0)) { rc = -1; goto done; }
+        }
+        rc = 1;
+    } else {
+        unsigned char *key = NULL; size_t key_len = 0;
+        int er = dblm_index_encode_scalar(pool, &value, &key, &key_len);
+        if (er < 0) rc = -1;
+        else if (er > 0) { if (dblm_index_keys_add(out, key, key_len) != 0) rc = -1; else rc = 1; }
+    }
 done:
-    free(encoded); free(source);
-    if (coll) flat_coll_destroy(coll);
-    if (pool) flat_pool_destroy(pool);
+    free(source); if (coll) flat_coll_destroy(coll); if (pool) flat_pool_destroy(pool);
+    if (rc < 0) dblm_index_keys_free(out);
     return rc;
 }
 
@@ -1245,49 +1289,36 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                    const void *old_value, size_t old_len,
                                    const void *new_value, size_t new_len) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES]; MDB_dbi dbis[FLAT_DBLM_MAX_INDEXES];
-    unsigned char *old_keys[FLAT_DBLM_MAX_INDEXES] = {0};
-    unsigned char *new_keys[FLAT_DBLM_MAX_INDEXES] = {0};
-    size_t old_lens[FLAT_DBLM_MAX_INDEXES] = {0}, new_lens[FLAT_DBLM_MAX_INDEXES] = {0};
-    size_t count = 0, i; int rc = dblm_index_defs_txn(global, txn, tx_owner, defs, &count);
+    DblmExtractedKeys old_sets[FLAT_DBLM_MAX_INDEXES] = {0};
+    DblmExtractedKeys new_sets[FLAT_DBLM_MAX_INDEXES] = {0};
+    size_t count = 0, i, j; int rc = dblm_index_defs_txn(global, txn, tx_owner, defs, &count);
     if (rc != 0) return rc;
-    rc = dblm_index_open_ready(global, defs, count, dbis);
-    if (rc != 0) return rc;
-    /* Parse all old/new values and preflight unique collisions before mutating
-     * any index DBI. This keeps a rejected unique write side-effect free even
-     * inside a caller-owned explicit transaction. */
+    rc = dblm_index_open_ready(global, defs, count, dbis); if (rc != 0) return rc;
     for (i = 0; i < count; ++i) if (defs[i].ready) {
-        int er;
-        if (old_value) {
-            er = dblm_index_extract(&defs[i], old_value, old_len, &old_keys[i], &old_lens[i]);
-            if (er < 0) { rc = ENOMEM; goto done; }
-        }
-        if (new_value) {
-            MDB_val k, existing;
-            er = dblm_index_extract(&defs[i], new_value, new_len, &new_keys[i], &new_lens[i]);
-            if (er < 0) { rc = ENOMEM; goto done; }
-            if (er > 0 && defs[i].unique) {
-                k.mv_data = new_keys[i]; k.mv_size = new_lens[i];
-                rc = mdb_get(txn, dbis[i], &k, &existing);
-                if (rc == 0) {
-                    if (existing.mv_size != primary_len || memcmp(existing.mv_data, primary_key, primary_len) != 0)
-                        { rc = MDB_KEYEXIST; goto done; }
-                    rc = 0;
-                } else if (rc == MDB_NOTFOUND) rc = 0;
-                else goto done;
-            }
+        if (old_value && dblm_index_extract(&defs[i], old_value, old_len, &old_sets[i]) < 0) { rc = ENOMEM; goto done; }
+        if (new_value && dblm_index_extract(&defs[i], new_value, new_len, &new_sets[i]) < 0) { rc = ENOMEM; goto done; }
+        if (defs[i].unique) for (j = 0; j < new_sets[i].count; ++j) {
+            MDB_val k, existing; k.mv_data = new_sets[i].keys[j]; k.mv_size = new_sets[i].lens[j];
+            rc = mdb_get(txn, dbis[i], &k, &existing);
+            if (rc == 0) {
+                if (existing.mv_size != primary_len || memcmp(existing.mv_data, primary_key, primary_len) != 0) { rc = MDB_KEYEXIST; goto done; }
+                rc = 0;
+            } else if (rc == MDB_NOTFOUND) rc = 0; else goto done;
         }
     }
-    for (i = 0; i < count; ++i) if (defs[i].ready && old_keys[i]) {
-        rc = dblm_index_remove(txn, dbis[i], defs[i].unique, old_keys[i], old_lens[i], primary_key, primary_len);
-        if (rc != 0) goto done;
-    }
-    for (i = 0; i < count; ++i) if (defs[i].ready && new_keys[i]) {
-        rc = dblm_index_insert(txn, dbis[i], defs[i].unique, new_keys[i], new_lens[i], primary_key, primary_len);
-        if (rc != 0) goto done;
-    }
+    for (i = 0; i < count; ++i) if (defs[i].ready)
+        for (j = 0; j < old_sets[i].count; ++j) {
+            rc = dblm_index_remove(txn, dbis[i], defs[i].unique, old_sets[i].keys[j], old_sets[i].lens[j], primary_key, primary_len);
+            if (rc != 0) goto done;
+        }
+    for (i = 0; i < count; ++i) if (defs[i].ready)
+        for (j = 0; j < new_sets[i].count; ++j) {
+            rc = dblm_index_insert(txn, dbis[i], defs[i].unique, new_sets[i].keys[j], new_sets[i].lens[j], primary_key, primary_len);
+            if (rc != 0) goto done;
+        }
     rc = 0;
 done:
-    for (i = 0; i < FLAT_DBLM_MAX_INDEXES; ++i) { free(old_keys[i]); free(new_keys[i]); }
+    for (i = 0; i < FLAT_DBLM_MAX_INDEXES; ++i) { dblm_index_keys_free(&old_sets[i]); dblm_index_keys_free(&new_sets[i]); }
     return rc;
 }
 
@@ -1355,15 +1386,16 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
     rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
     while (rc == 0) {
         if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
-            unsigned char *encoded = NULL; size_t encoded_len = 0;
-            int er = dblm_index_extract(&def, v.mv_data, v.mv_size, &encoded, &encoded_len);
-            if (er < 0) { rc = ENOMEM; free(encoded); break; }
-            if (er > 0) {
-                MDB_val ik, iv; ik.mv_data = encoded; ik.mv_size = encoded_len; iv = k;
+            DblmExtractedKeys extracted; size_t ei;
+            int er = dblm_index_extract(&def, v.mv_data, v.mv_size, &extracted);
+            if (er < 0) { rc = ENOMEM; dblm_index_keys_free(&extracted); break; }
+            for (ei = 0; ei < extracted.count; ++ei) {
+                MDB_val ik, iv; ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei]; iv = k;
                 rc = mdb_put(txn, index_dbi, &ik, &iv, def.unique ? MDB_NOOVERWRITE : MDB_NODUPDATA);
-                free(encoded);
                 if (rc != 0) break;
             }
+            dblm_index_keys_free(&extracted);
+            if (rc != 0) break;
         }
         rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
     }
@@ -1618,48 +1650,40 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = mdb_cursor_open(txn, index_dbi, &index);
     if (rc != 0) goto fail;
 
-    /* First pass: every primary record that yields a scalar must have its
-     * exact (typed value, primary key) posting in the secondary index. */
+    /* First pass: every primary record contributes one posting per distinct
+     * supported scalar in its indexed value/list. */
     rc = mdb_cursor_get(primary, &pk, &pv, MDB_FIRST);
     while (rc == 0) {
         if (!dblm_is_catalog_key(pk.mv_data, pk.mv_size)) {
-            unsigned char *encoded = NULL; size_t encoded_len = 0;
-            int extracted;
+            DblmExtractedKeys extracted; size_t ei;
             out->checked_records++;
-            extracted = dblm_index_extract(&def, pv.mv_data, pv.mv_size, &encoded, &encoded_len);
-            if (extracted < 0) { rc = ENOMEM; free(encoded); goto fail; }
-            if (extracted > 0) {
+            if (dblm_index_extract(&def, pv.mv_data, pv.mv_size, &extracted) < 0) { rc = ENOMEM; goto fail; }
+            for (ei = 0; ei < extracted.count; ++ei) {
                 int found = 0, irc;
                 out->expected_entries++;
-                ik.mv_data = encoded; ik.mv_size = encoded_len;
+                ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei];
                 irc = mdb_cursor_get(index, &ik, &iv, MDB_SET);
                 if (irc == 0) {
-                    if (def.unique) {
-                        found = iv.mv_size == pk.mv_size &&
-                                memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0;
-                    } else {
-                        do {
-                            if (iv.mv_size == pk.mv_size &&
-                                memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0) { found = 1; break; }
-                            irc = mdb_cursor_get(index, &ik, &iv, MDB_NEXT_DUP);
-                        } while (irc == 0);
-                        if (irc != MDB_NOTFOUND && irc != 0) { free(encoded); rc = irc; goto fail; }
-                    }
-                } else if (irc != MDB_NOTFOUND) { free(encoded); rc = irc; goto fail; }
+                    if (def.unique) found = iv.mv_size == pk.mv_size && memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0;
+                    else do {
+                        if (iv.mv_size == pk.mv_size && memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0) { found = 1; break; }
+                        irc = mdb_cursor_get(index, &ik, &iv, MDB_NEXT_DUP);
+                    } while (irc == 0);
+                    if (!def.unique && irc != MDB_NOTFOUND && irc != 0) { dblm_index_keys_free(&extracted); rc = irc; goto fail; }
+                } else if (irc != MDB_NOTFOUND) { dblm_index_keys_free(&extracted); rc = irc; goto fail; }
                 if (!found) out->missing_entries++;
             }
-            free(encoded);
+            dblm_index_keys_free(&extracted);
         }
         rc = mdb_cursor_get(primary, &pk, &pv, MDB_NEXT);
     }
     if (rc != MDB_NOTFOUND) goto fail;
 
-    /* Second pass: every stored posting must point to a primary record whose
-     * current JSON value still produces the same typed index key. */
+    /* Second pass: each stored posting must be present in the record's
+     * extracted set. */
     rc = mdb_cursor_get(index, &ik, &iv, MDB_FIRST);
     while (rc == 0) {
-        MDB_val primary_value; unsigned char *expected = NULL; size_t expected_len = 0;
-        int extracted;
+        MDB_val primary_value; DblmExtractedKeys expected; size_t ei; int found = 0;
         out->actual_entries++;
         primary_value.mv_data = NULL; primary_value.mv_size = 0;
         {
@@ -1667,15 +1691,13 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             if (prc == MDB_NOTFOUND) out->orphan_entries++;
             else if (prc != 0) { rc = prc; goto fail; }
             else {
-                extracted = dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size,
-                                               &expected, &expected_len);
-                if (extracted < 0) { free(expected); rc = ENOMEM; goto fail; }
-                if (extracted == 0 || expected_len != ik.mv_size ||
-                    memcmp(expected, ik.mv_data, ik.mv_size) != 0)
-                    out->orphan_entries++;
+                if (dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size, &expected) < 0) { rc = ENOMEM; goto fail; }
+                for (ei = 0; ei < expected.count; ++ei)
+                    if (expected.lens[ei] == ik.mv_size && memcmp(expected.keys[ei], ik.mv_data, ik.mv_size) == 0) { found = 1; break; }
+                if (!found) out->orphan_entries++;
+                dblm_index_keys_free(&expected);
             }
         }
-        free(expected);
         rc = mdb_cursor_get(index, &ik, &iv, MDB_NEXT);
     }
     if (rc != MDB_NOTFOUND) goto fail;

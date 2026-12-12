@@ -32,7 +32,7 @@ Releases a handle and returns `true`. Environments still referenced by another `
 
 ## Key/value operations
 
-Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximum key length. Values may be empty and may contain arbitrary bytes, including NUL. Large FlatL STRING values stored as pool-backed REF values are accepted without copying their contents into a fixed-size native argument buffer. The module copies values into FlatL-owned memory before ending the read transaction; no LMDB-mapped pointer escapes its transaction.
+Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximum key length. Values may be empty and may contain arbitrary bytes, including NUL. The module copies values into FlatL-owned memory before ending the read transaction; no LMDB-mapped pointer escapes its transaction.
 
 | Function | Signature | Returns | Behavior |
 |---|---|---|---|
@@ -185,9 +185,7 @@ The scan uses LMDB's ordered cursor and does not materialize non-matching record
 
 Invalid handles, invalid argument types, empty keys, and key lengths beyond LMDB's limit produce a `dblm.*` native failure. Errors returned by LMDB populate the generic external-error API with provider `lmdb` and the LMDB result code.
 
-The process-wide environment registry prevents duplicate `mdb_env_open()` calls for the same canonical path across FlatL VMs/tasks. Registry coordination uses a process-wide mutex and condition variable: one caller reserves a path while initializing its LMDB environment outside the mutex, and concurrent opens of that path wait for the result and then share the published environment. Closing similarly reserves the path until LMDB has fully closed, so a new open cannot race the previous close. Handles are reference-counted; the underlying environment closes when the final handle is released.
-
-The raw `dblm.count(dbOrTransaction)` operation excludes LMDB's internal catalog descriptor and the descriptors for materialized READY indexes. It obtains the primary DBI entry count with `mdb_stat()` and subtracts the bounded READY-index count by scanning the catalog DBI (maximum 32 definitions) in the same LMDB transaction. This preserves the caller's MVCC snapshot and avoids scanning every primary key.
+The process-wide environment registry prevents duplicate `mdb_env_open()` calls for the same canonical path across FlatL VMs/tasks. Handles are reference-counted; the underlying environment closes when the final handle is released.
 
 ## Build and availability
 
