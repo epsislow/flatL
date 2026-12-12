@@ -208,7 +208,10 @@ Stage880 added a persistent catalog for opt-in JSON-path index definitions. Stag
 | `dblm.indexDrop` | `dblm.indexDrop(db, name)` | BOOL | Remove a definition; returns `false` if it does not exist. |
 | `dblm.indexList` | `dblm.indexList(dbOrTransaction)` | LIST | Return `{name,path,unique,ready}` objects ordered by name from the selected snapshot. |
 | `dblm.indexBuild` | `dblm.indexBuild(db, name)` | BOOL | Atomically backfill and publish the named secondary index. A ready index is left unchanged. |
+| `dblm.indexRebuild` | `dblm.indexRebuild(db, name)` | BOOL | Atomically replace all entries of an existing READY index from current primary records. Readers see either the old or rebuilt index snapshot. |
 | `dblm.indexLookup` | `dblm.indexLookup(dbOrTransaction, name, value, limit?, offset?)` | LIST<STRING> | Exact typed-value lookup; returns matching primary keys in bytewise order. |
+
+`indexRebuild` requires an existing READY definition. It clears and repopulates that named DBI inside one LMDB write transaction, then commits the replacement atomically. Until commit, concurrent readers retain their previous snapshot; new readers see the rebuilt contents after commit. If extraction, LMDB insertion, or a unique constraint fails, the transaction is aborted and the previously committed index remains intact. The definition and READY state are preserved. `indexBuild` remains idempotent and does not rebuild an already READY index. Schema operations reject a same-thread active explicit writer with `dblm.index.write_active`.
 
 The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 
@@ -222,6 +225,7 @@ use native dblm
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_email')
   dblm.indexBuild(db, 'by_status')
+  dblm.indexRebuild(db, 'by_email')
   io.outln(dblm.indexList(db))
   dblm.indexDrop(db, 'by_status')
   dblm.close(db)

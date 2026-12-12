@@ -133,6 +133,9 @@ int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_index_build(FlatDblmRuntime *rt, uint32_t id,
                           const char *name, size_t name_len,
                           char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_index_rebuild(FlatDblmRuntime *rt, uint32_t id,
+                            const char *name, size_t name_len,
+                            char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code);

@@ -562,6 +562,7 @@ int flat_native_dblm_cursor_value(FlatNativeCtx *ctx);
 int flat_native_dblm_find(FlatNativeCtx *ctx);
 int flat_native_dblm_index_define(FlatNativeCtx *ctx);
 int flat_native_dblm_index_build(FlatNativeCtx *ctx);
+int flat_native_dblm_index_rebuild(FlatNativeCtx *ctx);
 int flat_native_dblm_index_drop(FlatNativeCtx *ctx);
 int flat_native_dblm_index_list(FlatNativeCtx *ctx);
 int flat_native_dblm_index_lookup(FlatNativeCtx *ctx);

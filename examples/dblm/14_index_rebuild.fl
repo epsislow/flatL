@@ -1,0 +1,24 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'user/1', '{"email":"a@example.test","status":"active"}')
+  dblm.set(db, 'user/2', '{"email":"b@example.test","status":"active"}')
+  dblm.set(db, 'user/3', '{"email":"a@example.test","status":"pending"}')
+
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+
+  before = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  io.outln(before)
+
+  # Recreate the READY index from authoritative primary records.
+  dblm.indexRebuild(db, 'by_email')
+
+  after = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  io.outln(after)
+  io.outln(dblm.indexCheck(db, 'by_email'))
+
+  dblm.close(db)
+  OK

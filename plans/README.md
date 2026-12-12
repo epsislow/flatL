@@ -432,4 +432,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage893 — DBLM JSON_QUERY planner explain diagnostics](stage893-dblm-query-planner-explain.md): adds opt-in stderr explanations for index selection, estimates, intersection strategies and fallback decisions.
 - [Stage894 — DBLM structured query planner explanation](stage894-dblm-query-planner-explain-api.md): adds `dblm.explain()` returning a structured plan summary and ordered index estimates without executing the query.
-- [Stage895 — DBLM secondary-index integrity check](stage895-dblm-index-integrity-check.md): adds a read-only, snapshot-consistent audit of expected and stored secondary-index postings.
+- [Stage895 — DBLM secondary-index integrity check](stage895-dblm-index-integrity-check.md): adds a read-only, snapshot-consistent audit of expected and stored secondary-index postings.\n- [Stage896 — DBLM atomic secondary-index rebuild](stage896-dblm-index-rebuild.md): adds an explicit atomic rebuild operation for an existing READY index without dropping its definition.

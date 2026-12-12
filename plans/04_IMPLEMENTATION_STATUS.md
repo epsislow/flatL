@@ -5680,3 +5680,14 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - The check validates READY catalog state and expected LMDB DUPSORT configuration, supports DB and explicit transaction handles, and sees uncommitted writes in a write transaction.
 - Added DBLM test #72 and runnable example `examples/dblm/13_index_integrity_check.fl`.
 - No automatic repair and no persistent format changes.
+
+
+## Stage896 — DBLM atomic secondary-index rebuild
+
+- Added `dblm.indexRebuild(db, name) -> BOOL` for an existing READY secondary index.
+- Rebuild clears and repopulates the existing named DBI in one LMDB write transaction; the catalog definition and READY marker remain intact.
+- Readers retain their old LMDB snapshot while rebuild is in progress and observe the replacement only after commit.
+- Any failure aborts the transaction, preserving the previously committed index contents, including on unique-key conflicts.
+- `dblm.indexBuild()` remains idempotent and continues to leave READY indexes unchanged.
+- Added DBLM test #73 for unique/non-unique rebuilds, lookup results, integrity checks, and continued set/delete maintenance.
+- No persistent format changes and no automatic repair in `indexCheck()`.

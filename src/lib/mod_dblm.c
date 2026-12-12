@@ -1480,6 +1480,23 @@ int flat_native_dblm_index_build(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+int flat_native_dblm_index_rebuild(FlatNativeCtx *ctx) {
+    char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
+    int argc, code = 0; uint32_t id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_text_arg(ctx, args[1], name, sizeof(name)) != 0)
+        return dblm_fail(ctx, "dblm.indexRebuild.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_index_rebuild(ctx->dblm, id, name, strlen(name),
+                                ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.indexRebuild.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_dblm_index_drop(FlatNativeCtx *ctx) {
     char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     int argc, code = 0, dropped = 0;

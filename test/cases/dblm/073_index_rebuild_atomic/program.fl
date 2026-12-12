@@ -1,0 +1,71 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"email":"a@example.test","status":"active","code":"c1"}')
+  dblm.set(db, 'user/2', '{"email":"b@example.test","status":"active","code":"c2"}')
+  dblm.set(db, 'user/3', '{"email":"a@example.test","status":"pending","code":"c3"}')
+  dblm.set(db, 'user/4', '{"status":"disabled"}')
+
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexDefine(db, 'by_code', 'code', true)
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexBuild(db, 'by_code')
+
+  before = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(before) == 2
+  list.get(before, 0) == 'user/1'
+  list.get(before, 1) == 'user/3'
+
+  read_tx = dblm.begin(db, 'read')
+  snapshot_before = dblm.indexLookup(read_tx, 'by_email', 'a@example.test')
+  list.len(snapshot_before) == 2
+  dblm.indexRebuild(db, 'by_email')
+  snapshot_after = dblm.indexLookup(read_tx, 'by_email', 'a@example.test')
+  list.len(snapshot_after) == 2
+  list.get(snapshot_after, 0) == 'user/1'
+  list.get(snapshot_after, 1) == 'user/3'
+  dblm.commit(read_tx)
+
+  dblm.indexRebuild(db, 'by_status')
+  dblm.indexRebuild(db, 'by_code')
+
+  after = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(after) == 2
+  list.get(after, 0) == 'user/1'
+  list.get(after, 1) == 'user/3'
+  status = dblm.indexLookup(db, 'by_status', 'active')
+  list.len(status) == 1
+  list.get(status, 0) == 'user/1'
+
+  email_check = dblm.indexCheck(db, 'by_email')
+  email_check.valid == true
+  email_check.checkedRecords == 4
+  email_check.expectedEntries == 3
+  email_check.actualEntries == 3
+  status_check = dblm.indexCheck(db, 'by_status')
+  status_check.valid == true
+  status_check.expectedEntries == 4
+  status_check.actualEntries == 4
+
+  # Existing build behavior remains idempotent and does not rebuild READY indexes.
+  dblm.indexBuild(db, 'by_email')
+  dblm.set(db, 'user/5', '{"email":"c@example.test","status":"pending","code":"c5"}')
+  updated = dblm.indexLookup(db, 'by_email', 'c@example.test')
+  list.len(updated) == 1
+  list.get(updated, 0) == 'user/5'
+
+  dblm.del(db, 'user/2')
+  removed = dblm.indexLookup(db, 'by_email', 'b@example.test')
+  list.len(removed) == 0
+  final_check = dblm.indexCheck(db, 'by_email')
+  final_check.valid == true
+  final_check.checkedRecords == 4
+  final_check.expectedEntries == 3
+  final_check.actualEntries == 3
+
+  io.outln('dblm-index-rebuild-atomic-ok')
+  dblm.close(db)
+  OK
