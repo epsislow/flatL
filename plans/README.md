@@ -425,3 +425,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage888 — DBLM Packed Candidate Arena](stage888-dblm-packed-candidate-arena.md): stores sorted candidate primary keys in a shared byte arena with offset descriptors, eliminating per-key heap allocations and redundant candidate sorting.
 
 - [Stage890 — DBLM Adaptive Intersection Strategy](stage890-dblm-adaptive-intersection-strategy.md): selects inline bitmap, heap bitmap or sparse packed survivors using candidate cardinality, observed overlap and average primary-key length; adds uniform/dense/skewed benchmark harness.
+
+- [Stage891 — DBLM Intersection Cost Model Calibration](stage891-dblm-intersection-cost-calibration.md): calibrates sparse versus bitmap selection from actual per-pass allocations and descriptor work; adds a 2/4/8-index short/long-key benchmark matrix.

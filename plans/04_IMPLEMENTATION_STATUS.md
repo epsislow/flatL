@@ -5626,3 +5626,11 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Sparse survivors are copied into a compact key arena with offset descriptors; dense survivors are marked in a bitmap and compacted in place. Allocation or overflow failure retains the safe primary-scan fallback.
 - Added DBLM tests #66–#68 for tiny, dense and skewed/long-key intersections. Added `test/bench/dblm_adaptive_intersection.sh` and performance case #34 for uniform, dense and highly skewed distributions.
 - No public API or persistent index format changes. Native and WASM compile the same planner source.
+
+### Stage891 — DBLM intersection cost-model calibration
+
+- Reworked the adaptive membership cost comparison to model the allocations and descriptor work that actually differ between sparse and bitmap passes. Sparse cost includes its bounded geometric position-vector capacity plus survivor descriptor compaction; bitmap cost includes bitmap bytes plus a full candidate-descriptor pass.
+- Removed primary-key-length weighting: both modes share the same packed key arena, so key bytes are not a per-pass membership allocation. The first intersection remains conservative (bitmap) because no observed overlap ratio is available; later passes use the measured survivor ratio and exact posting cardinality bound.
+- Added DBLM test #69: three correlated indexes with long primary keys. It exercises a dense first pass followed by a selective sparse pass and verifies exact find/count results and ordering.
+- Added `test/bench/dblm_intersection_matrix.sh` and performance case #35. The matrix compares 2/4/8 indexes with short keys and 2/4 indexes with long keys; it reports result counts and five-query elapsed times.
+- Validation: focused DBLM tests through #69, JSON_QUERY regressions, performance cases #34/#35, native build, docs generation and Emscripten-conditional syntax/source-manifest checks. No full FlatL suite; no actual Emscripten build unless `emcc` is available.

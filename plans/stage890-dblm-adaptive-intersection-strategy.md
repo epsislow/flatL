@@ -29,3 +29,7 @@ Choose a temporary membership representation for each multi-index intersection p
 - Small benchmark smoke run with `FLAT_DBLM_BENCH_ROWS=2000`.
 - Documentation generation and Emscripten-conditional host syntax/source-manifest checks.
 - No full FlatL suite; no claim of an actual Emscripten build unless `emcc` is available.
+
+## Stage891 calibration follow-up
+
+Stage891 removes key-length weighting from the membership decision because both sparse and bitmap paths reference the same packed primary-key arena. Its calibrated comparison accounts for the sparse position-vector growth bound and survivor descriptor compaction versus bitmap allocation and a full candidate-descriptor pass. The first pass remains bitmap-based until an observed overlap ratio is available. See [Stage891 — DBLM Intersection Cost Model Calibration](stage891-dblm-intersection-cost-calibration.md).

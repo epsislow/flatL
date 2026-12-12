@@ -1,0 +1,9 @@
+suite = "perf"
+id = 35
+categ = "perf"
+desc = "Informational DBLM intersection matrix: 2/4/8 indexes with short and long keys"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_intersection_matrix.sh {root}"
+expect_exit = 0
+stdout_contains = "long indexes=4"
+show_output = true

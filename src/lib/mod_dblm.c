@@ -808,8 +808,7 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         size_t pass_before = candidates.count;
         size_t bitmap_len = (candidates.count + 7u) / 8u;
         size_t expected = estimates[h] < candidates.count ? (size_t)estimates[h] : candidates.count;
-        size_t average_key_len = candidates.count ? (candidates.arena_len / candidates.count) : 0;
-        size_t sparse_unit, sparse_cost, bitmap_cost;
+        size_t sparse_capacity_bound, sparse_cost, bitmap_cost;
         free(candidates.matched_bits); candidates.matched_bits = NULL;
         free(candidates.matched_indices); candidates.matched_indices = NULL;
         candidates.matched_count = candidates.matched_capacity = 0;
@@ -830,21 +829,37 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
             if (predicted > 0.0L && overlap == 0) overlap = 1;
             if (overlap < expected) expected = overlap;
         }
-        /* Sparse membership stores 32-bit candidate positions; dense
-         * membership stores one bit per candidate. The cost estimate includes
-         * average key bytes as a weighted merge/compaction working-set term,
-         * so long primary keys make the planner more conservative about the
-         * sparse path. */
-        if (average_key_len > (SIZE_MAX - sizeof(uint32_t)) / 8u) { fallback = 1; rc = 0; goto done; }
-        sparse_unit = sizeof(uint32_t) + (average_key_len + 7u) / 8u;
-        if (expected && sparse_unit > SIZE_MAX / expected) { fallback = 1; rc = 0; goto done; }
-        sparse_cost = expected * sparse_unit;
-        if (average_key_len && candidates.count > (SIZE_MAX - bitmap_len) / ((average_key_len + 7u) / 8u)) { fallback = 1; rc = 0; goto done; }
-        bitmap_cost = bitmap_len + candidates.count * ((average_key_len + 7u) / 8u);
+        /* Membership storage is independent of primary-key length: both
+         * strategies reference the same packed key arena. Compare only the
+         * temporary membership allocations. The sparse vector grows from an
+         * initial capacity of eight and doubles, so use a conservative upper
+         * bound (next growth can reserve almost twice the expected survivors).
+         * This avoids selecting sparse mode for tiny candidate sets where its
+         * minimum allocation is larger than the bitmap. */
+        sparse_capacity_bound = expected <= 8u ? 8u : expected;
+        if (expected > 8u) {
+            if (expected > SIZE_MAX / 2u) { fallback = 1; rc = 0; goto done; }
+            sparse_capacity_bound = expected * 2u;
+        }
+        if (sparse_capacity_bound > candidates.count) sparse_capacity_bound = candidates.count;
+        if (sparse_capacity_bound > SIZE_MAX / sizeof(uint32_t) ||
+            expected > (SIZE_MAX - sparse_capacity_bound * sizeof(uint32_t)) / sizeof(DblmQueryCandidate) ||
+            candidates.count > (SIZE_MAX - bitmap_len) / sizeof(DblmQueryCandidate)) {
+            fallback = 1; rc = 0; goto done;
+        }
+        /* Sparse mode avoids visiting/copying every candidate descriptor during
+         * compaction, but pays for its position vector and survivor copies.
+         * Dense mode pays for the bitmap and a full descriptor pass. The key
+         * arena is shared by both modes, so key length is deliberately absent
+         * from this per-pass comparison. Keep the first pass dense because no
+         * overlap observation exists yet. */
+        sparse_cost = sparse_capacity_bound * sizeof(uint32_t) +
+                      expected * sizeof(DblmQueryCandidate);
+        bitmap_cost = bitmap_len + candidates.count * sizeof(DblmQueryCandidate);
         if (candidates.count <= 64) {
             /* Tiny sets use an inline word: no heap allocation for a bitmap. */
             candidates.match_mode = 2;
-        } else if (sparse_cost < bitmap_cost) {
+        } else if (previous_before && sparse_cost < bitmap_cost) {
             candidates.match_mode = 1;
         } else {
             candidates.match_mode = 3;

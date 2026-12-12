@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 69
+desc = "adaptive sparse membership with three correlated indexes and long primary keys"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-adaptive-sparse-longkey-3index-ok"
