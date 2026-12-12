@@ -316,6 +316,8 @@ typedef struct DblmQuerySelector {
     size_t end_len;
 } DblmQuerySelector;
 
+struct DblmDeleteCollect;
+
 typedef struct DblmQueryState {
     FlatNativeCtx *ctx;
     const void *plan;
@@ -330,6 +332,7 @@ typedef struct DblmQueryState {
     int item_capacity;
     uint64_t records_fetched;
     uint64_t records_evaluated;
+    struct DblmDeleteCollect *delete_collect;
 } DblmQueryState;
 
 typedef struct DblmLinearMetrics {
@@ -458,18 +461,15 @@ typedef struct DblmDeleteCollect {
     int failed;
 } DblmDeleteCollect;
 
-static int dblm_delete_collect_item(const void *key, size_t key_len,
-                                    const void *value, size_t value_len, void *user) {
-    DblmDeleteCollect *collect = (DblmDeleteCollect *)user;
-    int matched = 0, rc;
+static int dblm_delete_collect_key(DblmDeleteCollect *collect,
+                                  const void *key, size_t key_len) {
     DblmDeleteKey *next;
-    if (collect->query) {
-        rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
-        if (rc == -2) { collect->failed = 1; return -1; }
-        if (rc != 0 || !matched) return 0;
-    }
+    if (!collect || collect->failed) return -1;
     if (collect->count == collect->capacity) {
         size_t cap = collect->capacity ? collect->capacity * 2 : 32;
+        if (cap < collect->capacity || cap > SIZE_MAX / sizeof(*next)) {
+            collect->failed = 1; return -1;
+        }
         next = (DblmDeleteKey *)realloc(collect->keys, cap * sizeof(*next));
         if (!next) { collect->failed = 1; return -1; }
         collect->keys = next; collect->capacity = cap;
@@ -482,6 +482,18 @@ static int dblm_delete_collect_item(const void *key, size_t key_len,
     return 0;
 }
 
+static int dblm_delete_collect_item(const void *key, size_t key_len,
+                                    const void *value, size_t value_len, void *user) {
+    DblmDeleteCollect *collect = (DblmDeleteCollect *)user;
+    int matched = 0, rc;
+    if (collect->query) {
+        rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
+        if (rc == -2) { collect->failed = 1; return -1; }
+        if (rc != 0 || !matched) return 0;
+    }
+    return dblm_delete_collect_key(collect, key, key_len);
+}
+
 static void dblm_delete_collect_free(DblmDeleteCollect *collect) {
     size_t i;
     if (!collect) return;
@@ -489,6 +501,10 @@ static void dblm_delete_collect_free(DblmDeleteCollect *collect) {
     free(collect->keys);
     memset(collect, 0, sizeof(*collect));
 }
+
+static int dblm_delete_try_linear_plan(FlatNativeCtx *ctx, uint32_t tx_id,
+                                       const DblmQuerySelector *selector,
+                                       const void *query, DblmDeleteCollect *collect);
 
 static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
                                 const DblmQuerySelector *selector, const void *query,
@@ -504,7 +520,27 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
             err, sizeof(err), &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.delete.begin", code);
     owned_tx = 1;
-    if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
+    if (query) {
+        int plan_rc = dblm_delete_try_linear_plan(ctx, tx_id, selector, query, &collect);
+        if (plan_rc < 0 || collect.failed) {
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s",
+                     collect.failed ? "dblm.delete.memory" : "dblm.delete.plan");
+            goto done;
+        }
+        if (plan_rc == 0) {
+            /* Candidate planning/materialization is bounded. If it cannot be
+             * completed safely, collect the exact matches with the primary
+             * scan inside this same write transaction. */
+            dblm_delete_collect_free(&collect);
+            collect.ctx = ctx; collect.query = query;
+            if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
+                    selector->start, selector->start_len, selector->end, selector->end_len,
+                    dblm_delete_collect_item, &collect, err, sizeof(err), &code) != 0 || collect.failed) {
+                snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", collect.failed ? "dblm.delete.memory" : err);
+                goto done;
+            }
+        }
+    } else if (flat_dblm_scan(ctx->dblm, tx_id, dblm_task_id(ctx), selector->kind,
             selector->start, selector->start_len, selector->end, selector->end_len,
             dblm_delete_collect_item, &collect, err, sizeof(err), &code) != 0 || collect.failed) {
         snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", collect.failed ? "dblm.delete.memory" : err);
@@ -634,12 +670,21 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
     {
         int query_rc = flat_json_query_match(ctx, state->plan, value, value_len, &matched);
         if (query_rc == -2) {
-            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.find.memory");
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%s",
+                     state->delete_collect ? "dblm.delete.memory" : "dblm.find.memory");
             return -1;
         }
         if (query_rc != 0) return 0; /* Non-JSON/binary records are not candidates. */
     }
     if (!matched) return 0;
+    if (state->delete_collect) {
+        if (dblm_delete_collect_key(state->delete_collect, key, key_len) != 0) {
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.delete.memory");
+            return -1;
+        }
+        state->matched++;
+        return 0;
+    }
     if (state->count_only) {
         state->matched++;
         return 0;
@@ -1348,6 +1393,25 @@ linear_done:
     for (i = 0; i < 256; ++i) dblm_query_candidates_free(&slots[i]);
     dblm_linear_plan_free(&plan);
     if (fallback) return 0;
+    return rc;
+}
+
+static int dblm_delete_try_linear_plan(FlatNativeCtx *ctx, uint32_t tx_id,
+                                       const DblmQuerySelector *selector,
+                                       const void *query, DblmDeleteCollect *collect) {
+    DblmQueryState state;
+    int rc;
+    memset(&state, 0, sizeof(state));
+    state.ctx = ctx;
+    state.plan = query;
+    state.count_only = 1;
+    state.limit = UINT64_MAX;
+    state.selector = selector;
+    state.delete_collect = collect;
+    /* tx_id is the caller-owned write transaction. The planner recognizes
+     * transaction handles and therefore reads estimates, postings and primary
+     * values from exactly the snapshot that will perform the deletes. */
+    rc = dblm_query_try_linear_plan(ctx, tx_id, query, &state, selector, NULL);
     return rc;
 }
 

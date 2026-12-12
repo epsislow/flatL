@@ -5757,3 +5757,27 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added DBLM test #84 for `(A OR B) AND (C OR D)` and `A OR (B AND C)`, explain operation order and slot dependencies, find ordering, and filtered count. Added runnable example `examples/dblm/19_cost_based_linear_query_plan.fl` and the Stage905 design note.
 - Validation: native `bin/flvm` and `bin/flc` builds passed with `jwt=0`; DBLM tests 1–47 passed (46/46), and tests 48–77 plus 79–84 passed (36/36), for 82/82 available DBLM tests passing. Test #78 remains unavailable locally because `bin/tf-psa-crypto-native/core/libtfpsacrypto.a` is absent. The runnable Stage905 example compiled and executed successfully. `make -s jwt=0 tls=0 docs` passed and generated 89 documentation sections. WASM was not validated because `emcc` is unavailable in this environment.
 - See [Stage905 — DBLM Cost-Based Linear Query Planner](stage905-dblm-cost-based-linear-query-planner.md).
+
+
+## Stage906 — DBLM EXPLAIN ANALYZE
+
+- Added `dblm.explainAnalyze()` as a JSON-only query-analysis API. It executes the query once and reports the chosen plan, estimated and actual candidate cardinalities, final match count, and execution metrics without returning records or keys.
+- The plan and execution share one LMDB read snapshot; explicit transactions reuse the caller's snapshot.
+- Added DBLM test #85 and `examples/dblm/20_query_planner_explain_analyze.fl`.
+- Stage906 targeted validation covered tests #71, #84, and #85 (3/3), Native build and documentation generation. The full DBLM suite and WASM build were not completed in that stage.
+
+## Stage907 — DBLM bulk delete and database lifecycle APIs
+
+- Added `dblm.delWhere()`, `dblm.delPrefixKeys()`, `dblm.clear()`, and `dblm.reset()` with transactional deletion and secondary-index maintenance. `clear()` preserves index definitions and READY status; `reset()` removes public records, index definitions, and rebuild metadata while keeping the same environment path usable.
+- Added tests #86–#90 for bulk deletion, index consistency, clear/reset persistence, busy-handle/transaction rejection, and reset during online rebuild.
+- Stage907 deferred planner-backed `delWhere()` candidate selection and all Native/FLEditor usage examples to subsequent stages.
+
+## Stage908 — DBLM planner-aware bulk delete
+
+- Integrated `dblm.delWhere()` with the Stage905 cost-based linear planner. READY scalar equality indexes can produce `index_scan` candidates and compose them through `union`/`intersection`; the complete JSON_QUERY evaluator remains authoritative.
+- Planning, posting reads, primary-record verification, candidate-key collection, and deletions share the same write transaction. Candidate keys are collected before mutation so index cursors are not invalidated during posting traversal.
+- The key selector is applied to candidates. If no complete safe plan exists or bounded candidate materialization cannot complete, partial candidates are discarded and the operation falls back to a primary scan in the same write transaction.
+- Deletion still uses the normal `flat_dblm_del()` path, so READY secondary indexes are maintained atomically. Any failure aborts the write transaction.
+- Added tests #91 and #92 for nested AND/OR linear plans, selector isolation, index consistency, residual predicates, and unsupported-OR primary-scan fallback.
+- Validation: Native `bin/flvm` rebuild passed; focused DBLM tests `dblm[71,84-92]` passed 10/10; `make -s docs jwt=0 tls=0` passed and generated 89 documentation sections. The broader suite and WASM build were not run.
+- See [Stage908 plan](stage908-dblm-planner-aware-bulk-delete.md).

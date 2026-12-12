@@ -3061,3 +3061,16 @@ Replace the one-OR/AND-hint candidate planning limitation with recursive lowerin
 ## Stage906 — DBLM EXPLAIN ANALYZE
 
 Add `dblm.explainAnalyze()` as a JSON-only companion to `dblm.explain()`. Execute the query once, returning the plan, estimates, per-operation actual candidate counts, final matched count, and execution metrics without returning query result records or keys. See [Stage906 plan](stage906-dblm-explain-analyze.md).
+
+
+## Stage907 — DBLM bulk delete and database lifecycle APIs
+
+Add `dblm.delWhere()`, `dblm.delPrefixKeys()`, `dblm.clear()`, and `dblm.reset()` with transactional primary/secondary-index maintenance. `clear()` preserves READY index definitions; `reset()` removes records, indexes, and rebuild metadata while keeping the same environment path usable. See [Stage907 plan](stage907-dblm-bulk-delete-and-reset.md).
+
+## Stage908 — DBLM planner-aware bulk delete
+
+Integrate `dblm.delWhere()` with the shared cost-based linear query planner. Use READY scalar indexes and the existing `index_scan`, `union`, and `intersection` executor when a safe bounded candidate plan exists; verify every candidate with the complete JSON_QUERY evaluator and apply the key selector. Candidate planning and deletion must share one write-transaction snapshot. Fall back to a primary scan inside that same transaction when no safe plan exists or candidate materialization exceeds configured bounds. Add regression tests for nested AND/OR plans, selector filtering, partial-index residual predicates, unsupported OR fallback, and post-delete secondary-index consistency. Keep the public signature unchanged. Native/FLEditor examples remain deferred until planner-aware deletion and lifecycle APIs are confirmed stable. See [Stage908 plan](stage908-dblm-planner-aware-bulk-delete.md).
+
+## Stage909 — DBLM Native and FLEditor practical examples
+
+After Stage908 planner-aware bulk deletion and the Stage907 lifecycle APIs are confirmed stable, add matching Native and FLEditor examples for ensure-index-if-missing, conditional JSONL import, indexed queries, explainAnalyze report output, and bulk deletion/reset workflows.

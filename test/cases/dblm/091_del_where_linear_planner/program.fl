@@ -1,0 +1,52 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/1', '{"status":"active","country":"US","tier":"gold","region":"NA"}')
+  dblm.set(db, 'product/2', '{"status":"idle","country":"RO","tier":"silver","region":"EU"}')
+  dblm.set(db, 'product/3', '{"status":"active","country":"US","tier":"silver","region":"EU"}')
+  dblm.set(db, 'product/4', '{"status":"idle","country":"RO","tier":"gold","region":"NA"}')
+  dblm.set(db, 'product/5', '{"status":"idle","country":"US","tier":"silver","region":"NA"}')
+  dblm.set(db, 'product/6', '{"status":"active","country":"US","tier":"silver","region":"NA"}')
+  dblm.set(db, 'product/7', '{"status":"idle","country":"RO","tier":"silver","region":"NA"}')
+  dblm.set(db, 'archive/1', '{"status":"active","country":"US","tier":"gold","region":"EU"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+  dblm.indexDefine(db, 'by_tier', 'tier')
+  dblm.indexBuild(db, 'by_tier')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+
+  q = '(($.status = "active" or $.country = "RO") and ($.tier = "gold" or $.region = "EU"))'
+  explanation = dblm.explain(db, 'product/*', q)
+  explanation.plan == 'linear_index_plan'
+  list.len(explanation.operations) == 7
+  list.get(explanation.operations, 2).op == 'union'
+  list.get(explanation.operations, 5).op == 'union'
+  list.get(explanation.operations, 6).op == 'intersection'
+  dblm.delWhere(db, 'product/*', q) == 4
+
+  dblm.has(db, 'product/1') == false
+  dblm.has(db, 'product/2') == false
+  dblm.has(db, 'product/3') == false
+  dblm.has(db, 'product/4') == false
+  dblm.has(db, 'product/5') == true
+  dblm.has(db, 'product/6') == true
+  dblm.has(db, 'product/7') == true
+  dblm.has(db, 'archive/1') == true
+  dblm.count(db, 'product/*', q) == 0
+
+  active_hits = dblm.indexLookup(db, 'by_status', 'active')
+  list.len(active_hits) == 2
+  country_hits = dblm.indexLookup(db, 'by_country', 'RO')
+  list.len(country_hits) == 1
+  tier_hits = dblm.indexLookup(db, 'by_tier', 'gold')
+  list.len(tier_hits) == 1
+  region_hits = dblm.indexLookup(db, 'by_region', 'EU')
+  list.len(region_hits) == 1
+
+  io.outln('dblm-del-where-linear-planner-ok')
+  dblm.close(db)
+  OK

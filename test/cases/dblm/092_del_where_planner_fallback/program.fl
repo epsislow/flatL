@@ -1,0 +1,32 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'item/1', '{"status":"active","score":9}')
+  dblm.set(db, 'item/2', '{"status":"active","score":2}')
+  dblm.set(db, 'item/3', '{"status":"idle","score":9}')
+  dblm.set(db, 'item/4', '{"status":"idle","score":2}')
+  dblm.set(db, 'other/1', '{"status":"active","score":9}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+
+  dblm.delWhere(db, 'item/*', '$.status = "active" and $.score > 5') == 1
+  dblm.has(db, 'item/1') == false
+  dblm.has(db, 'item/2') == true
+  dblm.has(db, 'item/3') == true
+  dblm.has(db, 'item/4') == true
+  dblm.has(db, 'other/1') == true
+  active_hits = dblm.indexLookup(db, 'by_status', 'active')
+  list.len(active_hits) == 2
+
+  dblm.delWhere(db, 'item/*', '$.status = "idle" or $.unknown = "yes"') == 2
+  dblm.has(db, 'item/2') == true
+  dblm.has(db, 'item/3') == false
+  dblm.has(db, 'item/4') == false
+  dblm.has(db, 'other/1') == true
+  idle_hits = dblm.indexLookup(db, 'by_status', 'idle')
+  list.len(idle_hits) == 0
+
+  io.outln('dblm-del-where-planner-fallback-ok')
+  dblm.close(db)
+  OK
