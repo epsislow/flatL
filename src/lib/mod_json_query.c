@@ -474,3 +474,56 @@ fail:
 int flat_native_json_check(FlatNativeCtx *ctx) { return jq_run(ctx,0); }
 int flat_native_json_find(FlatNativeCtx *ctx) { return jq_run(ctx,1); }
 int flat_native_json_count(FlatNativeCtx *ctx) { return jq_run(ctx,2); }
+
+/* Shared evaluator entry point for DBLM. Each candidate JSON document is
+ * parsed into short-lived pools so a large LMDB scan does not grow the VM's
+ * long-lived collection/string pools. */
+void *flat_json_query_compile(const char *expression) {
+    JqAst *ast;
+    if (!expression) return NULL;
+    ast = (JqAst *)calloc(1, sizeof(*ast));
+    if (!ast) return NULL;
+    if (jq_parse(expression, ast) != 0) {
+        free(ast);
+        return NULL;
+    }
+    return ast;
+}
+
+int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
+                          const void *json, size_t json_len, int *out_match) {
+    FlatNativeCtx local;
+    FlatStringPool *pool = NULL;
+    FlatCollectionPool *coll = NULL;
+    FlatValue root;
+    char *source = NULL;
+    int rc = -1;
+    if (!ctx || !plan || (!json && json_len) || !out_match || json_len == SIZE_MAX)
+        return -2;
+    *out_match = 0;
+    source = (char *)malloc(json_len + 1);
+    if (!source) return -2;
+    if (json_len) memcpy(source, json, json_len);
+    source[json_len] = '\0';
+    if (memchr(source, '\0', json_len) != NULL) goto done;
+    pool = flat_pool_create();
+    coll = flat_coll_create();
+    if (!pool || !coll) { rc = -2; goto done; }
+    local = *ctx;
+    local.pool = pool;
+    local.coll = coll;
+    if (flat_json_parse(source, &root, pool, coll) != 0 ||
+        (root.tag != VAL_OBJECT && root.tag != VAL_LIST)) goto done;
+    *out_match = jq_eval((const JqAst *)plan, ((const JqAst *)plan)->root,
+                         &root, &local, NULL);
+    rc = 0;
+done:
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
+    free(source);
+    return rc;
+}
+
+void flat_json_query_free(void *plan) {
+    free(plan);
+}

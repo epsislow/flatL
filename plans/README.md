@@ -403,3 +403,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage876 — DBLM explicit transactions](stage876-dblm-transactions.md): adds task/thread-owned read/write transaction handles, commit/abort, transaction-aware KV operations, VM cleanup and Makefile recipe visibility.
 
 - [Stage877 — DBLM ordered cursors](stage877-dblm-cursors.md): adds task/thread-owned cursor handles, ordered traversal and range seek, stable DB-backed snapshots, explicit-transaction cursor borrowing and lifecycle checks.
+
+- [Stage878 — DBLM key selectors and JSON_QUERY](stage878-dblm-query-selectors.md): adds exact/prefix/range/all selectors, `dblm.find()` pagination and filtered `dblm.count()` using the shared JSON_QUERY evaluator.

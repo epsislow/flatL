@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 25
+desc = "DBLM filtering reuses JSON_QUERY wildcard and ANY semantics"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "order/1"

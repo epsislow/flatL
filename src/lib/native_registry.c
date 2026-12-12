@@ -544,7 +544,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "del", "dblm.del(db, key)"),
     META_SIG("dblm", "has", "dblm.has(db, key)"),
     META_SIG("dblm", "sync", "dblm.sync(db)"),
-    META_SIG("dblm", "count", "dblm.count(db)"),
+    META_SIG("dblm", "count", "dblm.count(dbOrTransaction[, keysSelector, query])"),
     META_SIG("dblm", "begin", "dblm.begin(db, mode?) -> transaction"),
     META_SIG("dblm", "commit", "dblm.commit(transaction)"),
     META_SIG("dblm", "abort", "dblm.abort(transaction)"),
@@ -557,6 +557,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "seek", "dblm.seek(cursor, key) -> BOOL (first key >= key)"),
     META_SIG("dblm", "cursorKey", "dblm.cursorKey(cursor) -> STRING"),
     META_SIG("dblm", "cursorValue", "dblm.cursorValue(cursor) -> STRING"),
+    META_SIG("dblm", "find", "dblm.find(dbOrTransaction, keysSelector, query, limit, offset) -> LIST<{key,value}>"),
+
     META_SIG("panic", "isExt", "panic.isExt()"),
     META_SIG("panic", "extError", "panic.extError()"),
     META_SIG("panic", "extErrCode", "panic.extErrCode()"),
@@ -682,7 +684,7 @@ int flat_native_is_optional_id(uint16_t id) {
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
-    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_CURSOR_VALUE) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_FIND) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;

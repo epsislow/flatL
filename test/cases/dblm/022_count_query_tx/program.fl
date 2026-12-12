@@ -1,0 +1,17 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/1', '{"role":"admin"}')
+  dblm.set(db, 'user/2', '{"role":"user"}')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'user/3', '{"role":"admin"}')
+  count_tx = dblm.count(tx, 'user/*', '$.role = "admin"')
+  page_tx = dblm.find(tx, 'user/*', '$.role = "admin"', 10, 0)
+  io.outln(page_tx)
+  dblm.commit(tx)
+  count_db = dblm.count(db, 'user/*', '$.role = "admin"')
+  dblm.close(db)
+  count_tx == 2
+  count_db == 2
+  io.outln('dblm-count-query-tx-ok')
+  OK

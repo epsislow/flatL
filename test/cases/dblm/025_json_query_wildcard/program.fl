@@ -1,0 +1,13 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'order/1', '{"items":[{"sku":"A","price":10},{"sku":"B","price":60}]}')
+  dblm.set(db, 'order/2', '{"items":[{"sku":"C","price":30}]}')
+  dblm.set(db, 'order/3', '{"items":[{"sku":"D","price":5}]}')
+  found = dblm.find(db, 'order/*', '$.items[*].price between 25 to 65', 10, 0)
+  total = dblm.count(db, 'order/*', '$.items[*].price between 25 to 65')
+  io.outln(found)
+  total == 2
+  dblm.close(db)
+  io.outln('dblm-json-query-wildcard-ok')
+  OK

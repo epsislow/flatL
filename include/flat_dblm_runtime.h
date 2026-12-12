@@ -12,6 +12,16 @@
 #define FLAT_DBLM_TX_HANDLE_BIT UINT32_C(0x80000000)
 #define FLAT_DBLM_CURSOR_HANDLE_BIT UINT32_C(0x40000000)
 
+typedef enum FlatDblmSelectorKind {
+    FLAT_DBLM_SELECT_ALL = 0,
+    FLAT_DBLM_SELECT_EXACT = 1,
+    FLAT_DBLM_SELECT_PREFIX = 2,
+    FLAT_DBLM_SELECT_RANGE = 3
+} FlatDblmSelectorKind;
+
+typedef int (*FlatDblmScanCallback)(const void *key, size_t key_len,
+                                    const void *value, size_t value_len, void *user);
+
 typedef struct FlatDblmEntry {
     uint32_t id;
     int global_index;
@@ -95,5 +105,11 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                   FlatDblmSelectorKind selector_kind,
+                   const void *start, size_t start_len,
+                   const void *end, size_t end_len,
+                   FlatDblmScanCallback callback, void *user,
+                   char *err, size_t err_sz, int *out_lmdb_code);
 
 #endif

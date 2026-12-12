@@ -1,0 +1,16 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'item/1', '{"active":true,"n":1}')
+  dblm.set(db, 'item/2', '{"active":false,"n":2}')
+  dblm.set(db, 'item/3', '{"active":true,"n":3}')
+  dblm.set(db, 'item/4', '{"active":true,"n":4}')
+  dblm.set(db, 'item/5', '{"active":true,"n":5}')
+
+  page = dblm.find(db, 'item/*', '$.active is true', 2, 1)
+  empty = dblm.find(db, 'item/*', '$.active is true', 0, 0)
+  io.outln(page)
+  io.outln(empty)
+  dblm.close(db)
+  io.outln('dblm-find-pagination-ok')
+  OK

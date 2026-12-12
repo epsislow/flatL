@@ -53,6 +53,10 @@ int flat_native_json_stringify(FlatNativeCtx *ctx);
 int flat_native_json_check(FlatNativeCtx *ctx);
 int flat_native_json_find(FlatNativeCtx *ctx);
 int flat_native_json_count(FlatNativeCtx *ctx);
+void *flat_json_query_compile(const char *expression);
+int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
+                          const void *json, size_t json_len, int *out_match);
+void flat_json_query_free(void *plan);
 
 int flat_native_math_trig_sin(FlatNativeCtx *ctx);
 int flat_native_math_trig_cos(FlatNativeCtx *ctx);
@@ -543,3 +547,5 @@ int flat_native_dblm_prev(FlatNativeCtx *ctx);
 int flat_native_dblm_seek(FlatNativeCtx *ctx);
 int flat_native_dblm_cursor_key(FlatNativeCtx *ctx);
 int flat_native_dblm_cursor_value(FlatNativeCtx *ctx);
+int flat_native_dblm_find(FlatNativeCtx *ctx);
+

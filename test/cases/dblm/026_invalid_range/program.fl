@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.find(db, '[z..a]', '$.n > 0', 10, 0)
+  OK

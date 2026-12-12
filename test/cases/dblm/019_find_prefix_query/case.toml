@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 19
+desc = "prefix selector filters JSON values and returns key/value objects"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "product/101"

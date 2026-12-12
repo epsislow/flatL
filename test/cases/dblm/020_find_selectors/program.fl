@@ -1,0 +1,20 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'a', '{"n":1}')
+  dblm.set(db, 'b', '{"n":2}')
+  dblm.set(db, 'c', '{"n":3}')
+  dblm.set(db, 'd', '{"n":4}')
+  dblm.set(db, 'z', '{"n":5}')
+
+  exact = dblm.find(db, '=c', '$.n = 3', 10, 0)
+  exact_count = dblm.count(db, '=c', '$.n >= 1')
+  range = dblm.find(db, '[b..d]', '$.n >= 2', 10, 0)
+  all = dblm.find(db, '*', '$.n >= 4', 10, 0)
+  io.outln(exact)
+  io.outln(range)
+  io.outln(all)
+  exact_count == 1
+  dblm.close(db)
+  io.outln('dblm-find-selectors-ok')
+  OK

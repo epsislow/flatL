@@ -843,3 +843,96 @@ fail:
     if (out_lmdb_code) *out_lmdb_code = rc;
     return -1;
 }
+
+static int dblm_bytes_compare(const void *a, size_t an, const void *b, size_t bn) {
+    size_t n = an < bn ? an : bn;
+    int c = n ? memcmp(a, b, n) : 0;
+    if (c) return c;
+    return an < bn ? -1 : an > bn ? 1 : 0;
+}
+
+int flat_dblm_scan(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                   FlatDblmSelectorKind selector_kind,
+                   const void *start, size_t start_len,
+                   const void *end, size_t end_len,
+                   FlatDblmScanCallback callback, void *user,
+                   char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value, bound;
+    int explicit_txn = 0, rc, op, stop = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!callback || selector_kind < FLAT_DBLM_SELECT_ALL ||
+        selector_kind > FLAT_DBLM_SELECT_RANGE) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.scan.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
+        return -1;
+    if (selector_kind != FLAT_DBLM_SELECT_ALL) {
+        if (dblm_validate_key(global->env, start, start_len, &bound, err, err_sz) != 0)
+            return -1;
+        if (selector_kind == FLAT_DBLM_SELECT_RANGE) {
+            MDB_val end_bound;
+            if (dblm_validate_key(global->env, end, end_len, &end_bound, err, err_sz) != 0)
+                return -1;
+            if (dblm_bytes_compare(start, start_len, end, end_len) > 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dblm.selector.range_order");
+                return -1;
+            }
+        }
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_cursor_open(txn, global->dbi, &cursor);
+    if (rc != 0) goto fail;
+    memset(&key, 0, sizeof key);
+    memset(&value, 0, sizeof value);
+    if (selector_kind == FLAT_DBLM_SELECT_ALL) {
+        op = MDB_FIRST;
+    } else {
+        key.mv_data = (void *)start;
+        key.mv_size = start_len;
+        op = selector_kind == FLAT_DBLM_SELECT_EXACT ? MDB_SET : MDB_SET_RANGE;
+    }
+    rc = mdb_cursor_get(cursor, &key, &value, (MDB_cursor_op)op);
+    if (rc == MDB_NOTFOUND) rc = 0;
+    else if (rc != 0) goto fail;
+    else {
+        while (!stop) {
+            if (selector_kind == FLAT_DBLM_SELECT_EXACT &&
+                dblm_bytes_compare(key.mv_data, key.mv_size, start, start_len) != 0)
+                break;
+            if (selector_kind == FLAT_DBLM_SELECT_PREFIX &&
+                (key.mv_size < start_len || memcmp(key.mv_data, start, start_len) != 0))
+                break;
+            if (selector_kind == FLAT_DBLM_SELECT_RANGE &&
+                dblm_bytes_compare(key.mv_data, key.mv_size, end, end_len) > 0)
+                break;
+            stop = callback(key.mv_data, key.mv_size, value.mv_data, value.mv_size, user);
+            if (stop < 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dblm.scan.callback");
+                rc = -1;
+                goto fail;
+            }
+            if (stop > 0 || selector_kind == FLAT_DBLM_SELECT_EXACT) break;
+            rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+            if (rc == MDB_NOTFOUND) { rc = 0; break; }
+            if (rc != 0) goto fail;
+        }
+    }
+    mdb_cursor_close(cursor);
+    if (!explicit_txn) mdb_txn_abort(txn);
+    return 0;
+fail:
+    if (cursor) mdb_cursor_close(cursor);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (rc > 0) {
+        dblm_error(err, err_sz, "scan", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    }
+    return -1;
+}

@@ -1,0 +1,15 @@
+use native dblm
+
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"name":"Keyboard","stock":12,"price":80}')
+  dblm.set(db, 'product/102', '{"name":"Mouse","stock":8,"price":25}')
+  dblm.set(db, 'product/103', '{"name":"Monitor","stock":4,"price":200}')
+
+  page = dblm.find(db, 'product/*', '$.stock >= 8', 20, 0)
+  total = dblm.count(db, 'product/*', '$.stock >= 8')
+  io.outln(page)
+  io.outln(total)
+
+  dblm.close(db)
+  OK

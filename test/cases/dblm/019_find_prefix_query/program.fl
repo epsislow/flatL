@@ -1,0 +1,16 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/101', '{"name":"Keyboard","stock":12,"price":80}')
+  dblm.set(db, 'product/102', '{"name":"Mouse","stock":8,"price":25}')
+  dblm.set(db, 'product/103', '{"name":"Monitor","stock":4,"price":200}')
+  dblm.set(db, 'service/201', '{"name":"Setup","stock":99,"price":50}')
+  dblm.set(db, 'product/bad', 'not-json')
+
+  found = dblm.find(db, 'product/*', '$.stock >= 8', 10, 0)
+  total = dblm.count(db, 'product/*', '$.stock >= 8')
+  io.outln(found)
+  total == 2
+  dblm.close(db)
+  io.outln('dblm-find-prefix-query-ok')
+  OK

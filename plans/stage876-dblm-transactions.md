@@ -47,3 +47,7 @@ Transaction handles occupy the high-bit numeric handle range so they cannot coll
 ## Not included
 
 Cursors, key selectors, JSON_QUERY-based `find`/filtered `count`, worker-cross-task transaction transfer tests, and FLEditor IndexedDB persistence/export remain separate follow-up work.
+
+## Follow-up
+
+The cursor lifecycle was delivered in Stage877, and exact/prefix/range/all key selectors plus JSON_QUERY filtering were delivered in Stage878. See `stage877-dblm-cursors.md` and `stage878-dblm-query-selectors.md`.

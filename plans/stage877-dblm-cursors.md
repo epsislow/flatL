@@ -44,3 +44,7 @@ Movement operations return false when no record exists at the requested position
 ## Not included
 
 Key selectors, JSON_QUERY-based `find`/filtered `count`, multiple named DBIs, write cursors and FLEditor IndexedDB persistence/export.
+
+## Follow-up
+
+Stage878 completed the previously deferred key-selector and JSON_QUERY query layer (`dblm.find` and the filtered `dblm.count` overload). See `stage878-dblm-query-selectors.md`.

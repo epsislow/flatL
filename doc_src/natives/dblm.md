@@ -8,7 +8,7 @@ Declare before use:
 use native dblm
 ```
 
-The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` module when constructing or inspecting binary payloads; values are not automatically parsed as JSON. JSON is an application convention and is used by the later `find`/`JSON_QUERY` API.
+The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` module when constructing or inspecting binary payloads; values are not automatically parsed as JSON. JSON is an application convention. `dblm.find()` and the filtered `dblm.count()` overload can decode JSON values and reuse the existing `JSON_QUERY` expression syntax.
 
 ## Environment lifecycle
 
@@ -121,6 +121,60 @@ use native dblm
   OK
 ```
 
+
+## Key selectors and JSON queries
+
+`dblm.find(dbOrTransaction, keysSelector, query, limit, offset)` scans the selected keys in LMDB byte order, evaluates the existing `JSON_QUERY` expression against each JSON object/array value, and returns a `LIST` of result objects:
+
+```flat
+[
+  {"key": "product/101", "value": {"name": "Keyboard", "stock": 12}},
+  {"key": "product/102", "value": {"name": "Mouse", "stock": 8}}
+]
+```
+
+The `value` field is parsed JSON, not the original serialized STRING. Values that are not valid JSON objects or arrays (including arbitrary binary values) are skipped; they are not coerced into JSON. The `query` uses the same syntax and ANY/wildcard semantics as `json.check`, `json.find` and `json.count` (see [JSON Query](../JSON_QUERY.md)). A record is included once if its JSON value matches, even if several nested wildcard contexts match.
+
+### Selector grammar
+
+Selectors are STRING values with one of four forms:
+
+| Selector | Meaning | LMDB positioning |
+|---|---|---|
+| `*` | All keys | `MDB_FIRST`, then ordered `MDB_NEXT` |
+| `=literal` | One exact key | `MDB_SET` |
+| `prefix*` | Keys beginning with the literal prefix | `MDB_SET_RANGE`, stop at first non-prefix key |
+| `[lower..upper]` | Inclusive bytewise key range | `MDB_SET_RANGE`, stop after upper bound |
+
+The selector is deliberately not a glob language: `*` is supported only as the all-keys selector or one unescaped trailing prefix marker. Use `=` for exact keys. A backslash escapes the next character in literal selector portions, allowing metacharacters such as `\*`, `\]` and `\.` to be included in keys. Both range endpoints are required, non-empty and inclusive; a lower endpoint greater than the upper endpoint is rejected. Selectors operate on STRING key bytes; binary keys remain available through the KV/cursor APIs.
+
+### Find and filtered count
+
+| Function | Signature | Returns | Behavior |
+|---|---|---|---|
+| `dblm.find` | `dblm.find(dbOrTransaction, keysSelector, query, limit, offset)` | LIST | Returns up to `limit` matching `{key,value}` objects after skipping `offset` matching records. |
+| `dblm.count` | `dblm.count(dbOrTransaction, keysSelector, query)` | NUMBER | Counts all matching records in the selector; no pagination. |
+| `dblm.count` | `dblm.count(dbOrTransaction)` | NUMBER | Existing raw LMDB record count, unchanged. |
+
+`limit` and `offset` must be non-negative integers. `limit` is capped at 1024, matching FlatL's maximum list length; `limit = 0` returns an empty list. `offset` is applied after JSON matching, not to raw keys. The filtered `count` overload counts each matching LMDB record once, regardless of how many wildcard elements inside its JSON value satisfy the query. Both functions accept either a DB handle or an explicit transaction handle and therefore observe the transaction's snapshot, including uncommitted writes in a write transaction.
+
+```flat
+use native dblm
+#main
+  db = dblm.open('inventory.lmdb')
+  dblm.set(db, 'product/101', '{"name":"Keyboard","stock":12}')
+  dblm.set(db, 'product/102', '{"name":"Mouse","stock":8}')
+
+  page = dblm.find(db, 'product/*', '$.stock >= 8', 20, 0)
+  total = dblm.count(db, 'product/*', '$.stock >= 8')
+  io.outln(page)
+  io.outln(total)
+  dblm.close(db)
+  OK
+```
+
+The scan uses LMDB's ordered cursor and does not materialize non-matching records. `find` stops scanning as soon as the requested page is full. JSON parsing for each candidate uses temporary pools so skipped candidates do not accumulate in the VM's long-lived value pools.
+
 ## Error handling and lifecycle
 
 Invalid handles, invalid argument types, empty keys, and key lengths beyond LMDB's limit produce a `dblm.*` native failure. Errors returned by LMDB populate the generic external-error API with provider `lmdb` and the LMDB result code.
@@ -142,4 +196,4 @@ The current WASM build compiles the same LMDB implementation. FLEditor-specific 
 
 ## Planned follow-up APIs
 
-Key selectors, `dblm.find(db, keysSelector, query, limit, offset)`, and full-match `dblm.count(db, keysSelector, query)` remain later integration steps. `find` will reuse FlatL's existing `JSON_QUERY` evaluator. They are not part of this API slice yet.
+Secondary indexes, additional named DBIs and FLEditor IndexedDB persistence/export remain separate follow-up work. The current query implementation scans the selected key range; it does not claim JSON predicate index acceleration.

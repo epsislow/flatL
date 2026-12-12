@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.count(db, '*', '$.value between nope')
+  OK

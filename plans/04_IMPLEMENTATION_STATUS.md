@@ -5502,3 +5502,15 @@ Validation: `bin/run_tests date clock str list obj math -v -e` passed 161/161. B
 - Added focused tests `dblm[13-18]` for ordered forward/backward iteration, range seek, transaction-backed cursors, empty DBs, environment retention after DB-handle close, and rejection of commit while a borrowed cursor remains open.
 - Validation: Native build passed; focused `dblm[1-5,7-18]` passed 17/17. Full FlatL suites and actual Emscripten/WASM build were not run in this environment.
 - See [Stage877 DBLM cursor plan](stage877-dblm-cursors.md).
+
+
+## Archive 878 — DBLM Key Selectors and JSON_QUERY
+
+- Added selector grammar: `*` (all keys), `=literal` (exact), `prefix*` (literal prefix) and `[lower..upper]` (inclusive bytewise range). Escaped selector metacharacters are treated literally.
+- Added `dblm.find(dbOrTransaction, keysSelector, query, limit, offset)` returning `{key,value}` objects with parsed JSON values, and overloaded `dblm.count(dbOrTransaction, keysSelector, query)` while preserving the original raw `dblm.count(dbOrTransaction)`.
+- Reuses the existing JSON_QUERY parser/evaluator through a shared compiled-query interface; no second query language was introduced. Each matching DB record is counted once using JSON_QUERY ANY semantics. Malformed/non-JSON and binary values are excluded from JSON filtering.
+- Exact, prefix and range selectors use LMDB cursor positioning. `find` applies offset to matching records and stops when the result page is full; limit is 0–1024. Candidate JSON parsing uses temporary value pools.
+- Query operations accept DB handles and explicit transaction handles, including uncommitted writes in a write transaction.
+- Added focused tests `dblm[19-27]` for prefix/exact/range/all selectors, escaped metacharacters, JSON filtering, malformed values, pagination, transaction visibility, invalid selector/query and wildcard semantics.
+- Validation: Native build passed; combined `dblm[1-5,7-27]` passed 26/26; existing `json[44-50]` JSON_QUERY regression cases passed 7/7; `make docs jwt=0 tls=0` passed (89 sections). Full FlatL suites and actual Emscripten/WASM build were not run in this environment.
+- See [Stage878 DBLM query/selectors plan](stage878-dblm-query-selectors.md).

@@ -1,0 +1,12 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'literal*key', '{"n":1}')
+  dblm.set(db, 'literalXkey', '{"n":2}')
+  exact = dblm.find(db, '=literal\\*key', '$.n = 1', 10, 0)
+  prefix = dblm.find(db, 'literal\\**', '$.n >= 1', 10, 0)
+  io.outln(exact)
+  io.outln(prefix)
+  dblm.close(db)
+  io.outln('dblm-selector-escape-ok')
+  OK
