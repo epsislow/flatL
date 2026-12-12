@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 64
+desc = "merge sorted index postings against late primary-key candidates"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-query-intersection-merge-cursor-ok"

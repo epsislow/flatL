@@ -5598,3 +5598,22 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added DBLM test #63 for skewed posting sets, large JSON payloads, final-value retrieval and pagination.
 - Validation: Native build and plugin shared-library build passed; focused DBLM `dblm[1-5,7-63]` passed 62/62; JSON_QUERY regression `json[44-50]` passed 7/7; `make docs jwt=0 tls=0` passed (89 sections); host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm` source-manifest check passed. Actual Emscripten linking and full FlatL suites were not run in this environment.
 - See [Stage886 DBLM adaptive intersection plan](stage886-dblm-adaptive-intersection.md).
+
+
+## Stage887 — DBLM Merge-Based Intersection
+
+- Replaced per-posting binary search with a forward merge cursor over LMDB's bytewise-sorted duplicate keys and the already-sorted candidate array.
+- The merge scan stops as soon as it passes the final candidate or has found every candidate, avoiding unnecessary duplicate traversal.
+- Replaced the per-candidate integer membership flag with a compact bitset for each intersection pass. The candidate struct now stores only the key pointer and key length; the bitset is released after compaction.
+- Candidate order remains bytewise sorted through compaction; full JSON_QUERY evaluation, selector semantics, pagination and transaction snapshots remain unchanged.
+- Added DBLM test #64 for late-position candidates, ensuring the merge cursor advances correctly across posting keys before matching and preserves result order/count.
+- See [Stage887 DBLM merge-based intersection](stage887-dblm-merge-intersection.md).
+
+
+## Stage888 — DBLM Packed Candidate Arena
+
+- Replaced one heap allocation per candidate key with a geometrically grown packed byte arena and offset/length descriptors.
+- Removed redundant candidate sorting because LMDB duplicate traversal already provides bytewise order; merge intersection and final record reads resolve keys through the arena.
+- Added test #65 with 50 long keys to exercise arena growth, multi-index results, ordering and count.
+- Validation: Native build and plugin shared-library build passed; focused DBLM `dblm[1-5,7-65]` passed 64/64; JSON_QUERY regression `json[44-50]` passed 7/7; documentation generation passed (89 sections).
+- Host `__EMSCRIPTEN__` syntax check and `make -n fleditor-wasm jwt=0 tls=0` source-manifest check passed. Actual Emscripten linking and full FlatL suites were not run.

@@ -524,43 +524,27 @@ static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr,
 #define DBLM_QUERY_MAX_INTERSECTION_CANDIDATES 262144u
 
 typedef struct DblmQueryCandidate {
-    unsigned char *key;
+    size_t key_offset;
     size_t key_len;
-    int keep;
 } DblmQueryCandidate;
 
 typedef struct DblmQueryCandidateSet {
     DblmQueryCandidate *items;
+    unsigned char *key_arena;
+    unsigned char *matched_bits;
     size_t count;
     size_t capacity;
+    size_t arena_len;
+    size_t arena_capacity;
     size_t marked;
+    size_t merge_pos;
     int collect;
     int failed;
 } DblmQueryCandidateSet;
 
-static int dblm_query_candidate_cmp(const void *a, const void *b) {
-    const DblmQueryCandidate *x = (const DblmQueryCandidate *)a;
-    const DblmQueryCandidate *y = (const DblmQueryCandidate *)b;
-    size_t n = x->key_len < y->key_len ? x->key_len : y->key_len;
-    int c = n ? memcmp(x->key, y->key, n) : 0;
-    if (c) return c;
-    return x->key_len < y->key_len ? -1 : x->key_len > y->key_len ? 1 : 0;
-}
-
-static size_t dblm_query_candidate_find(DblmQueryCandidateSet *set,
-                                        const void *key, size_t key_len) {
-    size_t lo = 0, hi = set->count;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        DblmQueryCandidate *c = &set->items[mid];
-        size_t n = c->key_len < key_len ? c->key_len : key_len;
-        int cmp = n ? memcmp(c->key, key, n) : 0;
-        if (!cmp) cmp = c->key_len < key_len ? -1 : c->key_len > key_len ? 1 : 0;
-        if (cmp < 0) lo = mid + 1; else hi = mid;
-    }
-    if (lo < set->count && set->items[lo].key_len == key_len &&
-        (!key_len || memcmp(set->items[lo].key, key, key_len) == 0)) return lo;
-    return SIZE_MAX;
+static const unsigned char *dblm_query_candidate_key(const DblmQueryCandidateSet *set,
+                                                       const DblmQueryCandidate *candidate) {
+    return set->key_arena + candidate->key_offset;
 }
 
 static int dblm_query_candidate_callback(const void *key, size_t key_len,
@@ -570,15 +554,29 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
     (void)value; (void)value_len;
     if (!set || set->failed) return -1;
     if (!set->collect) {
-        size_t at = dblm_query_candidate_find(set, key, key_len);
-        if (at != SIZE_MAX && !set->items[at].keep) {
-            set->items[at].keep = 1;
-            set->marked++;
-            /* Every current candidate is present in this posting list. The
-             * intersection is complete; stop the LMDB duplicate walk early. */
-            if (set->marked == set->count) return 1;
+        /* LMDB DUPSORT emits primary keys in bytewise order, just like the
+         * sorted candidate array. A merge cursor avoids one binary search per
+         * posting and lets us stop once the posting key passes every candidate. */
+        while (set->merge_pos < set->count) {
+            DblmQueryCandidate *candidate = &set->items[set->merge_pos];
+            const unsigned char *candidate_key = dblm_query_candidate_key(set, candidate);
+            size_t n = candidate->key_len < key_len ? candidate->key_len : key_len;
+            int cmp = n ? memcmp(candidate_key, key, n) : 0;
+            if (!cmp) cmp = candidate->key_len < key_len ? -1 : candidate->key_len > key_len ? 1 : 0;
+            if (cmp < 0) { set->merge_pos++; continue; }
+            if (cmp == 0) {
+                size_t at = set->merge_pos++;
+                unsigned char mask = (unsigned char)(1u << (at & 7));
+                unsigned char *slot = &set->matched_bits[at >> 3];
+                if (!(*slot & mask)) { *slot |= mask; set->marked++; }
+                /* Every current candidate is present in this posting list. */
+                if (set->marked == set->count) return 1;
+            }
+            return 0;
         }
-        return 0;
+        /* Current posting key sorts after the final candidate: no later
+         * duplicate can contribute to the intersection. */
+        return 1;
     }
     if (set->count >= DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
         set->failed = 1; return -1;
@@ -594,21 +592,35 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
     }
     {
         DblmQueryCandidate *c = &set->items[set->count];
-        memset(c, 0, sizeof(*c));
-        c->key = (unsigned char *)malloc(key_len ? key_len : 1);
-        if (!c->key) { set->failed = 1; return -1; }
-        if (key_len) memcpy(c->key, key, key_len);
-        c->key_len = key_len; c->keep = 1;
+        size_t needed, cap;
+        unsigned char *arena;
+        if (key_len > SIZE_MAX - set->arena_len) { set->failed = 1; return -1; }
+        needed = set->arena_len + key_len;
+        if (needed > set->arena_capacity) {
+            cap = set->arena_capacity ? set->arena_capacity : 4096;
+            while (cap < needed) {
+                if (cap > SIZE_MAX / 2) { cap = needed; break; }
+                cap *= 2;
+            }
+            arena = (unsigned char *)realloc(set->key_arena, cap ? cap : 1);
+            if (!arena) { set->failed = 1; return -1; }
+            set->key_arena = arena; set->arena_capacity = cap;
+        }
+        c->key_offset = set->arena_len;
+        c->key_len = key_len;
+        if (key_len) memcpy(set->key_arena + set->arena_len, key, key_len);
+        set->arena_len = needed;
         set->count++;
     }
     return 0;
 }
 
 static void dblm_query_candidates_free(DblmQueryCandidateSet *set) {
-    size_t i;
     if (!set) return;
-    for (i = 0; i < set->count; ++i) free(set->items[i].key);
-    free(set->items); memset(set, 0, sizeof(*set));
+    free(set->matched_bits);
+    free(set->key_arena);
+    free(set->items);
+    memset(set, 0, sizeof(*set));
 }
 
 static int dblm_query_encode_hint(const void *plan, size_t ordinal,
@@ -762,12 +774,17 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         else rc = -1;
         goto done;
     }
-    if (candidates.count > 1)
-        qsort(candidates.items, candidates.count, sizeof(*candidates.items), dblm_query_candidate_cmp);
+    /* MDB_DUPSORT already yields primary keys in bytewise order. Keep that
+     * order directly: the packed arena avoids one heap allocation per key,
+     * and no separate qsort/copy pass is needed. */
     candidates.collect = 0;
     for (h = 1; h < selected && candidates.count; ++h) {
-        for (i = 0; i < candidates.count; ++i) candidates.items[i].keep = 0;
+        size_t bitmap_len = (candidates.count + 7u) / 8u;
+        free(candidates.matched_bits);
+        candidates.matched_bits = (unsigned char *)calloc(bitmap_len ? bitmap_len : 1, 1);
+        if (!candidates.matched_bits) { fallback = 1; rc = 0; goto done; }
         candidates.marked = 0;
+        candidates.merge_pos = 0;
         ignored = 0;
         if (flat_dblm_index_lookup(ctx->dblm, effective_id, dblm_task_id(ctx),
                                    names[h], strlen(names[h]), paths[h], strlen(paths[h]),
@@ -779,14 +796,14 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         {
             size_t w = 0;
             for (i = 0; i < candidates.count; ++i) {
-                if (candidates.items[i].keep) {
+                if (candidates.matched_bits[i >> 3] & (unsigned char)(1u << (i & 7))) {
                     if (w != i) candidates.items[w] = candidates.items[i];
                     w++;
-                } else {
-                    free(candidates.items[i].key);
                 }
             }
             candidates.count = w;
+            free(candidates.matched_bits);
+            candidates.matched_bits = NULL;
         }
     }
     for (i = 0; i < candidates.count; ++i) {
@@ -798,15 +815,15 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
         /* Keep only primary keys during intersection. Fetch the JSON payload
          * after the candidate set has been reduced, within the same snapshot. */
         if (flat_dblm_get(ctx->dblm, effective_id, dblm_task_id(ctx),
-                          candidates.items[i].key, candidates.items[i].key_len,
+                          dblm_query_candidate_key(&candidates, &candidates.items[i]), candidates.items[i].key_len,
                           &candidate_value, ctx->pool, &found,
                           ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
             rc = -1; goto done;
         }
         if (!found || dblm_value_view(ctx, &candidate_value, &value_bytes, &value_len) != 0)
             continue;
-        cb = dblm_query_scan_item(candidates.items[i].key, candidates.items[i].key_len,
-                                  value_bytes, value_len, state);
+        cb = dblm_query_scan_item(dblm_query_candidate_key(&candidates, &candidates.items[i]),
+                                  candidates.items[i].key_len, value_bytes, value_len, state);
         if (cb < 0) { rc = -1; goto done; }
         if (cb > 0) break;
     }

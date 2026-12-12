@@ -1477,13 +1477,13 @@ test-worker-failure-isolation-soak: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-emscripten-no-pthreads
 test-emscripten-no-pthreads:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/flvm/054_emscripten_no_pthreads/emscripten_no_pthreads_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/flvm/054_emscripten_no_pthreads/emscripten_no_pthreads_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Run Phase I sync primitives through the single-thread Emscripten shim (no pthreads).
 .PHONY: test-runtime-sync-wasm-branch
 test-runtime-sync-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/009_wasm_cooperative/runtime_sync_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/009_wasm_cooperative/runtime_sync_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 
 # Compile and validate the native libcurl WebSocket transport boundary.
@@ -2319,7 +2319,7 @@ test-runtime-rwlock-multi-reader-deadlock: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-rwlock-wasm-branch
 test-runtime-rwlock-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/016_rwlock_wasm_cooperative/runtime_rwlock_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/016_rwlock_wasm_cooperative/runtime_rwlock_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # RWLock direct spawn-argument references pin handles before a child first uses them.
 .PHONY: test-runtime-rwlock-spawn-reference
@@ -2384,7 +2384,7 @@ test-runtime-barrier-rwlock-real-cycle: $(FLVM_TEST_COMMON_OBJ)
 .PHONY: test-runtime-barrier-wasm-branch
 test-runtime-barrier-wasm-branch:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	$(CC) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) -DFLAT_WITH_JWT=0 -D__EMSCRIPTEN__ -o $(TEST_BIN) test/cases/sync/032_barrier_wasm_cooperative/runtime_barrier_wasm_cooperative_test.c $(FB_SRC) $(WASM_SYNC_TEST_VM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(WASM_SYNC_TEST_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-barrier-close-live-participant
 test-runtime-barrier-close-live-participant: $(FLVM_TEST_COMMON_OBJ)

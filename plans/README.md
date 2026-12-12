@@ -419,3 +419,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage885 — DBLM selectivity-aware index planning](stage885-dblm-selectivity-aware-planner.md): estimates exact equality-key cardinalities with LMDB duplicate counts and starts multi-index intersection with the smallest candidate set.
 
 - [Stage886 — DBLM Adaptive Intersection & Early Termination](stage886-dblm-adaptive-intersection.md): short-circuits zero-cardinality predicates, stops posting scans once all current candidates are found, and retains only primary keys until final JSON evaluation.
+
+- [Stage887 — DBLM Merge-Based Intersection](stage887-dblm-merge-intersection.md): uses a forward merge cursor and compact membership bitset to reduce per-candidate work and memory during multi-index intersection.
+
+- [Stage888 — DBLM Packed Candidate Arena](stage888-dblm-packed-candidate-arena.md): stores sorted candidate primary keys in a shared byte arena with offset descriptors, eliminating per-key heap allocations and redundant candidate sorting.
