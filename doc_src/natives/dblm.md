@@ -414,3 +414,28 @@ use native dblm
 ```
 
 See `examples/dblm/13_index_integrity_check.fl` and DBLM test #72.
+
+### End-to-end practical workflow
+
+`examples/dblm/21_practical_workflow.fl` is a runnable Native workflow with the
+shared `products.jsonl` fixture. It resets its dedicated demo environment at
+the start so the example is deterministic, imports the JSONL records, defines
+and builds READY indexes, runs a nested AND/OR query, saves the complete
+`explainAnalyze()` object to `query-analysis.jsonl`, and demonstrates
+`delWhere()`, `delPrefixKeys()`, `clear()`, and `reset()`.
+
+Run the Native sample from the repository root after building `flc` and `flvm`:
+
+```sh
+make flc flvm
+bin/flc -o bin/dblm-practical.fb examples/dblm/21_practical_workflow.fl
+bin/flvm bin/dblm-practical.fb
+```
+
+The same source and fixture are mirrored under
+`docs/fleditor_site/examples/dblm/` for FLEditor. Build the browser runtime with
+`make -f Makefile.wasm dblm=1`. DBLM itself uses the same LMDB implementation
+in WASM, but FLEditor does not currently persist/export LMDB environment
+directories as IndexedDB project assets. The LMDB directory in this example is
+therefore runtime filesystem data; only the JSONL fixture and generated report
+are ordinary project MEMFS files.

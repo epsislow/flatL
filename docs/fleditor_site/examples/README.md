@@ -87,3 +87,11 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 ### SQLite / DBSl examples
 
 The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl` creates a transient `:memory:` database. `project_database.fl` opens the relative project path `fleditor-demo.sqlite`; FLEditor classifies the new database explicitly and persists its SQLite bytes in IndexedDB after each successful Run. The database is not inferred from its filename extension and is not an ordinary editable text file.
+
+### DBLM / LMDB example
+
+| `dblm/21_practical_workflow.fl` + `dblm/products.jsonl` | End-to-end DBLM workflow: import JSONL, build READY indexes, execute a nested AND/OR query, save `EXPLAIN ANALYZE`, and demonstrate bulk delete, clear and reset |
+
+This sample requires a FLEditor WASM build with `dblm=1`. DBLM uses LMDB in
+WASM, but LMDB environment directories are not currently persisted/exported as
+IndexedDB project assets; see `dblm/README.md` for the runtime-storage caveat.

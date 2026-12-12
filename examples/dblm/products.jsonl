@@ -1,0 +1,8 @@
+{"id":"101","name":"Keyboard","category":"peripheral","status":"active","stock":8,"tier":"gold"}
+{"id":"102","name":"Mouse","category":"peripheral","status":"active","stock":35,"tier":"silver"}
+{"id":"103","name":"Monitor","category":"display","status":"active","stock":4,"tier":"gold"}
+{"id":"104","name":"Webcam","category":"camera","status":"inactive","stock":18,"tier":"silver"}
+{"id":"105","name":"Headset","category":"peripheral","status":"active","stock":42,"tier":"gold"}
+{"id":"106","name":"Dock","category":"accessory","status":"discontinued","stock":0,"tier":"bronze"}
+{"id":"107","name":"Tablet","category":"display","status":"active","stock":7,"tier":"silver"}
+{"id":"108","name":"Cable","category":"accessory","status":"inactive","stock":60,"tier":"bronze"}
