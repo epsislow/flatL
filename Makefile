@@ -2920,3 +2920,9 @@ test-wss-connect-cancel: $(FLVM_TEST_COMMON_OBJ)
 
 test-wss-connect-cancel-server:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/236_wss_connect_cancel_race/wss_connect_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)
+
+# Concurrent first-open regression for the process-wide DBLM LMDB environment registry.
+.PHONY: test-dblm-registry-concurrency
+test-dblm-registry-concurrency: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/078_registry_concurrent_first_open/dblm_registry_concurrency_test.c $(FLVM_TEST_COMMON_OBJ) $(VM_EXTRA_LIBS) $(HTTP_LIBS) -lm

@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 78
+desc = "concurrent first opens of one LMDB path share one registry environment"
+kind = "exec"
+cmd = "make -s test-dblm-registry-concurrency TEST_BIN={tmp}/dblm_registry_concurrency_test && {tmp}/dblm_registry_concurrency_test"
+expect_exit = 0
+stdout_contains = "dblm-registry-concurrency-ok"

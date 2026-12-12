@@ -2,9 +2,9 @@
 
 #include "lmdb.h"
 #include "flat_number.h"
+#include "flat_sync.h"
 
 #include <errno.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +37,7 @@ typedef struct FlatDblmGlobalEnv {
     unsigned index_count;
     char path[FLAT_DBLM_PATH_MAX];
     unsigned refs;
+    int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
     FlatDblmThreadId writer_thread;
 } FlatDblmGlobalEnv;
@@ -44,14 +45,11 @@ typedef struct FlatDblmGlobalEnv {
 /* LMDB explicitly forbids opening the same environment more than once in one
  * process. Per-VM handles and transaction handles share this registry. */
 static FlatDblmGlobalEnv flat_dblm_global_envs[FLAT_DBLM_GLOBAL_ENVS];
-static atomic_flag flat_dblm_global_lock = ATOMIC_FLAG_INIT;
+static FlatMutex flat_dblm_global_mutex = FLAT_MUTEX_INITIALIZER;
+static FlatCond flat_dblm_global_cond = FLAT_COND_INITIALIZER;
 
-static void dblm_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&flat_dblm_global_lock, memory_order_acquire)) { }
-}
-static void dblm_unlock(void) {
-    atomic_flag_clear_explicit(&flat_dblm_global_lock, memory_order_release);
-}
+static void dblm_lock(void) { (void)flat_mutex_lock(&flat_dblm_global_mutex); }
+static void dblm_unlock(void) { (void)flat_mutex_unlock(&flat_dblm_global_mutex); }
 
 static int dblm_index_cache_find(FlatDblmGlobalEnv *global, const char *name) {
     unsigned i;
@@ -184,6 +182,9 @@ static int dblm_tx_slot(FlatDblmRuntime *rt, uint32_t id) {
 
 static FlatDblmGlobalEnv *dblm_global_at(int global_index) {
     if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return NULL;
+    /* A published handle owns a reference, so the environment cannot transition
+     * to CLOSING while this handle is valid. Keep this read lock-free: callers
+     * also use this helper while holding the registry mutex. */
     if (!flat_dblm_global_envs[global_index].env) return NULL;
     return &flat_dblm_global_envs[global_index];
 }
@@ -197,20 +198,32 @@ static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
 /* A transaction owns an extra environment reference, so closing the DB handle
  * cannot invalidate an active transaction. */
 static void dblm_release_global_ref(int global_index) {
+    MDB_env *env = NULL;
+    MDB_dbi dbi = 0, catalog_dbi = 0, index_dbis[FLAT_DBLM_MAX_INDEXES];
+    unsigned index_count = 0, i;
     dblm_lock();
     if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
-        flat_dblm_global_envs[global_index].env && flat_dblm_global_envs[global_index].refs) {
-        if (--flat_dblm_global_envs[global_index].refs == 0) {
-            { unsigned j; for (j = 0; j < flat_dblm_global_envs[global_index].index_count; ++j)
-                mdb_dbi_close(flat_dblm_global_envs[global_index].env, flat_dblm_global_envs[global_index].index_dbis[j]); }
-            mdb_dbi_close(flat_dblm_global_envs[global_index].env,
-                          flat_dblm_global_envs[global_index].catalog_dbi);
-            mdb_dbi_close(flat_dblm_global_envs[global_index].env,
-                          flat_dblm_global_envs[global_index].dbi);
-            mdb_env_close(flat_dblm_global_envs[global_index].env);
-            memset(&flat_dblm_global_envs[global_index], 0,
-                   sizeof flat_dblm_global_envs[global_index]);
+        flat_dblm_global_envs[global_index].state == 2 &&
+        flat_dblm_global_envs[global_index].refs) {
+        FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
+        if (--g->refs == 0) {
+            g->state = 3; /* Keep the path reserved until LMDB has fully closed. */
+            env = g->env; dbi = g->dbi; catalog_dbi = g->catalog_dbi;
+            index_count = g->index_count;
+            for (i = 0; i < index_count; ++i) index_dbis[i] = g->index_dbis[i];
         }
+    }
+    dblm_unlock();
+    if (!env) return;
+    for (i = 0; i < index_count; ++i) mdb_dbi_close(env, index_dbis[i]);
+    mdb_dbi_close(env, catalog_dbi);
+    mdb_dbi_close(env, dbi);
+    mdb_env_close(env);
+    dblm_lock();
+    if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
+        flat_dblm_global_envs[global_index].state == 3) {
+        memset(&flat_dblm_global_envs[global_index], 0, sizeof flat_dblm_global_envs[global_index]);
+        (void)flat_cond_broadcast(&flat_dblm_global_cond);
     }
     dblm_unlock();
 }
@@ -584,7 +597,7 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
                    char *err, size_t err_sz, int *out_lmdb_code) {
     char canonical[FLAT_DBLM_PATH_MAX];
-    int local_slot = -1, global_index = -1, free_global = -1, i, rc;
+    int local_slot = -1, global_index = -1, free_global, i, rc = 0, reserved = 0;
     uint32_t id;
     MDB_env *env = NULL;
     MDB_txn *txn = NULL;
@@ -592,102 +605,119 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint32_t *out_id,
     char opened_index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     unsigned opened_index_count = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    if (!rt || !path || !path[0] || !out_id ||
-        strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
+    if (!rt || !path || !path[0] || !out_id || strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
     }
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i)
         if (!rt->entries[i].id) { local_slot = i; break; }
-    if (local_slot < 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.open.capacity");
-        return -1;
-    }
+    if (local_slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.open.capacity"); return -1; }
     if (dblm_ensure_directory(path) != 0 || dblm_canonical_path(path, canonical, sizeof canonical) != 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
     }
-    dblm_lock();
-    for (i = 0; i < FLAT_DBLM_GLOBAL_ENVS; ++i) {
-        if (!flat_dblm_global_envs[i].env) {
-            if (free_global < 0) free_global = i;
-        } else if (strcmp(flat_dblm_global_envs[i].path, canonical) == 0) {
-            global_index = i;
-            break;
+
+    /* Reserve one registry slot under the mutex, but never perform LMDB I/O
+     * while holding it. Waiters for this path reuse the published environment. */
+    for (;;) {
+        free_global = -1; global_index = -1;
+        dblm_lock();
+        for (i = 0; i < FLAT_DBLM_GLOBAL_ENVS; ++i) {
+            FlatDblmGlobalEnv *g = &flat_dblm_global_envs[i];
+            if (g->state == 0) { if (free_global < 0) free_global = i; }
+            else if (strcmp(g->path, canonical) == 0) {
+                global_index = i;
+                if (g->state == 2) {
+                    g->refs++;
+                    dblm_unlock();
+                    goto opened;
+                }
+                /* Opening/closing same path: wait until it is published or released. */
+                (void)flat_cond_wait(&flat_dblm_global_cond, &flat_dblm_global_mutex);
+                dblm_unlock();
+                break;
+            }
         }
-    }
-    if (global_index >= 0) {
-        flat_dblm_global_envs[global_index].refs++;
-    } else {
+        if (global_index >= 0) continue;
         if (free_global < 0) {
             dblm_unlock();
             if (err && err_sz) snprintf(err, err_sz, "dblm.open.global_capacity");
             return -1;
         }
-        rc = mdb_env_create(&env);
-        if (rc == 0) rc = mdb_env_set_maxreaders(env, 256);
-        if (rc == 0) rc = mdb_env_set_maxdbs(env, 64);
-        if (rc == 0) rc = mdb_env_open(env, canonical, 0, 0664);
-        if (rc == 0) rc = mdb_txn_begin(env, NULL, 0, &txn);
-        if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
-        if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
-        if (rc == 0) {
-            MDB_cursor *ic = NULL; MDB_val ik, iv;
-            rc = mdb_cursor_open(txn, catalog_dbi, &ic);
-            if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_FIRST);
-            while (rc == 0) {
-                if (iv.mv_size >= 3 && ((unsigned char *)iv.mv_data)[0] == 2 && ((unsigned char *)iv.mv_data)[2] == 1) {
-                    char iname[FLAT_DBLM_INDEX_NAME_MAX + 1];
-                    char dbname[FLAT_DBLM_INDEX_DBI_PREFIX_LEN + FLAT_DBLM_INDEX_NAME_MAX + 1];
-                    MDB_dbi idbi;
-                    size_t path_off = 3, path_len;
-                    if (ik.mv_size == 0 || ik.mv_size > FLAT_DBLM_INDEX_NAME_MAX || opened_index_count >= FLAT_DBLM_MAX_INDEXES || iv.mv_size < 4) { rc = MDB_BAD_VALSIZE; break; }
-                    memcpy(iname, ik.mv_data, ik.mv_size); iname[ik.mv_size] = 0;
-                    path_len = iv.mv_size - path_off;
-                    if (!dblm_index_name_valid(iname, ik.mv_size) || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
-                        !dblm_index_path_valid((const char *)iv.mv_data + path_off, path_len)) { rc = MDB_BAD_VALSIZE; break; }
-                    snprintf(dbname, sizeof(dbname), "%s%s", FLAT_DBLM_INDEX_DBI_PREFIX, iname);
-                    rc = mdb_dbi_open(txn, dbname, 0, &idbi);
-                    if (rc != 0) break;
-                    snprintf(opened_index_names[opened_index_count], sizeof(opened_index_names[opened_index_count]), "%s", iname);
-                    opened_index_dbis[opened_index_count++] = idbi;
-                }
-                if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_NEXT);
-            }
-            if (ic) mdb_cursor_close(ic);
-            if (rc == MDB_NOTFOUND) rc = 0;
-        }
-        if (rc == 0) {
-            rc = mdb_txn_commit(txn);
-            txn = NULL;
-        }
-        if (rc != 0) {
-            if (txn) mdb_txn_abort(txn);
-            if (env) mdb_env_close(env);
-            dblm_error(err, err_sz, "open", rc);
-            if (out_lmdb_code) *out_lmdb_code = rc;
-            dblm_unlock();
-            return -1;
-        }
         global_index = free_global;
-        flat_dblm_global_envs[global_index].env = env;
-        flat_dblm_global_envs[global_index].dbi = dbi;
-        flat_dblm_global_envs[global_index].catalog_dbi = catalog_dbi;
+        memset(&flat_dblm_global_envs[global_index], 0, sizeof flat_dblm_global_envs[global_index]);
+        flat_dblm_global_envs[global_index].state = 1;
+        snprintf(flat_dblm_global_envs[global_index].path, sizeof flat_dblm_global_envs[global_index].path, "%s", canonical);
+        reserved = 1;
+        dblm_unlock();
+        break;
+    }
 
-        flat_dblm_global_envs[global_index].index_count = opened_index_count;
-        for (i = 0; i < (int)opened_index_count; ++i) {
-            flat_dblm_global_envs[global_index].index_dbis[i] = opened_index_dbis[i];
-            snprintf(flat_dblm_global_envs[global_index].index_names[i], sizeof(flat_dblm_global_envs[global_index].index_names[i]), "%s", opened_index_names[i]);
+    rc = mdb_env_create(&env);
+    if (rc == 0) rc = mdb_env_set_maxreaders(env, 256);
+    if (rc == 0) rc = mdb_env_set_maxdbs(env, 64);
+    if (rc == 0) rc = mdb_env_open(env, canonical, 0, 0664);
+    if (rc == 0) rc = mdb_txn_begin(env, NULL, 0, &txn);
+    if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
+    if (rc == 0) {
+        MDB_cursor *ic = NULL; MDB_val ik, iv;
+        rc = mdb_cursor_open(txn, catalog_dbi, &ic);
+        if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_FIRST);
+        while (rc == 0) {
+            if (iv.mv_size >= 3 && ((unsigned char *)iv.mv_data)[0] == 2 && ((unsigned char *)iv.mv_data)[2] == 1) {
+                char iname[FLAT_DBLM_INDEX_NAME_MAX + 1];
+                char dbname[FLAT_DBLM_INDEX_DBI_PREFIX_LEN + FLAT_DBLM_INDEX_NAME_MAX + 1];
+                MDB_dbi idbi; size_t path_len;
+                if (ik.mv_size == 0 || ik.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
+                    opened_index_count >= FLAT_DBLM_MAX_INDEXES || iv.mv_size < 4) { rc = MDB_BAD_VALSIZE; break; }
+                memcpy(iname, ik.mv_data, ik.mv_size); iname[ik.mv_size] = 0;
+                path_len = iv.mv_size - 3;
+                if (!dblm_index_name_valid(iname, ik.mv_size) || path_len > FLAT_DBLM_INDEX_PATH_MAX ||
+                    !dblm_index_path_valid((const char *)iv.mv_data + 3, path_len)) { rc = MDB_BAD_VALSIZE; break; }
+                snprintf(dbname, sizeof(dbname), "%s%s", FLAT_DBLM_INDEX_DBI_PREFIX, iname);
+                rc = mdb_dbi_open(txn, dbname, 0, &idbi);
+                if (rc != 0) break;
+                snprintf(opened_index_names[opened_index_count], sizeof(opened_index_names[opened_index_count]), "%s", iname);
+                opened_index_dbis[opened_index_count++] = idbi;
+            }
+            if (rc == 0) rc = mdb_cursor_get(ic, &ik, &iv, MDB_NEXT);
         }
-        flat_dblm_global_envs[global_index].refs = 1;
-        snprintf(flat_dblm_global_envs[global_index].path,
-                 sizeof flat_dblm_global_envs[global_index].path, "%s", canonical);
+        if (ic) mdb_cursor_close(ic);
+        if (rc == MDB_NOTFOUND) rc = 0;
+    }
+    if (rc == 0) { rc = mdb_txn_commit(txn); txn = NULL; }
+    if (rc != 0) {
+        if (txn) mdb_txn_abort(txn);
+        if (env) mdb_env_close(env);
+        if (reserved) {
+            dblm_lock();
+            if (flat_dblm_global_envs[global_index].state == 1)
+                memset(&flat_dblm_global_envs[global_index], 0, sizeof flat_dblm_global_envs[global_index]);
+            (void)flat_cond_broadcast(&flat_dblm_global_cond);
+            dblm_unlock();
+        }
+        dblm_error(err, err_sz, "open", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        return -1;
+    }
+    dblm_lock();
+    {
+        FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
+        g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi;
+        g->index_count = opened_index_count;
+        for (i = 0; i < (int)opened_index_count; ++i) {
+            g->index_dbis[i] = opened_index_dbis[i];
+            snprintf(g->index_names[i], sizeof(g->index_names[i]), "%s", opened_index_names[i]);
+        }
+        g->refs = 1; g->state = 2;
+        (void)flat_cond_broadcast(&flat_dblm_global_cond);
     }
     dblm_unlock();
+opened:
     id = rt->next_id++;
     if (!id || (id & (FLAT_DBLM_TX_HANDLE_BIT | FLAT_DBLM_CURSOR_HANDLE_BIT))) {
-        rt->next_id = 1;
-        id = rt->next_id++;
+        rt->next_id = 1; id = rt->next_id++;
     }
     rt->entries[local_slot].id = id;
     rt->entries[local_slot].global_index = global_index;
@@ -971,18 +1001,39 @@ int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t
     }
     rc = mdb_stat(txn, global->dbi, &stat);
     if (rc != 0) { if (!explicit_txn) mdb_txn_abort(txn); goto fail; }
-    /* Hide every internal named-DBI descriptor (catalog plus materialized
-     * indexes) from the public primary KV count. */
+    /* Internal named-DBI descriptors are stored in the primary DBI. Count
+     * the catalog descriptor plus READY index descriptors from this exact
+     * MVCC snapshot; the catalog is bounded to FLAT_DBLM_MAX_INDEXES. */
     {
-        MDB_cursor *cursor = NULL; MDB_val k, v; uint64_t internal = 0;
-        rc = mdb_cursor_open(txn, global->dbi, &cursor);
-        if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+        MDB_cursor *cursor = NULL;
+        MDB_val name, defv;
+        uint64_t internal = 1; /* catalog DBI descriptor */
+        unsigned catalog_entries = 0;
+        rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
+        if (rc == 0) rc = mdb_cursor_get(cursor, &name, &defv, MDB_FIRST);
         while (rc == 0) {
-            if (dblm_is_catalog_key(k.mv_data, k.mv_size)) internal++;
-            rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+            const unsigned char *record = (const unsigned char *)defv.mv_data;
+            if (++catalog_entries > FLAT_DBLM_MAX_INDEXES ||
+                name.mv_size == 0 || name.mv_size > FLAT_DBLM_INDEX_NAME_MAX ||
+                !dblm_index_name_valid((const char *)name.mv_data, name.mv_size) ||
+                defv.mv_size < 3 || (record[0] != 1 && record[0] != 2) ||
+                record[1] > 1 || (record[0] == 2 && record[2] > 1)) {
+                rc = MDB_BAD_VALSIZE;
+                break;
+            }
+            if (record[0] == 2 && record[2] == 1) {
+                size_t path_len = defv.mv_size - 3;
+                if (!dblm_index_path_valid((const char *)record + 3, path_len)) {
+                    rc = MDB_BAD_VALSIZE;
+                    break;
+                }
+                internal++;
+            }
+            rc = mdb_cursor_get(cursor, &name, &defv, MDB_NEXT);
         }
         if (cursor) mdb_cursor_close(cursor);
-        if (rc != MDB_NOTFOUND) { if (!explicit_txn) mdb_txn_abort(txn); goto fail; }
+        if (rc == MDB_NOTFOUND) rc = 0;
+        if (rc != 0) { if (!explicit_txn) mdb_txn_abort(txn); goto fail; }
         *out_count = stat.ms_entries >= internal ? (uint64_t)stat.ms_entries - internal : 0;
     }
     if (!explicit_txn) mdb_txn_abort(txn);

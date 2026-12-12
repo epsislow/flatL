@@ -2,31 +2,41 @@
 #include "flat_native_util.h"
 #include "flat_value.h"
 
-#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int flat_native_parse_expr(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
-    char buf[4096];
+    char *buf;
+    size_t n;
+    int rc;
 
-    if (!ctx || !expr || !out) {
-        return -1;
-    }
-    snprintf(buf, sizeof buf, "%s", expr);
-    return flat_value_parse_assign_rhs(flat_native_trim(buf), out, ctx->pool, ctx->coll, ctx->vars,
-                                       ctx->var_count, ctx->var_names);
+    if (!ctx || !expr || !out) return -1;
+    n = strlen(expr);
+    if (n == SIZE_MAX) return -1;
+    buf = (char *)malloc(n + 1);
+    if (!buf) return -1;
+    memcpy(buf, expr, n + 1);
+    rc = flat_value_parse_assign_rhs(flat_native_trim(buf), out, ctx->pool, ctx->coll, ctx->vars,
+                                     ctx->var_count, ctx->var_names);
+    free(buf);
+    return rc;
 }
 
 int flat_native_parse_rhs(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
-    char buf[4096];
+    char *buf;
+    size_t n;
+    int rc;
 
-    if (!ctx || !expr || !out) {
-        return -1;
-    }
-    snprintf(buf, sizeof buf, "%s", expr);
-    if (flat_value_parse_assign_rhs(flat_native_trim(buf), out, ctx->pool, ctx->coll, ctx->vars,
-                                    ctx->var_count, ctx->var_names) != 0) {
-        return -1;
-    }
+    if (!ctx || !expr || !out) return -1;
+    n = strlen(expr);
+    if (n == SIZE_MAX) return -1;
+    buf = (char *)malloc(n + 1);
+    if (!buf) return -1;
+    memcpy(buf, expr, n + 1);
+    rc = flat_value_parse_assign_rhs(flat_native_trim(buf), out, ctx->pool, ctx->coll, ctx->vars,
+                                     ctx->var_count, ctx->var_names);
+    free(buf);
+    if (rc != 0) return -1;
     if (out->tag == VAL_LIST || out->tag == VAL_OBJECT) {
         flat_value_retain(ctx->coll, ctx->pool, out);
     }

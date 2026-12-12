@@ -1,0 +1,14 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'p/1', '{"email":"a@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  tx = dblm.begin(db, 'read')
+  dblm.count(tx) == 1
+  dblm.commit(tx)
+  dblm.count(db) == 1
+  dblm.indexCheck(db, 'by_email').valid == true
+  io.outln('dblm-count-ready-index-ok')
+  dblm.close(db)

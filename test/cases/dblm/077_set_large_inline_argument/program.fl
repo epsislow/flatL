@@ -1,0 +1,11 @@
+use native dblm
+
+#main
+  db = dblm.open('store')
+  payload = str.repeat('x', 10000)
+  str.len(payload) == 10000
+  dblm.set(db, 'large', payload)
+  value = dblm.get(db, 'large')
+  str.len(value) == 10000
+  io.outln('dblm-large-ref-ok')
+  dblm.close(db)
