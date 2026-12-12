@@ -55,3 +55,23 @@ Stage891 adds `dblm_intersection_matrix.sh`. Run `sh test/bench/dblm_intersectio
 ### DBLM intersection telemetry
 
 Build a diagnostic Native runtime with `make rebuild-native dblm_trace=1`, then run `sh test/bench/dblm_intersection_telemetry.sh .`. The script sets `FLAT_DBLM_TRACE=1`, runs the 2/4/8-index matrix, and verifies that the optional `DBLM-INTERSECTION` diagnostic reports both sparse and bitmap passes plus peak temporary memory. Rebuild normally (`make rebuild-native dblm_trace=0`) to compile the counters and output path back out. The counters are diagnostic estimates of temporary candidate storage, not process-wide RSS.
+
+### DBLM cost-based planner versus primary scan
+
+Run `sh test/bench/dblm_planner_vs_scan.sh .` to compare the cost-based
+multi-index plan with a logically equivalent primary scan at 1%, 10%, 50%,
+and 90% selectivity. Both query variants use duplicated fields populated with
+the same values, so their result counts are checked before timings are
+reported. The output includes `EXPLAIN ANALYZE` elapsed microseconds, primary
+records fetched, and full-predicate evaluations for each path. The default
+dataset is 4,096 records; set `FLAT_DBLM_COMPARE_ROWS` (minimum 1,024) and
+`FLAT_DBLM_COMPARE_ROUNDS` (1–25) to adjust the workload. Results are
+informational and have no machine-dependent pass threshold.
+
+For planner temporary-memory telemetry, rebuild with
+`make rebuild-native dblm_trace=1` and run the benchmark with
+`FLAT_DBLM_TRACE=1`. The diagnostic `DBLM-INTERSECTION` output reports peak
+estimated temporary bytes for candidate descriptors, the key arena, and
+membership storage. This is a planner-temporary-memory estimate, not total
+process RSS; telemetry is compiled out in the normal build. Rebuild normally
+with `make rebuild-native dblm_trace=0` afterward.

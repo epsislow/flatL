@@ -1,0 +1,9 @@
+suite = "perf"
+id = 36
+categ = "perf"
+desc = "Informational DBLM cost-based planner versus equivalent primary scan across selectivities"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_planner_vs_scan.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-COMPARE rows="
+show_output = true

@@ -74,6 +74,9 @@
     "advanced/uiweb/001_two_windows.fl",
     "jwt/hs_sign_verify.fl",
     "dbsl/memory_crud.fl",
-    "dbsl/project_database.fl"
+    "dbsl/project_database.fl",
+    "dblm/21_practical_workflow.fl",
+    "dblm/products.jsonl",
+    "dblm/README.MD"
   ]
 }

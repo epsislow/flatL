@@ -33,6 +33,17 @@ if (!Array.isArray(manifest.files) || manifest.files.length < 3) {
   process.exit(1);
 }
 
+const requiredDblmExamples = [
+  'dblm/21_practical_workflow.fl',
+  'dblm/products.jsonl',
+  'dblm/README.MD',
+];
+for (const rel of requiredDblmExamples) {
+  if (!manifest.files.includes(rel)) {
+    throw new Error('examples_smoke: DBLM example is missing from manifest: ' + rel);
+  }
+}
+
 for (const rel of manifest.files) {
   const fp = path.join(examplesDir, rel);
   if (!fs.existsSync(fp)) {
