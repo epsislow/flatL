@@ -1,0 +1,14 @@
+use native dblm
+
+#main
+  # Open with an 8 MiB minimum LMDB map capacity.
+  db = dblm.open('inventory-sized.lmdb', {mapSize: 8388608})
+  dblm.set(db, 'setup', 'map-size-configured')
+  dblm.close(db)
+
+  # The configured capacity is persisted by LMDB after a successful write.
+  db = dblm.open('inventory-sized.lmdb')
+  value = dblm.get(db, 'setup')
+  io.outln(value)
+  dblm.close(db)
+  OK

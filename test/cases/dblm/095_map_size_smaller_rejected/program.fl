@@ -1,0 +1,7 @@
+use native dblm
+
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  dblm.close(db)
+  smaller = dblm.open('store', {mapSize: 4194304})
+  OK

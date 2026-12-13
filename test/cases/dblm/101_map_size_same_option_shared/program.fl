@@ -1,0 +1,9 @@
+use native dblm
+
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  other = dblm.open('store', {mapSize: 8388608})
+  dblm.close(other)
+  dblm.close(db)
+  io.outln('dblm-map-size-shared-same-ok')
+  OK

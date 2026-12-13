@@ -104,23 +104,54 @@ static void dblm_record_lmdb_error(FlatNativeCtx *ctx, int code) {
                                       1, code, 0, 0);
 }
 
+static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr, uint64_t *map_size) {
+    FlatValue options;
+    int count = 0, i, rc = -1;
+    *map_size = 0;
+    memset(&options, 0, sizeof options);
+    if (flat_native_parse_rhs(ctx, expr, &options) != 0 || options.tag != VAL_OBJECT ||
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 1) goto done;
+    for (i = 0; i < count; ++i) {
+        const char *key = NULL;
+        FlatValue value;
+        double number;
+        uint64_t parsed;
+        memset(&value, 0, sizeof value);
+        if (flat_obj_entry_at(ctx->coll, options.u.coll_id, i, &key, &value) != 0 ||
+            !key || strcmp(key, "mapSize") != 0 || value.tag != VAL_NUMBER) goto done;
+        number = flat_number_as_f64(&value);
+        if (!(number > 0.0) || number != number || number > 9007199254740991.0 ||
+            number != (double)(uint64_t)number) goto done;
+        parsed = (uint64_t)number;
+        if (parsed > (uint64_t)SIZE_MAX) goto done;
+        *map_size = parsed;
+    }
+    rc = 0;
+done:
+    flat_native_parse_rhs_release(ctx, &options);
+    return rc;
+}
+
 int flat_native_dblm_open(FlatNativeCtx *ctx) {
-    char buf[2048], path[FLAT_DBLM_PATH_MAX], *args[1];
+    char buf[2048], path[FLAT_DBLM_PATH_MAX], *args[2];
     int count, code = 0;
     FlatValue value;
     const void *bytes;
     size_t len;
+    uint64_t map_size = 0;
     uint32_t id;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
-    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 1, &count) != 0 || count != 1 ||
-        flat_native_parse_expr(ctx, args[0], &value) != 0 ||
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
+        (count != 1 && count != 2) || flat_native_parse_expr(ctx, args[0], &value) != 0 ||
         dblm_value_view(ctx, &value, &bytes, &len) != 0 || !len || len >= sizeof path ||
         memchr(bytes, 0, len) != NULL)
         return dblm_fail(ctx, "dblm.open.args");
+    if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size) != 0)
+        return dblm_fail(ctx, "dblm.open.options");
     memcpy(path, bytes, len); path[len] = '\0';
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_open(ctx->dblm, path, &id, ctx->panic_detail,
+    if (flat_dblm_open(ctx->dblm, path, map_size, &id, ctx->panic_detail,
                        sizeof ctx->panic_detail, &code) != 0) {
         dblm_record_lmdb_error(ctx, code);
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.open.failed");

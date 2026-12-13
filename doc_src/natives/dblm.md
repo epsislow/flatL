@@ -12,19 +12,27 @@ The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` modu
 
 ## Environment lifecycle
 
-### `dblm.open(path)`
+### `dblm.open(path, options?)`
 
 Opens an LMDB environment and returns a numeric handle. `path` identifies an **environment directory**, not a SQLite-style database file. The directory is created when it does not exist. The default LMDB database (`MDB_dbi` 0) is used by this first API slice. `:memory:` is not supported by LMDB.
 
-Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently.
+The optional second argument is an options object. Its supported property is `mapSize`, an integer capacity in **bytes**:
 
 ```flat
 use native dblm
 #main
-  db = dblm.open('inventory.lmdb')
+  db = dblm.open('inventory.lmdb', {mapSize: 268435456})
   dblm.close(db)
   OK
 ```
+
+`mapSize` requests an LMDB memory-map capacity (for example, `268435456` is 256 MiB); it is not a filesystem quota. If omitted, a new environment uses LMDB's default and an existing environment uses its persisted map size. When supplied, the requested size must be a positive, exactly representable integer supported by the platform. Unknown options, non-object options, zero, negative, fractional, and out-of-range values are rejected. A request smaller than the environment's current map size is rejected rather than shrinking it.
+
+The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL` in this API version.
+
+Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy` rather than remapping memory while other handles may be using it. Close all handles and reopen to request a larger capacity.
+
+See `examples/dblm/22_map_size_options.fl` and the mirrored FLEditor example.
 
 ### `dblm.close(db)`
 

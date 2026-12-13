@@ -108,6 +108,7 @@ total = json.count(data, "$.products[*].price between 40 to 60")
 ```
 
 Wildcard predicates use ANY semantics. In `json.find`'s third argument, `$` returns the complete source value when it matches, while `@` selects the element associated with a wildcard level (including nested levels).
+Wildcard expansion buffers grow dynamically; nested queries are not silently truncated at 1,024 resolved values. If working memory cannot be allocated, the query fails rather than returning an incomplete result.
 
 Full syntax, examples and semantics: [JSON Query — Find, Check and Count](../JSON_QUERY.md).
 

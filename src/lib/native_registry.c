@@ -537,7 +537,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dbsl", "step", "dbsl.step(stmt)"),
     META_SIG("dbsl", "column", "dbsl.column(stmt, index)"),
     META_SIG("dbsl", "finalize", "dbsl.finalize(stmt)"),
-    META_SIG("dblm", "open", "dblm.open(path)"),
+    META_SIG("dblm", "open", "dblm.open(path, options?)"),
     META_SIG("dblm", "close", "dblm.close(db)"),
     META_SIG("dblm", "get", "dblm.get(db, key)"),
     META_SIG("dblm", "set", "dblm.set(db, key, value)"),

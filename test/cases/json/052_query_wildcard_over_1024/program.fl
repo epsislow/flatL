@@ -1,0 +1,14 @@
+use native list
+
+#main
+  first = list.repeat(600, 0)
+  second = list.repeat(600, 0)
+  second = list.set(second, 599, 1)
+  data = list.pack(first, second)
+  found = json.check(data, '$[*][*] = 1')
+  total = json.count(data, '$[*][*] >= 0')
+  matches = json.find(data, '$[*][*] = 1', '$[@][@]')
+  io.outln(found)
+  io.outln(total)
+  io.outln(list.len(matches))
+  OK

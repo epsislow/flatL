@@ -6,6 +6,8 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +15,6 @@
 #define JQ_MAX_TOKENS 512
 #define JQ_MAX_NODES 256
 #define JQ_MAX_SEGS 32
-#define JQ_MAX_VALUES 1024
 #define JQ_TEXT_MAX 256
 
 typedef enum { JT_EOF, JT_DOLLAR, JT_DOT, JT_LB, JT_RB, JT_LP, JT_RP, JT_COMMA,
@@ -30,8 +31,22 @@ typedef struct {
     double x,y; FlatValue vals[32]; int val_n; int flag; int negate;
 } JqNode;
 typedef struct { JqNode n[JQ_MAX_NODES]; int count, root; } JqAst;
-typedef struct { FlatValue v[JQ_MAX_VALUES]; int n; int missing; } JqValues;
 typedef struct { int idx[JQ_MAX_SEGS]; int n; } JqContext;
+
+static int jq_reserve(void **items, size_t *capacity, size_t need, size_t item_size) {
+    size_t next; void *grown;
+    if (need <= *capacity) return 0;
+    if (!item_size || need > SIZE_MAX / item_size) return -1;
+    next = *capacity ? *capacity : 4;
+    while (next < need) {
+        if (next > SIZE_MAX / 2) { next = need; break; }
+        next *= 2;
+    }
+    if (next > SIZE_MAX / item_size) return -1;
+    grown = realloc(*items, next * item_size);
+    if (!grown) return -1;
+    *items = grown; *capacity = next; return 0;
+}
 
 static void jq_copy_text(char *dst,size_t cap,const char *src) {
     size_t n=strlen(src); if(n>=cap)n=cap-1; memcpy(dst,src,n); dst[n]='\0';
@@ -246,29 +261,18 @@ static int jq_eq(const FlatValue*a,const FlatValue*b,const FlatStringPool*p) {
 }
 static int jq_path_values(const FlatValue*root,const JqPath*p,const JqContext*ctx,
                           FlatCollectionPool*c,FlatValue **out,int *outn) {
-    FlatValue *cur=NULL,*next=NULL,*grown;
-    int cap=4,cn=1,si,i,j,nn,wo=0;
+    FlatValue *cur=NULL,*next=NULL,*swap;
+    size_t cap=0,next_cap=0;
+    int cn=1,si,i,j,nn,wo=0;
     if(!root||!out||!outn)return -1;
     *out=NULL; *outn=0;
-    cur=(FlatValue*)malloc((size_t)cap*sizeof(FlatValue));
-    next=(FlatValue*)malloc((size_t)cap*sizeof(FlatValue));
-    if(!cur||!next) { free(cur); free(next); return -1; }
+    if(jq_reserve((void**)&cur,&cap,1,sizeof(*cur))!=0) goto alloc_fail;
     cur[0]=*root;
     for(si=0;si<p->n;si++) {
         JqSeg*g=(JqSeg*)&p->s[si]; nn=0;
 #define JQ_APPEND_PATH_VALUE(value_) do { \
-            if(nn<JQ_MAX_VALUES) { \
-                if(nn>=cap) { \
-                    int new_cap=cap>JQ_MAX_VALUES/2?JQ_MAX_VALUES:cap*2; \
-                    grown=(FlatValue*)realloc(cur,(size_t)new_cap*sizeof(FlatValue)); \
-                    if(!grown) goto alloc_fail; \
-                    cur=grown; \
-                    grown=(FlatValue*)realloc(next,(size_t)new_cap*sizeof(FlatValue)); \
-                    if(!grown) goto alloc_fail; \
-                    next=grown; cap=new_cap; \
-                } \
-                next[nn++]=(value_); \
-            } \
+            if(nn==INT_MAX || jq_reserve((void**)&next,&next_cap,(size_t)nn+1,sizeof(*next))!=0) goto alloc_fail; \
+            next[nn++]=(value_); \
         } while(0)
         if(g->k==JS_LISTMARK) {
             for(i=0;i<cn;i++) if(cur[i].tag==VAL_LIST) JQ_APPEND_PATH_VALUE(cur[i]);
@@ -283,17 +287,18 @@ static int jq_path_values(const FlatValue*root,const JqPath*p,const JqContext*ct
                 if(ctx&&wo<ctx->n) ix=ctx->idx[wo];
                 if(ix>=0) {
                     if(flat_list_get(c,v.u.coll_id,ix,&got)==0) JQ_APPEND_PATH_VALUE(got);
-                } else for(j=0;j<len&&nn<JQ_MAX_VALUES;j++)
+                } else for(j=0;j<len;j++)
                     if(flat_list_get(c,v.u.coll_id,j,&got)==0) JQ_APPEND_PATH_VALUE(got);
             }
         }
 #undef JQ_APPEND_PATH_VALUE
         if(g->k==JS_STAR||g->k==JS_AT) wo++;
         cn=nn; if(!cn) break;
-        memcpy(cur,next,(size_t)cn*sizeof(FlatValue));
+        swap=cur; cur=next; next=swap;
+        { size_t t=cap; cap=next_cap; next_cap=t; }
     }
     free(next);
-    if(!cn) { free(cur); return -1; }
+    if(!cn) { free(cur); return 1; }
     *out=cur; *outn=cn;
     return 0;
 alloc_fail:
@@ -322,11 +327,13 @@ static int jq_type(const FlatValue*v,const char*t) {
 }
 static int jq_eval(const JqAst*a,int id,const FlatValue*root,FlatNativeCtx*ctx,const JqContext*wc) {
     const JqNode*n=&a->n[id]; FlatValue *vals; int vn=0,i,j,hit=0;
-    if(n->k==JN_AND)return jq_eval(a,n->a,root,ctx,wc)&&jq_eval(a,n->b,root,ctx,wc);
-    if(n->k==JN_OR)return jq_eval(a,n->a,root,ctx,wc)||jq_eval(a,n->b,root,ctx,wc);
-    if(n->k==JN_NOT)return !jq_eval(a,n->a,root,ctx,wc);
+    if(n->k==JN_AND) { int left=jq_eval(a,n->a,root,ctx,wc); if(left<=0)return left; return jq_eval(a,n->b,root,ctx,wc); }
+    if(n->k==JN_OR) { int left=jq_eval(a,n->a,root,ctx,wc); if(left<0)return left; if(left>0)return 1; return jq_eval(a,n->b,root,ctx,wc); }
+    if(n->k==JN_NOT) { int value=jq_eval(a,n->a,root,ctx,wc); return value<0?value:!value; }
     vals=NULL;
-    if(jq_path_values(root,&n->path,wc,ctx->coll,&vals,&vn)!=0) return 0;
+    { int path_rc=jq_path_values(root,&n->path,wc,ctx->coll,&vals,&vn);
+      if(path_rc<0)return -1;
+      if(path_rc>0)return 0; }
     for(i=0;i<vn;i++) {
         FlatValue*v=&vals[i]; int ok=0;
         switch(n->k) {
@@ -392,31 +399,35 @@ static int jq_get_text_arg(FlatNativeCtx *ctx,const char *expr,char *out,size_t 
     return -1;
 }
 typedef struct { FlatValue v; JqContext c; } JqCandidate;
-static void jq_collect_at(const FlatValue *cur,const JqPath *p,int si,const JqContext *wc,
-                          FlatNativeCtx *ctx,JqCandidate *out,int *n) {
-    if(*n>=JQ_MAX_VALUES)return;
-    if(si>=p->n){out[*n].v=*cur;out[*n].c=*wc;(*n)++;return;}
+static int jq_collect_at(const FlatValue *cur,const JqPath *p,int si,const JqContext *wc,
+                         FlatNativeCtx *ctx,JqCandidate **out,size_t *n,size_t *capacity) {
+    if(si>=p->n) {
+        if(*n>=INT_MAX || jq_reserve((void**)out,capacity,*n+1,sizeof(**out))!=0)return -1;
+        (*out)[*n].v=*cur; (*out)[*n].c=*wc; (*n)++; return 0;
+    }
     {
         JqSeg *g=(JqSeg*)&p->s[si]; FlatValue v; int i,len;
         if(g->k==JS_KEY) {
             if(cur->tag==VAL_OBJECT&&flat_obj_get(ctx->coll,cur->u.coll_id,g->key,&v)==0)
-                jq_collect_at(&v,p,si+1,wc,ctx,out,n);
+                return jq_collect_at(&v,p,si+1,wc,ctx,out,n,capacity);
         } else if(g->k==JS_INDEX) {
             if(cur->tag==VAL_LIST&&flat_list_get(ctx->coll,cur->u.coll_id,g->ix,&v)==0)
-                jq_collect_at(&v,p,si+1,wc,ctx,out,n);
+                return jq_collect_at(&v,p,si+1,wc,ctx,out,n,capacity);
         } else if(g->k==JS_AT||g->k==JS_STAR) {
-            if(cur->tag!=VAL_LIST)return;
+            if(cur->tag!=VAL_LIST)return 0;
             flat_list_len(ctx->coll,cur->u.coll_id,&len);
-            for(i=0;i<len&&*n<JQ_MAX_VALUES;i++) {
+            for(i=0;i<len;i++) {
                 JqContext next=*wc;
-                if(next.n<JQ_MAX_SEGS)next.idx[next.n++]=i;
-                if(flat_list_get(ctx->coll,cur->u.coll_id,i,&v)==0)
-                    jq_collect_at(&v,p,si+1,&next,ctx,out,n);
+                if(next.n>=JQ_MAX_SEGS)return -1;
+                next.idx[next.n++]=i;
+                if(flat_list_get(ctx->coll,cur->u.coll_id,i,&v)==0 &&
+                   jq_collect_at(&v,p,si+1,&next,ctx,out,n,capacity)!=0)return -1;
             }
         } else if(g->k==JS_LISTMARK) {
-            if(cur->tag==VAL_LIST)jq_collect_at(cur,p,si+1,wc,ctx,out,n);
+            if(cur->tag==VAL_LIST)return jq_collect_at(cur,p,si+1,wc,ctx,out,n,capacity);
         }
     }
+    return 0;
 }
 static int jq_path_wildcards(const JqPath *p) {
     int i,n=0; for(i=0;i<p->n;i++) if(p->s[i].k==JS_STAR||p->s[i].k==JS_AT) n++;
@@ -436,13 +447,11 @@ static int jq_find_count_path(const JqAst*a,int id,JqPath*out,int *best) {
 static int jq_run(FlatNativeCtx *ctx,int mode) {
     char buf[8192],*parts[3],query[4096],ret[1024];
     FlatValue root; JqAst *ast=NULL; JqPath rp,fp; JqCandidate *cand=NULL; FlatValue *results=NULL;
-    int cn=0,i,matches=0,best=0; uint32_t lid;
+    size_t cn=0,cand_cap=0,result_cap=0; int i,matches=0,best=0; uint32_t lid;
     if(!ctx->out||!ctx->io_status||!ctx->coll||!ctx->inner){return -1;}
     *ctx->io_status=FLAT_IO_OK;
     ast=(JqAst*)calloc(1,sizeof(*ast));
-    cand=(JqCandidate*)calloc(JQ_MAX_VALUES,sizeof(*cand));
-    results=(FlatValue*)calloc(JQ_MAX_VALUES,sizeof(*results));
-    if(!ast||!cand||!results) goto fail;
+    if(!ast) goto fail;
     snprintf(buf,sizeof(buf),"%s",ctx->inner);
     if(jq_split_args(buf,parts,mode==1?3:2)!=0 ||
        flat_native_parse_rhs(ctx,parts[0],&root)!=0) goto fail;
@@ -451,7 +460,8 @@ static int jq_run(FlatNativeCtx *ctx,int mode) {
     if(mode==0) {
         int ok=jq_eval(ast,ast->root,&root,ctx,NULL);
         flat_native_parse_rhs_release(ctx,&root);
-        free(ast); free(cand); free(results);
+        free(ast); ast=NULL;
+        if(ok<0) goto fail;
         return flat_value_set_bool(ctx->out,ok);
     }
     if(mode==1) {
@@ -469,14 +479,18 @@ static int jq_run(FlatNativeCtx *ctx,int mode) {
         JqLex lex;
         if(jq_lex(ret,&lex)!=0 || jq_path(&lex,&rp,1)!=0 || !jq_is(&lex,JT_EOF)) goto fail_root;
         if(rp.n==0) {
-            if(jq_eval(ast,ast->root,&root,ctx,NULL)) results[matches++]=root;
+            { int matched=jq_eval(ast,ast->root,&root,ctx,NULL);
+              if(matched<0) goto fail_root;
+              if(matched) { if(jq_reserve((void**)&results,&result_cap,(size_t)matches+1,sizeof(*results))!=0)goto fail_root; results[matches++]=root; } }
         } else {
-            jq_collect_at(&root,&rp,0,&(JqContext){{0},0},ctx,cand,&cn);
-            for(i=0;i<cn;i++) if(jq_eval(ast,ast->root,&root,ctx,&cand[i].c)) results[matches++]=cand[i].v;
+            if(jq_collect_at(&root,&rp,0,&(JqContext){{0},0},ctx,&cand,&cn,&cand_cap)!=0)goto fail_root;
+            for(i=0;i<(int)cn;i++) { int matched=jq_eval(ast,ast->root,&root,ctx,&cand[i].c);
+                if(matched<0)goto fail_root;
+                if(matched) { if(jq_reserve((void**)&results,&result_cap,(size_t)matches+1,sizeof(*results))!=0)goto fail_root; results[matches++]=cand[i].v; } }
         }
     } else {
-        jq_collect_at(&root,&rp,0,&(JqContext){{0},0},ctx,cand,&cn);
-        for(i=0;i<cn;i++) if(jq_eval(ast,ast->root,&root,ctx,&cand[i].c)) matches++;
+        if(jq_collect_at(&root,&rp,0,&(JqContext){{0},0},ctx,&cand,&cn,&cand_cap)!=0)goto fail_root;
+        for(i=0;i<(int)cn;i++) { int matched=jq_eval(ast,ast->root,&root,ctx,&cand[i].c); if(matched<0)goto fail_root; if(matched)matches++; }
     }
     if(mode==2) {
         flat_native_parse_rhs_release(ctx,&root);
@@ -763,7 +777,7 @@ int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
     FlatCollectionPool *coll = NULL;
     FlatValue root;
     char *source = NULL;
-    int rc = -1;
+    int rc = -1, matched;
     if (!ctx || !plan || (!json && json_len) || !out_match || json_len == SIZE_MAX)
         return -2;
     *out_match = 0;
@@ -780,8 +794,10 @@ int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
     local.coll = coll;
     if (flat_json_parse(source, &root, pool, coll) != 0 ||
         (root.tag != VAL_OBJECT && root.tag != VAL_LIST)) goto done;
-    *out_match = jq_eval((const JqAst *)plan, ((const JqAst *)plan)->root,
-                         &root, &local, NULL);
+    matched = jq_eval((const JqAst *)plan, ((const JqAst *)plan)->root,
+                      &root, &local, NULL);
+    if (matched < 0) { rc = -2; goto done; }
+    *out_match = matched;
     rc = 0;
 done:
     if (coll) flat_coll_destroy(coll);

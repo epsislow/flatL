@@ -87,6 +87,8 @@ total = json.count(
 
 For wildcard queries, the count is based on the deepest wildcard path used by the expression. Each matching element at that level contributes one to the result.
 
+Wildcard expansion uses dynamically grown working buffers; there is no fixed 1,024-value expansion ceiling. Nested paths may therefore resolve more than 1,024 values. If the process cannot allocate the required working memory, the query fails instead of silently dropping later values and returning an incomplete result. This expansion behavior is separate from the parser and collection limits documented by their respective APIs.
+
 ## Query syntax
 
 ### JSON paths

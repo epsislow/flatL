@@ -152,3 +152,7 @@ The terms below distinguish:
 ## Validation
 
 Stage915 changes documentation only. No runtime source, public API, defaults, or tests were changed. The Stage914 benchmark correctness and Termux stability results remain the baseline. Each P0/P1 implementation item should receive its own design/implementation stage and focused tests before changing behavior.
+
+## Stage916 follow-up — LMDB map-size options design
+
+Stage916 verified that the current public API is `dblm.open(path)` and has no options object. The LMDB map-size finding therefore requires a public API extension, not merely wiring an existing option. The proposed compatible extension is `dblm.open(path, { mapSize: bytes })`, with monotonic open-time capacity selection, no silent shrinking, and no remapping of an already-published process-wide environment. See `plans/stage916-dblm-lmdb-map-size-options-design.md` for the detailed contract, registry semantics, platform constraints, tests, and explicit non-goals. Stage916 is design-only; runtime behavior remains unchanged.
