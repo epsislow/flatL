@@ -3115,3 +3115,13 @@ Use fully qualified event names `resize.started`, `resize.finished`, and `resize
 ## Stage928 — DBLM scheduler-native waitResize
 
 Implement `dblm.waitResize(db, timeoutMs?)` as a scheduler-native task park keyed by the process-wide DBLM environment source and resize generation. Signal on the terminal resize transition or a scheduler timer, retain recent generation-scoped terminal snapshots to close the state-check/register race, and return the terminal payload or a timeout snapshot without cancelling the resize. Do not poll, sleep, or block a worker thread. See [Stage928 plan](stage928-dblm-scheduler-native-wait-resize.md).
+
+
+## Stage929 — DBLM WASM warning cleanup and cross-thread force audit
+
+Remove Emscripten single-thread unused wait-path warnings while retaining the Native and Emscripten-pthread timed wait implementation. Audit foreign-thread write transaction handling for `mapGrow(force)`; preserve the safe `dblm.mapGrow.force.thread_busy` rejection because LMDB write transactions remain OS-thread-owned. No storageStats duplication and no cross-process resize work. See [Stage929 plan](stage929-dblm-wasm-warning-and-force-writer-audit.md).
+
+
+### Stage930 — DBLM storage statistics percentages
+
+Add derived `usedPercent` and `freePercent` fields to `dblm.storageStats()` so Native and FLEditor UIs can show map page-extent usage as a percentage. Keep the existing byte counters and semantics unchanged; percentage values are complementary, clamped to 0–100, and null for a zero map size. See [Stage930 plan](stage930-dblm-storage-stats-percentages.md).

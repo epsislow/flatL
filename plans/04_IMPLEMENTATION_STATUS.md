@@ -5920,3 +5920,34 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Core DBLM transaction/cursor regression `bin/run_tests 'dblm[1-20]' -v -e -b -c`: PASS 19/19.
 - `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
 - WASM/FLEditor browser validation was not run because `emcc` is unavailable. The full suite was not run.
+
+
+## Stage929 — DBLM WASM warning cleanup and cross-thread force audit
+
+- Guarded the wait-only monotonic clock helper and locals so Emscripten single-thread builds do not compile unused declarations. Emscripten pthread builds use `clock_gettime(CLOCK_MONOTONIC)` for timeout accounting.
+- Audited foreign-thread write `force`: LMDB `MDB_NOTLS` permits synchronized read-only transactions to span threads but does not transfer write-transaction ownership. Retained `dblm.mapGrow.force.thread_busy`; cooperative owner-thread cancellation is not a guaranteed force if the owner does not reach a safe point. A pinned writer actor would require a separate architecture change.
+- No new `storageStats()` fields were added because the current API already exposes map capacity, file length, page extent, reader metadata, and primary-DB statistics. Cross-process resize/adoption remains out of scope.
+
+### Stage929 validation results
+
+- `make rebuild-native CC=clang -j2`: PASS. The only compiler warning is the existing unused `excl` parameter in vendored LMDB.
+- Emscripten single-thread macro compile probe for `src/lib/flat_dblm_runtime.c`: PASS with no warnings. Emscripten pthread macro compile probe: PASS with no warnings. These are host Clang preprocessor/syntax probes, not a real `emcc` link/build.
+- `CC=clang bin/run_tests 'dblm[128]' -v -e -b -c`: PASS 1/1.
+- `CC=clang bin/run_tests 'dblm[124-130]' -v -e -b -c`: PASS 7/7.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- Full suite not run. Actual Emscripten build/browser validation not run because `emcc` is unavailable.
+
+
+## Stage930 — DBLM storage statistics percentages
+
+- Added `usedPercent` and `freePercent` to `dblm.storageStats()`, derived from the existing `usedBytes`, `freeMapBytes`, and `mapSize` snapshot without additional LMDB calls. Percentages are complementary and bounded to 0–100; both are `null` if `mapSize` is zero.
+- Added DBLM regression #131 and updated Native/FLEditor storage-stats examples, native API metadata, and DBLM documentation.
+
+### Stage930 validation results
+
+- `make rebuild-native CC=clang -j2`: PASS. The only compiler warning remains the pre-existing unused `excl` parameter in vendored LMDB (`mdb.c:6583`).
+- `CC=clang bin/run_tests 'dblm[131]' -v -e -b -c`: PASS 1/1.
+- `CC=clang bin/run_tests 'dblm[116-131]' -v -e -b -c`: PASS 16/16.
+- Native and FLEditor `26_storage_stats.fl` examples: compile PASS; Native example runtime PASS.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- Full suite not run. Actual Emscripten build/browser validation not run because `emcc` is unavailable in this environment.

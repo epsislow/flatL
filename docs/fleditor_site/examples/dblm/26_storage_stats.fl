@@ -12,6 +12,10 @@ use native dblm
   before.dataFileBytes > 0
   before.usedBytes > 0
   before.pageSize > 0
+  before.usedPercent >= 0
+  before.usedPercent <= 100
+  before.freePercent >= 0
+  before.freePercent <= 100
 
   dblm.indexRebuildStart(db, 'by_email')
   dblm.indexRebuildStep(db, 'by_email', 1)
@@ -24,6 +28,10 @@ use native dblm
   storage.usedBytes >= before.usedBytes
 
   dblm.indexRebuild(db, 'by_email')
+  io.outln('map used percent:')
+  io.outln(storage.usedPercent)
+  io.outln('map free percent:')
+  io.outln(storage.freePercent)
   io.outln('dblm-storage-stats-ok')
   dblm.close(db)
   OK

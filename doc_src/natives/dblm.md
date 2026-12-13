@@ -90,10 +90,12 @@ stats = dblm.storageStats(db)
 io.outln('map bytes: ', stats.mapSize)
 io.outln('allocated extent: ', stats.usedBytes)
 io.outln('remaining map: ', stats.freeMapBytes)
+io.outln('used: ', stats.usedPercent, '%')
+io.outln('free: ', stats.freePercent, '%')
 io.outln('page size: ', stats.pageSize)
 ```
 
-The result also includes `dataFileBytes` (the current `data.mdb` file length), `lastPage`, `lastTxnId`, `maxReaders`, `numReaders`, and primary-DB-only page/entry counters: `mainBranchPages`, `mainLeafPages`, `mainOverflowPages`, and `mainEntries`. The primary DBI also contains DBLM internal named-DBI descriptors, so `mainEntries` is not identical to the public record count returned by `dblm.count()`. `usedBytes` is `(lastPage + 1) * pageSize`, i.e. the LMDB data-file page extent estimate; it is **not** live key/value payload bytes or free-list-adjusted usage. `dataFileBytes` is the file's logical length, not filesystem-allocated disk blocks or available disk space. `freeMapBytes` is `max(mapSize - usedBytes, 0)`, the remaining extent within the configured map, not a guarantee that a transaction of that size can commit. These values are intended to distinguish actual data-file length, mapped capacity, and page extent from the online rebuild journal's logical `journalBytes`.
+The result also includes `usedPercent` and `freePercent`, plus `dataFileBytes` (the current `data.mdb` file length), `lastPage`, `lastTxnId`, `maxReaders`, `numReaders`, and primary-DB-only page/entry counters: `mainBranchPages`, `mainLeafPages`, `mainOverflowPages`, and `mainEntries`. The primary DBI also contains DBLM internal named-DBI descriptors, so `mainEntries` is not identical to the public record count returned by `dblm.count()`. `usedBytes` is `(lastPage + 1) * pageSize`, i.e. the LMDB data-file page extent estimate; it is **not** live key/value payload bytes or free-list-adjusted usage. `dataFileBytes` is the file's logical length, not filesystem-allocated disk blocks or available disk space. `freeMapBytes` is `max(mapSize - usedBytes, 0)`, the remaining extent within the configured map, not a guarantee that a transaction of that size can commit. `usedPercent` and `freePercent` are complementary percentages derived from `usedBytes` and `freeMapBytes` relative to `mapSize`; `usedPercent` is capped at 100% to match the clamped free-space value, and `freePercent` is 0% when the page extent reaches or exceeds the map. Both are `null` if `mapSize` is zero. They describe page-extent usage, not live payload occupancy. These values are intended to distinguish actual data-file length, mapped capacity, and page extent from the online rebuild journal's logical `journalBytes`.
 
 `MDB_MAP_FULL` remains a normal write-transaction failure. DBLM does not transparently retry a failed operation or explicit transaction. Use `dblm.mapGrow()` after the failed implicit write has returned (or after aborting an explicit transaction) to enlarge the current process mapping, then retry the application operation explicitly. DBLM never replays arbitrary user operations automatically.
 
@@ -118,7 +120,7 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | `dblm.has` | `dblm.has(db, key)` | BOOL | Test key existence. |
 | `dblm.count` | `dblm.count(db)` | NUMBER | Count all records in the default database. |
 | `dblm.sync` | `dblm.sync(db)` | BOOL | Force environment data to stable storage. |
-| `dblm.storageStats` | `dblm.storageStats(db)` | OBJECT | Report LMDB map capacity, data-file length, page extent, reader counts, and primary-DB page/entry statistics. |
+| `dblm.storageStats` | `dblm.storageStats(db)` | OBJECT | Report LMDB map capacity, data-file length, page extent and percentages, reader counts, and primary-DB page/entry statistics. |
 | `dblm.resizeState` | `dblm.resizeState(db)` | OBJECT | Return the latest resize lifecycle snapshot without waiting. |
 | `dblm.waitResize` | `dblm.waitResize(db, timeoutMs?)` | OBJECT | Park the calling task until the active resize finishes or the timeout expires. |
 | `dblm.mapGrow` | `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)` | BOOL | Grow the process-local map using `noActivity`, reserved `force`, or `wait` transaction policy. |

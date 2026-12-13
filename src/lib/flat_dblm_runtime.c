@@ -1710,17 +1710,17 @@ static int dblm_force_abort_env_transactions(int global_index, char *err, size_t
     return rc;
 }
 
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 static uint64_t dblm_monotonic_ms(void) {
 #if defined(_WIN32)
     return (uint64_t)GetTickCount64();
-#elif defined(__EMSCRIPTEN__)
-    return 0;
 #else
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (uint64_t)now.tv_sec * UINT64_C(1000) + (uint64_t)now.tv_nsec / UINT64_C(1000000);
 #endif
 }
+#endif
 
 static int dblm_task_owns_active_txn(FlatDblmRuntime *rt, int global_index,
                                      uint64_t task_id) {
@@ -1746,8 +1746,11 @@ static int dblm_map_grow_impl(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id
                               char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
     MDB_envinfo info;
+    int slot, global_index, rc;
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
     uint64_t started_ms = 0;
-    int slot, global_index, rc, wait_rc;
+    int wait_rc;
+#endif
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!global || !new_map_size || new_map_size > (uint64_t)SIZE_MAX ||
         (uint64_t)(mdb_size_t)new_map_size != new_map_size || mode > 2 ||

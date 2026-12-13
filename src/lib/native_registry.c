@@ -578,7 +578,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "delPrefixKeys", "dblm.delPrefixKeys(db, prefix) -> NUMBER deleted"),
     META_SIG("dblm", "clear", "dblm.clear(db) -> NUMBER deleted; keeps index definitions"),
     META_SIG("dblm", "reset", "dblm.reset(db) -> BOOL; removes all records and index definitions"),
-    META_SIG("dblm", "storageStats", "dblm.storageStats(db) -> {mapSize,usedBytes,freeMapBytes,pageSize,lastPage,lastTxnId,maxReaders,numReaders,mainBranchPages,mainLeafPages,mainOverflowPages,mainEntries}"),
+    META_SIG("dblm", "storageStats", "dblm.storageStats(db) -> {mapSize,dataFileBytes,usedBytes,freeMapBytes,usedPercent,freePercent,pageSize,lastPage,lastTxnId,maxReaders,numReaders,mainBranchPages,mainLeafPages,mainOverflowPages,mainEntries}"),
     META_SIG("dblm", "mapGrow", "dblm.mapGrow(db, newMapSize, mode?, timeoutMs?) -> BOOL; grow the process-local LMDB map"),
     META_SIG("dblm", "resizeState", "dblm.resizeState(db) -> {resizeId,mode,status,oldMapSize,newMapSize,errMsg}"),
     META_SIG("dblm", "waitResize", "dblm.waitResize(db, timeoutMs?) -> {resizeId,mode,status,oldMapSize,newMapSize,errMsg}; parks the calling task until the active resize finishes or timeout"),

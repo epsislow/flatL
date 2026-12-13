@@ -1,0 +1,19 @@
+use native dblm
+#main
+  db = dblm.open('storage-stats-percent.lmdb', {mapSize: 16777216})
+  dblm.reset(db)
+  stats = dblm.storageStats(db)
+  stats.mapSize > 0
+  stats.usedPercent >= 0
+  stats.usedPercent <= 100
+  stats.freePercent >= 0
+  stats.freePercent <= 100
+  stats.usedPercent > 0
+  stats.freePercent < 100
+  dblm.set(db, 'alpha', 'one')
+  after = dblm.storageStats(db)
+  after.usedPercent >= 0
+  after.freePercent >= 0
+  io.outln('dblm-storage-stats-percent-ok')
+  dblm.close(db)
+  OK

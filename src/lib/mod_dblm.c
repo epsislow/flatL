@@ -377,18 +377,19 @@ int flat_native_dblm_sync(FlatNativeCtx *ctx) {
 }
 
 int flat_native_dblm_storage_stats(FlatNativeCtx *ctx) {
-    static const char *const key_names[13] = {
+    static const char *const key_names[15] = {
         "mapSize", "dataFileBytes", "usedBytes", "freeMapBytes", "pageSize", "lastPage",
         "lastTxnId", "maxReaders", "numReaders", "mainBranchPages",
-        "mainLeafPages", "mainOverflowPages", "mainEntries"
+        "mainLeafPages", "mainOverflowPages", "mainEntries", "usedPercent", "freePercent"
     };
-    char keys[13][FLAT_OBJ_KEY_MAX + 1] = {{0}};
-    FlatValue values[13];
+    char keys[15][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    FlatValue values[15];
     FlatDblmStorageStats stats;
     uint32_t id, object_id;
     int code = 0;
     size_t i;
     uint64_t numbers[13];
+    double used_percent, free_percent;
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
     if (dblm_parse_single_id(ctx, &id, "storageStats") != 0) return -1;
@@ -408,9 +409,22 @@ int flat_native_dblm_storage_stats(FlatNativeCtx *ctx) {
         if (flat_value_set_number(&values[i], (double)numbers[i]) != 0)
             return dblm_fail(ctx, "dblm.storageStats.value");
     }
+    snprintf(keys[13], sizeof keys[13], "%s", key_names[13]);
+    snprintf(keys[14], sizeof keys[14], "%s", key_names[14]);
+    if (stats.map_size == 0) {
+        flat_value_set_null(&values[13]);
+        flat_value_set_null(&values[14]);
+    } else {
+        /* Match freeMapBytes' clamp so percentages stay in [0,100]. */
+        free_percent = ((double)stats.free_map_bytes * 100.0) / (double)stats.map_size;
+        used_percent = 100.0 - free_percent;
+        if (flat_value_set_number(&values[13], used_percent) != 0 ||
+            flat_value_set_number(&values[14], free_percent) != 0)
+            return dblm_fail(ctx, "dblm.storageStats.value");
+    }
     if (flat_obj_build(ctx->coll, ctx->pool,
                        (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
-                       values, 13, &object_id) != 0)
+                       values, 15, &object_id) != 0)
         return dblm_fail(ctx, "dblm.storageStats.object");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_object(ctx->out, object_id);

@@ -451,3 +451,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage927 — DBLM fully qualified resize event names](stage927-dblm-qualified-resize-event-names.md): uses `resize.started`, `resize.finished`, and `resize.error` as event names while retaining the short lifecycle `status` values in the shared payload.
 
 - [Stage928 — DBLM scheduler-native waitResize](stage928-dblm-scheduler-native-wait-resize.md): adds a scheduler-parked DBLM resize wait with timeout, generation-scoped wakeup, lost-wakeup protection, and no worker-thread blocking or polling.
+
+- [Stage929 — DBLM WASM warning cleanup and cross-thread force audit](stage929-dblm-wasm-warning-and-force-writer-audit.md): removes Emscripten single-thread unused wait-path warnings and records why foreign-thread LMDB write transactions must continue to be rejected by `mapGrow(force)`.
+
+- [Stage930 — DBLM storage statistics percentages](stage930-dblm-storage-stats-percentages.md): adds complementary `usedPercent` and `freePercent` fields derived from the existing LMDB map-capacity snapshot.
