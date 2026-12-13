@@ -16,7 +16,7 @@ The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` modu
 
 Opens an LMDB environment and returns a numeric handle. `path` identifies an **environment directory**, not a SQLite-style database file. The directory is created when it does not exist. The default LMDB database (`MDB_dbi` 0) is used by this first API slice. `:memory:` is not supported by LMDB.
 
-The optional second argument is an options object. Supported properties are `mapSize`, `queryMaxCandidates`, and `queryMaxBytes`:
+The optional second argument is an options object. Supported properties are `mapSize`, `queryMaxCandidates`, `queryMaxBytes`, `rebuildJournalMaxEntries`, and `rebuildJournalMaxBytes`:
 
 ```flat
 use native dblm
@@ -24,7 +24,9 @@ use native dblm
   db = dblm.open('inventory.lmdb', {
     mapSize: 268435456,
     queryMaxCandidates: 1048576,
-    queryMaxBytes: 134217728
+    queryMaxBytes: 134217728,
+    rebuildJournalMaxEntries: 262144,
+    rebuildJournalMaxBytes: 67108864
   })
   dblm.close(db)
   OK
@@ -33,15 +35,16 @@ use native dblm
 - `mapSize` requests an LMDB memory-map capacity in **bytes** (the example is 256 MiB); it is not a filesystem quota. If omitted, a new environment uses LMDB's default and an existing environment uses its persisted map size. A request smaller than the environment's current map size is rejected rather than shrinking it.
 - `queryMaxCandidates` sets the maximum number of primary-key candidates materialized by indexed intersection/union planning. The default is **262,144**.
 - `queryMaxBytes` sets the byte budget for query-planner candidate materialization, including candidate descriptors, packed primary-key storage, membership structures, and temporary sort storage. The default is **64 MiB**. It is a per-query working-memory budget, not a database-size limit.
+- `rebuildJournalMaxEntries` sets the maximum distinct primary keys retained by each active online rebuild journal. `rebuildJournalMaxBytes` sets its maximum logical encoded bytes (primary-key bytes plus journal-value bytes). Both default to **0 (unlimited)** to preserve existing behavior. These are per-index-rebuild limits, not aggregate limits across all indexes or LMDB physical page quotas.
 
-All supplied values must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. Unknown properties, non-object options, zero, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
+`mapSize`, `queryMaxCandidates`, and `queryMaxBytes` must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. The two rebuild journal limits accept non-negative exactly representable integers; zero disables that limit. Unknown properties, non-object options, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
 
 The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL` in this API version.
 
 Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy` rather than remapping memory while other handles may be using it. Close all handles and reopen to request a larger capacity.
-Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Close all handles before reopening with different query limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
+Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. Close all handles before reopening with different limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
-See `examples/dblm/22_map_size_options.fl` and the mirrored FLEditor example.
+See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, and the mirrored FLEditor examples.
 
 ### `dblm.close(db)`
 
@@ -250,9 +253,11 @@ Stage880 added a persistent catalog for opt-in JSON-path index definitions. Stag
 
 When the shadow is caught up and validated, the catalog is atomically switched to the new physical DBI. Readers using an older LMDB snapshot continue resolving the old physical index; new readers resolve the published index. `indexRebuildStatus` is read-only and can be called with a DB handle or explicit transaction handle; transaction handles report the state visible in that LMDB snapshot. With no pending rebuild, an existing READY index reports `{state: "READY", rebuilding: false, progress: 100}`. A missing logical index reports `NOT_FOUND`; a defined but not-yet-built index returns `dblm.index.not_ready`; a rebuild recovered at environment open reports `PAUSED`. Opening the environment discovers and preserves incomplete work but does not execute batches. `indexRebuildStart` explicitly resumes it.
 
+The rebuild status exposes exact logical journal telemetry; see DBLM test #111 and `examples/dblm/24_rebuild_journal_telemetry.fl` for the latest-value-wins accounting behavior. Configured limits are enforced before active-index or primary-record mutation. If a proposed write/delete would exceed either limit, the operation fails with `dblm.rebuild.journal_limit`; no journal entry is dropped, the active READY index remains unchanged, and the caller may continue using an explicit transaction because the rejected operation has not modified it. Limits apply to each logical index rebuild independently. The journal counters are persisted with rebuild metadata and updated transactionally, so ordinary write checks are O(1) rather than scanning the full journal. Legacy in-progress rebuild metadata is upgraded by calculating its current journal counters in the transaction before its next metadata write.
+
 `indexRebuildStop` removes an active rebuild's temporary stores. `indexRebuildDrop` removes any incomplete rebuild, including one in `PAUSED` state after restart. Both preserve the active READY index and return false when there is no eligible rebuild. `indexRebuild` preserves its synchronous BOOL contract: it creates or resumes an online rebuild and repeatedly advances it to completion. `indexBuild` remains idempotent and does not rebuild an already READY index. Schema operations reject a same-thread active explicit writer with `dblm.index.write_active`.
 
-The status object contains `state`, `rebuilding`, `processed`, `total`, `progress`, and `done`. `state` is one of `READY`, `BUILDING`, `PAUSED`, or `NOT_FOUND`. `processed` counts primary records scanned; `total` is the record-count estimate captured at Start; `progress` is an integer percentage capped at 99 until atomic publication, then 100. `done` is true for READY and for a Step result that just completed publication. `Stop` is for an active BUILDING operation; `Drop` also accepts PAUSED work. Both are idempotent and return false when there is nothing eligible to remove.
+The status object contains `state`, `rebuilding`, `processed`, `total`, `progress`, `done`, `journalEntries`, and `journalBytes`. `state` is one of `READY`, `BUILDING`, `PAUSED`, or `NOT_FOUND`. `processed` counts primary records scanned; `total` is the record-count estimate captured at Start; `progress` is an integer percentage capped at 99 until atomic publication, then 100. `done` is true for READY and for a Step result that just completed publication. `journalEntries` is the number of primary keys currently represented in the rebuild delta journal. `journalBytes` is the exact logical encoded footprint of those entries (primary-key bytes plus journal-value bytes); it excludes LMDB page and allocator overhead. Both telemetry fields are zero when no rebuild is pending. Status reads these values from the selected LMDB snapshot. New-format rebuild metadata provides O(1) status reads; legacy in-progress metadata is counted by scanning the delta DB until it is upgraded. Repeated writes to one primary key replace its journal value and do not increase `journalEntries`; a delete is represented by a one-byte tombstone until replay. `Stop` is for an active BUILDING operation; `Drop` also accepts PAUSED work. Both are idempotent and return false when there is nothing eligible to remove.
 
 The catalog supports up to 32 definitions. Names are 1–48 ASCII characters from `[A-Za-z0-9_-]`. Paths are dot-separated property segments using the same character set, with each segment 1–127 characters and a total path length up to 256 characters. Empty segments and leading/trailing dots are rejected. The optional `unique` argument must be BOOL.
 

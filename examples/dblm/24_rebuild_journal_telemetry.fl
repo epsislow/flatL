@@ -1,0 +1,52 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'r1', '{"email":"one"}')
+  dblm.set(db, 'r2', '{"email":"two"}')
+  dblm.set(db, 'r3', '{"email":"three"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+
+  dblm.set(db, 'r1', '{"email":"one-new"}')
+  dblm.set(db, 'r1', '{"email":"one-final"}')
+  dblm.set(db, 'r2', '{"email":"two-new"}')
+  dblm.del(db, 'r3')
+
+  status = dblm.indexRebuildStatus(db, 'by_email')
+  status.state == 'BUILDING'
+  status.journalEntries == 3
+  status.journalBytes > 6
+
+  dblm.set(db, 'r2', '{"email":"two-final-value"}')
+  replaced = dblm.indexRebuildStatus(db, 'by_email')
+  replaced.journalEntries == 3
+  replaced.journalBytes > status.journalBytes
+
+  scan_tail = dblm.indexRebuildStep(db, 'by_email', 10)
+  step = dblm.indexRebuildStep(db, 'by_email', 1)
+  after_one = dblm.indexRebuildStatus(db, 'by_email')
+  after_one.journalEntries == 2
+  after_one.journalBytes < replaced.journalBytes
+  dblm.indexRebuild(db, 'by_email')
+  complete = dblm.indexRebuildStatus(db, 'by_email')
+  complete.state == 'READY'
+  complete.journalEntries == 0
+  complete.journalBytes == 0
+  found = dblm.indexLookup(db, 'by_email', 'one-final')
+  list.len(found) == 1
+  list.get(found, 0) == 'r1'
+  found_two = dblm.indexLookup(db, 'by_email', 'two-final-value')
+  list.len(found_two) == 1
+  list.get(found_two, 0) == 'r2'
+  found_three = dblm.indexLookup(db, 'by_email', 'three')
+  list.len(found_three) == 0
+  check = dblm.indexCheck(db, 'by_email')
+  check.valid == true
+
+  io.outln('dblm-rebuild-journal-telemetry-ok')
+  dblm.close(db)
+  OK

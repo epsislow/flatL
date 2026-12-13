@@ -130,7 +130,7 @@ The terms below distinguish:
 ### P1 — close budget inconsistencies and expose storage amplification
 
 3. Apply a common byte-budgeted candidate collector to legacy intersection and OR-union, or route them through the linear planner's bounded execution path.
-4. Add rebuild telemetry for source/shadow/delta bytes, delta entry count, and batch duration. Then design a safe policy for excessive journal growth (pause/backpressure/restart), not silent truncation.
+4. Stage920 added exact logical delta-journal bytes and entry count to rebuild status; Stage921 added optional per-rebuild `rebuildJournalMaxEntries` / `rebuildJournalMaxBytes` limits with atomic write rejection. Source/shadow/delta physical page usage and batch duration remain unmeasured; aggregate budgets and physical map-full recovery are still separate concerns. Never silently truncate a journal.
 5. Add a configurable or at least explicit per-document JSON_QUERY byte limit, or remove the extra source copy while preserving safe parser ownership.
 6. Add transaction/snapshot age diagnostics. Do not forcibly expire transactions because that would break snapshot semantics.
 

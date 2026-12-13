@@ -5781,3 +5781,22 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Added tests #91 and #92 for nested AND/OR linear plans, selector isolation, index consistency, residual predicates, and unsupported-OR primary-scan fallback.
 - Validation: Native `bin/flvm` rebuild passed; focused DBLM tests `dblm[71,84-92]` passed 10/10; `make -s docs jwt=0 tls=0` passed and generated 89 documentation sections. The broader suite and WASM build were not run.
 - See [Stage908 plan](stage908-dblm-planner-aware-bulk-delete.md).
+
+## Stage920 — DBLM online rebuild journal telemetry
+
+- Extended `dblm.indexRebuildStatus()` and `dblm.indexRebuildStep()` status objects with `journalEntries` and `journalBytes`.
+- `journalEntries` counts distinct primary keys in the active rebuild's delta DBI. `journalBytes` is the exact logical encoded footprint (primary-key bytes plus journal-value bytes, including update/delete markers), not an estimate of LMDB page or filesystem usage.
+- Stage920 initially computed telemetry by scanning the delta DBI. Stage921 persisted the exact counters in rebuild metadata v2, so new-format status reads are O(1); old v1 metadata is scanned once when resumed/upgraded.
+- Repeated writes to the same primary key replace its journal value; deletes remain one-byte tombstones until replay. No journal entry is discarded and no write-pressure limit is introduced in this measurement stage.
+- Added DBLM test #111 and matching Native/FLEditor example `24_rebuild_journal_telemetry.fl`. Updated native DBLM docs, generated docs, Stage915 audit follow-up, and the roadmap.
+- Validation: `gcc -std=c11 -D_GNU_SOURCE -Iinclude -Iexternal/lmdb/liblmdb -fsyntax-only src/lib/mod_dblm.c src/lib/flat_dblm_runtime.c` passed; `make -j2 flvm`, `make -j2 flc`, and `make -j2 tools` passed; focused `dblm[111]` passed; `dblm[73,83,90,104-111]` passed 11/11; `make docs` and `node --check docs/doc_site/js/doc-data.js` passed. Full suite and WASM/browser validation were not run; `emcc` availability was not established in this stage.
+- Stage921 follow-up: persisted journal counters and optional per-rebuild entry/byte caps now provide synchronous lossless write rejection. Physical LMDB page/storage amplification, aggregate multi-index budgets, and map-full recovery remain separate work.
+
+## Stage921 — DBLM bounded online rebuild journal
+
+- Added `rebuildJournalMaxEntries` and `rebuildJournalMaxBytes` to `dblm.open(path, options?)`. Both default to `0` (unlimited) to retain compatibility; explicit limits are environment-wide and must match across shared handles.
+- Added transactionally persisted journal counters in rebuild metadata v2, with backward decoding and lazy accounting upgrade for v1 in-progress rebuilds.
+- Writes/deletes preflight all affected pending rebuild journals before mutating active indexes or primary records. Over-limit operations fail with `dblm.rebuild.journal_limit`; no journal entry is dropped, and the rejected operation leaves an explicit transaction unchanged.
+- Latest-value-wins replacement is accounted by subtracting the previous delta footprint and adding the new encoded value; delete tombstones are counted. Replay refreshes the counters atomically with its batch.
+- Added tests #112–115 and `examples/dblm/25_rebuild_journal_limits.fl` plus FLEditor mirror. Updated native docs, FLEditor example index, Stage915 audit follow-up and roadmap.
+- Validation: `make -j2 tools` passed; `gcc -std=c11 -D_GNU_SOURCE -Iinclude -Iexternal/lmdb/liblmdb -fsyntax-only src/lib/mod_dblm.c src/lib/flat_dblm_runtime.c test/cases/dblm/078_registry_concurrent_first_open/dblm_registry_concurrency_test.c` passed; `bin/run_tests 'dblm[73,83,90,104-115]' -v -e -b -c` passed 15/15; `bin/run_tests 'dblm[78]' -v -e -b -c` passed 1/1; final focused `dblm[112-115]` passed 4/4; `make docs` and `node --check docs/doc_site/js/doc-data.js` passed; `examples/dblm/25_rebuild_journal_limits.fl` compiled and ran successfully. Full suite and WASM/browser validation were not run; `emcc` availability was not established.

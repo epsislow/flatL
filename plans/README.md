@@ -437,3 +437,6 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage906 — DBLM EXPLAIN ANALYZE](stage906-dblm-explain-analyze.md): adds a JSON-only execution analysis API with per-operation actual candidate counts and query execution metrics.
 
 - [Stage919 — DBLM configurable query candidate budgets](stage919-dblm-configurable-query-budgets.md): exposes the existing 262,144 candidate and 64 MiB planner budgets through `dblm.open` options, applies them consistently to linear/legacy intersection and union planning, and enforces shared-environment compatibility.
+
+- [Stage920 — DBLM online rebuild journal telemetry](stage920-dblm-online-rebuild-journal-telemetry.md): exposes exact per-rebuild delta journal entry and logical-byte telemetry.
+- [Stage921 — DBLM bounded online rebuild journal](stage921-dblm-bounded-online-rebuild-journal.md): adds optional per-index journal entry/byte caps with preflight rejection before primary or active-index mutation.

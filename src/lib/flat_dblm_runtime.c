@@ -29,8 +29,10 @@
 #define FLAT_DBLM_INDEX_DBI_PREFIX "__flat_dblm_idx_"
 #define FLAT_DBLM_INDEX_DBI_PREFIX_LEN (sizeof(FLAT_DBLM_INDEX_DBI_PREFIX) - 1)
 
-#define FLAT_DBLM_REBUILD_META_VERSION 1u
-#define FLAT_DBLM_REBUILD_META_HEADER 31u
+#define FLAT_DBLM_REBUILD_META_VERSION 2u
+#define FLAT_DBLM_REBUILD_META_V1_HEADER 31u
+#define FLAT_DBLM_REBUILD_META_HEADER 47u
+#define DBLM_ERR_REBUILD_JOURNAL_LIMIT (-10001)
 #define FLAT_DBLM_REBUILD_PHASE_SCAN 1u
 #define FLAT_DBLM_REBUILD_PHASE_REPLAY 2u
 #define FLAT_DBLM_REBUILD_PHASE_VALIDATE 3u
@@ -54,6 +56,8 @@ typedef struct FlatDblmGlobalEnv {
     uint64_t requested_map_size;
     uint64_t query_max_candidates;
     uint64_t query_max_bytes;
+    uint64_t rebuild_journal_max_entries;
+    uint64_t rebuild_journal_max_bytes;
     int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
     FlatDblmThreadId writer_thread;
@@ -669,6 +673,7 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
 
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
                    uint64_t query_max_candidates, uint64_t query_max_bytes,
+                   uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
                    uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
     char canonical[FLAT_DBLM_PATH_MAX];
     int local_slot = -1, global_index = -1, free_global, i, rc = 0, reserved = 0;
@@ -710,9 +715,15 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
                 global_index = i;
                 if (g->state == 2) {
                     if (g->query_max_candidates != query_max_candidates ||
-                        g->query_max_bytes != query_max_bytes) {
+                        g->query_max_bytes != query_max_bytes ||
+                        g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
+                        g->rebuild_journal_max_bytes != rebuild_journal_max_bytes) {
+                        int journal_mismatch =
+                            g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
+                            g->rebuild_journal_max_bytes != rebuild_journal_max_bytes;
                         dblm_unlock();
-                        if (err && err_sz) snprintf(err, err_sz, "dblm.open.query_limits_busy");
+                        if (err && err_sz) snprintf(err, err_sz, "%s",
+                            journal_mismatch ? "dblm.open.rebuild_journal_limits_busy" : "dblm.open.query_limits_busy");
                         return -1;
                     }
                     if (requested_map_size) {
@@ -912,6 +923,8 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
         g->requested_map_size = requested_map_size;
         g->query_max_candidates = query_max_candidates;
         g->query_max_bytes = query_max_bytes;
+        g->rebuild_journal_max_entries = rebuild_journal_max_entries;
+        g->rebuild_journal_max_bytes = rebuild_journal_max_bytes;
         g->refs = 1; g->state = 2;
         (void)flat_cond_broadcast(&flat_dblm_global_cond);
     }
@@ -1045,9 +1058,10 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
 fail_txn:
     if (!explicit_txn && txn) mdb_txn_abort(txn);
 fail:
-    dblm_error(err, err_sz, "set", rc);
+    if (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT) { if (err && err_sz) snprintf(err, err_sz, "dblm.rebuild.journal_limit"); }
+    else dblm_error(err, err_sz, "set", rc);
     if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
-    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (out_lmdb_code) *out_lmdb_code = rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT ? 0 : rc;
     return -1;
 }
 
@@ -1142,8 +1156,9 @@ int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
 fail_txn:
     if (!explicit_txn && txn) mdb_txn_abort(txn);
 fail:
-    dblm_error(err, err_sz, "del", rc);
-    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT) { if (err && err_sz) snprintf(err, err_sz, "dblm.rebuild.journal_limit"); }
+    else dblm_error(err, err_sz, "del", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT ? 0 : rc;
     return -1;
 }
 
@@ -1352,6 +1367,9 @@ typedef struct DblmRebuildMeta {
     uint64_t generation;
     uint64_t processed;
     uint64_t total;
+    uint64_t journal_entries;
+    uint64_t journal_bytes;
+    int journal_stats_valid;
     const unsigned char *cursor;
     uint32_t cursor_len;
 } DblmRebuildMeta;
@@ -1370,19 +1388,29 @@ static uint32_t dblm_u32_decode(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 static int dblm_rebuild_meta_decode(const MDB_val *value, DblmRebuildMeta *meta) {
-    const unsigned char *p;
-    if (!value || !meta || value->mv_size < FLAT_DBLM_REBUILD_META_HEADER) return -1;
+    const unsigned char *p; size_t header;
+    if (!value || !meta || value->mv_size < FLAT_DBLM_REBUILD_META_V1_HEADER) return -1;
     p = (const unsigned char *)value->mv_data;
-    if (p[0] != FLAT_DBLM_REBUILD_META_VERSION ||
+    if ((p[0] != 1u && p[0] != FLAT_DBLM_REBUILD_META_VERSION) ||
         p[1] < FLAT_DBLM_REBUILD_PHASE_SCAN || p[1] > FLAT_DBLM_REBUILD_PHASE_PUBLISH ||
         (p[2] != FLAT_DBLM_REBUILD_LIFE_BUILDING && p[2] != FLAT_DBLM_REBUILD_LIFE_PAUSED)) return -1;
+    header = p[0] == 1u ? FLAT_DBLM_REBUILD_META_V1_HEADER : FLAT_DBLM_REBUILD_META_HEADER;
+    if (value->mv_size < header) return -1;
     meta->phase = p[1]; meta->life = p[2];
     meta->generation = dblm_u64_decode(p + 3);
     meta->processed = dblm_u64_decode(p + 11);
     meta->total = dblm_u64_decode(p + 19);
-    meta->cursor_len = dblm_u32_decode(p + 27);
-    if (meta->cursor_len != value->mv_size - FLAT_DBLM_REBUILD_META_HEADER) return -1;
-    meta->cursor = p + FLAT_DBLM_REBUILD_META_HEADER;
+    if (p[0] == 1u) {
+        meta->journal_entries = 0; meta->journal_bytes = 0; meta->journal_stats_valid = 0;
+        meta->cursor_len = dblm_u32_decode(p + 27);
+    } else {
+        meta->journal_entries = dblm_u64_decode(p + 27);
+        meta->journal_bytes = dblm_u64_decode(p + 35);
+        meta->journal_stats_valid = 1;
+        meta->cursor_len = dblm_u32_decode(p + 43);
+    }
+    if (meta->cursor_len != value->mv_size - header) return -1;
+    meta->cursor = p + header;
     return meta->generation ? 0 : -1;
 }
 static unsigned char *dblm_rebuild_meta_encode(const DblmRebuildMeta *meta, size_t *out_len) {
@@ -1397,7 +1425,9 @@ static unsigned char *dblm_rebuild_meta_encode(const DblmRebuildMeta *meta, size
     dblm_u64_encode(p + 3, meta->generation);
     dblm_u64_encode(p + 11, meta->processed);
     dblm_u64_encode(p + 19, meta->total);
-    dblm_u32_encode(p + 27, meta->cursor_len);
+    dblm_u64_encode(p + 27, meta->journal_entries);
+    dblm_u64_encode(p + 35, meta->journal_bytes);
+    dblm_u32_encode(p + 43, meta->cursor_len);
     if (meta->cursor_len) memcpy(p + FLAT_DBLM_REBUILD_META_HEADER, meta->cursor, meta->cursor_len);
     *out_len = n; return p;
 }
@@ -1438,15 +1468,91 @@ static int dblm_rebuild_open_dbs(MDB_txn *txn, const DblmRebuildMeta *meta,
     if (rc == 0) rc = mdb_dbi_open(txn, dn, 0, delta);
     return rc;
 }
+/* Exact logical delta-journal footprint in the selected LMDB snapshot.
+ * Bytes count encoded primary-key bytes plus encoded journal-value bytes;
+ * this deliberately excludes LMDB page/branch/overflow-page overhead. */
+static int dblm_rebuild_journal_stats(MDB_txn *txn, MDB_dbi delta,
+                                      uint64_t *out_entries, uint64_t *out_bytes) {
+    MDB_cursor *cursor = NULL; MDB_val k, v;
+    uint64_t entries = 0, bytes = 0;
+    int rc;
+    if (!out_entries || !out_bytes) return EINVAL;
+    rc = mdb_cursor_open(txn, delta, &cursor);
+    if (rc != 0) return rc;
+    rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+    while (rc == 0) {
+        uint64_t item_bytes = (uint64_t)k.mv_size + (uint64_t)v.mv_size;
+        if (entries == UINT64_MAX || UINT64_MAX - bytes < item_bytes) {
+            rc = MDB_BAD_VALSIZE;
+            break;
+        }
+        entries++;
+        bytes += item_bytes;
+        rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+    }
+    mdb_cursor_close(cursor);
+    if (rc != MDB_NOTFOUND && rc != 0) return rc;
+    *out_entries = entries;
+    *out_bytes = bytes;
+    return 0;
+}
+
+static int dblm_rebuild_journal_ensure_stats(MDB_txn *txn, MDB_dbi delta,
+                                               DblmRebuildMeta *meta) {
+    int rc;
+    if (meta->journal_stats_valid) return 0;
+    rc = dblm_rebuild_journal_stats(txn, delta, &meta->journal_entries, &meta->journal_bytes);
+    if (rc == 0) meta->journal_stats_valid = 1;
+    return rc;
+}
+
+static int dblm_rebuild_journal_check_limit(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                            const char *index_name, size_t index_name_len,
+                                            const void *primary_key, size_t primary_len,
+                                            const void *new_value, size_t new_len) {
+    DblmRebuildMeta meta; MDB_dbi shadow, source, delta; MDB_val k, old;
+    uint64_t entries, bytes, old_bytes = 0, new_bytes;
+    int found = 0, rc, has_old = 0;
+    rc = dblm_rebuild_meta_get(txn, global, index_name, index_name_len, &meta, &found);
+    if (rc != 0 || !found) return rc;
+    rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+    if (rc != 0) return rc;
+    rc = dblm_rebuild_journal_ensure_stats(txn, delta, &meta);
+    if (rc != 0) return rc;
+    k.mv_data = (void *)primary_key; k.mv_size = primary_len;
+    rc = mdb_get(txn, delta, &k, &old);
+    if (rc == 0) { has_old = 1; old_bytes = (uint64_t)primary_len + (uint64_t)old.mv_size; }
+    else if (rc != MDB_NOTFOUND) return rc;
+    entries = meta.journal_entries;
+    bytes = meta.journal_bytes;
+    if (has_old) {
+        if (bytes < old_bytes) return MDB_BAD_VALSIZE;
+        bytes -= old_bytes;
+    } else {
+        if (entries == UINT64_MAX) return MDB_BAD_VALSIZE;
+        entries++;
+    }
+    new_bytes = (uint64_t)primary_len + (new_value ? (uint64_t)new_len + 1u : 1u);
+    if (UINT64_MAX - bytes < new_bytes) return MDB_BAD_VALSIZE;
+    bytes += new_bytes;
+    if ((global->rebuild_journal_max_entries && entries > global->rebuild_journal_max_entries) ||
+        (global->rebuild_journal_max_bytes && bytes > global->rebuild_journal_max_bytes))
+        return DBLM_ERR_REBUILD_JOURNAL_LIMIT;
+    return 0;
+}
+
 static int dblm_rebuild_journal_update(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                       const char *index_name, size_t index_name_len,
                                       const void *primary_key, size_t primary_len,
                                       const void *new_value, size_t new_len) {
-    DblmRebuildMeta meta; MDB_dbi shadow, source, delta; MDB_val k, v;
-    unsigned char *record = NULL; size_t record_len; int found = 0, rc;
+    DblmRebuildMeta meta; MDB_dbi shadow, source, delta; MDB_val k, v, old;
+    unsigned char *record = NULL; size_t record_len; uint64_t old_bytes = 0, new_bytes;
+    int found = 0, rc, has_old = 0;
     rc = dblm_rebuild_meta_get(txn, global, index_name, index_name_len, &meta, &found);
     if (rc != 0 || !found) return rc;
     rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+    if (rc != 0) return rc;
+    rc = dblm_rebuild_journal_ensure_stats(txn, delta, &meta);
     if (rc != 0) return rc;
     record_len = new_value ? new_len + 1 : 1;
     record = (unsigned char *)malloc(record_len);
@@ -1454,9 +1560,24 @@ static int dblm_rebuild_journal_update(MDB_txn *txn, FlatDblmGlobalEnv *global,
     record[0] = new_value ? 1 : 0;
     if (new_value && new_len) memcpy(record + 1, new_value, new_len);
     k.mv_data = (void *)primary_key; k.mv_size = primary_len;
+    rc = mdb_get(txn, delta, &k, &old);
+    if (rc == 0) { has_old = 1; old_bytes = (uint64_t)primary_len + (uint64_t)old.mv_size; }
+    else if (rc != MDB_NOTFOUND) { free(record); return rc; }
+    if (has_old) {
+        if (meta.journal_bytes < old_bytes) { free(record); return MDB_BAD_VALSIZE; }
+        meta.journal_bytes -= old_bytes;
+    } else {
+        if (meta.journal_entries == UINT64_MAX) { free(record); return MDB_BAD_VALSIZE; }
+        meta.journal_entries++;
+    }
+    new_bytes = (uint64_t)primary_len + (uint64_t)record_len;
+    if (UINT64_MAX - meta.journal_bytes < new_bytes) { free(record); return MDB_BAD_VALSIZE; }
+    meta.journal_bytes += new_bytes;
+    meta.journal_stats_valid = 1;
     v.mv_data = record; v.mv_size = record_len;
     rc = mdb_put(txn, delta, &k, &v, 0);
     free(record);
+    if (rc == 0) rc = dblm_rebuild_meta_put(txn, global, index_name, index_name_len, &meta);
     return rc;
 }
 
@@ -1690,6 +1811,14 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
             } else if (rc == MDB_NOTFOUND) rc = 0; else goto done;
         }
     }
+    /* Preflight every pending rebuild before mutating active indexes or the
+     * primary record. This keeps a limit rejection operation-atomic even
+     * inside an explicit caller-owned LMDB transaction. */
+    for (i = 0; i < count; ++i) if (defs[i].ready) {
+        rc = dblm_rebuild_journal_check_limit(txn, global, defs[i].name, strlen(defs[i].name),
+                                              primary_key, primary_len, new_value, new_len);
+        if (rc != 0) goto done;
+    }
     for (i = 0; i < count; ++i) if (defs[i].ready)
         for (j = 0; j < old_sets[i].count; ++j) {
             rc = dblm_index_remove(txn, dbis[i], defs[i].unique, old_sets[i].keys[j], old_sets[i].lens[j], primary_key, primary_len);
@@ -1906,6 +2035,8 @@ int flat_dblm_index_rebuild_start(FlatDblmRuntime *rt, uint32_t id,
     if (found) {
         rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
         if (rc != 0) goto fail;
+        rc = dblm_rebuild_journal_ensure_stats(txn, delta, &meta);
+        if (rc != 0) goto fail;
         meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
         rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
         if (rc != 0) goto fail;
@@ -1938,6 +2069,7 @@ int flat_dblm_index_rebuild_start(FlatDblmRuntime *rt, uint32_t id,
     meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
     meta.generation = generation;
     meta.total = total_records;
+    meta.journal_stats_valid = 1;
     rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
     if (rc != 0) goto fail;
     rc = mdb_txn_commit(txn); txn = NULL;
@@ -1955,7 +2087,7 @@ int flat_dblm_index_rebuild_status(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
                                    FlatDblmIndexRebuildStatus *out,
                                    char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = NULL; MDB_txn *txn = NULL; MDB_val k, v;
-    FlatDblmIndexDef def; DblmRebuildMeta meta; int explicit_txn = 0, rc, found = 0;
+    FlatDblmIndexDef def; DblmRebuildMeta meta; MDB_dbi shadow, source, delta; int explicit_txn = 0, rc, found = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out) memset(out, 0, sizeof(*out));
     if (!out || !dblm_index_name_valid(name, name_len) ||
@@ -1994,6 +2126,15 @@ int flat_dblm_index_rebuild_status(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
         out->total = meta.total;
         out->progress = meta.total ? (unsigned)((meta.processed >= meta.total ? 99 : (meta.processed * 100) / meta.total)) : 0u;
         if (out->progress > 99) out->progress = 99;
+        rc = dblm_rebuild_open_dbs(txn, &meta, &shadow, &source, &delta);
+        if (rc != 0) goto fail;
+        if (meta.journal_stats_valid) {
+            out->journal_entries = meta.journal_entries;
+            out->journal_bytes = meta.journal_bytes;
+        } else {
+            rc = dblm_rebuild_journal_stats(txn, delta, &out->journal_entries, &out->journal_bytes);
+            if (rc != 0) goto fail;
+        }
     }
     if (!explicit_txn) mdb_txn_abort(txn);
     return 0;
@@ -2185,8 +2326,15 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
         }
     }
     if (!done) {
+        rc = dblm_rebuild_journal_stats(txn, delta, &meta.journal_entries, &meta.journal_bytes);
+        if (rc != 0) goto fail;
+        meta.journal_stats_valid = 1;
         meta.life = FLAT_DBLM_REBUILD_LIFE_BUILDING;
         rc = dblm_rebuild_meta_put(txn, global, name, name_len, &meta);
+        if (rc != 0) goto fail;
+    }
+    if (!done) {
+        rc = dblm_rebuild_journal_stats(txn, delta, &out->journal_entries, &out->journal_bytes);
         if (rc != 0) goto fail;
     }
     dblm_lock();

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 115
+desc = "DBLM rejects conflicting rebuild journal limits on shared environment handles"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.open.rebuild_journal_limits_busy"

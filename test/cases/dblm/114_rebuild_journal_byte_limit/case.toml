@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 114
+desc = "DBLM rebuild journal byte cap rejects an oversized delta entry"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.rebuild.journal_limit"

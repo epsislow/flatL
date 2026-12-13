@@ -3074,3 +3074,12 @@ Integrate `dblm.delWhere()` with the shared cost-based linear query planner. Use
 ## Stage909 — DBLM Native and FLEditor practical examples
 
 After Stage908 planner-aware bulk deletion and the Stage907 lifecycle APIs are confirmed stable, add matching Native and FLEditor examples for ensure-index-if-missing, conditional JSONL import, indexed queries, explainAnalyze report output, and bulk deletion/reset workflows.
+
+
+## Stage920 — DBLM online rebuild journal telemetry
+
+Expose exact logical delta-journal entry count and encoded key/value bytes through `indexRebuildStatus()` and `indexRebuildStep()` status objects. The values are snapshot-consistent and derived from the delta DBI, preserving existing persisted metadata and latest-value-wins journaling. No journal cap or write backpressure is introduced until the telemetry can inform a safe policy. See [Stage920 plan](stage920-dblm-online-rebuild-journal-telemetry.md).
+
+## Stage921 — DBLM bounded online rebuild journal
+
+Add optional per-index `rebuildJournalMaxEntries` and `rebuildJournalMaxBytes` settings to `dblm.open()`. Both default to unlimited for compatibility. Preflight every affected rebuild journal before mutating primary records or active indexes; reject an over-budget write atomically with `dblm.rebuild.journal_limit`. Persist exact journal counters in rebuild metadata so write checks and status remain O(1) after legacy metadata is upgraded. See [Stage921 plan](stage921-dblm-bounded-online-rebuild-journal.md).

@@ -1,0 +1,11 @@
+use native dblm
+#main
+  db = dblm.open('store', {rebuildJournalMaxBytes: 10})
+  dblm.set(db, 'r1', '{"email":"one"}')
+  dblm.set(db, 'r2', '{"email":"two"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.set(db, 'r1', '{"email":"one-updated"}')
+  OK

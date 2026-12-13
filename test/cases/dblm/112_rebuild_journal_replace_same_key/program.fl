@@ -1,0 +1,21 @@
+use native dblm
+#main
+  db = dblm.open('store', {rebuildJournalMaxEntries: 1})
+  dblm.set(db, 'r1', '{"email":"one"}')
+  dblm.set(db, 'r2', '{"email":"two"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.set(db, 'r1', '{"email":"one-updated"}')
+  dblm.set(db, 'r1', '{"email":"one-final"}')
+  status = dblm.indexRebuildStatus(db, 'by_email')
+  status.journalEntries == 1
+  status.journalBytes > 0
+  dblm.indexRebuild(db, 'by_email')
+  complete = dblm.indexRebuildStatus(db, 'by_email')
+  complete.journalEntries == 0
+  complete.journalBytes == 0
+  io.outln('dblm-rebuild-journal-replace-ok')
+  dblm.close(db)
+  OK

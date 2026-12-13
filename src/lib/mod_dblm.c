@@ -109,16 +109,19 @@ static void dblm_record_lmdb_error(FlatNativeCtx *ctx, int code) {
 
 static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
                                    uint64_t *map_size, uint64_t *max_candidates,
-                                   uint64_t *max_bytes) {
+                                   uint64_t *max_bytes, uint64_t *journal_max_entries,
+                                   uint64_t *journal_max_bytes) {
     FlatValue options;
     int count = 0, i, rc = -1;
     unsigned seen = 0;
     *map_size = 0;
     *max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
     *max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
+    *journal_max_entries = 0;
+    *journal_max_bytes = 0;
     memset(&options, 0, sizeof options);
     if (flat_native_parse_rhs(ctx, expr, &options) != 0 || options.tag != VAL_OBJECT ||
-        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 3) goto done;
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 5) goto done;
     for (i = 0; i < count; ++i) {
         const char *key = NULL;
         FlatValue value;
@@ -131,12 +134,15 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
         if (strcmp(key, "mapSize") == 0) bit = 1u;
         else if (strcmp(key, "queryMaxCandidates") == 0) bit = 2u;
         else if (strcmp(key, "queryMaxBytes") == 0) bit = 4u;
+        else if (strcmp(key, "rebuildJournalMaxEntries") == 0) bit = 8u;
+        else if (strcmp(key, "rebuildJournalMaxBytes") == 0) bit = 16u;
         else goto done;
         if (seen & bit) goto done;
         seen |= bit;
         number = flat_number_as_f64(&value);
-        if (!(number > 0.0) || number != number || number > 9007199254740991.0 ||
-            number != (double)(uint64_t)number) goto done;
+        if (number < 0.0 || number != number || number > 9007199254740991.0 ||
+            number != (double)(uint64_t)number ||
+            (number == 0.0 && bit != 8u && bit != 16u)) goto done;
         parsed = (uint64_t)number;
         if (bit == 1u) {
             if (parsed > (uint64_t)SIZE_MAX) goto done;
@@ -144,9 +150,13 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
         } else if (bit == 2u) {
             if (parsed > UINT32_MAX) goto done;
             *max_candidates = parsed;
-        } else {
+        } else if (bit == 4u) {
             if (parsed > (uint64_t)SIZE_MAX) goto done;
             *max_bytes = parsed;
+        } else if (bit == 8u) {
+            *journal_max_entries = parsed;
+        } else {
+            *journal_max_bytes = parsed;
         }
     }
     rc = 0;
@@ -163,6 +173,7 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
     size_t len;
     uint64_t map_size = 0, query_max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
     uint64_t query_max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
+    uint64_t rebuild_journal_max_entries = 0, rebuild_journal_max_bytes = 0;
     uint32_t id;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
@@ -171,11 +182,13 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
         dblm_value_view(ctx, &value, &bytes, &len) != 0 || !len || len >= sizeof path ||
         memchr(bytes, 0, len) != NULL)
         return dblm_fail(ctx, "dblm.open.args");
-    if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size, &query_max_candidates, &query_max_bytes) != 0)
+    if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size, &query_max_candidates, &query_max_bytes,
+                                &rebuild_journal_max_entries, &rebuild_journal_max_bytes) != 0)
         return dblm_fail(ctx, "dblm.open.options");
     memcpy(path, bytes, len); path[len] = '\0';
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_open(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes, &id, ctx->panic_detail,
+    if (flat_dblm_open(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes,
+                       rebuild_journal_max_entries, rebuild_journal_max_bytes, &id, ctx->panic_detail,
                        sizeof ctx->panic_detail, &code) != 0) {
         dblm_record_lmdb_error(ctx, code);
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.open.failed");
@@ -2872,11 +2885,12 @@ static const char *dblm_rebuild_state_name(FlatDblmIndexRebuildState state) {
 
 static int dblm_rebuild_status_value(FlatNativeCtx *ctx,
                                      const FlatDblmIndexRebuildStatus *status) {
-    static const char *const key_names[6] = {
-        "state", "rebuilding", "processed", "total", "progress", "done"
+    static const char *const key_names[8] = {
+        "state", "rebuilding", "processed", "total", "progress", "done",
+        "journalEntries", "journalBytes"
     };
-    char keys[6][FLAT_OBJ_KEY_MAX + 1] = {{0}};
-    FlatValue values[6], object;
+    char keys[8][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    FlatValue values[8], object;
     uint32_t object_id; size_t i;
     const char *state;
     if (!ctx || !status) return -1;
@@ -2886,10 +2900,12 @@ static int dblm_rebuild_status_value(FlatNativeCtx *ctx,
         flat_value_set_number(&values[2], (double)status->processed) != 0 ||
         flat_value_set_number(&values[3], (double)status->total) != 0 ||
         flat_value_set_number(&values[4], (double)status->progress) != 0 ||
-        flat_value_set_bool(&values[5], status->done != 0) != 0) return -1;
-    for (i = 0; i < 6; ++i) snprintf(keys[i], sizeof(keys[i]), "%s", key_names[i]);
+        flat_value_set_bool(&values[5], status->done != 0) != 0 ||
+        flat_value_set_number(&values[6], (double)status->journal_entries) != 0 ||
+        flat_value_set_number(&values[7], (double)status->journal_bytes) != 0) return -1;
+    for (i = 0; i < 8; ++i) snprintf(keys[i], sizeof(keys[i]), "%s", key_names[i]);
     if (flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
-                       values, 6, &object_id) != 0 || flat_value_set_object(&object, object_id) != 0)
+                       values, 8, &object_id) != 0 || flat_value_set_object(&object, object_id) != 0)
         return -1;
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_object(ctx->out, object_id);

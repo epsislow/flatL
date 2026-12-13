@@ -52,6 +52,8 @@ typedef struct FlatDblmIndexRebuildStatus {
     FlatDblmIndexRebuildState state;
     uint64_t processed;
     uint64_t total;
+    uint64_t journal_entries;
+    uint64_t journal_bytes;
     unsigned progress;
     int rebuilding;
     int done;
@@ -117,6 +119,7 @@ void flat_dblm_runtime_init(FlatDblmRuntime *rt);
 void flat_dblm_runtime_destroy(FlatDblmRuntime *rt);
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
                    uint64_t query_max_candidates, uint64_t query_max_bytes,
+                   uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
                    uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
                            size_t *out_max_candidates, size_t *out_max_bytes);

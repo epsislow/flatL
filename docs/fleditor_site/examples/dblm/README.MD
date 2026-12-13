@@ -23,3 +23,19 @@ that includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates the
 `queryMaxCandidates` and `queryMaxBytes` options passed to `dblm.open()`. The
 example resets its dedicated database before creating the sample records and
 secondary indexes, so repeated runs are deterministic.
+
+# DBLM online rebuild journal telemetry
+
+Open `24_rebuild_journal_telemetry.fl` in FLEditor and run it with a WASM
+build that includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates
+`journalEntries` and `journalBytes` while online rebuild writes, updates and
+deletes are being journaled and replayed. The example uses its own database
+and should be run from a clean project filesystem for repeatable results.
+
+# DBLM online rebuild journal limits
+
+Open `25_rebuild_journal_limits.fl` in FLEditor and run it with a WASM build
+that includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates the
+per-rebuild `rebuildJournalMaxEntries` and `rebuildJournalMaxBytes` options.
+Both limits default to zero (unlimited); an over-limit write fails atomically
+with `dblm.rebuild.journal_limit` rather than dropping a delta entry.
