@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  dblm.mapGrow(db, 4194304)
+  OK

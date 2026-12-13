@@ -376,6 +376,72 @@ int flat_native_dblm_sync(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+int flat_native_dblm_storage_stats(FlatNativeCtx *ctx) {
+    static const char *const key_names[13] = {
+        "mapSize", "dataFileBytes", "usedBytes", "freeMapBytes", "pageSize", "lastPage",
+        "lastTxnId", "maxReaders", "numReaders", "mainBranchPages",
+        "mainLeafPages", "mainOverflowPages", "mainEntries"
+    };
+    char keys[13][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    FlatValue values[13];
+    FlatDblmStorageStats stats;
+    uint32_t id, object_id;
+    int code = 0;
+    size_t i;
+    uint64_t numbers[13];
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "storageStats") != 0) return -1;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_storage_stats(ctx->dblm, id, &stats, ctx->panic_detail,
+                                sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.storageStats.failed", code);
+    numbers[0] = stats.map_size; numbers[1] = stats.data_file_bytes;
+    numbers[2] = stats.used_bytes; numbers[3] = stats.free_map_bytes;
+    numbers[4] = stats.page_size; numbers[5] = stats.last_page;
+    numbers[6] = stats.last_txn_id; numbers[7] = stats.max_readers;
+    numbers[8] = stats.num_readers; numbers[9] = stats.main_branch_pages;
+    numbers[10] = stats.main_leaf_pages; numbers[11] = stats.main_overflow_pages;
+    numbers[12] = stats.main_entries;
+    for (i = 0; i < 13; ++i) {
+        snprintf(keys[i], sizeof keys[i], "%s", key_names[i]);
+        if (flat_value_set_number(&values[i], (double)numbers[i]) != 0)
+            return dblm_fail(ctx, "dblm.storageStats.value");
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool,
+                       (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys,
+                       values, 13, &object_id) != 0)
+        return dblm_fail(ctx, "dblm.storageStats.object");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out, object_id);
+}
+
+int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
+    char buf[256], *args[2];
+    int count, code = 0;
+    uint32_t id;
+    FlatValue size_value;
+    double number;
+    uint64_t new_size;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
+        count != 2 || dblm_parse_id(ctx, args[0], &id) != 0 ||
+        flat_native_parse_expr(ctx, args[1], &size_value) != 0 || size_value.tag != VAL_NUMBER)
+        return dblm_fail(ctx, "dblm.mapGrow.args");
+    number = flat_number_as_f64(&size_value);
+    if (!(number > 0.0) || number != number || number > 9007199254740991.0 ||
+        number != (double)(uint64_t)number || number > (double)SIZE_MAX)
+        return dblm_fail(ctx, "dblm.mapGrow.args");
+    new_size = (uint64_t)number;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_map_grow(ctx->dblm, id, new_size, ctx->panic_detail,
+                           sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 typedef struct DblmQuerySelector {
     FlatDblmSelectorKind kind;
     char start[2048];

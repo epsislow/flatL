@@ -60,6 +60,7 @@ typedef struct FlatDblmGlobalEnv {
     uint64_t rebuild_journal_max_bytes;
     int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
+    unsigned active_txns;
     FlatDblmThreadId writer_thread;
 } FlatDblmGlobalEnv;
 
@@ -128,6 +129,82 @@ static int dblm_same_thread(FlatDblmThreadId a, FlatDblmThreadId b) {
     return pthread_equal(a, b) != 0;
 #endif
 }
+
+
+static void dblm_release_global_ref(int global_index);
+
+static int dblm_global_index_for_env_locked(MDB_env *env) {
+    int i;
+    for (i = 0; i < FLAT_DBLM_GLOBAL_ENVS; ++i) {
+        FlatDblmGlobalEnv *g = &flat_dblm_global_envs[i];
+        if (g->env == env && g->state == 2) return i;
+    }
+    return -1;
+}
+
+/* Every transaction on a published environment is counted. Map remapping can
+ * then close the begin-vs-resize race: new begins wait while a resize is in
+ * progress, and a resize starts only when this count is zero. Transactions
+ * opened during initial environment construction (registry state 1) are not
+ * published and need no runtime coordination. */
+static int dblm_tracked_txn_begin(MDB_env *env, MDB_txn *parent,
+                                 unsigned flags, MDB_txn **out_txn) {
+    int global_index, rc;
+    dblm_lock();
+    global_index = dblm_global_index_for_env_locked(env);
+    if (global_index >= 0) {
+        FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
+        if (g->state != 2) {
+            dblm_unlock();
+            return MDB_BAD_TXN;
+        }
+        g->active_txns++;
+        g->refs++;
+    }
+    dblm_unlock();
+    rc = mdb_txn_begin(env, parent, flags, out_txn);
+    if (rc != 0 && global_index >= 0) {
+        dblm_lock();
+        if (flat_dblm_global_envs[global_index].active_txns)
+            flat_dblm_global_envs[global_index].active_txns--;
+        (void)flat_cond_broadcast(&flat_dblm_global_cond);
+        dblm_unlock();
+        dblm_release_global_ref(global_index);
+    }
+    return rc;
+}
+
+static int dblm_tracked_txn_finish(MDB_txn *txn, int commit) {
+    MDB_env *env;
+    int global_index, rc;
+    if (!txn) return EINVAL;
+    env = mdb_txn_env(txn);
+    dblm_lock();
+    global_index = dblm_global_index_for_env_locked(env);
+    dblm_unlock();
+    rc = commit ? mdb_txn_commit(txn) : (mdb_txn_abort(txn), 0);
+    if (global_index >= 0) {
+        dblm_lock();
+        if (flat_dblm_global_envs[global_index].active_txns)
+            flat_dblm_global_envs[global_index].active_txns--;
+        (void)flat_cond_broadcast(&flat_dblm_global_cond);
+        dblm_unlock();
+        dblm_release_global_ref(global_index);
+    }
+    return rc;
+}
+
+static int dblm_tracked_txn_commit(MDB_txn *txn) {
+    return dblm_tracked_txn_finish(txn, 1);
+}
+
+static void dblm_tracked_txn_abort(MDB_txn *txn) {
+    (void)dblm_tracked_txn_finish(txn, 0);
+}
+
+#define mdb_txn_begin  dblm_tracked_txn_begin
+#define mdb_txn_commit dblm_tracked_txn_commit
+#define mdb_txn_abort  dblm_tracked_txn_abort
 
 static void dblm_error(char *err, size_t err_sz, const char *op, int rc) {
     if (err && err_sz) snprintf(err, err_sz, "dblm.%s: %s (%d)", op, mdb_strerror(rc), rc);
@@ -1205,6 +1282,114 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
     return 0;
 }
 
+int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
+                            FlatDblmStorageStats *out,
+                            char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
+    MDB_envinfo info;
+    MDB_stat env_stat;
+    struct stat file_stat;
+    char data_path[FLAT_DBLM_PATH_MAX + 16];
+    uint64_t pages;
+    int rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!global || !out) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.storageStats.handle");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    rc = mdb_env_info(global->env, &info);
+    if (rc == 0) rc = mdb_env_stat(global->env, &env_stat);
+    if (rc == 0) {
+        int n = snprintf(data_path, sizeof data_path, "%s/%s", global->path, "data.mdb");
+        if (n < 0 || (size_t)n >= sizeof data_path || stat(data_path, &file_stat) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.storageStats.file");
+            return -1;
+        }
+    }
+    if (rc != 0) {
+        dblm_error(err, err_sz, "storageStats", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        return -1;
+    }
+    out->map_size = (uint64_t)info.me_mapsize;
+    out->data_file_bytes = file_stat.st_size < 0 ? 0 : (uint64_t)file_stat.st_size;
+    out->page_size = (uint64_t)env_stat.ms_psize;
+    out->last_page = (uint64_t)info.me_last_pgno;
+    out->last_txn_id = (uint64_t)info.me_last_txnid;
+    out->max_readers = (uint64_t)info.me_maxreaders;
+    out->num_readers = (uint64_t)info.me_numreaders;
+    out->main_branch_pages = (uint64_t)env_stat.ms_branch_pages;
+    out->main_leaf_pages = (uint64_t)env_stat.ms_leaf_pages;
+    out->main_overflow_pages = (uint64_t)env_stat.ms_overflow_pages;
+    out->main_entries = (uint64_t)env_stat.ms_entries;
+    pages = out->last_page == UINT64_MAX ? UINT64_MAX : out->last_page + 1;
+    if (out->page_size && pages > UINT64_MAX / out->page_size)
+        out->used_bytes = UINT64_MAX;
+    else
+        out->used_bytes = pages * out->page_size;
+    out->free_map_bytes = out->map_size > out->used_bytes ?
+                          out->map_size - out->used_bytes : 0;
+    return 0;
+}
+
+
+int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
+                       char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
+    MDB_envinfo info;
+    int slot, global_index, rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!global || !new_map_size || new_map_size > (uint64_t)SIZE_MAX ||
+        (uint64_t)(mdb_size_t)new_map_size != new_map_size) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.args");
+        return -1;
+    }
+    slot = dblm_local_slot(rt, id);
+    if (slot < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.handle");
+        return -1;
+    }
+    global_index = rt->entries[slot].global_index;
+
+    /* Keep the registry mutex for the actual remap. Transaction begin takes
+     * the same mutex before publishing its active count, so it cannot race
+     * into the interval between the zero-active check and mmap replacement. */
+    dblm_lock();
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS ||
+        flat_dblm_global_envs[global_index].state != 2 ||
+        flat_dblm_global_envs[global_index].env != global->env) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.handle");
+        return -1;
+    }
+    if (flat_dblm_global_envs[global_index].active_txns != 0) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.busy");
+        return -1;
+    }
+    if (new_map_size < (uint64_t)flat_dblm_global_envs[global_index].map_size) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.not_larger");
+        return -1;
+    }
+    if (new_map_size == (uint64_t)flat_dblm_global_envs[global_index].map_size) {
+        dblm_unlock();
+        return 0;
+    }
+    rc = mdb_env_set_mapsize(global->env, (mdb_size_t)new_map_size);
+    if (rc == 0) rc = mdb_env_info(global->env, &info);
+    if (rc == 0)
+        flat_dblm_global_envs[global_index].map_size = info.me_mapsize;
+    dblm_unlock();
+    if (rc != 0) {
+        dblm_error(err, err_sz, "mapGrow", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        return -1;
+    }
+    return 0;
+}
+
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = NULL;
@@ -1914,10 +2099,12 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
       rc = mdb_put(txn, global->catalog_dbi, &ck, &catalog_value, 0); }
     free(record); record = NULL;
     if (rc != 0) goto fail;
-    dblm_lock();
     rc = mdb_txn_commit(txn); txn = NULL;
-    if (rc == 0) dblm_index_cache_add(global, name, index_dbi);
-    dblm_unlock();
+    if (rc == 0) {
+        dblm_lock();
+        dblm_index_cache_add(global, name, index_dbi);
+        dblm_unlock();
+    }
     if (rc != 0) goto fail;
     return 0;
 fail:
@@ -2337,10 +2524,12 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
         rc = dblm_rebuild_journal_stats(txn, delta, &out->journal_entries, &out->journal_bytes);
         if (rc != 0) goto fail;
     }
-    dblm_lock();
     rc = mdb_txn_commit(txn); txn = NULL;
-    if (rc == 0 && publish) dblm_index_cache_add(global, name, shadow);
-    dblm_unlock();
+    if (rc == 0 && publish) {
+        dblm_lock();
+        dblm_index_cache_add(global, name, shadow);
+        dblm_unlock();
+    }
     if (rc != 0) goto fail;
     free(last_key);
     out->state = done ? FLAT_DBLM_REBUILD_READY : FLAT_DBLM_REBUILD_BUILDING;
@@ -2467,10 +2656,12 @@ int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
     }
     rc = mdb_del(txn, global->catalog_dbi, &k, NULL);
     if (rc == 0) {
-        dblm_lock();
         rc = mdb_txn_commit(txn); txn = NULL;
-        if (rc == 0 && index_dbi) dblm_index_cache_remove(global, name);
-        dblm_unlock();
+        if (rc == 0 && index_dbi) {
+            dblm_lock();
+            dblm_index_cache_remove(global, name);
+            dblm_unlock();
+        }
     } else { mdb_txn_abort(txn); txn = NULL; }
     if (rc != 0) goto fail;
     *out_dropped = 1;
@@ -2483,12 +2674,16 @@ fail:
         snprintf(restore_name, sizeof(restore_name), "%s", drop_def.physical_name);
         dblm_lock();
         dblm_index_cache_remove(global, name);
+        dblm_unlock();
         if (mdb_txn_begin(global->env, NULL, 0, &restore_txn) == 0) {
             int rrc = mdb_dbi_open(restore_txn, restore_name, 0, &restored);
             if (rrc == 0) rrc = mdb_txn_commit(restore_txn); else mdb_txn_abort(restore_txn);
-            if (rrc == 0) dblm_index_cache_add(global, name, restored);
+            if (rrc == 0) {
+                dblm_lock();
+                dblm_index_cache_add(global, name, restored);
+                dblm_unlock();
+            }
         }
-        dblm_unlock();
     }
     dblm_error(err, err_sz, "index.drop", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1;
 }

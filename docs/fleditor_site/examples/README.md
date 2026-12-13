@@ -91,6 +91,8 @@ The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl
 ### DBLM / LMDB example
 
 | `dblm/21_practical_workflow.fl` + `dblm/products.jsonl` | End-to-end DBLM workflow: import JSONL, build READY indexes, execute a nested AND/OR query, save `EXPLAIN ANALYZE`, and demonstrate bulk delete, clear and reset |
+| `dblm/26_storage_stats.fl` | Compare DBLM online rebuild logical journal bytes with LMDB map capacity, `data.mdb` file length, and page extent |
+| `dblm/27_map_grow.fl` | Safely grow a process-local shared LMDB map with `dblm.mapGrow()` and verify persistence after a successful write/reopen |
 
 This sample requires a FLEditor WASM build with `dblm=1`. DBLM uses LMDB in
 WASM, but LMDB environment directories are not currently persisted/exported as

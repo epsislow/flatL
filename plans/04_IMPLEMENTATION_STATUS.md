@@ -5800,3 +5800,31 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Latest-value-wins replacement is accounted by subtracting the previous delta footprint and adding the new encoded value; delete tombstones are counted. Replay refreshes the counters atomically with its batch.
 - Added tests #112–115 and `examples/dblm/25_rebuild_journal_limits.fl` plus FLEditor mirror. Updated native docs, FLEditor example index, Stage915 audit follow-up and roadmap.
 - Validation: `make -j2 tools` passed; `gcc -std=c11 -D_GNU_SOURCE -Iinclude -Iexternal/lmdb/liblmdb -fsyntax-only src/lib/mod_dblm.c src/lib/flat_dblm_runtime.c test/cases/dblm/078_registry_concurrent_first_open/dblm_registry_concurrency_test.c` passed; `bin/run_tests 'dblm[73,83,90,104-115]' -v -e -b -c` passed 15/15; `bin/run_tests 'dblm[78]' -v -e -b -c` passed 1/1; final focused `dblm[112-115]` passed 4/4; `make docs` and `node --check docs/doc_site/js/doc-data.js` passed; `examples/dblm/25_rebuild_journal_limits.fl` compiled and ran successfully. Full suite and WASM/browser validation were not run; `emcc` availability was not established.
+
+## Stage922 — DBLM LMDB storage and map-capacity telemetry
+
+- Added `dblm.storageStats(db)` returning `mapSize`, `dataFileBytes`, `usedBytes`, `freeMapBytes`, `pageSize`, `lastPage`, `lastTxnId`, `maxReaders`, `numReaders`, and primary-DB-only `mainBranchPages`, `mainLeafPages`, `mainOverflowPages`, and `mainEntries`.
+- `dataFileBytes` is the logical length of `data.mdb`; `usedBytes` estimates the LMDB page extent `(lastPage + 1) * pageSize`; `freeMapBytes` is remaining map extent clamped at zero. These are distinct from live payload bytes and from the logical `indexRebuildStatus().journalBytes` counter.
+- Audited map-full recovery boundaries: DBLM still propagates `MDB_MAP_FULL` and does not transparently retry implicit writes or explicit transactions. Automatic map growth is intentionally deferred because environments are shared process-wide and remapping requires coordinated quiescence of active transactions/cursors/readers and cross-process handling.
+- Added DBLM test #116 for the new telemetry before and after primary-record writes.
+- Validation: C syntax check passed for `mod_dblm.c`, `flat_dblm_runtime.c`, `native_registry.c`, and `native_dispatch.c`; Clang Native `flvm` rebuild passed; focused `dblm[116]` passed 1/1. The first GCC `make -j2 tools` attempt exceeded the 300-second execution window; it was not counted as a successful build. Full suite and WASM/browser validation were not run.
+- Added `examples/dblm/26_storage_stats.fl` and the matching FLEditor example/README entry; the Native example compiled and ran with `dblm-storage-stats-ok`.
+
+## Stage923 — DBLM safe process-local LMDB map growth
+
+- Added `dblm.mapGrow(db, newMapSize) -> BOOL`. It permits equal-size no-op and larger mappings, rejects shrinking with `dblm.mapGrow.not_larger`, and rejects remapping with any active LMDB transaction using `dblm.mapGrow.busy`.
+- Added transaction lifecycle wrappers for every runtime LMDB begin/commit/abort. The registry tracks active transactions and a temporary environment reference. `mapGrow` holds the registry mutex over the no-active check and `mdb_env_set_mapsize()`, preventing a new transaction from racing into the remap interval.
+- Multiple DBLM handles for the same process-wide environment are supported. The shared-handle test verifies all handles observe the new map; a later successful write persists the larger capacity across close/reopen.
+- Explicitly retained manual recovery semantics: no automatic retry/replay after `MDB_MAP_FULL`. `mapGrow` is process-local; other processes must adopt persisted growth after `MDB_MAP_RESIZED` using LMDB's zero-size map-size adoption. DBLM cross-process refresh remains unimplemented.
+- Added tests #117–120 for shared-handle growth/persistence, active explicit transaction rejection, no-shrink behavior, and active implicit cursor rejection. Added Native/FLEditor example `27_map_grow.fl`.
+- Validation results are recorded below after the final focused regression and docs checks.
+
+### Stage923 validation results
+
+- Rebuilt Native `flvm` with Clang and DBLM enabled: PASS. (`make flvm CC=clang CFLAGS='-O0 -g0 -std=c11 -Iinclude -D_GNU_SOURCE -pthread -Wall -Wextra -DFLAT_WITH_DBLM=1 -DFLAT_WITH_DBSL=1 -DFLAT_WITH_DOM=1 -DFLAT_WITH_RE=1'`)
+- Focused new and adjacent rebuild/storage regression: `bin/run_tests 'dblm[112-120]' -v -e -b -c` — PASS 9/9.
+- Existing transaction, cursor, map-size option and shared-environment regressions: `bin/run_tests 'dblm[1,9,11,12,15,18,88,89,94-103,106,107]' -v -e -b -c` — PASS 20/20.
+- Concurrent first-open regression: `bin/run_tests 'dblm[78]' -v -e -b -c` — PASS 1/1 (28.1 seconds).
+- Native example `examples/dblm/27_map_grow.fl`: compiled and ran; output ended with `dblm-map-grow-ok`.
+- `make docs`: PASS; `node --check docs/doc_site/js/doc-data.js`: PASS.
+- Full suite, WASM build, browser/FLEditor runtime validation, and cross-process `MDB_MAP_RESIZED` adoption were not run/implemented.

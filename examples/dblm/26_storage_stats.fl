@@ -1,0 +1,29 @@
+use native dblm
+#main
+  db = dblm.open('inventory-storage-stats.lmdb', {mapSize: 16777216})
+  dblm.reset(db)
+  dblm.set(db, 'p1', '{"email":"one@example.test"}')
+  dblm.set(db, 'p2', '{"email":"two@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email')
+  dblm.indexBuild(db, 'by_email')
+
+  before = dblm.storageStats(db)
+  before.mapSize >= 16777216
+  before.dataFileBytes > 0
+  before.usedBytes > 0
+  before.pageSize > 0
+
+  dblm.indexRebuildStart(db, 'by_email')
+  dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.set(db, 'p1', '{"email":"one-updated@example.test"}')
+  rebuild = dblm.indexRebuildStatus(db, 'by_email')
+  storage = dblm.storageStats(db)
+  rebuild.journalBytes > 0
+  storage.mapSize == before.mapSize
+  storage.dataFileBytes >= before.dataFileBytes
+  storage.usedBytes >= before.usedBytes
+
+  dblm.indexRebuild(db, 'by_email')
+  io.outln('dblm-storage-stats-ok')
+  dblm.close(db)
+  OK

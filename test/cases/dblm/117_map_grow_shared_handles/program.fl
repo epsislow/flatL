@@ -1,0 +1,27 @@
+use native dblm
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  shared = dblm.open('store')
+  before = dblm.storageStats(db)
+  before.mapSize >= 8388608
+  dblm.mapGrow(db, 16777216)
+  grown = dblm.storageStats(shared)
+  grown.mapSize >= 16777216
+  dblm.set(shared, 'after-grow', 'committed')
+  dblm.get(shared, 'after-grow') == 'committed'
+  dblm.mapGrow(db, 33554432)
+  dblm.mapGrow(shared, 33554432)
+  grown_again = dblm.storageStats(db)
+  grown_again.mapSize >= 33554432
+  dblm.set(db, 'persist-32m', 'yes')
+  dblm.close(shared)
+  dblm.close(db)
+
+  reopened = dblm.open('store')
+  persisted = dblm.storageStats(reopened)
+  persisted.mapSize >= 33554432
+  dblm.get(reopened, 'after-grow') == 'committed'
+  dblm.get(reopened, 'persist-32m') == 'yes'
+  dblm.close(reopened)
+  io.outln('dblm-map-grow-shared-ok')
+  OK

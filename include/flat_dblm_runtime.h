@@ -67,6 +67,24 @@ typedef struct FlatDblmIndexCheck {
     uint64_t orphan_entries;
 } FlatDblmIndexCheck;
 
+/* Environment-wide LMDB capacity and primary-DB statistics. The used-byte
+ * estimate is the mapped data-file extent, not live key/value payload bytes. */
+typedef struct FlatDblmStorageStats {
+    uint64_t map_size;
+    uint64_t data_file_bytes;
+    uint64_t used_bytes;
+    uint64_t free_map_bytes;
+    uint64_t page_size;
+    uint64_t last_page;
+    uint64_t last_txn_id;
+    uint64_t max_readers;
+    uint64_t num_readers;
+    uint64_t main_branch_pages;
+    uint64_t main_leaf_pages;
+    uint64_t main_overflow_pages;
+    uint64_t main_entries;
+} FlatDblmStorageStats;
+
 typedef struct FlatDblmEntry {
     uint32_t id;
     int global_index;
@@ -161,6 +179,11 @@ int flat_dblm_has(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
                    char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
+                            FlatDblmStorageStats *out,
+                            char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
+                       char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,

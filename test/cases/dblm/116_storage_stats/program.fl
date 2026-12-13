@@ -1,0 +1,24 @@
+use native dblm
+#main
+  db = dblm.open('store', {mapSize: 16777216})
+  before = dblm.storageStats(db)
+  before.mapSize >= 16777216
+  before.pageSize > 0
+  before.usedBytes >= before.pageSize
+  before.dataFileBytes >= before.pageSize
+  before.freeMapBytes <= before.mapSize
+  before.lastTxnId >= 1
+  before.maxReaders > 0
+  before.numReaders >= 0
+  dblm.set(db, 'alpha', 'one')
+  dblm.set(db, 'beta', 'two')
+  after = dblm.storageStats(db)
+  after.mapSize == before.mapSize
+  after.pageSize == before.pageSize
+  after.mainEntries >= before.mainEntries
+  after.usedBytes >= before.usedBytes
+  after.freeMapBytes <= after.mapSize
+  after.dataFileBytes >= before.dataFileBytes
+  io.outln('dblm-storage-stats-ok')
+  dblm.close(db)
+  OK

@@ -578,6 +578,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "delPrefixKeys", "dblm.delPrefixKeys(db, prefix) -> NUMBER deleted"),
     META_SIG("dblm", "clear", "dblm.clear(db) -> NUMBER deleted; keeps index definitions"),
     META_SIG("dblm", "reset", "dblm.reset(db) -> BOOL; removes all records and index definitions"),
+    META_SIG("dblm", "storageStats", "dblm.storageStats(db) -> {mapSize,usedBytes,freeMapBytes,pageSize,lastPage,lastTxnId,maxReaders,numReaders,mainBranchPages,mainLeafPages,mainOverflowPages,mainEntries}"),
+    META_SIG("dblm", "mapGrow", "dblm.mapGrow(db, newMapSize) -> BOOL; safely grow the process-local LMDB map when no transactions are active"),
 
     META_SIG("panic", "isExt", "panic.isExt()"),
     META_SIG("panic", "extError", "panic.extError()"),
@@ -704,7 +706,7 @@ int flat_native_is_optional_id(uint16_t id) {
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
-    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_RESET) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_MAP_GROW) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;

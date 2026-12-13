@@ -39,12 +39,38 @@ use native dblm
 
 `mapSize`, `queryMaxCandidates`, and `queryMaxBytes` must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. The two rebuild journal limits accept non-negative exactly representable integers; zero disables that limit. Unknown properties, non-object options, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
 
-The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL` in this API version.
+The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL`.
 
-Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy` rather than remapping memory while other handles may be using it. Close all handles and reopen to request a larger capacity.
+### `dblm.mapGrow(db, newMapSize)`
+
+Grows the LMDB map for the process-wide environment shared by all DBLM handles and returns `true`. `newMapSize` must be a positive, exactly representable integer supported by the platform. A value equal to the current map size is a successful no-op; a smaller value is rejected with `dblm.mapGrow.not_larger`.
+
+The operation is serialized with transaction creation under DBLM's process-wide environment registry. It is rejected with `dblm.mapGrow.busy` while any LMDB transaction in this process is active, including explicit read/write transactions and implicit operation/cursor snapshots. Close cursors and commit/abort all explicit transactions before calling it. Multiple DBLM handles for the same environment are allowed; they all observe the new mapping.
+
+LMDB applies the larger mapping immediately in the current process. The larger size is persisted to the environment metadata only after a successful write transaction commit. Other processes that opened the same LMDB environment do not have their mappings resized by this call; when LMDB reports `MDB_MAP_RESIZED` because the persisted database grew beyond their mapping, those processes must adopt the new size with LMDB's zero-size `mdb_env_set_mapsize()` procedure. DBLM does not yet expose automatic cross-process refresh. A later successful write is required for the new size to become visible to other processes.
+
+This API does not retry `MDB_MAP_FULL`. After an implicit operation fails with `MDB_MAP_FULL`, call `dblm.mapGrow()` and retry at the application level. For an explicit transaction, abort it first; map growth while it remains active is rejected.
+
+### `dblm.storageStats(db)`
+
+Returns a point-in-time, environment-wide capacity snapshot:
+
+```flat
+stats = dblm.storageStats(db)
+io.outln('map bytes: ', stats.mapSize)
+io.outln('allocated extent: ', stats.usedBytes)
+io.outln('remaining map: ', stats.freeMapBytes)
+io.outln('page size: ', stats.pageSize)
+```
+
+The result also includes `dataFileBytes` (the current `data.mdb` file length), `lastPage`, `lastTxnId`, `maxReaders`, `numReaders`, and primary-DB-only page/entry counters: `mainBranchPages`, `mainLeafPages`, `mainOverflowPages`, and `mainEntries`. The primary DBI also contains DBLM internal named-DBI descriptors, so `mainEntries` is not identical to the public record count returned by `dblm.count()`. `usedBytes` is `(lastPage + 1) * pageSize`, i.e. the LMDB data-file page extent estimate; it is **not** live key/value payload bytes or free-list-adjusted usage. `dataFileBytes` is the file's logical length, not filesystem-allocated disk blocks or available disk space. `freeMapBytes` is `max(mapSize - usedBytes, 0)`, the remaining extent within the configured map, not a guarantee that a transaction of that size can commit. These values are intended to distinguish actual data-file length, mapped capacity, and page extent from the online rebuild journal's logical `journalBytes`.
+
+`MDB_MAP_FULL` remains a normal write-transaction failure. DBLM does not transparently retry a failed operation or explicit transaction. Use `dblm.mapGrow()` after the failed implicit write has returned (or after aborting an explicit transaction) to enlarge the current process mapping, then retry the application operation explicitly. DBLM never replays arbitrary user operations automatically.
+
+Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy`. Use `dblm.mapGrow()` to enlarge an already published process-wide environment after all transactions have ended.
 Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. Close all handles before reopening with different limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
-See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, and the mirrored FLEditor examples.
+See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, and the mirrored FLEditor examples.
 
 ### `dblm.close(db)`
 
@@ -62,6 +88,8 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | `dblm.has` | `dblm.has(db, key)` | BOOL | Test key existence. |
 | `dblm.count` | `dblm.count(db)` | NUMBER | Count all records in the default database. |
 | `dblm.sync` | `dblm.sync(db)` | BOOL | Force environment data to stable storage. |
+| `dblm.storageStats` | `dblm.storageStats(db)` | OBJECT | Report LMDB map capacity, data-file length, page extent, reader counts, and primary-DB page/entry statistics. |
+| `dblm.mapGrow` | `dblm.mapGrow(db, newMapSize)` | BOOL | Safely grow the process-local map when no LMDB transaction is active. |
 | `dblm.delWhere` | `dblm.delWhere(db, keysSelector, query)` | NUMBER | Delete all records matching the selector and `JSON_QUERY`; returns the number deleted. The selection and deletions run in one write transaction. |
 | `dblm.delPrefixKeys` | `dblm.delPrefixKeys(db, prefix)` | NUMBER | Delete all records whose keys begin with the byte/string prefix; returns the number deleted. |
 | `dblm.clear` | `dblm.clear(db)` | NUMBER | Delete all public records while preserving index definitions and READY state; returns the number deleted. |

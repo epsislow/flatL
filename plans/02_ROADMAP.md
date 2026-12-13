@@ -3083,3 +3083,11 @@ Expose exact logical delta-journal entry count and encoded key/value bytes throu
 ## Stage921 — DBLM bounded online rebuild journal
 
 Add optional per-index `rebuildJournalMaxEntries` and `rebuildJournalMaxBytes` settings to `dblm.open()`. Both default to unlimited for compatibility. Preflight every affected rebuild journal before mutating primary records or active indexes; reject an over-budget write atomically with `dblm.rebuild.journal_limit`. Persist exact journal counters in rebuild metadata so write checks and status remain O(1) after legacy metadata is upgraded. See [Stage921 plan](stage921-dblm-bounded-online-rebuild-journal.md).
+
+## Stage922 — DBLM LMDB storage and map-capacity telemetry
+
+Expose `dblm.storageStats()` so applications can compare exact logical online-rebuild journal bytes with LMDB map capacity, `data.mdb` file length, allocated page extent, reader metadata, and primary-DB statistics. Do not automatically grow the map or retry `MDB_MAP_FULL` until a coordinated environment-wide remap protocol safely handles shared handles, active transactions/cursors, readers, and cross-process coordination. See [Stage922 plan](stage922-dblm-storage-capacity-telemetry.md).
+
+## Stage923 — DBLM safe process-local LMDB map growth
+
+Add `dblm.mapGrow(db, newMapSize)` as an explicit recovery primitive. Count every runtime LMDB transaction and serialize map remapping with transaction creation; allow shared handles but reject growth while any local transaction/cursor snapshot is active. Persist the larger map size on the next successful write commit. Do not transparently retry application operations; cross-process `MDB_MAP_RESIZED` adoption remains a separate follow-up. See [Stage923 plan](stage923-dblm-safe-process-local-map-growth.md).

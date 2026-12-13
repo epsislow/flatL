@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 120
+desc = "DBLM refuses map remapping while an implicit cursor snapshot is active"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.mapGrow.busy"

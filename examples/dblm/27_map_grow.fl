@@ -1,0 +1,26 @@
+use native dblm
+#main
+  db = dblm.open('inventory-map-grow.lmdb', {mapSize: 8388608})
+  peer = dblm.open('inventory-map-grow.lmdb')
+
+  before = dblm.storageStats(db)
+  io.outln('before-map-size-checked')
+
+  # Both handles share one process-wide LMDB environment.
+  dblm.mapGrow(db, 16777216)
+  grown = dblm.storageStats(peer)
+  grown.mapSize >= 16777216
+
+  # A successful write commit persists the larger map size in LMDB metadata.
+  dblm.set(peer, 'capacity', 'grown')
+  dblm.close(peer)
+  dblm.close(db)
+
+  reopened = dblm.open('inventory-map-grow.lmdb')
+  persisted = dblm.storageStats(reopened)
+  persisted.mapSize >= 16777216
+  dblm.get(reopened, 'capacity') == 'grown'
+  io.outln('map-after-reopen-checked')
+  io.outln('dblm-map-grow-ok')
+  dblm.close(reopened)
+  OK

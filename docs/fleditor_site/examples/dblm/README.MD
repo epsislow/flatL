@@ -39,3 +39,24 @@ that includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates the
 per-rebuild `rebuildJournalMaxEntries` and `rebuildJournalMaxBytes` options.
 Both limits default to zero (unlimited); an over-limit write fails atomically
 with `dblm.rebuild.journal_limit` rather than dropping a delta entry.
+
+# DBLM LMDB storage and map-capacity telemetry
+
+Open `26_storage_stats.fl` in FLEditor and run it with a WASM build that
+includes DBLM (`make -f Makefile.wasm dblm=1`). It compares the online rebuild
+journal's logical `journalBytes` with `dblm.storageStats()` map capacity,
+`data.mdb` file length, and page extent. `dataFileBytes` is file length, not
+filesystem-allocated blocks; `usedBytes` is a page-extent estimate, not live
+payload bytes. Automatic map growth and transparent `MDB_MAP_FULL` retries are
+not enabled.
+
+# DBLM safe process-local map growth
+
+Open `27_map_grow.fl` in FLEditor and run it with a WASM build that includes
+DBLM (`make -f Makefile.wasm dblm=1`). It grows the shared process-local map
+with `dblm.mapGrow()` after opening two handles, writes once to persist the
+larger size in LMDB metadata, and verifies the size after reopen. Map growth
+is rejected while any local LMDB transaction is active. A different process
+must adopt a persisted larger map after LMDB reports `MDB_MAP_RESIZED`; DBLM
+does not yet perform that cross-process refresh or automatically retry
+`MDB_MAP_FULL` writes.
