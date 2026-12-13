@@ -30,6 +30,9 @@ use native list
   root.op == 'cursor_intersection'
   root.strategy == 'cursor_merge'
   root.actualCount == 2
+  list.get(analysis.operations, 0).cursorReads > 0
+  list.get(analysis.operations, 1).cursorReads > 0
+  root.mergeSteps > 0
   analysis.execution.recordsFetched == 2
   analysis.execution.recordsEvaluated == 2
   analysis.execution.recordsMatched == 2

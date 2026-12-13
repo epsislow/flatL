@@ -724,6 +724,9 @@ typedef struct DblmLinearMetrics {
     uint64_t records_matched;
     int fallback;
     int cursor_merge;
+    int cursor_multiway;
+    uint64_t cursor_reads[256];
+    uint64_t cursor_merge_steps;
 } DblmLinearMetrics;
 
 static int dblm_selector_decode(const char *src, size_t len, char *out,
@@ -1643,6 +1646,25 @@ typedef struct {
     uint64_t total_records;
 } DblmLinearPlan;
 
+/* Collect a pure AND/intersection subtree into its sorted-index leaves.
+ * Any union, Key Tags scan, or other composite makes the streaming path
+ * inapplicable and leaves the established bounded executor in control. */
+static int dblm_linear_collect_intersection_leaves(const DblmLinearPlan *plan,
+                                                    int slot, int *leaves,
+                                                    size_t capacity, size_t *count) {
+    const DblmLinearOp *op;
+    if (!plan || slot < 0 || (size_t)slot >= plan->count || !leaves || !count) return 0;
+    op = &plan->ops[slot];
+    if (op->kind == DBLM_LINEAR_INDEX_SCAN) {
+        if (*count >= capacity) return 0;
+        leaves[(*count)++] = slot;
+        return 1;
+    }
+    if (op->kind != DBLM_LINEAR_INTERSECTION) return 0;
+    return dblm_linear_collect_intersection_leaves(plan, op->left_slot, leaves, capacity, count) &&
+           dblm_linear_collect_intersection_leaves(plan, op->right_slot, leaves, capacity, count);
+}
+
 static void dblm_linear_plan_free(DblmLinearPlan *plan) {
     size_t i;
     if (!plan) return;
@@ -2447,41 +2469,51 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
         state->selector = selector; state->index_candidates = 1;
         rc = 1; goto linear_done;
     }
-    /* Stage953: for a two-leaf AND plan, merge the two LMDB duplicate-key
-     * cursors directly. This path is independent of queryMaxCandidates and
-     * keeps memory proportional to the two cursor states, not result size. */
-    if (plan.count == 3 && root_slot == 2 &&
-        plan.ops[root_slot].kind == DBLM_LINEAR_INTERSECTION &&
-        plan.ops[plan.ops[root_slot].left_slot].kind == DBLM_LINEAR_INDEX_SCAN &&
-        plan.ops[plan.ops[root_slot].right_slot].kind == DBLM_LINEAR_INDEX_SCAN) {
-        DblmLinearOp *a = &plan.ops[plan.ops[root_slot].left_slot];
-        DblmLinearOp *b = &plan.ops[plan.ops[root_slot].right_slot];
-        FlatDblmIndexScan scan_a, scan_b;
-        uint64_t streamed_count = 0;
-        int intersect_rc;
-        memset(&scan_a, 0, sizeof(scan_a)); memset(&scan_b, 0, sizeof(scan_b));
-        scan_a.name = a->index_name; scan_a.name_len = strlen(a->index_name);
-        scan_a.path = a->path; scan_a.path_len = strlen(a->path);
-        scan_a.index_key = a->index_key; scan_a.index_key_len = a->index_key_len;
-        scan_b.name = b->index_name; scan_b.name_len = strlen(b->index_name);
-        scan_b.path = b->path; scan_b.path_len = strlen(b->path);
-        scan_b.index_key = b->index_key; scan_b.index_key_len = b->index_key_len;
-        state->selector = selector; state->index_candidates = 1;
-        intersect_rc = flat_dblm_index_intersect2(ctx->dblm, tx_id, dblm_task_id(ctx),
-                &scan_a, &scan_b, dblm_query_cursor_intersection_callback, state,
-                &streamed_count, ctx->panic_detail, sizeof(ctx->panic_detail), &code);
-        if (intersect_rc == 0) {
-            if (metrics) {
-                metrics->actual_counts[root_slot] = (int64_t)streamed_count;
-                metrics->cursor_merge = 1;
+    /* Stage953/954: merge pure AND index leaves directly from LMDB posting
+     * cursors. The N-way executor keeps one cursor state per index and no
+     * candidate arrays, independent of queryMaxCandidates. */
+    {
+        int leaf_slots[FLAT_DBLM_MAX_INDEXES];
+        size_t leaf_count = 0;
+        if (dblm_linear_collect_intersection_leaves(&plan, root_slot,
+                leaf_slots, FLAT_DBLM_MAX_INDEXES, &leaf_count) && leaf_count >= 2 &&
+            plan.count == leaf_count * 2 - 1) {
+            FlatDblmIndexScan scans[FLAT_DBLM_MAX_INDEXES];
+            uint64_t streamed_count = 0, merge_steps = 0;
+            uint64_t cursor_reads[FLAT_DBLM_MAX_INDEXES] = {0};
+            size_t leaf;
+            int intersect_rc;
+            memset(scans, 0, sizeof(scans));
+            for (leaf = 0; leaf < leaf_count; ++leaf) {
+                DblmLinearOp *op = &plan.ops[leaf_slots[leaf]];
+                scans[leaf].name = op->index_name;
+                scans[leaf].name_len = strlen(op->index_name);
+                scans[leaf].path = op->path;
+                scans[leaf].path_len = strlen(op->path);
+                scans[leaf].index_key = op->index_key;
+                scans[leaf].index_key_len = op->index_key_len;
             }
-            rc = 1; goto linear_done;
+            state->selector = selector; state->index_candidates = 1;
+            intersect_rc = flat_dblm_index_intersect_many(ctx->dblm, tx_id,
+                    dblm_task_id(ctx), scans, leaf_count,
+                    dblm_query_cursor_intersection_callback, state,
+                    &streamed_count, cursor_reads, &merge_steps,
+                    ctx->panic_detail, sizeof(ctx->panic_detail), &code);
+            if (intersect_rc == 0) {
+                if (metrics) {
+                    metrics->actual_counts[root_slot] = (int64_t)streamed_count;
+                    metrics->cursor_merge = 1;
+                    metrics->cursor_multiway = leaf_count > 2;
+                    metrics->cursor_merge_steps = merge_steps;
+                    for (leaf = 0; leaf < leaf_count; ++leaf)
+                        metrics->cursor_reads[leaf_slots[leaf]] = cursor_reads[leaf];
+                }
+                rc = 1; goto linear_done;
+            }
+            if (intersect_rc < 0) { rc = -1; goto linear_done; }
+            ctx->panic_detail[0] = '\0';
+            fallback = 1; goto linear_done;
         }
-        /* A not-ready/path-changed index is a safe planner fallback; actual
-         * LMDB/runtime failures retain the diagnostic and abort the plan. */
-        if (intersect_rc < 0) { rc = -1; goto linear_done; }
-        ctx->panic_detail[0] = '\0';
-        fallback = 1; goto linear_done;
     }
     /* If the estimated candidate set is already larger than the bounded
      * materialization budget, a primary scan is safer and often cheaper. */
@@ -3813,8 +3845,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     metrics.records_evaluated = state.records_evaluated;
     metrics.records_matched = state.matched;
     if (metrics.cursor_merge) {
-        plan_name = "cursor_streaming_intersection";
-        snprintf(reason, sizeof(reason), "two_sorted_index_cursors_merged");
+        plan_name = metrics.cursor_multiway ? "cursor_streaming_multiway_intersection" : "cursor_streaming_intersection";
+        snprintf(reason, sizeof(reason), metrics.cursor_multiway
+                 ? "multiple_sorted_index_cursors_merged" : "two_sorted_index_cursors_merged");
     }
     if (metrics.fallback && strcmp(plan_name, "primary_scan") != 0)
         snprintf(reason, sizeof(reason), "linear_plan_fallback_to_primary_scan");
@@ -3858,16 +3891,17 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     if (!failed && flat_value_set_list(&indexes_value, indexes_list) == 0) flat_value_retain(ctx->coll, ctx->pool, &indexes_value); else failed = 1;
 
     if (!failed) {
-        char keys[13][FLAT_OBJ_KEY_MAX + 1] = {{"op"},{"slot"},{"left"},{"right"},{"index"},{"path"},{"estimate"},{"actualCount"},{"strategy"},{"postingKeysRead"},{"candidatesBefore"},{"candidatesAfter"},{"temporaryBytes"}};
+        char keys[15][FLAT_OBJ_KEY_MAX + 1] = {{"op"},{"slot"},{"left"},{"right"},{"index"},{"path"},{"estimate"},{"actualCount"},{"strategy"},{"postingKeysRead"},{"candidatesBefore"},{"candidatesAfter"},{"temporaryBytes"},{"cursorReads"},{"mergeSteps"}};
         for (i = 0; i < plan.count; ++i) {
-            DblmLinearOp *op = &plan.ops[i]; FlatValue v[13], item;
+            DblmLinearOp *op = &plan.ops[i]; FlatValue v[15], item;
             const char *strategy = op->kind == DBLM_LINEAR_CROSS_INTERSECTION
                 ? (mixed_intersection_strategy == 3 ? "streaming_posting_probe" : mixed_intersection_strategy == 2 ? "sparse_binary_probe" : "sorted_merge")
-                : (metrics.cursor_merge && (int)i == root_slot ? "cursor_merge" : "none");
+                : (metrics.cursor_merge && (int)i == root_slot ? (metrics.cursor_multiway ? "multiway_cursor_merge" : "cursor_merge") :
+                   (metrics.cursor_merge && op->kind == DBLM_LINEAR_INDEX_SCAN ? "cursor_input" : "none"));
             const char *name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" :
                                op->kind == DBLM_LINEAR_KEYTAG_SCAN ? "key_tag_posting_scan" :
                                op->kind == DBLM_LINEAR_CROSS_INTERSECTION ? "cross_index_intersection" :
-                               (metrics.cursor_merge && (int)i == root_slot) ? "cursor_intersection" :
+                               (metrics.cursor_merge && (int)i == root_slot) ? (metrics.cursor_multiway ? "multiway_cursor_intersection" : "cursor_intersection") :
                                op->kind == DBLM_LINEAR_UNION ? "union" : "intersection";
             if (dblm_explain_set_text(ctx, &v[0], name) != 0 ||
                 flat_value_set_number(&v[1], (double)i) != 0 ||
@@ -3882,7 +3916,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
                 flat_value_set_number(&v[10], (double)mixed_candidates_before) != 0 ||
                 flat_value_set_number(&v[11], (double)mixed_candidates_after) != 0 ||
                 flat_value_set_number(&v[12], (double)mixed_temporary_bytes) != 0 ||
-                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 13, &object_id) != 0 ||
+                flat_value_set_number(&v[13], (double)metrics.cursor_reads[i]) != 0 ||
+                flat_value_set_number(&v[14], (double)((metrics.cursor_merge && (int)i == root_slot) ? metrics.cursor_merge_steps : 0)) != 0 ||
+                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 15, &object_id) != 0 ||
                 flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
             flat_value_retain(ctx->coll, ctx->pool, &item); operation_items[i] = item;
         }

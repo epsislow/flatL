@@ -4342,57 +4342,71 @@ fail_no_lmdb:
  * MDB_DUPSORT values containing primary keys, so each stream is ordered by
  * the same bytewise comparator as the primary DBI. No candidate arrays are
  * allocated; only the two LMDB cursors and one primary-value lookup are live. */
-int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
-                               const FlatDblmIndexScan *left,
-                               const FlatDblmIndexScan *right,
-                               FlatDblmIndexLookupCallback callback, void *user,
-                               uint64_t *out_count, char *err, size_t err_sz,
-                               int *out_lmdb_code) {
+int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                  const FlatDblmIndexScan *scans, size_t scan_count,
+                                  FlatDblmIndexLookupCallback callback, void *user,
+                                  uint64_t *out_count, uint64_t *out_cursor_reads,
+                                  uint64_t *out_merge_steps, char *err, size_t err_sz,
+                                  int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
-    MDB_cursor *cursors[2] = {NULL, NULL};
-    MDB_dbi dbis[2] = {0, 0};
-    MDB_val ck, cv, keys[2], values[2], primary_value;
-    const FlatDblmIndexScan *scans[2];
-    int explicit_txn = 0, rc = 0, active[2] = {0, 0};
-    uint64_t emitted = 0;
+    MDB_cursor **cursors = NULL;
+    MDB_dbi *dbis = NULL;
+    MDB_val *keys = NULL, *values = NULL;
+    MDB_val catalog_key, catalog_value, primary_value;
+    unsigned char *active = NULL;
+    int explicit_txn = 0, rc = 0;
+    uint64_t emitted = 0, merge_steps = 0;
+    uint64_t *cursor_reads = NULL;
     size_t i;
     if (out_count) *out_count = 0;
+    if (out_merge_steps) *out_merge_steps = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    scans[0] = left; scans[1] = right;
-    if (!left || !right || !callback || !out_count) {
+    if (!scans || scan_count < 2 || scan_count > FLAT_DBLM_MAX_INDEXES ||
+        !callback || !out_count) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.args");
         return -1;
     }
-    for (i = 0; i < 2; ++i) {
-        if (!scans[i]->name || !dblm_index_name_valid(scans[i]->name, scans[i]->name_len) ||
-            !scans[i]->index_key || !scans[i]->index_key_len ||
-            (scans[i]->path_len && !scans[i]->path)) {
+    cursors = (MDB_cursor **)calloc(scan_count, sizeof(*cursors));
+    dbis = (MDB_dbi *)calloc(scan_count, sizeof(*dbis));
+    keys = (MDB_val *)calloc(scan_count, sizeof(*keys));
+    values = (MDB_val *)calloc(scan_count, sizeof(*values));
+    active = (unsigned char *)calloc(scan_count, 1);
+    cursor_reads = (uint64_t *)calloc(scan_count, sizeof(*cursor_reads));
+    if (!cursors || !dbis || !keys || !values || !active || !cursor_reads) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.memory");
+        goto fail_no_txn;
+    }
+    for (i = 0; i < scan_count; ++i) {
+        if (!scans[i].name || !dblm_index_name_valid(scans[i].name, scans[i].name_len) ||
+            !scans[i].index_key || !scans[i].index_key_len ||
+            (scans[i].path_len && !scans[i].path)) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.args");
-            return -1;
+            goto fail_no_txn;
         }
     }
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
-        return -1;
+        goto fail_no_txn;
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
     }
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < scan_count; ++i) {
         FlatDblmIndexDef def;
-        ck.mv_data = (void *)scans[i]->name; ck.mv_size = scans[i]->name_len;
-        rc = mdb_get(txn, global->catalog_dbi, &ck, &cv);
+        catalog_key.mv_data = (void *)scans[i].name;
+        catalog_key.mv_size = scans[i].name_len;
+        rc = mdb_get(txn, global->catalog_dbi, &catalog_key, &catalog_value);
         if (rc != 0) {
             if (rc == MDB_NOTFOUND && err && err_sz) snprintf(err, err_sz, "dblm.index.not_found");
             goto fail;
         }
-        if (dblm_index_catalog_decode(&cv, scans[i]->name, scans[i]->name_len, &def) != 0) {
+        if (dblm_index_catalog_decode(&catalog_value, scans[i].name, scans[i].name_len, &def) != 0) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
             rc = MDB_BAD_VALSIZE; goto fail;
         }
-        if (!def.ready || (scans[i]->path &&
-            (strlen(def.path) != scans[i]->path_len ||
-             memcmp(def.path, scans[i]->path, scans[i]->path_len) != 0))) {
+        if (!def.ready || (scans[i].path &&
+            (strlen(def.path) != scans[i].path_len ||
+             memcmp(def.path, scans[i].path, scans[i].path_len) != 0))) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready_or_path_changed");
             rc = MDB_NOTFOUND; goto fail;
         }
@@ -4400,27 +4414,33 @@ int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_i
         if (rc != 0) goto fail;
         rc = mdb_cursor_open(txn, dbis[i], &cursors[i]);
         if (rc != 0) goto fail;
-        keys[i].mv_data = (void *)scans[i]->index_key;
-        keys[i].mv_size = scans[i]->index_key_len;
+        keys[i].mv_data = (void *)scans[i].index_key;
+        keys[i].mv_size = scans[i].index_key_len;
         rc = mdb_cursor_get(cursors[i], &keys[i], &values[i], MDB_SET);
         if (rc == MDB_NOTFOUND) { rc = 0; active[i] = 0; }
         else if (rc != 0) goto fail;
-        else active[i] = 1;
+        else { active[i] = 1; cursor_reads[i]++; }
     }
-    while (active[0] && active[1]) {
-        size_t n = values[0].mv_size < values[1].mv_size ? values[0].mv_size : values[1].mv_size;
-        int cmp = n ? memcmp(values[0].mv_data, values[1].mv_data, n) : 0;
-        if (!cmp) cmp = values[0].mv_size < values[1].mv_size ? -1 :
-                        values[0].mv_size > values[1].mv_size ? 1 : 0;
-        if (cmp < 0) {
-            rc = mdb_cursor_get(cursors[0], &keys[0], &values[0], MDB_NEXT_DUP);
-            if (rc == MDB_NOTFOUND) { rc = 0; active[0] = 0; }
-            else if (rc != 0) goto fail;
-        } else if (cmp > 0) {
-            rc = mdb_cursor_get(cursors[1], &keys[1], &values[1], MDB_NEXT_DUP);
-            if (rc == MDB_NOTFOUND) { rc = 0; active[1] = 0; }
-            else if (rc != 0) goto fail;
-        } else {
+    for (;;) {
+        merge_steps++;
+        size_t max_slot = 0;
+        int all_equal = 1;
+        for (i = 0; i < scan_count; ++i) if (!active[i]) goto done;
+        for (i = 1; i < scan_count; ++i) {
+            size_t n = values[i].mv_size < values[max_slot].mv_size ? values[i].mv_size : values[max_slot].mv_size;
+            int cmp = n ? memcmp(values[i].mv_data, values[max_slot].mv_data, n) : 0;
+            if (!cmp) cmp = values[i].mv_size < values[max_slot].mv_size ? -1 :
+                            values[i].mv_size > values[max_slot].mv_size ? 1 : 0;
+            if (cmp > 0) max_slot = i;
+        }
+        for (i = 0; i < scan_count; ++i) {
+            size_t n = values[i].mv_size < values[max_slot].mv_size ? values[i].mv_size : values[max_slot].mv_size;
+            int cmp = n ? memcmp(values[i].mv_data, values[max_slot].mv_data, n) : 0;
+            if (!cmp) cmp = values[i].mv_size < values[max_slot].mv_size ? -1 :
+                            values[i].mv_size > values[max_slot].mv_size ? 1 : 0;
+            if (cmp != 0) { all_equal = 0; break; }
+        }
+        if (all_equal) {
             MDB_val primary_key = values[0];
             rc = mdb_get(txn, global->dbi, &primary_key, &primary_value);
             if (rc == MDB_NOTFOUND) rc = 0;
@@ -4435,29 +4455,65 @@ int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_i
                 emitted++;
                 if (cb > 0) break;
             }
-            rc = mdb_cursor_get(cursors[0], &keys[0], &values[0], MDB_NEXT_DUP);
-            if (rc == MDB_NOTFOUND) { rc = 0; active[0] = 0; }
-            else if (rc != 0) goto fail;
-            rc = mdb_cursor_get(cursors[1], &keys[1], &values[1], MDB_NEXT_DUP);
-            if (rc == MDB_NOTFOUND) { rc = 0; active[1] = 0; }
-            else if (rc != 0) goto fail;
+            for (i = 0; i < scan_count; ++i) {
+                rc = mdb_cursor_get(cursors[i], &keys[i], &values[i], MDB_NEXT_DUP);
+                if (rc == MDB_NOTFOUND) { rc = 0; active[i] = 0; }
+                else if (rc != 0) goto fail;
+                else cursor_reads[i]++;
+            }
+        } else {
+            /* Advance every stream below the current maximum. This is a
+             * monotone multi-way merge: no stream can skip a common key. */
+            for (i = 0; i < scan_count; ++i) {
+                size_t n = values[i].mv_size < values[max_slot].mv_size ? values[i].mv_size : values[max_slot].mv_size;
+                int cmp = n ? memcmp(values[i].mv_data, values[max_slot].mv_data, n) : 0;
+                if (!cmp) cmp = values[i].mv_size < values[max_slot].mv_size ? -1 :
+                                values[i].mv_size > values[max_slot].mv_size ? 1 : 0;
+                if (cmp < 0) {
+                    rc = mdb_cursor_get(cursors[i], &keys[i], &values[i], MDB_NEXT_DUP);
+                    if (rc == MDB_NOTFOUND) { rc = 0; active[i] = 0; }
+                    else if (rc != 0) goto fail;
+                    else cursor_reads[i]++;
+                }
+            }
         }
     }
-    for (i = 0; i < 2; ++i) if (cursors[i]) mdb_cursor_close(cursors[i]);
-    if (!explicit_txn) mdb_txn_abort(txn);
+done:
+    for (i = 0; i < scan_count; ++i) if (cursors[i]) mdb_cursor_close(cursors[i]);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (out_cursor_reads) memcpy(out_cursor_reads, cursor_reads, scan_count * sizeof(*cursor_reads));
+    if (out_merge_steps) *out_merge_steps = merge_steps;
+    free(cursors); free(dbis); free(keys); free(values); free(active); free(cursor_reads);
     *out_count = emitted;
     return 0;
 fail:
-    for (i = 0; i < 2; ++i) if (cursors[i]) mdb_cursor_close(cursors[i]);
+    for (i = 0; i < scan_count; ++i) if (cursors && cursors[i]) mdb_cursor_close(cursors[i]);
     if (!explicit_txn && txn) mdb_txn_abort(txn);
-    if (rc == MDB_NOTFOUND) return 1; /* safe planner fallback */
+    if (rc == MDB_NOTFOUND) {
+        free(cursors); free(dbis); free(keys); free(values); free(active); free(cursor_reads);
+        return 1;
+    }
     if (rc > 0) {
         dblm_error(err, err_sz, "index.intersect", rc);
         if (out_lmdb_code) *out_lmdb_code = rc;
-    } else if (rc < 0 && err && err_sz && !err[0]) {
+    } else if (rc < 0 && err && err_sz && !err[0])
         snprintf(err, err_sz, "dblm.indexIntersect.failed");
-    }
+fail_no_txn:
+    free(cursors); free(dbis); free(keys); free(values); free(active); free(cursor_reads);
     return -1;
+}
+
+int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                               const FlatDblmIndexScan *left,
+                               const FlatDblmIndexScan *right,
+                               FlatDblmIndexLookupCallback callback, void *user,
+                               uint64_t *out_count, char *err, size_t err_sz,
+                               int *out_lmdb_code) {
+    FlatDblmIndexScan scans[2];
+    if (!left || !right) return -1;
+    scans[0] = *left; scans[1] = *right;
+    return flat_dblm_index_intersect_many(rt, id, task_id, scans, 2, callback, user,
+                                          out_count, NULL, NULL, err, err_sz, out_lmdb_code);
 }
 
 /* Range and prefix index lookups operate on STRING postings only. Index keys

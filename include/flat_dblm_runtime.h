@@ -299,9 +299,15 @@ typedef struct FlatDblmIndexScan {
     const void *index_key;
     size_t index_key_len;
 } FlatDblmIndexScan;
-/* Intersect exactly two sorted equality-posting streams in one LMDB snapshot.
+/* Intersect two or more sorted equality-posting streams in one LMDB snapshot.
  * Returns primary records in bytewise primary-key order without materializing
- * either posting list. */
+ * any posting list. Working memory is proportional to scan_count. */
+int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                  const FlatDblmIndexScan *scans, size_t scan_count,
+                                  FlatDblmIndexLookupCallback callback, void *user,
+                                  uint64_t *out_count, uint64_t *out_cursor_reads,
+                                  uint64_t *out_merge_steps, char *err, size_t err_sz,
+                                  int *out_lmdb_code);
 int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                                const FlatDblmIndexScan *left,
                                const FlatDblmIndexScan *right,

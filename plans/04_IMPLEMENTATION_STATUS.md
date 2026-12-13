@@ -6066,3 +6066,18 @@ Added a runtime primitive that opens two READY JSON equality-index posting curso
 - Regression cases #27 and #64: PASS.
 - Native Clang build: PASS. Strict GCC syntax validation and documentation generation are recorded with the archive validation.
 - Emscripten/WASM build and runtime were not run because `emcc` is unavailable in this environment.
+
+
+### Stage954 — DBLM Multi-Way Cursor Merge
+
+Extended Stage953's two-cursor primitive to N-way merge for pure AND trees of READY JSON scalar equality indexes. `flat_dblm_index_intersect_many()` opens one duplicate-posting cursor per leaf in the same LMDB snapshot, advances every stream below the current maximum primary key, and emits a primary record only when all cursor values agree. It stops when any stream is exhausted or the query callback requests early termination. The planner uses this path only when the complete lowered plan is a pure intersection tree of index scans; OR, Key Tags, and mixed operations retain the bounded executor. Memory is O(number of cursors), independent of candidate cardinality, and the path bypasses `queryMaxCandidates`. `find()` and filtered `count()` preserve ordering, selectors, residual JSON evaluation, offset/limit, and explicit transaction semantics. `explainAnalyze()` reports `cursor_streaming_intersection` for two inputs and `cursor_streaming_multiway_intersection` for three or more; each leaf exposes `cursorReads`, and the root exposes `mergeSteps`. Cases #163–164 verify two- and three-cursor execution, including the candidate cap of one.
+
+### Stage954 validation results
+
+- DBLM suite: PASS 163/163 available cases, executed in bounded ranges (`1–77`: 76/76; `78–120`: 43/43; `121–151`: 31/31; `152–164`: 13/13). Case #6 is absent.
+- Case #164: PASS; three READY equality cursors, ordered results, pagination, count, zero-match behavior, explicit transaction visibility/abort, and per-cursor telemetry.
+- Case #163: PASS; two-cursor regression plus cursor read and merge-step telemetry.
+- Native Clang build: PASS; existing vendored LMDB warning at `mdb.c:6583` (`unused parameter excl`).
+- GCC strict syntax validation: PASS (`-Wall -Wextra -Werror`, with the pre-existing vendored warning suppressed).
+- Documentation generation: PASS (`make gen_doc_site`, 89 sections).
+- Emscripten/WASM build and runtime were not run because `emcc` is unavailable in this environment.

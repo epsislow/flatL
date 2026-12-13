@@ -1,0 +1,53 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {queryMaxCandidates: 1})
+  dblm.set(db, 'k/01', '{"group":"common","active":true,"region":"eu"}')
+  dblm.set(db, 'k/02', '{"group":"common","active":true,"region":"us"}')
+  dblm.set(db, 'k/03', '{"group":"common","active":true,"region":"eu"}')
+  dblm.set(db, 'k/04', '{"group":"rare","active":true,"region":"eu"}')
+  dblm.set(db, 'k/05', '{"group":"rare","active":true,"region":"us"}')
+  dblm.set(db, 'k/06', '{"group":"rare","active":false,"region":"eu"}')
+  dblm.set(db, 'k/07', '{"group":"rare","active":true,"region":"eu"}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+  q = '$.group = "rare" and $.active = true and $.region = "eu"'
+  hits = dblm.find(db, '*', q, 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'k/04'
+  list.get(hits, 1).key == 'k/07'
+  page = dblm.find(db, '*', q, 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'k/07'
+  dblm.count(db, '*', q) == 2
+  analysis = dblm.explainAnalyze(db, '*', q)
+  analysis.plan == 'cursor_streaming_multiway_intersection'
+  analysis.reason == 'multiple_sorted_index_cursors_merged'
+  list.len(analysis.operations) > 4
+  list.get(analysis.operations, 0).op == 'index_scan'
+  list.get(analysis.operations, 0).cursorReads > 0
+  list.get(analysis.operations, 1).cursorReads > 0
+  list.get(analysis.operations, 3).cursorReads > 0
+  analysis.execution.recordsFetched == 2
+  analysis.execution.recordsEvaluated == 2
+  analysis.execution.recordsMatched == 2
+  analysis.execution.fallback == false
+  no_hits = dblm.find(db, '*', '$.group = "rare" and $.active = false and $.region = "us"', 10, 0)
+  list.len(no_hits) == 0
+  dblm.count(db, '*', '$.group = "rare" and $.active = false and $.region = "us"') == 0
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'k/08', '{"group":"rare","active":true,"region":"eu"}')
+  pending = dblm.find(tx, '*', q, 10, 0)
+  list.len(pending) == 3
+  list.get(pending, 2).key == 'k/08'
+  dblm.count(tx, '*', q) == 3
+  dblm.count(db, '*', q) == 2
+  dblm.abort(tx)
+  dblm.count(db, '*', q) == 2
+  io.outln('dblm-multiway-cursor-intersection-ok')
+  dblm.close(db)
+  OK

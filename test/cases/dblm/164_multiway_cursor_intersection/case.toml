@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 164
+desc = "merge three JSON equality posting cursors without candidate materialization"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-multiway-cursor-intersection-ok"
