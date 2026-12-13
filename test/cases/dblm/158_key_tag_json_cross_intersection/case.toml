@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 158
+desc = "intersect READY Key Tags and JSON index candidates for find count explainAnalyze and delWhere"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-key-tag-json-cross-intersection-ok"

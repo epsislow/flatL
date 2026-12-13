@@ -248,7 +248,7 @@ The `jsonQuery` expression retains the existing JSON_QUERY grammar. A `jsonQuery
 
 `keyTagMode: 1` adds persistent mode compatibility, validates existing keys when enabling the mode and validates all new keys on `dblm.set()`. It also maintains persistent Key Tags postings transactionally for new/updated keys and deletes. The resumable Key Tags backfill is explicit and bounded: it repairs postings for legacy records, persists its primary-key cursor and counters, and can resume after closing and reopening the environment. Because live writes already maintain postings transactionally, the backfill can safely add postings idempotently without a separate delta journal: inserts are covered by normal writes, deletes remove postings, and updates to a primary key do not change its tags. The final batch atomically stores `READY` with its posting writes.
 
-When Key Tags backfill status is `READY`, `find()`, filtered `count()`, and `delWhere()` can use postings to build bounded primary-key candidate sets. The current posting planner directly supports field existence, Boolean `= true`, Integer comparisons and inclusive `between`, and String equality. For `AND`, an indexed child may safely narrow candidates even when the other child is unsupported; for `OR`, both branches must have safe candidate plans. `NOT`, Boolean absence/false, and `!=` predicates are still evaluated by the full Key Tags matcher and use a primary scan unless a positive `AND` sibling supplies a safe candidate superset. Every candidate is rechecked against the complete Key Tags expression and the JSON_QUERY expression, so postings are an optimization and never replace query semantics. A missing or non-READY backfill, unsupported expression shape, or candidate/memory budget limit uses the correctness-preserving primary scan fallback. Key Tags and JSON_QUERY candidates are not yet composed into one cross-index intersection plan: JSON_QUERY is verified after Key Tags candidate retrieval.
+When Key Tags backfill status is `READY`, `find()`, filtered `count()`, and `delWhere()` can use postings to build bounded primary-key candidate sets. The current posting planner directly supports field existence, Boolean `= true`, Integer comparisons and inclusive `between`, and String equality. For `AND`, an indexed child may safely narrow candidates even when the other child is unsupported; for `OR`, both branches must have safe candidate plans. `NOT`, Boolean absence/false, and `!=` predicates are still evaluated by the full Key Tags matcher and use a primary scan unless a positive `AND` sibling supplies a safe candidate superset. Every candidate is rechecked against the complete Key Tags expression and the JSON_QUERY expression, so postings are an optimization and never replace query semantics. When both Key Tags and JSON secondary-index candidate programs are available, DBLM materializes them under one LMDB snapshot and intersects their sorted primary-key sets before fetching primary values. The JSON candidate materializer receives only the memory remaining after the Key Tags candidate set. If the combined intersection cannot fit, DBLM retains the smaller safe candidate source when possible; if neither source is available or safe, it uses the correctness-preserving primary scan fallback. If only one source is available, it remains a safe superset and the other predicate is evaluated as a residual.
 
 `find()` returns a LIST of `{key,value}` result objects in primary-key byte order, applying `offset` after both filters and stopping after `limit` matches. `count()` counts matching primary records once. The existing unfiltered `dblm.count(db)` overload remains unchanged.
 
@@ -302,7 +302,7 @@ The rebuild status exposes exact logical journal telemetry; see DBLM test #111 a
 
 `indexRebuildStop` removes an active rebuild's temporary stores. `indexRebuildDrop` removes any incomplete rebuild, including one in `PAUSED` state after restart. Both preserve the active READY index and return false when there is no eligible rebuild. `indexRebuild` preserves its synchronous BOOL contract: it creates or resumes an online rebuild and repeatedly advances it to completion. `indexBuild` remains idempotent and does not rebuild an already READY index. Schema operations reject a same-thread active explicit writer with `dblm.index.write_active`.
 
-Key Tags backfill is separate from JSON secondary-index rebuilds. `keyTagRebuildStart` creates the initial persistent cursor or resumes the existing one. `keyTagRebuildStep` accepts a batch size from 1 through 1,000,000; each batch writes postings and advances the saved primary-key cursor in one LMDB transaction. Repeating Start is idempotent. After process/database close, the next Start resumes after the last committed key. Live `set`/`del` and bulk-delete operations continue maintaining postings during backfill, so the scan is an idempotent repair pass and requires no separate delta journal. The `total` field is an estimate captured from the primary DBI entry count (which includes internal descriptors); `processed` counts user primary records visited. `progress` is capped at 99 until the final transaction commits `READY`, then becomes 100. `dblm.reset()` removes the backfill metadata along with postings and tag IDs, so a fresh database can be rebuilt. Stage948 added READY-only Key Tags candidate planning. Stage949 adds cost-based selection between the exact Key Tags candidate cardinality and the existing JSON secondary-index estimate, and exposes the selected source through the optional `keyQuery` argument to `explainAnalyze()`. Full predicate evaluation and scan fallback remain authoritative.
+Key Tags backfill is separate from JSON secondary-index rebuilds. `keyTagRebuildStart` creates the initial persistent cursor or resumes the existing one. `keyTagRebuildStep` accepts a batch size from 1 through 1,000,000; each batch writes postings and advances the saved primary-key cursor in one LMDB transaction. Repeating Start is idempotent. After process/database close, the next Start resumes after the last committed key. Live `set`/`del` and bulk-delete operations continue maintaining postings during backfill, so the scan is an idempotent repair pass and requires no separate delta journal. The `total` field is an estimate captured from the primary DBI entry count (which includes internal descriptors); `processed` counts user primary records visited. `progress` is capped at 99 until the final transaction commits `READY`, then becomes 100. `dblm.reset()` removes the backfill metadata along with postings and tag IDs, so a fresh database can be rebuilt. Stage948 added READY-only Key Tags candidate planning. Stage949 added cost-based selection between Key Tags and JSON secondary-index candidates. Stage950 adds cross-index intersection for `find()`, filtered `count()`, and `delWhere()`, and exposes the combined plan through `explainAnalyze()`. Full predicate evaluation and scan fallback remain authoritative.
 
 The status object contains `state`, `rebuilding`, `processed`, `total`, `progress`, `done`, `journalEntries`, and `journalBytes`. `state` is one of `READY`, `BUILDING`, `PAUSED`, or `NOT_FOUND`. `processed` counts primary records scanned; `total` is the record-count estimate captured at Start; `progress` is an integer percentage capped at 99 until atomic publication, then 100. `done` is true for READY and for a Step result that just completed publication. `journalEntries` is the number of primary keys currently represented in the rebuild delta journal. `journalBytes` is the exact logical encoded footprint of those entries (primary-key bytes plus journal-value bytes); it excludes LMDB page and allocator overhead. Both telemetry fields are zero when no rebuild is pending. Status reads these values from the selected LMDB snapshot. New-format rebuild metadata provides O(1) status reads; legacy in-progress metadata is counted by scanning the delta DB until it is upgraded. Repeated writes to one primary key replace its journal value and do not increase `journalEntries`; a delete is represented by a one-byte tombstone until replay. `Stop` is for an active BUILDING operation; `Drop` also accepts PAUSED work. Both are idempotent and return false when there is nothing eligible to remove.
 
@@ -433,22 +433,21 @@ Example: `examples/dblm/12_query_planner_explain_api.fl`. The union planner is d
 
 `dblm.explainAnalyze(dbOrTransaction, keysSelector, query[, keyQuery])` executes the query
 once and returns one JSON object. The optional fourth argument is a Key Tags
-expression using the same grammar as `find()` and filtered `count()`. When it
-is present and Key Tags backfill is `READY`, the analyzer compares the exact
-Key Tags candidate cardinality with the JSON planner's posting estimate and
-chooses the smaller safe candidate source. The complete Key Tags and JSON
-predicates are still evaluated against fetched primary records. If Key Tags is
-not READY or cannot produce a bounded safe candidate set, the JSON plan or
-primary scan remains available. The Key Tags candidate estimate is exact for
-the materialized candidate superset; the JSON estimate retains the existing
-planner's cardinality-estimation semantics. This is a cost comparison between
-candidate sources, not a combined cross-index intersection plan.
+expression using the same grammar as `find()` and filtered `count()`. When it is present and both Key Tags backfill and a JSON secondary index are
+usable, the analyzer reports a `mixed_index_intersection` plan. Its single
+`cross_index_intersection` operation reports the exact cardinality of the
+intersection, while the compatibility `indexes` list identifies both source
+families and their input candidate cardinalities. Both sources are read from
+the same LMDB snapshot. If only one source is available, the Stage949
+single-source cost comparison remains available; if neither source can safely
+narrow candidates, execution uses the primary scan. The complete Key Tags and
+JSON predicates are still evaluated against fetched primary records.
 
 It never returns matching records or keys;
 `dblm.find()` and filtered `dblm.count()` remain the APIs for query results.
 The object keeps the planner summary fields and adds `rootSlot`, `actualCount`,
 and `execution` measurements. `actualCount` is the number of records that
-passed the complete JSON_QUERY evaluator.
+passed the complete Key Tags and JSON_QUERY predicates.
 
 Every item in `operations` has the same `op`, `slot`, `left`, `right`, `index`,
 `path`, and `estimate` fields as `dblm.explain()`, plus `actualCount`. For an
@@ -468,11 +467,13 @@ scan. A primary scan selected normally is not reported as a fallback.
 
 The operation-level `actualCount` values describe candidate-set sizes, not
 final query matches; residual predicates may reduce the final `actualCount`.
-When the Key Tags source wins, `operations` contains one
-`key_tag_posting_scan` item with `index: "key_tags"`, `path: "keyQuery"`, and
-its candidate estimate and actual count. The compatibility `indexes` list
-continues to describe JSON secondary-index scans only. Runnable example:
-`examples/dblm/26_key_tag_cost_explain.fl`. An
+When only the Key Tags source is selected, `operations` contains one
+`key_tag_posting_scan` item. When both sources are intersected, it contains one
+`cross_index_intersection` item and `indexes` contains `key_tags` and
+`json_secondary_indexes` source entries with their respective candidate
+cardinalities. Runnable examples:
+`examples/dblm/26_key_tag_cost_explain.fl` and
+`examples/dblm/27_key_tag_json_cross_intersection.fl`. An
 operation not reached because execution fell back reports `-1` for `actualCount`.
 The API measures the query execution path and does not execute the query a
 second time to gather statistics. For a DB handle, it holds one read snapshot

@@ -1,0 +1,39 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/platform:mobile', '{"status":"ready","n":1}')
+  dblm.set(db, 'b/platform:mobile', '{"status":"idle","n":2}')
+  dblm.set(db, 'c/platform:web', '{"status":"ready","n":3}')
+  dblm.set(db, 'd/platform:web', '{"status":"idle","n":4}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  found = dblm.find(db, 'platform = "mobile"', '$.status = "ready"', 10, 0)
+  list.len(found) == 1
+  list.get(found, 0).key == 'a/platform:mobile'
+  dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 1
+
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  analysis.plan == 'mixed_index_intersection'
+  analysis.reason == 'key_tag_and_json_candidate_intersection'
+  analysis.estimatedCount == 1
+  analysis.actualCount == 1
+  list.len(analysis.operations) == 1
+  list.get(analysis.operations, 0).op == 'cross_index_intersection'
+  list.get(analysis.operations, 0).estimate == 1
+  list.get(analysis.operations, 0).actualCount == 1
+  analysis.execution.recordsFetched == 1
+  analysis.execution.recordsEvaluated == 1
+  analysis.execution.recordsMatched == 1
+  analysis.execution.fallback == false
+
+  dblm.delWhere(db, 'platform = "mobile"', '$.status = "idle"') == 1
+  dblm.count(db, 'platform = "mobile"', '*') == 1
+  dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 1
+  io.outln('dblm-key-tag-json-cross-intersection-ok')
+  dblm.close(db)
+  OK

@@ -1,7 +1,7 @@
 suite = "dblm"
 mods = "dblm"
 id = 157
-desc = "DBLM explainAnalyze compares READY Key Tags candidate cardinality with JSON index estimates and verifies residual predicates"
+desc = "DBLM explainAnalyze reports the combined READY Key Tags and JSON candidate intersection with source estimates"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

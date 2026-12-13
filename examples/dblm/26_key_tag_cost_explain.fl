@@ -1,4 +1,5 @@
 use native dblm
+use native list
 #main
   db = dblm.open('key-tag-cost-explain', {keyTagMode: 1})
   dblm.set(db, 'product/id=101/platform:mobile', '{"status":"ready"}')
@@ -16,10 +17,11 @@ use native dblm
   status = dblm.keyTagRebuildStep(db, 100)
   status.state == 'READY'
 
-  # The Key Tags candidate set is smaller than the JSON estimate here.
+  # Both READY candidate sources are intersected before primary values are fetched.
   after = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
   io.outln(after.plan)
   io.outln(after.estimatedCount)
   io.outln(after.actualCount)
+  io.outln(list.len(after.indexes))
   dblm.close(db)
   OK

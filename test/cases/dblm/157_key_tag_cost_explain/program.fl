@@ -19,21 +19,23 @@ use native list
   status.state == 'READY'
 
   keytag_analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
-  keytag_analysis.plan == 'key_tag_posting_plan'
-  keytag_analysis.reason == 'lower_key_tag_candidate_estimate'
-  keytag_analysis.estimatedCount == 2
+  keytag_analysis.plan == 'mixed_index_intersection'
+  list.len(keytag_analysis.indexes) == 2
+  keytag_analysis.reason == 'key_tag_and_json_candidate_intersection'
+  keytag_analysis.estimatedCount == 1
   keytag_analysis.actualCount == 1
   list.len(keytag_analysis.operations) == 1
-  list.get(keytag_analysis.operations, 0).op == 'key_tag_posting_scan'
-  list.get(keytag_analysis.operations, 0).estimate == 2
-  list.get(keytag_analysis.operations, 0).actualCount == 2
-  keytag_analysis.execution.recordsFetched == 2
-  keytag_analysis.execution.recordsEvaluated == 2
+  list.get(keytag_analysis.operations, 0).op == 'cross_index_intersection'
+  list.get(keytag_analysis.operations, 0).estimate == 1
+  list.get(keytag_analysis.operations, 0).actualCount == 1
+  keytag_analysis.execution.recordsFetched == 1
+  keytag_analysis.execution.recordsEvaluated == 1
   keytag_analysis.execution.recordsMatched == 1
   keytag_analysis.execution.fallback == false
 
   json_analysis = dblm.explainAnalyze(db, '*', '$.status = "idle"', 'platform = "mobile"')
-  json_analysis.plan == 'linear_index_plan'
+  json_analysis.plan == 'mixed_index_intersection'
+  list.len(json_analysis.indexes) == 2
   json_analysis.estimatedCount == 1
   json_analysis.actualCount == 1
   json_analysis.execution.recordsFetched == 1

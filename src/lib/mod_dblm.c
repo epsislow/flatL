@@ -1579,7 +1579,8 @@ typedef enum {
     DBLM_LINEAR_INDEX_SCAN = 1,
     DBLM_LINEAR_UNION = 2,
     DBLM_LINEAR_INTERSECTION = 3,
-    DBLM_LINEAR_KEYTAG_SCAN = 4
+    DBLM_LINEAR_KEYTAG_SCAN = 4,
+    DBLM_LINEAR_CROSS_INTERSECTION = 5
 } DblmLinearOpKind;
 
 typedef struct {
@@ -1946,122 +1947,213 @@ static int dblm_keytag_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
     }
 }
 
-/* 1=planner handled the query, 0=READY/index plan unavailable or bounded
- * candidate materialization exceeded its budget, -1=hard runtime failure. */
-static int dblm_query_try_keytag_plan(FlatNativeCtx *ctx, uint32_t id,
-                                      DblmQueryState *state,
-                                      const DblmQuerySelector *selector) {
-    DblmQueryCandidateSet candidates;
-    size_t max_candidates = 0, max_bytes = 0, i;
-    uint32_t tx_id = 0, effective_id = id;
-    int code = 0, owned_tx = 0, rc, plan_rc;
-    uint64_t ignored = 0;
-    char err[128] = {0}, tx_err[128] = {0};
-    memset(&candidates, 0, sizeof(candidates));
-    if (flat_dblm_query_limits(ctx->dblm, id, &max_candidates, &max_bytes) != 0)
-        return 0;
-    if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
-                        tx_err, sizeof(tx_err), &code) == 0) {
-        effective_id = tx_id; owned_tx = 1;
+/* Materialize the JSON secondary-index candidate program without executing it.
+ * The caller owns the read/write transaction, allowing this set to be safely
+ * intersected with Key Tags postings in the exact same LMDB snapshot. */
+static int dblm_query_materialize_linear_candidates(FlatNativeCtx *ctx,
+        uint32_t tx_id, const void *query, DblmQueryCandidateSet *result,
+        size_t max_candidates, size_t max_bytes) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    DblmLinearPlan plan;
+    DblmQueryCandidateSet slots[256];
+    size_t def_count = 0, i;
+    int code = 0, root_slot = -1, rc = 0, has_composite = 0;
+    uint64_t total_records = 0, ignored = 0;
+    memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
+    memset(slots, 0, sizeof(slots));
+    memset(result, 0, sizeof(*result));
+    result->max_candidates = max_candidates;
+    result->max_bytes = max_bytes;
+    if (!query) return 0;
+    if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
+            FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto done; }
+    if (!dblm_linear_plan_node(ctx, tx_id, query, defs, def_count, 0,
+            &plan, flat_json_query_root_node(query), 0, &root_slot)) goto done;
+    for (i = 0; i < plan.count; ++i)
+        if (plan.ops[i].kind == DBLM_LINEAR_UNION ||
+            plan.ops[i].kind == DBLM_LINEAR_INTERSECTION) has_composite = 1;
+    if (has_composite && flat_dblm_count(ctx->dblm, tx_id, dblm_task_id(ctx),
+            &total_records, ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
+        ctx->panic_detail[0] = '\0'; goto done;
     }
-    plan_rc = dblm_keytag_plan_node(ctx, effective_id, state->key_query,
-            state->key_query->root, &candidates, 0, max_candidates, max_bytes);
-    if (plan_rc != 1) {
-        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx),
-                                             tx_err, sizeof(tx_err), &code);
-        dblm_query_candidates_free(&candidates);
-        return plan_rc < 0 ? -1 : 0;
-    }
-    state->selector = selector;
-    state->index_candidates = 1;
-    if (!state->count_only && state->limit == 0) {
-        rc = 1;
-    } else {
-        rc = 1;
-        for (i = 0; i < candidates.count; ++i) {
-            FlatValue value;
-            const void *value_bytes = NULL;
-            size_t value_len = 0;
-            int found = 0, cb;
-            const DblmQueryCandidate *candidate = &candidates.items[i];
-            const unsigned char *key = dblm_query_candidate_key(&candidates, candidate);
-            if (!dblm_selector_matches(selector, key, candidate->key_len)) continue;
-            if (flat_dblm_get(ctx->dblm, effective_id, dblm_task_id(ctx),
-                    key, candidate->key_len, &value, ctx->pool, &found,
-                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
-                rc = -1; break;
+    for (i = 0; i < plan.count; ++i) {
+        DblmLinearOp *op = &plan.ops[i];
+        if (op->kind == DBLM_LINEAR_UNION || op->kind == DBLM_LINEAR_INTERSECTION) {
+            op->estimated_count = dblm_linear_estimate_binary(op->kind,
+                plan.ops[op->left_slot].estimated_count,
+                plan.ops[op->right_slot].estimated_count, total_records);
+            if (op->kind == DBLM_LINEAR_INTERSECTION &&
+                plan.ops[op->left_slot].estimated_count > plan.ops[op->right_slot].estimated_count) {
+                int swap = op->left_slot; op->left_slot = op->right_slot; op->right_slot = swap;
             }
-            if (!found || dblm_value_view(ctx, &value, &value_bytes, &value_len) != 0)
-                continue;
-            state->records_fetched++;
-            cb = dblm_query_scan_item(key, candidate->key_len,
-                                      value_bytes, value_len, state);
-            if (cb < 0) { rc = -1; break; }
-            if (cb > 0) break;
         }
     }
-    if (owned_tx) {
-        if (rc < 0) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx),
-                                          tx_err, sizeof(tx_err), &code);
-        else if (flat_dblm_commit(ctx->dblm, tx_id, dblm_task_id(ctx),
-                                  tx_err, sizeof(tx_err), &code) != 0) rc = -1;
+    if (root_slot < 0 || plan.ops[root_slot].estimated_count > max_candidates) goto done;
+    for (i = 0; i < plan.count; ++i) {
+        DblmLinearOp *op = &plan.ops[i];
+        DblmQueryCandidateSet *out = &slots[i];
+        if (op->kind == DBLM_LINEAR_INDEX_SCAN) {
+            size_t live = dblm_linear_live_bytes(slots, plan.count);
+            if (live >= max_bytes) goto done;
+            out->max_bytes = max_bytes - live;
+            out->max_candidates = max_candidates;
+            out->collect = 1;
+            if (flat_dblm_index_lookup(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    op->index_name, strlen(op->index_name), op->path, strlen(op->path),
+                    op->index_key, op->index_key_len, UINT64_MAX, 0,
+                    dblm_query_candidate_callback, out, &ignored,
+                    ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0 || out->failed) {
+                ctx->panic_detail[0] = '\0'; goto done;
+            }
+            out->collect = 0;
+        } else {
+            DblmQueryCandidateSet *left = &slots[op->left_slot];
+            DblmQueryCandidateSet *right = &slots[op->right_slot];
+            size_t live = dblm_linear_live_bytes(slots, plan.count);
+            size_t remaining = live >= max_bytes ? 0 : max_bytes - live;
+            if (!remaining) goto done;
+            if ((op->kind == DBLM_LINEAR_UNION && dblm_linear_set_union(out,left,right,remaining) != 0) ||
+                (op->kind == DBLM_LINEAR_INTERSECTION && dblm_linear_set_intersection(out,left,right,remaining) != 0)) goto done;
+            dblm_query_candidates_free(left); dblm_query_candidates_free(right);
+        }
+        if (dblm_linear_live_bytes(slots, plan.count) > max_bytes) goto done;
     }
-    dblm_query_candidates_free(&candidates);
-    if (rc < 0 && !ctx->panic_detail[0])
-        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.keyTag.plan.failed");
-    (void)ignored;
-    (void)err;
+    *result = slots[root_slot];
+    memset(&slots[root_slot], 0, sizeof(slots[root_slot]));
+    rc = 1;
+done:
+    for (i = 0; i < 256; ++i) dblm_query_candidates_free(&slots[i]);
+    dblm_linear_plan_free(&plan);
+    if (rc != 1) dblm_query_candidates_free(result);
     return rc;
 }
+
+/* Cross-index candidate planning. Key Tags and JSON indexes are materialized
+ * under one snapshot, then intersected before primary values are fetched.
+ * Either source alone remains a safe superset and can still be used when the
+ * other source is unavailable. */
+static int dblm_query_try_mixed_plan(FlatNativeCtx *ctx, uint32_t id,
+        DblmQueryState *state, const DblmQuerySelector *selector) {
+    DblmQueryCandidateSet tags, json, chosen, intersection;
+    size_t max_candidates = 0, max_bytes = 0, i;
+    uint32_t tx_id = 0, effective_id = id;
+    int code = 0, owned_tx = 0, tag_rc = 0, json_rc = 0, rc = 0;
+    char tx_err[128] = {0};
+    memset(&tags,0,sizeof(tags)); memset(&json,0,sizeof(json));
+    memset(&chosen,0,sizeof(chosen)); memset(&intersection,0,sizeof(intersection));
+    if (flat_dblm_query_limits(ctx->dblm,id,&max_candidates,&max_bytes) != 0) return 0;
+    if (flat_dblm_begin(ctx->dblm,id,1,dblm_task_id(ctx),&tx_id,
+            tx_err,sizeof(tx_err),&code) == 0) { effective_id=tx_id; owned_tx=1; }
+    tag_rc = dblm_keytag_plan_node(ctx,effective_id,state->key_query,
+            state->key_query->root,&tags,0,max_candidates,max_bytes);
+    if (tag_rc < 0) { rc=-1; goto done; }
+    {
+        DblmQueryCandidateSet live[1];
+        size_t used = 0, json_budget = max_bytes;
+        if (tag_rc == 1) {
+            live[0] = tags;
+            used = dblm_linear_live_bytes(live, 1);
+            json_budget = used >= max_bytes ? 0 : max_bytes - used;
+        }
+        json_rc = json_budget ? dblm_query_materialize_linear_candidates(ctx,effective_id,
+                state->plan,&json,max_candidates,json_budget) : 0;
+    }
+    if (json_rc < 0) { rc=-1; goto done; }
+    if (tag_rc == 1 && json_rc == 1) {
+        DblmQueryCandidateSet live[2];
+        size_t used;
+        live[0]=tags; live[1]=json; used=dblm_linear_live_bytes(live,2);
+        if (used < max_bytes && dblm_linear_set_intersection(&intersection,
+                &tags,&json,max_bytes-used) == 0) {
+            chosen=intersection; memset(&intersection,0,sizeof(intersection));
+        } else if (tags.count <= json.count) { chosen=tags; memset(&tags,0,sizeof(tags)); }
+        else { chosen=json; memset(&json,0,sizeof(json)); }
+    } else if (tag_rc == 1) { chosen=tags; memset(&tags,0,sizeof(tags)); }
+    else if (json_rc == 1) { chosen=json; memset(&json,0,sizeof(json)); }
+    else goto done;
+    state->selector=selector; state->index_candidates=1;
+    if (!state->count_only && state->limit == 0) { rc=1; goto done; }
+    for (i=0;i<chosen.count;++i) {
+        FlatValue value; const void *bytes=NULL; size_t len=0; int found=0, cb;
+        const DblmQueryCandidate *candidate=&chosen.items[i];
+        const unsigned char *key=dblm_query_candidate_key(&chosen,candidate);
+        if (!dblm_selector_matches(selector,key,candidate->key_len)) continue;
+        if (flat_dblm_get(ctx->dblm,effective_id,dblm_task_id(ctx),key,
+                candidate->key_len,&value,ctx->pool,&found,ctx->panic_detail,
+                sizeof(ctx->panic_detail),&code) != 0) { rc=-1; goto done; }
+        if (!found || dblm_value_view(ctx,&value,&bytes,&len) != 0) continue;
+        state->records_fetched++;
+        cb=dblm_query_scan_item(key,candidate->key_len,bytes,len,state);
+        if (cb < 0) { rc=-1; goto done; }
+        if (cb > 0) break;
+    }
+    rc=1;
+done:
+    if (owned_tx) (void)flat_dblm_abort(ctx->dblm,tx_id,dblm_task_id(ctx),
+                                         tx_err,sizeof(tx_err),&code);
+    dblm_query_candidates_free(&tags); dblm_query_candidates_free(&json);
+    dblm_query_candidates_free(&chosen); dblm_query_candidates_free(&intersection);
+    if (rc < 0 && !ctx->panic_detail[0])
+        snprintf(ctx->panic_detail,sizeof(ctx->panic_detail),"dblm.mixed.plan.failed");
+    return rc;
+}
+
 
 static int dblm_delete_try_keytag_plan(FlatNativeCtx *ctx, uint32_t tx_id,
                                        const DblmQuerySelector *selector,
                                        const void *json_query,
                                        const FlatDblmKeyQuery *key_query,
                                        DblmDeleteCollect *collect) {
-    DblmQueryCandidateSet candidates;
+    DblmQueryCandidateSet tags, json, chosen, intersection;
     DblmQueryState state;
     size_t max_candidates = 0, max_bytes = 0, i;
-    int plan_rc, code = 0;
-    memset(&candidates, 0, sizeof(candidates));
-    if (flat_dblm_query_limits(ctx->dblm, tx_id, &max_candidates, &max_bytes) != 0)
-        return 0;
-    plan_rc = dblm_keytag_plan_node(ctx, tx_id, key_query, key_query->root,
-            &candidates, 0, max_candidates, max_bytes);
-    if (plan_rc != 1) {
-        dblm_query_candidates_free(&candidates);
-        return plan_rc;
+    int tag_rc, json_rc, code = 0, rc = 0;
+    memset(&tags,0,sizeof(tags)); memset(&json,0,sizeof(json));
+    memset(&chosen,0,sizeof(chosen)); memset(&intersection,0,sizeof(intersection));
+    if (flat_dblm_query_limits(ctx->dblm,tx_id,&max_candidates,&max_bytes) != 0) return 0;
+    tag_rc=dblm_keytag_plan_node(ctx,tx_id,key_query,key_query->root,&tags,0,max_candidates,max_bytes);
+    if (tag_rc < 0) { rc=-1; goto delete_mixed_done; }
+    {
+        DblmQueryCandidateSet live[1]; size_t used=0, json_budget=max_bytes;
+        if (tag_rc == 1) { live[0]=tags; used=dblm_linear_live_bytes(live,1);
+            json_budget=used>=max_bytes?0:max_bytes-used; }
+        json_rc=json_budget?dblm_query_materialize_linear_candidates(ctx,tx_id,json_query,
+                &json,max_candidates,json_budget):0;
     }
-    memset(&state, 0, sizeof(state));
-    state.ctx = ctx;
-    state.plan = json_query;
-    state.count_only = 1;
-    state.limit = UINT64_MAX;
-    state.selector = selector;
-    state.key_query = key_query;
-    state.index_candidates = 1;
-    state.delete_collect = collect;
-    for (i = 0; i < candidates.count; ++i) {
-        FlatValue value;
-        const void *value_bytes = NULL;
-        size_t value_len = 0;
-        int found = 0, cb;
-        const DblmQueryCandidate *candidate = &candidates.items[i];
-        const unsigned char *key = dblm_query_candidate_key(&candidates, candidate);
-        if (!dblm_selector_matches(selector, key, candidate->key_len)) continue;
-        if (flat_dblm_get(ctx->dblm, tx_id, dblm_task_id(ctx), key,
-                candidate->key_len, &value, ctx->pool, &found,
-                ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0) {
-            plan_rc = -1; break;
+    if (json_rc < 0) { rc=-1; goto delete_mixed_done; }
+    if (tag_rc == 1 && json_rc == 1) {
+        DblmQueryCandidateSet live[2]; size_t used;
+        live[0]=tags; live[1]=json; used=dblm_linear_live_bytes(live,2);
+        if (used < max_bytes && dblm_linear_set_intersection(&intersection,&tags,&json,max_bytes-used) == 0) {
+            chosen=intersection; memset(&intersection,0,sizeof(intersection));
+        } else if (tags.count <= json.count) { chosen=tags; memset(&tags,0,sizeof(tags)); }
+        else { chosen=json; memset(&json,0,sizeof(json)); }
+    } else if (tag_rc == 1) { chosen=tags; memset(&tags,0,sizeof(tags)); }
+    else if (json_rc == 1) { chosen=json; memset(&json,0,sizeof(json)); }
+    else goto delete_mixed_done;
+    memset(&state,0,sizeof(state));
+    state.ctx=ctx; state.plan=json_query; state.count_only=1; state.limit=UINT64_MAX;
+    state.selector=selector; state.key_query=key_query; state.index_candidates=1;
+    state.delete_collect=collect;
+    for (i=0;i<chosen.count;++i) {
+        FlatValue value; const void *bytes=NULL; size_t len=0; int found=0, cb;
+        const DblmQueryCandidate *candidate=&chosen.items[i];
+        const unsigned char *key=dblm_query_candidate_key(&chosen,candidate);
+        if (!dblm_selector_matches(selector,key,candidate->key_len)) continue;
+        if (flat_dblm_get(ctx->dblm,tx_id,dblm_task_id(ctx),key,candidate->key_len,
+                &value,ctx->pool,&found,ctx->panic_detail,sizeof(ctx->panic_detail),&code) != 0) {
+            rc=-1; goto delete_mixed_done;
         }
-        if (!found || dblm_value_view(ctx, &value, &value_bytes, &value_len) != 0)
-            continue;
-        cb = dblm_query_scan_item(key, candidate->key_len,
-                                  value_bytes, value_len, &state);
-        if (cb < 0) { plan_rc = -1; break; }
+        if (!found || dblm_value_view(ctx,&value,&bytes,&len) != 0) continue;
+        cb=dblm_query_scan_item(key,candidate->key_len,bytes,len,&state);
+        if (cb < 0) { rc=-1; goto delete_mixed_done; }
     }
-    dblm_query_candidates_free(&candidates);
-    return plan_rc < 0 ? -1 : 1;
+    rc=1;
+delete_mixed_done:
+    dblm_query_candidates_free(&tags); dblm_query_candidates_free(&json);
+    dblm_query_candidates_free(&chosen); dblm_query_candidates_free(&intersection);
+    return rc;
 }
 
 /* 1=handled, 0=use safe primary scan, -1=database/runtime failure. */
@@ -2828,8 +2920,8 @@ static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {
      * candidate superset and the normal evaluator rechecks the full predicate
      * (and JSON query) against the primary record in the same read snapshot. */
     if (state.key_query) {
-        int optimized = dblm_query_try_keytag_plan(ctx, id, &state,
-                                                   &key_filter.selector);
+        int optimized = dblm_query_try_mixed_plan(ctx, id, &state,
+                                                  &key_filter.selector);
         if (optimized < 0) rc = -1;
         else if (optimized > 0) rc = 0;
         else rc = flat_dblm_scan(ctx->dblm, id, dblm_task_id(ctx),
@@ -3203,14 +3295,15 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     DblmQuerySelector selector;
     DblmKeyFilter key_filter;
-    DblmQueryCandidateSet keytag_candidates;
+    DblmQueryCandidateSet keytag_candidates, json_candidates;
     DblmLinearPlan plan;
     DblmQueryState state;
     DblmLinearMetrics metrics;
     void *query = NULL;
     uint32_t id, tx_id = 0, query_id = 0, indexes_list = 0, operations_list = 0, object_id = 0;
     int argc, code = 0, owned_tx = 0, failed = 0, root_slot = -1, optimized = 0;
-    int keytag_plan_rc = 0, keytag_selected = 0;
+    int keytag_plan_rc = 0, keytag_selected = 0, json_candidate_rc = 0;
+    uint64_t mixed_tag_estimate = 0, mixed_json_estimate = 0;
     uint64_t total_records = 0, started, elapsed;
     double estimated = -1.0;
     char tx_err[128] = {0}, reason[64] = "no_safe_index_plan";
@@ -3222,6 +3315,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(&key_filter, 0, sizeof(key_filter));
     memset(&keytag_candidates, 0, sizeof(keytag_candidates));
+    memset(&json_candidates, 0, sizeof(json_candidates));
     memset(&state, 0, sizeof(state));
     memset(&metrics, 0, sizeof(metrics));
     memset(&indexes_value, 0, sizeof(indexes_value));
@@ -3305,17 +3399,59 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
         if (keytag_plan_rc < 0) {
             if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
             dblm_query_candidates_free(&keytag_candidates);
+            dblm_query_candidates_free(&json_candidates);
             dblm_linear_plan_free(&plan); flat_json_query_free(query); dblm_key_filter_destroy(&key_filter);
             return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
         }
-        /* Compare exact Key Tags candidate cardinality with the JSON planner's
-         * posting estimate. The cheaper safe superset wins; full predicates
-         * are still evaluated for every fetched primary record. */
-        if (keytag_plan_rc == 1 && (!plan.count || root_slot < 0 ||
-            keytag_candidates.count < plan.ops[root_slot].estimated_count)) {
+        /* Prefer a physical intersection when both READY sources can be
+         * materialized inside the shared candidate budget. Otherwise retain
+         * Stage949's lower-cost single-source choice. */
+        if (keytag_plan_rc == 1) {
+            size_t max_candidates = keytag_candidates.max_candidates;
+            size_t max_bytes = keytag_candidates.max_bytes;
+            size_t used = dblm_linear_live_bytes(&keytag_candidates, 1);
+            size_t json_budget = used >= max_bytes ? 0 : max_bytes - used;
+            if (json_budget) json_candidate_rc = dblm_query_materialize_linear_candidates(
+                ctx, query_id, query, &json_candidates, max_candidates, json_budget);
+            if (json_candidate_rc < 0) {
+                if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+                dblm_query_candidates_free(&keytag_candidates);
+                dblm_query_candidates_free(&json_candidates);
+                dblm_linear_plan_free(&plan); flat_json_query_free(query); dblm_key_filter_destroy(&key_filter);
+                return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
+            }
+            if (json_candidate_rc == 1) {
+                DblmQueryCandidateSet mixed;
+                size_t live_bytes = used + dblm_linear_live_bytes(&json_candidates, 1);
+                memset(&mixed, 0, sizeof(mixed));
+                if (live_bytes < max_bytes && dblm_linear_set_intersection(&mixed,
+                        &keytag_candidates, &json_candidates, max_bytes-live_bytes) == 0) {
+                    mixed_tag_estimate = (uint64_t)keytag_candidates.count;
+                    mixed_json_estimate = (uint64_t)json_candidates.count;
+                    dblm_query_candidates_free(&keytag_candidates);
+                    dblm_query_candidates_free(&json_candidates);
+                    keytag_candidates = mixed;
+                    dblm_linear_plan_free(&plan);
+                    memset(&plan, 0, sizeof(plan)); plan.root_slot = 0; plan.count = 1; root_slot = 0;
+                    plan.ops[0].kind = DBLM_LINEAR_CROSS_INTERSECTION;
+                    plan.ops[0].left_slot = plan.ops[0].right_slot = -1;
+                    snprintf(plan.ops[0].index_name, sizeof(plan.ops[0].index_name), "key_tags+json_indexes");
+                    snprintf(plan.ops[0].path, sizeof(plan.ops[0].path), "keyQuery AND JSON_QUERY");
+                    plan.ops[0].estimated_count = (uint64_t)keytag_candidates.count;
+                    estimated = (double)keytag_candidates.count;
+                    plan_name = "mixed_index_intersection";
+                    snprintf(reason, sizeof(reason), "key_tag_and_json_candidate_intersection");
+                    keytag_selected = 2;
+                } else {
+                    dblm_query_candidates_free(&mixed);
+                }
+            }
+        }
+        if (keytag_plan_rc == 1 && keytag_selected == 0 &&
+            (!plan.count || root_slot < 0 || keytag_candidates.count < plan.ops[root_slot].estimated_count)) {
+            dblm_query_candidates_free(&json_candidates);
             dblm_linear_plan_free(&plan);
-            memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
-            plan.count = 1; plan.root_slot = 0; root_slot = 0;
+            memset(&plan, 0, sizeof(plan)); plan.root_slot = 0; plan.count = 1; root_slot = 0;
             plan.ops[0].kind = DBLM_LINEAR_KEYTAG_SCAN;
             plan.ops[0].left_slot = plan.ops[0].right_slot = -1;
             snprintf(plan.ops[0].index_name, sizeof(plan.ops[0].index_name), "key_tags");
@@ -3325,8 +3461,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             plan_name = "key_tag_posting_plan";
             snprintf(reason, sizeof(reason), "lower_key_tag_candidate_estimate");
             keytag_selected = 1;
-        } else if (keytag_plan_rc == 1) {
+        } else if (keytag_plan_rc == 1 && keytag_selected == 0) {
             dblm_query_candidates_free(&keytag_candidates);
+            dblm_query_candidates_free(&json_candidates);
             keytag_plan_rc = 0;
         }
     }
@@ -3362,6 +3499,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     if (optimized < 0) {
         if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
         dblm_query_candidates_free(&keytag_candidates);
+        dblm_query_candidates_free(&json_candidates);
         dblm_key_filter_destroy(&key_filter);
         dblm_linear_plan_free(&plan); flat_json_query_free(query);
         return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
@@ -3377,6 +3515,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
                 sizeof(ctx->panic_detail), &code) != 0) {
             if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
             dblm_query_candidates_free(&keytag_candidates);
+            dblm_query_candidates_free(&json_candidates);
             dblm_key_filter_destroy(&key_filter);
             dblm_linear_plan_free(&plan); flat_json_query_free(query);
             return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", code);
@@ -3390,19 +3529,36 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     if (metrics.fallback && strcmp(plan_name, "primary_scan") != 0)
         snprintf(reason, sizeof(reason), "linear_plan_fallback_to_primary_scan");
 
-    /* Compatibility index list: one entry for each index-scan instruction. */
+    /* Compatibility index list: ordinary index scans, or both source families
+     * for the synthetic cross-index intersection instruction. */
     {
         int n = 0;
         char keys[4][FLAT_OBJ_KEY_MAX + 1] = {{"name"},{"path"},{"estimate"},{"order"}};
-        for (i = 0; i < plan.count && n < 256; ++i) if (plan.ops[i].kind == DBLM_LINEAR_INDEX_SCAN) {
-            FlatValue v[4], item;
-            if (dblm_explain_set_text(ctx, &v[0], plan.ops[i].index_name) != 0 ||
-                dblm_explain_set_text(ctx, &v[1], plan.ops[i].path) != 0 ||
-                flat_value_set_number(&v[2], (double)plan.ops[i].estimated_count) != 0 ||
-                flat_value_set_number(&v[3], (double)n) != 0 ||
-                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 4, &object_id) != 0 ||
-                flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
-            flat_value_retain(ctx->coll, ctx->pool, &item); index_items[n++] = item;
+        if (keytag_selected == 2) {
+            const char *names[2] = {"key_tags", "json_secondary_indexes"};
+            const char *paths[2] = {"keyQuery", "JSON_QUERY"};
+            uint64_t estimates[2] = {mixed_tag_estimate, mixed_json_estimate};
+            for (i = 0; i < 2; ++i) {
+                FlatValue v[4], item;
+                if (dblm_explain_set_text(ctx, &v[0], names[i]) != 0 ||
+                    dblm_explain_set_text(ctx, &v[1], paths[i]) != 0 ||
+                    flat_value_set_number(&v[2], (double)estimates[i]) != 0 ||
+                    flat_value_set_number(&v[3], (double)i) != 0 ||
+                    flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 4, &object_id) != 0 ||
+                    flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
+                flat_value_retain(ctx->coll, ctx->pool, &item); index_items[n++] = item;
+            }
+        } else {
+            for (i = 0; i < plan.count && n < 256; ++i) if (plan.ops[i].kind == DBLM_LINEAR_INDEX_SCAN) {
+                FlatValue v[4], item;
+                if (dblm_explain_set_text(ctx, &v[0], plan.ops[i].index_name) != 0 ||
+                    dblm_explain_set_text(ctx, &v[1], plan.ops[i].path) != 0 ||
+                    flat_value_set_number(&v[2], (double)plan.ops[i].estimated_count) != 0 ||
+                    flat_value_set_number(&v[3], (double)n) != 0 ||
+                    flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 4, &object_id) != 0 ||
+                    flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
+                flat_value_retain(ctx->coll, ctx->pool, &item); index_items[n++] = item;
+            }
         }
         if (!failed && flat_list_build(ctx->coll, ctx->pool, index_items, n, &indexes_list) != 0) failed = 1;
         for (i = 0; i < (size_t)n && !failed; ++i) flat_value_release(ctx->coll, ctx->pool, &index_items[i]);
@@ -3415,6 +3571,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             DblmLinearOp *op = &plan.ops[i]; FlatValue v[8], item;
             const char *name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" :
                                op->kind == DBLM_LINEAR_KEYTAG_SCAN ? "key_tag_posting_scan" :
+                               op->kind == DBLM_LINEAR_CROSS_INTERSECTION ? "cross_index_intersection" :
                                op->kind == DBLM_LINEAR_UNION ? "union" : "intersection";
             if (dblm_explain_set_text(ctx, &v[0], name) != 0 ||
                 flat_value_set_number(&v[1], (double)i) != 0 ||
@@ -3461,6 +3618,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     if (operations_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &operations_value);
     if (execution_value.tag == VAL_OBJECT) flat_value_release(ctx->coll, ctx->pool, &execution_value);
     dblm_query_candidates_free(&keytag_candidates);
+    dblm_query_candidates_free(&json_candidates);
     dblm_key_filter_destroy(&key_filter);
     dblm_linear_plan_free(&plan); flat_json_query_free(query);
     if (failed) return dblm_fail(ctx, "dblm.explainAnalyze.memory");

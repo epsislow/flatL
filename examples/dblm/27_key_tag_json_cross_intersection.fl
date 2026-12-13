@@ -1,0 +1,31 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('key-tag-json-cross-intersection', {keyTagMode: 1})
+  dblm.set(db, 'a/platform:mobile', '{"status":"ready","n":1}')
+  dblm.set(db, 'b/platform:mobile', '{"status":"idle","n":2}')
+  dblm.set(db, 'c/platform:web', '{"status":"ready","n":3}')
+  dblm.set(db, 'd/platform:web', '{"status":"idle","n":4}')
+
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  # Intersect Key Tags and JSON secondary-index candidates before fetching values.
+  found = dblm.find(db, 'platform = "mobile"', '$.status = "ready"', 10, 0)
+  io.outln(list.len(found))
+  io.outln(list.get(found, 0).key)
+  io.outln(dblm.count(db, 'platform = "mobile"', '$.status = "ready"'))
+
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  io.outln(analysis.plan)
+  io.outln(analysis.estimatedCount)
+  io.outln(analysis.execution.recordsFetched)
+
+  # Bulk deletion uses the same cross-index candidate intersection.
+  io.outln(dblm.delWhere(db, 'platform = "mobile"', '$.status = "idle"'))
+  io.outln(dblm.count(db, 'platform = "mobile"', '*'))
+  dblm.close(db)
+  OK
