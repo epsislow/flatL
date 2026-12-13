@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 136
+desc = "DBLM Key Tags expression parser handles typed predicates, precedence, parentheses and syntax errors"
+kind = "exec"
+cmd = "make -s test-dblm-key-query-parser TEST_BIN={tmp}/dblm_key_query_parser && {tmp}/dblm_key_query_parser"
+expect_exit = 0
+stdout_contains = "dblm-key-query-parser-ok"

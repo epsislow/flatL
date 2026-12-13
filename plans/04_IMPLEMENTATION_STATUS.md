@@ -5990,3 +5990,13 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 ## Stage935 — DBLM primary-key tags and typed key indexes (planned)
 
 The approved design is recorded in [Stage935 plan](stage935-dblm-key-tag-indexes.md). This is a planning checkpoint only; Stage934 does not contain the implementation. The plan specifies persistent `keyTagMode` compatibility, Boolean/Integer/String key-segment syntax, `#` opt-out keys, one typed `MDB_DUPSORT` key-tag DBI, ordered integer range lookup, collision-verified string hashing, `$key` integration in DBLM JSON_QUERY, native `json.*` rejection reason `json.query.key.not_supported`, resumable backfill, atomic index maintenance, and million-key benchmarks. Remaining format details (integer width/canonicalization, field byte rules, empty/repeated segments, and exact binary encoding) must be finalized before implementation.
+
+## Stage941 — DBLM primary-key Key Tags segment parser
+
+Implemented a standalone typed primary-key segment parser in `src/lib/flat_dblm_key_segments.[ch]`. It validates Boolean (`field`), signed-int64 (`field=integer`), and UTF-8 String (`field:value`) segments; enforces the Stage940 ASCII field grammar; rejects empty segments/values, malformed integer forms, invalid UTF-8, embedded NUL, and reserved `*`; deduplicates repeated identical typed tags; and supports leading-`#` opt-out after global NUL/wildcard validation. The parser retains up to 256 distinct tags and does not impose a new total primary-key length cap. DBLM write integration, LMDB index maintenance, backfill, and query execution remain unimplemented.
+
+Tests: DBLM case 137 (`test-dblm-key-segments`) is added. See [Stage941 plan](stage941-dblm-key-segment-parser.md) for finalized rules and validation status.
+
+## Stage942 — DBLM Key Tags AST matcher
+
+Implemented `src/lib/flat_dblm_key_match.[ch]`, a standalone evaluator joining Stage940 expressions with Stage941 parsed key tags. Predicates are type-specific; `exists` checks any tag type; Boolean tags represent presence/true; Integer and String positive comparisons use any matching typed value; and `!=` is defined as absence of an equal typed value for multi-valued fields. AND/OR/NOT use short-circuit logic. Invalid tag structures, AST node references/shapes, and excessive/cyclic evaluation depth return stable evaluator errors. No DBLM API, scan, planner, LMDB index, or backfill integration is included. See [Stage942 plan](stage942-dblm-key-tags-matcher.md).

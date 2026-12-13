@@ -3139,3 +3139,11 @@ Broaden DBLM verification without changing runtime limits or storage semantics. 
 ## Stage935 — DBLM primary-key tags and typed key indexes
 
 Add opt-in `keyTagMode` (0 disabled, 1 Boolean/Integer/String key tags) with persistent database settings and strict mode compatibility on reopen. Parse slash-separated primary-key segments as Boolean (`field`), Integer (`field=integer`), or String (`field:string`); ignore all key-tag parsing when the primary key begins with `#`. Maintain one `MDB_DUPSORT` key-tag DBI with numeric type discriminator 0/1/2, ordered Integer encoding for equality/range lookups, and collision-verified String hash lookup. Integrate `$key` into the existing DBLM JSON_QUERY `query` parameter for `find`, filtered `count`, and `delWhere`; key-only queries must not parse record values, while hybrid predicates use key indexes before JSON evaluation. Native `json.check/find/count` must reject `$key` with `json.query.key.not_supported`. Build tags for existing databases through resumable bounded backfill, maintain them atomically with writes/deletes, and benchmark million-key lookup, range, compound-query, maintenance, and backfill workloads. See [Stage935 plan](stage935-dblm-key-tag-indexes.md).
+
+## Stage941 — DBLM primary-key Key Tags segment parser
+
+Add an independent typed parser/validator for slash-separated primary-key Key Tags, with ASCII field identifiers, signed-int64 canonicalization, non-empty UTF-8 string values, bounded/deduplicated tags, and leading-`#` opt-out. Keep DBLM writes, LMDB indexes, backfill, query execution, and planner integration deferred. See [Stage941 plan](stage941-dblm-key-segment-parser.md).
+
+## Stage942 — DBLM Key Tags AST matcher
+
+Add a standalone evaluator for the Stage940 Key Tags AST over Stage941 parsed key tags. Define typed predicate and multi-value `!=` semantics, Boolean presence/absence, and safe AST evaluation. Keep DBLM API and LMDB index integration deferred. See [Stage942 plan](stage942-dblm-key-tags-matcher.md).

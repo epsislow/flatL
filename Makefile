@@ -2989,3 +2989,24 @@ test-dblm-map-grow-force-writer: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/128_map_grow_force_foreign_writer/dblm_map_grow_force_writer_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Standalone parser tests for the DBLM Key Tags expression language.
+.PHONY: test-dblm-key-query-parser
+test-dblm-key-query-parser:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc/lib -o $(TEST_BIN) src/lib/flat_dblm_key_query.c test/cases/dblm/136_key_query_parser/key_query_parser_test.c
+
+# Standalone parser tests for DBLM primary-key Key Tags segments.
+.PHONY: test-dblm-key-segments
+test-dblm-key-segments:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc/lib -o $(TEST_BIN) src/lib/flat_dblm_key_segments.c test/cases/dblm/137_key_segments/key_segments_test.c
+
+# Standalone Key Tags AST matcher tests.
+.PHONY: test-dblm-key-matcher
+test-dblm-key-matcher:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc/lib -o $(TEST_BIN) src/lib/flat_dblm_key_query.c src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c test/cases/dblm/138_key_matcher/key_matcher_test.c

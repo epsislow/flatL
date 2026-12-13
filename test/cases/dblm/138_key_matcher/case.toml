@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 138
+desc = "DBLM Key Tags AST matcher evaluates typed predicates and logical expressions"
+kind = "exec"
+cmd = "make -s test-dblm-key-matcher TEST_BIN={tmp}/dblm_key_matcher && {tmp}/dblm_key_matcher"
+expect_exit = 0
+stdout_contains = "dblm-key-matcher-ok"

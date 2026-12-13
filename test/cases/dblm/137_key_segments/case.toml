@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 137
+desc = "DBLM primary-key Key Tags segment parser validates typed tags and opt-out keys"
+kind = "exec"
+cmd = "make -s test-dblm-key-segments TEST_BIN={tmp}/dblm_key_segments && {tmp}/dblm_key_segments"
+expect_exit = 0
+stdout_contains = "dblm-key-segments-ok"
