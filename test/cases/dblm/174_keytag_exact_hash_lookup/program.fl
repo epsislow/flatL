@@ -1,0 +1,25 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=3/username:Alice', '{}')
+  dblm.set(db, 'b/active/stock=4/username:Bob', '{}')
+  dblm.set(db, 'c/active/stock=3/username:Alice', '{}')
+  dblm.set(db, 'd/stock=-3/username:Negative', '{}')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  # These key-only equality queries use the exact dictionary hash lookup.
+  dblm.count(db, 'username = "Alice"', '*') == 2
+  dblm.count(db, 'username = "Missing"', '*') == 0
+  dblm.count(db, 'stock = -3', '*') == 1
+  dblm.count(db, 'active = true', '*') == 3
+  found = dblm.find(db, 'username = "Alice"', '*', 10, 0)
+  list.len(found) == 2
+  list.get(found, 0).key == 'a/active/stock=3/username:Alice'
+  list.get(found, 1).key == 'c/active/stock=3/username:Alice'
+
+  dblm.close(db)
+  io.outln('dblm-keytag-exact-hash-lookup-ok')
+  OK

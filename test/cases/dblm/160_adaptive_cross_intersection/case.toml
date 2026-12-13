@@ -1,7 +1,7 @@
 suite = "dblm"
 mods = "dblm,list"
 id = 160
-desc = "use in-place sparse binary-probe intersection for highly skewed Key Tags and JSON candidate sets"
+desc = "seed a direct Key Tags JSON cursor plan from a positive atom despite a residual NOT predicate"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

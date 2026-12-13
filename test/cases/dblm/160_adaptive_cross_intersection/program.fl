@@ -19,10 +19,11 @@ use native list
   status.state == 'READY'
 
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "rare" AND NOT platform = "absent"')
-  analysis.plan == 'mixed_index_intersection'
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
   analysis.estimatedCount == 1
   analysis.actualCount == 1
-  list.get(analysis.operations, 0).strategy == 'sparse_binary_probe'
+  list.get(analysis.operations, 0).strategy == 'keytag_json_cursor_probe'
   found = dblm.find(db, 'platform = "rare" AND NOT platform = "absent"', '$.status = "ready"', 10, 0)
   list.len(found) == 1
   list.get(found, 0).key == 'a/platform:rare'

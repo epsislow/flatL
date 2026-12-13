@@ -2838,6 +2838,42 @@ int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
     rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) return 1;
+
+    /* Equality atoms have one canonical dictionary key. Resolve them through
+     * the collision-checked hash table and read only that tag's posting list;
+     * range/existence atoms continue to enumerate the dictionary. */
+    {
+        uint64_t exact_id = 0;
+        int exact_found = 0;
+        int exact_rc = dblm_keytag_atom_find_exact_id(txn, g, field, kind,
+                compare, integer_value, string_value, &exact_id, &exact_found);
+        if (exact_rc == 1) {
+            unsigned char id_bytes[8];
+            if (!exact_found) return 0;
+            dblm_keytag_u64_encode(exact_id, id_bytes);
+            rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &postings);
+            if (rc != 0) goto fail;
+            pk.mv_data = id_bytes; pk.mv_size = sizeof(id_bytes);
+            rc = mdb_cursor_get(postings, &pk, &pv, MDB_SET);
+            while (rc == 0) {
+                int cb = callback(pv.mv_data, pv.mv_size, NULL, 0, user);
+                if (cb != 0) {
+                    if (cb < 0) rc = MDB_BAD_VALSIZE;
+                    else { rc = 0; stop = 1; }
+                    break;
+                }
+                count++;
+                rc = mdb_cursor_get(postings, &pk, &pv, MDB_NEXT_DUP);
+            }
+            if (rc == MDB_NOTFOUND) rc = 0;
+            mdb_cursor_close(postings); postings = NULL;
+            if (rc != 0) goto fail;
+            *out_count = count;
+            return 0;
+        }
+        if (exact_rc != 0) { rc = exact_rc; goto fail; }
+    }
+
     rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
     if (rc != 0) goto fail;
     rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &postings);

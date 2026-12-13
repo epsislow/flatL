@@ -2268,6 +2268,16 @@ static int dblm_query_keytag_collect_atoms(const FlatDblmKeyQuery *query, int no
     if (node->kind == FLAT_DBLM_KQ_AND)
         return dblm_query_keytag_collect_atoms(query,node->left,depth+1,atoms,capacity,count) &&
                dblm_query_keytag_collect_atoms(query,node->right,depth+1,atoms,capacity,count);
+    /* OR and NOT subtrees cannot independently provide a safe positive
+     * candidate set. In an enclosing AND they may be omitted: any positive
+     * sibling remains a superset, and the complete AST is rechecked later. */
+    if (node->kind == FLAT_DBLM_KQ_OR || node->kind == FLAT_DBLM_KQ_NOT) return 1;
+    if (!(node->kind == FLAT_DBLM_KQ_EXISTS ||
+          (node->kind == FLAT_DBLM_KQ_BOOL && node->compare == FLAT_DBLM_KQ_EQ && node->boolean_value) ||
+          (node->kind == FLAT_DBLM_KQ_INT_CMP && node->compare != FLAT_DBLM_KQ_NE) ||
+          node->kind == FLAT_DBLM_KQ_INT_BETWEEN ||
+          (node->kind == FLAT_DBLM_KQ_STRING_CMP && node->compare == FLAT_DBLM_KQ_EQ))) return 1;
+    if (!node->field || !node->field[0]) return 1;
     if (*count >= capacity) return 0;
     out = &atoms[(*count)++]; memset(out,0,sizeof(*out)); out->field=node->field;
     if (node->kind == FLAT_DBLM_KQ_EXISTS) out->kind=0;
@@ -2362,9 +2372,12 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
     atom = NULL;
     if (key_query->nodes[key_query->root].kind == FLAT_DBLM_KQ_AND) {
         if (!dblm_query_keytag_collect_atoms(key_query,key_query->root,0,atom_specs,
-                FLAT_DBLM_MAX_INDEXES,&atom_count) || atom_count < 2) return 0;
-        atom = &key_query->nodes[key_query->root];
-        atom_kind = -2; /* dispatch to the multi-atom cursor executor below */
+                FLAT_DBLM_MAX_INDEXES,&atom_count) || atom_count == 0) return 0;
+        if (atom_count >= 2) {
+            atom = &key_query->nodes[key_query->root];
+            atom_kind = -2; /* dispatch to the multi-atom cursor executor below */
+        } else if (!dblm_query_keytag_pick_positive(key_query,key_query->root,0,&atom) ||
+                   !atom || !atom->field || !atom->field[0]) return 0;
     } else {
         if (!dblm_query_keytag_pick_positive(key_query,key_query->root,0,&atom) ||
             !atom || !atom->field || !atom->field[0]) return 0;

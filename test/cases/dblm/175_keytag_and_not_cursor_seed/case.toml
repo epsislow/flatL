@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 175
+desc = "retain positive Key Tags cursor seeds across AND expressions containing residual NOT"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-keytag-and-not-cursor-seed-ok"

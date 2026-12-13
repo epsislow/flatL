@@ -1,0 +1,33 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=20', '{"status":"ready"}')
+  dblm.set(db, 'b/stock=30', '{"status":"ready"}')
+  dblm.set(db, 'c/active/stock=10', '{"status":"ready"}')
+  dblm.set(db, 'd/active/stock=40', '{"status":"idle"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  json = '$.status = "ready"'
+  tags = 'stock exists AND NOT active = false'
+  found = dblm.find(db, tags, json, 10, 0)
+  list.len(found) == 2
+  list.get(found, 0).key == 'a/active/stock=20'
+  list.get(found, 1).key == 'c/active/stock=10'
+  dblm.count(db, tags, json) == 2
+
+  # A positive AND sibling seeds the cursor plan; NOT remains a residual
+  # predicate and is checked against the complete AST for every candidate.
+  analysis = dblm.explainAnalyze(db, '*', json, tags)
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
+  analysis.actualCount == 2
+  analysis.execution.fallback == false
+
+  dblm.close(db)
+  io.outln('dblm-keytag-and-not-cursor-seed-ok')
+  OK
