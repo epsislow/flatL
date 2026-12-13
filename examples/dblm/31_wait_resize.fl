@@ -1,0 +1,25 @@
+use native task
+use native dblm
+
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  startedSub = task.spawnFor(db, 'dblm', 'resize.started', #onResize)
+  grower = task.spawn(#growMap, 'store')
+  task.waitForStarted(startedSub, 'task.sub', 1, 5000)
+
+  result = dblm.waitResize(db, 5000)
+  io.outln(result.status)
+  task.wait(grower)
+  task.stopFor(startedSub)
+  dblm.close(db)
+  OK
+
+#growMap(path)
+  db = dblm.open(path, {mapSize: 8388608})
+  dblm.mapGrow(db, 16777216, 2, 5000)
+  dblm.close(db)
+  OK
+
+#onResize(event)
+  io.outln(event.status)
+  OK

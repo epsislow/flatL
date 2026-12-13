@@ -410,6 +410,11 @@ typedef struct FlatTaskRecord {
     uint64_t waiting_event_watermark;
     uint64_t waiting_event_idle_ms;
     uint64_t waiting_event_deadline_ms;
+    uint64_t waiting_dblm_source_id;
+    uint64_t waiting_dblm_resize_id;
+    uint64_t waiting_dblm_deadline_ms;
+    int waiting_dblm_signalled;
+    FlatTaskDblmResizeSnapshot waiting_dblm_snapshot;
     int history_recorded;
 #ifdef FLAT_WASM_BUILD
     uint8_t lifecycle_event_count;
@@ -531,9 +536,17 @@ static FlatVirtualNet *runtime_wasm_virtual_net_get(void) {
 }
 #endif
 
+#define FLAT_RUNTIME_DBLM_COMPLETION_HISTORY 256u
+typedef struct FlatRuntimeDblmCompletion {
+    uint64_t source_id;
+    FlatTaskDblmResizeSnapshot snapshot;
+} FlatRuntimeDblmCompletion;
+
 struct FlatRuntime {
     FlatHostConfig host;
     FlatMutex scheduler_mutex;
+    FlatRuntimeDblmCompletion dblm_completions[FLAT_RUNTIME_DBLM_COMPLETION_HISTORY];
+    size_t dblm_completion_next;
 #if FLAT_WITH_WEBSOCKET
     FlatMutex socket_mutex;
     FlatRuntimeSocketEntry *sockets;
@@ -1032,6 +1045,15 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
                                           uint64_t subscription_id, int wait_kind,
                                           uint64_t target, uint64_t idle_ms,
                                           uint64_t timeout_ms);
+static int runtime_task_native_dblm_wait_register(void *user, uint64_t task_id,
+                                                  uint64_t source_id,
+                                                  const FlatTaskDblmResizeSnapshot *initial,
+                                                  uint64_t timeout_ms,
+                                                  FlatTaskDblmResizeSnapshot *out_completed);
+static int runtime_task_native_dblm_wait_take(void *user, uint64_t task_id,
+                                              FlatTaskDblmResizeSnapshot *out_result);
+static int runtime_task_native_dblm_wait_signal(void *user, uint64_t source_id,
+                                                const FlatTaskDblmResizeSnapshot *terminal);
 static void runtime_event_wake_waiters_locked(FlatRuntime *runtime,
                                                FlatRuntimeEventSubscription *sub);
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms);
@@ -2736,6 +2758,63 @@ static void runtime_event_wait_clear_locked(FlatRuntimeEventSubscription *sub,
     task->wake_at_ms = 0;
 }
 
+/* DBLM resize waiters are keyed by the process-wide environment source and
+ * resize generation. The descriptor remains attached while RUNNABLE so the
+ * retried native instruction can distinguish a signal from a fresh wait. */
+static void runtime_dblm_wait_clear_locked(FlatTaskRecord *task) {
+    if (!task) return;
+    task->waiting_dblm_source_id = 0;
+    task->waiting_dblm_resize_id = 0;
+    task->waiting_dblm_deadline_ms = 0;
+    task->waiting_dblm_signalled = 0;
+    memset(&task->waiting_dblm_snapshot, 0, sizeof task->waiting_dblm_snapshot);
+    task->timer_waiting = 0;
+    task->wake_at_ms = 0;
+}
+
+/* Retain recent terminal snapshots so a waiter that read an active generation
+ * just before completion can still register after a subsequent resize starts. */
+static int runtime_dblm_completion_find_locked(const FlatRuntime *runtime,
+                                                uint64_t source_id,
+                                                uint64_t resize_id,
+                                                FlatTaskDblmResizeSnapshot *out) {
+    size_t i;
+    if (!runtime || !source_id || !resize_id || !out) return 0;
+    for (i = 0; i < FLAT_RUNTIME_DBLM_COMPLETION_HISTORY; ++i) {
+        const FlatRuntimeDblmCompletion *item = &runtime->dblm_completions[i];
+        if (item->source_id == source_id && item->snapshot.resize_id == resize_id) {
+            *out = item->snapshot;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void runtime_dblm_wake_waiters_locked(FlatRuntime *runtime,
+                                              uint64_t source_id,
+                                              const FlatTaskDblmResizeSnapshot *terminal) {
+    FlatTaskRecord *task;
+    uint64_t now = runtime_monotonic_ms();
+    size_t slot;
+    if (!runtime || !source_id || !terminal || !terminal->resize_id) return;
+    slot = runtime->dblm_completion_next++ % FLAT_RUNTIME_DBLM_COMPLETION_HISTORY;
+    runtime->dblm_completions[slot].source_id = source_id;
+    runtime->dblm_completions[slot].snapshot = *terminal;
+    for (task = runtime->tasks; task; task = task->next) {
+        if (task->cleanup_owned || task->waiting_dblm_source_id != source_id ||
+            task->waiting_dblm_resize_id != terminal->resize_id) continue;
+        if (!task->waiting_dblm_deadline_ms || now < task->waiting_dblm_deadline_ms) {
+            task->waiting_dblm_snapshot = *terminal;
+            task->waiting_dblm_signalled = 1;
+        }
+        if (task->state != FLAT_TASK_WAITING) continue;
+        task->timer_waiting = 0;
+        task->wake_at_ms = 0;
+        RUNTIME_TASK_SET_STATE(task, FLAT_TASK_RUNNABLE);
+        (void)runtime_dispatch_wake_locked(runtime, task);
+    }
+}
+
 static void runtime_event_forget_open_locked(FlatRuntime *runtime, uint64_t source_id);
 
 /* WebSocket connections are created before FlatL can subscribe with
@@ -4036,6 +4115,9 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.shutdown = runtime_task_native_shutdown;
     bridge.wait = runtime_task_native_wait;
     bridge.event_wait = runtime_task_native_event_wait;
+    bridge.dblm_wait_register = runtime_task_native_dblm_wait_register;
+    bridge.dblm_wait_take = runtime_task_native_dblm_wait_take;
+    bridge.dblm_wait_signal = runtime_task_native_dblm_wait_signal;
     bridge.sleep = runtime_task_native_sleep;
     bridge.state = runtime_task_native_state;
     bridge.result = runtime_task_native_result;
@@ -4950,6 +5032,97 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
     rc = 1;
     runtime_unlock(runtime);
     return rc;
+}
+
+static int runtime_task_native_dblm_wait_register(void *user, uint64_t task_id,
+                                                  uint64_t source_id,
+                                                  const FlatTaskDblmResizeSnapshot *initial,
+                                                  uint64_t timeout_ms,
+                                                  FlatTaskDblmResizeSnapshot *out_completed) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    uint64_t now, deadline = 0;
+    if (!runtime || !task_id || !source_id || !initial || !initial->resize_id ||
+        strcmp(initial->status, "started") != 0 || !out_completed) return -1;
+    now = runtime_monotonic_ms();
+    if (!now || (timeout_ms && timeout_ms > UINT64_MAX - now)) return -1;
+    if (timeout_ms) deadline = now + timeout_ms;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING ||
+        task->waiting_dblm_source_id ||
+        runtime_task_owns_channel_transaction(runtime, task_id)) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (runtime_dblm_completion_find_locked(runtime, source_id, initial->resize_id,
+                                             out_completed)) {
+        runtime_unlock(runtime);
+        return 2;
+    }
+    task->waiting_dblm_source_id = source_id;
+    task->waiting_dblm_resize_id = initial->resize_id;
+    task->waiting_dblm_deadline_ms = deadline;
+    task->waiting_dblm_signalled = 0;
+    task->waiting_dblm_snapshot = *initial;
+    task->waiting_on = 0;
+    task->waiting_channel_id = 0;
+    task->waiting_mutex_id = 0;
+    task->timer_waiting = deadline != 0;
+    task->wake_at_ms = deadline;
+    RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
+    runtime_dispatch_dequeue_locked(runtime, task);
+    runtime_unlock(runtime);
+    return 1;
+}
+
+static int runtime_task_native_dblm_wait_take(void *user, uint64_t task_id,
+                                              FlatTaskDblmResizeSnapshot *out_result) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    FlatTaskRecord *task;
+    uint64_t now;
+    int available = 0;
+    if (!runtime || !task_id || !out_result) return -1;
+    now = runtime_monotonic_ms();
+    if (!now) return -1;
+    runtime_lock(runtime);
+    task = runtime_find_task(runtime, task_id);
+    if (!task || task->cleanup_owned || task->state != FLAT_TASK_RUNNING) {
+        runtime_unlock(runtime);
+        return -1;
+    }
+    if (!task->waiting_dblm_source_id) {
+        runtime_unlock(runtime);
+        return 0;
+    }
+    if (task->waiting_dblm_signalled) {
+        *out_result = task->waiting_dblm_snapshot;
+        available = 1;
+    } else if (task->waiting_dblm_deadline_ms &&
+               now >= task->waiting_dblm_deadline_ms) {
+        *out_result = task->waiting_dblm_snapshot;
+        snprintf(out_result->status, sizeof out_result->status, "timeout");
+        out_result->err_msg[0] = '\0';
+        available = 1;
+    }
+    /* A task may have been woken by an unrelated scheduler condition. Drop
+     * the stale descriptor and let the native instruction inspect/re-register. */
+    runtime_dblm_wait_clear_locked(task);
+    runtime_unlock(runtime);
+    return available;
+}
+
+static int runtime_task_native_dblm_wait_signal(void *user, uint64_t source_id,
+                                                const FlatTaskDblmResizeSnapshot *terminal) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime || !source_id || !terminal || !terminal->resize_id ||
+        (strcmp(terminal->status, "finished") != 0 &&
+         strcmp(terminal->status, "error") != 0)) return -1;
+    runtime_lock(runtime);
+    runtime_dblm_wake_waiters_locked(runtime, source_id, terminal);
+    runtime_unlock(runtime);
+    (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    return 0;
 }
 
 static int runtime_task_native_sleep(void *user, uint64_t task_id, uint64_t delay_ms) {
@@ -8005,6 +8178,7 @@ int flat_runtime_task_cancel(FlatRuntime *runtime, FlatTaskId id) {
             if (wait_sub->id == task->waiting_event_subscription_id) break;
         runtime_event_wait_clear_locked(wait_sub, task);
     }
+    runtime_dblm_wait_clear_locked(task);
     task->cancel_requested = 0;
     task->waiting_on = 0;
     task->waiting_channel_id = 0;
@@ -8437,6 +8611,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                 task->result.termination = FLAT_TERM_ERROR;
             task->result.state = FLAT_VM_FAILED;
         }
+        if (runtime_task_is_terminal(task)) runtime_dblm_wait_clear_locked(task);
 
         /* Completion/failure wins if the VM reached a terminal result during
          * this quantum. Otherwise the current dispatch owner performs cancel. */

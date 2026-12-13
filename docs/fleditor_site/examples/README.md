@@ -96,6 +96,7 @@ The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl
 | `dblm/28_map_grow_modes.fl` | Use `dblm.mapGrow()` with immediate `noActivity` and bounded `wait` policies |
 | `dblm/29_map_grow_force.fl` | Abort eligible process-local DBLM transactions and invalidate their transaction/cursor handles before growing the map |
 | `dblm/30_resize_events.fl` | Subscribe to DBLM resize `started`/`finished`/`error` lifecycle events through `task.spawnFor()` and inspect the latest state with `dblm.resizeState()` |
+| `dblm/31_wait_resize.fl` | Wait for the active DBLM resize through the scheduler, with a bounded timeout and no worker-thread blocking |
 
 This sample requires a FLEditor WASM build with `dblm=1`. DBLM uses LMDB in
 WASM, but LMDB environment directories are not currently persisted/exported as

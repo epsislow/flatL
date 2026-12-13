@@ -2935,6 +2935,13 @@ test-dblm-resize-events: $(FLVM_TEST_COMMON_OBJ)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/129_map_grow_resize_events/resize_events_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+# Integration test for scheduler-native DBLM waitResize (park/wakeup + timeout).
+.PHONY: test-dblm-wait-resize
+test-dblm-wait-resize: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/130_wait_resize/wait_resize_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Integration test for DBLM mapGrow wait/timeout coordination across runtimes.
 .PHONY: test-dblm-map-grow-wait
 test-dblm-map-grow-wait: $(FLVM_TEST_COMMON_OBJ)

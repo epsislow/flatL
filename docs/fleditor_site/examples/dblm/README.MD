@@ -94,3 +94,14 @@ Every event carries the same payload: `resizeId`, `mode`, `status`,
 process-local environment source so subscriptions from separate task VMs that
 open the same LMDB environment can observe the same resize. The event handlers
 run asynchronously through the task scheduler.
+
+
+# Scheduler-native resize waiting
+
+Open `31_wait_resize.fl` in FLEditor with a DBLM-enabled build. It starts a
+resize in another task and calls `dblm.waitResize(db, timeoutMs)` from the
+current task. The wait parks the task in the scheduler instead of blocking a
+worker thread. It returns the terminal `finished` / `error` snapshot, or a
+`timeout` snapshot without cancelling the resize. An omitted or zero timeout
+waits indefinitely. If no resize is active, the latest `idle` or terminal
+snapshot is returned immediately.

@@ -42,6 +42,15 @@ typedef enum FlatTaskNativeContinuationKind {
     FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE = 1
 } FlatTaskNativeContinuationKind;
 
+typedef struct FlatTaskDblmResizeSnapshot {
+    uint64_t resize_id;
+    uint64_t old_map_size;
+    uint64_t new_map_size;
+    unsigned mode;
+    char status[16];
+    char err_msg[128];
+} FlatTaskDblmResizeSnapshot;
+
 typedef struct FlatTaskNativeBridge {
     void *user;
     uint64_t task_id;
@@ -82,6 +91,16 @@ typedef struct FlatTaskNativeBridge {
     int (*event_wait)(void *user, uint64_t task_id, uint64_t subscription_id,
                       int wait_kind, uint64_t target, uint64_t idle_ms,
                       uint64_t timeout_ms);
+    /* dblm_wait_register: 1=parked, 2=completion already recorded, -1=invalid. */
+    int (*dblm_wait_register)(void *user, uint64_t task_id, uint64_t source_id,
+                              const FlatTaskDblmResizeSnapshot *initial,
+                              uint64_t timeout_ms,
+                              FlatTaskDblmResizeSnapshot *out_completed);
+    /* dblm_wait_take: 1=result available (terminal or timeout), 0=none, -1=invalid. */
+    int (*dblm_wait_take)(void *user, uint64_t task_id,
+                          FlatTaskDblmResizeSnapshot *out_result);
+    int (*dblm_wait_signal)(void *user, uint64_t source_id,
+                            const FlatTaskDblmResizeSnapshot *terminal);
     int (*sleep)(void *user, uint64_t task_id, uint64_t delay_ms);
     int (*state)(void *user, uint64_t task_id, int *out_state);
     int (*result)(void *user, uint64_t task_id, FlatVmResult *out_result,

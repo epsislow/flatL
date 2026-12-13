@@ -486,6 +486,30 @@ static int dblm_build_resize_state(FlatNativeCtx *ctx, const FlatDblmResizeState
     return 0;
 }
 
+static void dblm_resize_to_task_snapshot(const FlatDblmResizeState *state,
+                                         FlatTaskDblmResizeSnapshot *snapshot) {
+    if (!state || !snapshot) return;
+    memset(snapshot, 0, sizeof *snapshot);
+    snapshot->resize_id = state->resize_id;
+    snapshot->mode = state->mode;
+    snapshot->old_map_size = state->old_map_size;
+    snapshot->new_map_size = state->new_map_size;
+    snprintf(snapshot->status, sizeof snapshot->status, "%s", state->status);
+    snprintf(snapshot->err_msg, sizeof snapshot->err_msg, "%s", state->err_msg);
+}
+
+static void dblm_task_snapshot_to_resize(const FlatTaskDblmResizeSnapshot *snapshot,
+                                         FlatDblmResizeState *state) {
+    if (!snapshot || !state) return;
+    memset(state, 0, sizeof *state);
+    state->resize_id = snapshot->resize_id;
+    state->mode = snapshot->mode;
+    state->old_map_size = snapshot->old_map_size;
+    state->new_map_size = snapshot->new_map_size;
+    snprintf(state->status, sizeof state->status, "%s", snapshot->status);
+    snprintf(state->err_msg, sizeof state->err_msg, "%s", snapshot->err_msg);
+}
+
 int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
     char buf[256], *args[4], err[128] = {0};
     int count, code = 0, begin_rc, grow_rc;
@@ -493,6 +517,7 @@ int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
     unsigned mode = 0;
     FlatValue size_value, option_value;
     FlatDblmResizeState state, terminal;
+    FlatTaskDblmResizeSnapshot wait_snapshot;
     double number;
     uint64_t new_size;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
@@ -545,8 +570,16 @@ int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
              (ctx->panic_detail[0] ? ctx->panic_detail : "dblm.mapGrow.failed"));
     if (flat_dblm_resize_finish(ctx->dblm, id, state.resize_id, grow_rc == 0,
                                 err, &terminal, ctx->panic_detail,
-                                sizeof ctx->panic_detail) == 0)
+                                sizeof ctx->panic_detail) == 0) {
+        /* Wake scheduler waiters independently of application event delivery:
+         * a missing/overflowed spawnFor queue must not strand waitResize(). */
+        if (ctx->task_bridge && ctx->task_bridge->dblm_wait_signal) {
+            dblm_resize_to_task_snapshot(&terminal, &wait_snapshot);
+            (void)ctx->task_bridge->dblm_wait_signal(ctx->task_bridge->user,
+                terminal.event_source_id, &wait_snapshot);
+        }
         (void)dblm_publish_resize_event(ctx, &terminal);
+    }
     if (grow_rc != 0) return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
@@ -562,6 +595,75 @@ int flat_native_dblm_resize_state(FlatNativeCtx *ctx) {
                                ctx->panic_detail, sizeof ctx->panic_detail) != 0)
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.resize.failed");
     return dblm_build_resize_state(ctx, &state);
+}
+
+int flat_native_dblm_wait_resize(FlatNativeCtx *ctx) {
+    char buf[256], *args[2];
+    int count = 0, rc;
+    uint32_t id;
+    uint64_t timeout_ms = 0;
+    FlatValue timeout_value;
+    FlatDblmResizeState state;
+    FlatTaskDblmResizeSnapshot completed, initial;
+    double number;
+    memset(&timeout_value, 0, sizeof timeout_value);
+    memset(&completed, 0, sizeof completed);
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
+        return dblm_fail(ctx, "dblm.waitResize.context");
+    if (!ctx->task_bridge || !ctx->task_bridge->dblm_wait_register ||
+        !ctx->task_bridge->dblm_wait_take || !ctx->task_bridge->dblm_wait_signal)
+        return dblm_fail(ctx, "dblm.waitResize.runtime_required");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
+        (count != 1 && count != 2) || dblm_parse_id(ctx, args[0], &id) != 0)
+        return dblm_fail(ctx, "dblm.waitResize.args");
+    if (count == 2) {
+        if (flat_native_parse_expr(ctx, args[1], &timeout_value) != 0 ||
+            timeout_value.tag != VAL_NUMBER) {
+            flat_value_release(ctx->coll, ctx->pool, &timeout_value);
+            return dblm_fail(ctx, "dblm.waitResize.timeout");
+        }
+        number = flat_number_as_f64(&timeout_value);
+        flat_value_release(ctx->coll, ctx->pool, &timeout_value);
+        if (number < 0.0 || number > 604800000.0 ||
+            number != (double)(uint64_t)number)
+            return dblm_fail(ctx, "dblm.waitResize.timeout");
+        timeout_ms = (uint64_t)number;
+    }
+
+    /* Consume the result associated with the previous scheduler park before
+     * reading the environment's latest state. This preserves the exact resize
+     * generation even if another resize has already started in the meantime. */
+    rc = ctx->task_bridge->dblm_wait_take(ctx->task_bridge->user,
+        ctx->task_bridge->task_id, &completed);
+    if (rc < 0) return dblm_fail(ctx, "dblm.waitResize.invalid");
+    if (rc == 1) {
+        dblm_task_snapshot_to_resize(&completed, &state);
+        return dblm_build_resize_state(ctx, &state);
+    }
+
+    if (flat_dblm_resize_state(ctx->dblm, id, &state,
+                               ctx->panic_detail, sizeof ctx->panic_detail) != 0)
+        return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail :
+                         "dblm.waitResize.failed");
+    if (!state.active) return dblm_build_resize_state(ctx, &state);
+
+    dblm_resize_to_task_snapshot(&state, &initial);
+    rc = ctx->task_bridge->dblm_wait_register(ctx->task_bridge->user,
+        ctx->task_bridge->task_id, state.event_source_id, &initial,
+        timeout_ms, &completed);
+    if (rc < 0) return dblm_fail(ctx, "dblm.waitResize.invalid");
+    if (rc == 2) {
+        /* The completion was published before registration. The scheduler's
+         * bounded completion history closes this state-read/register race. */
+        dblm_task_snapshot_to_resize(&completed, &state);
+        return dblm_build_resize_state(ctx, &state);
+    }
+    if (rc != 1) return dblm_fail(ctx, "dblm.waitResize.retry");
+
+    ctx->task_bridge->yield_requested = 1;
+    ctx->task_bridge->retry_requested = 1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
 }
 
 typedef struct DblmQuerySelector {

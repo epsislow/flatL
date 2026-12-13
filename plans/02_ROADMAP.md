@@ -3110,3 +3110,8 @@ Publish DBLM map-growth lifecycle events (`started`, `finished`, `error`) throug
 ## Stage927 — DBLM fully qualified resize event names
 
 Use fully qualified event names `resize.started`, `resize.finished`, and `resize.error` with `task.spawnFor(db, 'dblm', eventName, #handler)`. Keep the payload `status` values as `started`, `finished`, and `error`; update examples, docs, and regression coverage. See [Stage927 plan](stage927-dblm-qualified-resize-event-names.md).
+
+
+## Stage928 — DBLM scheduler-native waitResize
+
+Implement `dblm.waitResize(db, timeoutMs?)` as a scheduler-native task park keyed by the process-wide DBLM environment source and resize generation. Signal on the terminal resize transition or a scheduler timer, retain recent generation-scoped terminal snapshots to close the state-check/register race, and return the terminal payload or a timeout snapshot without cancelling the resize. Do not poll, sleep, or block a worker thread. See [Stage928 plan](stage928-dblm-scheduler-native-wait-resize.md).

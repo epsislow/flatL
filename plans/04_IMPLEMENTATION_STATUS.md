@@ -5900,3 +5900,23 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Focused DBLM lifecycle regression `bin/run_tests 'dblm[129]' -v -e -b -c`: PASS 1/1; the test subscribes using all three fully qualified event names and confirms delivery of `resize.started` and `resize.finished`.
 - `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
 - WASM/FLEditor browser validation and the full test suite were not run.
+
+
+## Stage928 — DBLM scheduler-native waitResize
+
+- Added `dblm.waitResize(db, timeoutMs?)` with a task-record waiter keyed by environment event source ID and `resizeId`.
+- Waiters park through the scheduler and wake on a direct terminal-resize signal or a scheduler-managed timeout; this is independent of `task.spawnFor()` event queue delivery.
+- Added a bounded, generation-keyed terminal completion history checked atomically during waiter registration, plus per-task terminal snapshot storage. This prevents lost completion notifications and preserves the exact result if a later resize starts before the waiter resumes.
+- Timeout returns the common resize snapshot with `status = "timeout"` and does not cancel the underlying resize.
+- Regression #130 covers a timed wait followed by successful terminal wakeup while `mapGrow(..., wait)` is coordinated with an external transaction thread.
+- Validation results are recorded below after the final focused suite and documentation generation.
+
+### Stage928 validation results
+
+- Rebuilt Native `flvm`, `flc`, and `run_tests` with Clang and DBLM enabled: PASS. The only compiler warning remains the existing unused `excl` parameter in vendored LMDB.
+- Compiled `examples/dblm/31_wait_resize.fl` with Native `flc`: PASS.
+- Scheduler integration regression #130 repeated five times: PASS 5/5. It verifies immediate `idle`, timeout with `errMsg = null`, and terminal `finished` delivery while the resize is waiting on a transaction owned by a separate native thread. The test subscribes only to `resize.started`, so the waiter's wakeup does not depend on a terminal application event subscription.
+- Focused DBLM resize/query regression `bin/run_tests 'dblm[112-130]' -v -e -b -c`: PASS 19/19.
+- Core DBLM transaction/cursor regression `bin/run_tests 'dblm[1-20]' -v -e -b -c`: PASS 19/19.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- WASM/FLEditor browser validation was not run because `emcc` is unavailable. The full suite was not run.

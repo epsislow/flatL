@@ -449,3 +449,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage926 — DBLM resize lifecycle events and state snapshot](stage926-dblm-resize-lifecycle-events.md): publishes `started`, `finished`, and `error` through `task.spawnFor(db, 'dblm', ...)`, with a stable shared-environment event source and `dblm.resizeState(db)` snapshot; scheduler-native `waitResize` remains a follow-up.
 
 - [Stage927 — DBLM fully qualified resize event names](stage927-dblm-qualified-resize-event-names.md): uses `resize.started`, `resize.finished`, and `resize.error` as event names while retaining the short lifecycle `status` values in the shared payload.
+
+- [Stage928 — DBLM scheduler-native waitResize](stage928-dblm-scheduler-native-wait-resize.md): adds a scheduler-parked DBLM resize wait with timeout, generation-scoped wakeup, lost-wakeup protection, and no worker-thread blocking or polling.

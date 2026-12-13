@@ -80,6 +80,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_STORAGE_STATS) return flat_native_dblm_storage_stats(ctx);
     if (id == FLAT_NATIVE_DBLM_MAP_GROW) return flat_native_dblm_map_grow(ctx);
     if (id == FLAT_NATIVE_DBLM_RESIZE_STATE) return flat_native_dblm_resize_state(ctx);
+    if (id == FLAT_NATIVE_DBLM_WAIT_RESIZE) return flat_native_dblm_wait_resize(ctx);
 
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
@@ -316,7 +317,7 @@ int flat_native_invoke(uint16_t id, FlatNativeCtx *ctx) {
 #if FLAT_WITH_DBLM
     /* mapGrow owns the gate transition itself: mode=force must close the gate
      * and wait for every other DBLM native call to leave before aborting. */
-    if (module[0] && strcmp(module, "dblm") == 0 && (id != FLAT_NATIVE_DBLM_MAP_GROW && id != FLAT_NATIVE_DBLM_RESIZE_STATE)) {
+    if (module[0] && strcmp(module, "dblm") == 0 && (id != FLAT_NATIVE_DBLM_MAP_GROW && id != FLAT_NATIVE_DBLM_RESIZE_STATE && id != FLAT_NATIVE_DBLM_WAIT_RESIZE)) {
         if (flat_dblm_native_enter(err, sizeof err) != 0) {
             if (ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
             snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s",
