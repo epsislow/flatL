@@ -34,7 +34,7 @@ static void *open_worker(void *opaque) {
     int lmdb = 0;
     flat_dblm_runtime_init(&w->runtime);
     while (!atomic_load_explicit(w->go, memory_order_acquire)) { }
-    if (flat_dblm_open(&w->runtime, w->path, 0, &id, err, sizeof err, &lmdb) != 0) {
+    if (flat_dblm_open(&w->runtime, w->path, 0, 262144, 64u * 1024u * 1024u, &id, err, sizeof err, &lmdb) != 0) {
         fprintf(stderr, "concurrent open failed: %s (%d)\n", err, lmdb);
         w->result = 1;
     } else if (flat_dblm_close(&w->runtime, id, err, sizeof err, &lmdb) != 0) {

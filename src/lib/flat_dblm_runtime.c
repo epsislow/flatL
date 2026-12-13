@@ -52,6 +52,8 @@ typedef struct FlatDblmGlobalEnv {
     unsigned refs;
     mdb_size_t map_size;
     uint64_t requested_map_size;
+    uint64_t query_max_candidates;
+    uint64_t query_max_bytes;
     int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
     FlatDblmThreadId writer_thread;
@@ -208,6 +210,24 @@ static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
     int slot = dblm_local_slot(rt, id);
     if (slot < 0) return NULL;
     return dblm_global_at(rt->entries[slot].global_index);
+}
+
+int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
+                           size_t *out_max_candidates, size_t *out_max_bytes) {
+    FlatDblmGlobalEnv *g = NULL;
+    int slot;
+    if (!rt || !out_max_candidates || !out_max_bytes) return -1;
+    slot = dblm_local_slot(rt, id);
+    if (slot >= 0) g = dblm_global_at(rt->entries[slot].global_index);
+    else {
+        slot = dblm_tx_slot(rt, id);
+        if (slot >= 0) g = dblm_global_at(rt->transactions[slot].global_index);
+    }
+    if (!g || !g->query_max_candidates || !g->query_max_bytes ||
+        g->query_max_candidates > SIZE_MAX || g->query_max_bytes > SIZE_MAX) return -1;
+    *out_max_candidates = (size_t)g->query_max_candidates;
+    *out_max_bytes = (size_t)g->query_max_bytes;
+    return 0;
 }
 
 /* A transaction owns an extra environment reference, so closing the DB handle
@@ -648,6 +668,7 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
 }
 
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
+                   uint64_t query_max_candidates, uint64_t query_max_bytes,
                    uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
     char canonical[FLAT_DBLM_PATH_MAX];
     int local_slot = -1, global_index = -1, free_global, i, rc = 0, reserved = 0;
@@ -663,6 +684,8 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     unsigned opened_index_count = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !path || !path[0] || !out_id || requested_map_size > (uint64_t)SIZE_MAX ||
+        !query_max_candidates || query_max_candidates > UINT32_MAX ||
+        !query_max_bytes || query_max_bytes > (uint64_t)SIZE_MAX ||
         strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
@@ -686,6 +709,12 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
             else if (strcmp(g->path, canonical) == 0) {
                 global_index = i;
                 if (g->state == 2) {
+                    if (g->query_max_candidates != query_max_candidates ||
+                        g->query_max_bytes != query_max_bytes) {
+                        dblm_unlock();
+                        if (err && err_sz) snprintf(err, err_sz, "dblm.open.query_limits_busy");
+                        return -1;
+                    }
                     if (requested_map_size) {
                         if (requested_map_size == g->requested_map_size ||
                             requested_map_size == (uint64_t)g->map_size) {
@@ -881,6 +910,8 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
         }
         g->map_size = env_info.me_mapsize;
         g->requested_map_size = requested_map_size;
+        g->query_max_candidates = query_max_candidates;
+        g->query_max_bytes = query_max_bytes;
         g->refs = 1; g->state = 2;
         (void)flat_cond_broadcast(&flat_dblm_global_cond);
     }

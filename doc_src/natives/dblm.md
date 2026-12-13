@@ -16,21 +16,30 @@ The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` modu
 
 Opens an LMDB environment and returns a numeric handle. `path` identifies an **environment directory**, not a SQLite-style database file. The directory is created when it does not exist. The default LMDB database (`MDB_dbi` 0) is used by this first API slice. `:memory:` is not supported by LMDB.
 
-The optional second argument is an options object. Its supported property is `mapSize`, an integer capacity in **bytes**:
+The optional second argument is an options object. Supported properties are `mapSize`, `queryMaxCandidates`, and `queryMaxBytes`:
 
 ```flat
 use native dblm
 #main
-  db = dblm.open('inventory.lmdb', {mapSize: 268435456})
+  db = dblm.open('inventory.lmdb', {
+    mapSize: 268435456,
+    queryMaxCandidates: 1048576,
+    queryMaxBytes: 134217728
+  })
   dblm.close(db)
   OK
 ```
 
-`mapSize` requests an LMDB memory-map capacity (for example, `268435456` is 256 MiB); it is not a filesystem quota. If omitted, a new environment uses LMDB's default and an existing environment uses its persisted map size. When supplied, the requested size must be a positive, exactly representable integer supported by the platform. Unknown options, non-object options, zero, negative, fractional, and out-of-range values are rejected. A request smaller than the environment's current map size is rejected rather than shrinking it.
+- `mapSize` requests an LMDB memory-map capacity in **bytes** (the example is 256 MiB); it is not a filesystem quota. If omitted, a new environment uses LMDB's default and an existing environment uses its persisted map size. A request smaller than the environment's current map size is rejected rather than shrinking it.
+- `queryMaxCandidates` sets the maximum number of primary-key candidates materialized by indexed intersection/union planning. The default is **262,144**.
+- `queryMaxBytes` sets the byte budget for query-planner candidate materialization, including candidate descriptors, packed primary-key storage, membership structures, and temporary sort storage. The default is **64 MiB**. It is a per-query working-memory budget, not a database-size limit.
+
+All supplied values must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. Unknown properties, non-object options, zero, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
 
 The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL` in this API version.
 
 Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy` rather than remapping memory while other handles may be using it. Close all handles and reopen to request a larger capacity.
+Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Close all handles before reopening with different query limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
 See `examples/dblm/22_map_size_options.fl` and the mirrored FLEditor example.
 

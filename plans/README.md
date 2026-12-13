@@ -435,3 +435,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage895 — DBLM secondary-index integrity check](stage895-dblm-index-integrity-check.md): adds a read-only, snapshot-consistent audit of expected and stored secondary-index postings.\n- [Stage896 — DBLM atomic secondary-index rebuild](stage896-dblm-index-rebuild.md): adds an explicit atomic rebuild operation for an existing READY index without dropping its definition.\n- [Stage897 — DBLM transaction-local index catalog cache](stage897-dblm-transaction-index-cache.md): avoids repeated catalog scans during batches of writes in one explicit transaction.
 
 - [Stage906 — DBLM EXPLAIN ANALYZE](stage906-dblm-explain-analyze.md): adds a JSON-only execution analysis API with per-operation actual candidate counts and query execution metrics.
+
+- [Stage919 — DBLM configurable query candidate budgets](stage919-dblm-configurable-query-budgets.md): exposes the existing 262,144 candidate and 64 MiB planner budgets through `dblm.open` options, applies them consistently to linear/legacy intersection and union planning, and enforces shared-environment compatibility.

@@ -1,0 +1,20 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('inventory-query-budget.lmdb', {queryMaxCandidates: 1048576, queryMaxBytes: 134217728})
+  dblm.reset(db)
+
+  dblm.set(db, 'p/101', '{"status":"active","region":"EU"}')
+  dblm.set(db, 'p/102', '{"status":"active","region":"US"}')
+  dblm.set(db, 'p/103', '{"status":"inactive","region":"EU"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_region', 'region')
+  dblm.indexBuild(db, 'by_region')
+
+  q = '$.status = "active" and $.region = "EU"'
+  hits = dblm.find(db, 'p/*', q, 100, 0)
+  io.outln(list.len(hits))
+  dblm.close(db)
+  OK

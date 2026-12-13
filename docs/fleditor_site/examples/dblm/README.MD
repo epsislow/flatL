@@ -15,3 +15,11 @@ FLEditor does not currently persist/export LMDB environment directories as
 IndexedDB project assets. Treat this example's LMDB environment as runtime
 filesystem data, not as a durable project database. The JSONL input and report
 file are ordinary project MEMFS files.
+
+# DBLM query budget options
+
+Open `23_query_budget_options.fl` in FLEditor and run it with a WASM build
+that includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates the
+`queryMaxCandidates` and `queryMaxBytes` options passed to `dblm.open()`. The
+example resets its dedicated database before creating the sample records and
+secondary indexes, so repeated runs are deterministic.

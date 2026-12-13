@@ -1,0 +1,19 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {queryMaxCandidates: 1})
+  dblm.set(db, 'a', '{"status":"active","country":"RO"}')
+  dblm.set(db, 'b', '{"status":"active","country":"US"}')
+  dblm.set(db, 'c', '{"status":"idle","country":"RO"}')
+  dblm.set(db, 'd', '{"status":"idle","country":"EU"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+  q = '$.status = "active" or $.country = "RO"'
+  dblm.count(db, '*', q) == 3
+  hits = dblm.find(db, '*', q, 10, 0)
+  list.len(hits) == 3
+  io.outln('dblm-query-union-budget-ok')
+  dblm.close(db)
+  OK

@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db1 = dblm.open('store', {queryMaxCandidates: 100, queryMaxBytes: 1048576})
+  db2 = dblm.open('store', {queryMaxCandidates: 200, queryMaxBytes: 1048576})
+  OK

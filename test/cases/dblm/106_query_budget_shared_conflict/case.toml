@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 106
+desc = "DBLM rejects conflicting query budgets on a shared LMDB environment"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.open.query_limits_busy"

@@ -104,27 +104,50 @@ static void dblm_record_lmdb_error(FlatNativeCtx *ctx, int code) {
                                       1, code, 0, 0);
 }
 
-static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr, uint64_t *map_size) {
+#define DBLM_QUERY_DEFAULT_MAX_CANDIDATES UINT64_C(262144)
+#define DBLM_QUERY_DEFAULT_MAX_BYTES (UINT64_C(64) * 1024u * 1024u)
+
+static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
+                                   uint64_t *map_size, uint64_t *max_candidates,
+                                   uint64_t *max_bytes) {
     FlatValue options;
     int count = 0, i, rc = -1;
+    unsigned seen = 0;
     *map_size = 0;
+    *max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
+    *max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
     memset(&options, 0, sizeof options);
     if (flat_native_parse_rhs(ctx, expr, &options) != 0 || options.tag != VAL_OBJECT ||
-        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 1) goto done;
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 3) goto done;
     for (i = 0; i < count; ++i) {
         const char *key = NULL;
         FlatValue value;
         double number;
         uint64_t parsed;
+        unsigned bit;
         memset(&value, 0, sizeof value);
         if (flat_obj_entry_at(ctx->coll, options.u.coll_id, i, &key, &value) != 0 ||
-            !key || strcmp(key, "mapSize") != 0 || value.tag != VAL_NUMBER) goto done;
+            !key || value.tag != VAL_NUMBER) goto done;
+        if (strcmp(key, "mapSize") == 0) bit = 1u;
+        else if (strcmp(key, "queryMaxCandidates") == 0) bit = 2u;
+        else if (strcmp(key, "queryMaxBytes") == 0) bit = 4u;
+        else goto done;
+        if (seen & bit) goto done;
+        seen |= bit;
         number = flat_number_as_f64(&value);
         if (!(number > 0.0) || number != number || number > 9007199254740991.0 ||
             number != (double)(uint64_t)number) goto done;
         parsed = (uint64_t)number;
-        if (parsed > (uint64_t)SIZE_MAX) goto done;
-        *map_size = parsed;
+        if (bit == 1u) {
+            if (parsed > (uint64_t)SIZE_MAX) goto done;
+            *map_size = parsed;
+        } else if (bit == 2u) {
+            if (parsed > UINT32_MAX) goto done;
+            *max_candidates = parsed;
+        } else {
+            if (parsed > (uint64_t)SIZE_MAX) goto done;
+            *max_bytes = parsed;
+        }
     }
     rc = 0;
 done:
@@ -138,7 +161,8 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
     FlatValue value;
     const void *bytes;
     size_t len;
-    uint64_t map_size = 0;
+    uint64_t map_size = 0, query_max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
+    uint64_t query_max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
     uint32_t id;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
@@ -147,11 +171,11 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
         dblm_value_view(ctx, &value, &bytes, &len) != 0 || !len || len >= sizeof path ||
         memchr(bytes, 0, len) != NULL)
         return dblm_fail(ctx, "dblm.open.args");
-    if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size) != 0)
+    if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size, &query_max_candidates, &query_max_bytes) != 0)
         return dblm_fail(ctx, "dblm.open.options");
     memcpy(path, bytes, len); path[len] = '\0';
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_open(ctx->dblm, path, map_size, &id, ctx->panic_detail,
+    if (flat_dblm_open(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes, &id, ctx->panic_detail,
                        sizeof ctx->panic_detail, &code) != 0) {
         dblm_record_lmdb_error(ctx, code);
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.open.failed");
@@ -850,8 +874,6 @@ static int dblm_parse_text_arg(FlatNativeCtx *ctx, const char *expr,
     return 0;
 }
 
-#define DBLM_QUERY_MAX_INTERSECTION_CANDIDATES 262144u
-#define DBLM_QUERY_MAX_LINEAR_PLAN_BYTES (64u * 1024u * 1024u)
 
 typedef struct DblmQueryCandidate {
     size_t key_offset;
@@ -869,7 +891,8 @@ typedef struct DblmQueryCandidateSet {
     size_t capacity;
     size_t arena_len;
     size_t arena_capacity;
-    size_t max_bytes; /* optional per-set allocation ceiling */
+    size_t max_bytes; /* per-query allocation ceiling */
+    size_t max_candidates;
     size_t marked;
     size_t merge_pos;
     uint64_t small_matched_bits;
@@ -898,6 +921,20 @@ static void dblm_query_candidates_account(DblmQueryCandidateSet *set) {
     if (bytes > set->telemetry_peak_bytes) set->telemetry_peak_bytes = bytes;
 }
 #endif
+
+static size_t dblm_query_candidate_bytes(const DblmQueryCandidateSet *set) {
+    size_t bytes = set->capacity * sizeof(*set->items);
+    if (set->arena_capacity > SIZE_MAX - bytes) return SIZE_MAX;
+    bytes += set->arena_capacity;
+    if (set->matched_capacity > (SIZE_MAX - bytes) / sizeof(*set->matched_indices)) return SIZE_MAX;
+    bytes += set->matched_capacity * sizeof(*set->matched_indices);
+    if (set->match_mode == 3 && set->count) {
+        size_t bitmap = (set->count + 7u) / 8u;
+        if (bitmap > SIZE_MAX - bytes) return SIZE_MAX;
+        bytes += bitmap;
+    }
+    return bytes;
+}
 
 static const unsigned char *dblm_query_candidate_key(const DblmQueryCandidateSet *set,
                                                        const DblmQueryCandidate *candidate) {
@@ -931,6 +968,14 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
                         cap = set->matched_capacity ? set->matched_capacity * 2 : 8;
                         if (cap < set->matched_capacity || cap > set->count) cap = set->count;
                         if (cap > SIZE_MAX / sizeof(*next)) { set->failed = 1; return -1; }
+                        if (set->max_bytes) {
+                            size_t bytes = set->capacity * sizeof(*set->items);
+                            if (set->arena_capacity > SIZE_MAX - bytes) { set->failed = 1; return -1; }
+                            bytes += set->arena_capacity;
+                            if (cap > (SIZE_MAX - bytes) / sizeof(*next)) { set->failed = 1; return -1; }
+                            bytes += cap * sizeof(*next);
+                            if (bytes > set->max_bytes) { set->failed = 1; return -1; }
+                        }
                         next = (uint32_t *)realloc(set->matched_indices, cap * sizeof(*next));
                         if (!next) { set->failed = 1; return -1; }
                         set->matched_indices = next; set->matched_capacity = cap;
@@ -954,12 +999,13 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
          * duplicate can contribute to the intersection. */
         return 1;
     }
-    if (set->count >= DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
+    if (set->count >= (set->max_candidates ? set->max_candidates : (size_t)DBLM_QUERY_DEFAULT_MAX_CANDIDATES)) {
         set->failed = 1; return -1;
     }
     if (set->count == set->capacity) {
         size_t cap = set->capacity ? set->capacity * 2 : 32;
-        if (cap > DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) cap = DBLM_QUERY_MAX_INTERSECTION_CANDIDATES;
+        size_t candidate_limit = set->max_candidates ? set->max_candidates : (size_t)DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
+        if (cap > candidate_limit) cap = candidate_limit;
         DblmQueryCandidate *next;
         if (cap < set->capacity || cap > SIZE_MAX / sizeof(*next)) { set->failed = 1; return -1; }
         if (set->max_bytes) {
@@ -968,6 +1014,11 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
             bytes += set->arena_capacity;
             if (set->matched_capacity > (SIZE_MAX - bytes) / sizeof(*set->matched_indices)) { set->failed = 1; return -1; }
             bytes += set->matched_capacity * sizeof(*set->matched_indices);
+            if (set->match_mode == 3 && set->count) {
+                size_t bitmap = (set->count + 7u) / 8u;
+                if (bitmap > SIZE_MAX - bytes) { set->failed = 1; return -1; }
+                bytes += bitmap;
+            }
             if (bytes > set->max_bytes) { set->failed = 1; return -1; }
         }
         next = (DblmQueryCandidate *)realloc(set->items, cap * sizeof(*next));
@@ -995,6 +1046,11 @@ static int dblm_query_candidate_callback(const void *key, size_t key_len,
                 bytes += cap;
                 if (set->matched_capacity > (SIZE_MAX - bytes) / sizeof(*set->matched_indices)) { set->failed = 1; return -1; }
                 bytes += set->matched_capacity * sizeof(*set->matched_indices);
+                if (set->match_mode == 3 && set->count) {
+                    size_t bitmap = (set->count + 7u) / 8u;
+                    if (bitmap > SIZE_MAX - bytes) { set->failed = 1; return -1; }
+                    bytes += bitmap;
+                }
                 if (bytes > set->max_bytes) { set->failed = 1; return -1; }
             }
             arena = (unsigned char *)realloc(set->key_arena, cap ? cap : 1);
@@ -1270,6 +1326,11 @@ static void dblm_linear_set_sort_unique(DblmQueryCandidateSet *set) {
     DblmQueryCandidate *tmp;
     size_t i, out;
     if (set->count < 2) return;
+    if (set->max_bytes && (set->count > SIZE_MAX / sizeof(*tmp) ||
+        dblm_query_candidate_bytes(set) > set->max_bytes ||
+        set->count * sizeof(*tmp) > set->max_bytes - dblm_query_candidate_bytes(set))) {
+        set->failed = 1; return;
+    }
     tmp = (DblmQueryCandidate *)malloc(set->count * sizeof(*tmp));
     if (!tmp) { set->failed = 1; return; }
     dblm_query_candidate_merge_sort(set, tmp, 0, set->count);
@@ -1292,6 +1353,7 @@ static int dblm_linear_set_union(DblmQueryCandidateSet *out,
                                  size_t max_bytes) {
     memset(out, 0, sizeof(*out));
     out->max_bytes = max_bytes;
+    out->max_candidates = a->max_candidates;
     if (dblm_linear_set_append(out, a) != 0 || dblm_linear_set_append(out, b) != 0 || out->failed) return -1;
     out->collect = 0;
     dblm_linear_set_sort_unique(out);
@@ -1319,6 +1381,7 @@ static int dblm_linear_set_intersection(DblmQueryCandidateSet *out,
     size_t i = 0, j = 0;
     memset(out, 0, sizeof(*out));
     out->max_bytes = max_bytes;
+    out->max_candidates = a->max_candidates;
     out->collect = 1;
     while (i < a->count && j < b->count) {
         const DblmQueryCandidate *ai = &a->items[i], *bj = &b->items[j];
@@ -1352,6 +1415,8 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     int has_composite = 0;
     char tx_err[128] = {0};
     uint64_t total_records = 0, ignored = 0;
+    size_t query_max_candidates = 0, query_max_bytes = 0;
+    if (flat_dblm_query_limits(ctx->dblm, id, &query_max_candidates, &query_max_bytes) != 0) return 0;
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(slots, 0, sizeof(slots));
     if (metrics) {
@@ -1409,7 +1474,7 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     }
     /* If the estimated candidate set is already larger than the bounded
      * materialization budget, a primary scan is safer and often cheaper. */
-    if (plan.ops[root_slot].estimated_count > DBLM_QUERY_MAX_INTERSECTION_CANDIDATES) {
+    if (plan.ops[root_slot].estimated_count > query_max_candidates) {
         fallback = 1; goto linear_done;
     }
     for (i = 0; i < plan.count; ++i) {
@@ -1417,8 +1482,9 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
         DblmQueryCandidateSet *out = &slots[i];
         if (op->kind == DBLM_LINEAR_INDEX_SCAN) {
             size_t live_bytes = dblm_linear_live_bytes(slots, plan.count);
-            if (live_bytes >= DBLM_QUERY_MAX_LINEAR_PLAN_BYTES) { fallback = 1; goto linear_done; }
-            out->max_bytes = DBLM_QUERY_MAX_LINEAR_PLAN_BYTES - live_bytes;
+            if (live_bytes >= query_max_bytes) { fallback = 1; goto linear_done; }
+            out->max_bytes = query_max_bytes - live_bytes;
+            out->max_candidates = query_max_candidates;
             out->collect = 1;
             if (flat_dblm_index_lookup(ctx->dblm, tx_id, dblm_task_id(ctx),
                     op->index_name, strlen(op->index_name), op->path, strlen(op->path),
@@ -1433,8 +1499,8 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
             DblmQueryCandidateSet *left_set = &slots[op->left_slot];
             DblmQueryCandidateSet *right_set = &slots[op->right_slot];
             size_t live_bytes = dblm_linear_live_bytes(slots, plan.count);
-            size_t remaining = live_bytes >= DBLM_QUERY_MAX_LINEAR_PLAN_BYTES
-                             ? 0 : DBLM_QUERY_MAX_LINEAR_PLAN_BYTES - live_bytes;
+            size_t remaining = live_bytes >= query_max_bytes
+                             ? 0 : query_max_bytes - live_bytes;
             if (!remaining) { fallback = 1; goto linear_done; }
             if ((op->kind == DBLM_LINEAR_UNION && dblm_linear_set_union(out, left_set, right_set, remaining) != 0) ||
                 (op->kind == DBLM_LINEAR_INTERSECTION && dblm_linear_set_intersection(out, left_set, right_set, remaining) != 0)) {
@@ -1446,7 +1512,7 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
             dblm_query_candidates_free(right_set);
         }
         if (metrics) metrics->actual_counts[i] = (uint64_t)out->count;
-        if (dblm_linear_live_bytes(slots, plan.count) > DBLM_QUERY_MAX_LINEAR_PLAN_BYTES) {
+        if (dblm_linear_live_bytes(slots, plan.count) > query_max_bytes) {
             fallback = 1; goto linear_done;
         }
     }
@@ -1548,11 +1614,15 @@ static int dblm_query_try_union(FlatNativeCtx *ctx, uint32_t id, const void *pla
     int code = 0, owned_tx = 0, rc = 0, fallback = 0;
     char tx_err[128] = {0};
     uint64_t ignored = 0;
+    size_t query_max_candidates = 0, query_max_bytes = 0;
     DblmQueryCandidateSet candidates;
     DblmQueryCandidate *tmp = NULL;
     size_t branches = flat_json_query_index_union_branch_count(plan);
     memset(&candidates, 0, sizeof(candidates));
     if (!branches) return 0;
+    if (flat_dblm_query_limits(ctx->dblm, id, &query_max_candidates, &query_max_bytes) != 0) return 0;
+    candidates.max_candidates = query_max_candidates;
+    candidates.max_bytes = query_max_bytes;
     ctx->panic_detail[0] = '\0';
     if (flat_dblm_begin(ctx->dblm, id, 1, dblm_task_id(ctx), &tx_id,
                         tx_err, sizeof(tx_err), &code) == 0) owned_tx = 1;
@@ -1588,6 +1658,11 @@ static int dblm_query_try_union(FlatNativeCtx *ctx, uint32_t id, const void *pla
     }
     if (candidates.failed) { fallback = 1; goto union_done; }
     if (candidates.count > 1) {
+        if (candidates.count > SIZE_MAX / sizeof(*tmp) ||
+            dblm_query_candidate_bytes(&candidates) > query_max_bytes ||
+            candidates.count * sizeof(*tmp) > query_max_bytes - dblm_query_candidate_bytes(&candidates)) {
+            fallback = 1; goto union_done;
+        }
         tmp = (DblmQueryCandidate *)malloc(candidates.count * sizeof(*tmp));
         if (!tmp) { fallback = 1; goto union_done; }
         dblm_query_candidate_merge_sort(&candidates, tmp, 0, candidates.count);
@@ -1653,8 +1728,12 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
     uint32_t tx_id = 0;
     char tx_err[128] = {0};
     uint64_t ignored = 0;
+    size_t query_max_candidates = 0, query_max_bytes = 0;
     DblmQueryCandidateSet candidates;
     memset(&candidates, 0, sizeof(candidates));
+    if (flat_dblm_query_limits(ctx->dblm, id, &query_max_candidates, &query_max_bytes) != 0) return 0;
+    candidates.max_candidates = query_max_candidates;
+    candidates.max_bytes = query_max_bytes;
     {
         int linear_rc = dblm_query_try_linear_plan(ctx, id, plan, state, selector, NULL);
         if (linear_rc != 0) return linear_rc;
@@ -1915,6 +1994,10 @@ static int dblm_query_try_index(FlatNativeCtx *ctx, uint32_t id, const void *pla
 #endif
         } else {
             candidates.match_mode = 3;
+            if (dblm_query_candidate_bytes(&candidates) > query_max_bytes ||
+                bitmap_len > query_max_bytes - dblm_query_candidate_bytes(&candidates)) {
+                fallback = 1; rc = 0; goto done;
+            }
             candidates.matched_bits = (unsigned char *)calloc(bitmap_len ? bitmap_len : 1, 1);
             if (!candidates.matched_bits) { fallback = 1; rc = 0; goto done; }
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY

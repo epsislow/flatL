@@ -1,0 +1,8 @@
+use native dblm
+#main
+  db1 = dblm.open('store', {queryMaxCandidates: 100, queryMaxBytes: 1048576})
+  db2 = dblm.open('store', {queryMaxCandidates: 100, queryMaxBytes: 1048576})
+  dblm.close(db2)
+  dblm.close(db1)
+  io.outln('dblm-query-budget-shared-ok')
+  OK

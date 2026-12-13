@@ -116,7 +116,10 @@ typedef struct FlatDblmRuntime {
 void flat_dblm_runtime_init(FlatDblmRuntime *rt);
 void flat_dblm_runtime_destroy(FlatDblmRuntime *rt);
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
+                   uint64_t query_max_candidates, uint64_t query_max_bytes,
                    uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
+                           size_t *out_max_candidates, size_t *out_max_bytes);
 int flat_dblm_close(FlatDblmRuntime *rt, uint32_t id, char *err, size_t err_sz,
                     int *out_lmdb_code);
 int flat_dblm_reset_begin(FlatDblmRuntime *rt, uint32_t id,

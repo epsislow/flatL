@@ -156,3 +156,17 @@ Stage915 changes documentation only. No runtime source, public API, defaults, or
 ## Stage916 follow-up — LMDB map-size options design
 
 Stage916 verified that the current public API is `dblm.open(path)` and has no options object. The LMDB map-size finding therefore requires a public API extension, not merely wiring an existing option. The proposed compatible extension is `dblm.open(path, { mapSize: bytes })`, with monotonic open-time capacity selection, no silent shrinking, and no remapping of an already-published process-wide environment. See `plans/stage916-dblm-lmdb-map-size-options-design.md` for the detailed contract, registry semantics, platform constraints, tests, and explicit non-goals. Stage916 is design-only; runtime behavior remains unchanged.
+
+
+## Stage919 follow-up — configurable query candidate budgets
+
+Stage919 extends the existing `dblm.open(path, options?)` contract with two environment-wide planner options:
+
+- `queryMaxCandidates`: default 262,144 primary-key candidates; positive integer no greater than `UINT32_MAX`.
+- `queryMaxBytes`: default 64 MiB; positive integer bounded by the target `SIZE_MAX`.
+
+The options govern materialized indexed intersection/union candidate sets in both the linear planner and legacy indexed paths. The byte accounting includes candidate descriptors, packed primary-key arenas, sparse membership vectors, heap bitmaps, and temporary sort buffers. Exceeding either budget causes a safe primary-scan fallback; results are never truncated. Single-index streaming remains streaming and does not materialize the candidate set.
+
+Because handles for one canonical path share an LMDB environment, they also share one planner policy. Reopening an already shared environment with different effective query limits fails with `dblm.open.query_limits_busy`. Calls without these options preserve the defaults and remain source-compatible. `mapSize` remains independent and retains the Stage917 monotonic map-size policy.
+
+The separate `delWhere` collector budget and online rebuild journal budget are not changed by this stage.
