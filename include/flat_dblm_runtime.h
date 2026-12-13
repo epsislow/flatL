@@ -78,6 +78,12 @@ typedef struct FlatDblmKeyTagStats {
     unsigned key_tag_mode;
 } FlatDblmKeyTagStats;
 
+typedef struct FlatDblmKeyTagPruneResult {
+    uint64_t dictionary_records_removed;
+    uint64_t hash_entries_removed;
+    uint64_t orphan_postings_removed;
+} FlatDblmKeyTagPruneResult;
+
 typedef struct FlatDblmStorageStats {
     uint64_t map_size;
     uint64_t data_file_bytes;
@@ -218,6 +224,9 @@ int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
                             char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_keytag_stats(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                            FlatDblmKeyTagStats *out,
+                           char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_keytag_prune(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                           FlatDblmKeyTagPruneResult *out,
                            char *err, size_t err_sz, int *out_lmdb_code);
 /* Native DBLM invocation gate used to keep force-abort away from in-flight
  * native operations. The force mapGrow call itself is not entered here. */

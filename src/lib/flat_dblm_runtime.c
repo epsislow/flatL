@@ -1989,6 +1989,134 @@ fail:
     return -1;
 }
 
+int flat_dblm_keytag_prune(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                           FlatDblmKeyTagPruneResult *out,
+                           char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *postings = NULL, *records = NULL, *hashes = NULL;
+    MDB_val key, value, lookup_key, lookup_value, primary, primary_value;
+    int explicit_txn = 0, rc = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!out || dblm_resolve(rt, id, task_id, 1, &global, &txn,
+                             &explicit_txn, err, err_sz) != 0) return -1;
+    if (!global || global->key_tag_mode != 1u) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagPrune.mode_disabled");
+        return -1;
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, 0, &txn);
+        if (rc != 0) goto fail;
+    }
+
+    /* First remove postings whose primary record or dictionary record no
+     * longer exists. All checks and deletes share one write snapshot. */
+    rc = mdb_cursor_open(txn, global->keytag_postings_dbi, &postings);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(postings, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        int missing_primary, missing_tag;
+        if (key.mv_size != 8) { rc = MDB_BAD_VALSIZE; goto fail; }
+        lookup_key = key;
+        missing_tag = mdb_get(txn, global->keytag_records_dbi, &lookup_key, &lookup_value);
+        if (missing_tag != 0 && missing_tag != MDB_NOTFOUND) { rc = missing_tag; goto fail; }
+        primary = value;
+        missing_primary = mdb_get(txn, global->dbi, &primary, &primary_value);
+        if (missing_primary != 0 && missing_primary != MDB_NOTFOUND) { rc = missing_primary; goto fail; }
+        if (missing_tag == MDB_NOTFOUND || missing_primary == MDB_NOTFOUND) {
+            rc = mdb_cursor_del(postings, 0);
+            if (rc != 0) goto fail;
+            out->orphan_postings_removed++;
+        }
+        rc = mdb_cursor_get(postings, &key, &value, MDB_NEXT);
+    }
+    if (rc != MDB_NOTFOUND) goto fail;
+    mdb_cursor_close(postings); postings = NULL;
+
+    /* Dictionary records without any remaining posting are no longer useful.
+     * Remove their exact hash->ID pair before deleting the canonical record. */
+    rc = mdb_cursor_open(txn, global->keytag_records_dbi, &records);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_open(txn, global->keytag_postings_dbi, &postings);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(records, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        unsigned char hash[16], id_bytes[8];
+        int prc;
+        if (key.mv_size != sizeof id_bytes) { rc = MDB_BAD_VALSIZE; goto fail; }
+        memcpy(id_bytes, key.mv_data, sizeof id_bytes);
+        lookup_key.mv_data = id_bytes;
+        lookup_key.mv_size = sizeof id_bytes;
+        prc = mdb_cursor_get(postings, &lookup_key, &lookup_value, MDB_SET);
+        if (prc == MDB_NOTFOUND) {
+            MDB_val hash_key, hash_value;
+            dblm_keytag_hash((const unsigned char *)value.mv_data, value.mv_size, hash);
+            hash_key.mv_data = hash; hash_key.mv_size = sizeof hash;
+            hash_value.mv_data = id_bytes; hash_value.mv_size = sizeof id_bytes;
+            prc = mdb_del(txn, global->keytag_hash_dbi, &hash_key, &hash_value);
+            if (prc == 0) out->hash_entries_removed++;
+            else if (prc != MDB_NOTFOUND) { rc = prc; goto fail; }
+            rc = mdb_cursor_del(records, 0);
+            if (rc != 0) goto fail;
+            out->dictionary_records_removed++;
+        } else if (prc != 0) {
+            rc = prc; goto fail;
+        }
+        rc = mdb_cursor_get(records, &key, &value, MDB_NEXT);
+    }
+    if (rc != MDB_NOTFOUND) goto fail;
+    mdb_cursor_close(postings); postings = NULL;
+    mdb_cursor_close(records); records = NULL;
+
+    /* Sweep stale hash entries as a final consistency pass. A hash entry is
+     * valid only when its ID exists and the canonical bytes hash back to the
+     * exact 128-bit key. */
+    rc = mdb_cursor_open(txn, global->keytag_hash_dbi, &hashes);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(hashes, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        unsigned char expected_hash[16];
+        int rrc;
+        if (key.mv_size != sizeof expected_hash || value.mv_size != 8) {
+            rc = MDB_BAD_VALSIZE; goto fail;
+        }
+        lookup_key = value;
+        rrc = mdb_get(txn, global->keytag_records_dbi, &lookup_key, &lookup_value);
+        if (rrc != 0 && rrc != MDB_NOTFOUND) { rc = rrc; goto fail; }
+        if (rrc == MDB_NOTFOUND) {
+            rc = mdb_cursor_del(hashes, 0);
+            if (rc != 0) goto fail;
+            out->hash_entries_removed++;
+        } else {
+            dblm_keytag_hash((const unsigned char *)lookup_value.mv_data,
+                             lookup_value.mv_size, expected_hash);
+            if (memcmp(expected_hash, key.mv_data, sizeof expected_hash) != 0) {
+                rc = mdb_cursor_del(hashes, 0);
+                if (rc != 0) goto fail;
+                out->hash_entries_removed++;
+            }
+        }
+        rc = mdb_cursor_get(hashes, &key, &value, MDB_NEXT);
+    }
+    if (rc != MDB_NOTFOUND) goto fail;
+    mdb_cursor_close(hashes); hashes = NULL;
+
+    if (!explicit_txn) {
+        rc = mdb_txn_commit(txn); txn = NULL;
+        if (rc != 0) goto fail;
+    }
+    return 0;
+fail:
+    if (postings) mdb_cursor_close(postings);
+    if (records) mdb_cursor_close(records);
+    if (hashes) mdb_cursor_close(hashes);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    dblm_error(err, err_sz, "keyTagPrune", rc);
+    return -1;
+}
+
 static int dblm_force_prepare_tombstones(FlatDblmRuntime *rt, int global_index,
                                          FlatDblmInvalidatedHandle **out_pending) {
     FlatDblmInvalidatedHandle *pending = NULL;

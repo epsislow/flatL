@@ -1,0 +1,53 @@
+use native dblm
+#main
+  db = dblm.open('keytag-prune', {keyTagMode: 1})
+  dblm.reset(db)
+  dblm.set(db, 'a/active/stock=3/username:Alice', '{}')
+  dblm.set(db, 'b/active/stock=4/username:Bob', '{}')
+  dblm.set(db, 'c/active/stock=3/username:Alice', '{}')
+  dblm.keyTagRebuildStart(db)
+  dblm.keyTagRebuildStep(db, 100)
+
+  dblm.del(db, 'b/active/stock=4/username:Bob')
+  before = dblm.keyTagStats(db)
+  before.tagsWithoutPostings == 3
+  before.tagRecords == 8
+  before.hashEntries == 8
+
+  pruned = dblm.keyTagPrune(db)
+  pruned.dictionaryRecordsRemoved == 3
+  pruned.hashEntriesRemoved == 3
+  pruned.orphanPostingsRemoved == 0
+  after = dblm.keyTagStats(db)
+  after.tagRecords == 5
+  after.hashEntries == 5
+  after.postingEntries == 8
+  after.tagsWithoutPostings == 0
+  after.orphanPostings == 0
+
+  again = dblm.keyTagPrune(db)
+  again.dictionaryRecordsRemoved == 0
+  again.hashEntriesRemoved == 0
+  again.orphanPostingsRemoved == 0
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'd/region:west/zone=4/active', '{}')
+  dblm.del(tx, 'd/region:west/zone=4/active')
+  in_tx = dblm.keyTagStats(tx)
+  in_tx.tagsWithoutPostings == 3
+  tx_pruned = dblm.keyTagPrune(tx)
+  tx_pruned.dictionaryRecordsRemoved == 3
+  tx_pruned.hashEntriesRemoved == 3
+  in_tx_after = dblm.keyTagStats(tx)
+  in_tx_after.tagsWithoutPostings == 0
+  in_tx_after.tagRecords == 5
+  dblm.abort(tx)
+
+  after_abort = dblm.keyTagStats(db)
+  after_abort.tagRecords == 5
+  after_abort.hashEntries == 5
+  after_abort.postingEntries == 8
+  after_abort.tagsWithoutPostings == 0
+  dblm.close(db)
+  io.outln('dblm-keytag-dictionary-prune-ok')
+  OK

@@ -609,4 +609,5 @@ int flat_native_dblm_keytag_rebuild_start(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_rebuild_step(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_rebuild_status(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_stats(FlatNativeCtx *ctx);
+int flat_native_dblm_keytag_prune(FlatNativeCtx *ctx);
 

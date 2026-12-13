@@ -4651,6 +4651,39 @@ int flat_native_dblm_keytag_stats(FlatNativeCtx *ctx) {
     return flat_value_set_object(ctx->out, object_id);
 }
 
+int flat_native_dblm_keytag_prune(FlatNativeCtx *ctx) {
+    static const char *const key_names[3] = {
+        "dictionaryRecordsRemoved", "hashEntriesRemoved", "orphanPostingsRemoved"
+    };
+    char keys[3][FLAT_OBJ_KEY_MAX + 1] = {{0}};
+    FlatValue values[3];
+    FlatDblmKeyTagPruneResult result;
+    uint32_t id, object_id;
+    uint64_t numbers[3];
+    int code = 0;
+    size_t i;
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_parse_single_id(ctx, &id, "keyTagPrune") != 0) return -1;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_keytag_prune(ctx->dblm, id, dblm_task_id(ctx), &result,
+            ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.keyTagPrune.failed", code);
+    numbers[0] = result.dictionary_records_removed;
+    numbers[1] = result.hash_entries_removed;
+    numbers[2] = result.orphan_postings_removed;
+    for (i = 0; i < 3; ++i) {
+        snprintf(keys[i], sizeof keys[i], "%s", key_names[i]);
+        if (flat_value_set_number(&values[i], (double)numbers[i]) != 0)
+            return dblm_fail(ctx, "dblm.keyTagPrune.value");
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool,
+            (const char (*)[FLAT_OBJ_KEY_MAX + 1])keys, values, 3, &object_id) != 0)
+        return dblm_fail(ctx, "dblm.keyTagPrune.object");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_object(ctx->out, object_id);
+}
+
 int flat_native_dblm_keytag_rebuild_status(FlatNativeCtx *ctx) {
     char buf[256], *args[1];int argc,code=0;uint32_t id;FlatDblmIndexRebuildStatus status;
     if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dblm||

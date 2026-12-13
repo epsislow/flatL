@@ -586,6 +586,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "resizeState", "dblm.resizeState(db) -> {resizeId,mode,status,oldMapSize,newMapSize,errMsg}"),
     META_SIG("dblm", "waitResize", "dblm.waitResize(db, timeoutMs?) -> {resizeId,mode,status,oldMapSize,newMapSize,errMsg}; parks the calling task until the active resize finishes or timeout"),
     META_SIG("dblm", "keyTagStats", "dblm.keyTagStats(dbOrTransaction) -> {keyTagMode,tagRecords,hashEntries,postingEntries,tagsWithoutPostings,orphanPostings}"),
+    META_SIG("dblm", "keyTagPrune", "dblm.keyTagPrune(dbOrWriteTransaction) -> {dictionaryRecordsRemoved,hashEntriesRemoved,orphanPostingsRemoved}; atomically removes unused Key Tags dictionary records and stale hash/posting entries"),
 
     META_SIG("panic", "isExt", "panic.isExt()"),
     META_SIG("panic", "extError", "panic.extError()"),
@@ -712,7 +713,7 @@ int flat_native_is_optional_id(uint16_t id) {
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
-    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_KEYTAG_STATS) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_KEYTAG_PRUNE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
