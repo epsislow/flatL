@@ -2476,6 +2476,117 @@ int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt,uint32_t id,FlatDblmInde
 fail:if(txn)mdb_txn_abort(txn);dblm_error(err,err_sz,"keyTagRebuildStatus",rc);if(out_code)*out_code=rc;return -1;
 }
 
+static int dblm_keytag_atom_match(const unsigned char *p, size_t n,
+                                  const char *field, int kind, int compare,
+                                  int64_t integer_value, int64_t integer_upper,
+                                  const char *string_value) {
+    size_t field_len, stored_field_len, off;
+    unsigned tag_kind;
+    if (!p || n < 3 || !field) return 0;
+    field_len = strlen(field);
+    tag_kind = p[0];
+    for (off = 1; off < n && p[off] != 0; ++off) {}
+    if (off >= n) return 0;
+    stored_field_len = off - 1;
+    if (stored_field_len != field_len || memcmp(p + 1, field, field_len) != 0)
+        return 0;
+    if (kind == 0) return 1; /* field exists, irrespective of tag type */
+    if (kind == 1) return tag_kind == 0 && n == off + 2 && p[off + 1] == 1;
+    if (kind == 2) {
+        uint64_t raw = 0;
+        int64_t value;
+        unsigned i;
+        if (tag_kind != 1 || n != off + 9) return 0;
+        for (i = 0; i < 8; ++i) raw = (raw << 8) | p[off + 1 + i];
+        value = (int64_t)raw;
+        switch (compare) {
+        case 0: return value == integer_value;
+        case 2: return value > integer_value;
+        case 3: return value >= integer_value;
+        case 4: return value < integer_value;
+        case 5: return value <= integer_value;
+        case 6: return value >= integer_value && value <= integer_upper;
+        default: return 0;
+        }
+    }
+    if (kind == 3) {
+        size_t value_len;
+        if (tag_kind != 2 || !string_value) return 0;
+        value_len = strlen(string_value);
+        return n == off + 1 + value_len &&
+               (!value_len || memcmp(p + off + 1, string_value, value_len) == 0);
+    }
+    return 0;
+}
+
+int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
+                                 uint64_t task_id, const char *field,
+                                 int kind, int compare, int64_t integer_value,
+                                 int64_t integer_upper, const char *string_value,
+                                 FlatDblmIndexLookupCallback callback, void *user,
+                                 uint64_t *out_count, char *err, size_t err_sz,
+                                 int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *records = NULL, *postings = NULL;
+    MDB_val k, v, pk, pv;
+    int explicit_txn = 0, rc = 0, found = 0;
+    DblmKeyTagBackfillMeta meta;
+    uint64_t count = 0;
+    if (out_count) *out_count = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !field || !field[0] || !callback || !out_count ||
+        kind < 0 || kind > 3) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTag.lookup.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, tx_id, task_id, 0, &g, &txn, &explicit_txn,
+                     err, err_sz) != 0 || !explicit_txn || !txn) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTag.lookup.transaction_required");
+        return -1;
+    }
+    if (!g || g->key_tag_mode != 1u) return 1;
+    rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) return 1;
+    rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &postings);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(records, &k, &v, MDB_FIRST);
+    while (rc == 0) {
+        unsigned char id_bytes[8];
+        if (k.mv_size != sizeof id_bytes) { rc = MDB_BAD_VALSIZE; break; }
+        if (dblm_keytag_atom_match((const unsigned char *)v.mv_data, v.mv_size,
+                field, kind, compare, integer_value, integer_upper, string_value)) {
+            memcpy(id_bytes, k.mv_data, sizeof id_bytes);
+            pk.mv_data = id_bytes; pk.mv_size = sizeof id_bytes;
+            rc = mdb_cursor_get(postings, &pk, &pv, MDB_SET);
+            while (rc == 0) {
+                int cb = callback(pv.mv_data, pv.mv_size, NULL, 0, user);
+                if (cb != 0) { rc = cb < 0 ? MDB_BAD_VALSIZE : MDB_NOTFOUND; break; }
+                count++;
+                rc = mdb_cursor_get(postings, &pk, &pv, MDB_NEXT_DUP);
+            }
+            if (rc == MDB_NOTFOUND) rc = 0;
+            if (rc != 0) break;
+        }
+        rc = mdb_cursor_get(records, &k, &v, MDB_NEXT);
+    }
+    if (rc == MDB_NOTFOUND) rc = 0;
+    mdb_cursor_close(postings); postings = NULL;
+    mdb_cursor_close(records); records = NULL;
+    if (rc != 0) goto fail;
+    *out_count = count;
+    return 0;
+fail:
+    if (postings) mdb_cursor_close(postings);
+    if (records) mdb_cursor_close(records);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    dblm_error(err, err_sz, "keyTagLookup", rc);
+    return -1;
+}
+
 static int dblm_index_dbi_name(const char *name, char *out, size_t out_sz) {
     int n = snprintf(out, out_sz, "%s%s", FLAT_DBLM_INDEX_DBI_PREFIX, name);
     return n > 0 && (size_t)n < out_sz ? 0 : -1;

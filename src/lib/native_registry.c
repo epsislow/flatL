@@ -573,7 +573,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dblm", "indexLookupRange", "dblm.indexLookupRange(dbOrTransaction, name, start, end, limit?, offset?) -> LIST<STRING> (inclusive STRING range, bytewise order)"),
     META_SIG("dblm", "indexCheck", "dblm.indexCheck(dbOrTransaction, name) -> {valid,checkedRecords,expectedEntries,actualEntries,missingEntries,orphanEntries}"),
     META_SIG("dblm", "explain", "dblm.explain(dbOrTransaction, keysSelector, query) -> {plan,reason,indexes}"),
-    META_SIG("dblm", "explainAnalyze", "dblm.explainAnalyze(dbOrTransaction, keysSelector, query) -> JSON analysis object"),
+    META_SIG("dblm", "explainAnalyze", "dblm.explainAnalyze(dbOrTransaction, keysSelector, query, keyQuery?) -> JSON analysis object; optional keyQuery compares READY Key Tags and JSON index candidate estimates"),
     META_SIG("dblm", "delWhere", "dblm.delWhere(db, keysSelector, query) -> NUMBER deleted"),
     META_SIG("dblm", "delPrefixKeys", "dblm.delPrefixKeys(db, prefix) -> NUMBER deleted"),
     META_SIG("dblm", "clear", "dblm.clear(db) -> NUMBER deleted; keeps index definitions"),

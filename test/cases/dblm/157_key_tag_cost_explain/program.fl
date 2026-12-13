@@ -1,0 +1,49 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/platform:mobile', '{"status":"ready"}')
+  dblm.set(db, 'b/platform:mobile', '{"status":"idle"}')
+  dblm.set(db, 'c/platform:web', '{"status":"ready"}')
+  dblm.set(db, 'd/platform:web', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  pre_ready = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  pre_ready.plan == 'linear_index_plan'
+  pre_ready.actualCount == 1
+  pre_ready.execution.recordsFetched == 3
+  pre_ready.execution.recordsMatched == 1
+
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  keytag_analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  keytag_analysis.plan == 'key_tag_posting_plan'
+  keytag_analysis.reason == 'lower_key_tag_candidate_estimate'
+  keytag_analysis.estimatedCount == 2
+  keytag_analysis.actualCount == 1
+  list.len(keytag_analysis.operations) == 1
+  list.get(keytag_analysis.operations, 0).op == 'key_tag_posting_scan'
+  list.get(keytag_analysis.operations, 0).estimate == 2
+  list.get(keytag_analysis.operations, 0).actualCount == 2
+  keytag_analysis.execution.recordsFetched == 2
+  keytag_analysis.execution.recordsEvaluated == 2
+  keytag_analysis.execution.recordsMatched == 1
+  keytag_analysis.execution.fallback == false
+
+  json_analysis = dblm.explainAnalyze(db, '*', '$.status = "idle"', 'platform = "mobile"')
+  json_analysis.plan == 'linear_index_plan'
+  json_analysis.estimatedCount == 1
+  json_analysis.actualCount == 1
+  json_analysis.execution.recordsFetched == 1
+  json_analysis.execution.recordsMatched == 1
+  json_analysis.execution.fallback == false
+
+  legacy_analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"')
+  legacy_analysis.plan == 'linear_index_plan'
+  legacy_analysis.actualCount == 3
+
+  io.outln('dblm-key-tag-cost-explain-ok')
+  dblm.close(db)
+  OK

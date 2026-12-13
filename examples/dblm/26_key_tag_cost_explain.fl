@@ -1,0 +1,25 @@
+use native dblm
+#main
+  db = dblm.open('key-tag-cost-explain', {keyTagMode: 1})
+  dblm.set(db, 'product/id=101/platform:mobile', '{"status":"ready"}')
+  dblm.set(db, 'product/id=102/platform:mobile', '{"status":"idle"}')
+  dblm.set(db, 'product/id=103/platform:web', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+
+  # Before Key Tags backfill is READY, the JSON index remains available.
+  before = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  io.outln(before.plan)
+  io.outln(before.actualCount)
+
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  # The Key Tags candidate set is smaller than the JSON estimate here.
+  after = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  io.outln(after.plan)
+  io.outln(after.estimatedCount)
+  io.outln(after.actualCount)
+  dblm.close(db)
+  OK

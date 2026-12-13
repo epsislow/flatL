@@ -3165,3 +3165,24 @@ Create persistent Key Tags postings, a collision-checked tag dictionary, and tra
 ## Stage946 — DBLM Key Tags incremental backfill and READY publication
 
 Implemented explicit bounded Key Tags backfill APIs (`keyTagRebuildStart`, `keyTagRebuildStep`, `keyTagRebuildStatus`). KTB1 progress and the last primary-key cursor persist in the Key Tags settings DBI. Each batch adds postings and advances progress in one LMDB transaction; `MDB_NODUPDATA` makes repair idempotent. Stage945's atomic live-write/delete maintenance remains active during the scan, so concurrent inserts and deletes require no separate delta journal. The final batch publishes READY atomically with its postings. `dblm.reset()` clears the backfill record so the database can be rebuilt from scratch. Query planning remains scan-based; postings are not used by find/count/delWhere yet. See [Stage946 plan](stage946-dblm-key-tag-incremental-backfill.md).
+
+## Stage948 — DBLM Key Tags query planner integration
+
+Use Stage945/946 Key Tags postings after the persistent backfill publishes
+`READY` in the active LMDB snapshot. Add bounded candidate planning for field
+existence, Boolean true, Integer comparisons/BETWEEN, and String equality;
+compose safe AND intersections and OR unions, retain positive AND supersets
+when residual predicates are unsupported, and re-evaluate the complete AST and
+JSON_QUERY for every candidate. Integrate `find`, filtered `count`, and
+`delWhere`, with scan fallback for non-READY state, unsupported expressions,
+and candidate/memory budget limits. See
+[Stage948 plan](stage948-dblm-key-tag-query-planner-integration.md).
+
+
+## Stage949 — DBLM Key Tags cost planner and explain integration
+
+Compare exact READY Key Tags candidate cardinality against the existing JSON
+secondary-index estimate, select the smaller safe candidate source, and expose
+the selected source through `explainAnalyze(..., keyQuery?)`. Preserve complete
+predicate verification and scan fallback. Cross-index posting intersection is
+deferred. [Stage949 plan](stage949-dblm-key-tag-cost-planner-explain.md).

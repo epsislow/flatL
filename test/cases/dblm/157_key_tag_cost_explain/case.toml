@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 157
+desc = "DBLM explainAnalyze compares READY Key Tags candidate cardinality with JSON index estimates and verifies residual predicates"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-key-tag-cost-explain-ok"
