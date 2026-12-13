@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 127
+desc = "DBLM force map growth waits for in-flight native calls and rejects new DBLM calls during the force window"
+kind = "exec"
+cmd = "make -s test-dblm-map-grow-force-gate TEST_BIN={tmp}/dblm_map_grow_force_gate_test && {tmp}/dblm_map_grow_force_gate_test"
+expect_exit = 0
+stdout_contains = "dblm-map-grow-force-gate-ok"

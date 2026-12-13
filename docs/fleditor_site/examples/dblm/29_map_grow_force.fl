@@ -1,0 +1,15 @@
+use native dblm
+
+#main
+  db = dblm.open('dblm-map-grow-force', {mapSize: 8388608})
+  tx = dblm.begin(db, 'read')
+
+  # Force aborts every active DBLM transaction and closes its cursors
+  # across all VM instances sharing this process-wide LMDB environment.
+  dblm.mapGrow(db, 16777216, 1)
+
+  # The transaction handle is invalidated. Any later operation using tx
+  # fails with dblm.resize.force.started.
+  io.outln('dblm-map-grow-force-ok')
+  dblm.close(db)
+  OK

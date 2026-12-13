@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 126
+desc = "DBLM mapGrow force invalidates the current transaction with the stable resize panic reason"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+panic_contains = "dblm.resize.force.started"

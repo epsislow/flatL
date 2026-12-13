@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 128
+desc = "DBLM force refuses to abort a write transaction owned by another OS thread and succeeds after its owner commits"
+kind = "exec"
+cmd = "make -s test-dblm-map-grow-force-writer TEST_BIN={tmp}/dblm_map_grow_force_writer_test && {tmp}/dblm_map_grow_force_writer_test"
+expect_exit = 0
+stdout_contains = "dblm-map-grow-force-writer-ok"

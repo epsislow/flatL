@@ -444,3 +444,8 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage923 — DBLM safe process-local LMDB map growth](stage923-dblm-safe-process-local-map-growth.md): adds explicit `dblm.mapGrow()` with transaction-counted remap coordination, shared-handle support, no-shrink semantics, and documented cross-process `MDB_MAP_RESIZED` boundaries. No automatic `MDB_MAP_FULL` retry is introduced.
 
 - [Stage924 — DBLM coordinated map-growth policies](stage924-dblm-coordinated-map-growth.md): extends `dblm.mapGrow()` with immediate `noActivity` and normal-completion `wait` strategies, timeout handling, self-deadlock detection, and a documented deferred `force` mode.
+
+- [Stage925 — DBLM force map growth and transaction invalidation](stage925-dblm-force-map-growth.md): implements destructive `force` mode, process-wide VM transaction discovery, cursor closure, stable invalidation panic reasons, and rollback validation.
+- [Stage926 — DBLM resize lifecycle events and state snapshot](stage926-dblm-resize-lifecycle-events.md): publishes `started`, `finished`, and `error` through `task.spawnFor(db, 'dblm', ...)`, with a stable shared-environment event source and `dblm.resizeState(db)` snapshot; scheduler-native `waitResize` remains a follow-up.
+
+- [Stage927 — DBLM fully qualified resize event names](stage927-dblm-qualified-resize-event-names.md): uses `resize.started`, `resize.finished`, and `resize.error` as event names while retaining the short lifecycle `status` values in the shared payload.

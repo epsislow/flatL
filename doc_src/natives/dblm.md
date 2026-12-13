@@ -48,16 +48,32 @@ Grows the LMDB map for the process-wide environment shared by all DBLM handles a
 `mode` defaults to `0`:
 
 - `0` (`noActivity`): fail immediately with `dblm.mapGrow.busy` if any process-local LMDB transaction is active. Otherwise resize immediately.
-- `1` (`force`): reserved for a later implementation. In this version it returns `dblm.mapGrow.force_not_implemented`; it does not abort transactions.
+- `1` (`force`): abort active DBLM transactions for this environment in the current process, including transactions owned by other VM instances and tasks. All associated cursors are closed. Uncommitted writes are discarded. The transaction and cursor handles become permanently invalid for the lifetime of their VM; every later operation using one of those handles fails with the panic reason `dblm.resize.force.started`.
 - `2` (`wait`): wait for active transactions to finish normally. New transactions are not blocked while waiting. Once the active count reaches zero, DBLM holds the registry mutex across the remap so a new transaction cannot race into the resize window.
 
 `timeoutMs` is optional and applies only to `wait`. Zero (the default) waits indefinitely; a positive value bounds the wait and returns `dblm.mapGrow.timeout` without resizing when it expires. If the calling task itself owns a transaction or cursor on this environment, `wait` returns `dblm.mapGrow.self_busy` rather than waiting on its own transaction. In single-threaded Emscripten builds, a non-idle `wait` returns `dblm.mapGrow.wait.unsupported`, because blocking the only execution thread would prevent the transaction owner from making progress.
 
-The operation coordinates only transactions in this process. Multiple DBLM handles for the same environment are allowed; they all observe the new mapping. Other processes are not paused or aborted by this API.
+A resize attempt that passes handle/size validation and is not an equal-size no-op publishes lifecycle events through the existing `task.spawnFor()` event broker. Register with the DB handle as `sourceId` and `sourceKind = 'dblm'`:
+
+```flat
+startedSub = task.spawnFor(db, 'dblm', 'resize.started', #onResize)
+finishedSub = task.spawnFor(db, 'dblm', 'resize.finished', #onResize)
+errorSub = task.spawnFor(db, 'dblm', 'resize.error', #onResize)
+```
+
+The runtime resolves the VM-local DB handle to a process-local environment event source, so subscriptions from separate task VMs that open the same environment receive the same lifecycle events. Each event has the same payload fields: `resizeId`, `mode`, `status`, `oldMapSize`, `newMapSize` (the requested size), and `errMsg` (`null` unless the resize failed). `status` is `started`, `finished`, or `error`. A started attempt emits exactly one terminal event; equal-size no-ops and argument/handle validation failures emit no events. Event handlers are dispatched asynchronously by the scheduler and are not executed inside the resize critical section.
+
+### `dblm.resizeState(db)`
+
+Returns the latest resize lifecycle snapshot using the same fields as the event payload. `status` is `idle` before the first resize attempt, `started` while one is active, and `finished` or `error` after it terminates. The state remains available after completion so a task that subscribes late can inspect the most recent result. This API is a non-blocking snapshot; it does not wait for an active resize.
+
+The operation coordinates only transactions in this process. `force` first prevents new DBLM native operations from entering and waits for DBLM native calls already in progress to leave; this is a short safety gate around abort/remap, not a pause-and-resume strategy for application tasks. It then aborts the registered transactions and closes their cursors across all VM instances. A force request fails with `dblm.mapGrow.force.busy` if the runtime cannot account for every active transaction, rather than resizing with an unknown transaction still active.
+
+LMDB write transactions remain bound to their creating OS thread. If a target write transaction belongs to a different OS thread than the caller, force fails before aborting anything with `dblm.mapGrow.force.thread_busy`; let that writer finish on its owner thread, then retry force. DBLM opens environments with `MDB_NOTLS` so idle read-only transactions/cursors can be safely closed by the force caller; DBLM still enforces the original task/thread ownership for ordinary transaction use. Multiple DBLM handles for the same environment are allowed; they all observe the new mapping. Other processes are not paused or aborted by this API.
 
 LMDB applies the larger mapping immediately in the current process. The larger size is persisted to the environment metadata only after a successful write transaction commit. Other processes that later receive `MDB_MAP_RESIZED` must adopt the new size with LMDB's zero-size `mdb_env_set_mapsize()` procedure; DBLM cross-process refresh is not yet implemented.
 
-This API does not retry `MDB_MAP_FULL`. After an implicit operation fails with `MDB_MAP_FULL`, call `dblm.mapGrow()` and retry at the application level. For an explicit transaction, end it normally before using `noActivity` or `wait`; the `force` mode is not available yet. DBLM never replays arbitrary user operations automatically.
+This API does not retry `MDB_MAP_FULL`. After an implicit operation fails with `MDB_MAP_FULL`, call `dblm.mapGrow()` and retry at the application level. For an explicit transaction, end it normally before using `noActivity` or `wait`; use `force` only when intentionally discarding active transactions for that environment in this process. A foreign-thread write transaction must finish on its owner thread before force can proceed. DBLM never replays arbitrary user operations automatically.
 
 ### `dblm.storageStats(db)`
 
@@ -78,7 +94,7 @@ The result also includes `dataFileBytes` (the current `data.mdb` file length), `
 Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy`. Use `dblm.mapGrow()` to enlarge an already published process-wide environment with the desired transaction-activity policy.
 Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. Close all handles before reopening with different limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
-See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, `examples/dblm/28_map_grow_modes.fl`, and the mirrored FLEditor examples.
+See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, `examples/dblm/28_map_grow_modes.fl`, `examples/dblm/29_map_grow_force.fl`, and `examples/dblm/30_resize_events.fl`, plus the mirrored FLEditor examples.
 
 ### `dblm.close(db)`
 
@@ -97,6 +113,7 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | `dblm.count` | `dblm.count(db)` | NUMBER | Count all records in the default database. |
 | `dblm.sync` | `dblm.sync(db)` | BOOL | Force environment data to stable storage. |
 | `dblm.storageStats` | `dblm.storageStats(db)` | OBJECT | Report LMDB map capacity, data-file length, page extent, reader counts, and primary-DB page/entry statistics. |
+| `dblm.resizeState` | `dblm.resizeState(db)` | OBJECT | Return the latest resize lifecycle snapshot without waiting. |
 | `dblm.mapGrow` | `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)` | BOOL | Grow the process-local map using `noActivity`, reserved `force`, or `wait` transaction policy. |
 | `dblm.delWhere` | `dblm.delWhere(db, keysSelector, query)` | NUMBER | Delete all records matching the selector and `JSON_QUERY`; returns the number deleted. The selection and deletions run in one write transaction. |
 | `dblm.delPrefixKeys` | `dblm.delPrefixKeys(db, prefix)` | NUMBER | Delete all records whose keys begin with the byte/string prefix; returns the number deleted. |

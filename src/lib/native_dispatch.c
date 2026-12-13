@@ -1,6 +1,10 @@
 #include "flat_native.h"
 #include "flat_native_mod.h"
 #include "flat_native_plugin.h"
+#include <string.h>
+#if FLAT_WITH_DBLM
+#include "flat_dblm_runtime.h"
+#endif
 
 static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (!ctx || id >= FLAT_NATIVE_COUNT) {
@@ -75,6 +79,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_RESET) return flat_native_dblm_reset(ctx);
     if (id == FLAT_NATIVE_DBLM_STORAGE_STATS) return flat_native_dblm_storage_stats(ctx);
     if (id == FLAT_NATIVE_DBLM_MAP_GROW) return flat_native_dblm_map_grow(ctx);
+    if (id == FLAT_NATIVE_DBLM_RESIZE_STATE) return flat_native_dblm_resize_state(ctx);
 
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);
@@ -273,10 +278,13 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
 
 
 int flat_native_invoke(uint16_t id, FlatNativeCtx *ctx) {
-    char module[FGIR_NATIVE_MODULE_LEN];
+    char module[FGIR_NATIVE_MODULE_LEN] = {0};
     char err[256];
     FlatNativeThreadCapability policy;
     int gated = 0;
+#if FLAT_WITH_DBLM
+    int dblm_gated = 0;
+#endif
     int result;
 
     if (!ctx || id >= FLAT_NATIVE_COUNT) return -1;
@@ -305,7 +313,24 @@ int flat_native_invoke(uint16_t id, FlatNativeCtx *ctx) {
         }
     }
 
+#if FLAT_WITH_DBLM
+    /* mapGrow owns the gate transition itself: mode=force must close the gate
+     * and wait for every other DBLM native call to leave before aborting. */
+    if (module[0] && strcmp(module, "dblm") == 0 && (id != FLAT_NATIVE_DBLM_MAP_GROW && id != FLAT_NATIVE_DBLM_RESIZE_STATE)) {
+        if (flat_dblm_native_enter(err, sizeof err) != 0) {
+            if (ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
+            snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s",
+                     err[0] ? err : "dblm.resize.force.started");
+            if (gated) (void)flat_native_module_gate_leave(module);
+            return -1;
+        }
+        dblm_gated = 1;
+    }
+#endif
     result = flat_native_invoke_inner(id, ctx);
+#if FLAT_WITH_DBLM
+    if (dblm_gated) flat_dblm_native_leave();
+#endif
     if (gated && flat_native_module_gate_leave(module) != 0) return -1;
     return result;
 }

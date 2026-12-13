@@ -124,6 +124,23 @@ typedef struct FlatDblmCursor {
     int owns_txn;
 } FlatDblmCursor;
 
+typedef struct FlatDblmInvalidatedHandle {
+    uint32_t id;
+    unsigned kind; /* 1 transaction, 2 cursor */
+    struct FlatDblmInvalidatedHandle *next;
+} FlatDblmInvalidatedHandle;
+
+typedef struct FlatDblmResizeState {
+    uint64_t resize_id;
+    uint64_t event_source_id;
+    uint64_t old_map_size;
+    uint64_t new_map_size;
+    unsigned mode;
+    char status[16];
+    char err_msg[128];
+    int active;
+} FlatDblmResizeState;
+
 typedef struct FlatDblmRuntime {
     FlatDblmEntry entries[FLAT_DBLM_MAX_HANDLES];
     FlatDblmTransaction transactions[FLAT_DBLM_MAX_TRANSACTIONS];
@@ -131,6 +148,9 @@ typedef struct FlatDblmRuntime {
     uint32_t next_cursor_id;
     uint32_t next_id;
     uint32_t next_tx_id;
+    FlatDblmInvalidatedHandle *invalidated_handles;
+    struct FlatDblmRuntime *registry_next;
+    int registry_registered;
 } FlatDblmRuntime;
 
 void flat_dblm_runtime_init(FlatDblmRuntime *rt);
@@ -182,6 +202,21 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
                             FlatDblmStorageStats *out,
                             char *err, size_t err_sz, int *out_lmdb_code);
+/* Native DBLM invocation gate used to keep force-abort away from in-flight
+ * native operations. The force mapGrow call itself is not entered here. */
+int flat_dblm_native_enter(char *err, size_t err_sz);
+int flat_dblm_event_source_id(FlatDblmRuntime *rt, uint32_t id, uint64_t *out_source_id,
+                              char *err, size_t err_sz);
+int flat_dblm_resize_begin(FlatDblmRuntime *rt, uint32_t id, unsigned mode,
+                           uint64_t new_map_size, FlatDblmResizeState *out,
+                           char *err, size_t err_sz);
+int flat_dblm_resize_finish(FlatDblmRuntime *rt, uint32_t id, uint64_t resize_id,
+                            int success, const char *err_msg,
+                            FlatDblmResizeState *out, char *err, size_t err_sz);
+int flat_dblm_resize_state(FlatDblmRuntime *rt, uint32_t id,
+                           FlatDblmResizeState *out, char *err, size_t err_sz);
+void flat_dblm_native_leave(void);
+
 int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                        uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
                        char *err, size_t err_sz, int *out_lmdb_code);

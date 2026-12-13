@@ -1009,6 +1009,12 @@ static int runtime_task_native_topic_emit(void *user, uint64_t task_id, uint64_t
                                           const char *event_name, const FlatValue *value,
                                           FlatCollectionPool *source_coll,
                                           FlatStringPool *source_pool, FlatFileTable *source_files);
+static int runtime_task_native_event_publish(void *user, uint64_t task_id, uint64_t source_id,
+                                             const char *source_kind, const char *event_name,
+                                             const FlatValue *value,
+                                             FlatCollectionPool *source_coll,
+                                             FlatStringPool *source_pool,
+                                             FlatFileTable *source_files);
 static int runtime_task_native_topic_close_event(void *user, uint64_t task_id, uint64_t topic_id,
                                                  const char *event_name);
 static int runtime_task_native_topic_close_topic(void *user, uint64_t task_id, uint64_t topic_id);
@@ -4017,6 +4023,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     bridge.spawn = runtime_task_native_spawn;
     bridge.spawn_ui = runtime_task_native_spawn_ui;
     bridge.spawn_for = runtime_task_native_spawn_for;
+    bridge.event_publish = runtime_task_native_event_publish;
     bridge.topic_create = runtime_task_native_topic_create;
     bridge.topic_create_event = runtime_task_native_topic_create_event;
     bridge.topic_emit = runtime_task_native_topic_emit;
@@ -4666,6 +4673,20 @@ static int runtime_task_native_topic_emit(void *user, uint64_t task_id, uint64_t
         return FLAT_RUNTIME_TOPIC_RUNTIME;
     return flat_runtime_topic_emit(runtime, topic_id, event_name, value, source_coll, source_pool,
                                    source_files);
+}
+
+static int runtime_task_native_event_publish(void *user, uint64_t task_id, uint64_t source_id,
+                                             const char *source_kind, const char *event_name,
+                                             const FlatValue *value,
+                                             FlatCollectionPool *source_coll,
+                                             FlatStringPool *source_pool,
+                                             FlatFileTable *source_files) {
+    FlatRuntime *runtime = (FlatRuntime *)user;
+    if (!runtime_task_is_running(runtime, task_id) || !source_id || !source_kind ||
+        !event_name || !value || !source_coll || !source_pool)
+        return FLAT_RUNTIME_TOPIC_RUNTIME;
+    return flat_runtime_event_publish(runtime, source_id, source_kind, event_name,
+                                      value, source_coll, source_pool, source_files);
 }
 
 static int runtime_task_native_topic_close_event(void *user, uint64_t task_id, uint64_t topic_id,

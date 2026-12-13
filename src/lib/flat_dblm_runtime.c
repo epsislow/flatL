@@ -63,6 +63,14 @@ typedef struct FlatDblmGlobalEnv {
     int writer_active;
     unsigned active_txns;
     FlatDblmThreadId writer_thread;
+    uint64_t event_source_id;
+    uint64_t resize_id;
+    uint64_t resize_old_map_size;
+    uint64_t resize_new_map_size;
+    unsigned resize_mode;
+    int resize_active;
+    char resize_status[16];
+    char resize_err_msg[128];
 } FlatDblmGlobalEnv;
 
 /* LMDB explicitly forbids opening the same environment more than once in one
@@ -70,9 +78,106 @@ typedef struct FlatDblmGlobalEnv {
 static FlatDblmGlobalEnv flat_dblm_global_envs[FLAT_DBLM_GLOBAL_ENVS];
 static FlatMutex flat_dblm_global_mutex = FLAT_MUTEX_INITIALIZER;
 static FlatCond flat_dblm_global_cond = FLAT_COND_INITIALIZER;
+static FlatDblmRuntime *flat_dblm_runtime_list;
+static unsigned flat_dblm_native_active;
+static int flat_dblm_force_active;
+static uint64_t flat_dblm_next_event_source_id = 1;
+static uint64_t flat_dblm_next_resize_id = 1;
 
 static void dblm_lock(void) { (void)flat_mutex_lock(&flat_dblm_global_mutex); }
 static void dblm_unlock(void) { (void)flat_mutex_unlock(&flat_dblm_global_mutex); }
+
+int flat_dblm_native_enter(char *err, size_t err_sz) {
+    dblm_lock();
+    if (flat_dblm_force_active) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.force.started");
+        return -1;
+    }
+    flat_dblm_native_active++;
+    dblm_unlock();
+    return 0;
+}
+
+void flat_dblm_native_leave(void) {
+    dblm_lock();
+    if (flat_dblm_native_active) flat_dblm_native_active--;
+    (void)flat_cond_broadcast(&flat_dblm_global_cond);
+    dblm_unlock();
+}
+
+static int dblm_force_gate_begin(char *err, size_t err_sz) {
+    dblm_lock();
+    if (flat_dblm_force_active) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force_busy");
+        return -1;
+    }
+    flat_dblm_force_active = 1;
+    while (flat_dblm_native_active != 0) {
+        if (flat_cond_wait(&flat_dblm_global_cond, &flat_dblm_global_mutex) != 0) {
+            flat_dblm_force_active = 0;
+            (void)flat_cond_broadcast(&flat_dblm_global_cond);
+            dblm_unlock();
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force_wait_failed");
+            return -1;
+        }
+    }
+    dblm_unlock();
+    return 0;
+}
+
+static void dblm_force_gate_end(void) {
+    dblm_lock();
+    flat_dblm_force_active = 0;
+    (void)flat_cond_broadcast(&flat_dblm_global_cond);
+    dblm_unlock();
+}
+
+static void dblm_runtime_register(FlatDblmRuntime *rt) {
+    if (!rt) return;
+    dblm_lock();
+    while (flat_dblm_force_active)
+        (void)flat_cond_wait(&flat_dblm_global_cond, &flat_dblm_global_mutex);
+    if (!rt->registry_registered) {
+        rt->registry_next = flat_dblm_runtime_list;
+        flat_dblm_runtime_list = rt;
+        rt->registry_registered = 1;
+    }
+    dblm_unlock();
+}
+
+static void dblm_runtime_unregister(FlatDblmRuntime *rt) {
+    FlatDblmRuntime **link;
+    if (!rt) return;
+    dblm_lock();
+    while (flat_dblm_force_active)
+        (void)flat_cond_wait(&flat_dblm_global_cond, &flat_dblm_global_mutex);
+    for (link = &flat_dblm_runtime_list; *link; link = &(*link)->registry_next) {
+        if (*link == rt) {
+            *link = rt->registry_next;
+            break;
+        }
+    }
+    rt->registry_next = NULL;
+    rt->registry_registered = 0;
+    dblm_unlock();
+}
+
+static int dblm_invalidated_has(FlatDblmRuntime *rt, uint32_t id, unsigned kind) {
+    FlatDblmInvalidatedHandle *item;
+    for (item = rt ? rt->invalidated_handles : NULL; item; item = item->next)
+        if (item->id == id && item->kind == kind) return 1;
+    return 0;
+}
+
+static void dblm_invalidated_free(FlatDblmInvalidatedHandle *item) {
+    while (item) {
+        FlatDblmInvalidatedHandle *next = item->next;
+        free(item);
+        item = next;
+    }
+}
 
 static int dblm_index_cache_find(FlatDblmGlobalEnv *global, const char *name) {
     unsigned i;
@@ -294,6 +399,144 @@ static FlatDblmGlobalEnv *dblm_global_for(FlatDblmRuntime *rt, uint32_t id) {
     return dblm_global_at(rt->entries[slot].global_index);
 }
 
+int flat_dblm_event_source_id(FlatDblmRuntime *rt, uint32_t id, uint64_t *out_source_id,
+                              char *err, size_t err_sz) {
+    int slot;
+    FlatDblmGlobalEnv *g;
+    if (!rt || !out_source_id || (slot = dblm_local_slot(rt, id)) < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.handle");
+        return -1;
+    }
+    dblm_lock();
+    g = dblm_global_at(rt->entries[slot].global_index);
+    if (!g || !g->event_source_id) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.handle");
+        return -1;
+    }
+    *out_source_id = g->event_source_id;
+    dblm_unlock();
+    return 0;
+}
+
+int flat_dblm_resize_begin(FlatDblmRuntime *rt, uint32_t id, unsigned mode,
+                           uint64_t new_map_size, FlatDblmResizeState *out,
+                           char *err, size_t err_sz) {
+    int slot;
+    FlatDblmGlobalEnv *g;
+    if (!rt || !out || mode > 2 || !new_map_size ||
+        (slot = dblm_local_slot(rt, id)) < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.args");
+        return -1;
+    }
+    dblm_lock();
+    g = dblm_global_at(rt->entries[slot].global_index);
+    if (!g || g->state != 2 || !g->event_source_id) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.handle");
+        return -1;
+    }
+    if (new_map_size < (uint64_t)g->map_size) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.not_larger");
+        return -1;
+    }
+    if (new_map_size == (uint64_t)g->map_size) {
+        memset(out, 0, sizeof *out);
+        out->event_source_id = g->event_source_id;
+        out->old_map_size = (uint64_t)g->map_size;
+        out->new_map_size = new_map_size;
+        snprintf(out->status, sizeof out->status, "idle");
+        dblm_unlock();
+        return 1;
+    }
+    if (g->resize_active) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.resize_busy");
+        return -1;
+    }
+    if (flat_dblm_next_resize_id == 0 || flat_dblm_next_resize_id > UINT64_C(9007199254740991))
+        flat_dblm_next_resize_id = 1;
+    g->resize_id = flat_dblm_next_resize_id++;
+    g->resize_active = 1;
+    g->resize_mode = mode;
+    g->resize_old_map_size = (uint64_t)g->map_size;
+    g->resize_new_map_size = new_map_size;
+    snprintf(g->resize_status, sizeof g->resize_status, "started");
+    g->resize_err_msg[0] = '\0';
+    memset(out, 0, sizeof *out);
+    out->resize_id = g->resize_id;
+    out->event_source_id = g->event_source_id;
+    out->old_map_size = g->resize_old_map_size;
+    out->new_map_size = g->resize_new_map_size;
+    out->mode = mode;
+    out->active = 1;
+    snprintf(out->status, sizeof out->status, "started");
+    dblm_unlock();
+    return 0;
+}
+
+int flat_dblm_resize_finish(FlatDblmRuntime *rt, uint32_t id, uint64_t resize_id,
+                            int success, const char *err_msg,
+                            FlatDblmResizeState *out, char *err, size_t err_sz) {
+    int slot;
+    FlatDblmGlobalEnv *g;
+    if (!rt || !out || !resize_id || (slot = dblm_local_slot(rt, id)) < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.handle");
+        return -1;
+    }
+    dblm_lock();
+    g = dblm_global_at(rt->entries[slot].global_index);
+    if (!g || g->resize_id != resize_id || !g->resize_active) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.state");
+        return -1;
+    }
+    g->resize_active = 0;
+    snprintf(g->resize_status, sizeof g->resize_status, "%s", success ? "finished" : "error");
+    snprintf(g->resize_err_msg, sizeof g->resize_err_msg, "%s", success ? "" : (err_msg ? err_msg : "dblm.mapGrow.failed"));
+    memset(out, 0, sizeof *out);
+    out->resize_id = g->resize_id;
+    out->event_source_id = g->event_source_id;
+    out->old_map_size = g->resize_old_map_size;
+    out->new_map_size = g->resize_new_map_size;
+    out->mode = g->resize_mode;
+    snprintf(out->status, sizeof out->status, "%s", g->resize_status);
+    snprintf(out->err_msg, sizeof out->err_msg, "%s", g->resize_err_msg);
+    out->active = 0;
+    (void)flat_cond_broadcast(&flat_dblm_global_cond);
+    dblm_unlock();
+    return 0;
+}
+
+int flat_dblm_resize_state(FlatDblmRuntime *rt, uint32_t id,
+                           FlatDblmResizeState *out, char *err, size_t err_sz) {
+    int slot;
+    FlatDblmGlobalEnv *g;
+    if (!rt || !out || (slot = dblm_local_slot(rt, id)) < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.handle");
+        return -1;
+    }
+    memset(out, 0, sizeof *out);
+    dblm_lock();
+    g = dblm_global_at(rt->entries[slot].global_index);
+    if (!g || g->state != 2) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.resize.handle");
+        return -1;
+    }
+    out->resize_id = g->resize_id;
+    out->event_source_id = g->event_source_id;
+    out->old_map_size = g->resize_old_map_size;
+    out->new_map_size = g->resize_new_map_size;
+    out->mode = g->resize_mode;
+    out->active = g->resize_active;
+    snprintf(out->status, sizeof out->status, "%s", g->resize_status[0] ? g->resize_status : "idle");
+    snprintf(out->err_msg, sizeof out->err_msg, "%s", g->resize_err_msg);
+    dblm_unlock();
+    return 0;
+}
+
 int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
                            size_t *out_max_candidates, size_t *out_max_bytes) {
     FlatDblmGlobalEnv *g = NULL;
@@ -352,7 +595,8 @@ static FlatDblmTransaction *dblm_transaction_for(FlatDblmRuntime *rt, uint32_t i
     int slot = dblm_tx_slot(rt, id);
     FlatDblmTransaction *tx;
     if (slot < 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.tx.handle");
+        if (err && err_sz) snprintf(err, err_sz, "%s",
+            dblm_invalidated_has(rt, id, 1) ? "dblm.resize.force.started" : "dblm.tx.handle");
         return NULL;
     }
     tx = &rt->transactions[slot];
@@ -568,7 +812,11 @@ static FlatDblmCursor *dblm_cursor_for(FlatDblmRuntime *rt, uint32_t id, uint64_
                                       char *err, size_t err_sz) {
     int slot = dblm_cursor_slot(rt, id);
     FlatDblmCursor *cur;
-    if (slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.handle"); return NULL; }
+    if (slot < 0) {
+        if (err && err_sz) snprintf(err, err_sz, "%s",
+            dblm_invalidated_has(rt, id, 2) ? "dblm.resize.force.started" : "dblm.cursor.handle");
+        return NULL;
+    }
     cur = &rt->cursors[slot];
     if (cur->owner_task_id != task_id || !dblm_same_thread(cur->owner_thread, dblm_current_thread())) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.cursor.owner");
@@ -726,6 +974,7 @@ int flat_dblm_cursor_value(FlatDblmRuntime *rt, uint32_t cursor_id, uint64_t tas
 void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
     int i;
     if (!rt) return;
+    dblm_runtime_unregister(rt);
     /* Cursors must be closed before their owning transactions are ended. */
     for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i)
         if (rt->cursors[i].id) dblm_cursor_clear(rt, i);
@@ -746,6 +995,7 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
             dblm_release_global_ref(global_index);
         }
     }
+    dblm_invalidated_free(rt->invalidated_handles);
     memset(rt, 0, sizeof *rt);
 }
 
@@ -846,7 +1096,10 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     rc = mdb_env_create(&env);
     if (rc == 0) rc = mdb_env_set_maxreaders(env, 256);
     if (rc == 0) rc = mdb_env_set_maxdbs(env, 256);
-    if (rc == 0) rc = mdb_env_open(env, canonical, 0, 0664);
+    /* MDB_NOTLS ties reader slots to read-transaction objects, not OS threads.
+     * DBLM still enforces task/thread ownership for normal use, but force may
+     * need to close an idle read snapshot owned by another VM worker. */
+    if (rc == 0) rc = mdb_env_open(env, canonical, MDB_NOTLS, 0664);
     if (rc == 0 && requested_map_size) {
         rc = mdb_env_info(env, &env_info);
         if (rc == 0 && requested_map_size < (uint64_t)env_info.me_mapsize) {
@@ -1004,6 +1257,10 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
         g->rebuild_journal_max_entries = rebuild_journal_max_entries;
         g->rebuild_journal_max_bytes = rebuild_journal_max_bytes;
         g->refs = 1; g->state = 2;
+        if (flat_dblm_next_event_source_id == 0 || flat_dblm_next_event_source_id > UINT64_C(9007199254740991))
+            flat_dblm_next_event_source_id = 1;
+        g->event_source_id = flat_dblm_next_event_source_id++;
+        g->resize_status[0] = '\0';
         (void)flat_cond_broadcast(&flat_dblm_global_cond);
     }
     dblm_unlock();
@@ -1015,6 +1272,7 @@ opened:
     rt->entries[local_slot].id = id;
     rt->entries[local_slot].global_index = global_index;
     *out_id = id;
+    dblm_runtime_register(rt);
     return 0;
 }
 
@@ -1335,6 +1593,123 @@ int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
 }
 
 
+static int dblm_force_prepare_tombstones(FlatDblmRuntime *rt, int global_index,
+                                         FlatDblmInvalidatedHandle **out_pending) {
+    FlatDblmInvalidatedHandle *pending = NULL;
+    unsigned i;
+    for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i) {
+        FlatDblmCursor *cur = &rt->cursors[i];
+        if (cur->id && cur->global_index == global_index) {
+            FlatDblmInvalidatedHandle *item = (FlatDblmInvalidatedHandle *)malloc(sizeof *item);
+            if (!item) { dblm_invalidated_free(pending); return -1; }
+            item->id = cur->id; item->kind = 2; item->next = pending; pending = item;
+        }
+    }
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
+        FlatDblmTransaction *tx = &rt->transactions[i];
+        if (tx->id && tx->global_index == global_index) {
+            FlatDblmInvalidatedHandle *item = (FlatDblmInvalidatedHandle *)malloc(sizeof *item);
+            if (!item) { dblm_invalidated_free(pending); return -1; }
+            item->id = tx->id; item->kind = 1; item->next = pending; pending = item;
+        }
+    }
+    *out_pending = pending;
+    return 0;
+}
+
+static int dblm_force_abort_env_transactions(int global_index, char *err, size_t err_sz) {
+    FlatDblmRuntime *rt;
+    FlatDblmInvalidatedHandle **pending = NULL;
+    size_t runtime_count = 0, runtime_index = 0;
+    unsigned i;
+    unsigned known_txns = 0;
+    int rc = -1;
+
+    /* The force gate freezes DBLM native calls and runtime destruction. Verify
+     * that every tracked transaction belongs to a registered runtime before
+     * changing anything; otherwise fail without partially aborting the set. */
+    dblm_lock();
+    for (rt = flat_dblm_runtime_list; rt; rt = rt->registry_next) {
+        runtime_count++;
+        for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
+            FlatDblmTransaction *tx = &rt->transactions[i];
+            if (tx->id && tx->txn && tx->global_index == global_index) {
+                known_txns++;
+                /* LMDB write transactions remain thread-affine even with
+                 * MDB_NOTLS. Never abort one from a foreign OS thread. */
+                if (!tx->readonly && !dblm_same_thread(tx->owner_thread, dblm_current_thread())) {
+                    dblm_unlock();
+                    if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.thread_busy");
+                    return -1;
+                }
+            }
+        }
+        for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i)
+            if (rt->cursors[i].id && rt->cursors[i].owns_txn && rt->cursors[i].txn &&
+                rt->cursors[i].global_index == global_index) known_txns++;
+    }
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS ||
+        flat_dblm_global_envs[global_index].state != 2 ||
+        flat_dblm_global_envs[global_index].active_txns != known_txns) {
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.busy");
+        return -1;
+    }
+    dblm_unlock();
+    if (runtime_count) {
+        pending = (FlatDblmInvalidatedHandle **)calloc(runtime_count, sizeof *pending);
+        if (!pending) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.memory");
+            return -1;
+        }
+    }
+    for (rt = flat_dblm_runtime_list; rt; rt = rt->registry_next) {
+        if (dblm_force_prepare_tombstones(rt, global_index, &pending[runtime_index]) != 0) {
+            for (i = 0; i < runtime_count; ++i) dblm_invalidated_free(pending[i]);
+            free(pending);
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.memory");
+            return -1;
+        }
+        runtime_index++;
+    }
+
+    runtime_index = 0;
+    for (rt = flat_dblm_runtime_list; rt; rt = rt->registry_next) {
+        FlatDblmInvalidatedHandle *items = pending[runtime_index++];
+        if (items) {
+            FlatDblmInvalidatedHandle *tail = items;
+            while (tail->next) tail = tail->next;
+            tail->next = rt->invalidated_handles;
+            rt->invalidated_handles = items;
+        }
+        /* Close cursors first: explicit cursors detach from their transaction,
+         * while DB-owned cursors also abort their private read transaction. */
+        for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i) {
+            FlatDblmCursor *cur = &rt->cursors[i];
+            if (cur->id && cur->global_index == global_index)
+                dblm_cursor_clear(rt, (int)i);
+        }
+        for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
+            FlatDblmTransaction *tx = &rt->transactions[i];
+            if (tx->id && tx->global_index == global_index) {
+                int slot = (int)i;
+                if (tx->txn) mdb_txn_abort((MDB_txn *)tx->txn);
+                tx->txn = NULL;
+                dblm_tx_clear(rt, slot);
+            }
+        }
+    }
+    free(pending);
+
+    dblm_lock();
+    if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
+        flat_dblm_global_envs[global_index].state == 2 &&
+        flat_dblm_global_envs[global_index].active_txns == 0) rc = 0;
+    dblm_unlock();
+    if (rc != 0 && err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.busy");
+    return rc;
+}
+
 static uint64_t dblm_monotonic_ms(void) {
 #if defined(_WIN32)
     return (uint64_t)GetTickCount64();
@@ -1366,9 +1741,9 @@ static int dblm_task_owns_active_txn(FlatDblmRuntime *rt, int global_index,
     return 0;
 }
 
-int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
-                       uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
-                       char *err, size_t err_sz, int *out_lmdb_code) {
+static int dblm_map_grow_impl(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                              uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
+                              char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
     MDB_envinfo info;
     uint64_t started_ms = 0;
@@ -1376,12 +1751,8 @@ int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!global || !new_map_size || new_map_size > (uint64_t)SIZE_MAX ||
         (uint64_t)(mdb_size_t)new_map_size != new_map_size || mode > 2 ||
-        (mode == 0 && timeout_ms != 0)) {
+        (mode != 2 && timeout_ms != 0)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.args");
-        return -1;
-    }
-    if (mode == 1) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force_not_implemented");
         return -1;
     }
     slot = dblm_local_slot(rt, id);
@@ -1406,6 +1777,36 @@ int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     }
     if (new_map_size == (uint64_t)flat_dblm_global_envs[global_index].map_size) {
         dblm_unlock();
+        return 0;
+    }
+
+    if (mode == 1) {
+        dblm_unlock();
+        if (dblm_force_gate_begin(err, err_sz) != 0) return -1;
+        if (dblm_force_abort_env_transactions(global_index, err, err_sz) != 0) {
+            dblm_force_gate_end();
+            return -1;
+        }
+        dblm_lock();
+        if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS ||
+            flat_dblm_global_envs[global_index].state != 2 ||
+            flat_dblm_global_envs[global_index].env != global->env ||
+            flat_dblm_global_envs[global_index].active_txns != 0) {
+            dblm_unlock();
+            dblm_force_gate_end();
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force.busy");
+            return -1;
+        }
+        rc = mdb_env_set_mapsize(global->env, (mdb_size_t)new_map_size);
+        if (rc == 0) rc = mdb_env_info(global->env, &info);
+        if (rc == 0) flat_dblm_global_envs[global_index].map_size = info.me_mapsize;
+        dblm_unlock();
+        dblm_force_gate_end();
+        if (rc != 0) {
+            dblm_error(err, err_sz, "mapGrow", rc);
+            if (out_lmdb_code) *out_lmdb_code = rc;
+            return -1;
+        }
         return 0;
     }
 
@@ -1486,6 +1887,20 @@ int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         return -1;
     }
     return 0;
+}
+
+int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
+                       char *err, size_t err_sz, int *out_lmdb_code) {
+    int rc;
+    if (mode == 1)
+        return dblm_map_grow_impl(rt, id, task_id, new_map_size, mode, timeout_ms,
+                                  err, err_sz, out_lmdb_code);
+    if (flat_dblm_native_enter(err, err_sz) != 0) return -1;
+    rc = dblm_map_grow_impl(rt, id, task_id, new_map_size, mode, timeout_ms,
+                            err, err_sz, out_lmdb_code);
+    flat_dblm_native_leave();
+    return rc;
 }
 
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,

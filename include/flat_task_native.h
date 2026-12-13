@@ -62,6 +62,10 @@ typedef struct FlatTaskNativeBridge {
                     const char *entry_label, const FlatValue *args, size_t arg_count,
                     FlatCollectionPool *source_coll, FlatStringPool *source_pool,
                     struct FlatFileTable *source_files, uint64_t *out_id);
+    int (*event_publish)(void *user, uint64_t task_id, uint64_t source_id,
+                         const char *source_kind, const char *event_name,
+                         const FlatValue *value, FlatCollectionPool *source_coll,
+                         FlatStringPool *source_pool, struct FlatFileTable *source_files);
     int (*spawn_for)(void *user, uint64_t parent_id, const FlatBytecode *bc,
                      uint64_t source_id, const char *source_kind, const char *event_name,
                      const char *handler_label, const FlatValue *args, size_t arg_count,

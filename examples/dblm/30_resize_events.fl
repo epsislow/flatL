@@ -1,0 +1,39 @@
+use native task
+use native dblm
+
+#main
+  db = dblm.open('dblm-resize-events', {mapSize: 8388608})
+
+  # Subscribe before requesting a resize. The DB handle is resolved to the
+  # shared environment event source by task.spawnFor().
+  startedSub = task.spawnFor(db, 'dblm', 'resize.started', #onResize)
+  finishedSub = task.spawnFor(db, 'dblm', 'resize.finished', #onResize)
+  errorSub = task.spawnFor(db, 'dblm', 'resize.error', #onResize)
+
+  before = dblm.resizeState(db)
+  io.outln('before: ', before.status)
+
+  dblm.mapGrow(db, 16777216, 0)
+
+  after = dblm.resizeState(db)
+  io.outln('after: ', after.status)
+  io.outln('resize id: ', after.resizeId)
+  io.outln('requested bytes: ', after.newMapSize)
+
+  task.waitForStarted(startedSub, 'task.sub', 1, 5000)
+  task.waitForStarted(finishedSub, 'task.sub', 1, 5000)
+  task.waitForCompleted(startedSub, 'task.sub', 1, 5000)
+  task.waitForCompleted(finishedSub, 'task.sub', 1, 5000)
+
+  task.stopFor(startedSub)
+  task.stopFor(finishedSub)
+  task.stopFor(errorSub)
+  dblm.close(db)
+  io.outln('dblm-resize-events-example-ok')
+  OK
+
+#onResize(event)
+  io.outln('event: ', event.status, ' id=', event.resizeId,
+           ' mode=', event.mode, ' old=', event.oldMapSize,
+           ' new=', event.newMapSize, ' error=', event.errMsg)
+  OK

@@ -1,0 +1,7 @@
+use native dblm
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  tx = dblm.begin(db, 'read')
+  dblm.mapGrow(db, 16777216, 1)
+  dblm.get(tx, 'after-force')
+  OK

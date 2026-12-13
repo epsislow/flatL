@@ -3096,3 +3096,17 @@ Add `dblm.mapGrow(db, newMapSize)` as an explicit recovery primitive. Count ever
 ## Stage924 — DBLM coordinated map-growth policies
 
 Extend `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)` with `noActivity` and `wait` policies. `noActivity` fails immediately if a local transaction is active; `wait` waits for existing transactions to finish normally without blocking new starts, then atomically claims the resize window. Detect self-owned transactions to avoid deadlock and support bounded waits. `force` is reserved for a later archive until safe transaction invalidation is implemented. See [Stage924 plan](stage924-dblm-coordinated-map-growth.md).
+
+
+## Stage925 — DBLM force map growth and transaction invalidation
+
+Implement `dblm.mapGrow(..., 1)` as an explicit destructive strategy: coordinate the short DBLM native-operation gate, abort every registered process-local transaction for the target environment across VM instances, close cursors, discard uncommitted writes, and preserve invalidated handle tombstones so later actions fail with `dblm.resize.force.started`. Do not affect other processes. See [Stage925 plan](stage925-dblm-force-map-growth.md).
+
+## Stage926 — DBLM resize lifecycle events and state snapshot
+
+Publish DBLM map-growth lifecycle events (`started`, `finished`, `error`) through the existing `task.spawnFor()` event broker using the DB handle as the source selector, and expose `dblm.resizeState(db)` with the common event payload. Keep event handlers asynchronous and outside the resize critical section. Implement `dblm.waitResize()` separately with a scheduler-native park/wakeup path; do not use polling or block worker threads. See [Stage926 plan](stage926-dblm-resize-lifecycle-events.md).
+
+
+## Stage927 — DBLM fully qualified resize event names
+
+Use fully qualified event names `resize.started`, `resize.finished`, and `resize.error` with `task.spawnFor(db, 'dblm', eventName, #handler)`. Keep the payload `status` values as `started`, `finished`, and `error`; update examples, docs, and regression coverage. See [Stage927 plan](stage927-dblm-qualified-resize-event-names.md).

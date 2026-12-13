@@ -5847,3 +5847,56 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Native examples `examples/dblm/27_map_grow.fl` and `examples/dblm/28_map_grow_modes.fl` compiled and ran successfully; outputs ended with `dblm-map-grow-ok` and `dblm-map-grow-modes-ok`.
 - `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
 - WASM/FLEditor build and browser validation were not run because `emcc` is unavailable in this environment. Full test suite was not run.
+
+
+## Stage925 — DBLM force map growth and transaction invalidation
+
+- Implemented `dblm.mapGrow(db, newMapSize, 1)` as a destructive process-local force strategy. It discovers all registered `FlatDblmRuntime` instances sharing the global LMDB environment, closes their cursors, aborts explicit transactions, and discards uncommitted writes before resizing.
+- Added a short DBLM native-operation gate: force blocks new DBLM native calls and waits for calls already in progress to leave before invalidating handles. This is not a task pause/resume mechanism. Runtime destruction/registration is coordinated with the force window.
+- Added transaction and cursor invalidation tombstones. Later operations on invalidated handles return `dblm.resize.force.started`. A preflight count compares registered runtime transactions/cursor-owned transactions with the process-wide active transaction count; if any transaction cannot be accounted for, force fails with `dblm.mapGrow.force.busy` before aborting the known set.
+- Added test #125 covering transactions in separate runtime instances and a separate native thread, cursor invalidation, rollback of uncommitted writes, and successful map growth. Added test #126 covering the public FlatL panic reason. Test #127 verifies the in-flight native-operation gate. Test #128 verifies safe rejection of a foreign-thread write transaction and successful retry after its owner commits.
+- Added Native/FLEditor example `29_map_grow_force.fl`.
+- Cross-process `MDB_MAP_RESIZED` adoption and additional occupancy percentage telemetry remain follow-up work. Validation results will be appended after focused regression and documentation generation.
+
+### Stage925 validation results
+
+- Rebuilt Native `flvm` with Clang and DBLM enabled: PASS. The only emitted compiler warning remains the existing unused `excl` parameter in vendored LMDB `mdb_env_close_active`.
+- Rebuilt/used `bin/run_tests`; focused DBLM tests `bin/run_tests 'dblm[112-128]' -v -e -b -c`: PASS 17/17.
+- Core transaction/cursor regression `bin/run_tests 'dblm[1-20]' -v -e -b -c`: PASS 19/19.
+- Force integration #125 repeated 10 times: PASS. Native-operation gate #127 repeated 5 times: PASS. Foreign-thread writer safety #128 repeated 5 times: PASS.
+- Native examples `27_map_grow.fl`, `28_map_grow_modes.fl`, and `29_map_grow_force.fl` compiled and ran successfully; their outputs ended with `dblm-map-grow-ok`, `dblm-map-grow-modes-ok`, and `dblm-map-grow-force-ok`.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- WASM/FLEditor build and browser validation were not run because `emcc` is unavailable in this environment. Full test suite was not run.
+
+## Stage926 — DBLM resize lifecycle events and state snapshot
+
+- Added process-wide, generation-scoped event-source identities for DBLM environments. `task.spawnFor(db, 'dblm', event, #handler)` resolves the local DB handle to that identity, so task VMs that open the same environment subscribe to the same event source within their owning FlatRuntime.
+- `dblm.mapGrow()` now records one lifecycle snapshot and publishes `started` followed by exactly one terminal `finished` or `error` event for each non-no-op attempt that passes handle/size validation. All events use the common payload `{resizeId, mode, status, oldMapSize, newMapSize, errMsg}`; `newMapSize` is the requested size and `errMsg` is null when no error occurred.
+- Added `dblm.resizeState(db)` to read the current/most-recent snapshot without blocking. Concurrent resize requests for one environment are rejected with `dblm.mapGrow.resize_busy`.
+- Added regression #129 and Native/FLEditor example `30_resize_events.fl`.
+- `dblm.waitResize(db, timeoutMs?)` remains a follow-up because it needs a scheduler-native wait/wakeup protocol with lost-wakeup protection. Event delivery in this stage uses the existing event broker in the FlatRuntime owning the resize task; cross-FlatRuntime fan-out and cross-process refresh remain out of scope.
+- Validation results are recorded below after the final focused suite and documentation generation.
+
+### Stage926 validation results
+
+- Rebuilt Native `flvm` and `flc` with Clang and DBLM enabled; existing vendored LMDB warning remains the only compiler warning.
+- Focused DBLM regression `bin/run_tests 'dblm[112-129]' -v -e -b -c`: PASS 18/18.
+- Core transaction/cursor regression `bin/run_tests 'dblm[1-20]' -v -e -b -c`: PASS 19/19.
+- Resize lifecycle integration #129 repeated five additional times: PASS 5/5.
+- Native `dblm.resizeState()` smoke program verified `idle` before resize and `finished` afterward, with the old/new byte sizes and `errMsg = null`.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- WASM/FLEditor build and browser validation were not run because `emcc` is unavailable. Full suite was not run. `dblm.waitResize()` remains unimplemented pending scheduler-native wait/wakeup integration.
+
+
+## Stage927 — DBLM fully qualified resize event names
+
+- Updated DBLM lifecycle publication to use event names `resize.started`, `resize.finished`, and `resize.error` under source kind `dblm`. The payload `status` remains `started`, `finished`, or `error`.
+- Updated regression #129, Native/FLEditor examples, and DBLM documentation to subscribe using the qualified names.
+- Validation results are recorded below after the focused test and docs runs.
+
+### Stage927 validation results
+
+- Rebuilt Native `flvm` and `flc` with Clang and DBLM enabled: PASS. The only compiler warning remains the existing unused `excl` parameter in vendored LMDB.
+- Focused DBLM lifecycle regression `bin/run_tests 'dblm[129]' -v -e -b -c`: PASS 1/1; the test subscribes using all three fully qualified event names and confirms delivery of `resize.started` and `resize.finished`.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- WASM/FLEditor browser validation and the full test suite were not run.

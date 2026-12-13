@@ -3,6 +3,9 @@
 #include "flat_task_native.h"
 #include "flat_runtime_topic.h"
 #include "flat_number.h"
+#if defined(FLAT_WITH_DBLM) && FLAT_WITH_DBLM
+#include "flat_dblm_runtime.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -432,6 +435,21 @@ static int task_spawn_for_impl(FlatNativeCtx *ctx, int legacy_mode, int legacy_l
     }
     flat_native_parse_rhs_release(ctx, &kind_value);
     flat_native_parse_rhs_release(ctx, &event_value);
+#if defined(FLAT_WITH_DBLM) && FLAT_WITH_DBLM
+    /* DBLM event sources are environment identities, not VM-local handle IDs.
+     * Resolve the caller's DB handle so subscriptions from different task VMs
+     * for the same LMDB environment share one event source. */
+    if (strcmp(source_kind, "dblm") == 0) {
+        char source_error[64] = {0};
+        uint64_t resolved_source = 0;
+        if (!ctx->dblm || source_id > UINT32_MAX ||
+            flat_dblm_event_source_id(ctx->dblm, (uint32_t)source_id,
+                                      &resolved_source, source_error,
+                                      sizeof source_error) != 0)
+            return task_fail(ctx, source_error[0] ? source_error : "task.spawnFor.source");
+        source_id = resolved_source;
+    }
+#endif
     if (strlen(parts[3]) >= sizeof label) return task_fail(ctx, "task.spawnFor.handler");
     snprintf(label, sizeof label, "%s", parts[3]);
     if (label[0] != '#' || label[1] == '\0' || strpbrk(label, " \t\r\n"))

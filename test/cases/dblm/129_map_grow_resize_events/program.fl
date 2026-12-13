@@ -1,0 +1,26 @@
+use native task
+use native dblm
+
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  startedSub = task.spawnFor(db, 'dblm', 'resize.started', #onResize)
+  finishedSub = task.spawnFor(db, 'dblm', 'resize.finished', #onResize)
+  errorSub = task.spawnFor(db, 'dblm', 'resize.error', #onResize)
+  initial = dblm.resizeState(db)
+  io.outln(initial.status)
+  dblm.mapGrow(db, 16777216, 0)
+  state = dblm.resizeState(db)
+  io.outln(state.status)
+  task.waitForStarted(startedSub, 'task.sub', 1, 5000)
+  task.waitForStarted(finishedSub, 'task.sub', 1, 5000)
+  task.waitForCompleted(startedSub, 'task.sub', 1, 5000)
+  task.waitForCompleted(finishedSub, 'task.sub', 1, 5000)
+  task.stopFor(startedSub)
+  task.stopFor(finishedSub)
+  task.stopFor(errorSub)
+  dblm.close(db)
+  OK
+
+#onResize(event)
+  io.outln(event.status)
+  OK

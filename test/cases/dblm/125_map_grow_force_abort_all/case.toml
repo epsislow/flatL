@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 125
+desc = "DBLM mapGrow force aborts transactions and cursors across runtime instances and preserves invalidation panic reasons"
+kind = "exec"
+cmd = "make -s test-dblm-map-grow-force TEST_BIN={tmp}/dblm_map_grow_force_test && {tmp}/dblm_map_grow_force_test"
+expect_exit = 0
+stdout_contains = "dblm-map-grow-force-ok"

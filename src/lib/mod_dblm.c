@@ -416,12 +416,83 @@ int flat_native_dblm_storage_stats(FlatNativeCtx *ctx) {
     return flat_value_set_object(ctx->out, object_id);
 }
 
+
+static int dblm_publish_resize_event(FlatNativeCtx *ctx, const FlatDblmResizeState *state) {
+    static const char keys[6][FLAT_OBJ_KEY_MAX + 1] = {
+        "resizeId", "mode", "status", "oldMapSize", "newMapSize", "errMsg"
+    };
+    FlatValue values[6], payload;
+    uint32_t object_id = 0;
+    int rc;
+    if (!ctx || !state || !ctx->task_bridge || !ctx->task_bridge->event_publish ||
+        !ctx->coll || !ctx->pool || !ctx->task_bridge->task_id || !state->event_source_id)
+        return 0;
+    memset(values, 0, sizeof values);
+    memset(&payload, 0, sizeof payload);
+    flat_value_set_number(&values[0], (double)state->resize_id);
+    flat_value_set_number(&values[1], (double)state->mode);
+    if (flat_value_set_str_inline(&values[2], state->status, strlen(state->status)) != 0)
+        return -1;
+    flat_value_set_number(&values[3], (double)state->old_map_size);
+    flat_value_set_number(&values[4], (double)state->new_map_size);
+    if (state->err_msg[0]) {
+        if (flat_value_set_str_inline(&values[5], state->err_msg, strlen(state->err_msg)) != 0)
+            return -1;
+    } else {
+        flat_value_set_null(&values[5]);
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 6, &object_id) != 0 ||
+        flat_value_set_object(&payload, object_id) != 0) return -1;
+    {
+        const char *event_name = NULL;
+        if (strcmp(state->status, "started") == 0) event_name = "resize.started";
+        else if (strcmp(state->status, "finished") == 0) event_name = "resize.finished";
+        else if (strcmp(state->status, "error") == 0) event_name = "resize.error";
+        if (!event_name) {
+            flat_value_release(ctx->coll, ctx->pool, &payload);
+            return -1;
+        }
+        rc = ctx->task_bridge->event_publish(ctx->task_bridge->user,
+            ctx->task_bridge->task_id, state->event_source_id, "dblm", event_name,
+            &payload, ctx->coll, ctx->pool, ctx->file_tbl);
+    }
+    flat_value_release(ctx->coll, ctx->pool, &payload);
+    return rc < 0 ? -1 : 0;
+}
+
+static int dblm_build_resize_state(FlatNativeCtx *ctx, const FlatDblmResizeState *state) {
+    static const char keys[6][FLAT_OBJ_KEY_MAX + 1] = {
+        "resizeId", "mode", "status", "oldMapSize", "newMapSize", "errMsg"
+    };
+    FlatValue values[6];
+    uint32_t object_id = 0;
+    memset(values, 0, sizeof values);
+    flat_value_set_number(&values[0], (double)state->resize_id);
+    flat_value_set_number(&values[1], (double)state->mode);
+    if (flat_value_set_str_inline(&values[2], state->status, strlen(state->status)) != 0)
+        return dblm_fail(ctx, "dblm.resize.memory");
+    flat_value_set_number(&values[3], (double)state->old_map_size);
+    flat_value_set_number(&values[4], (double)state->new_map_size);
+    if (state->err_msg[0]) {
+        if (flat_value_set_str_inline(&values[5], state->err_msg, strlen(state->err_msg)) != 0)
+            return dblm_fail(ctx, "dblm.resize.memory");
+    } else {
+        flat_value_set_null(&values[5]);
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys, values, 6, &object_id) != 0 ||
+        flat_value_set_object(ctx->out, object_id) != 0)
+        return dblm_fail(ctx, "dblm.resize.memory");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
 int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
-    char buf[256], *args[4];
-    int count, code = 0;
+    char buf[256], *args[4], err[128] = {0};
+    int count, code = 0, begin_rc, grow_rc;
     uint32_t id, timeout_ms = 0;
     unsigned mode = 0;
     FlatValue size_value, option_value;
+    FlatDblmResizeState state, terminal;
     double number;
     uint64_t new_size;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
@@ -452,13 +523,45 @@ int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
         timeout_ms = (uint32_t)number;
     }
     if (mode != 2 && timeout_ms != 0) return dblm_fail(ctx, "dblm.mapGrow.args");
+
+    begin_rc = flat_dblm_resize_begin(ctx->dblm, id, mode, new_size, &state,
+                                      ctx->panic_detail, sizeof ctx->panic_detail);
+    if (begin_rc < 0) return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.mapGrow.failed");
+    if (begin_rc == 1) {
+        ctx->panic_detail[0] = 0;
+        if (flat_dblm_map_grow(ctx->dblm, id, dblm_task_id(ctx), new_size, mode,
+                               timeout_ms, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+            return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_bool(ctx->out, 1);
+    }
+
+    (void)dblm_publish_resize_event(ctx, &state);
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_map_grow(ctx->dblm, id, dblm_task_id(ctx), new_size, mode,
-                           timeout_ms, ctx->panic_detail,
-                           sizeof ctx->panic_detail, &code) != 0)
-        return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
+    grow_rc = flat_dblm_map_grow(ctx->dblm, id, dblm_task_id(ctx), new_size, mode,
+                                 timeout_ms, ctx->panic_detail,
+                                 sizeof ctx->panic_detail, &code);
+    snprintf(err, sizeof err, "%s", grow_rc == 0 ? "" :
+             (ctx->panic_detail[0] ? ctx->panic_detail : "dblm.mapGrow.failed"));
+    if (flat_dblm_resize_finish(ctx->dblm, id, state.resize_id, grow_rc == 0,
+                                err, &terminal, ctx->panic_detail,
+                                sizeof ctx->panic_detail) == 0)
+        (void)dblm_publish_resize_event(ctx, &terminal);
+    if (grow_rc != 0) return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_resize_state(FlatNativeCtx *ctx) {
+    uint32_t id;
+    FlatDblmResizeState state;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_parse_id(ctx, ctx->inner, &id) != 0)
+        return dblm_fail(ctx, "dblm.resize.args");
+    if (flat_dblm_resize_state(ctx->dblm, id, &state,
+                               ctx->panic_detail, sizeof ctx->panic_detail) != 0)
+        return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.resize.failed");
+    return dblm_build_resize_state(ctx, &state);
 }
 
 typedef struct DblmQuerySelector {

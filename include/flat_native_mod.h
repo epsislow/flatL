@@ -566,6 +566,7 @@ int flat_native_dblm_has(FlatNativeCtx *ctx);
 int flat_native_dblm_sync(FlatNativeCtx *ctx);
 int flat_native_dblm_storage_stats(FlatNativeCtx *ctx);
 int flat_native_dblm_map_grow(FlatNativeCtx *ctx);
+int flat_native_dblm_resize_state(FlatNativeCtx *ctx);
 int flat_native_dblm_count(FlatNativeCtx *ctx);
 int flat_native_dblm_begin(FlatNativeCtx *ctx);
 int flat_native_dblm_commit(FlatNativeCtx *ctx);

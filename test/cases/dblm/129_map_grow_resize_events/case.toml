@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm,task"
+id = 129
+desc = "DBLM mapGrow publishes lifecycle events through task.spawnFor and resizeState retains the terminal payload"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/resize_events.fb {root}/test/cases/dblm/129_map_grow_resize_events/program.fl && make -s test-dblm-resize-events TEST_BIN={tmp}/resize_events_test && {tmp}/resize_events_test {tmp}/resize_events.fb"
+expect_exit = 0
+stdout_contains = "dblm-resize-events-ok"

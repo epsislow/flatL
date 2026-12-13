@@ -230,6 +230,12 @@ an ordinary isolated task. The handler's first parameter receives the event
 value; remaining parameters receive the registration-time bound arguments.
 Those bound values are deep-copied when the subscription is created.
 
+For DBLM resize lifecycle events, pass the DB handle as `sourceId` and
+`'dblm'` as `sourceKind`. The native resolves that VM-local handle to the
+process-local LMDB environment identity, allowing separate task VMs that open
+the same environment to subscribe to the same `started`, `finished`, and `error`
+events. Other source kinds retain their normal numeric source-ID behavior.
+
 The handler block's parameter count must equal **one event parameter plus the
 number of bound arguments**. For example:
 

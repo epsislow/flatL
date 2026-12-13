@@ -69,4 +69,28 @@ includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates `noActivity`
 when another native thread/runtime may still own a transaction. In a
 single-threaded WASM build it succeeds when the environment is already idle;
 it cannot block waiting for another task to finish on the same execution thread.
-Mode `1` (`force`) is reserved and not implemented in this archive.
+Mode `1` (`force`) aborts eligible local transactions and invalidates their handles; a foreign-thread write transaction must finish on its owner thread before force can proceed.
+
+
+# Force map growth
+
+Open `29_map_grow_force.fl` to see mode `1` (`force`). It aborts every active
+DBLM transaction for the shared process-local environment, closes associated
+cursors, and discards uncommitted writes. Any later transaction/cursor operation
+using an invalidated handle fails with `dblm.resize.force.started`. This is a
+destructive operation; use it only when discarding all active work is intended.
+A write transaction owned by another OS thread cannot be aborted cross-thread;
+force returns `dblm.mapGrow.force.thread_busy` without changing the map, so let
+that writer commit/abort and retry. It does not affect transactions in other
+processes.
+
+# DBLM resize lifecycle events
+
+Open `30_resize_events.fl` in FLEditor with a DBLM-enabled build. It subscribes
+through `task.spawnFor(db, 'dblm', ...)` to `started`, `finished`, and `error`
+notifications, then checks the latest snapshot with `dblm.resizeState(db)`.
+Every event carries the same payload: `resizeId`, `mode`, `status`,
+`oldMapSize`, `newMapSize`, and `errMsg`. The DB handle is resolved to the
+process-local environment source so subscriptions from separate task VMs that
+open the same LMDB environment can observe the same resize. The event handlers
+run asynchronously through the task scheduler.
