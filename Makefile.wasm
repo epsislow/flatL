@@ -156,7 +156,9 @@ DBLM_SRC =
 else ifeq ($(dblm),1)
 WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb -Wno-sign-compare -Wno-unused-parameter $(WASM_DBLM_TRACE_CFLAGS)
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
-    src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
+    src/lib/flat_dblm_runtime.c src/lib/flat_dblm_key_query.c \
+    src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c \
+    src/lib/mod_dblm.c
 else
 $(error dblm must be 0 or 1)
 endif
