@@ -1,0 +1,190 @@
+## 1. Lookup Key Tags la query (prioritate înaltă)
+
+**Ce se întâmplă acum**
+
+La planificare și execuție (de ex. `find`, intersecție Key Tags + index JSON), pentru fiecare „atom” din expresie (ex. `stock=3`, `username:Bob`) runtime-ul **nu** face un seek direct în index după valoarea tag-ului. În schimb:
+
+1. Deschide un cursor pe întregul DBI `__flat_dblm_keytag_records_v1` (dicționarul: id → bytes canonici ai tag-ului).
+2. Parcurge **fiecare** tag stocat.
+3. Pentru fiecare înregistrare, apelează `dblm_keytag_atom_match` (field, tip, egalitate/range pe int, string etc.).
+4. Pentru fiecare potrivire, deschide un cursor pe `__flat_dblm_keytags_v1` la acel tag ID și citește posting-urile (chei primare).
+
+Hash-ul (`__flat_dblm_keytag_hash_v1`) și `dblm_keytag_find_id` se folosesc la **scriere** și **ștergere** (când știi deja canonicalul), nu pe calea de **interogare**.
+
+**De ce e risc**
+
+- Costul crește cu **T = numărul de tag-uri canonice distincte** din mediu (toate combinațiile unice field+valoare văzute vreodată), nu cu cât de „selectivă” e condiția ta.
+- Exemplu: 500k combinații `username:…` distincte → fiecare query cu `username:Alice` tot scanează cele ~500k intrări din records (plus overhead LMDB), chiar dacă Alice are 3 înregistrări.
+- La intersecție multi-atom, pentru fiecare atom se repetă logica de rezolvare; apoi se face merge pe posting-uri. Bugetul `FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS` forțează **fallback la scan primar** dacă sunt prea multe ID-uri potrivite — corect, dar poate surprinde la volum mare.
+
+**Ce ar reduce riscul (conceptual)**
+
+Pentru predicate pozitive de **egalitate** (și eventual existență bool): construiești canonicalul tag-ului ca la `set`, calculezi hash-ul, faci lookup în hash → id → cursor direct pe postings. Asta ar aduce complexitatea la **O(log N)** pe dicționar + **O(k)** pe duplicate (câte chei primare au tag-ul), nu **O(T)**.
+
+Range pe integer (`stock > 5`) rămâne mai greu fără chei B-tree pe canonical; acolo scan filtrat sau alt layout rămân opțiuni separate.
+
+---
+
+## 2. Cardinalitate dicționar Key Tags (prioritate medie)
+
+**Ce înseamnă**
+
+„Dicționarul” = toate intrările din `keytag_records`: fiecare tag logic unic (ex. `stock=3`, `platform:mobile`, prezența bool `stock`) primește un ID stabil. Posting-urile spun „ce chei primare au acel tag”.
+
+**Riscul nu e corupția datelor**, ci **lipsa vizibilității** asupra unui factor care domină performanța:
+
+- **T mare** → query-uri Key Tags lente chiar dacă baza are puține înregistrări „active”.
+- Tag-uri **moarte** (valori care nu mai apar pe nicio cheie) pot lăsa intrări în `records`/hash dacă nu există garbage collection — dicționarul poate crește monoton cu istoricul aplicației.
+- `keyTagRebuild` / backfill parcurg primarul; nu reduc singure dimensiunea dicționarului.
+
+**De ce contează operațional**
+
+Fără metrici (cât de mare e T, cât de multe stream-uri deschide un plan, câte fallbacks `key_tag_json_cursor` → scan), e greu de diagnosticat de ce `explainAnalyze` arată plan „bun” dar timpul explodează. Telemetry există parțial pentru intersectarea JSON; pentru Key Tags, bottleneck-ul pe scan `records` e invizibil dacă nu măsori T sau `tag_reads`.
+
+**Mitigare practică (fără schimbare de cod)**
+
+- Menține **cardinalitatea tag-urilor** mică: evită valori high-cardinality în cheie (`userId=…` unic per user pe milioane de useri).
+- Preferă filtre JSON indexate pentru câmpuri cu multe valori distincte, Key Tags pentru segmente structurale cu puține valori (depot, status, categorie).
+
+---
+
+## 3. Numere JSON în range (prioritate medie)
+
+**Ce face indexul JSON pentru NUMBER**
+
+La materializare și lookup, numerele se indexează cu un **tag de tip** (`2`) urmat de **8 octeți big-endian ai reprezentării IEEE 754 double** a valorii (vezi `dblm_index_encode_scalar`). Ordinea în B-tree LMDB este **ordinea bytewise a acestei chei**, nu ordinea numerică în sens matematic general.
+
+**Ce merge bine**
+
+- **Egalitate** în planner (`field = 42`) — același encoding la build, `set` și lookup; intersectarea și `indexLookup` pe valoare exactă sunt coerente.
+- Multe întregi „normali” în intervalul exact reprezentabil ca double se comportă rezonabil în ordinea B-tree, dar asta e **efect secundar**, nu garanție API.
+
+**Ce nu e suportat / unde e riscul de confuzie**
+
+- API-ul public **`indexLookupRange` / `indexLookupPrefix`** acceptă doar **STRING** pe index (documentat în `dblm.md`). Nu poți face range numeric declarativ pe index JSON.
+- Dacă cineva presupune că „B-tree pe numere = range SQL”, pot apărea surprize:
+  - **-0.0 vs 0.0** — biți diferiți, două chei de index diferite pentru „aceeași” valoare umană.
+  - **NaN** — nu se indexează (respins la encode); bine pentru consistență.
+  - **Întregi mari** (> 2^53) — pierdere de precizie double înainte de indexare; egalitatea plannerului urmează float-ul stocat, nu neapărat literalul JSON.
+  - **Ordinea totală** pe toate numerele nu coincide cu ordinea aritmetică dacă amesteci semne, subnormali etc., deși pentru JSON tipic (int-uri mici, price-uri) deseori „funcționează” în practică.
+
+**Riscul real pentru proiect**
+
+Nu e neapărat bug la egalitate (folosit masiv în planner), ci **așteptări greșite** la viitoare extensii („adaugă range pe `price`”) sau la date cu precizie/path JSON neobișnuit. Orice feature de range numeric ar necesita **encoding order-preserving dedicat** (ex. int64 signed mapat monoton în cheie), nu reutilizarea IEEE brute.
+
+---
+
+**Legătură între cele trei:** riscul 1 mărește costul când riscul 2 (T mare) e ignorat; riscul 3 e orthogonal (index JSON), dar același tip de capcană — **ordinea în LMDB ≠ semantica query-ului** — apare și la Key Tags pentru range int (filtrare după scan, nu range B-tree pe valoare).
+
+Dacă vrei, pot detalia doar unul (ex. cum ar arăta lookup prin hash pas cu pas, aliniat la `dblm_keytag_get_or_create_id`) sau un exemplu numeric concret pentru encoding-ul IEEE la index.
+
+
+=======
+## 1. Lookup Key Tags prin hash (pas cu pas)
+
+### Ce există deja la scriere
+
+Pentru cheia primară `stock=3/location=101`, parserul produce tag-uri; pentru fiecare se construiește **canonical** și se obține un **ID**:
+
+| Pas | Acțiune | LMDB |
+|-----|---------|------|
+| 1 | `dblm_keytag_encode` — ex. int `stock=3`: `[1]['s','t','o','c','k',0][8 byte int BE]` | (în RAM) |
+| 2 | `dblm_keytag_hash(canonical)` → 16 octeți | — |
+| 3 | `dblm_keytag_find_id` — `MDB_SET` pe hash; la coliziune, `MDB_NEXT_DUP` + `memcmp` cu `records` | `keytag_hash` → `keytag_records` |
+| 4 | Dacă lipsește: alocă `nextTagId`, `put` în `records` + `put` în `hash` | `keytag_settings`, `records`, `hash` |
+| 5 | `mdb_put(postings, id_bytes, primary_key)` cu `MDB_NODUPDATA` | `keytag_postings` |
+
+Fragmentul care face lookup-ul la scriere:
+
+```1533:1562:src/lib/flat_dblm_runtime.c
+static int dblm_keytag_find_id(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                               const unsigned char *canonical, size_t canonical_len,
+                               const unsigned char hash[16], uint64_t *out_id,
+                               int *out_found) {
+    // MDB_SET pe hash → pentru fiecare dup, verifică records == canonical
+}
+```
+
+### Ce face query-ul azi (de ce e lent)
+
+Pentru același `stock = 3` în `keyQuery`, plannerul **nu** construiește canonicalul și **nu** apelează `dblm_keytag_find_id`. Parcurge **tot** `keytag_records` și filtrează cu `dblm_keytag_atom_match`.
+
+### Cum ar arăta calea „hash” (aceeași semantica, alt cost)
+
+Pentru atomi **pozitivi indexabili** (existență bool, `field = true`, int/string equality — nu `NOT`, nu `!=` fără alt superset):
+
+1. Din AST (`field`, `kind`, `integer_value` / `string_value`) construiești un `FlatDblmKeyTag` sintetic, ca la parse-ul segmentului din cheie.
+2. `dblm_keytag_encode` → `canonical`, `canonical_len`.
+3. `dblm_keytag_hash` → `hash[16]`.
+4. `dblm_keytag_find_id(txn, global, canonical, …, hash, &id, &found)` — **O(log H)** pe hash + puține duplicate la coliziune.
+5. Dacă `!found` → **0 candidați** (nu scan pe tot dicționarul).
+6. Dacă `found` → `id_bytes[8]` → `MDB_SET` pe `keytag_postings` → `MDB_NEXT_DUP` pentru fiecare cheie primară.
+
+Pentru **mai mulți atomi AND**: obții câte un stream ordonat bytewise per atom (ca acum după scan), apoi același merge multi-way deja folosit în `flat_dblm_keytag_intersect_indexes_atom` — doar pasul de „rezolvare ID” devine O(1) per atom în loc de O(T).
+
+**Ce nu rezolvă hash-ul singur:** `stock > 5` — ai nevoie fie de multe seek-uri pe tag-uri canonice distincte, fie de range pe o cheie ordonată numeric (alt design). Acolo scanul filtrat sau fallback la primar rămân rezonabile.
+
+**Invariant de corectitudine:** la coliziune hash, `find_id` compară întregul canonical — același contract ca la scriere; nu poți returna posting-uri pentru alt field/valoare.
+
+---
+
+## 2. Exemple numerice — encoding JSON în index (`dblm_index_encode_scalar`)
+
+Cheia LMDB în indexul JSON are **9 octeți** pentru NUMBER: tag `2` + **8 octeți big-endian ai bit-ilor IEEE 754 double** (`flat_number_as_f64`).
+
+```2932:2940:src/lib/flat_dblm_runtime.c
+    } else if (value->tag == VAL_NUMBER) {
+        double d = flat_number_as_f64(value);
+        memcpy(&bits, &d, sizeof(bits));
+        encoded[0] = 2;
+        for (i = 0; i < 8; ++i) encoded[i + 1] = (unsigned char)(bits >> (56 - i * 8));
+```
+
+### Egalitate (ce folosește plannerul)
+
+| Valoare JSON | Double (hex bits) | Cheie index (hex) |
+|--------------|-------------------|-------------------|
+| `42` | `0x4045400000000000` | `02 40 45 40 00 00 00 00 00` |
+| `42.0` (același f64) | idem | **aceeași cheie** → un singur lanț de duplicate în index |
+| `-1` | `0xBFF0000000000000` | `02 BF F0 00 00 00 00 00 00` |
+
+`dblm.indexLookup(db, "by_x", 42)` și plannerul cu `x = 42` produc **exact** acești 9 octeți; `MDB_SET` pe index este determinist.
+
+### Ordinea în B-tree ≠ „sortare matematică” (capcane)
+
+**+0.0 vs -0.0** (JSON rare, dar posibil):
+
+| Valoare | Bits | Cheie după `02` |
+|---------|------|-----------------|
+| `0` normalizat la `+0.0` | `0000…0000` | `00 00 00 00 00 00 00 00` |
+| `-0.0` | `8000…0000` | `80 00 00 00 00 00 00 00` |
+
+Bytewise: cheia cu `+0.0` este **mai mică** decât cea cu `-0.0`. Sunt **două posting-uri diferite** pentru „zero” uman; egalitatea la `0` urmează ce a stocat FlatL ca f64, nu „toate zerourile”.
+
+**Ordinea între numere pozitive/negative în LMDB:** comparatorul LMDB este bytewise pe cheia completă. Pentru chei cu același prefix `02`, ordinea urmează ordinea **semn+exponent+mantisă** IEEE, care pentru mulți int-uri mici se aliniază cu ordinea numerică, dar **nu e contract** pentru range — de aceea `indexLookupRange` există doar pentru **STRING**, nu pentru NUMBER.
+
+**Int-uri foarte mari** (ex. `9007199254740993` — peste 2^53):
+
+- JSON-ul poate fi parsat, dar ca `double` devine `9007199254740992.0`.
+- Indexul stochează biții acelui double, nu literalul zecimal.
+- Query `field = 9007199254740993` poate să nu găsească rândul indexat dacă encoding-ul query-ului folosește același `as_f64` — de obicei consistent, dar **nu** echivalent cu aritmetică pe întregi arbitrari.
+
+**NaN:** `d != d` → `return 0` la encode → **fără posting**; nu apare în index, nu intră în planner pe egalitate numerică.
+
+### Contrast rapid: int în **Key Tags** (nu e același encoding ca JSON)
+
+În canonical Key Tag pentru `stock=3`:
+
+- `data[0] = 1` (INT)
+- `"stock\0"`
+- 8 octeți BE ai `(uint64_t)3` → `00 00 00 00 00 00 00 03`
+
+Postarea folosește **ID-ul** tag-ului, nu acești octeți ca cheie LMDB în `keytags` — de aceea lookup-ul hash pe canonical (secțiunea 1) se potrivește natural cu infrastructura de scriere.
+
+---
+
+**Pe scurt:** hash lookup la query = refolosești pașii 1–4 de la `get_or_create_id`, fără alocare ID, apoi cursor pe postings; encoding JSON NUMBER = tag `02` + IEEE BE — perfect pentru **egalitate**, riscant de interpretat ca **range numeric** fără API și encoding dedicat.
+
+Dacă vrei următorul pas în repo (implementare + test), spune și propun un patch minim doar pentru atomii de egalitate în `flat_dblm_keytag_lookup_atom` / intersect.
+
+
