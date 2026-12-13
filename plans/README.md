@@ -464,3 +464,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 
 - [Stage938 — DBLM reserved wildcard byte in primary keys](stage935-dblm-key-tag-indexes.md): clarifies that `*` and `=*` are no-filter aliases, forbids `*` in all stored primary keys regardless of `keyTagMode`, preserves `*` as selector syntax in `=name/*`, and requires legacy-key detection to block a false READY backfill state.
+
+- [Stage939 — DBLM reserved wildcard write validation](stage939-dblm-reserved-wildcard-write-validation.md): first implementation slice for the Key Tags roadmap; rejects `*` in newly written primary keys regardless of Key Tags mode, while preserving read/delete access for legacy records pending migration handling.

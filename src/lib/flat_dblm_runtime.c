@@ -1366,8 +1366,17 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     int explicit_txn = 0, rc, have_old = 0;
     FlatDblmTransaction *tx_owner = NULL;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
-        (!value && value_len) || dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+    if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0)
+        return -1;
+    /* '*' is reserved for DBLM query/selector syntax and may never be stored
+     * as part of a primary key. Keep this check write-only so legacy records
+     * can still be read or deleted during a later migration if necessary. */
+    if (key && key_len && memchr(key, '*', key_len) != NULL) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.key.wildcard_reserved");
+        return -1;
+    }
+    if ((!value && value_len) ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
     if (explicit_txn) {
         tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);

@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'user/*/101', 'must-not-be-stored')
+  OK

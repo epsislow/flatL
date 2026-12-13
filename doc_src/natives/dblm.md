@@ -8,7 +8,7 @@ Declare before use:
 use native dblm
 ```
 
-The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` module when constructing or inspecting binary payloads; values are not automatically parsed when stored. `dblm.find()` and filtered `dblm.count()` decode valid JSON values of any root type for `JSON_QUERY` evaluation. If a value is not valid JSON but is valid UTF-8 text without embedded NUL, DBLM treats it as a STRING for querying only. Invalid UTF-8 and binary values remain non-queryable. Stored LMDB bytes are never rewritten.
+The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` module when constructing or inspecting binary payloads; values are not automatically parsed when stored. The `*` byte is reserved for DBLM query/selector syntax and is rejected in every newly written primary key, regardless of Key Tags configuration (`dblm.key.wildcard_reserved`). This does not prevent using `*` in selector syntax such as `=user/*`; it is not a stored key byte. `dblm.find()` and filtered `dblm.count()` decode valid JSON values of any root type for `JSON_QUERY` evaluation. If a value is not valid JSON but is valid UTF-8 text without embedded NUL, DBLM treats it as a STRING for querying only. Invalid UTF-8 and binary values remain non-queryable. Stored LMDB bytes are never rewritten.
 
 ## Environment lifecycle
 
