@@ -459,3 +459,8 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage931 — DBLM storage statistics FLEditor discovery](stage931-dblm-storage-stats-fleditor-discovery.md): expose the Stage930 storage statistics example in the FLEditor picker and guard its API/docs/source parity.
 
 - [Stage932 — DBLM broad regression and boundary validation](stage932-dblm-broad-validation.md): expands planner selectivity coverage around the 50% candidate boundary, adds a DBLM nested-wildcard regression above 1,024 expanded values, adds a dedicated Emscripten DBLM smoke target, and records broad Native/LMDB validation results.
+
+- [Stage935 — DBLM primary-key tags and typed key indexes](stage935-dblm-key-tag-indexes.md): approved design for persistent `keyTagMode`, Boolean/Integer/String primary-key segments, `#` opt-out, one typed key-tag DBI, separate Key Tags and JSON query expressions, legacy primary-key selectors dispatched by the `=` prefix (including equivalent no-filter forms `*` and `=*`), a globally reserved `*` byte forbidden in stored primary keys, legacy-key validation during backfill, resumable backfill, and million-key scalability validation.
+
+
+- [Stage938 — DBLM reserved wildcard byte in primary keys](stage935-dblm-key-tag-indexes.md): clarifies that `*` and `=*` are no-filter aliases, forbids `*` in all stored primary keys regardless of `keyTagMode`, preserves `*` as selector syntax in `=name/*`, and requires legacy-key detection to block a false READY backfill state.
