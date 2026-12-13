@@ -1,0 +1,62 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=20', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'b/featured/stock=40', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'c/active/featured/stock=25/stock=45', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'd/active/stock=15', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'e/featured/stock=50', '{"status":"idle","kind":"product"}')
+  dblm.set(db, 'f/featured/stock=42', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'g/active/stock=23', '{"status":"ready","kind":"product"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexBuild(db, 'by_kind')
+  status = dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  tags = 'active = true AND stock >= 20 AND stock <= 30 OR featured = true AND stock >= 40'
+  json = '$.status = "ready" AND $.kind = "product"'
+  found = dblm.find(db, tags, json, 20, 0)
+  list.len(found) == 5
+  first = list.get(found, 0)
+  first.key == 'a/active/stock=20'
+  second = list.get(found, 1)
+  second.key == 'b/featured/stock=40'
+  third = list.get(found, 2)
+  third.key == 'c/active/featured/stock=25/stock=45'
+  fourth = list.get(found, 3)
+  fourth.key == 'f/featured/stock=42'
+  fifth = list.get(found, 4)
+  fifth.key == 'g/active/stock=23'
+  dblm.count(db, tags, json) == 5
+
+  analysis = dblm.explainAnalyze(db, '*', json, tags)
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
+  analysis.actualCount == 5
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_union'
+  operation.candidatesBefore == 7
+  operation.candidatesAfter == 5
+  operation.indexProbes >= 7
+  operation.temporaryBytes > 0
+
+  fallback_tags = 'active = true AND stock >= 20 OR NOT featured = true'
+  dblm.count(db, fallback_tags, json) == 4
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'h/featured/stock=55', '{"status":"ready","kind":"product"}')
+  pending = dblm.find(tx, tags, json, 20, 0)
+  list.len(pending) == 6
+  dblm.abort(tx)
+  dblm.count(db, tags, json) == 5
+  dblm.delWhere(db, tags, json) == 5
+  dblm.count(db, tags, json) == 0
+  dblm.count(db, '*', '*') == 2
+
+  dblm.close(db)
+  io.outln('dblm-keytag-or-branch-cursor-union-ok')
+  OK

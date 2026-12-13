@@ -1887,6 +1887,44 @@ static int dblm_query_candidate_compare(const DblmQueryCandidateSet *set,
     return cmp;
 }
 
+/* Both direct cursor branch results are already sorted and unique. Merge them
+ * linearly into a bounded output arena instead of concatenating and sorting. */
+static int dblm_linear_set_union_sorted(DblmQueryCandidateSet *out,
+        const DblmQueryCandidateSet *a, const DblmQueryCandidateSet *b,
+        size_t max_bytes) {
+    size_t i = 0, j = 0;
+    memset(out, 0, sizeof(*out));
+    out->max_bytes = max_bytes;
+    out->max_candidates = a->max_candidates;
+    out->collect = 1;
+    while (i < a->count || j < b->count) {
+        const DblmQueryCandidateSet *src;
+        const DblmQueryCandidate *item;
+        if (i >= a->count) {
+            src = b; item = &b->items[j++];
+        } else if (j >= b->count) {
+            src = a; item = &a->items[i++];
+        } else {
+            const DblmQueryCandidate *ai = &a->items[i];
+            const DblmQueryCandidate *bj = &b->items[j];
+            const unsigned char *ak = dblm_query_candidate_key(a, ai);
+            size_t n = ai->key_len < bj->key_len ? ai->key_len : bj->key_len;
+            int cmp = n ? memcmp(ak, dblm_query_candidate_key(b, bj), n) : 0;
+            if (!cmp) cmp = ai->key_len < bj->key_len ? -1 : ai->key_len > bj->key_len ? 1 : 0;
+            if (cmp < 0) { src = a; item = ai; i++; }
+            else if (cmp > 0) { src = b; item = bj; j++; }
+            else { src = a; item = ai; i++; j++; }
+        }
+        if (dblm_query_candidate_callback(dblm_query_candidate_key(src, item),
+                item->key_len, NULL, 0, out) != 0) {
+            out->collect = 0;
+            return -1;
+        }
+    }
+    out->collect = 0;
+    return out->failed ? -1 : 0;
+}
+
 /* Intersect sorted unique candidate sets. For strongly skewed cardinalities,
  * probe the larger set with binary search while compacting the smaller set in
  * place. This avoids allocating a third descriptor array and key arena. For
@@ -2295,10 +2333,11 @@ static int dblm_query_keytag_cursor_filter_callback(const void *key, size_t key_
  * or intersect per-atom posting unions for a complete positive AND tree, then
  * probe every READY JSON equality cursor. Unsupported Boolean/NOT/OR forms
  * retain the existing correctness-first planner and scan fallbacks. */
-static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id,
-        const void *json_query, const FlatDblmKeyQuery *key_query,
+static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t tx_id,
+        const void *json_query, const FlatDblmKeyQuery *key_query, int key_root,
         size_t max_candidates, size_t max_bytes, DblmQueryCandidateSet *result,
         uint64_t *tag_reads, uint64_t *index_probes) {
+    FlatDblmKeyQuery branch_query;
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     DblmLinearPlan plan;
     int leaf_slots[FLAT_DBLM_MAX_INDEXES];
@@ -2316,7 +2355,10 @@ static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id
     const FlatDblmKeyQueryNode *atom;
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(result, 0, sizeof(*result));
-    if (!key_query || key_query->root < 0 || (size_t)key_query->root >= key_query->count || !json_query) return 0;
+    if (!key_query || key_root < 0 || (size_t)key_root >= key_query->count || !json_query) return 0;
+    branch_query = *key_query;
+    branch_query.root = key_root;
+    key_query = &branch_query;
     atom = NULL;
     if (key_query->nodes[key_query->root].kind == FLAT_DBLM_KQ_AND) {
         if (!dblm_query_keytag_collect_atoms(key_query,key_query->root,0,atom_specs,
@@ -2395,6 +2437,134 @@ done:
     return rc;
 }
 
+/* Collect the leaves of an OR tree. Each leaf is planned independently;
+ * every branch must have a complete direct cursor plan before the union is
+ * accepted, otherwise the caller retains the correctness-first fallback. */
+static int dblm_query_keytag_collect_or_branches(const FlatDblmKeyQuery *query,
+        int node_id, unsigned depth, int *roots, size_t capacity, size_t *count) {
+    const FlatDblmKeyQueryNode *node;
+    if (!query || !roots || !count || node_id < 0 ||
+        (size_t)node_id >= query->count || depth > 128) return 0;
+    node = &query->nodes[node_id];
+    if (node->kind == FLAT_DBLM_KQ_OR)
+        return dblm_query_keytag_collect_or_branches(query, node->left, depth + 1,
+                    roots, capacity, count) &&
+               dblm_query_keytag_collect_or_branches(query, node->right, depth + 1,
+                    roots, capacity, count);
+    if (*count >= capacity) return 0;
+    roots[(*count)++] = node_id;
+    return 1;
+}
+
+/* Stage959: independently execute each OR branch using its own N-way Key Tags
+ * posting intersection plus READY JSON equality cursors. The branch streams
+ * are individually primary-key ordered; a bounded sorted union deduplicates
+ * overlapping keys. If any branch is unsupported or the union exceeds the
+ * query budget, discard the partial work and use the established scan path. */
+static int dblm_query_try_keytag_or_cursor_union(FlatNativeCtx *ctx, uint32_t tx_id,
+        const void *json_query, const FlatDblmKeyQuery *key_query,
+        size_t max_candidates, size_t max_bytes, DblmQueryCandidateSet *result,
+        uint64_t *tag_reads, size_t *candidates_before,
+        size_t *candidates_after, size_t *temporary_bytes) {
+    int roots[FLAT_DBLM_MAX_INDEXES];
+    size_t branch_count = 0, i, peak_bytes = 0, before = 0;
+    uint64_t reads = 0, probes = 0;
+    DblmQueryCandidateSet accumulated;
+    int rc = 0;
+    memset(&accumulated, 0, sizeof(accumulated));
+    memset(result, 0, sizeof(*result));
+    if (tag_reads) *tag_reads = 0;
+    if (candidates_before) *candidates_before = 0;
+    if (candidates_after) *candidates_after = 0;
+    if (temporary_bytes) *temporary_bytes = 0;
+    if (!key_query || key_query->root < 0 ||
+        (size_t)key_query->root >= key_query->count ||
+        key_query->nodes[key_query->root].kind != FLAT_DBLM_KQ_OR) return 0;
+    if (!dblm_query_keytag_collect_or_branches(key_query, key_query->root, 0,
+            roots, FLAT_DBLM_MAX_INDEXES, &branch_count) || branch_count < 2) return 0;
+    for (i = 0; i < branch_count; ++i) {
+        DblmQueryCandidateSet branch, merged;
+        size_t accumulated_bytes = dblm_query_candidate_bytes(&accumulated);
+        size_t branch_budget;
+        uint64_t branch_reads = 0, branch_probes = 0;
+        if (accumulated_bytes == SIZE_MAX || accumulated_bytes >= max_bytes) {
+            rc = 0; goto done;
+        }
+        branch_budget = max_bytes - accumulated_bytes;
+        memset(&branch, 0, sizeof(branch));
+        memset(&merged, 0, sizeof(merged));
+        rc = dblm_query_try_keytag_cursor_cross_root(ctx, tx_id, json_query,
+                key_query, roots[i], max_candidates, branch_budget, &branch,
+                &branch_reads, &branch_probes);
+        if (rc != 1) {
+            dblm_query_candidates_free(&branch);
+            goto done;
+        }
+        if (branch_reads > UINT64_MAX - reads || branch_probes > UINT64_MAX - probes ||
+            branch.stream_candidates_before > SIZE_MAX - before) {
+            dblm_query_candidates_free(&branch);
+            rc = 0; goto done;
+        }
+        reads += branch_reads;
+        probes += branch_probes;
+        before += branch.stream_candidates_before;
+        if (dblm_query_candidate_bytes(&branch) > peak_bytes)
+            peak_bytes = dblm_query_candidate_bytes(&branch);
+        if (i == 0) {
+            accumulated = branch;
+            memset(&branch, 0, sizeof(branch));
+            continue;
+        }
+        {
+            size_t left_bytes = dblm_query_candidate_bytes(&accumulated);
+            size_t right_bytes = dblm_query_candidate_bytes(&branch);
+            size_t live_bytes, union_budget;
+            if (left_bytes == SIZE_MAX || right_bytes == SIZE_MAX ||
+                right_bytes > SIZE_MAX - left_bytes ||
+                (live_bytes = left_bytes + right_bytes) >= max_bytes) {
+                dblm_query_candidates_free(&branch);
+                rc = 0; goto done;
+            }
+            union_budget = max_bytes - live_bytes;
+            if (dblm_linear_set_union_sorted(&merged, &accumulated, &branch, union_budget) != 0) {
+                dblm_query_candidates_free(&branch);
+                dblm_query_candidates_free(&merged);
+                rc = 0; goto done;
+            }
+            {
+                size_t merged_bytes = dblm_query_candidate_bytes(&merged);
+                if (merged_bytes == SIZE_MAX || merged_bytes > SIZE_MAX - live_bytes) {
+                    dblm_query_candidates_free(&branch);
+                    dblm_query_candidates_free(&merged);
+                    rc = 0; goto done;
+                }
+                if (live_bytes + merged_bytes > peak_bytes)
+                    peak_bytes = live_bytes + merged_bytes;
+            }
+        }
+        dblm_query_candidates_free(&accumulated);
+        dblm_query_candidates_free(&branch);
+        accumulated = merged;
+    }
+    accumulated.intersection_strategy = 5;
+    accumulated.stream_postings_read = reads;
+    accumulated.stream_index_probes = probes;
+    accumulated.stream_candidates_before = before;
+    accumulated.stream_candidates_after = accumulated.count;
+    accumulated.stream_temporary_bytes = peak_bytes;
+    *result = accumulated;
+    memset(&accumulated, 0, sizeof(accumulated));
+    if (tag_reads) *tag_reads = reads;
+    if (candidates_before) *candidates_before = before;
+    if (candidates_after) *candidates_after = result->count;
+    if (temporary_bytes) *temporary_bytes = peak_bytes;
+    rc = 1;
+done:
+    dblm_query_candidates_free(&accumulated);
+    if (rc != 1) dblm_query_candidates_free(result);
+    return rc;
+}
+
 /* Try a bounded streaming cross-index plan. JSON index candidates are
  * materialized once; Key Tags posting cursors then filter that array in place.
  * Return 1 when handled, 0 when a safe caller fallback is required, -1 on DB error. */
@@ -2412,8 +2582,16 @@ static int dblm_query_try_stream_cross_candidates(FlatNativeCtx *ctx, uint32_t t
     if (candidates_after) *candidates_after = 0;
     if (temporary_bytes) *temporary_bytes = 0;
     if (!key_query) return 0;
-    rc = dblm_query_try_keytag_cursor_cross(ctx, tx_id, json_query, key_query,
-            max_candidates, max_bytes, result, postings_read, NULL);
+    if (key_query->root >= 0 && (size_t)key_query->root < key_query->count &&
+        key_query->nodes[key_query->root].kind == FLAT_DBLM_KQ_OR) {
+        rc = dblm_query_try_keytag_or_cursor_union(ctx, tx_id, json_query, key_query,
+                max_candidates, max_bytes, result, postings_read,
+                candidates_before, candidates_after, temporary_bytes);
+        if (rc == 1) return 1;
+        if (rc < 0) return rc;
+    }
+    rc = dblm_query_try_keytag_cursor_cross_root(ctx, tx_id, json_query, key_query,
+            key_query->root, max_candidates, max_bytes, result, postings_read, NULL);
     if (rc == 1) {
         if (candidates_before) *candidates_before = result->stream_candidates_before;
         if (candidates_after) *candidates_after = result->stream_candidates_after;
@@ -3884,7 +4062,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             mixed_tag_estimate = 0; /* full Key Tags cardinality is deliberately not materialized */
             mixed_tag_estimate_known = 0;
             mixed_json_estimate = stream_before;
-            mixed_intersection_strategy = keytag_candidates.intersection_strategy == 4 ? 4 : 3;
+            mixed_intersection_strategy = keytag_candidates.intersection_strategy >= 4 ? keytag_candidates.intersection_strategy : 3;
             mixed_postings_read = stream_postings;
             mixed_index_probes = keytag_candidates.stream_index_probes;
             mixed_candidates_before = stream_before;
@@ -3898,9 +4076,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             snprintf(plan.ops[0].path, sizeof(plan.ops[0].path), "streaming keyQuery AND JSON_QUERY");
             plan.ops[0].estimated_count = (uint64_t)stream_after;
             estimated = (double)stream_after;
-            plan_name = mixed_intersection_strategy == 4
+            plan_name = mixed_intersection_strategy >= 4
                       ? "mixed_index_cursor_intersection" : "mixed_index_streaming_intersection";
-            snprintf(reason, sizeof(reason), "%s", mixed_intersection_strategy == 4
+            snprintf(reason, sizeof(reason), "%s", mixed_intersection_strategy >= 4
                      ? "key_tag_json_cursor_membership_probes"
                      : "streaming_key_tag_posting_intersection");
             keytag_selected = 2;
@@ -4084,7 +4262,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
         for (i = 0; i < plan.count; ++i) {
             DblmLinearOp *op = &plan.ops[i]; FlatValue v[16], item;
             const char *strategy = op->kind == DBLM_LINEAR_CROSS_INTERSECTION
-                ? (mixed_intersection_strategy == 4 ? "keytag_json_cursor_probe" : mixed_intersection_strategy == 3 ? "streaming_posting_probe" : mixed_intersection_strategy == 2 ? "sparse_binary_probe" : "sorted_merge")
+                ? (mixed_intersection_strategy == 5 ? "keytag_json_cursor_union" : mixed_intersection_strategy == 4 ? "keytag_json_cursor_probe" : mixed_intersection_strategy == 3 ? "streaming_posting_probe" : mixed_intersection_strategy == 2 ? "sparse_binary_probe" : "sorted_merge")
                 : (metrics.cursor_merge && (int)i == root_slot ? (metrics.cursor_multiway ? "multiway_cursor_merge" : "cursor_merge") :
                    (metrics.cursor_merge && op->kind == DBLM_LINEAR_INDEX_SCAN ? "cursor_input" : "none"));
             const char *name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" :

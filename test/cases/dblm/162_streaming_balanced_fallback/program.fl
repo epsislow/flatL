@@ -14,12 +14,15 @@ use native list
 
   key_query = 'platform = "mobile" OR platform = "web"'
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', key_query)
-  analysis.plan == 'mixed_index_intersection'
-  analysis.reason == 'key_tag_and_json_candidate_intersection'
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
   analysis.estimatedCount == 2
   analysis.actualCount == 2
   op = list.get(analysis.operations, 0)
-  op.strategy == 'sorted_merge'
+  op.strategy == 'keytag_json_cursor_union'
+  op.candidatesBefore == 4
+  op.candidatesAfter == 2
+  op.temporaryBytes > 0
   found = dblm.find(db, key_query, '$.status = "ready"', 10, 0)
   list.len(found) == 2
   dblm.count(db, key_query, '$.status = "ready"') == 2
