@@ -4556,6 +4556,143 @@ static size_t dblm_keytag_heap_pop(size_t *heap, size_t *heap_count,
     return result;
 }
 
+/* Return the next distinct primary key in the union of one atom's tag-ID
+ * posting streams. Each group's heap is ordered by primary key; duplicates
+ * across canonical tag IDs are consumed together. */
+static int dblm_keytag_group_next(DblmKeyTagPostingStream *streams, size_t *heap, size_t *heap_count,
+        unsigned char **out_key, size_t *out_len, uint64_t *tag_reads) {
+    unsigned char *key_copy;
+    size_t key_len, first;
+    int rc;
+    if (!*heap_count) return 0;
+    first = dblm_keytag_heap_pop(heap, heap_count, streams);
+    key_len = streams[first].value.mv_size;
+    key_copy = (unsigned char *)malloc(key_len ? key_len : 1u);
+    if (!key_copy) return -1;
+    if (key_len) memcpy(key_copy, streams[first].value.mv_data, key_len);
+    if (tag_reads) (*tag_reads)++;
+    for (;;) {
+        size_t current = first;
+        rc = mdb_cursor_get(streams[current].cursor, &streams[current].key,
+                            &streams[current].value, MDB_NEXT_DUP);
+        if (rc == MDB_NOTFOUND) {
+            mdb_cursor_close(streams[current].cursor); streams[current].cursor = NULL;
+        } else if (rc != 0) { free(key_copy); return -1; }
+        else dblm_keytag_heap_push(heap, heap_count, current, streams);
+        if (!*heap_count || streams[heap[0]].value.mv_size != key_len ||
+            (key_len && memcmp(streams[heap[0]].value.mv_data, key_copy, key_len) != 0)) break;
+        first = dblm_keytag_heap_pop(heap, heap_count, streams);
+        if (tag_reads) (*tag_reads)++;
+    }
+    *out_key = key_copy; *out_len = key_len;
+    return 1;
+}
+
+int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
+        uint64_t task_id, const FlatDblmKeyTagAtom *atoms, size_t atom_count,
+        const FlatDblmIndexScan *scans, size_t scan_count,
+        FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
+        uint64_t *out_tag_reads, uint64_t *out_unique_candidates,
+        uint64_t *out_index_probes, char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL; MDB_txn *txn = NULL; MDB_cursor *records = NULL;
+    MDB_cursor **index_cursors = NULL; MDB_dbi *index_dbis = NULL;
+    DblmKeyTagPostingStream *streams = NULL; size_t *heaps = NULL, *heap_counts = NULL;
+    unsigned char **current = NULL; size_t *current_len = NULL;
+    size_t stream_count = 0, i, j; MDB_val k, v, primary_value;
+    DblmKeyTagBackfillMeta meta; uint64_t emitted = 0, reads = 0, unique = 0, probes = 0;
+    int explicit_txn = 0, found = 0, rc = 0;
+    if (out_count) *out_count = 0;
+    if (out_tag_reads) *out_tag_reads = 0;
+    if (out_unique_candidates) *out_unique_candidates = 0;
+    if (out_index_probes) *out_index_probes = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !atoms || atom_count < 2 || atom_count > FLAT_DBLM_MAX_INDEXES ||
+        !scans || !scan_count || scan_count > FLAT_DBLM_MAX_INDEXES || !callback || !out_count) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersectAtoms.args");
+        return -1;
+    }
+    for (i=0;i<atom_count;i++) if (!atoms[i].field || !atoms[i].field[0] || atoms[i].kind<0 || atoms[i].kind>3 || (atoms[i].kind==3 && !atoms[i].string_value)) return -1;
+    for (i=0;i<scan_count;i++) if (!scans[i].name || !dblm_index_name_valid(scans[i].name,scans[i].name_len) || !scans[i].index_key || !scans[i].index_key_len) return -1;
+    index_cursors=calloc(scan_count,sizeof(*index_cursors)); index_dbis=calloc(scan_count,sizeof(*index_dbis));
+    streams=calloc(FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,sizeof(*streams));
+    heaps=calloc(atom_count*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,sizeof(*heaps)); heap_counts=calloc(atom_count,sizeof(*heap_counts));
+    current=calloc(atom_count,sizeof(*current)); current_len=calloc(atom_count,sizeof(*current_len));
+    if(!index_cursors||!index_dbis||!streams||!heaps||!heap_counts||!current||!current_len){rc=ENOMEM;goto fail_no_txn;}
+    if(dblm_resolve(rt,id,task_id,0,&g,&txn,&explicit_txn,err,err_sz)!=0 || !explicit_txn || !txn){if(err&&err_sz&&!err[0])snprintf(err,err_sz,"dblm.keyTagIntersectAtoms.transaction_required");goto fail_no_txn;}
+    if(!g||g->key_tag_mode!=1u){rc=1;goto done;}
+    rc=dblm_keytag_backfill_get(txn,g,&meta,&found); if(rc!=0)goto fail;
+    if(!found||meta.state!=FLAT_DBLM_KEYTAG_BACKFILL_READY){rc=1;goto done;}
+    rc=mdb_cursor_open(txn,g->keytag_records_dbi,&records); if(rc!=0)goto fail;
+    rc=mdb_cursor_get(records,&k,&v,MDB_FIRST);
+    while(rc==0){
+        if(k.mv_size!=8u){rc=MDB_BAD_VALSIZE;goto fail;}
+        for(i=0;i<atom_count;i++) if(dblm_keytag_atom_match((const unsigned char*)v.mv_data,v.mv_size,atoms[i].field,atoms[i].kind,atoms[i].compare,atoms[i].integer_value,atoms[i].integer_upper,atoms[i].string_value)){
+            DblmKeyTagPostingStream *st; size_t *heap=heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS;
+            if(stream_count>=FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS){rc=1;goto done;}
+            st=&streams[stream_count]; memcpy(st->id_bytes,k.mv_data,8); st->key.mv_data=st->id_bytes; st->key.mv_size=8;
+            rc=mdb_cursor_open(txn,g->keytag_postings_dbi,&st->cursor); if(rc!=0)goto fail;
+            memcpy(st->id_bytes,k.mv_data,8); st->key.mv_data=st->id_bytes; st->key.mv_size=8;
+            rc=mdb_cursor_get(st->cursor,&st->key,&st->value,MDB_SET);
+            if(rc==MDB_NOTFOUND){mdb_cursor_close(st->cursor);st->cursor=NULL;rc=0;}
+            else if(rc!=0)goto fail;
+            else dblm_keytag_heap_push(heap,&heap_counts[i],stream_count,streams);
+            stream_count++;
+        }
+        rc=mdb_cursor_get(records,&k,&v,MDB_NEXT);
+    }
+    if (rc == MDB_NOTFOUND) rc = 0;
+    if (rc != 0) goto fail;
+    mdb_cursor_close(records);
+    records = NULL;
+    for(i=0;i<atom_count;i++){
+        int nr=dblm_keytag_group_next(streams,heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,&heap_counts[i],&current[i],&current_len[i],&reads);
+        if(nr<0){rc=ENOMEM;goto fail;} if(!nr){rc=0;goto done;}
+    }
+    for(i=0;i<scan_count;i++){
+        FlatDblmIndexDef def; MDB_val ck,cv; ck.mv_data=(void*)scans[i].name;ck.mv_size=scans[i].name_len;
+        rc=mdb_get(txn,g->catalog_dbi,&ck,&cv);if(rc!=0)goto fail;
+        if(dblm_index_catalog_decode(&cv,scans[i].name,scans[i].name_len,&def)!=0||!def.ready||(scans[i].path&&(strlen(def.path)!=scans[i].path_len||memcmp(def.path,scans[i].path,scans[i].path_len)))){rc=MDB_NOTFOUND;goto fail;}
+        rc=mdb_dbi_open(txn,def.physical_name,0,&index_dbis[i]);if(rc!=0)goto fail;rc=mdb_cursor_open(txn,index_dbis[i],&index_cursors[i]);if(rc!=0)goto fail;
+    }
+    for(;;){
+        size_t max_group=0; int changed;
+        for(i=1;i<atom_count;i++) if(dblm_bytes_compare(current[i],current_len[i],current[max_group],current_len[max_group])>0)max_group=i;
+        do {
+            changed=0;
+            for(i=0;i<atom_count;i++) while(dblm_bytes_compare(current[i],current_len[i],current[max_group],current_len[max_group])<0){
+                int nr; free(current[i]);current[i]=NULL;
+                nr=dblm_keytag_group_next(streams,heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,&heap_counts[i],&current[i],&current_len[i],&reads);
+                if(nr<0){rc=ENOMEM;goto fail;} if(!nr){rc=0;goto done;}
+                if(dblm_bytes_compare(current[i],current_len[i],current[max_group],current_len[max_group])>0){max_group=i;changed=1;}
+            }
+        } while(changed);
+        { unsigned char *candidate=malloc(current_len[0]?current_len[0]:1u); int matched=1,stop=0;
+          if(!candidate){rc=ENOMEM;goto fail;} if(current_len[0])memcpy(candidate,current[0],current_len[0]); unique++;
+          for(j=0;j<scan_count;j++){MDB_val ik,iv;ik.mv_data=(void*)scans[j].index_key;ik.mv_size=scans[j].index_key_len;iv.mv_data=candidate;iv.mv_size=current_len[0];probes++;rc=mdb_cursor_get(index_cursors[j],&ik,&iv,MDB_GET_BOTH);if(rc==MDB_NOTFOUND){rc=0;matched=0;break;}if(rc!=0){free(candidate);goto fail;}}
+          if(matched){MDB_val pk;pk.mv_data=candidate;pk.mv_size=current_len[0];rc=mdb_get(txn,g->dbi,&pk,&primary_value);if(rc==MDB_NOTFOUND)rc=0;else if(rc!=0){free(candidate);goto fail;}else{int cb=callback(candidate,current_len[0],primary_value.mv_data,primary_value.mv_size,user);if(cb<0){free(candidate);rc=-1;goto fail;}emitted++;if(cb>0)stop=1;}}
+          free(candidate);if(stop){rc=0;goto done;}
+        }
+        for(i=0;i<atom_count;i++){int nr;free(current[i]);current[i]=NULL;nr=dblm_keytag_group_next(streams,heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,&heap_counts[i],&current[i],&current_len[i],&reads);if(nr<0){rc=ENOMEM;goto fail;}if(!nr){rc=0;goto done;}}
+    }
+fail:
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (rc > 0) dblm_error(err, err_sz, "keyTagIntersectAtoms", rc);
+    else if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTagIntersectAtoms.failed");
+done:
+    if(records)mdb_cursor_close(records);
+    if(streams)for(i=0;i<stream_count;i++)if(streams[i].cursor)mdb_cursor_close(streams[i].cursor);
+    if(index_cursors)for(i=0;i<scan_count;i++)if(index_cursors[i])mdb_cursor_close(index_cursors[i]);
+    if(current)for(i=0;i<atom_count;i++)free(current[i]);
+    free(index_cursors);free(index_dbis);free(streams);free(heaps);free(heap_counts);free(current);free(current_len);
+    if (out_count) *out_count = emitted;
+    if (out_tag_reads) *out_tag_reads = reads;
+    if (out_unique_candidates) *out_unique_candidates = unique;
+    if (out_index_probes) *out_index_probes = probes;
+    return rc;
+fail_no_txn:
+    free(index_cursors);free(index_dbis);free(streams);free(heaps);free(heap_counts);free(current);free(current_len);return -1;
+}
+
 int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         const char *field, int kind, int compare, int64_t integer_value, int64_t integer_upper,
         const char *string_value, const FlatDblmIndexScan *scans, size_t scan_count,

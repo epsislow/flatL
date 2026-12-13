@@ -501,18 +501,26 @@ counts consumed tag postings, `candidatesBefore` counts unique Key Tags keys
 before JSON filtering, `candidatesAfter` counts survivors, `indexProbes`
 counts JSON membership checks, and `temporaryBytes` is zero. Boolean false,
 `!=`, NOT, OR roots, and unsupported JSON plans retain the existing bounded
-materialization and scan fallback strategies. Stage957 extends this direct
-cursor path to selected compound Key Tags AND expressions: a positive
-indexable atom supplies a safe candidate superset, and every candidate is
-rechecked against the complete Key Tags AST before collection. This currently
-applies to AND trees seeded by `exists`, Boolean true, or positive Integer
-predicates. Compound AND trees seeded by String equality continue to use the
-Stage952 streaming executor, which processes their positive atoms one at a
-time against the bounded JSON candidate set. This is not yet a full
-cursor-to-cursor intersection of every Key Tags atom's posting streams; the
-complete AST recheck preserves exact semantics for sibling predicates.
-All paths preserve primary-key order and complete residual predicate
-verification.
+materialization and scan fallback strategies. Stage957 first extended this path to selected compound Key Tags AND expressions
+using one positive atom as a candidate seed and rechecking the complete AST.
+Stage958 replaces that seed path for complete positive AND trees with a true
+N-way cursor intersection: each Key Tags atom owns a heap of its matching
+canonical-tag posting cursors, each heap emits a sorted deduplicated union,
+and leapfrog advancement emits only primary keys present in every atom group.
+The resulting keys are probed against every READY JSON equality-index cursor
+in the same LMDB snapshot. Same-field predicates such as
+`stock >= 20 AND stock <= 30` are supported, including keys with multiple
+values for that field. The operation retains
+`strategy = "keytag_json_cursor_probe"`; `postingKeysRead` counts posting
+entries consumed across all groups, `candidatesBefore` counts unique keys
+emitted by the Key Tags intersection before JSON probes, `candidatesAfter`
+counts survivors, `indexProbes` counts JSON membership checks, and
+`temporaryBytes` remains zero. The implementation is bounded to 32 atoms and
+256 total matching tag streams; overflow and unsupported expressions use the
+existing safe fallback. OR, NOT, Boolean false, `!=`, and non-positive or
+unsupported leaves are not eligible. The complete Key Tags AST is still
+rechecked before collection, and final JSON predicate verification remains
+authoritative. All paths preserve primary-key order.
 Runnable examples:
 `examples/dblm/26_key_tag_cost_explain.fl` and
 `examples/dblm/27_key_tag_json_cross_intersection.fl`. An

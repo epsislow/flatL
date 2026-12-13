@@ -1,0 +1,49 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=20/stock=25', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'b/active/stock=15/stock=35', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'c/active/stock=15', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'd/stock=25', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'e/active/stock=22/stock=29', '{"status":"idle","kind":"product"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexBuild(db, 'by_kind')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  tags = 'active = true AND stock >= 20 AND stock <= 30'
+  json = '$.status = "ready" AND $.kind = "product"'
+  found = dblm.find(db, tags, json, 10, 0)
+  list.len(found) == 2
+  first = list.get(found, 0)
+  first.key == 'a/active/stock=20/stock=25'
+  second = list.get(found, 1)
+  second.key == 'b/active/stock=15/stock=35'
+  dblm.count(db, tags, json) == 2
+
+  analysis = dblm.explainAnalyze(db, '*', json, tags)
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
+  analysis.actualCount == 2
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_probe'
+  operation.candidatesBefore == 3
+  operation.candidatesAfter == 2
+  operation.temporaryBytes == 0
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'f/active/stock=21/stock=28', '{"status":"ready","kind":"product"}')
+  pending = dblm.find(tx, tags, json, 10, 0)
+  list.len(pending) == 3
+  dblm.count(tx, tags, json) == 3
+  dblm.count(db, tags, json) == 2
+  dblm.abort(tx)
+  dblm.count(db, tags, json) == 2
+
+  dblm.close(db)
+  io.outln('dblm-true-nway-keytag-cursor-intersection-ok')
+  OK

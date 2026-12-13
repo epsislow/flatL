@@ -485,3 +485,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage956 — DBLM Key Tags multi-way JSON cursor merge](stage956-dblm-keytag-multiway-json-cursor-merge.md): merges the sorted posting streams for a positive typed Key Tags atom across multiple canonical tag IDs, deduplicates primary keys, and probes READY JSON equality cursors without materializing candidate sets.
 
 - [Stage957 — DBLM multi-atom Key Tags cursor candidate filtering](stage957-dblm-multi-atom-keytag-cursor-filter.md): uses a positive atom from selected compound AND expressions as a safe Key Tags cursor seed, then rechecks the complete AST before collection; preserves the existing multi-String-atom streaming path and safe fallbacks.
+
+- [Stage958 — DBLM true N-way Key Tags posting cursor intersection](stage958-dblm-true-nway-keytag-cursor-intersection.md): intersects every positive atom in a pure Key Tags AND tree through per-atom posting-stream heaps, then probes all READY JSON equality cursors without candidate materialization.
