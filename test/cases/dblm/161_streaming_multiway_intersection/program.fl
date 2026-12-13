@@ -16,7 +16,8 @@ use native list
   key_query = 'platform = "mobile" AND tenant = "alpha"'
   found = dblm.find(db, key_query, '$.status = "ready"', 10, 0)
   list.len(found) == 1
-  list.get(found, 0).key == 'a/platform:mobile/tenant:alpha'
+  el = list.get(found, 0)
+  el.key == 'a/platform:mobile/tenant:alpha'
   dblm.count(db, key_query, '$.status = "ready"') == 1
 
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', key_query)

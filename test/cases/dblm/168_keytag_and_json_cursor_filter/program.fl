@@ -1,0 +1,37 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=20/stock=25', '{"status":"ready"}')
+  dblm.set(db, 'b/stock=30', '{"status":"ready"}')
+  dblm.set(db, 'c/active/stock=10', '{"status":"ready"}')
+  dblm.set(db, 'd/active/stock=40', '{"status":"idle"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  q = '$.status = "ready"'
+  tags = 'stock exists AND active = true'
+  found = dblm.find(db, tags, q, 10, 0)
+  list.len(found) == 2
+  first = list.get(found, 0)
+  first.key == 'a/active/stock=20/stock=25'
+  second = list.get(found, 1)
+  second.key == 'c/active/stock=10'
+  dblm.count(db, tags, q) == 2
+
+  analysis = dblm.explainAnalyze(db, '*', q, tags)
+  analysis.actualCount == 2
+
+  # Unsupported sibling predicates remain correct through the complete AST
+  # recheck while the positive atom still supplies a safe candidate superset.
+  mixed = 'stock exists AND NOT active = false'
+  mixed_found = dblm.find(db, mixed, q, 10, 0)
+  list.len(mixed_found) == 2
+  dblm.count(db, mixed, q) == 2
+
+  dblm.close(db)
+  io.outln('dblm-keytag-and-json-cursor-filter-ok')
+  OK

@@ -308,16 +308,21 @@ int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
                                   uint64_t *out_count, uint64_t *out_cursor_reads,
                                   uint64_t *out_merge_steps, char *err, size_t err_sz,
                                   int *out_lmdb_code);
-/* Stage955: intersect one exact String Key Tag posting stream with one or
- * more JSON equality posting lists using cursor membership probes. The Key
- * Tag must be a String equality atom; unsupported/not-READY returns 1. */
-int flat_dblm_keytag_intersect_indexes(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
-                                       const char *field, const char *string_value,
-                                       const FlatDblmIndexScan *scans, size_t scan_count,
-                                       FlatDblmIndexLookupCallback callback, void *user,
-                                       uint64_t *out_count, uint64_t *out_tag_reads,
-                                       uint64_t *out_index_probes, char *err, size_t err_sz,
-                                       int *out_lmdb_code);
+/* Stage956: merge all READY Key Tags posting streams matching one positive
+ * typed atom, then probe each unique primary key against JSON equality indexes.
+ * kind: 0=exists, 1=boolean true, 2=integer comparison/BETWEEN, 3=string equality.
+ * compare uses FlatDblmKeyQueryCompare; value 6 denotes inclusive BETWEEN.
+ * Returns 1 for unsupported/not-READY/too many tag streams (safe fallback). */
+int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                            const char *field, int kind, int compare,
+                                            int64_t integer_value, int64_t integer_upper,
+                                            const char *string_value,
+                                            const FlatDblmIndexScan *scans, size_t scan_count,
+                                            FlatDblmIndexLookupCallback callback, void *user,
+                                            uint64_t *out_count, uint64_t *out_tag_reads,
+                                            uint64_t *out_unique_candidates,
+                                            uint64_t *out_index_probes, char *err, size_t err_sz,
+                                            int *out_lmdb_code);
 int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                                const FlatDblmIndexScan *left,
                                const FlatDblmIndexScan *right,

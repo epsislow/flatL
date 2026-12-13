@@ -1,0 +1,96 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=20/stock=25', '{"status":"ready"}')
+  dblm.set(db, 'b/active/stock=30', '{"status":"idle"}')
+  dblm.set(db, 'c/stock=10', '{"status":"ready"}')
+  dblm.set(db, 'd/active/stock=40', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  q = '$.status = "ready"'
+  found = dblm.find(db, 'stock exists', q, 10, 0)
+  list.len(found) == 3
+  first = list.get(found, 0)
+  first.key == 'a/active/stock=20/stock=25'
+  second = list.get(found, 1)
+  second.key == 'c/stock=10'
+  third = list.get(found, 2)
+  third.key == 'd/active/stock=40'
+  dblm.count(db, 'stock exists', q) == 3
+
+  analysis = dblm.explainAnalyze(db, '*', q, 'stock exists')
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
+  analysis.actualCount == 3
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_probe'
+  operation.postingKeysRead == 5
+  operation.candidatesBefore == 4
+  operation.candidatesAfter == 3
+  operation.indexProbes == 4
+  operation.temporaryBytes == 0
+
+  ranged = dblm.find(db, 'stock between 20 and 30', q, 10, 0)
+  list.len(ranged) == 1
+  range_first = list.get(ranged, 0)
+  range_first.key == 'a/active/stock=20/stock=25'
+  dblm.count(db, 'stock between 20 and 30', q) == 1
+  range_analysis = dblm.explainAnalyze(db, '*', q, 'stock between 20 and 30')
+  range_analysis.plan == 'mixed_index_cursor_intersection'
+  range_analysis.actualCount == 1
+  range_operation = list.get(range_analysis.operations, 0)
+  range_operation.postingKeysRead == 3
+  range_operation.candidatesBefore == 2
+  range_operation.candidatesAfter == 1
+  range_operation.indexProbes == 2
+
+  greater = dblm.find(db, 'stock >= 25', q, 10, 0)
+  list.len(greater) == 2
+  greater_first = list.get(greater, 0)
+  greater_first.key == 'a/active/stock=20/stock=25'
+  greater_second = list.get(greater, 1)
+  greater_second.key == 'd/active/stock=40'
+  dblm.count(db, 'stock >= 25', q) == 2
+  greater_analysis = dblm.explainAnalyze(db, '*', q, 'stock >= 25')
+  greater_analysis.plan == 'mixed_index_cursor_intersection'
+  greater_analysis.actualCount == 2
+  greater_operation = list.get(greater_analysis.operations, 0)
+  greater_operation.postingKeysRead == 3
+  greater_operation.candidatesBefore == 3
+  greater_operation.candidatesAfter == 2
+
+  active = dblm.find(db, 'active = true', q, 10, 0)
+  list.len(active) == 2
+  active_first = list.get(active, 0)
+  active_first.key == 'a/active/stock=20/stock=25'
+  active_second = list.get(active, 1)
+  active_second.key == 'd/active/stock=40'
+  active_analysis = dblm.explainAnalyze(db, '*', q, 'active = true')
+  active_analysis.plan == 'mixed_index_cursor_intersection'
+  active_analysis.actualCount == 2
+  active_operation = list.get(active_analysis.operations, 0)
+  active_operation.postingKeysRead == 3
+  active_operation.candidatesBefore == 3
+  active_operation.candidatesAfter == 2
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'e/stock=27', '{"status":"ready"}')
+  pending = dblm.find(tx, 'stock between 20 and 30', q, 10, 0)
+  list.len(pending) == 2
+  pending_first = list.get(pending, 0)
+  pending_first.key == 'a/active/stock=20/stock=25'
+  pending_second = list.get(pending, 1)
+  pending_second.key == 'e/stock=27'
+  dblm.count(tx, 'stock between 20 and 30', q) == 2
+  dblm.count(db, 'stock between 20 and 30', q) == 1
+  dblm.abort(tx)
+  dblm.count(db, 'stock between 20 and 30', q) == 1
+
+  dblm.close(db)
+  io.outln('dblm-keytag-multi-stream-json-cursor-merge-ok')
+  OK

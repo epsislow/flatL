@@ -6081,3 +6081,25 @@ Extended Stage953's two-cursor primitive to N-way merge for pure AND trees of RE
 - GCC strict syntax validation: PASS (`-Wall -Wextra -Werror`, with the pre-existing vendored warning suppressed).
 - Documentation generation: PASS (`make gen_doc_site`, 89 sections).
 - Emscripten/WASM build and runtime were not run because `emcc` is unavailable in this environment.
+
+
+### Stage956 — DBLM Key Tags Multi-Way JSON Cursor Merge
+
+Extended Stage955's direct mixed-index cursor path to positive Key Tags atoms that resolve to multiple canonical tag IDs. `flat_dblm_keytag_intersect_indexes_atom()` enumerates matching tag records, opens one sorted DUPSORT posting cursor per ID, and merges the streams with a bounded min-heap. Primary keys appearing in multiple matching tag streams are deduplicated before JSON membership checks. Each unique candidate is probed against all READY JSON equality-index cursors with `MDB_GET_BOTH` in the same LMDB snapshot; primary values are fetched only for final intersections. Supported standalone atoms are `field exists`, Boolean true, positive Integer comparisons, inclusive Integer BETWEEN, and String exact equality. Boolean false, `!=`, NOT, OR, compound Key Tags expressions, and JSON plans other than pure AND equality-index leaves retain the existing safe planner/fallback paths. The merge is capped at 256 tag streams; candidate and memory budgets remain enforced by the existing collector. `explainAnalyze()` reports posting entries read, unique Key Tags candidates before JSON filtering, survivors, JSON index probes, and zero temporary candidate bytes. Case #167 covers multiple tag IDs, duplicate primary keys across streams, exists, Boolean true, Integer BETWEEN/comparison predicates, ordering, find/count/explain, and explicit transaction visibility/abort.
+
+### Stage956 validation results
+
+- DBLM suite: PASS 166/166 available cases (`1–77`: 76/76; `78`: 1/1; `79–167`: 89/89). Case #6 is absent.
+- New case #167: PASS; multi-stream heap merge, deduplication, exists, integer BETWEEN and comparison, plus explicit transaction commit/abort visibility.
+- Stage955 regression cases #158, #165 and #166: PASS.
+- Native Clang build: PASS; existing vendored LMDB warning at `mdb.c:6583` (`unused parameter excl`).
+- Strict GCC syntax validation: PASS (`-Wall -Wextra -Werror`, DBLM runtime and native module).
+- Documentation generation: PASS (`make gen_doc_site`, 89 sections).
+- Emscripten/WASM build and runtime were not run because `emcc` is unavailable in this environment.
+
+
+### Stage957 — DBLM Multi-Atom Key Tags Cursor Candidate Filtering
+
+Stage957 extends the direct Key Tags + JSON equality-cursor path to selected compound `AND` expressions. A bounded AST walk selects one positive indexable atom as a safe candidate superset; a new callback parses each candidate primary key and evaluates the complete Key Tags AST before collection. This enables direct cursor probing for compounds such as `stock exists AND active = true` without weakening exact semantics. The existing Stage952 multi-String-atom streaming executor remains in place for compound trees whose selected seed is String equality. This is not yet a full N-way intersection of every Key Tags atom's posting streams; non-indexable siblings are residual AST checks.
+
+Validation: Native Clang build PASS; DBLM tests PASS 167/167 available cases (#6 absent), in bounded ranges; Emscripten/WASM not run because `emcc` is unavailable. Case #168 covers multi-atom AND filtering and a NOT sibling. Case #161 retains the Stage952 multi-String streaming path and now uses valid FlatL intermediate-variable property access.

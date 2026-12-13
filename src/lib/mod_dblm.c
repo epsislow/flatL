@@ -2221,10 +2221,60 @@ done:
     return rc;
 }
 
-/* Stage955 direct path: a single exact String Key Tag predicate is streamed
- * from its posting cursor; every posting is probed against all JSON equality
- * cursors. Only the final intersection is retained for the existing query
- * executor. More complex Key Tag expressions keep the Stage952 path. */
+typedef struct DblmKeyTagCursorFilter {
+    DblmQueryCandidateSet *result;
+    const FlatDblmKeyQuery *query;
+    FlatNativeCtx *ctx;
+} DblmKeyTagCursorFilter;
+
+static int dblm_query_keytag_pick_positive(const FlatDblmKeyQuery *query, int node_id,
+        unsigned depth, const FlatDblmKeyQueryNode **picked) {
+    const FlatDblmKeyQueryNode *node;
+    if (!query || node_id < 0 || (size_t)node_id >= query->count || depth > 64) return 0;
+    node = &query->nodes[node_id];
+    if (node->kind == FLAT_DBLM_KQ_AND) {
+        if (dblm_query_keytag_pick_positive(query, node->left, depth + 1, picked)) return 1;
+        return dblm_query_keytag_pick_positive(query, node->right, depth + 1, picked);
+    }
+    if (node->kind == FLAT_DBLM_KQ_EXISTS ||
+        (node->kind == FLAT_DBLM_KQ_BOOL && node->compare == FLAT_DBLM_KQ_EQ && node->boolean_value) ||
+        (node->kind == FLAT_DBLM_KQ_INT_CMP && node->compare != FLAT_DBLM_KQ_NE) ||
+        node->kind == FLAT_DBLM_KQ_INT_BETWEEN ||
+        (node->kind == FLAT_DBLM_KQ_STRING_CMP && node->compare == FLAT_DBLM_KQ_EQ)) {
+        *picked = node; return 1;
+    }
+    return 0;
+}
+
+/* A positive atom from an AND tree supplies a safe cursor candidate superset.
+ * Re-evaluate the complete AST before accepting a candidate, so additional
+ * atoms (including non-indexable ones) retain exact AND semantics. */
+static int dblm_query_keytag_cursor_filter_callback(const void *key, size_t key_len,
+        const void *value, size_t value_len, void *user) {
+    DblmKeyTagCursorFilter *filter = (DblmKeyTagCursorFilter *)user;
+    FlatDblmKeySegments segments;
+    char err[160] = {0};
+    int matched = 0, rc;
+    if (!filter || !filter->result || !filter->query) return -1;
+    if (flat_dblm_key_segments_parse((const char *)key, key_len, &segments, err, sizeof(err)) != 0) {
+        snprintf(filter->ctx->panic_detail, sizeof(filter->ctx->panic_detail), "%.63s",
+                 err[0] ? err : "dblm.key_tag.invalid");
+        return -1;
+    }
+    rc = flat_dblm_key_query_match(filter->query, &segments, &matched, err, sizeof(err));
+    flat_dblm_key_segments_destroy(&segments);
+    if (rc != 0) {
+        snprintf(filter->ctx->panic_detail, sizeof(filter->ctx->panic_detail), "%.63s",
+                 err[0] ? err : "dblm.key_tag.match_failed");
+        return -1;
+    }
+    return matched ? dblm_query_candidate_callback(key, key_len, value, value_len, filter->result) : 0;
+}
+
+/* Stage956 direct path: merge the posting streams for one positive Key Tags
+ * atom, including atoms that match many canonical tag IDs, then probe JSON
+ * equality cursors. Boolean false, !=, NOT and compound Key Tags trees retain
+ * the Stage952/Stage955 correctness-first paths. */
 static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id,
         const void *json_query, const FlatDblmKeyQuery *key_query,
         size_t max_candidates, size_t max_bytes, DblmQueryCandidateSet *result,
@@ -2235,15 +2285,34 @@ static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id
     FlatDblmIndexScan scans[FLAT_DBLM_MAX_INDEXES];
     size_t def_count = 0, leaf_count = 0, i;
     int root_slot = -1, rc = 0, code = 0;
-    uint64_t emitted = 0, direct_tag_reads = 0, direct_index_probes = 0;
+    uint64_t emitted = 0, direct_tag_reads = 0, direct_unique = 0, direct_index_probes = 0;
+    DblmKeyTagCursorFilter filter;
+    int atom_kind = -1, compare = 0;
+    int64_t integer_value = 0, integer_upper = 0;
+    const char *string_value = NULL;
     char err[128] = {0};
     const FlatDblmKeyQueryNode *atom;
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(result, 0, sizeof(*result));
     if (!key_query || key_query->root < 0 || (size_t)key_query->root >= key_query->count || !json_query) return 0;
-    atom = &key_query->nodes[key_query->root];
-    if (atom->kind != FLAT_DBLM_KQ_STRING_CMP || atom->compare != FLAT_DBLM_KQ_EQ ||
-        !atom->field || !atom->string_value) return 0;
+    atom = NULL;
+    if (!dblm_query_keytag_pick_positive(key_query, key_query->root, 0, &atom) ||
+        !atom || !atom->field || !atom->field[0]) return 0;
+    /* Preserve Stage952's multi-atom string-posting merge. The new complete-AST
+     * cursor filter is enabled for AND trees seeded by non-string atoms; a
+     * string atom in a compound tree keeps the established streaming executor. */
+    if (key_query->nodes[key_query->root].kind == FLAT_DBLM_KQ_AND &&
+        atom->kind == FLAT_DBLM_KQ_STRING_CMP) return 0;
+    if (atom->kind == FLAT_DBLM_KQ_EXISTS) atom_kind = 0;
+    else if (atom->kind == FLAT_DBLM_KQ_BOOL && atom->compare == FLAT_DBLM_KQ_EQ && atom->boolean_value) atom_kind = 1;
+    else if (atom->kind == FLAT_DBLM_KQ_INT_CMP && atom->compare != FLAT_DBLM_KQ_NE) {
+        atom_kind = 2; compare = (int)atom->compare; integer_value = atom->integer_value;
+    } else if (atom->kind == FLAT_DBLM_KQ_INT_BETWEEN) {
+        atom_kind = 2; compare = 6; integer_value = atom->integer_value; integer_upper = atom->integer_upper;
+    } else if (atom->kind == FLAT_DBLM_KQ_STRING_CMP && atom->compare == FLAT_DBLM_KQ_EQ) {
+        atom_kind = 3; string_value = atom->string_value;
+    }
+    if (atom_kind < 0) return 0;
     if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
             FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
             sizeof(ctx->panic_detail), &code) != 0) return -1;
@@ -2262,9 +2331,11 @@ static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id
     result->max_candidates = max_candidates;
     result->max_bytes = max_bytes;
     result->collect = 1;
-    rc = flat_dblm_keytag_intersect_indexes(ctx->dblm, tx_id, dblm_task_id(ctx),
-            atom->field, atom->string_value, scans, leaf_count,
-            dblm_query_candidate_callback, result, &emitted, &direct_tag_reads, &direct_index_probes,
+    filter.result = result; filter.query = key_query; filter.ctx = ctx;
+    rc = flat_dblm_keytag_intersect_indexes_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
+            atom->field, atom_kind, compare, integer_value, integer_upper, string_value,
+            scans, leaf_count, dblm_query_keytag_cursor_filter_callback, &filter, &emitted,
+            &direct_tag_reads, &direct_unique, &direct_index_probes,
             err, sizeof(err), &code);
     result->collect = 0;
     if (result->failed) {
@@ -2282,7 +2353,7 @@ static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id
     result->intersection_strategy = 4;
     result->stream_postings_read = direct_tag_reads;
     result->stream_index_probes = direct_index_probes;
-    result->stream_candidates_before = (size_t)direct_tag_reads;
+    result->stream_candidates_before = (size_t)direct_unique;
     result->stream_candidates_after = result->count;
     result->stream_temporary_bytes = 0;
     if (tag_reads) *tag_reads = direct_tag_reads;

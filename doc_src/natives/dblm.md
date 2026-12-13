@@ -489,10 +489,31 @@ to the operation. The `indexes` entry for Key Tags reports `estimateKnown = fals
 because its full posting cardinality is intentionally not enumerated; the
 JSON candidate count remains known. The posting cursor stops as soon as all
 current candidates have been marked, including across multiple matching tag
-IDs. OR, NOT, unsupported predicates, and
-budget/readiness cases retain the Stage950/951 bounded materialization and
-fallback strategies. All paths preserve primary-key order and complete
-residual predicate verification. Runnable examples:
+IDs. Stage956 adds a direct cursor path for a standalone positive Key Tags atom
+that can match multiple canonical tag IDs (`field exists`, Boolean true,
+positive Integer comparisons, inclusive Integer `between`, or String exact
+equality). It merges the sorted posting streams with a bounded min-heap,
+deduplicates primary keys, and probes each unique key against READY JSON
+equality-index cursors using `MDB_GET_BOTH`. The merge is bounded to 256 tag
+streams; exceeding that bound uses the existing safe fallback. The operation
+continues to report `strategy = "keytag_json_cursor_probe"`; `postingKeysRead`
+counts consumed tag postings, `candidatesBefore` counts unique Key Tags keys
+before JSON filtering, `candidatesAfter` counts survivors, `indexProbes`
+counts JSON membership checks, and `temporaryBytes` is zero. Boolean false,
+`!=`, NOT, OR roots, and unsupported JSON plans retain the existing bounded
+materialization and scan fallback strategies. Stage957 extends this direct
+cursor path to selected compound Key Tags AND expressions: a positive
+indexable atom supplies a safe candidate superset, and every candidate is
+rechecked against the complete Key Tags AST before collection. This currently
+applies to AND trees seeded by `exists`, Boolean true, or positive Integer
+predicates. Compound AND trees seeded by String equality continue to use the
+Stage952 streaming executor, which processes their positive atoms one at a
+time against the bounded JSON candidate set. This is not yet a full
+cursor-to-cursor intersection of every Key Tags atom's posting streams; the
+complete AST recheck preserves exact semantics for sibling predicates.
+All paths preserve primary-key order and complete residual predicate
+verification.
+Runnable examples:
 `examples/dblm/26_key_tag_cost_explain.fl` and
 `examples/dblm/27_key_tag_json_cross_intersection.fl`. An
 operation not reached because execution fell back reports `-1` for `actualCount`.

@@ -4503,56 +4503,103 @@ fail_no_txn:
     return -1;
 }
 
-/* Stage955: stream an exact String Key Tag posting list and probe each key
- * against N JSON equality indexes with MDB_GET_BOTH. Exact String equality
- * resolves to one canonical tag ID, so its duplicate values are globally
- * ordered by primary key. This avoids both Key Tag and JSON candidate arrays. */
-int flat_dblm_keytag_intersect_indexes(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
-        const char *field, const char *string_value, const FlatDblmIndexScan *scans,
-        size_t scan_count, FlatDblmIndexLookupCallback callback, void *user,
-        uint64_t *out_count, uint64_t *out_tag_reads, uint64_t *out_index_probes,
+/* Stage956: a positive Key Tags atom can match several canonical tag IDs.
+ * Each ID owns a DUPSORT posting stream ordered by primary key. Merge those
+ * streams with a bounded min-heap, deduplicate keys that carry multiple tags
+ * for the same field, then probe each unique key against JSON equality indexes. */
+#define FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS 256u
+
+typedef struct DblmKeyTagPostingStream {
+    MDB_cursor *cursor;
+    unsigned char id_bytes[8];
+    MDB_val key;
+    MDB_val value;
+} DblmKeyTagPostingStream;
+
+static int dblm_keytag_stream_key_compare(const DblmKeyTagPostingStream *a,
+                                          const DblmKeyTagPostingStream *b) {
+    size_t n = a->value.mv_size < b->value.mv_size ? a->value.mv_size : b->value.mv_size;
+    int cmp = n ? memcmp(a->value.mv_data, b->value.mv_data, n) : 0;
+    if (cmp) return cmp;
+    return a->value.mv_size < b->value.mv_size ? -1 :
+           a->value.mv_size > b->value.mv_size ? 1 : 0;
+}
+
+static void dblm_keytag_heap_push(size_t *heap, size_t *heap_count,
+                                  size_t stream_index,
+                                  DblmKeyTagPostingStream *streams) {
+    size_t at = (*heap_count)++;
+    while (at) {
+        size_t parent = (at - 1u) / 2u;
+        if (dblm_keytag_stream_key_compare(&streams[heap[parent]], &streams[stream_index]) <= 0) break;
+        heap[at] = heap[parent]; at = parent;
+    }
+    heap[at] = stream_index;
+}
+
+static size_t dblm_keytag_heap_pop(size_t *heap, size_t *heap_count,
+                                   DblmKeyTagPostingStream *streams) {
+    size_t result = heap[0], last = heap[--(*heap_count)], at = 0;
+    if (*heap_count) {
+        while (1) {
+            size_t left = at * 2u + 1u, right = left + 1u, child;
+            if (left >= *heap_count) break;
+            child = left;
+            if (right < *heap_count &&
+                dblm_keytag_stream_key_compare(&streams[heap[right]], &streams[heap[left]]) < 0)
+                child = right;
+            if (dblm_keytag_stream_key_compare(&streams[last], &streams[heap[child]]) <= 0) break;
+            heap[at] = heap[child]; at = child;
+        }
+        heap[at] = last;
+    }
+    return result;
+}
+
+int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+        const char *field, int kind, int compare, int64_t integer_value, int64_t integer_upper,
+        const char *string_value, const FlatDblmIndexScan *scans, size_t scan_count,
+        FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
+        uint64_t *out_tag_reads, uint64_t *out_unique_candidates, uint64_t *out_index_probes,
         char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *g = NULL;
     MDB_txn *txn = NULL;
-    MDB_cursor *tag_cursor = NULL;
+    MDB_cursor *records = NULL;
     MDB_cursor **index_cursors = NULL;
     MDB_dbi *index_dbis = NULL;
-    MDB_val tag_key, primary_key, primary_value;
-    FlatDblmKeyTag tag;
+    DblmKeyTagPostingStream *streams = NULL;
+    size_t *heap = NULL;
+    size_t stream_count = 0, heap_count = 0, i;
+    MDB_val k, v, primary_value;
     DblmKeyTagBackfillMeta meta;
-    unsigned char *canonical = NULL;
-    size_t canonical_len = 0, i;
-    uint64_t tag_id = 0, count = 0, tag_reads = 0, probes = 0;
+    uint64_t count = 0, tag_reads = 0, unique_candidates = 0, probes = 0;
     int explicit_txn = 0, found = 0, rc = 0;
     if (out_count) *out_count = 0;
     if (out_tag_reads) *out_tag_reads = 0;
+    if (out_unique_candidates) *out_unique_candidates = 0;
     if (out_index_probes) *out_index_probes = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
-    if (!rt || !field || !field[0] || !string_value || !scans ||
-        scan_count == 0 || scan_count > FLAT_DBLM_MAX_INDEXES || !callback || !out_count) {
+    if (!rt || !field || !field[0] || !callback || !out_count ||
+        !scans || !scan_count || scan_count > FLAT_DBLM_MAX_INDEXES ||
+        kind < 0 || kind > 3 || (kind == 3 && !string_value)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.args");
         return -1;
-    }
-    memset(&tag, 0, sizeof(tag));
-    tag.kind = FLAT_DBLM_TAG_STRING; tag.field = (char *)field;
-    tag.string_value = (char *)string_value;
-    if (dblm_keytag_encode(&tag, &canonical, &canonical_len) != 0) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.encode");
-        return -1;
-    }
-    index_cursors = (MDB_cursor **)calloc(scan_count, sizeof(*index_cursors));
-    index_dbis = (MDB_dbi *)calloc(scan_count, sizeof(*index_dbis));
-    if (!index_cursors || !index_dbis) {
-        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.memory");
-        goto fail_no_txn;
     }
     for (i = 0; i < scan_count; ++i) {
         if (!scans[i].name || !dblm_index_name_valid(scans[i].name, scans[i].name_len) ||
             !scans[i].index_key || !scans[i].index_key_len ||
             (scans[i].path_len && !scans[i].path)) {
             if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.args");
-            goto fail_no_txn;
+            return -1;
         }
+    }
+    index_cursors = (MDB_cursor **)calloc(scan_count, sizeof(*index_cursors));
+    index_dbis = (MDB_dbi *)calloc(scan_count, sizeof(*index_dbis));
+    streams = (DblmKeyTagPostingStream *)calloc(FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS, sizeof(*streams));
+    heap = (size_t *)malloc(FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS * sizeof(*heap));
+    if (!index_cursors || !index_dbis || !streams || !heap) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.memory");
+        goto fail_no_txn;
     }
     if (dblm_resolve(rt, id, task_id, 0, &g, &txn, &explicit_txn, err, err_sz) != 0 ||
         !explicit_txn || !txn) {
@@ -4563,13 +4610,37 @@ int flat_dblm_keytag_intersect_indexes(FlatDblmRuntime *rt, uint32_t id, uint64_
     rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) { rc = 1; goto done; }
-    {
-        unsigned char hash[16];
-        dblm_keytag_hash(canonical, canonical_len, hash);
-        rc = dblm_keytag_find_id(txn, g, canonical, canonical_len, hash, &tag_id, &found);
-        if (rc != 0) goto fail;
+
+    /* Resolve every canonical tag ID matching the typed atom. More than the
+     * bounded stream cap is a planner fallback, never a partial intersection. */
+    rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(records, &k, &v, MDB_FIRST);
+    while (rc == 0) {
+        if (k.mv_size != 8u) { rc = MDB_BAD_VALSIZE; goto fail; }
+        if (dblm_keytag_atom_match((const unsigned char *)v.mv_data, v.mv_size,
+                field, kind, compare, integer_value, integer_upper, string_value)) {
+            DblmKeyTagPostingStream *stream;
+            if (stream_count >= FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS) { rc = 1; goto done; }
+            stream = &streams[stream_count];
+            memcpy(stream->id_bytes, k.mv_data, sizeof(stream->id_bytes));
+            stream->key.mv_data = stream->id_bytes; stream->key.mv_size = sizeof(stream->id_bytes);
+            rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &stream->cursor);
+            if (rc != 0) goto fail;
+            stream_count++; /* include it in cleanup even if positioning fails */
+            rc = mdb_cursor_get(stream->cursor, &stream->key, &stream->value, MDB_SET);
+            if (rc == MDB_NOTFOUND) {
+                mdb_cursor_close(stream->cursor); stream->cursor = NULL; rc = 0;
+            } else if (rc != 0) goto fail;
+            else dblm_keytag_heap_push(heap, &heap_count, stream_count - 1u, streams);
+        }
+        rc = mdb_cursor_get(records, &k, &v, MDB_NEXT);
     }
-    if (!found) { rc = 0; goto done; }
+    if (rc == MDB_NOTFOUND) rc = 0;
+    if (rc != 0) goto fail;
+    mdb_cursor_close(records); records = NULL;
+    if (!heap_count) { rc = 0; goto done; }
+
     for (i = 0; i < scan_count; ++i) {
         FlatDblmIndexDef def;
         MDB_val ck, cv;
@@ -4588,59 +4659,79 @@ int flat_dblm_keytag_intersect_indexes(FlatDblmRuntime *rt, uint32_t id, uint64_
         rc = mdb_cursor_open(txn, index_dbis[i], &index_cursors[i]);
         if (rc != 0) goto fail;
     }
-    rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &tag_cursor);
-    if (rc != 0) goto fail;
-    {
-        unsigned char id_bytes[8];
-        dblm_keytag_u64_encode(tag_id, id_bytes);
-        tag_key.mv_data = id_bytes; tag_key.mv_size = sizeof(id_bytes);
-    }
-    rc = mdb_cursor_get(tag_cursor, &tag_key, &primary_key, MDB_SET);
-    if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
-    if (rc != 0) goto fail;
-    for (;;) {
-        int matches = 1;
+
+    while (heap_count) {
+        size_t first = dblm_keytag_heap_pop(heap, &heap_count, streams);
+        unsigned char *candidate_key;
+        size_t candidate_len = streams[first].value.mv_size;
+        int matches = 1, stop = 0;
+        candidate_key = (unsigned char *)malloc(candidate_len ? candidate_len : 1u);
+        if (!candidate_key) { rc = ENOMEM; goto fail; }
+        if (candidate_len) memcpy(candidate_key, streams[first].value.mv_data, candidate_len);
         tag_reads++;
+
+        /* Advance every stream currently at this primary key. This both
+         * deduplicates keys with multiple matching tags and restores heap order. */
+        for (;;) {
+            size_t current = first;
+            rc = mdb_cursor_get(streams[current].cursor, &streams[current].key,
+                                &streams[current].value, MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) {
+                rc = 0;
+                mdb_cursor_close(streams[current].cursor); streams[current].cursor = NULL;
+            } else if (rc != 0) { free(candidate_key); goto fail; }
+            else dblm_keytag_heap_push(heap, &heap_count, current, streams);
+
+            if (!heap_count || streams[heap[0]].value.mv_size != candidate_len ||
+                (candidate_len && memcmp(streams[heap[0]].value.mv_data, candidate_key, candidate_len) != 0))
+                break;
+            first = dblm_keytag_heap_pop(heap, &heap_count, streams);
+            tag_reads++;
+        }
+        unique_candidates++;
         for (i = 0; i < scan_count; ++i) {
             MDB_val ik, iv;
             ik.mv_data = (void *)scans[i].index_key; ik.mv_size = scans[i].index_key_len;
-            iv = primary_key;
+            iv.mv_data = candidate_key; iv.mv_size = candidate_len;
             probes++;
             rc = mdb_cursor_get(index_cursors[i], &ik, &iv, MDB_GET_BOTH);
             if (rc == MDB_NOTFOUND) { rc = 0; matches = 0; break; }
-            if (rc != 0) goto fail;
+            if (rc != 0) { free(candidate_key); goto fail; }
         }
         if (matches) {
-            rc = mdb_get(txn, g->dbi, &primary_key, &primary_value);
+            MDB_val pk; pk.mv_data = candidate_key; pk.mv_size = candidate_len;
+            rc = mdb_get(txn, g->dbi, &pk, &primary_value);
             if (rc == MDB_NOTFOUND) rc = 0;
-            else if (rc != 0) goto fail;
+            else if (rc != 0) { free(candidate_key); goto fail; }
             else {
-                int cb = callback(primary_key.mv_data, primary_key.mv_size,
+                int cb = callback(candidate_key, candidate_len,
                                   primary_value.mv_data, primary_value.mv_size, user);
-                if (cb < 0) { rc = -1; if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.callback"); goto fail; }
+                if (cb < 0) { free(candidate_key); rc = -1; if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.callback"); goto fail; }
                 count++;
-                if (cb > 0) break;
+                if (cb > 0) stop = 1;
             }
         }
-        rc = mdb_cursor_get(tag_cursor, &tag_key, &primary_key, MDB_NEXT_DUP);
-        if (rc == MDB_NOTFOUND) { rc = 0; break; }
-        if (rc != 0) goto fail;
+        free(candidate_key);
+        if (stop) break;
     }
+    rc = 0;
     goto done;
 fail:
     if (out_lmdb_code) *out_lmdb_code = rc;
     if (rc > 0) dblm_error(err, err_sz, "keyTagIntersect", rc);
     else if (rc < 0 && err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTagIntersect.failed");
 done:
-    if (tag_cursor) mdb_cursor_close(tag_cursor);
+    if (records) mdb_cursor_close(records);
+    if (streams) for (i = 0; i < stream_count; ++i) if (streams[i].cursor) mdb_cursor_close(streams[i].cursor);
     if (index_cursors) for (i = 0; i < scan_count; ++i) if (index_cursors[i]) mdb_cursor_close(index_cursors[i]);
-    free(index_cursors); free(index_dbis); free(canonical);
+    free(index_cursors); free(index_dbis); free(streams); free(heap);
     if (out_count) *out_count = count;
     if (out_tag_reads) *out_tag_reads = tag_reads;
+    if (out_unique_candidates) *out_unique_candidates = unique_candidates;
     if (out_index_probes) *out_index_probes = probes;
     return rc;
 fail_no_txn:
-    free(index_cursors); free(index_dbis); free(canonical);
+    free(index_cursors); free(index_dbis); free(streams); free(heap);
     return -1;
 }
 

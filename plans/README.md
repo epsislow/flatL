@@ -481,3 +481,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage953 — DBLM cursor-to-cursor streaming intersection](stage953-dblm-cursor-to-cursor-streaming-intersection.md): merges two READY JSON equality-index posting cursors directly in one LMDB snapshot, avoiding candidate arrays and bypassing the candidate-count budget for a two-leaf AND plan.
 
 - [Stage954 — DBLM Multi-Way Cursor Merge](stage954-dblm-multiway-cursor-merge.md): extends Stage953 to pure AND plans with three or more READY JSON equality indexes, using one LMDB posting cursor per input and reporting per-cursor reads plus merge steps.
+
+- [Stage956 — DBLM Key Tags multi-way JSON cursor merge](stage956-dblm-keytag-multiway-json-cursor-merge.md): merges the sorted posting streams for a positive typed Key Tags atom across multiple canonical tag IDs, deduplicates primary keys, and probes READY JSON equality cursors without materializing candidate sets.
+
+- [Stage957 — DBLM multi-atom Key Tags cursor candidate filtering](stage957-dblm-multi-atom-keytag-cursor-filter.md): uses a positive atom from selected compound AND expressions as a safe Key Tags cursor seed, then rechecks the complete AST before collection; preserves the existing multi-String-atom streaming path and safe fallbacks.
