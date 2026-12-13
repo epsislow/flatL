@@ -1,0 +1,11 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  dblm.get(db, 'u/1') == '{"name":"short"}'
+  hits = dblm.indexLookup(db, 'by_name', 'short')
+  list.len(hits) == 1
+  list.get(hits, 0) == 'u/1'
+  io.outln('dblm-index-write-oversized-atomic-ok')
+  dblm.close(db)
+  OK

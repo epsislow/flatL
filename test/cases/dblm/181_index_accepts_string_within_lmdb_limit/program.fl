@@ -1,0 +1,15 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  long = str.repeat('x', 600)
+  str.concat('{"name":"', long, '"}') -> payload
+  dblm.set(db, 'u/1', payload)
+  dblm.indexDefine(db, 'by_name', 'name')
+  dblm.indexBuild(db, 'by_name')
+  hits = dblm.indexLookup(db, 'by_name', long)
+  list.len(hits) == 1
+  list.get(hits, 0) == 'u/1'
+  io.outln('dblm-index-600-byte-string-ok')
+  dblm.close(db)
+  OK

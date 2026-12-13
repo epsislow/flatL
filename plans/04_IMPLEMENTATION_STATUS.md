@@ -6137,3 +6137,20 @@ Validation: Native Clang `make all` PASS; DBLM tests available in the uploaded a
 ## Stage962 — DBLM Key Tags dictionary prune
 
 Added `dblm.keyTagPrune(dbOrWriteTransaction)`. It atomically removes posting entries whose primary/tag record is missing, canonical dictionary records with no remaining postings, and stale hash mappings whose tag ID is absent or whose canonical bytes do not hash to the stored key. Returns `dictionaryRecordsRemoved`, `hashEntriesRemoved`, and `orphanPostingsRemoved`. Database handles use one owned write transaction; explicit write transactions retain ownership of commit/abort. Read-only transactions and Key Tags mode 0 are rejected. No schema, tag-ID, encoding, or READY/backfill metadata changes are made. The sweep is idempotent but scans all three Key Tags DBIs and holds the LMDB writer slot for its duration; use it as explicit maintenance rather than on the hot path. DBLM case #173 covers unused dictionary pruning, exact hash cleanup, idempotence, and explicit transaction abort. Validation: Native Clang build PASS; DBLM suite 172/172 available tests PASS (case #6 is absent from this archive snapshot; the project owner confirms it passes locally); GCC strict syntax PASS; `make gen_doc_site` PASS (89 sections). WASM/Emscripten was not rebuilt in this environment because `emcc` is unavailable; the project owner should confirm this exact stage on their WASM build.
+
+### Stage965 — DBLM JSON Index Long Values
+
+Stage965 makes JSON scalar-index string-key handling respect the actual LMDB environment limit returned by `mdb_env_get_maxkeysize()`. The encoded STRING key includes its one-byte type tag, so the string payload must fit with that tag inside the LMDB key-size ceiling. Oversized values are rejected with the stable diagnostic `dblm.index.value_too_long`; they are never truncated or silently omitted from a READY index.
+
+The check is applied during scalar extraction for ordinary writes, initial index backfill, online rebuild scan/replay, and index integrity checks. A rejected `dblm.set` is detected before any index posting, rebuild journal, Key Tags posting, or primary-record mutation. A failed initial `indexBuild` aborts its write transaction and leaves the definition not READY. An online rebuild encountering an oversized value remains BUILDING until stopped or dropped. Public exact lookup keys and prefix/range lower seek bounds are checked before passing them to LMDB. Internal equality planning treats an over-limit key as impossible in a READY index (zero estimate/empty posting stream) or selects a correctness-preserving fallback for cursor intersections. The persistent catalog format and encoding of values within the LMDB limit are unchanged.
+
+Cases #176–180 cover initial-build rollback, indexed-write atomicity, exact lookup, prefix seek, and range lower-bound rejection. Case #181 confirms that a 600-byte value still indexes and looks up successfully when it fits the environment's actual limit. Cases #176 and #177 restart the VM after the expected failure and verify the persisted primary/index state.
+
+### Stage965 validation results
+
+- DBLM suite: PASS 180/180 available cases, executed in bounded ranges (#6 is absent from the Stage964 source archive). Ranges: #1–32 (31/31); #33–76 (44/44); #77 (1/1); #78 (1/1); #79–80 (2/2); #81–120 (40/40); #121–144 (24/24); #145–181 (37/37).
+- New cases #176–181: PASS 6/6. The failed-build test confirms the catalog definition remains not READY; the failed-write test confirms the previous primary value and index lookup remain intact.
+- Native Clang `flvm` build with DBLM enabled: PASS. The only build warning is the existing vendored LMDB unused-parameter warning at `mdb.c:6583`.
+- GCC strict syntax validation for `flat_dblm_runtime.c` and `mod_dblm.c` (`-Wall -Wextra -Werror`, with the existing LMDB unused-parameter warning suppressed): PASS.
+- Documentation generation: PASS (`make gen_doc_site`, 89 sections).
+- WASM/Emscripten build and runtime were not run because `emcc` is unavailable in this environment.

@@ -43,6 +43,7 @@
 #define FLAT_DBLM_REBUILD_META_V1_HEADER 31u
 #define FLAT_DBLM_REBUILD_META_HEADER 47u
 #define DBLM_ERR_REBUILD_JOURNAL_LIMIT (-10001)
+#define DBLM_ERR_INDEX_VALUE_TOO_LONG (-10002)
 #define FLAT_DBLM_REBUILD_PHASE_SCAN 1u
 #define FLAT_DBLM_REBUILD_PHASE_REPLAY 2u
 #define FLAT_DBLM_REBUILD_PHASE_VALIDATE 3u
@@ -1711,9 +1712,10 @@ fail_txn:
     if (!explicit_txn && txn) mdb_txn_abort(txn);
 fail:
     if (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT) { if (err && err_sz) snprintf(err, err_sz, "dblm.rebuild.journal_limit"); }
+    else if (rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long"); }
     else dblm_error(err, err_sz, "set", rc);
     if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
-    if (out_lmdb_code) *out_lmdb_code = rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT ? 0 : rc;
+    if (out_lmdb_code) *out_lmdb_code = (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT || rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) ? 0 : rc;
     return -1;
 }
 
@@ -3211,6 +3213,7 @@ static void dblm_index_keys_free(DblmExtractedKeys *set) {
 }
 
 static int dblm_index_encode_scalar(FlatStringPool *pool, const FlatValue *value,
+                                    size_t max_key_size,
                                     unsigned char **out, size_t *out_len) {
     unsigned char *encoded = NULL;
     *out = NULL; *out_len = 0;
@@ -3219,6 +3222,10 @@ static int dblm_index_encode_scalar(FlatStringPool *pool, const FlatValue *value
         if (value->tag == VAL_STR_INLINE) { bytes = value->u.ins.bytes; len = value->u.ins.len; }
         else bytes = flat_pool_read(pool, value->u.ref_id, &len);
         if (!bytes || len > SIZE_MAX - 1) return 0;
+        /* String keys carry a one-byte type tag. Reject values that cannot
+         * be represented by an LMDB key before any index/primary mutation. */
+        if (max_key_size == 0 || len >= max_key_size)
+            return DBLM_ERR_INDEX_VALUE_TOO_LONG;
         encoded = (unsigned char *)malloc(len + 1);
         if (!encoded) return -1;
         encoded[0] = 1; if (len) memcpy(encoded + 1, bytes, len); *out_len = len + 1;
@@ -3255,7 +3262,7 @@ static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_
 /* Extracts one posting for a scalar or one posting per distinct scalar list
  * element. Unsupported values are ignored; a resolved list may be empty. */
 static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, size_t json_len,
-                              DblmExtractedKeys *out) {
+                              size_t max_key_size, DblmExtractedKeys *out) {
     FlatStringPool *pool = NULL; FlatCollectionPool *coll = NULL;
     FlatValue value; char path[FLAT_DBLM_INDEX_PATH_MAX + 1], *part, *save = NULL;
     char *source = NULL;
@@ -3281,8 +3288,8 @@ static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, siz
          * into postings here: `$ = value` compares the whole root value. */
         if (value.tag != VAL_OBJECT && value.tag != VAL_LIST) {
             unsigned char *key = NULL; size_t key_len = 0;
-            int er = dblm_index_encode_scalar(pool, &value, &key, &key_len);
-            if (er < 0) rc = -1;
+            int er = dblm_index_encode_scalar(pool, &value, max_key_size, &key, &key_len);
+            if (er < 0) rc = er;
             else if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) rc = -1;
         }
         goto done;
@@ -3302,13 +3309,14 @@ static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, siz
             FlatValue item; unsigned char *key = NULL; size_t key_len = 0;
             int er;
             if (flat_list_get(coll, value.u.coll_id, (uint32_t)i, &item) != 0) continue;
-            er = dblm_index_encode_scalar(pool, &item, &key, &key_len);
-            if (er < 0 || (er > 0 && dblm_index_keys_add(out, key, key_len) != 0)) { rc = -1; goto done; }
+            er = dblm_index_encode_scalar(pool, &item, max_key_size, &key, &key_len);
+            if (er < 0) { rc = er; goto done; }
+            if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) { rc = -1; goto done; }
         }
     } else {
         unsigned char *key = NULL; size_t key_len = 0;
-        int er = dblm_index_encode_scalar(pool, &value, &key, &key_len);
-        if (er < 0) rc = -1;
+        int er = dblm_index_encode_scalar(pool, &value, max_key_size, &key, &key_len);
+        if (er < 0) rc = er;
         else if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) rc = -1;
     }
 done:
@@ -3418,8 +3426,16 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     if (rc != 0) return rc;
     rc = dblm_index_open_ready(global, txn, defs, count, dbis); if (rc != 0) return rc;
     for (i = 0; i < count; ++i) if (defs[i].ready) {
-        if (old_value && dblm_index_extract(&defs[i], old_value, old_len, &old_sets[i]) < 0) { rc = ENOMEM; goto done; }
-        if (new_value && dblm_index_extract(&defs[i], new_value, new_len, &new_sets[i]) < 0) { rc = ENOMEM; goto done; }
+        if (old_value) {
+            int er = dblm_index_extract(&defs[i], old_value, old_len,
+                                        (size_t)mdb_env_get_maxkeysize(global->env), &old_sets[i]);
+            if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
+        }
+        if (new_value) {
+            int er = dblm_index_extract(&defs[i], new_value, new_len,
+                                        (size_t)mdb_env_get_maxkeysize(global->env), &new_sets[i]);
+            if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
+        }
         if (defs[i].unique) for (j = 0; j < new_sets[i].count; ++j) {
             MDB_val k, existing; k.mv_data = new_sets[i].keys[j]; k.mv_size = new_sets[i].lens[j];
             rc = mdb_get(txn, dbis[i], &k, &existing);
@@ -3509,8 +3525,12 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
     while (rc == 0) {
         if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
             DblmExtractedKeys extracted; size_t ei;
-            int er = dblm_index_extract(&def, v.mv_data, v.mv_size, &extracted);
-            if (er < 0) { rc = ENOMEM; dblm_index_keys_free(&extracted); break; }
+            int er = dblm_index_extract(&def, v.mv_data, v.mv_size,
+                                        (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+            if (er < 0) {
+                rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM;
+                dblm_index_keys_free(&extracted); break;
+            }
             for (ei = 0; ei < extracted.count; ++ei) {
                 MDB_val ik, iv; ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei]; iv = k;
                 rc = mdb_put(txn, index_dbi, &ik, &iv, def.unique ? MDB_NOOVERWRITE : MDB_NODUPDATA);
@@ -3544,9 +3564,14 @@ fail:
     free(record);
     if (cursor) mdb_cursor_close(cursor);
     if (txn) mdb_txn_abort(txn);
-    dblm_error(err, err_sz, op, rc);
-    if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
-    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long");
+        if (out_lmdb_code) *out_lmdb_code = 0;
+    } else {
+        dblm_error(err, err_sz, op, rc);
+        if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    }
     return -1;
 }
 
@@ -3810,7 +3835,11 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
         while (rc == 0 && processed_now < batch_size) {
             if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
                 DblmExtractedKeys extracted; size_t ei;
-                if (dblm_index_extract(&def, v.mv_data, v.mv_size, &extracted) < 0) { rc = ENOMEM; break; }
+                {
+                    int er = dblm_index_extract(&def, v.mv_data, v.mv_size,
+                                                (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+                    if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; break; }
+                }
                 for (ei = 0; ei < extracted.count; ++ei) {
                     MDB_val ik, iv; ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei]; iv = k;
                     rc = mdb_put(txn, shadow, &ik, &iv, MDB_NODUPDATA);
@@ -3840,7 +3869,11 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
             old_rc = mdb_get(txn, source, &k, &old_source);
             if (old_rc == 0) {
                 DblmExtractedKeys old_keys; size_t ei;
-                if (dblm_index_extract(&def, old_source.mv_data, old_source.mv_size, &old_keys) < 0) { rc = ENOMEM; break; }
+                {
+                    int er = dblm_index_extract(&def, old_source.mv_data, old_source.mv_size,
+                                                (size_t)mdb_env_get_maxkeysize(global->env), &old_keys);
+                    if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; break; }
+                }
                 for (ei = 0; ei < old_keys.count; ++ei) {
                     rc = dblm_index_remove(txn, shadow, 0, old_keys.keys[ei], old_keys.lens[ei], k.mv_data, k.mv_size);
                     if (rc != 0) break;
@@ -3853,7 +3886,11 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
                 size_t new_len = v.mv_size - 1; unsigned char *new_copy = NULL;
                 DblmExtractedKeys new_keys; size_t ei;
                 if (new_len) { new_copy = (unsigned char *)malloc(new_len); if (!new_copy) { rc = ENOMEM; break; } memcpy(new_copy, (unsigned char *)v.mv_data + 1, new_len); }
-                if (dblm_index_extract(&def, new_copy, new_len, &new_keys) < 0) { free(new_copy); rc = ENOMEM; break; }
+                {
+                    int er = dblm_index_extract(&def, new_copy, new_len,
+                                                (size_t)mdb_env_get_maxkeysize(global->env), &new_keys);
+                    if (er < 0) { free(new_copy); rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; break; }
+                }
                 for (ei = 0; ei < new_keys.count; ++ei) {
                     MDB_val ik, iv; ik.mv_data = new_keys.keys[ei]; ik.mv_size = new_keys.lens[ei]; iv = k;
                     rc = mdb_put(txn, shadow, &ik, &iv, MDB_NODUPDATA);
@@ -3975,9 +4012,14 @@ fail:
     free(last_key);
     if (cursor) mdb_cursor_close(cursor);
     if (txn) mdb_txn_abort(txn);
-    dblm_error(err, err_sz, "indexRebuildStep", rc);
-    if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
-    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long");
+        if (out_lmdb_code) *out_lmdb_code = 0;
+    } else {
+        dblm_error(err, err_sz, "indexRebuildStep", rc);
+        if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    }
     return -1;
 }
 
@@ -4377,7 +4419,16 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (!dblm_is_catalog_key(pk.mv_data, pk.mv_size)) {
             DblmExtractedKeys extracted; size_t ei;
             out->checked_records++;
-            if (dblm_index_extract(&def, pv.mv_data, pv.mv_size, &extracted) < 0) { rc = ENOMEM; goto fail; }
+            {
+                int er = dblm_index_extract(&def, pv.mv_data, pv.mv_size,
+                                            (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+                if (er < 0) {
+                    if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
+                        snprintf(err, err_sz, "dblm.index.value_too_long");
+                    rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? 0 : ENOMEM;
+                    goto fail;
+                }
+            }
             for (ei = 0; ei < extracted.count; ++ei) {
                 int found = 0, irc;
                 out->expected_entries++;
@@ -4411,7 +4462,16 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             if (prc == MDB_NOTFOUND) out->orphan_entries++;
             else if (prc != 0) { rc = prc; goto fail; }
             else {
-                if (dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size, &expected) < 0) { rc = ENOMEM; goto fail; }
+                {
+                    int er = dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size,
+                                                (size_t)mdb_env_get_maxkeysize(global->env), &expected);
+                    if (er < 0) {
+                        if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
+                            snprintf(err, err_sz, "dblm.index.value_too_long");
+                        rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? 0 : ENOMEM;
+                        goto fail;
+                    }
+                }
                 for (ei = 0; ei < expected.count; ++ei)
                     if (expected.lens[ei] == ik.mv_size && memcmp(expected.keys[ei], ik.mv_data, ik.mv_size) == 0) { found = 1; break; }
                 if (!found) out->orphan_entries++;
@@ -4463,6 +4523,10 @@ int flat_dblm_index_estimate(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     }
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
+    if (index_key_len > (size_t)mdb_env_get_maxkeysize(global->env)) {
+        *out_count = 0;
+        return 0;
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
@@ -4549,6 +4613,11 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     }
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
+    if (index_key_len > (size_t)mdb_env_get_maxkeysize(global->env)) {
+        if (expected_path) return 0; /* no READY index can contain this key */
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long");
+        return -1;
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
@@ -4683,6 +4752,13 @@ int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
     }
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         goto fail_no_txn;
+    for (i = 0; i < scan_count; ++i) {
+        if (scans[i].index_key_len > (size_t)mdb_env_get_maxkeysize(global->env)) {
+            if (!explicit_txn && txn) mdb_txn_abort(txn);
+            free(cursors); free(dbis); free(keys); free(values); free(active); free(cursor_reads);
+            return 1; /* caller performs the correctness-preserving primary scan */
+        }
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
@@ -4943,7 +5019,10 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
     current=calloc(atom_count,sizeof(*current)); current_len=calloc(atom_count,sizeof(*current_len));
     if(!index_cursors||!index_dbis||!streams||!heaps||!heap_counts||!current||!current_len){rc=ENOMEM;goto fail_no_txn;}
     if(dblm_resolve(rt,id,task_id,0,&g,&txn,&explicit_txn,err,err_sz)!=0 || !explicit_txn || !txn){if(err&&err_sz&&!err[0])snprintf(err,err_sz,"dblm.keyTagIntersectAtoms.transaction_required");goto fail_no_txn;}
-    if(!g||g->key_tag_mode!=1u){rc=1;goto done;}
+    if (!g) { rc = 1; goto done; }
+    for (i = 0; i < scan_count; ++i)
+        if (scans[i].index_key_len > (size_t)mdb_env_get_maxkeysize(g->env)) { rc = 1; goto done; }
+    if(g->key_tag_mode!=1u){rc=1;goto done;}
     rc=dblm_keytag_backfill_get(txn,g,&meta,&found); if(rc!=0)goto fail;
     if(!found||meta.state!=FLAT_DBLM_KEYTAG_BACKFILL_READY){rc=1;goto done;}
     /* Resolve exact positive atoms through hash -> canonical ID -> one posting
@@ -5089,7 +5168,10 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
         if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTagIntersect.transaction_required");
         goto fail_no_txn;
     }
-    if (!g || g->key_tag_mode != 1u) { rc = 1; goto done; }
+    if (!g) { rc = 1; goto done; }
+    for (i = 0; i < scan_count; ++i)
+        if (scans[i].index_key_len > (size_t)mdb_env_get_maxkeysize(g->env)) { rc = 1; goto done; }
+    if (g->key_tag_mode != 1u) { rc = 1; goto done; }
     rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) { rc = 1; goto done; }
@@ -5291,6 +5373,11 @@ static int dblm_index_lookup_string_select(FlatDblmRuntime *rt, uint32_t id,
     if (start_len) memcpy(bound + 1, start, start_len);
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0) {
         free(bound);
+        return -1;
+    }
+    if (bound_len > (size_t)mdb_env_get_maxkeysize(global->env)) {
+        free(bound);
+        if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long");
         return -1;
     }
     if (!explicit_txn) {

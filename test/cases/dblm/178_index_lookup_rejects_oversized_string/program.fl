@@ -1,0 +1,9 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'u/1', '{"name":"short"}')
+  dblm.indexDefine(db, 'by_name', 'name')
+  dblm.indexBuild(db, 'by_name')
+  long = str.repeat('x', 8191)
+  dblm.indexLookup(db, 'by_name', long)
+  OK

@@ -495,3 +495,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage963 — DBLM Key Tags query fast paths](stage963-dblm-keytag-query-fast-paths.md): completes direct hash lookup for key-only exact equality and preserves positive cursor seeds across `AND` expressions with residual `NOT`; records the approved opt-in `numericKeyIndex` design and explicit-build requirement for a future stage.
 
 - [Stage964 — DBLM #148 test fixture isolation](stage964-dblm-148-test-fixture-isolation.md): fixes shared `/tmp/store` contamination in the `kind = "exec"` test by isolating its database, compiler output, and verifier in a case-specific directory; no DBLM runtime changes.
+
+- [Stage965 — DBLM JSON index long values](stage965-dblm-json-index-long-values.md): uses the environment-specific LMDB key limit and rejects oversized indexed strings with `dblm.index.value_too_long` rather than silently omitting postings.

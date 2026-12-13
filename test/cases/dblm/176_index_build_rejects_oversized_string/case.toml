@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 176
+desc = "index build rejects oversized scalar strings and leaves the definition not READY"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm176_oversized && mkdir -p {tmp}/dblm176_oversized && cd {tmp}/dblm176_oversized && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb > failed.log 2>&1; rc=$?; test $rc -ne 0 && grep -q dblm.index.value_too_long failed.log && {root}/bin/flc -o verify.fb {case}/verify.fl && {root}/bin/flvm verify.fb'"
+expect_exit = 0
+stdout_contains = "dblm-index-build-oversized-rollback-ok"

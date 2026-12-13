@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 181
+desc = "accept a 600-byte indexed string that fits the environment-specific LMDB key limit"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-index-600-byte-string-ok"
