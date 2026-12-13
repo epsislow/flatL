@@ -1,0 +1,47 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/id=101/platform:mobile/stock=12', '{"paid":true,"total":250}')
+  dblm.set(db, 'product/id=102/platform:desktop/stock=8', '{"paid":true,"total":90}')
+  dblm.set(db, 'order/id=200/platform:mobile/stock=30', '{"paid":false,"total":300}')
+  dblm.set(db, '#legacy/opaque', 'not-json-and-not-key-tags')
+
+  # Explicit no-filter aliases; JSON '*' does not parse values.
+  dblm.count(db, '*', '*') == 4
+  dblm.count(db, '=*', '*') == 4
+  all_records = dblm.find(db, '*', '*', 10, 0)
+  list.len(all_records) == 4
+  list.get(all_records, 0).value == 'not-json-and-not-key-tags'
+
+  # Key-only predicates, including typed and multi-value behavior.
+  dblm.count(db, 'platform = "mobile"', '*') == 2
+  dblm.count(db, 'stock between 10 and 30', '*') == 2
+  dblm.count(db, 'platform = "mobile" AND stock >= 20', '*') == 1
+  dblm.count(db, 'NOT platform = "mobile"', '*') == 2
+
+  # The JSON predicate is ANDed with the complete key predicate.
+  dblm.count(db, 'platform = "mobile"', '$.paid = true') == 1
+  dblm.count(db, 'platform = "mobile" OR stock = 8', '$.total >= 200') == 2
+
+  # Selector dispatch remains available without Key Tags parsing.
+  dblm.count(db, '=product/id=101/platform:mobile/stock=12', '*') == 1
+  dblm.count(db, '=product/*', '*') == 2
+  dblm.count(db, '=[product/id=101..product/id=999]', '*') == 2
+  dblm.count(db, 'product/*', '*') == 2
+
+  found = dblm.find(db, 'platform = "mobile"', '$.total >= 200', 10, 0)
+  list.len(found) == 2
+  list.get(found, 0).key == 'order/id=200/platform:mobile/stock=30'
+  list.get(found, 1).key == 'product/id=101/platform:mobile/stock=12'
+  page = dblm.find(db, 'platform = "mobile"', '*', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'product/id=101/platform:mobile/stock=12'
+
+  # Opt-out keys never satisfy Key Tags predicates, but remain in no-filter scans.
+  dblm.count(db, 'legacy exists', '*') == 0
+
+  io.outln('dblm-key-query-integration-ok')
+  dblm.close(db)
+  OK

@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/id=101/platform:mobile', '{}')
+  dblm.close(db)
+  db2 = dblm.open('store', {keyTagMode: 1})
+  dblm.count(db2, 'platform = "mobile"', '*') == 1
+  dblm.close(db2)
+  io.outln('dblm-key-tag-mode-upgrade-valid-ok')
+  OK

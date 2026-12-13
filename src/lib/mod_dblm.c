@@ -2,6 +2,9 @@
 #include "flat_dblm_runtime.h"
 #include "flat_native_util.h"
 #include "flat_number.h"
+#include "flat_dblm_key_query.h"
+#include "flat_dblm_key_segments.h"
+#include "flat_dblm_key_match.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,7 +113,7 @@ static void dblm_record_lmdb_error(FlatNativeCtx *ctx, int code) {
 static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
                                    uint64_t *map_size, uint64_t *max_candidates,
                                    uint64_t *max_bytes, uint64_t *journal_max_entries,
-                                   uint64_t *journal_max_bytes) {
+                                   uint64_t *journal_max_bytes, unsigned *key_tag_mode) {
     FlatValue options;
     int count = 0, i, rc = -1;
     unsigned seen = 0;
@@ -119,9 +122,10 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
     *max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
     *journal_max_entries = 0;
     *journal_max_bytes = 0;
+    *key_tag_mode = 0;
     memset(&options, 0, sizeof options);
     if (flat_native_parse_rhs(ctx, expr, &options) != 0 || options.tag != VAL_OBJECT ||
-        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 5) goto done;
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 6) goto done;
     for (i = 0; i < count; ++i) {
         const char *key = NULL;
         FlatValue value;
@@ -136,13 +140,14 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
         else if (strcmp(key, "queryMaxBytes") == 0) bit = 4u;
         else if (strcmp(key, "rebuildJournalMaxEntries") == 0) bit = 8u;
         else if (strcmp(key, "rebuildJournalMaxBytes") == 0) bit = 16u;
+        else if (strcmp(key, "keyTagMode") == 0) bit = 32u;
         else goto done;
         if (seen & bit) goto done;
         seen |= bit;
         number = flat_number_as_f64(&value);
         if (number < 0.0 || number != number || number > 9007199254740991.0 ||
             number != (double)(uint64_t)number ||
-            (number == 0.0 && bit != 8u && bit != 16u)) goto done;
+            (number == 0.0 && bit != 8u && bit != 16u && bit != 32u)) goto done;
         parsed = (uint64_t)number;
         if (bit == 1u) {
             if (parsed > (uint64_t)SIZE_MAX) goto done;
@@ -155,8 +160,11 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
             *max_bytes = parsed;
         } else if (bit == 8u) {
             *journal_max_entries = parsed;
-        } else {
+        } else if (bit == 16u) {
             *journal_max_bytes = parsed;
+        } else {
+            if (parsed > 1u) goto done;
+            *key_tag_mode = (unsigned)parsed;
         }
     }
     rc = 0;
@@ -174,6 +182,7 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
     uint64_t map_size = 0, query_max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
     uint64_t query_max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
     uint64_t rebuild_journal_max_entries = 0, rebuild_journal_max_bytes = 0;
+    unsigned key_tag_mode = 0;
     uint32_t id;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
@@ -183,13 +192,13 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
         memchr(bytes, 0, len) != NULL)
         return dblm_fail(ctx, "dblm.open.args");
     if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size, &query_max_candidates, &query_max_bytes,
-                                &rebuild_journal_max_entries, &rebuild_journal_max_bytes) != 0)
+                                &rebuild_journal_max_entries, &rebuild_journal_max_bytes, &key_tag_mode) != 0)
         return dblm_fail(ctx, "dblm.open.options");
     memcpy(path, bytes, len); path[len] = '\0';
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_open(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes,
-                       rebuild_journal_max_entries, rebuild_journal_max_bytes, &id, ctx->panic_detail,
-                       sizeof ctx->panic_detail, &code) != 0) {
+    if (flat_dblm_open_ex(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes,
+                          rebuild_journal_max_entries, rebuild_journal_max_bytes, key_tag_mode,
+                          &id, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) {
         dblm_record_lmdb_error(ctx, code);
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.open.failed");
     }
@@ -698,6 +707,7 @@ typedef struct DblmQueryState {
     uint64_t offset;
     uint64_t matched;
     const DblmQuerySelector *selector;
+    const FlatDblmKeyQuery *key_query;
     int index_candidates;
     FlatValue *items;
     int item_count;
@@ -781,6 +791,66 @@ static int dblm_parse_selector(const char *src, DblmQuerySelector *out) {
                                     sizeof(out->start), &out->start_len);
     }
     return -1;
+}
+
+typedef struct DblmKeyFilter {
+    DblmQuerySelector selector;
+    FlatDblmKeyQuery query;
+    int has_query;
+} DblmKeyFilter;
+
+static int dblm_parse_key_filter(const char *src, DblmKeyFilter *out,
+                                 char *err, size_t err_size) {
+    size_t n;
+    if (!src || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    n = strlen(src);
+    if ((n == 1 && src[0] == '*') || (n == 2 && src[0] == '=' && src[1] == '*')) {
+        out->selector.kind = FLAT_DBLM_SELECT_ALL;
+        return 0;
+    }
+    if (src[0] == '[') {
+        if (dblm_parse_selector(src, &out->selector) != 0 ||
+            out->selector.kind != FLAT_DBLM_SELECT_RANGE) return -1;
+        return 0;
+    }
+    /* Preserve the former selector spellings as harmless aliases while new
+     * callers migrate to the explicit = prefix documented for keyQuery. */
+    if (src[n - 1] == '*' && n > 1 && src[0] != '=') {
+        if (dblm_parse_selector(src, &out->selector) != 0 ||
+            out->selector.kind != FLAT_DBLM_SELECT_PREFIX) return -1;
+        return 0;
+    }
+    if (src[0] == '=') {
+        if (n >= 2 && src[1] == '[') {
+            if (dblm_parse_selector(src + 1, &out->selector) != 0 ||
+                out->selector.kind != FLAT_DBLM_SELECT_RANGE) return -1;
+            return 0;
+        }
+        if (n >= 4 && src[n - 1] == '*' && src[n - 2] == '/') {
+            out->selector.kind = FLAT_DBLM_SELECT_PREFIX;
+            if (dblm_selector_decode(src + 1, n - 2, out->selector.start,
+                                     sizeof(out->selector.start),
+                                     &out->selector.start_len) != 0) return -1;
+            return 0;
+        }
+        out->selector.kind = FLAT_DBLM_SELECT_EXACT;
+        if (dblm_selector_decode(src + 1, n - 1, out->selector.start,
+                                 sizeof(out->selector.start),
+                                 &out->selector.start_len) != 0) return -1;
+        return 0;
+    }
+    if (flat_dblm_key_query_parse(src, &out->query, err, err_size) != 0)
+        return -1;
+    out->has_query = 1;
+    out->selector.kind = FLAT_DBLM_SELECT_ALL;
+    return 0;
+}
+
+static void dblm_key_filter_destroy(DblmKeyFilter *filter) {
+    if (!filter) return;
+    if (filter->has_query) flat_dblm_key_query_destroy(&filter->query);
+    memset(filter, 0, sizeof(*filter));
 }
 
 static int dblm_parse_nonnegative(FlatNativeCtx *ctx, const char *expr,
@@ -1093,12 +1163,30 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
                                 const void *value, size_t value_len, void *user) {
     DblmQueryState *state = (DblmQueryState *)user;
     FlatNativeCtx *ctx = state->ctx;
-    int matched = 0;
+    int matched = 1;
     if (state->index_candidates && !dblm_selector_matches(state->selector, key, key_len)) return 0;
     if (!state->index_candidates) state->records_fetched++;
     if (!state->count_only && state->limit == 0) return 1;
     state->records_evaluated++;
-    {
+    if (state->key_query) {
+        FlatDblmKeySegments segments;
+        char key_err[160] = {0};
+        int key_match = 0;
+        if (flat_dblm_key_segments_parse((const char *)key, key_len,
+                                         &segments, key_err, sizeof(key_err)) != 0) {
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", key_err[0] ? key_err : "dblm.key_tag.invalid");
+            return -1;
+        }
+        if (flat_dblm_key_query_match(state->key_query, &segments, &key_match,
+                                      key_err, sizeof(key_err)) != 0) {
+            flat_dblm_key_segments_destroy(&segments);
+            snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s", key_err[0] ? key_err : "dblm.key_tag.match_failed");
+            return -1;
+        }
+        flat_dblm_key_segments_destroy(&segments);
+        if (!key_match) return 0;
+    }
+    if (state->plan) {
         int query_rc = flat_json_query_match(ctx, state->plan, value, value_len, &matched);
         if (query_rc == -2) {
             snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%s",
@@ -2423,9 +2511,11 @@ static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {
     FlatValue selector_value;
     const void *selector_bytes;
     size_t selector_len;
-    DblmQuerySelector selector;
+    DblmKeyFilter key_filter;
     DblmQueryState state;
     void *plan = NULL;
+    char key_err[160] = {0};
+    memset(&key_filter, 0, sizeof(key_filter));
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
         !ctx->pool || !ctx->coll)
         return dblm_fail(ctx, "dblm.context");
@@ -2438,15 +2528,26 @@ static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {
         return dblm_fail(ctx, count_only ? "dblm.count.args" : "dblm.find.args");
     memcpy(selector_text, selector_bytes, selector_len);
     selector_text[selector_len] = '\0';
-    if (dblm_parse_selector(selector_text, &selector) != 0)
-        return dblm_fail(ctx, "dblm.selector.invalid");
-    if (dblm_parse_text_arg(ctx, args[2], query_text, sizeof(query_text)) != 0 ||
-        !(plan = flat_json_query_compile(query_text)))
+    if (dblm_parse_key_filter(selector_text, &key_filter, key_err, sizeof(key_err)) != 0)
+        return dblm_fail(ctx, key_err[0] ? key_err : "dblm.selector.invalid");
+    if (dblm_parse_text_arg(ctx, args[2], query_text, sizeof(query_text)) != 0) {
+        dblm_key_filter_destroy(&key_filter);
         return dblm_fail(ctx, "dblm.query.invalid");
+    }
+    /* JSON_QUERY '*' is the identity filter. In this case values are never
+     * parsed, so key-only queries also work with binary/non-JSON payloads. */
+    if (strcmp(query_text, "*") != 0) {
+        plan = flat_json_query_compile(query_text);
+        if (!plan) {
+            dblm_key_filter_destroy(&key_filter);
+            return dblm_fail(ctx, "dblm.query.invalid");
+        }
+    }
     if (!count_only &&
         (dblm_parse_nonnegative(ctx, args[3], FLAT_LIST_MAX_ELEMS, &limit) != 0 ||
          dblm_parse_nonnegative(ctx, args[4], UINT32_MAX, &offset) != 0)) {
         flat_json_query_free(plan);
+        dblm_key_filter_destroy(&key_filter);
         return dblm_fail(ctx, "dblm.find.pagination");
     }
     memset(&state, 0, sizeof(state));
@@ -2455,27 +2556,38 @@ static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {
     state.count_only = count_only;
     state.limit = limit;
     state.offset = offset;
-    state.selector = &selector;
+    state.selector = &key_filter.selector;
+    state.key_query = key_filter.has_query ? &key_filter.query : NULL;
     ctx->panic_detail[0] = '\0';
-    {
-        int optimized = dblm_query_try_index(ctx, id, plan, &state, &selector);
+    /* Key Tags currently use a correctness-first primary scan. Existing JSON
+     * indexes are only applicable when there is no key-tag predicate. */
+    if (state.key_query || !plan) {
+        rc = flat_dblm_scan(ctx->dblm, id, dblm_task_id(ctx),
+                            key_filter.selector.kind, key_filter.selector.start,
+                            key_filter.selector.start_len, key_filter.selector.end,
+                            key_filter.selector.end_len, dblm_query_scan_item,
+                            &state, ctx->panic_detail, sizeof(ctx->panic_detail), &code);
+    } else {
+        int optimized = dblm_query_try_index(ctx, id, plan, &state, &key_filter.selector);
         if (optimized < 0) rc = -1;
         else if (optimized > 0) rc = 0;
-        else rc = flat_dblm_scan(ctx->dblm, id, dblm_task_id(ctx), selector.kind,
-                                 selector.start, selector.start_len,
-                                 selector.end, selector.end_len,
-                                 dblm_query_scan_item, &state,
-                                 ctx->panic_detail, sizeof(ctx->panic_detail), &code);
-        if (rc != 0) {
-            int i;
-            flat_json_query_free(plan);
-            for (i = 0; i < state.item_count; ++i)
-                flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
-            free(state.items);
-            return dblm_lmdb_fail(ctx, count_only ? "dblm.count.failed" : "dblm.find.failed", code);
-        }
+        else rc = flat_dblm_scan(ctx->dblm, id, dblm_task_id(ctx),
+                                 key_filter.selector.kind, key_filter.selector.start,
+                                 key_filter.selector.start_len, key_filter.selector.end,
+                                 key_filter.selector.end_len, dblm_query_scan_item,
+                                 &state, ctx->panic_detail, sizeof(ctx->panic_detail), &code);
+    }
+    if (rc != 0) {
+        int i;
+        flat_json_query_free(plan);
+        dblm_key_filter_destroy(&key_filter);
+        for (i = 0; i < state.item_count; ++i)
+            flat_value_release(ctx->coll, ctx->pool, &state.items[i]);
+        free(state.items);
+        return dblm_lmdb_fail(ctx, count_only ? "dblm.count.failed" : "dblm.find.failed", code);
     }
     flat_json_query_free(plan);
+    dblm_key_filter_destroy(&key_filter);
     if (count_only) {
         uint64_t total = state.matched;
         free(state.items);

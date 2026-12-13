@@ -6000,3 +6000,20 @@ Tests: DBLM case 137 (`test-dblm-key-segments`) is added. See [Stage941 plan](st
 ## Stage942 — DBLM Key Tags AST matcher
 
 Implemented `src/lib/flat_dblm_key_match.[ch]`, a standalone evaluator joining Stage940 expressions with Stage941 parsed key tags. Predicates are type-specific; `exists` checks any tag type; Boolean tags represent presence/true; Integer and String positive comparisons use any matching typed value; and `!=` is defined as absence of an equal typed value for multi-valued fields. AND/OR/NOT use short-circuit logic. Invalid tag structures, AST node references/shapes, and excessive/cyclic evaluation depth return stable evaluator errors. No DBLM API, scan, planner, LMDB index, or backfill integration is included. See [Stage942 plan](stage942-dblm-key-tags-matcher.md).
+
+## Stage943 — DBLM Key Tags query integration (scan-only)
+
+Implemented the first DBLM integration for the Stage940–942 components. `dblm.find(db, keyQuery, jsonQuery, limit, offset)` and filtered `dblm.count(db, keyQuery, jsonQuery)` now dispatch no-filter aliases (`*`, `=*`), exact selectors (`=name`), prefix selectors (`=name/*`), inclusive ranges (`=[a..z]`), and Key Tags expressions. Key Tags expressions are evaluated against primary-key segments by the Stage941 parser and Stage942 matcher during a correctness-first primary scan. The outer combination is always Key Tags AND JSON_QUERY; `jsonQuery == '*'` bypasses JSON_QUERY predicate evaluation so key-only queries can count non-JSON values. Existing JSON-only index planning remains active. Legacy selector spellings `prefix*` and `[a..z]` remain accepted as aliases to avoid breaking existing scripts. No persistent `keyTagMode`, Key Tags DBI, posting maintenance, backfill, or Key Tags index planner is included. DBLM case 139 covers dispatch, selectors, key-only queries, hybrid AND semantics, pagination/result order, and `#` opt-out. See [Stage943 plan](stage943-dblm-key-query-integration.md).
+
+### Stage943 validation results
+
+- Native DBLM regression suite: PASS 138/138, executed in three bounded ranges (`1–26`, `27–77`, `78–139`). The split avoids the long single-invocation stall previously observed in this environment.
+- New DBLM case 139: PASS; exercises `*` / `=*`, exact / prefix / inclusive range dispatch, Key Tags-only predicates, nested Boolean logic, Key Tags + JSON_QUERY outer-AND behavior, find result ordering, and `#` opt-out. It also confirms key-only count/find over a non-JSON UTF-8 value.
+- Stage940 parser, Stage941 segment parser, and Stage942 matcher standalone tests: PASS under Clang `-std=c99 -Wall -Wextra -Werror`.
+- Native `flatl` and `flvm` build: PASS for the Stage943 integration. The repository still emits unrelated existing warnings in `native_dispatch.c`, `mod_dbsl.c`, and vendored LMDB; the new DBLM integration's format-truncation warnings were removed.
+- Emscripten/WASM build and runtime were not run in this environment. No Key Tags persistent metadata, LMDB tag index, backfill, or Key Tags query planner was added.
+
+
+## Stage944 — DBLM Key Tags write validation and keyTagMode foundation
+
+Implemented `keyTagMode` 0/1 as a persistent DBLM environment setting in the reserved `__flat_dblm_keytag_settings_v1` DBI. Mode 0 is the default; mode 1 validates all existing primary keys when first enabled and validates each new `dblm.set()` key with the Stage941 segment parser before any write transaction begins. A leading-`#` key remains an opt-out. Reopening a mode-1 database with mode 0 is rejected, and handles sharing an active environment must request the same mode. The settings record is versioned and persists mode 0 as well as mode 1. No Key Tags posting DBI, backfill, READY state, or planner was added; Stage943 scan evaluation remains the query path. Cases 140–147 cover valid mode-1 persistence, invalid writes, valid/invalid legacy-key upgrade, mode mismatch, reset persistence, option bounds, and shared-environment mismatch. See [Stage944 plan](stage944-dblm-key-tag-write-validation.md).

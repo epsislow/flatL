@@ -3147,3 +3147,12 @@ Add an independent typed parser/validator for slash-separated primary-key Key Ta
 ## Stage942 — DBLM Key Tags AST matcher
 
 Add a standalone evaluator for the Stage940 Key Tags AST over Stage941 parsed key tags. Define typed predicate and multi-value `!=` semantics, Boolean presence/absence, and safe AST evaluation. Keep DBLM API and LMDB index integration deferred. See [Stage942 plan](stage942-dblm-key-tags-matcher.md).
+
+## Stage943 — DBLM Key Tags query integration (scan-only)
+
+Integrate the Stage940 Key Tags AST, Stage941 segment parser, and Stage942 matcher into filtered `dblm.find(db, keyQuery, jsonQuery, limit, offset)` and `dblm.count(db, keyQuery, jsonQuery)`. Dispatch `*`/`=*`, exact `=name`, prefix `=name/*`, inclusive range `=[a..z]`, and otherwise Key Tags expressions. Evaluate Key Tags from primary-key segments and combine with JSON_QUERY using an outer AND; `jsonQuery == '*'` is an identity filter that avoids JSON predicate parsing. Use correctness-first primary scans for Key Tags and hybrid queries, retaining the existing JSON-only index planner. No Key Tags DBI, persistent keyTagMode, backfill, postings, or Key Tags planner. See [Stage943 plan](stage943-dblm-key-query-integration.md).
+
+
+## Stage944 — DBLM Key Tags write validation and keyTagMode foundation
+
+Add persistent `keyTagMode` 0/1 settings, strict compatibility on reopen, a correctness scan when upgrading a legacy mode-0 database to mode 1, and Stage941 segment validation on every new mode-1 primary-key write. Preserve the setting across `clear` and `reset`. Do not add Key Tags postings, backfill state, or index planning yet. See [Stage944 plan](stage944-dblm-key-tag-write-validation.md).

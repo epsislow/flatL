@@ -1,0 +1,14 @@
+use native dblm
+
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'product/id=101/platform:mobile/stock=12/active', '{"ok":true}')
+  dblm.set(db, '#opaque/legacy', 'not-json')
+  dblm.count(db, 'platform = "mobile"', '*') == 1
+  dblm.close(db)
+
+  db2 = dblm.open('store', {keyTagMode: 1})
+  dblm.count(db2, 'stock between 10 and 20', '*') == 1
+  dblm.close(db2)
+  io.outln('dblm-key-tag-mode-validation-ok')
+  OK

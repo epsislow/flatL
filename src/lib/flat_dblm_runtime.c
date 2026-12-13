@@ -4,6 +4,7 @@
 #include "lmdb.h"
 #include "flat_number.h"
 #include "flat_sync.h"
+#include "flat_dblm_key_segments.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -28,6 +29,9 @@
 #define FLAT_DBLM_GLOBAL_ENVS 64
 #define FLAT_DBLM_CATALOG_DBI_NAME "__flat_dblm_index_catalog_v1"
 #define FLAT_DBLM_REBUILD_DBI_NAME "__flat_dblm_rebuild_meta_v1"
+#define FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME "__flat_dblm_keytag_settings_v1"
+#define FLAT_DBLM_KEYTAG_SETTINGS_KEY "config"
+#define FLAT_DBLM_KEYTAG_SETTINGS_SIZE 8u
 #define FLAT_DBLM_INDEX_DBI_PREFIX "__flat_dblm_idx_"
 #define FLAT_DBLM_INDEX_DBI_PREFIX_LEN (sizeof(FLAT_DBLM_INDEX_DBI_PREFIX) - 1)
 
@@ -49,6 +53,8 @@ typedef struct FlatDblmGlobalEnv {
     MDB_dbi dbi;
     MDB_dbi catalog_dbi;
     MDB_dbi rebuild_dbi;
+    MDB_dbi keytag_settings_dbi;
+    unsigned key_tag_mode;
     MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     char index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     unsigned index_count;
@@ -1000,10 +1006,13 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
     memset(rt, 0, sizeof *rt);
 }
 
-int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
-                   uint64_t query_max_candidates, uint64_t query_max_bytes,
-                   uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
-                   uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
+static int dblm_is_catalog_key(const void *key, size_t key_len);
+
+int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
+                      uint64_t query_max_candidates, uint64_t query_max_bytes,
+                      uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
+                      unsigned key_tag_mode, uint32_t *out_id, char *err, size_t err_sz,
+                      int *out_lmdb_code) {
     char canonical[FLAT_DBLM_PATH_MAX];
     int local_slot = -1, global_index = -1, free_global, i, rc = 0, reserved = 0;
     uint32_t id;
@@ -1011,7 +1020,8 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     MDB_txn *txn = NULL;
     MDB_envinfo env_info;
     const char *open_error = NULL;
-    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
+    char open_error_buf[128] = {0};
+    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
     char opened_index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     char keep_dbis[FLAT_DBLM_MAX_INDEXES * 4][FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
     size_t keep_dbi_count = 0;
@@ -1019,7 +1029,7 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !path || !path[0] || !out_id || requested_map_size > (uint64_t)SIZE_MAX ||
         !query_max_candidates || query_max_candidates > UINT32_MAX ||
-        !query_max_bytes || query_max_bytes > (uint64_t)SIZE_MAX ||
+        !query_max_bytes || query_max_bytes > (uint64_t)SIZE_MAX || key_tag_mode > 1u ||
         strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
@@ -1046,13 +1056,16 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
                     if (g->query_max_candidates != query_max_candidates ||
                         g->query_max_bytes != query_max_bytes ||
                         g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
-                        g->rebuild_journal_max_bytes != rebuild_journal_max_bytes) {
+                        g->rebuild_journal_max_bytes != rebuild_journal_max_bytes ||
+                        g->key_tag_mode != key_tag_mode) {
                         int journal_mismatch =
                             g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
                             g->rebuild_journal_max_bytes != rebuild_journal_max_bytes;
+                        int keytag_mismatch = g->key_tag_mode != key_tag_mode;
                         dblm_unlock();
                         if (err && err_sz) snprintf(err, err_sz, "%s",
-                            journal_mismatch ? "dblm.open.rebuild_journal_limits_busy" : "dblm.open.query_limits_busy");
+                            keytag_mismatch ? "dblm.open.key_tag_mode_busy" :
+                            (journal_mismatch ? "dblm.open.rebuild_journal_limits_busy" : "dblm.open.query_limits_busy"));
                         return -1;
                     }
                     if (requested_map_size) {
@@ -1115,6 +1128,56 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &rebuild_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME, MDB_CREATE, &keytag_settings_dbi);
+    if (rc == 0) {
+        MDB_val sk, sv;
+        unsigned char config[FLAT_DBLM_KEYTAG_SETTINGS_SIZE] = {'F','K','T','1',0,1,0,0};
+        unsigned stored_mode = 0;
+        int settings_found = 0;
+        sk.mv_data = (void *)FLAT_DBLM_KEYTAG_SETTINGS_KEY;
+        sk.mv_size = sizeof(FLAT_DBLM_KEYTAG_SETTINGS_KEY) - 1;
+        rc = mdb_get(txn, keytag_settings_dbi, &sk, &sv);
+        if (rc == 0) {
+            if (sv.mv_size != sizeof config || memcmp(sv.mv_data, "FKT1", 4) != 0 ||
+                ((const unsigned char *)sv.mv_data)[4] != 0 ||
+                ((const unsigned char *)sv.mv_data)[5] != 1 ||
+                ((const unsigned char *)sv.mv_data)[6] > 1 || ((const unsigned char *)sv.mv_data)[7] != 0) {
+                open_error = "dblm.open.key_tag_settings_corrupt"; rc = MDB_BAD_VALSIZE;
+            } else {
+                stored_mode = ((const unsigned char *)sv.mv_data)[6];
+                settings_found = 1;
+            }
+        } else if (rc == MDB_NOTFOUND) {
+            rc = 0;
+        }
+        if (rc == 0 && stored_mode == 1u && key_tag_mode != 1u) {
+            open_error = "dblm.open.key_tag_mode_mismatch"; rc = EINVAL;
+        }
+        if (rc == 0 && stored_mode != key_tag_mode && key_tag_mode == 1u) {
+            MDB_cursor *kc = NULL; MDB_val kk, kv;
+            rc = mdb_cursor_open(txn, dbi, &kc);
+            if (rc == 0) rc = mdb_cursor_get(kc, &kk, &kv, MDB_FIRST);
+            while (rc == 0) {
+                FlatDblmKeySegments parsed; char key_error[128];
+                if (!dblm_is_catalog_key(kk.mv_data, kk.mv_size) &&
+                    flat_dblm_key_segments_parse((const char *)kk.mv_data, kk.mv_size,
+                                                 &parsed, key_error, sizeof key_error) != 0) {
+                    snprintf(open_error_buf, sizeof open_error_buf, "%s", key_error);
+                    open_error = open_error_buf; rc = MDB_BAD_VALSIZE; break;
+                }
+                if (!dblm_is_catalog_key(kk.mv_data, kk.mv_size))
+                    flat_dblm_key_segments_destroy(&parsed);
+                rc = mdb_cursor_get(kc, &kk, &kv, MDB_NEXT);
+            }
+            if (kc) mdb_cursor_close(kc);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        }
+        if (rc == 0 && (!settings_found || stored_mode != key_tag_mode)) {
+            config[6] = (unsigned char)key_tag_mode;
+            sv.mv_data = config; sv.mv_size = sizeof config;
+            rc = mdb_put(txn, keytag_settings_dbi, &sk, &sv, 0);
+        }
+    }
     if (rc == 0) {
         MDB_cursor *ic = NULL; MDB_val ik, iv;
         rc = mdb_cursor_open(txn, catalog_dbi, &ic);
@@ -1246,6 +1309,8 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t requested_map
     {
         FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
         g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi; g->rebuild_dbi = rebuild_dbi;
+        g->keytag_settings_dbi = keytag_settings_dbi;
+        g->key_tag_mode = key_tag_mode;
         g->index_count = opened_index_count;
         for (i = 0; i < (int)opened_index_count; ++i) {
             g->index_dbis[i] = opened_index_dbis[i];
@@ -1277,9 +1342,19 @@ opened:
     return 0;
 }
 
+int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
+                   uint64_t query_max_candidates, uint64_t query_max_bytes,
+                   uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
+                   uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
+    return flat_dblm_open_ex(rt, path, map_size, query_max_candidates, query_max_bytes,
+                             rebuild_journal_max_entries, rebuild_journal_max_bytes, 0u,
+                             out_id, err, err_sz, out_lmdb_code);
+}
+
 static int dblm_is_catalog_key(const void *key, size_t key_len) {
     static const char reserved[] = FLAT_DBLM_CATALOG_DBI_NAME;
     static const char rebuild_reserved[] = FLAT_DBLM_REBUILD_DBI_NAME;
+    static const char keytag_reserved[] = FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME;
     const char *s = (const char *)key;
     if (!key) return 0;
     if ((key_len == sizeof(reserved) - 1 ||
@@ -1288,6 +1363,9 @@ static int dblm_is_catalog_key(const void *key, size_t key_len) {
     if ((key_len == sizeof(rebuild_reserved) - 1 ||
          (key_len == sizeof(rebuild_reserved) && s[sizeof(rebuild_reserved) - 1] == '\0')) &&
         memcmp(key, rebuild_reserved, sizeof(rebuild_reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(keytag_reserved) - 1 ||
+         (key_len == sizeof(keytag_reserved) && s[sizeof(keytag_reserved) - 1] == '\0')) &&
+        memcmp(key, keytag_reserved, sizeof(keytag_reserved) - 1) == 0) return 1;
     /* All internal named DBIs use this namespace; their LMDB descriptors are
      * stored in the primary DBI and must remain invisible to public KV APIs. */
     if (key_len >= FLAT_DBLM_INDEX_DBI_PREFIX_LEN &&
@@ -1378,6 +1456,12 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if ((!value && value_len) ||
         dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
+    if (global->key_tag_mode == 1u) {
+        FlatDblmKeySegments parsed;
+        if (flat_dblm_key_segments_parse((const char *)key, key_len, &parsed, err, err_sz) != 0)
+            return -1;
+        flat_dblm_key_segments_destroy(&parsed);
+    }
     if (explicit_txn) {
         tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
         if (!tx_owner) return -1;
@@ -1939,7 +2023,7 @@ int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t
     {
         MDB_cursor *cursor = NULL;
         MDB_val name, defv;
-        uint64_t internal = 2; /* catalog and rebuild metadata DBI descriptors */
+        uint64_t internal = 3; /* catalog, rebuild metadata, and Key Tags settings DBI descriptors */
         unsigned catalog_entries = 0;
         MDB_stat rebuild_stat;
         MDB_val special_key, special_value;
@@ -2730,9 +2814,9 @@ static int dblm_rebuild_total_records(MDB_txn *txn, FlatDblmGlobalEnv *global,
         if (rebuilds) rebuilds--;
     }
     /* The main DBI contains one descriptor per named DBI: catalog, rebuild
-     * metadata, active indexes, three DBIs per rebuild, and empty old-index
-     * generations retained for existing MVCC readers. */
-    internal = 2 + ready + rebuilds * 3 + orphans;
+     * metadata, Key Tags settings, active indexes, three DBIs per rebuild,
+     * and empty old-index generations retained for existing MVCC readers. */
+    internal = 3 + ready + rebuilds * 3 + orphans;
     *out_total = primary_stat.ms_entries > internal ? (uint64_t)primary_stat.ms_entries - internal : 0;
     return 0;
 }
@@ -3355,8 +3439,9 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
         if (rc != 0) goto fail;
     }
 
-    /* Remove and recreate the two internal DBIs. This clears index definitions,
-     * online rebuild metadata and the rebuild generation sequence atomically. */
+    /* Remove and recreate the catalog/rebuild DBIs. This clears index
+     * definitions and online rebuild metadata while preserving the persistent
+     * Key Tags mode configuration in its separate settings DBI. */
     rc = mdb_drop(txn, global->catalog_dbi, 1);
     if (rc == 0) rc = mdb_drop(txn, global->rebuild_dbi, 1);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &new_catalog);
@@ -3364,7 +3449,7 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     if (rc != 0) goto fail;
 
     /* Collect public primary keys after named index DBI descriptors have been
-     * removed. Keep only the newly recreated catalog/rebuild descriptors. */
+     * removed. Keep the catalog, rebuild, and Key Tags settings descriptors. */
     rc = mdb_cursor_open(txn, global->dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &key, &value, MDB_FIRST);
     while (rc == 0) {

@@ -168,7 +168,9 @@ DBLM_CFLAGS =
 else ifeq ($(dblm),1)
 CFLAGS += -DFLAT_WITH_DBLM=1
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
-           src/lib/flat_dblm_runtime.c src/lib/mod_dblm.c
+           src/lib/flat_dblm_runtime.c src/lib/flat_dblm_key_query.c \
+           src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c \
+           src/lib/mod_dblm.c
 DBLM_CFLAGS = -Iexternal/lmdb/liblmdb
 else
 $(error dblm must be 0 or 1)

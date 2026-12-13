@@ -1,0 +1,4 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 2})
+  OK

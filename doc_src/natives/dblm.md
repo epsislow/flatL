@@ -16,7 +16,7 @@ The key/value layer stores binary-safe FlatL STRING values. Use the `bytes` modu
 
 Opens an LMDB environment and returns a numeric handle. `path` identifies an **environment directory**, not a SQLite-style database file. The directory is created when it does not exist. The default LMDB database (`MDB_dbi` 0) is used by this first API slice. `:memory:` is not supported by LMDB.
 
-The optional second argument is an options object. Supported properties are `mapSize`, `queryMaxCandidates`, `queryMaxBytes`, `rebuildJournalMaxEntries`, and `rebuildJournalMaxBytes`:
+The optional second argument is an options object. Supported properties are `mapSize`, `queryMaxCandidates`, `queryMaxBytes`, `rebuildJournalMaxEntries`, `rebuildJournalMaxBytes`, and `keyTagMode`:
 
 ```flat
 use native dblm
@@ -26,7 +26,8 @@ use native dblm
     queryMaxCandidates: 1048576,
     queryMaxBytes: 134217728,
     rebuildJournalMaxEntries: 262144,
-    rebuildJournalMaxBytes: 67108864
+    rebuildJournalMaxBytes: 67108864,
+    keyTagMode: 1
   })
   dblm.close(db)
   OK
@@ -36,8 +37,9 @@ use native dblm
 - `queryMaxCandidates` sets the maximum number of primary-key candidates materialized by indexed intersection/union planning. The default is **262,144**.
 - `queryMaxBytes` sets the byte budget for query-planner candidate materialization, including candidate descriptors, packed primary-key storage, membership structures, and temporary sort storage. The default is **64 MiB**. It is a per-query working-memory budget, not a database-size limit.
 - `rebuildJournalMaxEntries` sets the maximum distinct primary keys retained by each active online rebuild journal. `rebuildJournalMaxBytes` sets its maximum logical encoded bytes (primary-key bytes plus journal-value bytes). Both default to **0 (unlimited)** to preserve existing behavior. These are per-index-rebuild limits, not aggregate limits across all indexes or LMDB physical page quotas.
+- `keyTagMode` accepts **0** (disabled, default) or **1** (Boolean/Integer/String Key Tags enabled). The selected mode is persisted in the environment's internal settings DBI. Reopening a mode-1 database with mode 0 (including omitting the option) fails with `dblm.open.key_tag_mode_mismatch`; handles sharing an already-open environment must use the same mode and otherwise fail with `dblm.open.key_tag_mode_busy`. A legacy database with no mode setting can be upgraded from mode 0 to mode 1 only after every existing primary key passes the Stage941 segment parser; close all handles to that environment before changing the mode. The validation scan fails open with the parser's `dblm.key_tag.syntax:*` diagnostic if a legacy key is malformed. With mode 1, every new `dblm.set()` primary key is parsed and validated before the write transaction begins; malformed tags reject the complete write. A leading-`#` key opts out and remains valid.
 
-`mapSize`, `queryMaxCandidates`, and `queryMaxBytes` must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. The two rebuild journal limits accept non-negative exactly representable integers; zero disables that limit. Unknown properties, non-object options, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
+`mapSize`, `queryMaxCandidates`, and `queryMaxBytes` must be positive, exactly representable integers supported by the platform; `queryMaxCandidates` must also fit the candidate-position representation. `keyTagMode` must be exactly 0 or 1. The two rebuild journal limits accept non-negative exactly representable integers; zero disables that limit. Unknown properties, non-object options, negative, fractional, and out-of-range values are rejected with `dblm.open.options`. Calls to `dblm.open(path)` remain source-compatible and use the defaults above.
 
 The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL`.
 
@@ -100,7 +102,7 @@ The result also includes `usedPercent` and `freePercent`, plus `dataFileBytes` (
 `MDB_MAP_FULL` remains a normal write-transaction failure. DBLM does not transparently retry a failed operation or explicit transaction. Use `dblm.mapGrow()` after the failed implicit write has returned (or after aborting an explicit transaction) to enlarge the current process mapping, then retry the application operation explicitly. DBLM never replays arbitrary user operations automatically.
 
 Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy`. Use `dblm.mapGrow()` to enlarge an already published process-wide environment with the desired transaction-activity policy.
-Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. Close all handles before reopening with different limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
+Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. `keyTagMode` must also match the active process-wide environment; a mismatch fails with `dblm.open.key_tag_mode_busy`. Close all handles before reopening with different limits or mode. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
 See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, `examples/dblm/28_map_grow_modes.fl`, `examples/dblm/29_map_grow_force.fl`, and `examples/dblm/30_resize_events.fl`, `examples/dblm/31_wait_resize.fl`, plus the mirrored FLEditor examples.
 
@@ -136,7 +138,7 @@ Bulk delete operations use a single LMDB write transaction for selection and del
 
 For `find()`, a single READY-index equality lookup already streams posting keys directly into the result evaluator and stops when the requested page is full; multi-index intersections still use the bounded candidate-set executor. `delWhere()` uses the packed deletion-key arena only for a successfully materialized indexed plan and switches to the cursor-delete path on planner/collector limits.
 
-`clear()` keeps all index definitions and their READY status, but removes their entries as records are deleted. `reset()` is intentionally destructive and cannot be undone with `dblm.abort()`: in one LMDB write transaction it removes all public records, drops every internal secondary-index DBI (including online-rebuild generations), drops the catalog and rebuild-metadata DBIs, and recreates empty catalog/rebuild DBIs. The same environment path and handle remain usable. It does not unlink `data.mdb` or `lock.mdb`; LMDB reuses or reclaims their pages according to its normal storage behavior. Reset requires exclusive ownership of the environment in the current process: it rejects other open DB handles, active transactions, and active cursors with `dblm.reset.busy`. Coordinate reset with any other process that may be using the same environment.
+`clear()` keeps all index definitions and their READY status, but removes their entries as records are deleted. `reset()` is intentionally destructive and cannot be undone with `dblm.abort()`: in one LMDB write transaction it removes all public records, drops every internal secondary-index DBI (including online-rebuild generations), drops the catalog and rebuild-metadata DBIs, and recreates empty catalog/rebuild DBIs. The separate persistent Key Tags settings DBI is retained, so `keyTagMode` survives reset. The same environment path and handle remain usable. It does not unlink `data.mdb` or `lock.mdb`; LMDB reuses or reclaims their pages according to its normal storage behavior. Reset requires exclusive ownership of the environment in the current process: it rejects other open DB handles, active transactions, and active cursors with `dblm.reset.busy`. Coordinate reset with any other process that may be using the same environment.
 
 ## Explicit transactions
 
@@ -217,62 +219,34 @@ use native dblm
 ```
 
 
-## Key selectors and JSON queries
+## Key queries and JSON queries
 
-`dblm.find(dbOrTransaction, keysSelector, query, limit, offset)` scans the selected keys in LMDB byte order, evaluates the existing `JSON_QUERY` expression against each valid JSON root value (object, array, string, number, boolean or null), and returns a `LIST` of result objects:
-
-```flat
-[
-  {"key": "product/101", "value": {"name": "Keyboard", "stock": 12}},
-  {"key": "product/102", "value": {"name": "Mouse", "stock": 8}}
-]
-```
-
-The `query` uses the existing `JSON_QUERY` expression grammar and wildcard/ANY semantics (see [JSON Query](../JSON_QUERY.md)); DBLM evaluates that expression against the complete root value, including scalar roots. The `value` field is the parsed root value, not the original serialized STRING; scalar roots are returned as their corresponding FlatL NUMBER, BOOL, NULL or STRING values. For valid JSON, the JSON type is preserved (`123` is NUMBER, while `"123"` is STRING). If the bytes are not valid JSON but are valid UTF-8 text without embedded NUL, they are evaluated and returned as a STRING after safe JSON escaping; the stored bytes remain unchanged. Invalid UTF-8, embedded-NUL and other binary values are skipped. The root path `$` can be used for scalar comparisons, for example `$ > 100`, `$ = "Keyboard"`, `$ is null`, and `$ type number`. Numeric ordering operators compare NUMBER values numerically; they do not coerce STRING values. A record is included once if its JSON value matches, even if several nested wildcard contexts match.
-
-### Selector grammar
-
-Selectors are STRING values with one of four forms:
-
-| Selector | Meaning | LMDB positioning |
-|---|---|---|
-| `*` | All keys | `MDB_FIRST`, then ordered `MDB_NEXT` |
-| `=literal` | One exact key | `MDB_SET` |
-| `prefix*` | Keys beginning with the literal prefix | `MDB_SET_RANGE`, stop at first non-prefix key |
-| `[lower..upper]` | Inclusive bytewise key range | `MDB_SET_RANGE`, stop after upper bound |
-
-The selector is deliberately not a glob language: `*` is supported only as the all-keys selector or one unescaped trailing prefix marker. Use `=` for exact keys. A backslash escapes the next character in literal selector portions, allowing metacharacters such as `\*`, `\]` and `\.` to be included in keys. Both range endpoints are required, non-empty and inclusive; a lower endpoint greater than the upper endpoint is rejected. Selectors operate on STRING key bytes; binary keys remain available through the KV/cursor APIs.
-
-### Find and filtered count
-
-| Function | Signature | Returns | Behavior |
-|---|---|---|---|
-| `dblm.find` | `dblm.find(dbOrTransaction, keysSelector, query, limit, offset)` | LIST | Returns up to `limit` matching `{key,value}` objects after skipping `offset` matching records. |
-| `dblm.count` | `dblm.count(dbOrTransaction, keysSelector, query)` | NUMBER | Counts all matching records in the selector; no pagination. |
-| `dblm.count` | `dblm.count(dbOrTransaction)` | NUMBER | Existing raw LMDB record count, unchanged. |
-
-`limit` and `offset` must be non-negative integers. `limit` is capped at 1024, matching FlatL's maximum list length; `limit = 0` returns an empty list. `offset` is applied after JSON matching, not to raw keys. The filtered `count` overload counts each matching LMDB record once, regardless of how many wildcard elements inside its JSON value satisfy the query. Both functions accept either a DB handle or an explicit transaction handle and therefore observe the transaction's snapshot, including uncommitted writes in a write transaction.
-
-When READY secondary indexes exist for compatible JSON properties or the scalar root path `$`, the query planner can intersect up to eight independent scalar equality predicates in an AND-only portion of the expression, such as `$.email = "a@example.test" and $.enabled = true` or `$ = 123`. It extracts direct dot-separated property paths and only uses predicates guaranteed by AND ancestry. If only one matching index exists, it is used alone. The planner still evaluates the complete original JSON_QUERY expression against every surviving candidate, so wildcard/ANY behavior, selectors, result order, offset and limit retain their normal semantics.
-
-The planner can also union two indexed OR branches when exactly one OR node is reachable through AND ancestors and both OR arms contain a safe direct-property scalar equality with a matching READY index. Candidate primary keys from both posting lists are sorted and deduplicated before full-query evaluation, so a record matching both branches is returned or counted only once. If either branch lacks a READY index, or the OR shape is more complex (including nested/multiple OR nodes or OR/NOT inside a branch), the planner safely uses the primary-key scan. Other unsupported predicates are not used to narrow candidates; a separate safe equality under AND ancestry may still be used. The complete original JSON_QUERY expression remains authoritative for every candidate. For multiple matching indexes, the planner obtains each equality key's duplicate count directly from LMDB's index cursor (without reading primary records), then starts intersection with the smallest estimated result set. Remaining index sets are applied in ascending estimated cardinality order. A unique index naturally estimates at most one candidate. A single matching index retains its streaming path and does not need a cardinality probe. The planner collects candidate primary keys from the most selective index, intersects subsequent index result sets, then restores primary-key byte order before evaluating the full query. A zero-cardinality estimate short-circuits the AND query before candidate allocation. During each subsequent posting scan, the planner merges the sorted posting keys with the sorted candidate keys in one forward pass, rather than performing a binary search for every duplicate. The merge cursor also stops when the posting key has passed the final candidate, or as soon as every current candidate has been found. Membership representation is adaptive. Sets of at most 64 candidates use an inline 64-bit bitmap and allocate no per-pass bitmap. Larger sets compare the estimated sparse-survivor footprint with the heap bitmap footprint, including candidate count and average primary-key length. After the first pass, the planner uses the observed survivor ratio to estimate the next overlap. Very sparse passes collect only surviving 32-bit candidate positions in a compact vector, then compact the existing descriptor vector in place while retaining the shared key arena; dense passes use a bitmap and compact the descriptor vector in place. Candidate keys are stored in a geometrically grown byte arena and represented by offsets, avoiding one heap allocation per primary key. Because LMDB `MDB_DUPSORT` already yields the first posting list in bytewise primary-key order, the planner preserves that order directly and does not perform a redundant sort. Candidate materialization stores only primary keys, not duplicate copies of JSON payloads. After intersection, surviving primary values are fetched on demand through the same transaction snapshot and passed to the complete JSON_QUERY evaluator. To bound temporary memory, intersection materialization is capped at 262,144 candidates; exceeding the cap safely falls back to the primary-key scan. All catalog reads, estimates, index lookups and final primary reads for one operation share one LMDB read snapshot; explicit transaction handles reuse their caller-owned snapshot, so uncommitted index and primary-record changes are visible within that transaction.
+`dblm.find()` and filtered `dblm.count()` accept two independent filters: `keyQuery` for the primary key and its Key Tags, and `jsonQuery` for the stored value. The outer combination is always AND:
 
 ```flat
-use native dblm
-#main
-  db = dblm.open('inventory.lmdb')
-  dblm.set(db, 'product/101', '{"name":"Keyboard","stock":12}')
-  dblm.set(db, 'product/102', '{"name":"Mouse","stock":8}')
-
-  page = dblm.find(db, 'product/*', '$.stock >= 8', 20, 0)
-  total = dblm.count(db, 'product/*', '$.stock >= 8')
-  io.outln(page)
-  io.outln(total)
-  dblm.close(db)
-  OK
+ dblm.find(dbOrTransaction, keyQuery, jsonQuery, limit, offset)
+ dblm.count(dbOrTransaction, keyQuery, jsonQuery)
 ```
 
-The scan uses LMDB's ordered cursor and does not materialize non-matching records. `find` stops scanning as soon as the requested page is full. JSON parsing for each candidate uses temporary pools so skipped candidates do not accumulate in the VM's long-lived value pools.
+Both filters are required STRING expressions. `*` is the no-filter expression for either side; `=*` is an equivalent no-key-filter alias. A Key Tags query is evaluated against slash-separated primary-key segments, independently of the stored value:
+
+| `keyQuery` form | Meaning |
+|---|---|
+| `*` or `=*` | No key filter |
+| `=name` | Exact primary-key match |
+| `=name/*` | Prefix match for keys beginning with `name/` |
+| `=[a..z]` | Inclusive bytewise primary-key range |
+| Any other valid expression | Evaluate as a Key Tags expression |
+
+A leading `=` is reserved for selectors. Invalid selector syntax is rejected and is never retried as a Key Tags expression. The selector endpoints are inclusive and retain bytewise ordering and backslash escaping. For compatibility with existing scripts, the former selector spellings `prefix*` and `[a..z]` remain accepted as aliases; new code should use the explicit `=name/*` and `=[a..z]` forms.
+
+Key Tags support Boolean presence (`field`, `field = true`, `field = false`), signed 64-bit Integer comparisons and inclusive `between`, and exact String equality/inequality. Expressions support `NOT`, `AND`, `OR`, and parentheses with the Stage940 precedence rules. For multi-valued fields, `!=` means that no tag of the requested type has the equal value; the existence of another unequal value does not make `!=` true. A primary key beginning with `#` opts out of Key Tags and contributes an empty tag set, while remaining an ordinary primary record.
+
+The `jsonQuery` expression retains the existing JSON_QUERY grammar. A `jsonQuery` of `*` is an identity filter: the query does not parse record values for filtering. This makes key-only scans work with plain-text and binary values. When `jsonQuery` is not `*`, the full JSON_QUERY expression is evaluated after the key filter, so the result is `keyQuery AND jsonQuery`; there is no implicit OR between the two languages. Key Tags and JSON_QUERY retain their own internal Boolean operators and parentheses.
+
+Key Tags queries use a correctness-first primary-key scan. `keyTagMode: 1` adds persistent mode compatibility and validates existing keys when enabling the mode plus all new keys on `dblm.set()`; it does not yet create LMDB Key Tags postings. The existing JSON_QUERY index planner remains available for JSON-only queries. Key Tags predicates combined with JSON_QUERY currently use a primary scan; Key Tags index creation, posting maintenance, resumable backfill, and planner optimization are deferred to later stages.
+
+`find()` returns a LIST of `{key,value}` result objects in primary-key byte order, applying `offset` after both filters and stopping after `limit` matches. `count()` counts matching primary records once. The existing unfiltered `dblm.count(db)` overload remains unchanged.
 
 ## Error handling and lifecycle
 

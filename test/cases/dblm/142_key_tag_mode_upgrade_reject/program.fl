@@ -1,0 +1,7 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'product/id=not-a-number', '{"legacy":true}')
+  dblm.close(db)
+  db2 = dblm.open('store', {keyTagMode: 1})
+  OK
