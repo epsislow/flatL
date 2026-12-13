@@ -75,3 +75,9 @@ The Stage911 benchmark's equality-only assertion was insufficient: two incorrect
 ## Stage914 follow-up — JSON_QUERY allocation pressure
 
 The Termux benchmark abort was localized by GDB to Android Scudo allocation from `jq_path_values()` during `flat_json_query_match()` in the primary scan. Stage914 replaces per-evaluation maximum-sized path-value arrays with small, geometrically growing arrays capped at the existing `JQ_MAX_VALUES`. A nested wildcard regression test covers growth beyond the initial capacity. The user reports six benchmark executions across two batches without another abort. This is practical evidence for the mitigation, not proof of the exact allocator-level trigger. The broader resource-limits audit remains open.
+
+## Stage915 audit outcome
+
+Stage915 completes the source inventory and separates storage capacity, per-query working memory, JSON/value representation limits, and transaction/snapshot lifetime. The audit identifies two P0 items for follow-up: DBLM does not configure LMDB map size (the bundled LMDB default for a new environment is 1 MiB), and JSON_QUERY silently truncates wildcard expansion at 1,024 values. It also identifies missing byte-budget parity in legacy indexed intersection/union and an online-rebuild delta journal without a separate byte budget. See `plans/stage915-dblm-resource-limits-audit.md` for the categorized inventory, observed behavior, and recommended dispositions.
+
+No runtime behavior or public API was changed in Stage915. The audit does not authorize a blanket limit increase or automatic LMDB map growth. Each P0/P1 item requires a separate design/implementation stage.
