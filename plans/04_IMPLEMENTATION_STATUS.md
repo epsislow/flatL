@@ -6036,3 +6036,33 @@ Implemented the persistent Key Tags backfill workflow. `dblm.keyTagRebuildStart(
 - GCC strict syntax checks: PASS for `flat_dblm_runtime.c` and `mod_dblm.c` with POSIX/XOPEN feature macros and `-Wall -Wextra -Werror` (suppressing the pre-existing unused-parameter warning).
 - Documentation generation: PASS (`make docs CC=clang`, 89 sections).
 - Emscripten/WASM build and runtime were not run; `emcc` is unavailable in this environment.
+
+### Stage951 — DBLM Adaptive Cross-Index Intersection
+
+Implemented adaptive intersection for sorted, unique DBLM candidate sets. When one set is at least eight times larger than the other, the planner probes the larger set by binary search while compacting the smaller set in place, avoiding a third candidate descriptor array and key arena. Balanced sets retain the linear sorted-merge path. The shared helper is used by Key Tags AND planning, JSON linear-plan intersections, and Key Tags/JSON cross-index intersection. `dblm.explainAnalyze()` adds an operation-level `strategy` field (`sparse_binary_probe` or `sorted_merge` for cross-index intersection; `none` for other operations). Complete residual predicates and selector checks remain authoritative. Case #160 covers a 1:10 skew and verifies find/count/delWhere; case #158 now also asserts the balanced merge strategy.
+
+
+### Stage952 — DBLM Streaming Multi-Way Index Intersection
+
+Implemented a bounded streaming cross-index path for conjunctions of positive Key Tags atoms. The planner materializes the JSON secondary-index candidate set once, then streams each eligible Key Tags posting list and binary-probes posting keys against that sorted set using a temporary bitmap. Surviving descriptors are compacted in place after each atom, so no complete Key Tags candidate array or third intersection result is allocated. Streaming supports `exists`, Boolean true, Integer comparisons except `!=`, inclusive Integer `between`, and String equality under AND-only trees. OR, NOT, Boolean false, and unsupported expressions preserve the Stage950/951 materialized planner and fallback. `find`, filtered `count`, and `delWhere` share the helper under one LMDB snapshot. `explainAnalyze()` reports `mixed_index_streaming_intersection`, `streaming_posting_probe`, posting keys examined, candidates before/after, temporary bitmap bytes, and `estimateKnown=false` for the deliberately unmaterialized Key Tags source. Cases #157–159 cover compatibility and tight candidate budgets, #160 retains sparse-probe coverage, #161 tests multi-atom streaming, and #162 tests balanced sorted-merge fallback.
+
+### Stage952 validation results
+
+- DBLM suite: PASS 161/161 available cases, executed in bounded ranges (`1–77`: 76/76; `78–120`: 43/43; `121–162`: 42/42). Case #6 is absent.
+- New case #161: PASS; two Key Tags AND atoms stream into JSON candidates and are checked through find/count/explainAnalyze/delWhere.
+- New case #162: PASS; balanced non-streamable Key Tags OR retains the sorted-merge path.
+- Regression #27 selector escaping: PASS.
+- Native Clang build: PASS. WASM link/runtime not executed because `emcc` is unavailable.
+
+
+### Stage953 — DBLM Cursor-to-Cursor Streaming Intersection
+
+Added a runtime primitive that opens two READY JSON equality-index posting cursors in the same LMDB snapshot and merge-walks their sorted primary-key values. Matching keys are fetched from the primary DBI only after the two cursors agree, then passed to the existing complete query evaluator in primary-key order. This avoids materializing either posting list and bypasses `queryMaxCandidates` for a two-leaf AND plan; `find`, filtered `count`, offset/limit, selector checks and residual JSON evaluation retain their existing semantics. More complex/deeper plans continue using the bounded Stage905+ candidate executor. `dblm.explainAnalyze()` reports plan `cursor_streaming_intersection`, reason `two_sorted_index_cursors_merged`, operation `cursor_intersection`, and strategy `cursor_merge`. Case #163 exercises ordered results, pagination, count, explain telemetry, and a candidate cap of one.
+
+### Stage953 validation results
+
+- DBLM suite: PASS 162/162 available cases, executed in bounded ranges (`1–77`: 76/76; `78–120`: 43/43; `121–163`: 43/43). Case #6 is absent.
+- New case #163: PASS; two JSON equality cursors intersect without candidate materialization under `queryMaxCandidates: 1`; verifies result order, offset/limit, count, and `explainAnalyze()` strategy.
+- Regression cases #27 and #64: PASS.
+- Native Clang build: PASS. Strict GCC syntax validation and documentation generation are recorded with the archive validation.
+- Emscripten/WASM build and runtime were not run because `emcc` is unavailable in this environment.

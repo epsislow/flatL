@@ -16,7 +16,7 @@ use native list
   list.get(found, 0).key == 'a/platform:mobile'
   dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 1
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
-  analysis.plan == 'linear_index_plan'
+  analysis.plan == 'mixed_index_streaming_intersection'
   analysis.actualCount == 1
   analysis.execution.recordsFetched == 1
   dblm.delWhere(db, 'platform = "mobile"', '$.status = "ready"') == 1

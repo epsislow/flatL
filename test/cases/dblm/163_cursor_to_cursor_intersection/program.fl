@@ -1,0 +1,51 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {queryMaxCandidates: 1})
+  dblm.set(db, 'k/01', '{"group":"common","active":true}')
+  dblm.set(db, 'k/02', '{"group":"common","active":true}')
+  dblm.set(db, 'k/03', '{"group":"common","active":true}')
+  dblm.set(db, 'k/04', '{"group":"rare","active":true}')
+  dblm.set(db, 'k/05', '{"group":"common","active":true}')
+  dblm.set(db, 'k/06', '{"group":"rare","active":true}')
+  dblm.set(db, 'k/07', '{"group":"common","active":false}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  q = '$.group = "rare" and $.active = true'
+  hits = dblm.find(db, '*', q, 10, 0)
+  list.len(hits) == 2
+  list.get(hits, 0).key == 'k/04'
+  list.get(hits, 1).key == 'k/06'
+  page = dblm.find(db, '*', q, 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'k/06'
+  dblm.count(db, '*', q) == 2
+  analysis = dblm.explainAnalyze(db, '*', q)
+  analysis.plan == 'cursor_streaming_intersection'
+  analysis.reason == 'two_sorted_index_cursors_merged'
+  list.len(analysis.operations) == 3
+  root = list.get(analysis.operations, 2)
+  root.op == 'cursor_intersection'
+  root.strategy == 'cursor_merge'
+  root.actualCount == 2
+  analysis.execution.recordsFetched == 2
+  analysis.execution.recordsEvaluated == 2
+  analysis.execution.recordsMatched == 2
+  analysis.execution.fallback == false
+  no_hits = dblm.find(db, '*', '$.group = "rare" and $.active = false', 10, 0)
+  list.len(no_hits) == 0
+  dblm.count(db, '*', '$.group = "rare" and $.active = false') == 0
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'k/08', '{"group":"rare","active":true}')
+  pending = dblm.find(tx, '*', q, 10, 0)
+  list.len(pending) == 3
+  list.get(pending, 2).key == 'k/08'
+  dblm.count(tx, '*', q) == 3
+  dblm.count(db, '*', q) == 2
+  dblm.abort(tx)
+  dblm.count(db, '*', q) == 2
+  io.outln('dblm-cursor-to-cursor-intersection-ok')
+  dblm.close(db)
+  OK

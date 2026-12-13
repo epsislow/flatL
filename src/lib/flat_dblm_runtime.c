@@ -2519,6 +2519,35 @@ static int dblm_keytag_atom_match(const unsigned char *p, size_t n,
     return 0;
 }
 
+int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
+                              uint64_t task_id, int *out_ready,
+                              char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL;
+    MDB_txn *txn = NULL;
+    int explicit_txn = 0, rc = 0, found = 0;
+    DblmKeyTagBackfillMeta meta;
+    if (out_ready) *out_ready = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !out_ready) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTag.ready.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, tx_id, task_id, 0, &g, &txn, &explicit_txn,
+                     err, err_sz) != 0 || !explicit_txn || !txn) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTag.ready.transaction_required");
+        return -1;
+    }
+    if (!g || g->key_tag_mode != 1u) return 0;
+    rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
+    if (rc != 0) {
+        if (out_lmdb_code) *out_lmdb_code = rc;
+        dblm_error(err, err_sz, "keyTagReady", rc);
+        return -1;
+    }
+    *out_ready = found && meta.state == FLAT_DBLM_KEYTAG_BACKFILL_READY;
+    return 0;
+}
+
 int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
                                  uint64_t task_id, const char *field,
                                  int kind, int compare, int64_t integer_value,
@@ -2530,7 +2559,7 @@ int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
     MDB_txn *txn = NULL;
     MDB_cursor *records = NULL, *postings = NULL;
     MDB_val k, v, pk, pv;
-    int explicit_txn = 0, rc = 0, found = 0;
+    int explicit_txn = 0, rc = 0, found = 0, stop = 0;
     DblmKeyTagBackfillMeta meta;
     uint64_t count = 0;
     if (out_count) *out_count = 0;
@@ -2564,12 +2593,16 @@ int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
             rc = mdb_cursor_get(postings, &pk, &pv, MDB_SET);
             while (rc == 0) {
                 int cb = callback(pv.mv_data, pv.mv_size, NULL, 0, user);
-                if (cb != 0) { rc = cb < 0 ? MDB_BAD_VALSIZE : MDB_NOTFOUND; break; }
+                if (cb != 0) {
+                    if (cb < 0) rc = MDB_BAD_VALSIZE;
+                    else { rc = 0; stop = 1; }
+                    break;
+                }
                 count++;
                 rc = mdb_cursor_get(postings, &pk, &pv, MDB_NEXT_DUP);
             }
             if (rc == MDB_NOTFOUND) rc = 0;
-            if (rc != 0) break;
+            if (stop || rc != 0) break;
         }
         rc = mdb_cursor_get(records, &k, &v, MDB_NEXT);
     }
@@ -4304,6 +4337,128 @@ fail_no_lmdb:
     return -1;
 }
 
+
+/* Stage953: merge two equality posting cursors directly. Both indexes use
+ * MDB_DUPSORT values containing primary keys, so each stream is ordered by
+ * the same bytewise comparator as the primary DBI. No candidate arrays are
+ * allocated; only the two LMDB cursors and one primary-value lookup are live. */
+int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                               const FlatDblmIndexScan *left,
+                               const FlatDblmIndexScan *right,
+                               FlatDblmIndexLookupCallback callback, void *user,
+                               uint64_t *out_count, char *err, size_t err_sz,
+                               int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursors[2] = {NULL, NULL};
+    MDB_dbi dbis[2] = {0, 0};
+    MDB_val ck, cv, keys[2], values[2], primary_value;
+    const FlatDblmIndexScan *scans[2];
+    int explicit_txn = 0, rc = 0, active[2] = {0, 0};
+    uint64_t emitted = 0;
+    size_t i;
+    if (out_count) *out_count = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    scans[0] = left; scans[1] = right;
+    if (!left || !right || !callback || !out_count) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.args");
+        return -1;
+    }
+    for (i = 0; i < 2; ++i) {
+        if (!scans[i]->name || !dblm_index_name_valid(scans[i]->name, scans[i]->name_len) ||
+            !scans[i]->index_key || !scans[i]->index_key_len ||
+            (scans[i]->path_len && !scans[i]->path)) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.args");
+            return -1;
+        }
+    }
+    if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    for (i = 0; i < 2; ++i) {
+        FlatDblmIndexDef def;
+        ck.mv_data = (void *)scans[i]->name; ck.mv_size = scans[i]->name_len;
+        rc = mdb_get(txn, global->catalog_dbi, &ck, &cv);
+        if (rc != 0) {
+            if (rc == MDB_NOTFOUND && err && err_sz) snprintf(err, err_sz, "dblm.index.not_found");
+            goto fail;
+        }
+        if (dblm_index_catalog_decode(&cv, scans[i]->name, scans[i]->name_len, &def) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.catalog_corrupt");
+            rc = MDB_BAD_VALSIZE; goto fail;
+        }
+        if (!def.ready || (scans[i]->path &&
+            (strlen(def.path) != scans[i]->path_len ||
+             memcmp(def.path, scans[i]->path, scans[i]->path_len) != 0))) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.index.not_ready_or_path_changed");
+            rc = MDB_NOTFOUND; goto fail;
+        }
+        rc = mdb_dbi_open(txn, def.physical_name, 0, &dbis[i]);
+        if (rc != 0) goto fail;
+        rc = mdb_cursor_open(txn, dbis[i], &cursors[i]);
+        if (rc != 0) goto fail;
+        keys[i].mv_data = (void *)scans[i]->index_key;
+        keys[i].mv_size = scans[i]->index_key_len;
+        rc = mdb_cursor_get(cursors[i], &keys[i], &values[i], MDB_SET);
+        if (rc == MDB_NOTFOUND) { rc = 0; active[i] = 0; }
+        else if (rc != 0) goto fail;
+        else active[i] = 1;
+    }
+    while (active[0] && active[1]) {
+        size_t n = values[0].mv_size < values[1].mv_size ? values[0].mv_size : values[1].mv_size;
+        int cmp = n ? memcmp(values[0].mv_data, values[1].mv_data, n) : 0;
+        if (!cmp) cmp = values[0].mv_size < values[1].mv_size ? -1 :
+                        values[0].mv_size > values[1].mv_size ? 1 : 0;
+        if (cmp < 0) {
+            rc = mdb_cursor_get(cursors[0], &keys[0], &values[0], MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) { rc = 0; active[0] = 0; }
+            else if (rc != 0) goto fail;
+        } else if (cmp > 0) {
+            rc = mdb_cursor_get(cursors[1], &keys[1], &values[1], MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) { rc = 0; active[1] = 0; }
+            else if (rc != 0) goto fail;
+        } else {
+            MDB_val primary_key = values[0];
+            rc = mdb_get(txn, global->dbi, &primary_key, &primary_value);
+            if (rc == MDB_NOTFOUND) rc = 0;
+            else if (rc != 0) goto fail;
+            else {
+                int cb = callback(primary_key.mv_data, primary_key.mv_size,
+                                  primary_value.mv_data, primary_value.mv_size, user);
+                if (cb < 0) {
+                    if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.callback");
+                    rc = -1; goto fail;
+                }
+                emitted++;
+                if (cb > 0) break;
+            }
+            rc = mdb_cursor_get(cursors[0], &keys[0], &values[0], MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) { rc = 0; active[0] = 0; }
+            else if (rc != 0) goto fail;
+            rc = mdb_cursor_get(cursors[1], &keys[1], &values[1], MDB_NEXT_DUP);
+            if (rc == MDB_NOTFOUND) { rc = 0; active[1] = 0; }
+            else if (rc != 0) goto fail;
+        }
+    }
+    for (i = 0; i < 2; ++i) if (cursors[i]) mdb_cursor_close(cursors[i]);
+    if (!explicit_txn) mdb_txn_abort(txn);
+    *out_count = emitted;
+    return 0;
+fail:
+    for (i = 0; i < 2; ++i) if (cursors[i]) mdb_cursor_close(cursors[i]);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (rc == MDB_NOTFOUND) return 1; /* safe planner fallback */
+    if (rc > 0) {
+        dblm_error(err, err_sz, "index.intersect", rc);
+        if (out_lmdb_code) *out_lmdb_code = rc;
+    } else if (rc < 0 && err && err_sz && !err[0]) {
+        snprintf(err, err_sz, "dblm.indexIntersect.failed");
+    }
+    return -1;
+}
 
 /* Range and prefix index lookups operate on STRING postings only. Index keys
  * are encoded as type byte 1 followed by the original UTF-8/binary bytes.

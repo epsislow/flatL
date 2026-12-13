@@ -18,12 +18,17 @@ use native list
   dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 1
 
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
-  analysis.plan == 'mixed_index_intersection'
-  analysis.reason == 'key_tag_and_json_candidate_intersection'
+  analysis.plan == 'mixed_index_streaming_intersection'
+  analysis.reason == 'streaming_key_tag_posting_intersection'
   analysis.estimatedCount == 1
   analysis.actualCount == 1
   list.len(analysis.operations) == 1
   list.get(analysis.operations, 0).op == 'cross_index_intersection'
+  list.get(analysis.operations, 0).strategy == 'streaming_posting_probe'
+  list.get(analysis.operations, 0).postingKeysRead >= 1
+  list.get(analysis.operations, 0).candidatesBefore == 2
+  list.get(analysis.operations, 0).candidatesAfter == 1
+  list.get(analysis.operations, 0).temporaryBytes > 0
   list.get(analysis.operations, 0).estimate == 1
   list.get(analysis.operations, 0).actualCount == 1
   analysis.execution.recordsFetched == 1

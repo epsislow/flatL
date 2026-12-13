@@ -1,0 +1,34 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/platform:rare', '{"status":"ready"}')
+  dblm.set(db, 'b/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'c/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'd/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'e/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'f/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'g/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'h/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'i/platform:common', '{"status":"ready"}')
+  dblm.set(db, 'j/platform:common', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "rare" OR platform = "absent"')
+  analysis.plan == 'mixed_index_intersection'
+  analysis.estimatedCount == 1
+  analysis.actualCount == 1
+  list.get(analysis.operations, 0).strategy == 'sparse_binary_probe'
+  found = dblm.find(db, 'platform = "rare" OR platform = "absent"', '$.status = "ready"', 10, 0)
+  list.len(found) == 1
+  list.get(found, 0).key == 'a/platform:rare'
+  dblm.count(db, 'platform = "rare" OR platform = "absent"', '$.status = "ready"') == 1
+  dblm.delWhere(db, 'platform = "rare" OR platform = "absent"', '$.status = "ready"') == 1
+  dblm.count(db, 'platform = "rare" OR platform = "absent"', '*') == 0
+  io.outln('dblm-adaptive-cross-intersection-ok')
+  dblm.close(db)
+  OK

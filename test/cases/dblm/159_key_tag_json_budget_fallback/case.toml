@@ -1,7 +1,7 @@
 suite = "dblm"
 mods = "dblm,list"
 id = 159
-desc = "fall back to a bounded JSON index candidate source when Key Tags candidates exceed the configured budget"
+desc = "stream Key Tags postings into a bounded JSON candidate source without materializing Key Tags candidates"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

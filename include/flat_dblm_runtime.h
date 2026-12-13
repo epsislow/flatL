@@ -266,6 +266,9 @@ int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt, uint32_t id,
  * Returns 0 when executed, 1 when Key Tags are not READY (safe scan fallback),
  * and -1 on a runtime/LMDB error. kind: 0=any field tag, 1=boolean true,
  * 2=integer comparison, 3=string equality; compare uses the KeyQuery enum. */
+int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
+                              uint64_t task_id, int *out_ready,
+                              char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
                                  uint64_t task_id, const char *field,
                                  int kind, int compare, int64_t integer_value,
@@ -288,6 +291,23 @@ int flat_dblm_index_estimate(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                              const void *index_key, size_t index_key_len,
                              uint64_t *out_count, char *err, size_t err_sz,
                              int *out_lmdb_code);
+typedef struct FlatDblmIndexScan {
+    const char *name;
+    size_t name_len;
+    const char *path;
+    size_t path_len;
+    const void *index_key;
+    size_t index_key_len;
+} FlatDblmIndexScan;
+/* Intersect exactly two sorted equality-posting streams in one LMDB snapshot.
+ * Returns primary records in bytewise primary-key order without materializing
+ * either posting list. */
+int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                               const FlatDblmIndexScan *left,
+                               const FlatDblmIndexScan *right,
+                               FlatDblmIndexLookupCallback callback, void *user,
+                               uint64_t *out_count, char *err, size_t err_sz,
+                               int *out_lmdb_code);
 int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                            const char *name, size_t name_len,
                            const char *expected_path, size_t expected_path_len,
