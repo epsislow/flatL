@@ -1,4 +1,5 @@
 #include "flat_dblm_runtime.h"
+#include "flat_native_mod.h"
 
 #include "lmdb.h"
 #include "flat_number.h"
@@ -1990,7 +1991,9 @@ static int dblm_index_name_valid(const char *name, size_t len) {
 
 static int dblm_index_path_valid(const char *path, size_t len) {
     size_t i, seg = 0;
-    if (!path || !len || len > FLAT_DBLM_INDEX_PATH_MAX || path[0] == '.' || path[len-1] == '.') return 0;
+    if (!path || !len || len > FLAT_DBLM_INDEX_PATH_MAX) return 0;
+    if (len == 1 && path[0] == '$') return 1;
+    if (path[0] == '.' || path[len-1] == '.') return 0;
     for (i = 0; i < len; ++i) {
         unsigned char c = (unsigned char)path[i];
         if (c == '.') { if (!seg) return 0; seg = 0; continue; }
@@ -2363,15 +2366,37 @@ static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_
 static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, size_t json_len,
                               DblmExtractedKeys *out) {
     FlatStringPool *pool = NULL; FlatCollectionPool *coll = NULL;
-    FlatValue value; char *source = NULL, path[FLAT_DBLM_INDEX_PATH_MAX + 1], *part, *save = NULL;
-    int rc = 0;
+    FlatValue value; char path[FLAT_DBLM_INDEX_PATH_MAX + 1], *part, *save = NULL;
+    char *source = NULL;
+    int rc = 0, parse_rc, root_path;
     memset(out, 0, sizeof(*out));
-    if (!json || !json_len || json_len == SIZE_MAX || memchr(json, 0, json_len)) return 0;
-    source = (char *)malloc(json_len + 1); if (!source) return -1;
-    memcpy(source, json, json_len); source[json_len] = 0;
+    if ((!json && json_len) || json_len == SIZE_MAX) return 0;
+    root_path = strcmp(def->path, "$") == 0;
+    if (!root_path && (!json || !json_len || memchr(json, 0, json_len))) return 0;
     pool = flat_pool_create(); coll = flat_coll_create();
     if (!pool || !coll) { rc = -1; goto done; }
-    if (flat_json_parse(source, &value, pool, coll) != 0 || value.tag != VAL_OBJECT) goto done;
+    if (root_path) {
+        parse_rc = flat_json_query_parse_value(json, json_len, pool, coll, &value);
+        if (parse_rc < 0) { rc = -1; goto done; }
+        if (parse_rc > 0) goto done;
+    } else {
+        source = (char *)malloc(json_len + 1);
+        if (!source) { rc = -1; goto done; }
+        memcpy(source, json, json_len); source[json_len] = '\0';
+        if (flat_json_parse(source, &value, pool, coll) != 0 || value.tag != VAL_OBJECT) goto done;
+    }
+    if (root_path) {
+        /* A root index indexes the root scalar itself. Arrays are not expanded
+         * into postings here: `$ = value` compares the whole root value. */
+        if (value.tag != VAL_OBJECT && value.tag != VAL_LIST) {
+            unsigned char *key = NULL; size_t key_len = 0;
+            int er = dblm_index_encode_scalar(pool, &value, &key, &key_len);
+            if (er < 0) rc = -1;
+            else if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) rc = -1;
+        }
+        goto done;
+    }
+    if (value.tag != VAL_OBJECT) goto done;
     snprintf(path, sizeof(path), "%s", def->path);
     part = strtok_r(path, ".", &save);
     while (part) {
@@ -2389,15 +2414,16 @@ static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json, siz
             er = dblm_index_encode_scalar(pool, &item, &key, &key_len);
             if (er < 0 || (er > 0 && dblm_index_keys_add(out, key, key_len) != 0)) { rc = -1; goto done; }
         }
-        rc = 1;
     } else {
         unsigned char *key = NULL; size_t key_len = 0;
         int er = dblm_index_encode_scalar(pool, &value, &key, &key_len);
         if (er < 0) rc = -1;
-        else if (er > 0) { if (dblm_index_keys_add(out, key, key_len) != 0) rc = -1; else rc = 1; }
+        else if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) rc = -1;
     }
 done:
-    free(source); if (coll) flat_coll_destroy(coll); if (pool) flat_pool_destroy(pool);
+    free(source);
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
     if (rc < 0) dblm_index_keys_free(out);
     return rc;
 }

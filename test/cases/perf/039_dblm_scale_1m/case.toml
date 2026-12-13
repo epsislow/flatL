@@ -1,0 +1,9 @@
+suite = "perf"
+id = 39
+categ = "perf"
+desc = "Informational DBLM 1M record batched insert and LMDB storage footprint benchmark"
+kind = "exec"
+cmd = "FLAT_DBLM_SCALE_INDEXED=0 FLAT_DBLM_SCALE_ROWS=1000000 sh {root}/test/bench/dblm_scale.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-SCALE rows=1000000"
+show_output = true

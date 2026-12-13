@@ -1,0 +1,74 @@
+use native dblm
+use native list
+use native bytes
+
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'number/positive', '123')
+  dblm.set(db, 'number/fraction', '45.5')
+  dblm.set(db, 'number/negative', '-10')
+  dblm.set(db, 'boolean', 'true')
+  dblm.set(db, 'string/json', '"Keyboard"')
+  dblm.set(db, 'string/plain', 'Keyboard')
+  dblm.set(db, 'string/empty', '')
+  special_text = 'say "hi" \path'
+  dblm.set(db, 'string/special', special_text)
+  dblm.set(db, 'null', 'null')
+  dblm.set(db, 'array', '[1,2,3]')
+  dblm.set(db, 'object', '{"price":120}')
+  first = bytes.write('A'; 't1')
+  zero = bytes.write(0; 'u8')
+  last = bytes.write('B'; 't1')
+  binary = bytes.concat(bytes.concat(first, zero), last)
+  dblm.set(db, 'binary', binary)
+  invalid_utf8 = bytes.write(255; 'u8')
+  dblm.set(db, 'binary/invalid-utf8', invalid_utf8)
+
+  dblm.count(db, '*', '$ > 100') == 1
+  dblm.count(db, '*', '$ <= 45.5') == 2
+  dblm.count(db, '*', '$ type number') == 3
+  dblm.count(db, '*', '$ type bool') == 1
+  dblm.count(db, '*', '$ type string') == 4
+  dblm.count(db, '*', '$ is null') == 1
+  dblm.count(db, '*', '$ = "Keyboard"') == 2
+  dblm.count(db, '*', '$ = ""') == 1
+  dblm.count(db, '*', '$ = 1') == 0
+
+  numeric = dblm.find(db, '*', '$ = 123', 10, 0)
+  list.len(numeric) == 1
+  list.get(numeric, 0).value == 123
+  plain = dblm.find(db, '*', '$ = "Keyboard"', 10, 0)
+  list.len(plain) == 2
+  list.get(plain, 0).value == 'Keyboard'
+  escaped_query = '$ = "say \"hi\" \\\\path"'
+  escaped = dblm.find(db, '*', escaped_query, 10, 0)
+  list.len(escaped) == 1
+  list.get(escaped, 0).value == special_text
+
+  dblm.indexDefine(db, 'by_root', '$')
+  dblm.indexBuild(db, 'by_root')
+  explanation = dblm.explain(db, '*', '$ = 123')
+  explanation.plan == 'single_index'
+  explanation.reason == 'one_ready_equality_index'
+  indexed = dblm.find(db, '*', '$ = 123', 10, 0)
+  list.len(indexed) == 1
+  list.get(indexed, 0).key == 'number/positive'
+  dblm.count(db, '*', '$ = "Keyboard"') == 2
+  dblm.count(db, '*', '$ = ""') == 1
+  dblm.count(db, '*', escaped_query) == 1
+  dblm.count(db, '*', '$ is null') == 1
+  dblm.count(db, '*', '$ = 1') == 0
+
+  dblm.set(db, 'number/new', '200')
+  dblm.count(db, '*', '$ = 200') == 1
+  dblm.del(db, 'number/new')
+  dblm.count(db, '*', '$ = 200') == 0
+  dblm.delWhere(db, '*', '$ = 45.5') == 1
+  dblm.count(db, '*', '$ = 45.5') == 0
+
+  dblm.indexDefine(db, 'by_price', 'price')
+  dblm.indexBuild(db, 'by_price')
+  dblm.count(db, '*', '$.price = 120') == 1
+  io.outln('dblm-scalar-root-query-ok')
+  dblm.close(db)
+  OK

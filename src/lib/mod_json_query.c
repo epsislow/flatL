@@ -521,8 +521,8 @@ int flat_native_json_count(FlatNativeCtx *ctx) { return jq_run(ctx,2); }
 
 static int jq_index_node_safe(const JqNode *node) {
     int i;
-    if (!node || node->k != JN_CMP || strcmp(node->op, "=") != 0 || node->val_n != 1 ||
-        node->path.n <= 0) return 0;
+    if (!node || node->k != JN_CMP || strcmp(node->op, "=") != 0 || node->val_n != 1)
+        return 0;
     for (i = 0; i < node->path.n; ++i)
         if (node->path.s[i].k != JS_KEY) return 0;
     return node->vals[0].tag == VAL_STR_INLINE ||
@@ -576,6 +576,7 @@ int flat_json_query_index_hint_at_node(const void *plan, size_t node_id,
         memcpy(path + used, node->path.s[i].key, n);
         used += n;
     }
+    if (node->path.n == 0) { if (path_cap < 2) return 0; path[used++] = '$'; }
     path[used] = '\0';
     *string_len = 0;
     if (node->vals[0].tag == VAL_STR_INLINE) {
@@ -640,6 +641,7 @@ int flat_json_query_index_hint_at(const void *plan, size_t ordinal,
         memcpy(path + used, node->path.s[i].key, n);
         used += n;
     }
+    if (node->path.n == 0) { if (path_cap < 2) return 0; path[used++] = '$'; }
     path[used] = '\0';
     *string_len = 0;
     if (node->vals[0].tag == VAL_STR_INLINE) {
@@ -739,6 +741,7 @@ int flat_json_query_index_union_hint_at(const void *plan, size_t branch, size_t 
         if (i) path[used++] = '.';
         memcpy(path + used, node->path.s[i].key, n); used += n;
     }
+    if (node->path.n == 0) { if (path_cap < 2) return 0; path[used++] = '$'; }
     path[used] = '\0'; *string_len = 0;
     if (node->vals[0].tag == VAL_STR_INLINE) {
         size_t n = node->vals[0].u.ins.len;
@@ -753,6 +756,79 @@ int flat_json_query_index_union_hint_at(const void *plan, size_t branch, size_t 
         *bool_value = node->vals[0].u.boolean ? 1 : 0; *value_type = 3;
     }
     return 1;
+}
+
+static int jq_utf8_valid(const unsigned char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = s[i++];
+        if (c < 0x80) continue;
+        if (c >= 0xc2 && c <= 0xdf) {
+            if (i >= n || (s[i++] & 0xc0) != 0x80) return 0;
+        } else if (c >= 0xe0 && c <= 0xef) {
+            unsigned char c1, c2;
+            if (i + 1 >= n) return 0;
+            c1 = s[i++]; c2 = s[i++];
+            if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80 ||
+                (c == 0xe0 && c1 < 0xa0) || (c == 0xed && c1 >= 0xa0)) return 0;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            unsigned char c1, c2, c3;
+            if (i + 2 >= n) return 0;
+            c1 = s[i++]; c2 = s[i++]; c3 = s[i++];
+            if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80 ||
+                (c3 & 0xc0) != 0x80 || (c == 0xf0 && c1 < 0x90) ||
+                (c == 0xf4 && c1 >= 0x90)) return 0;
+        } else return 0;
+    }
+    return 1;
+}
+
+/* Parse valid JSON without changing its type. If the bytes are not JSON,
+ * accept valid UTF-8 text as a JSON STRING. Embedded NUL and invalid UTF-8
+ * are treated as binary and deliberately remain non-queryable. Returns
+ * 0=parsed, 1=not queryable, -1=allocation failure. */
+int flat_json_query_parse_value(const void *bytes, size_t len,
+                                FlatStringPool *pool, FlatCollectionPool *coll,
+                                FlatValue *out) {
+    const unsigned char *src = (const unsigned char *)bytes;
+    char *raw = NULL, *quoted = NULL;
+    size_t i, used, cap;
+    static const char hex[] = "0123456789abcdef";
+    int parsed, only_json_ws = 1;
+    if ((!bytes && len) || !pool || !coll || !out || len == SIZE_MAX) return 1;
+    if (len && memchr(bytes, 0, len)) return 1;
+    if (!jq_utf8_valid(src, len)) return 1;
+    raw = (char *)malloc(len + 1);
+    if (!raw) return -1;
+    if (len) memcpy(raw, bytes, len);
+    raw[len] = '\0';
+    for (i = 0; i < len; ++i) {
+        if (src[i] != ' ' && src[i] != '\t' && src[i] != '\r' && src[i] != '\n') {
+            only_json_ws = 0; break;
+        }
+    }
+    /* flat_json_parse intentionally maps an empty/blank input to NULL for
+     * the general json.parse API. DBLM's plain-text fallback must instead
+     * preserve blank bytes as a STRING. */
+    parsed = only_json_ws ? -1 : flat_json_parse(raw, out, pool, coll);
+    if (parsed == 0) { free(raw); return 0; }
+    if (len > (SIZE_MAX - 3) / 6) { free(raw); return 1; }
+    cap = len * 6 + 3;
+    quoted = (char *)malloc(cap);
+    if (!quoted) { free(raw); return -1; }
+    used = 0; quoted[used++] = '"';
+    for (i = 0; i < len; ++i) {
+        unsigned char c = src[i];
+        if (c == '"' || c == '\\') { quoted[used++] = '\\'; quoted[used++] = (char)c; }
+        else if (c < 0x20) {
+            quoted[used++] = '\\'; quoted[used++] = 'u'; quoted[used++] = '0';
+            quoted[used++] = '0'; quoted[used++] = hex[c >> 4]; quoted[used++] = hex[c & 15];
+        } else quoted[used++] = (char)c;
+    }
+    quoted[used++] = '"'; quoted[used] = '\0';
+    parsed = flat_json_parse(quoted, out, pool, coll);
+    free(quoted); free(raw);
+    return parsed == 0 ? 0 : 1;
 }
 
 /* Shared evaluator entry point for DBLM. Each candidate JSON document is
@@ -776,24 +852,21 @@ int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
     FlatStringPool *pool = NULL;
     FlatCollectionPool *coll = NULL;
     FlatValue root;
-    char *source = NULL;
     int rc = -1, matched;
     if (!ctx || !plan || (!json && json_len) || !out_match || json_len == SIZE_MAX)
         return -2;
     *out_match = 0;
-    source = (char *)malloc(json_len + 1);
-    if (!source) return -2;
-    if (json_len) memcpy(source, json, json_len);
-    source[json_len] = '\0';
-    if (memchr(source, '\0', json_len) != NULL) goto done;
     pool = flat_pool_create();
     coll = flat_coll_create();
     if (!pool || !coll) { rc = -2; goto done; }
     local = *ctx;
     local.pool = pool;
     local.coll = coll;
-    if (flat_json_parse(source, &root, pool, coll) != 0 ||
-        (root.tag != VAL_OBJECT && root.tag != VAL_LIST)) goto done;
+    {
+        int parse_rc = flat_json_query_parse_value(json, json_len, pool, coll, &root);
+        if (parse_rc < 0) { rc = -2; goto done; }
+        if (parse_rc > 0) { rc = 0; goto done; }
+    }
     matched = jq_eval((const JqAst *)plan, ((const JqAst *)plan)->root,
                       &root, &local, NULL);
     if (matched < 0) { rc = -2; goto done; }
@@ -802,7 +875,6 @@ int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
 done:
     if (coll) flat_coll_destroy(coll);
     if (pool) flat_pool_destroy(pool);
-    free(source);
     return rc;
 }
 

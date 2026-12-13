@@ -56,6 +56,9 @@ int flat_native_json_count(FlatNativeCtx *ctx);
 void *flat_json_query_compile(const char *expression);
 int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
                           const void *json, size_t json_len, int *out_match);
+int flat_json_query_parse_value(const void *bytes, size_t len,
+                                FlatStringPool *pool, FlatCollectionPool *coll,
+                                FlatValue *out);
 void flat_json_query_free(void *plan);
 /* Read-only AST inspection for native query planners. Node kinds are stable
  * within this API: 1=AND, 2=OR, 3=NOT, 4=EXISTS, 5=CMP, others=opaque. */

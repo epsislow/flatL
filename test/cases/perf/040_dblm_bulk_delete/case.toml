@@ -1,0 +1,9 @@
+suite = "perf"
+id = 40
+categ = "perf"
+desc = "Informational DBLM indexed delWhere and streaming delPrefixKeys throughput benchmark"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_bulk_delete.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-BULK rows="
+show_output = true

@@ -83,3 +83,26 @@ estimated temporary bytes for candidate descriptors, the key arena, and
 membership storage. This is a planner-temporary-memory estimate, not total
 process RSS; telemetry is compiled out in the normal build. Rebuild normally
 with `make rebuild-native dblm_trace=0` afterward.
+
+### DBLM scale and bulk-delete benchmarks (Stage933)
+
+These informational benchmarks are registered as `perf[37]`–`perf[40]`, so they
+can be selected through `bin/run_tests` (for example, `bin/run_tests perf 37`).
+Cases 37 and 38 exercise 100K and 500K primary records respectively. They
+report transaction-batched insert time, secondary-index build and rebuild time,
+updates while the index is READY, indexed `find`/`count` timings and correctness,
+and LMDB map/data-file footprint. Case 39 scales the transaction-batched insert and
+storage-footprint measurement to 1M records; it intentionally omits the index
+rebuild/update phase so the million-record baseline stays practical. The shared
+`FLAT_DBLM_SCALE_MAP_SIZE` controls map size (default 1 GiB), and
+`FLAT_DBLM_SCALE_UPDATE_ROWS` controls the update sample in cases 37–38.
+
+Case 40 measures indexed `delWhere` on a selective keyspace and streaming
+`delPrefixKeys` on a separate keyspace. `FLAT_DBLM_BULK_ROWS`,
+`FLAT_DBLM_BULK_MATCHES` and `FLAT_DBLM_BULK_MAP_SIZE` control its workload
+(defaults: 100K rows, 10K matching rows and 1 GiB map).
+
+All timings are informational: the tests assert generated record counts and
+query/delete results, not machine-dependent latency thresholds. These cases
+are intentionally separate because the 500K/1M datasets can require substantial
+memory, map space and runtime. Existing DBLM cases 34–36 remain unchanged.

@@ -1,0 +1,9 @@
+suite = "perf"
+id = 38
+categ = "perf"
+desc = "Informational DBLM 500K record insert, index build/rebuild, indexed update, find/count and storage benchmark"
+kind = "exec"
+cmd = "FLAT_DBLM_SCALE_ROWS=500000 sh {root}/test/bench/dblm_scale.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-SCALE rows=500000"
+show_output = true

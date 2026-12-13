@@ -1126,23 +1126,16 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
     }
     if (state->item_count >= (int)state->limit) return 1;
     {
-        char *json_text;
         FlatValue json_value, key_value, object_value;
         uint32_t object_id;
         char object_keys[2][FLAT_OBJ_KEY_MAX + 1] = {{0}};
         FlatValue object_values[2];
-        if (value_len == SIZE_MAX) return -1;
-        json_text = (char *)malloc(value_len + 1);
-        if (!json_text) return -1;
-        if (value_len) memcpy(json_text, value, value_len);
-        json_text[value_len] = '\0';
-        if (flat_json_parse(json_text, &json_value, ctx->pool, ctx->coll) != 0 ||
-            (json_value.tag != VAL_OBJECT && json_value.tag != VAL_LIST)) {
-            free(json_text);
+        int parse_rc = flat_json_query_parse_value(value, value_len, ctx->pool, ctx->coll, &json_value);
+        if (parse_rc < 0) {
             snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.find.json_memory");
             return -1;
         }
-        free(json_text);
+        if (parse_rc > 0) return 0;
         if (key_len <= FLAT_INLINE_STR_MAX) {
             if (flat_value_set_str_inline(&key_value, (const char *)key, key_len) != 0)
                 return -1;

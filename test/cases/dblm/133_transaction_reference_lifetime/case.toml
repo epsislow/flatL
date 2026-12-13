@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 133
+desc = "transaction references preserve a shared environment across close/reopen and mapGrow wait/force"
+kind = "exec"
+cmd = "make -s test-dblm-transaction-lifetime TEST_BIN={tmp}/dblm_transaction_lifetime_test && {tmp}/dblm_transaction_lifetime_test"
+expect_exit = 0
+stdout_contains = "dblm-transaction-reference-lifetime-ok"
