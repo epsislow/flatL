@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('store_stage945_upgrade')
+  dblm.set(db, 'product/id=101/platform:mobile/active', '{}')
+  dblm.close(db)
+  db2 = dblm.open('store_stage945_upgrade', {keyTagMode: 1})
+  dblm.count(db2, 'platform = "mobile"', '*') == 1
+  dblm.close(db2)
+  io.outln('dblm-key-tag-upgrade-no-backfill-ok')
+  OK

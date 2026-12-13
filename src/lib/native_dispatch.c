@@ -77,6 +77,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_DEL_PREFIX_KEYS) return flat_native_dblm_del_prefix_keys(ctx);
     if (id == FLAT_NATIVE_DBLM_CLEAR) return flat_native_dblm_clear(ctx);
     if (id == FLAT_NATIVE_DBLM_RESET) return flat_native_dblm_reset(ctx);
+    if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_START) return flat_native_dblm_keytag_rebuild_start(ctx);
+    if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_STEP) return flat_native_dblm_keytag_rebuild_step(ctx);
+    if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_STATUS) return flat_native_dblm_keytag_rebuild_status(ctx);
     if (id == FLAT_NATIVE_DBLM_STORAGE_STATS) return flat_native_dblm_storage_stats(ctx);
     if (id == FLAT_NATIVE_DBLM_MAP_GROW) return flat_native_dblm_map_grow(ctx);
     if (id == FLAT_NATIVE_DBLM_RESIZE_STATE) return flat_native_dblm_resize_state(ctx);

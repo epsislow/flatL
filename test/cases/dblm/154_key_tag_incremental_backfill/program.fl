@@ -1,0 +1,39 @@
+use native dblm
+#main
+  path = 'store_stage946_keytag_backfill'
+  db0 = dblm.open(path, {keyTagMode: 0})
+  dblm.set(db0, 'legacy/id=1/group:alpha', '{}')
+  dblm.set(db0, 'legacy/id=2/group:beta', '{}')
+  dblm.set(db0, '#opaque/legacy', 'not-json')
+  dblm.close(db0)
+
+  db = dblm.open(path, {keyTagMode: 1})
+  before = dblm.keyTagRebuildStatus(db)
+  before.state == 'NOT_FOUND'
+  dblm.keyTagRebuildStart(db)
+  started = dblm.keyTagRebuildStatus(db)
+  started.state == 'BUILDING'
+  dblm.set(db, 'live/id=3/group:gamma', '{}')
+  dblm.del(db, 'legacy/id=2/group:beta')
+  step = dblm.keyTagRebuildStep(db, 2)
+  dblm.close(db)
+  db = dblm.open(path, {keyTagMode: 1})
+  dblm.keyTagRebuildStart(db)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  step = dblm.keyTagRebuildStep(db, 2)
+  done = dblm.keyTagRebuildStatus(db)
+  done.state == 'READY'
+  done.done == true
+  done.progress == 100
+  done.processed == 3
+  dblm.close(db)
+  io.outln('dblm-key-tag-incremental-backfill-ok')
+  OK

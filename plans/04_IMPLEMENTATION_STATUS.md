@@ -6017,3 +6017,22 @@ Implemented the first DBLM integration for the Stage940–942 components. `dblm.
 ## Stage944 — DBLM Key Tags write validation and keyTagMode foundation
 
 Implemented `keyTagMode` 0/1 as a persistent DBLM environment setting in the reserved `__flat_dblm_keytag_settings_v1` DBI. Mode 0 is the default; mode 1 validates all existing primary keys when first enabled and validates each new `dblm.set()` key with the Stage941 segment parser before any write transaction begins. A leading-`#` key remains an opt-out. Reopening a mode-1 database with mode 0 is rejected, and handles sharing an active environment must request the same mode. The settings record is versioned and persists mode 0 as well as mode 1. No Key Tags posting DBI, backfill, READY state, or planner was added; Stage943 scan evaluation remains the query path. Cases 140–147 cover valid mode-1 persistence, invalid writes, valid/invalid legacy-key upgrade, mode mismatch, reset persistence, option bounds, and shared-environment mismatch. See [Stage944 plan](stage944-dblm-key-tag-write-validation.md).
+
+
+## Stage945 — DBLM Key Tags index foundation and atomic posting maintenance
+
+Advanced the settings record from Stage944 `FKT1`/version 1 to `FKT2`/version 2 (with in-place upgrade support and safe rejection by older binaries) and implemented three persistent internal DBIs: `__flat_dblm_keytags_v1` (`MDB_DUPSORT` postings), `__flat_dblm_keytag_hash_v1` (`MDB_DUPSORT` 128-bit hash buckets), and `__flat_dblm_keytag_records_v1` (full canonical tag values by stable ID). Hash buckets are collision-checked against complete canonical bytes, including long String values. With `keyTagMode: 1`, `set` adds idempotent postings, `del` removes them, and streaming `delPrefixKeys`/`delWhere`/`clear` remove postings in their existing write transaction. Explicit transaction abort rolls back primary records, postings, and dictionary allocations together. `reset` recreates the three DBIs and resets IDs while preserving mode configuration. Mode 0 remains unchanged; `#` opt-out keys produce no postings. Updated internal descriptor accounting to six DBIs. Stage943 scans remain the query source of truth; no backfill, READY state, or posting-based planner was added. Cases 148–153 exercise atomic maintenance/abort, indexed and streaming bulk deletion, clear/reset, mode-0 isolation, no-backfill upgrade behavior, canonical values larger than LMDB maximum key size, and the Stage944 settings-record upgrade. See [Stage945 plan](stage945-dblm-key-tag-posting-maintenance.md).
+
+## Stage946 — DBLM Key Tags incremental backfill and READY publication
+
+Implemented the persistent Key Tags backfill workflow. `dblm.keyTagRebuildStart(db)` creates or resumes KTB1 metadata; `dblm.keyTagRebuildStep(db, batchSize)` advances a bounded primary-key scan and atomically commits postings, cursor and counters; `dblm.keyTagRebuildStatus(db)` reports NOT_FOUND/BUILDING/READY. The cursor survives close/reopen and Start resumes it. Existing Stage945 write/delete posting maintenance runs throughout backfill, making the scan an idempotent repair pass without a second delta journal. READY is published in the final batch transaction. Reset removes the backfill metadata together with the postings generation while preserving `keyTagMode`. Cases 154–155 cover restart/resume, live writes/deletes, raw-LMDB posting verification, atomic READY, and reset/rebuild.
+
+### Stage946 validation results
+
+- DBLM regression suite: PASS 154/154 available cases, run in bounded ranges (`1–77`: 76/76; `78–100`: 23/23; `101–125`: 25/25; `126–155`: 30/30). Case #6 is absent from the suite.
+- New case #154: PASS; upgrades legacy mode-0 records to mode 1, starts a one/two-row bounded backfill, mutates records while rebuilding, closes/reopens the environment, resumes from the durable cursor, and verifies posting/dictionary counts and READY metadata directly through LMDB.
+- New case #155: PASS; verifies `dblm.reset()` clears the backfill metadata and a new rebuild can publish READY again in the same mode-1 environment.
+- Native Clang build: PASS (`bin/flc`, `bin/flatl`, `bin/flvm`). Existing vendored LMDB warning remains (`mdb.c:6583`, unused `excl`).
+- GCC strict syntax checks: PASS for `flat_dblm_runtime.c` and `mod_dblm.c` with POSIX/XOPEN feature macros and `-Wall -Wextra -Werror` (suppressing the pre-existing unused-parameter warning).
+- Documentation generation: PASS (`make docs CC=clang`, 89 sections).
+- Emscripten/WASM build and runtime were not run; `emcc` is unavailable in this environment.

@@ -1,0 +1,19 @@
+use native dblm
+#main
+  db = dblm.open('store_stage946_backfill_reset', {keyTagMode: 1})
+  dblm.set(db, 'item/id=1/group:one', '{}')
+  dblm.keyTagRebuildStart(db)
+  step = dblm.keyTagRebuildStep(db, 100)
+  ready = dblm.keyTagRebuildStatus(db)
+  ready.state == 'READY'
+  dblm.reset(db)
+  after = dblm.keyTagRebuildStatus(db)
+  after.state == 'NOT_FOUND'
+  dblm.set(db, 'fresh/id=2/group:two', '{}')
+  dblm.keyTagRebuildStart(db)
+  next_step = dblm.keyTagRebuildStep(db, 100)
+  after_rebuild = dblm.keyTagRebuildStatus(db)
+  after_rebuild.state == 'READY'
+  dblm.close(db)
+  io.outln('dblm-key-tag-backfill-reset-ok')
+  OK

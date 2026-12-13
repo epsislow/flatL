@@ -3366,6 +3366,38 @@ int flat_native_dblm_index_rebuild_status(FlatNativeCtx *ctx) {
     return dblm_rebuild_status_value(ctx, &status);
 }
 
+int flat_native_dblm_keytag_rebuild_start(FlatNativeCtx *ctx) {
+    char buf[256], *args[1]; int argc, code=0; uint32_t id;
+    if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dblm||
+       dblm_split_args(ctx->inner,buf,sizeof(buf),args,1,&argc)!=0||argc!=1||dblm_parse_id(ctx,args[0],&id)!=0)
+        return dblm_fail(ctx,"dblm.keyTagRebuildStart.args");
+    ctx->panic_detail[0]=0;
+    if(flat_dblm_keytag_rebuild_start(ctx->dblm,id,ctx->panic_detail,sizeof(ctx->panic_detail),&code)!=0)
+        return dblm_lmdb_fail(ctx,"dblm.keyTagRebuildStart.failed",code);
+    *ctx->io_status=FLAT_IO_OK;return flat_value_set_bool(ctx->out,1);
+}
+int flat_native_dblm_keytag_rebuild_step(FlatNativeCtx *ctx) {
+    char buf[256], *args[2]; int argc,code=0;uint32_t id,batch;FlatDblmIndexRebuildStatus status;
+    if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dblm||
+       dblm_split_args(ctx->inner,buf,sizeof(buf),args,2,&argc)!=0||argc!=2||
+       dblm_parse_id(ctx,args[0],&id)!=0||dblm_parse_id(ctx,args[1],&batch)!=0)
+        return dblm_fail(ctx,"dblm.keyTagRebuildStep.args");
+    ctx->panic_detail[0]=0;
+    if(flat_dblm_keytag_rebuild_step(ctx->dblm,id,batch,&status,ctx->panic_detail,sizeof(ctx->panic_detail),&code)!=0)
+        return dblm_lmdb_fail(ctx,"dblm.keyTagRebuildStep.failed",code);
+    return dblm_rebuild_status_value(ctx,&status);
+}
+int flat_native_dblm_keytag_rebuild_status(FlatNativeCtx *ctx) {
+    char buf[256], *args[1];int argc,code=0;uint32_t id;FlatDblmIndexRebuildStatus status;
+    if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dblm||
+       dblm_split_args(ctx->inner,buf,sizeof(buf),args,1,&argc)!=0||argc!=1||dblm_parse_id(ctx,args[0],&id)!=0)
+        return dblm_fail(ctx,"dblm.keyTagRebuildStatus.args");
+    ctx->panic_detail[0]=0;
+    if(flat_dblm_keytag_rebuild_status(ctx->dblm,id,&status,ctx->panic_detail,sizeof(ctx->panic_detail),&code)!=0)
+        return dblm_lmdb_fail(ctx,"dblm.keyTagRebuildStatus.failed",code);
+    return dblm_rebuild_status_value(ctx,&status);
+}
+
 static int flat_native_dblm_index_rebuild_cleanup(FlatNativeCtx *ctx, int drop) {
     char buf[512], *args[2], name[FLAT_DBLM_INDEX_NAME_MAX + 1];
     int argc, code = 0, changed = 0; uint32_t id; int rc;

@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 154
+desc = "resumable bounded Key Tags backfill with concurrent live writes and atomic READY publication"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/store_stage946_keytag_backfill; {root}/bin/flc -o {tmp}/out.fb {case}/program.fl && cd {tmp} && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/verify_postings {case}/verify_postings.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && {tmp}/verify_postings {tmp}/store_stage946_keytag_backfill'"
+expect_exit = 0
+stdout_contains = "dblm-key-tag-incremental-backfill-ok"

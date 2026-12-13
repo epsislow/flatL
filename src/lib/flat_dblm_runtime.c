@@ -32,6 +32,10 @@
 #define FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME "__flat_dblm_keytag_settings_v1"
 #define FLAT_DBLM_KEYTAG_SETTINGS_KEY "config"
 #define FLAT_DBLM_KEYTAG_SETTINGS_SIZE 8u
+#define FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME "__flat_dblm_keytags_v1"
+#define FLAT_DBLM_KEYTAG_HASH_DBI_NAME "__flat_dblm_keytag_hash_v1"
+#define FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME "__flat_dblm_keytag_records_v1"
+#define FLAT_DBLM_KEYTAG_NEXT_ID_KEY "nextTagId"
 #define FLAT_DBLM_INDEX_DBI_PREFIX "__flat_dblm_idx_"
 #define FLAT_DBLM_INDEX_DBI_PREFIX_LEN (sizeof(FLAT_DBLM_INDEX_DBI_PREFIX) - 1)
 
@@ -54,6 +58,9 @@ typedef struct FlatDblmGlobalEnv {
     MDB_dbi catalog_dbi;
     MDB_dbi rebuild_dbi;
     MDB_dbi keytag_settings_dbi;
+    MDB_dbi keytag_postings_dbi;
+    MDB_dbi keytag_hash_dbi;
+    MDB_dbi keytag_records_dbi;
     unsigned key_tag_mode;
     MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     char index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
@@ -566,7 +573,9 @@ int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
  * cannot invalidate an active transaction. */
 static void dblm_release_global_ref(int global_index) {
     MDB_env *env = NULL;
-    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, index_dbis[FLAT_DBLM_MAX_INDEXES];
+    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0;
+    MDB_dbi keytag_postings_dbi = 0, keytag_hash_dbi = 0, keytag_records_dbi = 0;
+    MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     unsigned index_count = 0, i;
     dblm_lock();
     if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS &&
@@ -576,6 +585,10 @@ static void dblm_release_global_ref(int global_index) {
         if (--g->refs == 0) {
             g->state = 3; /* Keep the path reserved until LMDB has fully closed. */
             env = g->env; dbi = g->dbi; catalog_dbi = g->catalog_dbi; rebuild_dbi = g->rebuild_dbi;
+            keytag_settings_dbi = g->keytag_settings_dbi;
+            keytag_postings_dbi = g->keytag_postings_dbi;
+            keytag_hash_dbi = g->keytag_hash_dbi;
+            keytag_records_dbi = g->keytag_records_dbi;
             index_count = g->index_count;
             for (i = 0; i < index_count; ++i) index_dbis[i] = g->index_dbis[i];
         }
@@ -583,6 +596,10 @@ static void dblm_release_global_ref(int global_index) {
     dblm_unlock();
     if (!env) return;
     for (i = 0; i < index_count; ++i) mdb_dbi_close(env, index_dbis[i]);
+    mdb_dbi_close(env, keytag_records_dbi);
+    mdb_dbi_close(env, keytag_hash_dbi);
+    mdb_dbi_close(env, keytag_postings_dbi);
+    mdb_dbi_close(env, keytag_settings_dbi);
     mdb_dbi_close(env, rebuild_dbi);
     mdb_dbi_close(env, catalog_dbi);
     mdb_dbi_close(env, dbi);
@@ -1021,7 +1038,8 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
     MDB_envinfo env_info;
     const char *open_error = NULL;
     char open_error_buf[128] = {0};
-    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
+    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0;
+    MDB_dbi keytag_postings_dbi = 0, keytag_hash_dbi = 0, keytag_records_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
     char opened_index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     char keep_dbis[FLAT_DBLM_MAX_INDEXES * 4][FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
     size_t keep_dbi_count = 0;
@@ -1129,23 +1147,34 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &rebuild_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME, MDB_CREATE, &keytag_settings_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &keytag_postings_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_HASH_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &keytag_hash_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME, MDB_CREATE, &keytag_records_dbi);
     if (rc == 0) {
         MDB_val sk, sv;
-        unsigned char config[FLAT_DBLM_KEYTAG_SETTINGS_SIZE] = {'F','K','T','1',0,1,0,0};
-        unsigned stored_mode = 0;
+        unsigned char config[FLAT_DBLM_KEYTAG_SETTINGS_SIZE] = {'F','K','T','2',0,2,0,0};
+        unsigned stored_mode = 0, settings_version = 0;
         int settings_found = 0;
         sk.mv_data = (void *)FLAT_DBLM_KEYTAG_SETTINGS_KEY;
         sk.mv_size = sizeof(FLAT_DBLM_KEYTAG_SETTINGS_KEY) - 1;
         rc = mdb_get(txn, keytag_settings_dbi, &sk, &sv);
         if (rc == 0) {
-            if (sv.mv_size != sizeof config || memcmp(sv.mv_data, "FKT1", 4) != 0 ||
+            if (sv.mv_size != sizeof config ||
                 ((const unsigned char *)sv.mv_data)[4] != 0 ||
-                ((const unsigned char *)sv.mv_data)[5] != 1 ||
                 ((const unsigned char *)sv.mv_data)[6] > 1 || ((const unsigned char *)sv.mv_data)[7] != 0) {
                 open_error = "dblm.open.key_tag_settings_corrupt"; rc = MDB_BAD_VALSIZE;
-            } else {
+            } else if (memcmp(sv.mv_data, "FKT1", 4) == 0 &&
+                       ((const unsigned char *)sv.mv_data)[5] == 1) {
                 stored_mode = ((const unsigned char *)sv.mv_data)[6];
+                settings_version = 1;
                 settings_found = 1;
+            } else if (memcmp(sv.mv_data, "FKT2", 4) == 0 &&
+                       ((const unsigned char *)sv.mv_data)[5] == 2) {
+                stored_mode = ((const unsigned char *)sv.mv_data)[6];
+                settings_version = 2;
+                settings_found = 1;
+            } else {
+                open_error = "dblm.open.key_tag_settings_corrupt"; rc = MDB_BAD_VALSIZE;
             }
         } else if (rc == MDB_NOTFOUND) {
             rc = 0;
@@ -1172,7 +1201,7 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
             if (kc) mdb_cursor_close(kc);
             if (rc == MDB_NOTFOUND) rc = 0;
         }
-        if (rc == 0 && (!settings_found || stored_mode != key_tag_mode)) {
+        if (rc == 0 && (!settings_found || settings_version != 2u || stored_mode != key_tag_mode)) {
             config[6] = (unsigned char)key_tag_mode;
             sv.mv_data = config; sv.mv_size = sizeof config;
             rc = mdb_put(txn, keytag_settings_dbi, &sk, &sv, 0);
@@ -1310,6 +1339,9 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
         FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
         g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi; g->rebuild_dbi = rebuild_dbi;
         g->keytag_settings_dbi = keytag_settings_dbi;
+        g->keytag_postings_dbi = keytag_postings_dbi;
+        g->keytag_hash_dbi = keytag_hash_dbi;
+        g->keytag_records_dbi = keytag_records_dbi;
         g->key_tag_mode = key_tag_mode;
         g->index_count = opened_index_count;
         for (i = 0; i < (int)opened_index_count; ++i) {
@@ -1355,6 +1387,9 @@ static int dblm_is_catalog_key(const void *key, size_t key_len) {
     static const char reserved[] = FLAT_DBLM_CATALOG_DBI_NAME;
     static const char rebuild_reserved[] = FLAT_DBLM_REBUILD_DBI_NAME;
     static const char keytag_reserved[] = FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME;
+    static const char keytag_postings_reserved[] = FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME;
+    static const char keytag_hash_reserved[] = FLAT_DBLM_KEYTAG_HASH_DBI_NAME;
+    static const char keytag_records_reserved[] = FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME;
     const char *s = (const char *)key;
     if (!key) return 0;
     if ((key_len == sizeof(reserved) - 1 ||
@@ -1366,6 +1401,15 @@ static int dblm_is_catalog_key(const void *key, size_t key_len) {
     if ((key_len == sizeof(keytag_reserved) - 1 ||
          (key_len == sizeof(keytag_reserved) && s[sizeof(keytag_reserved) - 1] == '\0')) &&
         memcmp(key, keytag_reserved, sizeof(keytag_reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(keytag_postings_reserved) - 1 ||
+         (key_len == sizeof(keytag_postings_reserved) && s[sizeof(keytag_postings_reserved) - 1] == '\0')) &&
+        memcmp(key, keytag_postings_reserved, sizeof(keytag_postings_reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(keytag_hash_reserved) - 1 ||
+         (key_len == sizeof(keytag_hash_reserved) && s[sizeof(keytag_hash_reserved) - 1] == '\0')) &&
+        memcmp(key, keytag_hash_reserved, sizeof(keytag_hash_reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(keytag_records_reserved) - 1 ||
+         (key_len == sizeof(keytag_records_reserved) && s[sizeof(keytag_records_reserved) - 1] == '\0')) &&
+        memcmp(key, keytag_records_reserved, sizeof(keytag_records_reserved) - 1) == 0) return 1;
     /* All internal named DBIs use this namespace; their LMDB descriptors are
      * stored in the primary DBI and must remain invisible to public KV APIs. */
     if (key_len >= FLAT_DBLM_INDEX_DBI_PREFIX_LEN &&
@@ -1429,6 +1473,182 @@ static int dblm_resolve(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     return 0;
 }
 
+static void dblm_keytag_u64_encode(uint64_t value, unsigned char out[8]) {
+    unsigned i;
+    for (i = 0; i < 8; ++i) out[7 - i] = (unsigned char)(value >> (i * 8));
+}
+
+static uint64_t dblm_keytag_u64_decode(const unsigned char in[8]) {
+    uint64_t value = 0;
+    unsigned i;
+    for (i = 0; i < 8; ++i) value = (value << 8) | in[i];
+    return value;
+}
+
+/* The dictionary uses a fixed-size 128-bit hash as its DUPSORT key, while
+ * the full canonical tag lives in a normal DBI value. Hash collisions are
+ * resolved by comparing the complete canonical bytes, never by trusting the
+ * hash as an identity. */
+static void dblm_keytag_hash(const unsigned char *data, size_t len, unsigned char out[16]) {
+    uint64_t a = UINT64_C(14695981039346656037);
+    uint64_t b = UINT64_C(7809847782465536322);
+    size_t i;
+    for (i = 0; i < len; ++i) {
+        a ^= data[i]; a *= UINT64_C(1099511628211);
+        b ^= (unsigned char)(data[i] + (unsigned char)i);
+        b *= UINT64_C(14029467366897019727);
+        b ^= b >> 29;
+    }
+    dblm_keytag_u64_encode(a, out);
+    dblm_keytag_u64_encode(b, out + 8);
+}
+
+static int dblm_keytag_encode(const FlatDblmKeyTag *tag,
+                              unsigned char **out_data, size_t *out_len) {
+    size_t field_len, payload_len, total;
+    unsigned char *data;
+    if (!tag || !tag->field || !out_data || !out_len) return EINVAL;
+    field_len = strlen(tag->field);
+    if (tag->kind == FLAT_DBLM_TAG_BOOL) payload_len = 1;
+    else if (tag->kind == FLAT_DBLM_TAG_INT) payload_len = 8;
+    else if (tag->kind == FLAT_DBLM_TAG_STRING) {
+        if (!tag->string_value) return EINVAL;
+        payload_len = strlen(tag->string_value);
+    } else return EINVAL;
+    if (field_len > SIZE_MAX - 2 || payload_len > SIZE_MAX - 2 - field_len) return ENOMEM;
+    total = 1 + field_len + 1 + payload_len;
+    data = (unsigned char *)malloc(total ? total : 1);
+    if (!data) return ENOMEM;
+    data[0] = (unsigned char)tag->kind;
+    memcpy(data + 1, tag->field, field_len);
+    data[1 + field_len] = 0;
+    if (tag->kind == FLAT_DBLM_TAG_BOOL) data[2 + field_len] = 1;
+    else if (tag->kind == FLAT_DBLM_TAG_INT) {
+        dblm_keytag_u64_encode((uint64_t)tag->integer_value, data + 2 + field_len);
+    } else if (payload_len) memcpy(data + 2 + field_len, tag->string_value, payload_len);
+    *out_data = data; *out_len = total;
+    return 0;
+}
+
+static int dblm_keytag_find_id(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                               const unsigned char *canonical, size_t canonical_len,
+                               const unsigned char hash[16], uint64_t *out_id,
+                               int *out_found) {
+    MDB_cursor *cursor = NULL;
+    MDB_val hk, hv, rk, rv;
+    int rc;
+    *out_found = 0; *out_id = 0;
+    rc = mdb_cursor_open(txn, global->keytag_hash_dbi, &cursor);
+    if (rc != 0) return rc;
+    hk.mv_data = (void *)hash; hk.mv_size = 16;
+    rc = mdb_cursor_get(cursor, &hk, &hv, MDB_SET);
+    while (rc == 0) {
+        unsigned char id_bytes[8];
+        uint64_t id;
+        if (hv.mv_size != sizeof id_bytes) { rc = MDB_BAD_VALSIZE; break; }
+        memcpy(id_bytes, hv.mv_data, sizeof id_bytes);
+        id = dblm_keytag_u64_decode(id_bytes);
+        rk.mv_data = id_bytes; rk.mv_size = sizeof id_bytes;
+        rc = mdb_get(txn, global->keytag_records_dbi, &rk, &rv);
+        if (rc != 0) break;
+        if (rv.mv_size == canonical_len &&
+            memcmp(rv.mv_data, canonical, canonical_len) == 0) {
+            *out_found = 1; *out_id = id; rc = 0; break;
+        }
+        rc = mdb_cursor_get(cursor, &hk, &hv, MDB_NEXT_DUP);
+    }
+    if (rc == MDB_NOTFOUND) rc = 0;
+    mdb_cursor_close(cursor);
+    return rc;
+}
+
+static int dblm_keytag_get_or_create_id(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                       const unsigned char *canonical, size_t canonical_len,
+                                       uint64_t *out_id) {
+    unsigned char hash[16], id_bytes[8], next_bytes[8];
+    MDB_val key, value;
+    uint64_t id = 0, next_id;
+    int found = 0, rc;
+    dblm_keytag_hash(canonical, canonical_len, hash);
+    rc = dblm_keytag_find_id(txn, global, canonical, canonical_len, hash, &id, &found);
+    if (rc != 0) return rc;
+    if (found) { *out_id = id; return 0; }
+    key.mv_data = (void *)FLAT_DBLM_KEYTAG_NEXT_ID_KEY;
+    key.mv_size = sizeof(FLAT_DBLM_KEYTAG_NEXT_ID_KEY) - 1;
+    rc = mdb_get(txn, global->keytag_settings_dbi, &key, &value);
+    if (rc == MDB_NOTFOUND) next_id = 1;
+    else if (rc == 0 && value.mv_size == sizeof next_bytes)
+        next_id = dblm_keytag_u64_decode((const unsigned char *)value.mv_data);
+    else return rc == 0 ? MDB_BAD_VALSIZE : rc;
+    if (!next_id || next_id == UINT64_MAX) return MDB_BAD_VALSIZE;
+    id = next_id;
+    dblm_keytag_u64_encode(id + 1, next_bytes);
+    value.mv_data = next_bytes; value.mv_size = sizeof next_bytes;
+    rc = mdb_put(txn, global->keytag_settings_dbi, &key, &value, 0);
+    if (rc != 0) return rc;
+    dblm_keytag_u64_encode(id, id_bytes);
+    key.mv_data = id_bytes; key.mv_size = sizeof id_bytes;
+    value.mv_data = (void *)canonical; value.mv_size = canonical_len;
+    rc = mdb_put(txn, global->keytag_records_dbi, &key, &value, MDB_NOOVERWRITE);
+    if (rc != 0) return rc;
+    key.mv_data = hash; key.mv_size = sizeof hash;
+    value.mv_data = id_bytes; value.mv_size = sizeof id_bytes;
+    rc = mdb_put(txn, global->keytag_hash_dbi, &key, &value, MDB_NODUPDATA);
+    if (rc != 0) return rc;
+    *out_id = id;
+    return 0;
+}
+
+static int dblm_keytag_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                     const void *primary_key, size_t primary_len,
+                                     int remove_postings) {
+    FlatDblmKeySegments segments;
+    size_t i;
+    int rc = 0;
+    if (!global || global->key_tag_mode != 1u) return 0;
+    if (flat_dblm_key_segments_parse((const char *)primary_key, primary_len,
+                                     &segments, NULL, 0) != 0)
+        return MDB_BAD_VALSIZE;
+    if (segments.opted_out || !segments.count) {
+        flat_dblm_key_segments_destroy(&segments);
+        return 0;
+    }
+    for (i = 0; i < segments.count; ++i) {
+        unsigned char *canonical = NULL, id_bytes[8];
+        size_t canonical_len = 0;
+        uint64_t id = 0;
+        int found = 0;
+        MDB_val posting_key, posting_value;
+        rc = dblm_keytag_encode(&segments.tags[i], &canonical, &canonical_len);
+        if (rc != 0) { rc = rc == ENOMEM ? ENOMEM : MDB_BAD_VALSIZE; break; }
+        if (remove_postings) {
+            unsigned char hash[16];
+            dblm_keytag_hash(canonical, canonical_len, hash);
+            rc = dblm_keytag_find_id(txn, global, canonical, canonical_len, hash, &id, &found);
+            if (rc == 0 && found) {
+                dblm_keytag_u64_encode(id, id_bytes);
+                posting_key.mv_data = id_bytes; posting_key.mv_size = sizeof id_bytes;
+                posting_value.mv_data = (void *)primary_key; posting_value.mv_size = primary_len;
+                rc = mdb_del(txn, global->keytag_postings_dbi, &posting_key, &posting_value);
+                if (rc == MDB_NOTFOUND) rc = 0;
+            }
+        } else {
+            rc = dblm_keytag_get_or_create_id(txn, global, canonical, canonical_len, &id);
+            if (rc == 0) {
+                dblm_keytag_u64_encode(id, id_bytes);
+                posting_key.mv_data = id_bytes; posting_key.mv_size = sizeof id_bytes;
+                posting_value.mv_data = (void *)primary_key; posting_value.mv_size = primary_len;
+                rc = mdb_put(txn, global->keytag_postings_dbi, &posting_key, &posting_value, MDB_NODUPDATA);
+                if (rc == MDB_KEYEXIST) rc = 0;
+            }
+        }
+        free(canonical);
+        if (rc != 0) break;
+    }
+    flat_dblm_key_segments_destroy(&segments);
+    return rc;
+}
+
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                    FlatDblmTransaction *tx_owner,
                                    const void *primary_key, size_t primary_len,
@@ -1476,6 +1696,8 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = dblm_index_update_record(txn, global, tx_owner, key, key_len,
                                   have_old ? old.mv_data : NULL, have_old ? old.mv_size : 0,
                                   value, value_len);
+    if (rc != 0) goto fail_txn;
+    rc = dblm_keytag_update_record(txn, global, key, key_len, 0);
     if (rc != 0) goto fail_txn;
     v.mv_size = value_len; v.mv_data = (void *)value;
     rc = mdb_put(txn, global->dbi, &k, &v, 0);
@@ -1574,6 +1796,8 @@ int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if (rc == MDB_NOTFOUND) { if (!explicit_txn) mdb_txn_abort(txn); return 0; }
     if (rc != 0) goto fail_txn;
     rc = dblm_index_update_record(txn, global, tx_owner, key, key_len, old.mv_data, old.mv_size, NULL, 0);
+    if (rc != 0) goto fail_txn;
+    rc = dblm_keytag_update_record(txn, global, key, key_len, 1);
     if (rc != 0) goto fail_txn;
     rc = mdb_del(txn, global->dbi, &k, NULL);
     if (rc != 0) goto fail_txn;
@@ -2023,7 +2247,7 @@ int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t
     {
         MDB_cursor *cursor = NULL;
         MDB_val name, defv;
-        uint64_t internal = 3; /* catalog, rebuild metadata, and Key Tags settings DBI descriptors */
+        uint64_t internal = 6; /* catalog, rebuild, settings, and three Key Tags index DBIs */
         unsigned catalog_entries = 0;
         MDB_stat rebuild_stat;
         MDB_val special_key, special_value;
@@ -2116,6 +2340,140 @@ static int dblm_index_schema_begin(FlatDblmGlobalEnv *global, MDB_txn **txn,
         return -1;
     }
     return 0;
+}
+
+/* Stage946 Key Tags backfill metadata lives beside the persistent Key Tags
+ * settings.  The scan cursor and posting writes commit in one LMDB transaction.
+ * Since Stage945 already maintains postings on every live set/delete, no delta
+ * journal is needed: backfill is an idempotent repair pass over legacy keys. */
+#define FLAT_DBLM_KEYTAG_BACKFILL_KEY "backfill"
+#define FLAT_DBLM_KEYTAG_BACKFILL_HEADER 25u
+#define FLAT_DBLM_KEYTAG_BACKFILL_BUILDING 1u
+#define FLAT_DBLM_KEYTAG_BACKFILL_READY 2u
+#define FLAT_DBLM_KEYTAG_BACKFILL_PAUSED 3u
+
+typedef struct DblmKeyTagBackfillMeta {
+    unsigned state;
+    uint64_t processed;
+    uint64_t total;
+    const unsigned char *cursor;
+    uint32_t cursor_len;
+} DblmKeyTagBackfillMeta;
+
+static void dblm_keytag_be32(unsigned char *p, uint32_t v) {
+    p[0]=(unsigned char)(v>>24); p[1]=(unsigned char)(v>>16);
+    p[2]=(unsigned char)(v>>8); p[3]=(unsigned char)v;
+}
+static uint32_t dblm_keytag_read_be32(const unsigned char *p) {
+    return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
+}
+static int dblm_keytag_backfill_get(MDB_txn *txn, FlatDblmGlobalEnv *g,
+                                    DblmKeyTagBackfillMeta *m, int *found) {
+    MDB_val k,v; const unsigned char *p; int rc;
+    k.mv_data=(void *)FLAT_DBLM_KEYTAG_BACKFILL_KEY;
+    k.mv_size=sizeof(FLAT_DBLM_KEYTAG_BACKFILL_KEY)-1;
+    rc=mdb_get(txn,g->keytag_settings_dbi,&k,&v);
+    if(rc==MDB_NOTFOUND){*found=0;memset(m,0,sizeof(*m));return 0;}
+    if(rc!=0)return rc;
+    p=(const unsigned char *)v.mv_data;
+    if(v.mv_size<FLAT_DBLM_KEYTAG_BACKFILL_HEADER || memcmp(p,"KTB1",4)!=0 ||
+       (p[4]!=FLAT_DBLM_KEYTAG_BACKFILL_BUILDING && p[4]!=FLAT_DBLM_KEYTAG_BACKFILL_READY &&
+        p[4]!=FLAT_DBLM_KEYTAG_BACKFILL_PAUSED)) return MDB_BAD_VALSIZE;
+    m->state=p[4]; m->processed=dblm_keytag_u64_decode(p+5);
+    m->total=dblm_keytag_u64_decode(p+13); m->cursor_len=dblm_keytag_read_be32(p+21);
+    if(m->cursor_len!=v.mv_size-FLAT_DBLM_KEYTAG_BACKFILL_HEADER)return MDB_BAD_VALSIZE;
+    m->cursor=p+FLAT_DBLM_KEYTAG_BACKFILL_HEADER; *found=1; return 0;
+}
+static int dblm_keytag_backfill_put(MDB_txn *txn, FlatDblmGlobalEnv *g,
+                                    const DblmKeyTagBackfillMeta *m) {
+    unsigned char *p; size_t n=FLAT_DBLM_KEYTAG_BACKFILL_HEADER+(size_t)m->cursor_len;
+    MDB_val k,v; int rc;
+    if(m->cursor_len && !m->cursor)return EINVAL;
+    p=(unsigned char *)malloc(n); if(!p)return ENOMEM;
+    memcpy(p,"KTB1",4);p[4]=(unsigned char)m->state;
+    dblm_keytag_u64_encode(m->processed,p+5);dblm_keytag_u64_encode(m->total,p+13);
+    dblm_keytag_be32(p+21,m->cursor_len);
+    if(m->cursor_len)memcpy(p+FLAT_DBLM_KEYTAG_BACKFILL_HEADER,m->cursor,m->cursor_len);
+    k.mv_data=(void *)FLAT_DBLM_KEYTAG_BACKFILL_KEY;k.mv_size=sizeof(FLAT_DBLM_KEYTAG_BACKFILL_KEY)-1;
+    v.mv_data=p;v.mv_size=n;rc=mdb_put(txn,g->keytag_settings_dbi,&k,&v,0);free(p);return rc;
+}
+
+int flat_dblm_keytag_rebuild_start(FlatDblmRuntime *rt,uint32_t id,char *err,size_t err_sz,int *out_code){
+    FlatDblmGlobalEnv *g=dblm_global_for(rt,id);MDB_txn *txn=NULL;MDB_stat st;
+    DblmKeyTagBackfillMeta m;int rc,found=0;
+    if(out_code)*out_code=0;
+    if(!g||g->key_tag_mode!=1u){if(err&&err_sz)snprintf(err,err_sz,"dblm.keyTagRebuild.mode");return -1;}
+    if(dblm_index_schema_begin(g,&txn,err,err_sz,out_code,"keyTagRebuildStart")!=0)return -1;
+    rc=dblm_keytag_backfill_get(txn,g,&m,&found);
+    if(rc==0 && found && m.state==FLAT_DBLM_KEYTAG_BACKFILL_READY){mdb_txn_abort(txn);return 0;}
+    if(rc==0 && !found){rc=mdb_stat(txn,g->dbi,&st);if(rc==0){memset(&m,0,sizeof(m));m.state=FLAT_DBLM_KEYTAG_BACKFILL_BUILDING;m.total=(uint64_t)st.ms_entries;}}
+    else if(rc==0)m.state=FLAT_DBLM_KEYTAG_BACKFILL_BUILDING;
+    if(rc==0)rc=dblm_keytag_backfill_put(txn,g,&m);
+    if(rc==0)rc=mdb_txn_commit(txn);else mdb_txn_abort(txn);
+    if(rc!=0){dblm_error(err,err_sz,"keyTagRebuildStart",rc);if(out_code)*out_code=rc;return -1;}return 0;
+}
+
+int flat_dblm_keytag_rebuild_step(FlatDblmRuntime *rt,uint32_t id,uint32_t batch,
+                                  FlatDblmIndexRebuildStatus *out,char *err,size_t err_sz,int *out_code){
+    FlatDblmGlobalEnv *g=dblm_global_for(rt,id);MDB_txn *txn=NULL;MDB_cursor *cur=NULL;
+    MDB_val k,v;DblmKeyTagBackfillMeta m;int rc,found=0,done=0;uint32_t n=0;
+    unsigned char *last=NULL;size_t last_len=0;
+    if (out_code) *out_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if(!g||!out||g->key_tag_mode!=1u||batch==0||batch>1000000){if(err&&err_sz)snprintf(err,err_sz,"dblm.keyTagRebuildStep.args");return -1;}
+    if(dblm_index_schema_begin(g,&txn,err,err_sz,out_code,"keyTagRebuildStep")!=0)return -1;
+    rc=dblm_keytag_backfill_get(txn,g,&m,&found);
+    if(rc!=0)goto fail;
+    if(!found){rc=MDB_NOTFOUND;goto fail;}
+    if(m.state==FLAT_DBLM_KEYTAG_BACKFILL_PAUSED){rc=EINVAL;goto fail;}
+    if(m.state==FLAT_DBLM_KEYTAG_BACKFILL_READY){done=1;goto commit_status;}
+    rc=mdb_cursor_open(txn,g->dbi,&cur);if(rc!=0)goto fail;
+    if(m.cursor_len){k.mv_data=(void *)m.cursor;k.mv_size=m.cursor_len;rc=mdb_cursor_get(cur,&k,&v,MDB_SET_RANGE);
+        if(rc==0 && k.mv_size==m.cursor_len && memcmp(k.mv_data,m.cursor,m.cursor_len)==0)rc=mdb_cursor_get(cur,&k,&v,MDB_NEXT);
+    }else rc=mdb_cursor_get(cur,&k,&v,MDB_FIRST);
+    while(rc==0 && n<batch){
+        free(last);last=(unsigned char *)malloc(k.mv_size?k.mv_size:1);if(!last){rc=ENOMEM;break;}
+        if (k.mv_size) memcpy(last, k.mv_data, k.mv_size);
+        last_len = k.mv_size;
+        if(!dblm_is_catalog_key(k.mv_data,k.mv_size)){
+            rc=dblm_keytag_update_record(txn,g,k.mv_data,k.mv_size,0);if(rc!=0)break;
+            m.processed++;
+        }
+        n++;rc=mdb_cursor_get(cur,&k,&v,MDB_NEXT);
+    }
+    if(cur){mdb_cursor_close(cur);cur=NULL;}
+    if(rc==MDB_NOTFOUND){rc=0;done=1;m.state=FLAT_DBLM_KEYTAG_BACKFILL_READY;free(last);last=NULL;last_len=0;m.cursor=NULL;m.cursor_len=0;}
+    else if(rc==0){m.cursor=last;m.cursor_len=(uint32_t)last_len;}
+    if(rc!=0)goto fail;
+    if(done){m.state=FLAT_DBLM_KEYTAG_BACKFILL_READY;}
+    rc=dblm_keytag_backfill_put(txn,g,&m);if(rc!=0)goto fail;
+commit_status:
+    rc=mdb_txn_commit(txn);txn=NULL;if(rc!=0)goto fail;
+    out->state=done?FLAT_DBLM_REBUILD_READY:FLAT_DBLM_REBUILD_BUILDING;
+    out->processed=m.processed;out->total=m.total;out->progress=done?100u:(m.total?(unsigned)((m.processed*100u)/m.total):0u);
+    if (!done && out->progress > 99) out->progress = 99;
+    out->rebuilding = !done;
+    out->done = done;
+    free(last);
+    return 0;
+fail:
+    free(last);if(cur)mdb_cursor_close(cur);if(txn)mdb_txn_abort(txn);
+    dblm_error(err,err_sz,"keyTagRebuildStep",rc);if(out_code)*out_code=rc;return -1;
+}
+
+int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt,uint32_t id,FlatDblmIndexRebuildStatus *out,char *err,size_t err_sz,int *out_code){
+    FlatDblmGlobalEnv *g=dblm_global_for(rt,id);MDB_txn *txn=NULL;DblmKeyTagBackfillMeta m;int rc,found=0;
+    if (out_code) *out_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if(!g||!out||g->key_tag_mode!=1u){if(err&&err_sz)snprintf(err,err_sz,"dblm.keyTagRebuildStatus.args");return -1;}
+    rc=mdb_txn_begin(g->env,NULL,MDB_RDONLY,&txn);if(rc!=0)goto fail;
+    rc=dblm_keytag_backfill_get(txn,g,&m,&found);if(rc!=0)goto fail;
+    if(!found){out->state=FLAT_DBLM_REBUILD_NOT_FOUND;}
+    else{out->state=m.state==FLAT_DBLM_KEYTAG_BACKFILL_READY?FLAT_DBLM_REBUILD_READY:(m.state==FLAT_DBLM_KEYTAG_BACKFILL_PAUSED?FLAT_DBLM_REBUILD_PAUSED:FLAT_DBLM_REBUILD_BUILDING);
+        out->processed=m.processed;out->total=m.total;out->done=m.state==FLAT_DBLM_KEYTAG_BACKFILL_READY;out->rebuilding=!out->done;
+        out->progress=out->done?100u:(m.total?(unsigned)((m.processed*100u)/m.total):0u);if(!out->done&&out->progress>99)out->progress=99;}
+    mdb_txn_abort(txn);return 0;
+fail:if(txn)mdb_txn_abort(txn);dblm_error(err,err_sz,"keyTagRebuildStatus",rc);if(out_code)*out_code=rc;return -1;
 }
 
 static int dblm_index_dbi_name(const char *name, char *out, size_t out_sz) {
@@ -2814,9 +3172,9 @@ static int dblm_rebuild_total_records(MDB_txn *txn, FlatDblmGlobalEnv *global,
         if (rebuilds) rebuilds--;
     }
     /* The main DBI contains one descriptor per named DBI: catalog, rebuild
-     * metadata, Key Tags settings, active indexes, three DBIs per rebuild,
+     * metadata, Key Tags settings/postings/hash/records, active indexes, three DBIs per rebuild,
      * and empty old-index generations retained for existing MVCC readers. */
-    internal = 3 + ready + rebuilds * 3 + orphans;
+    internal = 6 + ready + rebuilds * 3 + orphans;
     *out_total = primary_stat.ms_entries > internal ? (uint64_t)primary_stat.ms_entries - internal : 0;
     return 0;
 }
@@ -3398,6 +3756,7 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     FlatDblmResetBytes *internal_names = NULL, *records = NULL;
     size_t internal_count = 0, internal_capacity = 0, record_count = 0, record_capacity = 0;
     MDB_dbi new_catalog = 0, new_rebuild = 0;
+    MDB_dbi new_keytag_postings = 0, new_keytag_hash = 0, new_keytag_records = 0;
     size_t i;
     int rc = 0, reserved = 0, slot;
     if (out_lmdb_code) *out_lmdb_code = 0;
@@ -3444,12 +3803,32 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
      * Key Tags mode configuration in its separate settings DBI. */
     rc = mdb_drop(txn, global->catalog_dbi, 1);
     if (rc == 0) rc = mdb_drop(txn, global->rebuild_dbi, 1);
+    if (rc == 0) rc = mdb_drop(txn, global->keytag_postings_dbi, 1);
+    if (rc == 0) rc = mdb_drop(txn, global->keytag_hash_dbi, 1);
+    if (rc == 0) rc = mdb_drop(txn, global->keytag_records_dbi, 1);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &new_catalog);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &new_rebuild);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &new_keytag_postings);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_HASH_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &new_keytag_hash);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME, MDB_CREATE, &new_keytag_records);
+    if (rc == 0) {
+        MDB_val next_key;
+        next_key.mv_data = (void *)FLAT_DBLM_KEYTAG_NEXT_ID_KEY;
+        next_key.mv_size = sizeof(FLAT_DBLM_KEYTAG_NEXT_ID_KEY) - 1;
+        rc = mdb_del(txn, global->keytag_settings_dbi, &next_key, NULL);
+        if (rc == MDB_NOTFOUND) rc = 0;
+        if (rc == 0) {
+            MDB_val backfill_key;
+            backfill_key.mv_data = (void *)FLAT_DBLM_KEYTAG_BACKFILL_KEY;
+            backfill_key.mv_size = sizeof(FLAT_DBLM_KEYTAG_BACKFILL_KEY) - 1;
+            rc = mdb_del(txn, global->keytag_settings_dbi, &backfill_key, NULL);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        }
+    }
     if (rc != 0) goto fail;
 
     /* Collect public primary keys after named index DBI descriptors have been
-     * removed. Keep the catalog, rebuild, and Key Tags settings descriptors. */
+     * removed. Keep the catalog, rebuild, Key Tags settings, postings, hash, and records descriptors. */
     rc = mdb_cursor_open(txn, global->dbi, &cursor);
     if (rc == 0) rc = mdb_cursor_get(cursor, &key, &value, MDB_FIRST);
     while (rc == 0) {
@@ -3475,6 +3854,9 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     dblm_lock();
     global->catalog_dbi = new_catalog;
     global->rebuild_dbi = new_rebuild;
+    global->keytag_postings_dbi = new_keytag_postings;
+    global->keytag_hash_dbi = new_keytag_hash;
+    global->keytag_records_dbi = new_keytag_records;
     global->index_count = 0;
     memset(global->index_dbis, 0, sizeof(global->index_dbis));
     memset(global->index_names, 0, sizeof(global->index_names));
@@ -4057,6 +4439,8 @@ int flat_dblm_scan_delete(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             if (decision > 0) {
                 rc = dblm_index_update_record(txn, global, tx_owner,
                         key.mv_data, key.mv_size, value.mv_data, value.mv_size, NULL, 0);
+                if (rc != 0) goto fail;
+                rc = dblm_keytag_update_record(txn, global, key.mv_data, key.mv_size, 1);
                 if (rc != 0) goto fail;
                 rc = mdb_cursor_del(cursor, 0);
                 if (rc != 0) goto fail;

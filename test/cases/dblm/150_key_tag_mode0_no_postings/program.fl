@@ -1,0 +1,9 @@
+use native dblm
+#main
+  db = dblm.open('store_mode0')
+  dblm.set(db, 'product/id=101/platform:mobile/active', '{"v":1}')
+  dblm.set(db, 'product/id=102/platform:web/active', '{"v":2}')
+  dblm.count(db) == 2
+  dblm.close(db)
+  io.outln('dblm-key-tag-mode0-no-postings-ok')
+  OK

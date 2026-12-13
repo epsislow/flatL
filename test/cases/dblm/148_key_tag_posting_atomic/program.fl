@@ -1,0 +1,15 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'product/id=101/platform:mobile/active/active', '{"v":1}')
+  dblm.set(db, 'product/id=101/platform:mobile/active/active', '{"v":2}')
+  dblm.set(db, 'product/id=102/platform:web/active', '{"v":3}')
+  dblm.set(db, '#opaque/legacy', 'not-json')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'product/id=103/platform:mobile/active', '{"v":4}')
+  dblm.abort(tx)
+  dblm.del(db, 'product/id=102/platform:web/active')
+  dblm.count(db, 'platform = "mobile"', '*') == 1
+  dblm.close(db)
+  io.outln('dblm-key-tag-posting-atomic-ok')
+  OK

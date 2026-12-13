@@ -1,0 +1,22 @@
+use native dblm
+#main
+  db = dblm.open('store_clear', {keyTagMode: 1})
+  dblm.set(db, 'product/id=1/platform:mobile', '{"status":"keep"}')
+  dblm.set(db, 'product/id=2/platform:web', '{"status":"keep"}')
+  dblm.set(db, 'product/id=3/platform:tablet', '{"status":"drop"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.delWhere(db, '*', '$.status = "drop"') == 1
+  dblm.delPrefixKeys(db, 'product/id=2') == 1
+  dblm.count(db) == 1
+  dblm.clear(db) == 1
+  dblm.count(db) == 0
+  dblm.close(db)
+
+  db2 = dblm.open('store_reset', {keyTagMode: 1})
+  dblm.set(db2, 'after/reset/id=3', '{}')
+  dblm.reset(db2)
+  dblm.count(db2) == 0
+  dblm.close(db2)
+  io.outln('dblm-key-tag-posting-clear-reset-ok')
+  OK

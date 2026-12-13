@@ -1,0 +1,10 @@
+use native dblm
+#main
+  field = str.repeat('a', 255)
+  tag_value = str.repeat('b', 255)
+  key = str.concat(field, ':', tag_value)
+  db = dblm.open('store_long_tag', {keyTagMode: 1})
+  dblm.set(db, key, '{}')
+  dblm.close(db)
+  io.outln('dblm-key-tag-long-canonical-ok')
+  OK

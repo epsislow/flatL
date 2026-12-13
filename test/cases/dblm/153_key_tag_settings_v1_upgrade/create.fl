@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('store_fkt1', {keyTagMode: 1})
+  dblm.close(db)
+  OK

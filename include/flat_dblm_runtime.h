@@ -254,6 +254,14 @@ int flat_dblm_index_rebuild_stop(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_index_rebuild_drop(FlatDblmRuntime *rt, uint32_t id,
                                  const char *name, size_t name_len, int *out_dropped,
                                  char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_keytag_rebuild_start(FlatDblmRuntime *rt, uint32_t id,
+                                   char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_keytag_rebuild_step(FlatDblmRuntime *rt, uint32_t id, uint32_t batch_size,
+                                  FlatDblmIndexRebuildStatus *out,
+                                  char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt, uint32_t id,
+                                    FlatDblmIndexRebuildStatus *out,
+                                    char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
                          const char *name, size_t name_len, int *out_dropped,
                          char *err, size_t err_sz, int *out_lmdb_code);

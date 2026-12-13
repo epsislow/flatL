@@ -3156,3 +3156,12 @@ Integrate the Stage940 Key Tags AST, Stage941 segment parser, and Stage942 match
 ## Stage944 — DBLM Key Tags write validation and keyTagMode foundation
 
 Add persistent `keyTagMode` 0/1 settings, strict compatibility on reopen, a correctness scan when upgrading a legacy mode-0 database to mode 1, and Stage941 segment validation on every new mode-1 primary-key write. Preserve the setting across `clear` and `reset`. Do not add Key Tags postings, backfill state, or index planning yet. See [Stage944 plan](stage944-dblm-key-tag-write-validation.md).
+
+
+## Stage945 — DBLM Key Tags index foundation and atomic posting maintenance
+
+Create persistent Key Tags postings, a collision-checked tag dictionary, and transactionally maintain postings on `set`, `del`, streaming bulk deletion, `clear`, and `reset`. Keep scans authoritative; defer backfill, READY state, and query planning. See [Stage945 plan](stage945-dblm-key-tag-posting-maintenance.md).
+
+## Stage946 — DBLM Key Tags incremental backfill and READY publication
+
+Implemented explicit bounded Key Tags backfill APIs (`keyTagRebuildStart`, `keyTagRebuildStep`, `keyTagRebuildStatus`). KTB1 progress and the last primary-key cursor persist in the Key Tags settings DBI. Each batch adds postings and advances progress in one LMDB transaction; `MDB_NODUPDATA` makes repair idempotent. Stage945's atomic live-write/delete maintenance remains active during the scan, so concurrent inserts and deletes require no separate delta journal. The final batch publishes READY atomically with its postings. `dblm.reset()` clears the backfill record so the database can be rebuilt from scratch. Query planning remains scan-based; postings are not used by find/count/delWhere yet. See [Stage946 plan](stage946-dblm-key-tag-incremental-backfill.md).

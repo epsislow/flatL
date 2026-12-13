@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 149
+desc = "remove Key Tags postings during clear and recreate empty posting dictionaries during reset"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/store_clear {tmp}/store_reset; {root}/bin/flc -o {tmp}/out.fb {case}/program.fl && cd {tmp} && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/verify_postings {case}/verify_postings.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && {tmp}/verify_postings {tmp}/store_clear 0 7 7 1 && {tmp}/verify_postings {tmp}/store_reset 0 0 0 1'"
+expect_exit = 0
+stdout_contains = "dblm-key-tag-posting-clear-reset-ok"
