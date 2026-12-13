@@ -1,0 +1,72 @@
+Partea de corectitudine e solidă: posting-urile se scriu în aceeași tranzacție LMDB cu recordul primar, sunt folosite doar după ce backfill-ul a ajuns la READY, iar fiecare candidat e re-verificat cu AST-ul complet. Am găsit însă două probleme serioase, ambele confirmate empiric: o cale de query care nu folosește lookup-ul pe hash din Stage960 și un câmp JSON prea lung care poate bloca scrierile și indexBuild.
+
+Probleme importante
+1. Query-urile doar pe Key Tags (jsonQuery = '*') scanează încă tot dicționarul. Stage960 a pus lookup-ul pe hash doar în executorii cu cursor, care cer un filtru JSON. Fără JSON, execuția trece prin dblm_keytag_plan_node, apoi prin flat_dblm_keytag_lookup_atom, care parcurge toate tag-urile chiar și la egalitate:
+
+
+flat_dblm_runtime.c
+Ln 2713–2722
+
+rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
+if (rc != 0) goto fail;
+rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &postings);
+if (rc != 0) goto fail;
+rc = mdb_cursor_get(records, &k, &v, MDB_FIRST);
+while (rc == 0) {
+    unsigned char id_bytes[8];
+    if (k.mv_size != sizeof id_bytes) { rc = MDB_BAD_VALSIZE; break; }
+    if (dblm_keytag_atom_match((const unsigned char *)v.mv_data, v.mv_size,
+            field, kind, compare, integer_value, integer_upper, string_value)) {
+Am măsurat pe 100k înregistrări (~200k tag-uri distincte):
+
+count(db, 'u = "x7"', '*') durează ~7 ms;
+aceeași egalitate cu '$.kind = "r"' durează ~1,5 ms, deși face și verificări în indexul JSON.
+Costul crește liniar cu numărul de tag-uri distincte. Ar fi cazul cel mai des întâlnit. Remedierea e mică: la începutul lui lookup_atom se apelează dblm_keytag_atom_find_exact_id (deja existent). Dacă tag-ul e găsit, se citește un singur șir de posting-uri; dacă nu, rezultatul e gol.
+
+2. Un string JSON mai lung decât maxkeysize din LMDB blochează indexul. dblm_index_encode_scalar pune tot string-ul în cheia LMDB ([1] + bytes) și nu limitează lungimea. Am verificat:
+
+un string de 600 de caractere trece;
+cu 5000 de caractere, dblm.set pică cu MDB_BAD_VALSIZE;
+cu 5000 de caractere într-un record existent, dblm.indexBuild pică pentru tot indexul.
+Practic, după ce un câmp e indexat, niciun document cu o valoare lungă în acel câmp nu mai poate fi scris. Dacă recordul există deja, indexul nu mai poate fi construit deloc. Pragul depinde de mărimea paginii (MDB_MAXKEYSIZE 0), deci poate diferi între build-ul nativ și WASM. Opțiunile ar fi:
+
+trunchierea cheii la un prefix plus un hash, cu re-verificare față de record;
+omiterea valorii din index;
+măcar o eroare explicită dblm.index.value_too_long, documentată.
+Probleme medii
+3. O condiție AND care conține NOT pierde calea rapidă cu cursor. dblm_query_keytag_collect_atoms cere ca toate condițiile din AND să fie pozitive:
+
+
+mod_dblm.c
+Ln 2363–2367
+
+if (key_query->nodes[key_query->root].kind == FLAT_DBLM_KQ_AND) {
+    if (!dblm_query_keytag_collect_atoms(key_query,key_query->root,0,atom_specs,
+            FLAT_DBLM_MAX_INDEXES,&atom_count) || atom_count < 2) return 0;
+    atom = &key_query->nodes[key_query->root];
+    atom_kind = -2; /* dispatch to the multi-atom cursor executor below */
+Astfel, username = "Alice" AND NOT archived revine la calea cu scanare completă a dicționarului. Callback-ul dblm_query_keytag_cursor_filter_callback verifică oricum tot AST-ul. Ar fi deci sigur să folosim doar condițiile pozitive și să le ignorăm pe celelalte. Recursia pe AND din dblm_query_keytag_pick_positive e practic inutilă din cauza acestei condiții.
+
+4. Intersecția N-way avansează câte un posting pe rând. Nu se folosește saltul MDB_GET_BOTH_RANGE, iar dblm_keytag_group_next alocă o copie (malloc) pentru fiecare posting citit. Când selectivitatea e foarte inegală (de exemplu status:active cu 1M înregistrări și depot=7 cu 10), costul e proporțional cu suma tuturor posting-urilor, nu cu cel mai mic set. Pentru condițiile de egalitate există un singur cursor, deci saltul e simplu de implementat.
+
+5. Dicționarul de tag-uri crește la nesfârșit. keyTagStats arată tagsWithoutPostings, dar nu există curățare. Un keyTagCompact care șterge intrările din records și hash fără posting-uri ar fi sigur: ID-urile vin dintr-un contor nextTagId care doar crește și nu se refolosesc. De reținut și că keyTagStats parcurge tot dicționarul și toate posting-urile (cu citiri aleatoare în tabela primară). Apelat pe o tranzacție de scriere, ține lock-ul de writer pe toată durata.
+
+6. Lucru redundant la fiecare scriere:
+
+cheia e parsată de două ori în flat_dblm_set (o dată la validare, o dată în dblm_keytag_update_record);
+la overwrite se refac căutările pe hash pentru fiecare tag, deși tag-urile derivă din cheie și nu se schimbă (s-ar putea sări peste ele când există o valoare veche și backfill-ul e READY);
+dblm_index_extract parsează JSON-ul vechi și pe cel nou separat pentru fiecare index, deci de 2×N ori la fiecare scriere.
+Probleme minore
+Encoding pentru întregi în Key Tags: numerele sunt scrise big-endian în complement față de doi, deci ordinea pe bytes nu e numerică pentru valorile negative. Azi nu contează, pentru că intervalele se filtrează prin scanare. Dacă vreodată se adaugă căutare pe interval direct în B-tree, trebuie inversat bitul de semn.
+Indexul JSON pe NUMBER: -0 e acum normalizat la +0 (linia 3067), deci problema din ideas/dblm_tags_review.txt e rezolvată. Rămâne pierderea de precizie pentru întregi peste 2^53.
+Codul de retur 1 înseamnă „fallback”, dar căile de eroare întorc și coduri errno pozitive (de exemplu ENOMEM). În dblm_keytag_plan_node, o eroare pozitivă devine în tăcere fallback la scanare. Validarea argumentelor din flat_dblm_keytag_intersect_indexes_atoms (liniile 4774–4775) întoarce -1 fără mesaj de eroare.
+Cod mort cu un bug latent: ramura rebuild=1 din dblm_index_build_internal rescrie catalogul în format v2 și ar pierde physical_name după un rebuild online. Azi nu se ajunge acolo, pentru că indexRebuild folosește calea online. Ramura ar trebui ștearsă sau trecută pe dblm_index_catalog_encode_v3.
+Funcția de hash e un FNV custom, necriptografic. Corectitudinea nu e afectată, pentru că se compară tot canonical-ul. Doar chei construite intenționat ar putea crea lanțuri lungi de coliziuni.
+Ce e bine
+La set/del, posting-urile, indexii și recordul primar se scriu în aceeași tranzacție LMDB.
+Planner-ul produce un superset de candidați și apoi re-verifică AST-ul complet, iar fallback-ul la scanare e bine izolat.
+dblm_keytag_find_id verifică explicit coliziunile de hash.
+Limita de 256 de stream-uri revine sigur la scanare când e depășită.
+Backfill-ul e idempotent, iar trecerea la keyTagMode: 1 validează cheile existente.
+Separat de DBLM, două ciudățenii ale limbajului apărute la testare: '...' + s cu un string de 600 de caractere dă assign.alloc, iar un apel nativ pus direct ca argument (io.outln(list.len(...))) dă .args.
+
