@@ -69,6 +69,15 @@ typedef struct FlatDblmIndexCheck {
 
 /* Environment-wide LMDB capacity and primary-DB statistics. The used-byte
  * estimate is the mapped data-file extent, not live key/value payload bytes. */
+typedef struct FlatDblmKeyTagStats {
+    uint64_t tag_records;
+    uint64_t hash_entries;
+    uint64_t posting_entries;
+    uint64_t tags_without_postings;
+    uint64_t orphan_postings;
+    unsigned key_tag_mode;
+} FlatDblmKeyTagStats;
+
 typedef struct FlatDblmStorageStats {
     uint64_t map_size;
     uint64_t data_file_bytes;
@@ -207,6 +216,9 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
                             FlatDblmStorageStats *out,
                             char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_keytag_stats(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                           FlatDblmKeyTagStats *out,
+                           char *err, size_t err_sz, int *out_lmdb_code);
 /* Native DBLM invocation gate used to keep force-abort away from in-flight
  * native operations. The force mapGrow call itself is not entered here. */
 int flat_dblm_native_enter(char *err, size_t err_sz);

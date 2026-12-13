@@ -488,3 +488,6 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage958 — DBLM true N-way Key Tags posting cursor intersection](stage958-dblm-true-nway-keytag-cursor-intersection.md): intersects every positive atom in a pure Key Tags AND tree through per-atom posting-stream heaps, then probes all READY JSON equality cursors without candidate materialization.
 - [Stage959 — DBLM Key Tags OR branch cursor union](stage959-dblm-keytag-or-branch-cursor-union.md): independently executes eligible positive Key Tags AND branches against READY JSON equality cursors, then merges their sorted primary-key results with deduplication; unsupported branches and budget overflow retain the safe fallback.
+
+- [Stage960 — DBLM Key Tags direct hash equality lookup](stage960-dblm-keytag-hash-equality-lookup.md): resolves positive Boolean-true, Integer-equality, and String-equality atoms through the collision-checked canonical hash dictionary, avoiding full dictionary scans while retaining enumeration for exists/range predicates.
+- [Stage961 — DBLM Key Tags dictionary diagnostics](stage961-dblm-keytag-dictionary-diagnostics.md): adds `dblm.keyTagStats()` with dictionary/hash/posting cardinalities, tags without postings, orphan postings, and explicit-transaction snapshot visibility.

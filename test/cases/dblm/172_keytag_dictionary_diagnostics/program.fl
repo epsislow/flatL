@@ -1,0 +1,38 @@
+use native dblm
+#main
+  db = dblm.open('keytag-diagnostics', {keyTagMode: 1})
+  dblm.reset(db)
+  dblm.set(db, 'a/active/stock=3/username:Alice', '{}')
+  dblm.set(db, 'b/active/stock=4/username:Bob', '{}')
+  dblm.set(db, 'c/active/stock=3/username:Alice', '{}')
+  dblm.keyTagRebuildStart(db)
+  dblm.keyTagRebuildStep(db, 100)
+  initial = dblm.keyTagStats(db)
+  initial.keyTagMode == 1
+  initial.tagRecords == 8
+  initial.hashEntries == 8
+  initial.postingEntries == 12
+  initial.tagsWithoutPostings == 0
+  initial.orphanPostings == 0
+
+  dblm.del(db, 'b/active/stock=4/username:Bob')
+  after = dblm.keyTagStats(db)
+  after.tagRecords == 8
+  after.hashEntries == 8
+  after.postingEntries == 8
+  after.tagsWithoutPostings == 3
+  after.orphanPostings == 0
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'd/region:west/active', '{}')
+  in_tx = dblm.keyTagStats(tx)
+  in_tx.tagRecords == 10
+  in_tx.postingEntries == 11
+  dblm.abort(tx)
+  after_abort = dblm.keyTagStats(db)
+  after_abort.tagRecords == 8
+  after_abort.postingEntries == 8
+
+  dblm.close(db)
+  io.outln('dblm-keytag-dictionary-diagnostics-ok')
+  OK

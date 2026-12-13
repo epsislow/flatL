@@ -1911,6 +1911,84 @@ int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
 }
 
 
+int flat_dblm_keytag_stats(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                           FlatDblmKeyTagStats *out,
+                           char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *records = NULL, *postings = NULL;
+    MDB_stat stat;
+    MDB_val key, value, primary, primary_value;
+    int explicit_txn = 0, rc = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!out || dblm_resolve(rt, id, task_id, 0, &global, &txn,
+                             &explicit_txn, err, err_sz) != 0) return -1;
+    if (global->key_tag_mode != 1u) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagStats.mode_disabled");
+        return -1;
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    out->key_tag_mode = global->key_tag_mode;
+    rc = mdb_stat(txn, global->keytag_records_dbi, &stat);
+    if (rc != 0) goto fail;
+    out->tag_records = (uint64_t)stat.ms_entries;
+    rc = mdb_stat(txn, global->keytag_hash_dbi, &stat);
+    if (rc != 0) goto fail;
+    out->hash_entries = (uint64_t)stat.ms_entries;
+    rc = mdb_stat(txn, global->keytag_postings_dbi, &stat);
+    if (rc != 0) goto fail;
+    out->posting_entries = (uint64_t)stat.ms_entries;
+
+    /* Count dictionary records with no posting list. This is diagnostic only;
+     * it does not mutate or repair the persistent dictionary. */
+    rc = mdb_cursor_open(txn, global->keytag_records_dbi, &records);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_open(txn, global->keytag_postings_dbi, &postings);
+    if (rc != 0) goto fail;
+    rc = mdb_cursor_get(records, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        MDB_val posting_key, posting_value;
+        posting_key.mv_data = key.mv_data;
+        posting_key.mv_size = key.mv_size;
+        {
+            int prc = mdb_cursor_get(postings, &posting_key, &posting_value, MDB_SET);
+            if (prc == MDB_NOTFOUND) out->tags_without_postings++;
+            else if (prc != 0) { rc = prc; goto fail; }
+        }
+        rc = mdb_cursor_get(records, &key, &value, MDB_NEXT);
+    }
+    if (rc != MDB_NOTFOUND) goto fail;
+
+    /* Count postings whose primary key no longer exists. */
+    rc = mdb_cursor_get(postings, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        primary.mv_data = value.mv_data;
+        primary.mv_size = value.mv_size;
+        {
+            int prc = mdb_get(txn, global->dbi, &primary, &primary_value);
+            if (prc == MDB_NOTFOUND) out->orphan_postings++;
+            else if (prc != 0) { rc = prc; goto fail; }
+        }
+        rc = mdb_cursor_get(postings, &key, &value, MDB_NEXT);
+    }
+    if (rc != MDB_NOTFOUND) goto fail;
+    mdb_cursor_close(records); records = NULL;
+    mdb_cursor_close(postings); postings = NULL;
+    if (!explicit_txn) mdb_txn_abort(txn);
+    return 0;
+fail:
+    if (records) mdb_cursor_close(records);
+    if (postings) mdb_cursor_close(postings);
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "keyTagStats", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
 static int dblm_force_prepare_tombstones(FlatDblmRuntime *rt, int global_index,
                                          FlatDblmInvalidatedHandle **out_pending) {
     FlatDblmInvalidatedHandle *pending = NULL;
@@ -2475,6 +2553,60 @@ int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt,uint32_t id,FlatDblmInde
     mdb_txn_abort(txn);return 0;
 fail:if(txn)mdb_txn_abort(txn);dblm_error(err,err_sz,"keyTagRebuildStatus",rc);if(out_code)*out_code=rc;return -1;
 }
+
+/* Exact positive atoms have one canonical representation and can resolve
+ * directly through the collision-checked hash dictionary. Range/exists atoms
+ * still need dictionary enumeration because they can match many tag IDs. */
+static int dblm_keytag_atom_exact_tag(const char *field, int kind, int compare,
+        int64_t integer_value, const char *string_value, FlatDblmKeyTag *tag) {
+    if (!field || !field[0] || !tag) return 0;
+    memset(tag, 0, sizeof(*tag));
+    tag->field = (char *)field;
+    if (kind == 1) {
+        tag->kind = FLAT_DBLM_TAG_BOOL;
+        tag->boolean_value = 1;
+        return 1;
+    }
+    if (kind == 2 && compare == 0) {
+        tag->kind = FLAT_DBLM_TAG_INT;
+        tag->integer_value = integer_value;
+        return 1;
+    }
+    if (kind == 3 && compare == 0 && string_value) {
+        tag->kind = FLAT_DBLM_TAG_STRING;
+        tag->string_value = (char *)string_value;
+        return 1;
+    }
+    return 0;
+}
+
+static int dblm_keytag_atom_find_exact_id(MDB_txn *txn, FlatDblmGlobalEnv *global,
+        const char *field, int kind, int compare, int64_t integer_value,
+        const char *string_value, uint64_t *out_id, int *out_found) {
+    FlatDblmKeyTag tag;
+    unsigned char *canonical = NULL, hash[16];
+    size_t canonical_len = 0;
+    int rc;
+    *out_id = 0;
+    *out_found = 0;
+    if (!dblm_keytag_atom_exact_tag(field, kind, compare, integer_value,
+                                   string_value, &tag)) return 0;
+    rc = dblm_keytag_encode(&tag, &canonical, &canonical_len);
+    if (rc != 0) return rc;
+    dblm_keytag_hash(canonical, canonical_len, hash);
+    rc = dblm_keytag_find_id(txn, global, canonical, canonical_len, hash,
+                             out_id, out_found);
+    free(canonical);
+    return rc == 0 ? 1 : rc;
+}
+
+static int dblm_keytag_atom_exact_id(MDB_txn *txn, FlatDblmGlobalEnv *global,
+        const FlatDblmKeyTagAtom *atom, uint64_t *out_id, int *out_found) {
+    return dblm_keytag_atom_find_exact_id(txn, global, atom->field, atom->kind,
+            atom->compare, atom->integer_value, atom->string_value,
+            out_id, out_found);
+}
+
 
 static int dblm_keytag_atom_match(const unsigned char *p, size_t n,
                                   const char *field, int kind, int compare,
@@ -4516,6 +4648,33 @@ typedef struct DblmKeyTagPostingStream {
     MDB_val value;
 } DblmKeyTagPostingStream;
 
+static int dblm_keytag_open_posting_stream(MDB_txn *txn, FlatDblmGlobalEnv *global,
+        uint64_t id, DblmKeyTagPostingStream *stream, int *out_has_postings) {
+    unsigned char id_bytes[8];
+    int rc;
+    *out_has_postings = 0;
+    dblm_keytag_u64_encode(id, id_bytes);
+    memcpy(stream->id_bytes, id_bytes, sizeof(id_bytes));
+    stream->key.mv_data = stream->id_bytes;
+    stream->key.mv_size = sizeof(stream->id_bytes);
+    rc = mdb_cursor_open(txn, global->keytag_postings_dbi, &stream->cursor);
+    if (rc != 0) return rc;
+    rc = mdb_cursor_get(stream->cursor, &stream->key, &stream->value, MDB_SET);
+    if (rc == MDB_NOTFOUND) {
+        mdb_cursor_close(stream->cursor);
+        stream->cursor = NULL;
+        return 0;
+    }
+    if (rc != 0) {
+        mdb_cursor_close(stream->cursor);
+        stream->cursor = NULL;
+        return rc;
+    }
+    *out_has_postings = 1;
+    return 0;
+}
+
+
 static int dblm_keytag_stream_key_compare(const DblmKeyTagPostingStream *a,
                                           const DblmKeyTagPostingStream *b) {
     size_t n = a->value.mv_size < b->value.mv_size ? a->value.mv_size : b->value.mv_size;
@@ -4599,6 +4758,7 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
     DblmKeyTagPostingStream *streams = NULL; size_t *heaps = NULL, *heap_counts = NULL;
     unsigned char **current = NULL; size_t *current_len = NULL;
     size_t stream_count = 0, i, j; MDB_val k, v, primary_value;
+    unsigned char exact_atoms[FLAT_DBLM_MAX_INDEXES] = {0};
     DblmKeyTagBackfillMeta meta; uint64_t emitted = 0, reads = 0, unique = 0, probes = 0;
     int explicit_txn = 0, found = 0, rc = 0;
     if (out_count) *out_count = 0;
@@ -4622,28 +4782,50 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
     if(!g||g->key_tag_mode!=1u){rc=1;goto done;}
     rc=dblm_keytag_backfill_get(txn,g,&meta,&found); if(rc!=0)goto fail;
     if(!found||meta.state!=FLAT_DBLM_KEYTAG_BACKFILL_READY){rc=1;goto done;}
-    rc=mdb_cursor_open(txn,g->keytag_records_dbi,&records); if(rc!=0)goto fail;
-    rc=mdb_cursor_get(records,&k,&v,MDB_FIRST);
-    while(rc==0){
-        if(k.mv_size!=8u){rc=MDB_BAD_VALSIZE;goto fail;}
-        for(i=0;i<atom_count;i++) if(dblm_keytag_atom_match((const unsigned char*)v.mv_data,v.mv_size,atoms[i].field,atoms[i].kind,atoms[i].compare,atoms[i].integer_value,atoms[i].integer_upper,atoms[i].string_value)){
-            DblmKeyTagPostingStream *st; size_t *heap=heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS;
-            if(stream_count>=FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS){rc=1;goto done;}
-            st=&streams[stream_count]; memcpy(st->id_bytes,k.mv_data,8); st->key.mv_data=st->id_bytes; st->key.mv_size=8;
-            rc=mdb_cursor_open(txn,g->keytag_postings_dbi,&st->cursor); if(rc!=0)goto fail;
-            memcpy(st->id_bytes,k.mv_data,8); st->key.mv_data=st->id_bytes; st->key.mv_size=8;
-            rc=mdb_cursor_get(st->cursor,&st->key,&st->value,MDB_SET);
-            if(rc==MDB_NOTFOUND){mdb_cursor_close(st->cursor);st->cursor=NULL;rc=0;}
-            else if(rc!=0)goto fail;
-            else dblm_keytag_heap_push(heap,&heap_counts[i],stream_count,streams);
-            stream_count++;
-        }
-        rc=mdb_cursor_get(records,&k,&v,MDB_NEXT);
+    /* Resolve exact positive atoms through hash -> canonical ID -> one posting
+     * cursor. Only range/exists atoms enumerate the canonical records DBI. */
+    for (i=0;i<atom_count;i++) {
+        uint64_t tag_id = 0; int tag_found = 0, has_postings = 0;
+        rc = dblm_keytag_atom_exact_id(txn,g,&atoms[i],&tag_id,&tag_found);
+        if (rc == 0) continue; /* this atom needs dictionary enumeration */
+        if (rc != 1) goto fail;
+        exact_atoms[i] = 1;
+        if (!tag_found) { rc=0; goto done; }
+        if (stream_count>=FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS) { rc=1; goto done; }
+        rc=dblm_keytag_open_posting_stream(txn,g,tag_id,&streams[stream_count],&has_postings);
+        if(rc!=0)goto fail;
+        if(has_postings)dblm_keytag_heap_push(heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,
+                &heap_counts[i],stream_count,streams);
+        stream_count++;
     }
-    if (rc == MDB_NOTFOUND) rc = 0;
-    if (rc != 0) goto fail;
-    mdb_cursor_close(records);
-    records = NULL;
+    {
+        int needs_records = 0;
+        for(i=0;i<atom_count;i++) if(!exact_atoms[i]) { needs_records=1; break; }
+        if(needs_records) {
+            rc=mdb_cursor_open(txn,g->keytag_records_dbi,&records); if(rc!=0)goto fail;
+            rc=mdb_cursor_get(records,&k,&v,MDB_FIRST);
+            while(rc==0){
+                if(k.mv_size!=8u){rc=MDB_BAD_VALSIZE;goto fail;}
+                for(i=0;i<atom_count;i++) if(!exact_atoms[i] &&
+                    dblm_keytag_atom_match((const unsigned char*)v.mv_data,v.mv_size,atoms[i].field,atoms[i].kind,atoms[i].compare,atoms[i].integer_value,atoms[i].integer_upper,atoms[i].string_value)){
+                    DblmKeyTagPostingStream *st; size_t *heap=heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS;
+                    if(stream_count>=FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS){rc=1;goto done;}
+                    st=&streams[stream_count]; memcpy(st->id_bytes,k.mv_data,8); st->key.mv_data=st->id_bytes; st->key.mv_size=8;
+                    rc=mdb_cursor_open(txn,g->keytag_postings_dbi,&st->cursor); if(rc!=0)goto fail;
+                    stream_count++;
+                    rc=mdb_cursor_get(st->cursor,&st->key,&st->value,MDB_SET);
+                    if(rc==MDB_NOTFOUND){mdb_cursor_close(st->cursor);st->cursor=NULL;rc=0;}
+                    else if(rc!=0)goto fail;
+                    else dblm_keytag_heap_push(heap,&heap_counts[i],stream_count-1u,streams);
+                }
+                rc=mdb_cursor_get(records,&k,&v,MDB_NEXT);
+            }
+            if (rc == MDB_NOTFOUND) rc = 0;
+            if (rc != 0) goto fail;
+            mdb_cursor_close(records);
+            records = NULL;
+        }
+    }
     for(i=0;i<atom_count;i++){
         int nr=dblm_keytag_group_next(streams,heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,&heap_counts[i],&current[i],&current_len[i],&reads);
         if(nr<0){rc=ENOMEM;goto fail;} if(!nr){rc=0;goto done;}
@@ -4748,34 +4930,46 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) { rc = 1; goto done; }
 
-    /* Resolve every canonical tag ID matching the typed atom. More than the
-     * bounded stream cap is a planner fallback, never a partial intersection. */
-    rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
-    if (rc != 0) goto fail;
-    rc = mdb_cursor_get(records, &k, &v, MDB_FIRST);
-    while (rc == 0) {
-        if (k.mv_size != 8u) { rc = MDB_BAD_VALSIZE; goto fail; }
-        if (dblm_keytag_atom_match((const unsigned char *)v.mv_data, v.mv_size,
-                field, kind, compare, integer_value, integer_upper, string_value)) {
-            DblmKeyTagPostingStream *stream;
-            if (stream_count >= FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS) { rc = 1; goto done; }
-            stream = &streams[stream_count];
-            memcpy(stream->id_bytes, k.mv_data, sizeof(stream->id_bytes));
-            stream->key.mv_data = stream->id_bytes; stream->key.mv_size = sizeof(stream->id_bytes);
-            rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &stream->cursor);
+    /* Exact positive equality atoms resolve one canonical ID by hash. */
+    {
+        uint64_t tag_id = 0; int tag_found = 0, has_postings = 0;
+        rc = dblm_keytag_atom_find_exact_id(txn,g,field,kind,compare,
+                integer_value,string_value,&tag_id,&tag_found);
+        if (rc == 1) {
+            if (!tag_found) { rc=0; goto done; }
+            rc = dblm_keytag_open_posting_stream(txn,g,tag_id,&streams[0],&has_postings);
             if (rc != 0) goto fail;
-            stream_count++; /* include it in cleanup even if positioning fails */
-            rc = mdb_cursor_get(stream->cursor, &stream->key, &stream->value, MDB_SET);
-            if (rc == MDB_NOTFOUND) {
-                mdb_cursor_close(stream->cursor); stream->cursor = NULL; rc = 0;
-            } else if (rc != 0) goto fail;
-            else dblm_keytag_heap_push(heap, &heap_count, stream_count - 1u, streams);
-        }
-        rc = mdb_cursor_get(records, &k, &v, MDB_NEXT);
+            if (has_postings) { stream_count=1; dblm_keytag_heap_push(heap,&heap_count,0,streams); }
+        } else if (rc == 0) {
+            /* Non-equality atoms (exists and integer ranges) enumerate records. */
+            rc = mdb_cursor_open(txn, g->keytag_records_dbi, &records);
+            if (rc != 0) goto fail;
+            rc = mdb_cursor_get(records, &k, &v, MDB_FIRST);
+            while (rc == 0) {
+                if (k.mv_size != 8u) { rc = MDB_BAD_VALSIZE; goto fail; }
+                if (dblm_keytag_atom_match((const unsigned char *)v.mv_data, v.mv_size,
+                        field, kind, compare, integer_value, integer_upper, string_value)) {
+                    DblmKeyTagPostingStream *stream;
+                    if (stream_count >= FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS) { rc = 1; goto done; }
+                    stream = &streams[stream_count];
+                    memcpy(stream->id_bytes, k.mv_data, sizeof(stream->id_bytes));
+                    stream->key.mv_data = stream->id_bytes; stream->key.mv_size = sizeof(stream->id_bytes);
+                    rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &stream->cursor);
+                    if (rc != 0) goto fail;
+                    stream_count++;
+                    rc = mdb_cursor_get(stream->cursor, &stream->key, &stream->value, MDB_SET);
+                    if (rc == MDB_NOTFOUND) {
+                        mdb_cursor_close(stream->cursor); stream->cursor = NULL; rc = 0;
+                    } else if (rc != 0) goto fail;
+                    else dblm_keytag_heap_push(heap, &heap_count, stream_count - 1u, streams);
+                }
+                rc = mdb_cursor_get(records, &k, &v, MDB_NEXT);
+            }
+            if (rc == MDB_NOTFOUND) rc = 0;
+            if (rc != 0) goto fail;
+            mdb_cursor_close(records); records = NULL;
+        } else goto fail;
     }
-    if (rc == MDB_NOTFOUND) rc = 0;
-    if (rc != 0) goto fail;
-    mdb_cursor_close(records); records = NULL;
     if (!heap_count) { rc = 0; goto done; }
 
     for (i = 0; i < scan_count; ++i) {

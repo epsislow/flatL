@@ -6111,7 +6111,7 @@ Stage958 replaces Stage957's single positive Key Tags cursor seed with a true N-
 
 Only complete positive AND trees are eligible. OR, NOT, Boolean false, `!=`, unsupported leaves, more than 32 atoms, or more than 256 total matching canonical tag streams retain safe fallback behavior. The full Key Tags AST is still rechecked before candidate collection. `explainAnalyze()` retains the direct cursor plan and telemetry, with zero temporary candidate bytes.
 
-Validation: Native Clang build PASS; strict GCC syntax validation (`-Wall -Wextra -Werror`) PASS; DBLM tests PASS 168/168 available cases in bounded ranges (#1–77: 76/76; #78: 1/1; #79–120: 42/42; #121–154: 34/34; #155–169: 15/15). Case #6 is absent. Emscripten/WASM was not run because `emcc` is unavailable. Cases #161 and #169 cover two- and three-atom intersections; #169 also covers two JSON equality indexes, same-field multi-value predicates, ordering, counts, and explicit transaction abort.
+Validation: Native Clang build PASS; strict GCC syntax validation (`-Wall -Wextra -Werror`) PASS; DBLM tests PASS 168/168 available cases in bounded ranges (#1–77: 76/76; #78: 1/1; #79–120: 42/42; #121–154: 34/34; #155–169: 15/15). Case #6 is absent. The project owner separately confirmed that the Stage959 WASM/Emscripten build and runtime pass; this environment does not have `emcc` for an independent rerun. Cases #161 and #169 cover two- and three-atom intersections; #169 also covers two JSON equality indexes, same-field multi-value predicates, ordering, counts, and explicit transaction abort.
 
 ### Stage959 — DBLM Key Tags OR Branch Cursor Union
 
@@ -6119,4 +6119,16 @@ Stage959 extends the direct Stage958 cursor executor to root `OR` expressions. T
 
 `explainAnalyze()` reports strategy `keytag_json_cursor_union` under the mixed cursor-intersection plan. The telemetry distinguishes the sum of unique Key Tags candidates emitted by each branch before JSON membership filtering from the final deduplicated survivor count. Case #170 covers two branches with multi-atom Key Tags predicates, two JSON equality indexes, overlapping primary keys, ordering, find/count, explain telemetry, unsupported-branch fallback, explicit write transaction visibility/abort, and `delWhere`. Case #162 now validates the balanced OR cursor-union plan; case #160 retains sparse-probe coverage with an AND/NOT expression.
 
-Validation: Native Clang build PASS. DBLM suite PASS 169/169 available cases (#6 absent): #1–40 = 39/39; #41–150 = 110/110; #151–170 = 20/20. OR planner regressions #81–82 PASS. Emscripten/WASM was not run because `emcc` is unavailable.
+Validation: Native Clang build PASS. DBLM suite PASS 169/169 available cases (#6 absent): #1–40 = 39/39; #41–150 = 110/110; #151–170 = 20/20. OR planner regressions #81–82 PASS. The project owner separately confirmed that the Stage959 WASM/Emscripten build and runtime pass; this environment does not have `emcc` for an independent rerun.
+
+
+## Stage960 — DBLM Key Tags direct hash equality lookup
+
+Implemented direct collision-checked hash resolution for positive Boolean-true, Integer-equality, and String-equality Key Tags atoms in the single-atom and true N-way Key Tags + JSON cursor paths. Missing canonical tags yield an empty candidate group without dictionary enumeration. `field exists` and Integer range/comparison predicates retain dictionary enumeration. Persistent DBI layout and canonical encoding are unchanged. Added DBLM case #171 for String/Integer/Boolean equality, compound intersections, absent canonical tags, mixed equality/range behavior, and OR union. Validation: Native Clang build PASS; strict GCC syntax check of `flat_dblm_runtime.c` PASS; DBLM cases available in this archive PASS 170/170 (#6 is absent from this archive snapshot, while the project owner confirms it passes in their local suite); documentation generation PASS (89 sections). The Stage960 WASM/Emscripten rebuild was not independently run here because `emcc` is unavailable; the project owner confirms the existing WASM/Emscripten workflow works, and this stage changes the shared runtime source.
+
+
+## Stage961 — DBLM Key Tags dictionary diagnostics
+
+Added read-only `dblm.keyTagStats(dbOrTransaction)`. It reports Key Tags mode, canonical dictionary record count, hash dictionary entry count, posting count, canonical tags with no postings, and postings whose primary key is missing. Database handles use a read-only LMDB snapshot; transaction handles reuse their active transaction snapshot. Mode 0 is rejected. The API does not repair or mutate dictionary state. DBLM case #172 verifies retained dictionary records after deletes and explicit transaction visibility/abort.
+
+Validation: Native Clang `make all` PASS; DBLM tests available in the uploaded archive PASS 171/171 (#6 absent from this archive snapshot; project owner confirms it passes locally); documentation generation PASS. WASM/Emscripten was not independently rebuilt here because `emcc` is unavailable; the project owner confirms the existing workflow works.

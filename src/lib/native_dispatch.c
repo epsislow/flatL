@@ -84,6 +84,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_MAP_GROW) return flat_native_dblm_map_grow(ctx);
     if (id == FLAT_NATIVE_DBLM_RESIZE_STATE) return flat_native_dblm_resize_state(ctx);
     if (id == FLAT_NATIVE_DBLM_WAIT_RESIZE) return flat_native_dblm_wait_resize(ctx);
+    if (id == FLAT_NATIVE_DBLM_KEYTAG_STATS) return flat_native_dblm_keytag_stats(ctx);
 
 #endif
     if (id == FLAT_NATIVE_TASK_CANCEL) return flat_native_task_cancel(ctx);

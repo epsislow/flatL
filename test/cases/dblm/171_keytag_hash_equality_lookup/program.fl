@@ -1,0 +1,62 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/active/stock=3/username:Alice', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'b/active/stock=4/username:Bob', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'c/active/stock=3/username:Alice', '{"status":"ready","kind":"product"}')
+  dblm.set(db, 'd/stock=3/username:Alice', '{"status":"idle","kind":"product"}')
+  dblm.set(db, 'e/stock=-3/username:Negative', '{"status":"ready","kind":"product"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexDefine(db, 'by_kind', 'kind')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexBuild(db, 'by_kind')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  json = '$.status = "ready" AND $.kind = "product"'
+  strings = dblm.find(db, 'username = "Alice"', json, 10, 0)
+  list.len(strings) == 2
+  first = list.get(strings, 0)
+  first.key == 'a/active/stock=3/username:Alice'
+  second = list.get(strings, 1)
+  second.key == 'c/active/stock=3/username:Alice'
+  dblm.count(db, 'username = "Alice"', json) == 2
+
+  integers = dblm.find(db, 'stock = 3', json, 10, 0)
+  list.len(integers) == 2
+  dblm.count(db, 'stock = 3', json) == 2
+  negative = dblm.find(db, 'stock = -3', json, 10, 0)
+  list.len(negative) == 1
+  negative_first = list.get(negative, 0)
+  negative_first.key == 'e/stock=-3/username:Negative'
+
+  booleans = dblm.find(db, 'active = true', json, 10, 0)
+  list.len(booleans) == 2
+  dblm.count(db, 'active = true', json) == 2
+
+  compound = 'username = "Alice" AND stock = 3 AND active = true'
+  combined = dblm.find(db, compound, json, 10, 0)
+  list.len(combined) == 2
+  dblm.count(db, compound, json) == 2
+
+  mixed = 'username = "Alice" AND stock >= 3'
+  mixed_found = dblm.find(db, mixed, json, 10, 0)
+  list.len(mixed_found) == 2
+  dblm.count(db, mixed, json) == 2
+
+  union = 'username = "Alice" OR stock = 4'
+  union_found = dblm.find(db, union, json, 10, 0)
+  list.len(union_found) == 3
+  dblm.count(db, union, json) == 3
+  first = list.get(union_found, 0)
+  first.key == 'a/active/stock=3/username:Alice'
+  second = list.get(union_found, 1)
+  second.key == 'b/active/stock=4/username:Bob'
+  third = list.get(union_found, 2)
+  third.key == 'c/active/stock=3/username:Alice'
+
+  dblm.close(db)
+  io.outln('dblm-keytag-hash-equality-lookup-ok')
+  OK
