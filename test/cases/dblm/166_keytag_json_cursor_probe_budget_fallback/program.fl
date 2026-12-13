@@ -1,0 +1,23 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1, queryMaxCandidates: 1})
+  dblm.set(db, 'a/platform:mobile', '{"status":"ready"}')
+  dblm.set(db, 'b/platform:mobile', '{"status":"ready"}')
+  dblm.set(db, 'c/platform:web', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  found = dblm.find(db, 'platform = "mobile"', '$.status = "ready"', 10, 0)
+  list.len(found) == 2
+  dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 2
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
+  analysis.actualCount == 2
+  analysis.execution.recordsMatched == 2
+  analysis.execution.fallback == true
+  io.outln('dblm-keytag-json-cursor-budget-fallback-ok')
+  dblm.close(db)
+  OK

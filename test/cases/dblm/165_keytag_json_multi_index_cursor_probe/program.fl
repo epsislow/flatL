@@ -1,0 +1,42 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/platform:mobile', '{"group":"rare","active":true}')
+  dblm.set(db, 'b/platform:mobile', '{"group":"rare","active":false}')
+  dblm.set(db, 'c/platform:web', '{"group":"rare","active":true}')
+  dblm.set(db, 'd/platform:web', '{"group":"common","active":true}')
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  dblm.keyTagRebuildStart(db)
+  status = dblm.keyTagRebuildStep(db, 100)
+  status.state == 'READY'
+
+  q = '$.group = "rare" and $.active = true'
+  found = dblm.find(db, 'platform = "mobile"', q, 10, 0)
+  list.len(found) == 1
+  first = list.get(found, 0)
+  first.key == 'a/platform:mobile'
+  dblm.count(db, 'platform = "mobile"', q) == 1
+
+  analysis = dblm.explainAnalyze(db, '*', q, 'platform = "mobile"')
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
+  analysis.actualCount == 1
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_probe'
+  operation.postingKeysRead == 2
+  operation.indexProbes == 4
+  operation.candidatesBefore == 2
+  operation.candidatesAfter == 1
+  operation.temporaryBytes == 0
+  analysis.execution.recordsFetched == 1
+  analysis.execution.recordsEvaluated == 1
+  analysis.execution.recordsMatched == 1
+  analysis.execution.fallback == false
+
+  dblm.close(db)
+  io.outln('dblm-keytag-json-multi-index-cursor-probe-ok')
+  OK

@@ -4503,6 +4503,147 @@ fail_no_txn:
     return -1;
 }
 
+/* Stage955: stream an exact String Key Tag posting list and probe each key
+ * against N JSON equality indexes with MDB_GET_BOTH. Exact String equality
+ * resolves to one canonical tag ID, so its duplicate values are globally
+ * ordered by primary key. This avoids both Key Tag and JSON candidate arrays. */
+int flat_dblm_keytag_intersect_indexes(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+        const char *field, const char *string_value, const FlatDblmIndexScan *scans,
+        size_t scan_count, FlatDblmIndexLookupCallback callback, void *user,
+        uint64_t *out_count, uint64_t *out_tag_reads, uint64_t *out_index_probes,
+        char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *tag_cursor = NULL;
+    MDB_cursor **index_cursors = NULL;
+    MDB_dbi *index_dbis = NULL;
+    MDB_val tag_key, primary_key, primary_value;
+    FlatDblmKeyTag tag;
+    DblmKeyTagBackfillMeta meta;
+    unsigned char *canonical = NULL;
+    size_t canonical_len = 0, i;
+    uint64_t tag_id = 0, count = 0, tag_reads = 0, probes = 0;
+    int explicit_txn = 0, found = 0, rc = 0;
+    if (out_count) *out_count = 0;
+    if (out_tag_reads) *out_tag_reads = 0;
+    if (out_index_probes) *out_index_probes = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !field || !field[0] || !string_value || !scans ||
+        scan_count == 0 || scan_count > FLAT_DBLM_MAX_INDEXES || !callback || !out_count) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.args");
+        return -1;
+    }
+    memset(&tag, 0, sizeof(tag));
+    tag.kind = FLAT_DBLM_TAG_STRING; tag.field = (char *)field;
+    tag.string_value = (char *)string_value;
+    if (dblm_keytag_encode(&tag, &canonical, &canonical_len) != 0) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.encode");
+        return -1;
+    }
+    index_cursors = (MDB_cursor **)calloc(scan_count, sizeof(*index_cursors));
+    index_dbis = (MDB_dbi *)calloc(scan_count, sizeof(*index_dbis));
+    if (!index_cursors || !index_dbis) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.memory");
+        goto fail_no_txn;
+    }
+    for (i = 0; i < scan_count; ++i) {
+        if (!scans[i].name || !dblm_index_name_valid(scans[i].name, scans[i].name_len) ||
+            !scans[i].index_key || !scans[i].index_key_len ||
+            (scans[i].path_len && !scans[i].path)) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.args");
+            goto fail_no_txn;
+        }
+    }
+    if (dblm_resolve(rt, id, task_id, 0, &g, &txn, &explicit_txn, err, err_sz) != 0 ||
+        !explicit_txn || !txn) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTagIntersect.transaction_required");
+        goto fail_no_txn;
+    }
+    if (!g || g->key_tag_mode != 1u) { rc = 1; goto done; }
+    rc = dblm_keytag_backfill_get(txn, g, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) { rc = 1; goto done; }
+    {
+        unsigned char hash[16];
+        dblm_keytag_hash(canonical, canonical_len, hash);
+        rc = dblm_keytag_find_id(txn, g, canonical, canonical_len, hash, &tag_id, &found);
+        if (rc != 0) goto fail;
+    }
+    if (!found) { rc = 0; goto done; }
+    for (i = 0; i < scan_count; ++i) {
+        FlatDblmIndexDef def;
+        MDB_val ck, cv;
+        ck.mv_data = (void *)scans[i].name; ck.mv_size = scans[i].name_len;
+        rc = mdb_get(txn, g->catalog_dbi, &ck, &cv);
+        if (rc != 0) goto fail;
+        if (dblm_index_catalog_decode(&cv, scans[i].name, scans[i].name_len, &def) != 0) {
+            rc = MDB_BAD_VALSIZE; goto fail;
+        }
+        if (!def.ready || (scans[i].path &&
+            (strlen(def.path) != scans[i].path_len || memcmp(def.path, scans[i].path, scans[i].path_len)))) {
+            rc = MDB_NOTFOUND; goto fail;
+        }
+        rc = mdb_dbi_open(txn, def.physical_name, 0, &index_dbis[i]);
+        if (rc != 0) goto fail;
+        rc = mdb_cursor_open(txn, index_dbis[i], &index_cursors[i]);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_cursor_open(txn, g->keytag_postings_dbi, &tag_cursor);
+    if (rc != 0) goto fail;
+    {
+        unsigned char id_bytes[8];
+        dblm_keytag_u64_encode(tag_id, id_bytes);
+        tag_key.mv_data = id_bytes; tag_key.mv_size = sizeof(id_bytes);
+    }
+    rc = mdb_cursor_get(tag_cursor, &tag_key, &primary_key, MDB_SET);
+    if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
+    if (rc != 0) goto fail;
+    for (;;) {
+        int matches = 1;
+        tag_reads++;
+        for (i = 0; i < scan_count; ++i) {
+            MDB_val ik, iv;
+            ik.mv_data = (void *)scans[i].index_key; ik.mv_size = scans[i].index_key_len;
+            iv = primary_key;
+            probes++;
+            rc = mdb_cursor_get(index_cursors[i], &ik, &iv, MDB_GET_BOTH);
+            if (rc == MDB_NOTFOUND) { rc = 0; matches = 0; break; }
+            if (rc != 0) goto fail;
+        }
+        if (matches) {
+            rc = mdb_get(txn, g->dbi, &primary_key, &primary_value);
+            if (rc == MDB_NOTFOUND) rc = 0;
+            else if (rc != 0) goto fail;
+            else {
+                int cb = callback(primary_key.mv_data, primary_key.mv_size,
+                                  primary_value.mv_data, primary_value.mv_size, user);
+                if (cb < 0) { rc = -1; if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersect.callback"); goto fail; }
+                count++;
+                if (cb > 0) break;
+            }
+        }
+        rc = mdb_cursor_get(tag_cursor, &tag_key, &primary_key, MDB_NEXT_DUP);
+        if (rc == MDB_NOTFOUND) { rc = 0; break; }
+        if (rc != 0) goto fail;
+    }
+    goto done;
+fail:
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    if (rc > 0) dblm_error(err, err_sz, "keyTagIntersect", rc);
+    else if (rc < 0 && err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.keyTagIntersect.failed");
+done:
+    if (tag_cursor) mdb_cursor_close(tag_cursor);
+    if (index_cursors) for (i = 0; i < scan_count; ++i) if (index_cursors[i]) mdb_cursor_close(index_cursors[i]);
+    free(index_cursors); free(index_dbis); free(canonical);
+    if (out_count) *out_count = count;
+    if (out_tag_reads) *out_tag_reads = tag_reads;
+    if (out_index_probes) *out_index_probes = probes;
+    return rc;
+fail_no_txn:
+    free(index_cursors); free(index_dbis); free(canonical);
+    return -1;
+}
+
 int flat_dblm_index_intersect2(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                                const FlatDblmIndexScan *left,
                                const FlatDblmIndexScan *right,

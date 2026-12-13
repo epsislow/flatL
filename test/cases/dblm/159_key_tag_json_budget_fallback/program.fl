@@ -16,8 +16,13 @@ use native list
   list.get(found, 0).key == 'a/platform:mobile'
   dblm.count(db, 'platform = "mobile"', '$.status = "ready"') == 1
   analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', 'platform = "mobile"')
-  analysis.plan == 'mixed_index_streaming_intersection'
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.reason == 'key_tag_json_cursor_membership_probes'
   analysis.actualCount == 1
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_probe'
+  operation.temporaryBytes == 0
+  operation.indexProbes == 2
   analysis.execution.recordsFetched == 1
   dblm.delWhere(db, 'platform = "mobile"', '$.status = "ready"') == 1
   dblm.count(db, 'platform = "mobile"', '*') == 1

@@ -1351,6 +1351,7 @@ typedef struct DblmQueryCandidateSet {
     int match_mode; /* 1=sparse position vector, 2=inline bitmap, 3=heap bitmap */
     int intersection_strategy; /* 1=sorted_merge, 2=sparse_binary_probe, 3=streaming_postings */
     uint64_t stream_postings_read;
+    uint64_t stream_index_probes;
     size_t stream_candidates_before;
     size_t stream_candidates_after;
     size_t stream_temporary_bytes;
@@ -2220,6 +2221,79 @@ done:
     return rc;
 }
 
+/* Stage955 direct path: a single exact String Key Tag predicate is streamed
+ * from its posting cursor; every posting is probed against all JSON equality
+ * cursors. Only the final intersection is retained for the existing query
+ * executor. More complex Key Tag expressions keep the Stage952 path. */
+static int dblm_query_try_keytag_cursor_cross(FlatNativeCtx *ctx, uint32_t tx_id,
+        const void *json_query, const FlatDblmKeyQuery *key_query,
+        size_t max_candidates, size_t max_bytes, DblmQueryCandidateSet *result,
+        uint64_t *tag_reads, uint64_t *index_probes) {
+    FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
+    DblmLinearPlan plan;
+    int leaf_slots[FLAT_DBLM_MAX_INDEXES];
+    FlatDblmIndexScan scans[FLAT_DBLM_MAX_INDEXES];
+    size_t def_count = 0, leaf_count = 0, i;
+    int root_slot = -1, rc = 0, code = 0;
+    uint64_t emitted = 0, direct_tag_reads = 0, direct_index_probes = 0;
+    char err[128] = {0};
+    const FlatDblmKeyQueryNode *atom;
+    memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
+    memset(result, 0, sizeof(*result));
+    if (!key_query || key_query->root < 0 || (size_t)key_query->root >= key_query->count || !json_query) return 0;
+    atom = &key_query->nodes[key_query->root];
+    if (atom->kind != FLAT_DBLM_KQ_STRING_CMP || atom->compare != FLAT_DBLM_KQ_EQ ||
+        !atom->field || !atom->string_value) return 0;
+    if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
+            FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0) return -1;
+    if (!dblm_linear_plan_node(ctx, tx_id, json_query, defs, def_count, 0,
+            &plan, flat_json_query_root_node(json_query), 0, &root_slot)) goto done;
+    if (root_slot < 0 || !dblm_linear_collect_intersection_leaves(&plan, root_slot,
+            leaf_slots, FLAT_DBLM_MAX_INDEXES, &leaf_count) || leaf_count == 0 ||
+        plan.count != leaf_count * 2 - 1) goto done;
+    memset(scans, 0, sizeof(scans));
+    for (i = 0; i < leaf_count; ++i) {
+        DblmLinearOp *op = &plan.ops[leaf_slots[i]];
+        scans[i].name = op->index_name; scans[i].name_len = strlen(op->index_name);
+        scans[i].path = op->path; scans[i].path_len = strlen(op->path);
+        scans[i].index_key = op->index_key; scans[i].index_key_len = op->index_key_len;
+    }
+    result->max_candidates = max_candidates;
+    result->max_bytes = max_bytes;
+    result->collect = 1;
+    rc = flat_dblm_keytag_intersect_indexes(ctx->dblm, tx_id, dblm_task_id(ctx),
+            atom->field, atom->string_value, scans, leaf_count,
+            dblm_query_candidate_callback, result, &emitted, &direct_tag_reads, &direct_index_probes,
+            err, sizeof(err), &code);
+    result->collect = 0;
+    if (result->failed) {
+        dblm_query_candidates_free(result);
+        ctx->panic_detail[0] = '\0';
+        rc = 0; goto done;
+    }
+    if (rc == 1) { dblm_query_candidates_free(result); rc = 0; goto done; }
+    if (rc != 0) {
+        dblm_query_candidates_free(result);
+        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s",
+                 err[0] ? err : "dblm.keyTag.cursorIntersection.failed");
+        rc = -1; goto done;
+    }
+    result->intersection_strategy = 4;
+    result->stream_postings_read = direct_tag_reads;
+    result->stream_index_probes = direct_index_probes;
+    result->stream_candidates_before = (size_t)direct_tag_reads;
+    result->stream_candidates_after = result->count;
+    result->stream_temporary_bytes = 0;
+    if (tag_reads) *tag_reads = direct_tag_reads;
+    if (index_probes) *index_probes = direct_index_probes;
+    rc = 1;
+done:
+    dblm_linear_plan_free(&plan);
+    if (rc != 1) dblm_query_candidates_free(result);
+    return rc;
+}
+
 /* Try a bounded streaming cross-index plan. JSON index candidates are
  * materialized once; Key Tags posting cursors then filter that array in place.
  * Return 1 when handled, 0 when a safe caller fallback is required, -1 on DB error. */
@@ -2236,6 +2310,16 @@ static int dblm_query_try_stream_cross_candidates(FlatNativeCtx *ctx, uint32_t t
     if (candidates_before) *candidates_before = 0;
     if (candidates_after) *candidates_after = 0;
     if (temporary_bytes) *temporary_bytes = 0;
+    if (!key_query) return 0;
+    rc = dblm_query_try_keytag_cursor_cross(ctx, tx_id, json_query, key_query,
+            max_candidates, max_bytes, result, postings_read, NULL);
+    if (rc == 1) {
+        if (candidates_before) *candidates_before = result->stream_candidates_before;
+        if (candidates_after) *candidates_after = result->stream_candidates_after;
+        if (temporary_bytes) *temporary_bytes = result->stream_temporary_bytes;
+        return 1;
+    }
+    if (rc < 0) return rc;
     if (!dblm_keytag_streamable_node(key_query, key_query ? key_query->root : -1, 0)) return 0;
     if (flat_dblm_keytag_is_ready(ctx->dblm, tx_id, dblm_task_id(ctx), &ready,
             err, sizeof(err), &code) != 0) {
@@ -3594,7 +3678,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     uint64_t mixed_tag_estimate = 0, mixed_json_estimate = 0;
     int mixed_intersection_strategy = 0;
     int mixed_tag_estimate_known = 1;
-    uint64_t mixed_postings_read = 0;
+    uint64_t mixed_postings_read = 0, mixed_index_probes = 0;
     size_t mixed_candidates_before = 0, mixed_candidates_after = 0, mixed_temporary_bytes = 0;
     uint64_t total_records = 0, started, elapsed;
     double estimated = -1.0;
@@ -3699,8 +3783,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             mixed_tag_estimate = 0; /* full Key Tags cardinality is deliberately not materialized */
             mixed_tag_estimate_known = 0;
             mixed_json_estimate = stream_before;
-            mixed_intersection_strategy = 3;
+            mixed_intersection_strategy = keytag_candidates.intersection_strategy == 4 ? 4 : 3;
             mixed_postings_read = stream_postings;
+            mixed_index_probes = keytag_candidates.stream_index_probes;
             mixed_candidates_before = stream_before;
             mixed_candidates_after = stream_after;
             mixed_temporary_bytes = stream_temp;
@@ -3712,8 +3797,11 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             snprintf(plan.ops[0].path, sizeof(plan.ops[0].path), "streaming keyQuery AND JSON_QUERY");
             plan.ops[0].estimated_count = (uint64_t)stream_after;
             estimated = (double)stream_after;
-            plan_name = "mixed_index_streaming_intersection";
-            snprintf(reason, sizeof(reason), "streaming_key_tag_posting_intersection");
+            plan_name = mixed_intersection_strategy == 4
+                      ? "mixed_index_cursor_intersection" : "mixed_index_streaming_intersection";
+            snprintf(reason, sizeof(reason), "%s", mixed_intersection_strategy == 4
+                     ? "key_tag_json_cursor_membership_probes"
+                     : "streaming_key_tag_posting_intersection");
             keytag_selected = 2;
         } else {
             keytag_plan_rc = dblm_keytag_plan_node(ctx, query_id, state.key_query,
@@ -3891,11 +3979,11 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     if (!failed && flat_value_set_list(&indexes_value, indexes_list) == 0) flat_value_retain(ctx->coll, ctx->pool, &indexes_value); else failed = 1;
 
     if (!failed) {
-        char keys[15][FLAT_OBJ_KEY_MAX + 1] = {{"op"},{"slot"},{"left"},{"right"},{"index"},{"path"},{"estimate"},{"actualCount"},{"strategy"},{"postingKeysRead"},{"candidatesBefore"},{"candidatesAfter"},{"temporaryBytes"},{"cursorReads"},{"mergeSteps"}};
+        char keys[16][FLAT_OBJ_KEY_MAX + 1] = {{"op"},{"slot"},{"left"},{"right"},{"index"},{"path"},{"estimate"},{"actualCount"},{"strategy"},{"postingKeysRead"},{"candidatesBefore"},{"candidatesAfter"},{"temporaryBytes"},{"cursorReads"},{"mergeSteps"},{"indexProbes"}};
         for (i = 0; i < plan.count; ++i) {
-            DblmLinearOp *op = &plan.ops[i]; FlatValue v[15], item;
+            DblmLinearOp *op = &plan.ops[i]; FlatValue v[16], item;
             const char *strategy = op->kind == DBLM_LINEAR_CROSS_INTERSECTION
-                ? (mixed_intersection_strategy == 3 ? "streaming_posting_probe" : mixed_intersection_strategy == 2 ? "sparse_binary_probe" : "sorted_merge")
+                ? (mixed_intersection_strategy == 4 ? "keytag_json_cursor_probe" : mixed_intersection_strategy == 3 ? "streaming_posting_probe" : mixed_intersection_strategy == 2 ? "sparse_binary_probe" : "sorted_merge")
                 : (metrics.cursor_merge && (int)i == root_slot ? (metrics.cursor_multiway ? "multiway_cursor_merge" : "cursor_merge") :
                    (metrics.cursor_merge && op->kind == DBLM_LINEAR_INDEX_SCAN ? "cursor_input" : "none"));
             const char *name = op->kind == DBLM_LINEAR_INDEX_SCAN ? "index_scan" :
@@ -3918,7 +4006,8 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
                 flat_value_set_number(&v[12], (double)mixed_temporary_bytes) != 0 ||
                 flat_value_set_number(&v[13], (double)metrics.cursor_reads[i]) != 0 ||
                 flat_value_set_number(&v[14], (double)((metrics.cursor_merge && (int)i == root_slot) ? metrics.cursor_merge_steps : 0)) != 0 ||
-                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 15, &object_id) != 0 ||
+                flat_value_set_number(&v[15], (double)mixed_index_probes) != 0 ||
+                flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keys, v, 16, &object_id) != 0 ||
                 flat_value_set_object(&item, object_id) != 0) { failed = 1; break; }
             flat_value_retain(ctx->coll, ctx->pool, &item); operation_items[i] = item;
         }
