@@ -1,0 +1,40 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.set(db, 'a/group:common', '{"status":"ready"}')
+  dblm.set(db, 'b/group:common', '{"status":"ready"}')
+  dblm.set(db, 'c/group:common', '{"status":"ready"}')
+  dblm.set(db, 'd/group:common', '{"status":"ready"}')
+  dblm.set(db, 'e/group:common', '{"status":"ready"}')
+  dblm.set(db, 'f/group:common', '{"status":"ready"}')
+  dblm.set(db, 'g/group:common', '{"status":"ready"}')
+  dblm.set(db, 'h/group:common', '{"status":"ready"}')
+  dblm.set(db, 'i/group:common', '{"status":"ready"}')
+  dblm.set(db, 'j/group:common', '{"status":"ready"}')
+  dblm.set(db, 'z/group:common/marker:target', '{"status":"ready"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.keyTagRebuildStart(db)
+  state = dblm.keyTagRebuildStep(db, 100)
+  state.state == 'READY'
+
+  tags = 'group = "common" AND marker = "target"'
+  found = dblm.find(db, tags, '$.status = "ready"', 10, 0)
+  list.len(found) == 1
+  list.get(found, 0).key == 'z/group:common/marker:target'
+  dblm.count(db, tags, '$.status = "ready"') == 1
+
+  analysis = dblm.explainAnalyze(db, '*', '$.status = "ready"', tags)
+  analysis.plan == 'mixed_index_cursor_intersection'
+  analysis.actualCount == 1
+  analysis.execution.fallback == false
+  operation = list.get(analysis.operations, 0)
+  operation.strategy == 'keytag_json_cursor_probe'
+  operation.postingKeysRead == 3
+  operation.candidatesBefore == 1
+  operation.candidatesAfter == 1
+
+  io.outln('dblm-keytag-skewed-intersection-seek-ok')
+  dblm.close(db)
+  OK

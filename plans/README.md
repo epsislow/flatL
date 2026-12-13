@@ -497,3 +497,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage964 — DBLM #148 test fixture isolation](stage964-dblm-148-test-fixture-isolation.md): fixes shared `/tmp/store` contamination in the `kind = "exec"` test by isolating its database, compiler output, and verifier in a case-specific directory; no DBLM runtime changes.
 
 - [Stage965 — DBLM JSON index long values](stage965-dblm-json-index-long-values.md): uses the environment-specific LMDB key limit and rejects oversized indexed strings with `dblm.index.value_too_long` rather than silently omitting postings.
+- [Stage966 — DBLM posting intersection optimization](stage966-dblm-posting-intersection-optimization.md): leapfrog seeks across Key Tags DUPSORT posting streams with `MDB_GET_BOTH_RANGE` and reuses stable LMDB key views to remove per-candidate copies.

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 183
+desc = "seek all streams in a ranged Key Tags union while deduplicating repeated values"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-keytag-range-union-seek-ok"

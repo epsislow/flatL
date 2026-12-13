@@ -6154,3 +6154,21 @@ Cases #176–180 cover initial-build rollback, indexed-write atomicity, exact lo
 - GCC strict syntax validation for `flat_dblm_runtime.c` and `mod_dblm.c` (`-Wall -Wextra -Werror`, with the existing LMDB unused-parameter warning suppressed): PASS.
 - Documentation generation: PASS (`make gen_doc_site`, 89 sections).
 - WASM/Emscripten build and runtime were not run because `emcc` is unavailable in this environment.
+
+
+## Stage966 — DBLM Posting Intersection Optimization
+
+The N-way Key Tags cursor intersection now uses `MDB_GET_BOTH_RANGE` to leapfrog lagging DUPSORT posting streams directly to the current maximum candidate. Each lagging atom group seeks every active tag-ID stream, removes streams that have no remaining duplicate at or after the target, and rebuilds its bounded min-heap. The sorted union, duplicate elimination, AST verification, JSON membership probes, and primary-key order are unchanged.
+
+The intersection executor also returns borrowed primary-key views from the active LMDB read transaction instead of allocating/copying a buffer for every distinct candidate. It consumes each view before advancing that atom group again and removes the additional per-candidate copy around JSON membership and primary-record lookup. The persistent DBI layout, canonical tag IDs, posting encoding, and public APIs are unchanged.
+
+Cases #182 and #183 cover a highly skewed exact-atom intersection and a multi-stream integer-range union with duplicate primary keys and a no-match seek termination path. The informational benchmark `test/bench/dblm_keytag_posting_seek.sh` reports both query time and `postingKeysRead`.
+
+### Stage966 validation results
+
+- DBLM cases #145–183: PASS 39/39.
+- New skewed exact-atom case #182: PASS.
+- New multi-stream range-union case #183: PASS.
+- Same-build Stage965/Stage966 benchmark (seven repeated queries): 10k rows, `postingKeysRead` 10,002 → 3 (2,201 → 2,637 µs); 50k rows, 50,002 → 3 (5,700 → 2,241 µs); 100k rows, 100,002 → 3 (10,865 → 1,443 µs). The 10k result shows the fixed seek cost; at 50k and 100k the avoided posting traversal dominates. Timings are informational; posting-read counts are deterministic.
+- Native GCC `flvm` and `flc` build with `jwt=0`: PASS.
+- WASM/Emscripten validation was not run because `emcc` is unavailable in this environment.
