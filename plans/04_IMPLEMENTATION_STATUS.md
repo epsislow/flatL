@@ -5828,3 +5828,22 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Native example `examples/dblm/27_map_grow.fl`: compiled and ran; output ended with `dblm-map-grow-ok`.
 - `make docs`: PASS; `node --check docs/doc_site/js/doc-data.js`: PASS.
 - Full suite, WASM build, browser/FLEditor runtime validation, and cross-process `MDB_MAP_RESIZED` adoption were not run/implemented.
+
+
+## Stage924 — DBLM coordinated map-growth policies
+
+- Extended `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)`. Mode `0` (`noActivity`) preserves immediate busy failure; mode `2` (`wait`) waits for process-local transactions to finish normally without blocking new begins, then performs the remap under the registry mutex. Mode `1` (`force`) is reserved and currently returns `dblm.mapGrow.force_not_implemented` until safe invalidation is implemented.
+- Added timeout handling (`0` means indefinite wait), `dblm.mapGrow.timeout`, caller-owned transaction/cursor detection (`dblm.mapGrow.self_busy`), and a safe unsupported result for blocking waits on single-threaded Emscripten when transactions remain active.
+- Added a cross-platform timed condition-wait primitive to `flat_sync.h`.
+- Added tests #121–124; #124 uses two independent DBLM runtime instances and a real native thread to validate timeout and normal wait completion. Stage923 tests #117–120 remain regression coverage.
+- Cross-process `MDB_MAP_RESIZED` adoption, `force` invalidation, and expanded occupancy telemetry remain follow-up work. Validation results will be appended after focused tests and docs generation.
+
+### Stage924 validation results
+
+- Rebuilt Native `flvm` and `flc` with Clang and DBLM enabled: PASS. The LMDB source emitted its existing unused-parameter warning in `mdb_env_close_active`; no DBLM build errors.
+- Rebuilt `bin/run_tests`: PASS.
+- Focused DBLM regression `bin/run_tests 'dblm[112-124]' -v -e -b -c`: PASS 13/13.
+- Test #124 uses two independent `FlatDblmRuntime` instances sharing one process-wide LMDB environment and real native threads. It verifies a timed-out wait leaves the map size unchanged, a later wait succeeds after transactions commit, and another transaction can begin while wait mode is waiting: PASS.
+- Native examples `examples/dblm/27_map_grow.fl` and `examples/dblm/28_map_grow_modes.fl` compiled and ran successfully; outputs ended with `dblm-map-grow-ok` and `dblm-map-grow-modes-ok`.
+- `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
+- WASM/FLEditor build and browser validation were not run because `emcc` is unavailable in this environment. Full test suite was not run.

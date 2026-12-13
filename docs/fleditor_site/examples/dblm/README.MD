@@ -60,3 +60,13 @@ is rejected while any local LMDB transaction is active. A different process
 must adopt a persisted larger map after LMDB reports `MDB_MAP_RESIZED`; DBLM
 does not yet perform that cross-process refresh or automatically retry
 `MDB_MAP_FULL` writes.
+
+# DBLM map-growth transaction policies
+
+Open `28_map_grow_modes.fl` in FLEditor and run it with a WASM build that
+includes DBLM (`make -f Makefile.wasm dblm=1`). It demonstrates `noActivity`
+(mode `0`) and `wait` (mode `2`) with a bounded timeout. The wait mode is useful
+when another native thread/runtime may still own a transaction. In a
+single-threaded WASM build it succeeds when the environment is already idle;
+it cannot block waiting for another task to finish on the same execution thread.
+Mode `1` (`force`) is reserved and not implemented in this archive.

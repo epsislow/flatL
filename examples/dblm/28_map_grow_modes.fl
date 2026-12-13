@@ -1,0 +1,16 @@
+use native dblm
+
+#main
+  db = dblm.open('dblm-map-grow-modes', {mapSize: 8388608})
+
+  # noActivity (0): resize only when no local transaction is active.
+  dblm.mapGrow(db, 16777216, 0)
+
+  # wait (2): wait for normal transaction completion; timeout is milliseconds.
+  dblm.mapGrow(db, 33554432, 2, 5000)
+
+  stats = dblm.storageStats(db)
+  io.outln(stats.mapSize)
+  io.outln('dblm-map-grow-modes-ok')
+  dblm.close(db)
+  OK

@@ -11,6 +11,7 @@
  */
 
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -50,6 +51,12 @@ static inline int flat_cond_destroy(FlatCond *cond) { return cond ? 0 : -1; }
 static inline int flat_cond_wait(FlatCond *cond, FlatMutex *mutex) {
     if (!cond || !mutex) return -1;
     return SleepConditionVariableSRW(&cond->native, &mutex->native, INFINITE, 0) ? 0 : -1;
+}
+/* Return 0 when signalled, 1 on timeout, and -1 on other errors. */
+static inline int flat_cond_timedwait(FlatCond *cond, FlatMutex *mutex, uint32_t timeout_ms) {
+    if (!cond || !mutex) return -1;
+    if (SleepConditionVariableSRW(&cond->native, &mutex->native, (DWORD)timeout_ms, 0)) return 0;
+    return GetLastError() == ERROR_TIMEOUT ? 1 : -1;
 }
 static inline int flat_cond_signal(FlatCond *cond) {
     if (!cond) return -1;
@@ -124,6 +131,9 @@ static inline int flat_cond_destroy(FlatCond *cond) { return cond ? 0 : -1; }
 static inline int flat_cond_wait(FlatCond *cond, FlatMutex *mutex) {
     (void)cond; (void)mutex; return -1;
 }
+static inline int flat_cond_timedwait(FlatCond *cond, FlatMutex *mutex, uint32_t timeout_ms) {
+    (void)cond; (void)mutex; (void)timeout_ms; return -1;
+}
 static inline int flat_cond_signal(FlatCond *cond) { return cond ? 0 : -1; }
 static inline int flat_cond_broadcast(FlatCond *cond) { return cond ? 0 : -1; }
 static inline int flat_thread_create(FlatThread *thread, FlatThreadFn fn, void *arg) {
@@ -134,6 +144,8 @@ static inline int flat_threads_supported(void) { return 0; }
 
 #else
 #include <pthread.h>
+#include <time.h>
+#include <errno.h>
 
 typedef struct { pthread_mutex_t native; } FlatMutex;
 typedef struct { pthread_cond_t native; } FlatCond;
@@ -161,6 +173,20 @@ static inline int flat_cond_destroy(FlatCond *cond) {
 }
 static inline int flat_cond_wait(FlatCond *cond, FlatMutex *mutex) {
     return (cond && mutex) ? pthread_cond_wait(&cond->native, &mutex->native) : -1;
+}
+/* Return 0 when signalled, 1 on timeout, and -1 on other errors. */
+static inline int flat_cond_timedwait(FlatCond *cond, FlatMutex *mutex, uint32_t timeout_ms) {
+    struct timespec deadline;
+    int rc;
+    if (!cond || !mutex || clock_gettime(CLOCK_REALTIME, &deadline) != 0) return -1;
+    deadline.tv_sec += (time_t)(timeout_ms / 1000u);
+    deadline.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    rc = pthread_cond_timedwait(&cond->native, &mutex->native, &deadline);
+    return rc == 0 ? 0 : (rc == ETIMEDOUT ? 1 : -1);
 }
 static inline int flat_cond_signal(FlatCond *cond) {
     return cond ? pthread_cond_signal(&cond->native) : -1;

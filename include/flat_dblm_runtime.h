@@ -182,7 +182,8 @@ int flat_dblm_sync(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
                             FlatDblmStorageStats *out,
                             char *err, size_t err_sz, int *out_lmdb_code);
-int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
+int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
                        char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t *out_count,
                     char *err, size_t err_sz, int *out_lmdb_code);

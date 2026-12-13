@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 124
+desc = "DBLM mapGrow wait mode waits for a transaction in another runtime and honors timeout"
+kind = "exec"
+cmd = "make -s test-dblm-map-grow-wait TEST_BIN={tmp}/dblm_map_grow_wait_test && {tmp}/dblm_map_grow_wait_test"
+expect_exit = 0
+stdout_contains = "dblm-map-grow-wait-ok"

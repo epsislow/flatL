@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('store', {mapSize: 8388608})
+  dblm.mapGrow(db, 16777216, 2)
+  stats = dblm.storageStats(db)
+  stats.mapSize >= 16777216
+  dblm.set(db, 'wait-mode', 'ok')
+  dblm.close(db)
+  io.outln('dblm-map-grow-wait-idle-ok')
+  OK

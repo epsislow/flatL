@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -1334,15 +1335,53 @@ int flat_dblm_storage_stats(FlatDblmRuntime *rt, uint32_t id,
 }
 
 
-int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
+static uint64_t dblm_monotonic_ms(void) {
+#if defined(_WIN32)
+    return (uint64_t)GetTickCount64();
+#elif defined(__EMSCRIPTEN__)
+    return 0;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * UINT64_C(1000) + (uint64_t)now.tv_nsec / UINT64_C(1000000);
+#endif
+}
+
+static int dblm_task_owns_active_txn(FlatDblmRuntime *rt, int global_index,
+                                     uint64_t task_id) {
+    unsigned i;
+    if (!rt) return 0;
+    for (i = 0; i < FLAT_DBLM_MAX_TRANSACTIONS; ++i) {
+        FlatDblmTransaction *tx = &rt->transactions[i];
+        if (tx->id && tx->txn && tx->global_index == global_index &&
+            tx->owner_task_id == task_id &&
+            dblm_same_thread(tx->owner_thread, dblm_current_thread())) return 1;
+    }
+    for (i = 0; i < FLAT_DBLM_MAX_CURSORS; ++i) {
+        FlatDblmCursor *cur = &rt->cursors[i];
+        if (cur->id && cur->txn && cur->global_index == global_index &&
+            cur->owner_task_id == task_id &&
+            dblm_same_thread(cur->owner_thread, dblm_current_thread())) return 1;
+    }
+    return 0;
+}
+
+int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       uint64_t new_map_size, unsigned mode, uint32_t timeout_ms,
                        char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *global = dblm_global_for(rt, id);
     MDB_envinfo info;
-    int slot, global_index, rc;
+    uint64_t started_ms = 0;
+    int slot, global_index, rc, wait_rc;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!global || !new_map_size || new_map_size > (uint64_t)SIZE_MAX ||
-        (uint64_t)(mdb_size_t)new_map_size != new_map_size) {
+        (uint64_t)(mdb_size_t)new_map_size != new_map_size || mode > 2 ||
+        (mode == 0 && timeout_ms != 0)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.args");
+        return -1;
+    }
+    if (mode == 1) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.force_not_implemented");
         return -1;
     }
     slot = dblm_local_slot(rt, id);
@@ -1352,9 +1391,6 @@ int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
     }
     global_index = rt->entries[slot].global_index;
 
-    /* Keep the registry mutex for the actual remap. Transaction begin takes
-     * the same mutex before publishing its active count, so it cannot race
-     * into the interval between the zero-active check and mmap replacement. */
     dblm_lock();
     if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS ||
         flat_dblm_global_envs[global_index].state != 2 ||
@@ -1363,11 +1399,73 @@ int flat_dblm_map_grow(FlatDblmRuntime *rt, uint32_t id, uint64_t new_map_size,
         if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.handle");
         return -1;
     }
-    if (flat_dblm_global_envs[global_index].active_txns != 0) {
+    if (new_map_size < (uint64_t)flat_dblm_global_envs[global_index].map_size) {
         dblm_unlock();
-        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.busy");
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.not_larger");
         return -1;
     }
+    if (new_map_size == (uint64_t)flat_dblm_global_envs[global_index].map_size) {
+        dblm_unlock();
+        return 0;
+    }
+
+    if (flat_dblm_global_envs[global_index].active_txns != 0) {
+        if (mode == 0) {
+            dblm_unlock();
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.busy");
+            return -1;
+        }
+        if (dblm_task_owns_active_txn(rt, global_index, task_id)) {
+            dblm_unlock();
+            if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.self_busy");
+            return -1;
+        }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        dblm_unlock();
+        if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.wait.unsupported");
+        return -1;
+#else
+        if (timeout_ms) started_ms = dblm_monotonic_ms();
+        while (flat_dblm_global_envs[global_index].active_txns != 0) {
+            if (timeout_ms) {
+                uint64_t now = dblm_monotonic_ms();
+                uint64_t elapsed = now >= started_ms ? now - started_ms : 0;
+                uint64_t remaining;
+                if (elapsed >= timeout_ms) {
+                    dblm_unlock();
+                    if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.timeout");
+                    return -1;
+                }
+                remaining = (uint64_t)timeout_ms - elapsed;
+                wait_rc = flat_cond_timedwait(&flat_dblm_global_cond,
+                                              &flat_dblm_global_mutex,
+                                              (uint32_t)remaining);
+                if (wait_rc == 1 &&
+                    flat_dblm_global_envs[global_index].active_txns != 0) {
+                    dblm_unlock();
+                    if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.timeout");
+                    return -1;
+                }
+            } else {
+                wait_rc = flat_cond_wait(&flat_dblm_global_cond, &flat_dblm_global_mutex);
+            }
+            if (wait_rc != 0) {
+                dblm_unlock();
+                if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.wait.failed");
+                return -1;
+            }
+            if (flat_dblm_global_envs[global_index].state != 2 ||
+                flat_dblm_global_envs[global_index].env != global->env) {
+                dblm_unlock();
+                if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.handle");
+                return -1;
+            }
+        }
+#endif
+    }
+
+    /* The registry mutex remains held from the zero-active check through the
+     * remap. A new transaction begin cannot race into this critical window. */
     if (new_map_size < (uint64_t)flat_dblm_global_envs[global_index].map_size) {
         dblm_unlock();
         if (err && err_sz) snprintf(err, err_sz, "dblm.mapGrow.not_larger");

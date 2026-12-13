@@ -41,15 +41,23 @@ use native dblm
 
 The requested size is applied after LMDB opens the environment (so existing persisted capacity is known) and before DBLM starts its first transaction. A successful DBLM initialization/write transaction commit persists a map-size increase according to LMDB's rules. DBLM does not automatically grow or retry after `MDB_MAP_FULL`.
 
-### `dblm.mapGrow(db, newMapSize)`
+### `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)`
 
 Grows the LMDB map for the process-wide environment shared by all DBLM handles and returns `true`. `newMapSize` must be a positive, exactly representable integer supported by the platform. A value equal to the current map size is a successful no-op; a smaller value is rejected with `dblm.mapGrow.not_larger`.
 
-The operation is serialized with transaction creation under DBLM's process-wide environment registry. It is rejected with `dblm.mapGrow.busy` while any LMDB transaction in this process is active, including explicit read/write transactions and implicit operation/cursor snapshots. Close cursors and commit/abort all explicit transactions before calling it. Multiple DBLM handles for the same environment are allowed; they all observe the new mapping.
+`mode` defaults to `0`:
 
-LMDB applies the larger mapping immediately in the current process. The larger size is persisted to the environment metadata only after a successful write transaction commit. Other processes that opened the same LMDB environment do not have their mappings resized by this call; when LMDB reports `MDB_MAP_RESIZED` because the persisted database grew beyond their mapping, those processes must adopt the new size with LMDB's zero-size `mdb_env_set_mapsize()` procedure. DBLM does not yet expose automatic cross-process refresh. A later successful write is required for the new size to become visible to other processes.
+- `0` (`noActivity`): fail immediately with `dblm.mapGrow.busy` if any process-local LMDB transaction is active. Otherwise resize immediately.
+- `1` (`force`): reserved for a later implementation. In this version it returns `dblm.mapGrow.force_not_implemented`; it does not abort transactions.
+- `2` (`wait`): wait for active transactions to finish normally. New transactions are not blocked while waiting. Once the active count reaches zero, DBLM holds the registry mutex across the remap so a new transaction cannot race into the resize window.
 
-This API does not retry `MDB_MAP_FULL`. After an implicit operation fails with `MDB_MAP_FULL`, call `dblm.mapGrow()` and retry at the application level. For an explicit transaction, abort it first; map growth while it remains active is rejected.
+`timeoutMs` is optional and applies only to `wait`. Zero (the default) waits indefinitely; a positive value bounds the wait and returns `dblm.mapGrow.timeout` without resizing when it expires. If the calling task itself owns a transaction or cursor on this environment, `wait` returns `dblm.mapGrow.self_busy` rather than waiting on its own transaction. In single-threaded Emscripten builds, a non-idle `wait` returns `dblm.mapGrow.wait.unsupported`, because blocking the only execution thread would prevent the transaction owner from making progress.
+
+The operation coordinates only transactions in this process. Multiple DBLM handles for the same environment are allowed; they all observe the new mapping. Other processes are not paused or aborted by this API.
+
+LMDB applies the larger mapping immediately in the current process. The larger size is persisted to the environment metadata only after a successful write transaction commit. Other processes that later receive `MDB_MAP_RESIZED` must adopt the new size with LMDB's zero-size `mdb_env_set_mapsize()` procedure; DBLM cross-process refresh is not yet implemented.
+
+This API does not retry `MDB_MAP_FULL`. After an implicit operation fails with `MDB_MAP_FULL`, call `dblm.mapGrow()` and retry at the application level. For an explicit transaction, end it normally before using `noActivity` or `wait`; the `force` mode is not available yet. DBLM never replays arbitrary user operations automatically.
 
 ### `dblm.storageStats(db)`
 
@@ -67,10 +75,10 @@ The result also includes `dataFileBytes` (the current `data.mdb` file length), `
 
 `MDB_MAP_FULL` remains a normal write-transaction failure. DBLM does not transparently retry a failed operation or explicit transaction. Use `dblm.mapGrow()` after the failed implicit write has returned (or after aborting an explicit transaction) to enlarge the current process mapping, then retry the application operation explicitly. DBLM never replays arbitrary user operations automatically.
 
-Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy`. Use `dblm.mapGrow()` to enlarge an already published process-wide environment after all transactions have ended.
+Multiple FlatL handles opened for the same canonical directory in one process share one underlying `MDB_env`, because LMDB does not permit opening the same environment more than once in a process. Each handle must still be closed independently. For an already shared environment, an omitted option or a request matching its active capacity is accepted; a smaller request is rejected, and a larger request fails with `dblm.open.map_size_busy`. Use `dblm.mapGrow()` to enlarge an already published process-wide environment with the desired transaction-activity policy.
 Query limits are also environment-wide because all handles share the same database and planner policy. Every handle opened for an already shared environment must specify the same effective `queryMaxCandidates` and `queryMaxBytes` values; a mismatch fails with `dblm.open.query_limits_busy`. Rebuild journal limits are likewise environment-wide; a mismatch fails with `dblm.open.rebuild_journal_limits_busy`. Close all handles before reopening with different limits. Reaching either query budget abandons candidate materialization and uses the correctness-preserving primary scan fallback; it does not truncate query results. Single-index streaming queries do not need to materialize the complete candidate set and are not constrained by the candidate-count budget.
 
-See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, and the mirrored FLEditor examples.
+See `examples/dblm/22_map_size_options.fl`, `examples/dblm/25_rebuild_journal_limits.fl`, `examples/dblm/26_storage_stats.fl`, `examples/dblm/27_map_grow.fl`, `examples/dblm/28_map_grow_modes.fl`, and the mirrored FLEditor examples.
 
 ### `dblm.close(db)`
 
@@ -89,7 +97,7 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | `dblm.count` | `dblm.count(db)` | NUMBER | Count all records in the default database. |
 | `dblm.sync` | `dblm.sync(db)` | BOOL | Force environment data to stable storage. |
 | `dblm.storageStats` | `dblm.storageStats(db)` | OBJECT | Report LMDB map capacity, data-file length, page extent, reader counts, and primary-DB page/entry statistics. |
-| `dblm.mapGrow` | `dblm.mapGrow(db, newMapSize)` | BOOL | Safely grow the process-local map when no LMDB transaction is active. |
+| `dblm.mapGrow` | `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)` | BOOL | Grow the process-local map using `noActivity`, reserved `force`, or `wait` transaction policy. |
 | `dblm.delWhere` | `dblm.delWhere(db, keysSelector, query)` | NUMBER | Delete all records matching the selector and `JSON_QUERY`; returns the number deleted. The selection and deletions run in one write transaction. |
 | `dblm.delPrefixKeys` | `dblm.delPrefixKeys(db, prefix)` | NUMBER | Delete all records whose keys begin with the byte/string prefix; returns the number deleted. |
 | `dblm.clear` | `dblm.clear(db)` | NUMBER | Delete all public records while preserving index definitions and READY state; returns the number deleted. |

@@ -3091,3 +3091,8 @@ Expose `dblm.storageStats()` so applications can compare exact logical online-re
 ## Stage923 — DBLM safe process-local LMDB map growth
 
 Add `dblm.mapGrow(db, newMapSize)` as an explicit recovery primitive. Count every runtime LMDB transaction and serialize map remapping with transaction creation; allow shared handles but reject growth while any local transaction/cursor snapshot is active. Persist the larger map size on the next successful write commit. Do not transparently retry application operations; cross-process `MDB_MAP_RESIZED` adoption remains a separate follow-up. See [Stage923 plan](stage923-dblm-safe-process-local-map-growth.md).
+
+
+## Stage924 — DBLM coordinated map-growth policies
+
+Extend `dblm.mapGrow(db, newMapSize, mode?, timeoutMs?)` with `noActivity` and `wait` policies. `noActivity` fails immediately if a local transaction is active; `wait` waits for existing transactions to finish normally without blocking new starts, then atomically claims the resize window. Detect self-owned transactions to avoid deadlock and support bounded waits. `force` is reserved for a later archive until safe transaction invalidation is implemented. See [Stage924 plan](stage924-dblm-coordinated-map-growth.md).

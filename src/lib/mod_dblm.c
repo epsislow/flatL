@@ -417,16 +417,17 @@ int flat_native_dblm_storage_stats(FlatNativeCtx *ctx) {
 }
 
 int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
-    char buf[256], *args[2];
+    char buf[256], *args[4];
     int count, code = 0;
-    uint32_t id;
-    FlatValue size_value;
+    uint32_t id, timeout_ms = 0;
+    unsigned mode = 0;
+    FlatValue size_value, option_value;
     double number;
     uint64_t new_size;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
-    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 2, &count) != 0 ||
-        count != 2 || dblm_parse_id(ctx, args[0], &id) != 0 ||
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 4, &count) != 0 ||
+        (count < 2 || count > 4) || dblm_parse_id(ctx, args[0], &id) != 0 ||
         flat_native_parse_expr(ctx, args[1], &size_value) != 0 || size_value.tag != VAL_NUMBER)
         return dblm_fail(ctx, "dblm.mapGrow.args");
     number = flat_number_as_f64(&size_value);
@@ -434,8 +435,26 @@ int flat_native_dblm_map_grow(FlatNativeCtx *ctx) {
         number != (double)(uint64_t)number || number > (double)SIZE_MAX)
         return dblm_fail(ctx, "dblm.mapGrow.args");
     new_size = (uint64_t)number;
+    if (count >= 3) {
+        if (flat_native_parse_expr(ctx, args[2], &option_value) != 0 ||
+            option_value.tag != VAL_NUMBER) return dblm_fail(ctx, "dblm.mapGrow.args");
+        number = flat_number_as_f64(&option_value);
+        if (number < 0.0 || number > 2.0 || number != (double)(unsigned)number)
+            return dblm_fail(ctx, "dblm.mapGrow.args");
+        mode = (unsigned)number;
+    }
+    if (count >= 4) {
+        if (flat_native_parse_expr(ctx, args[3], &option_value) != 0 ||
+            option_value.tag != VAL_NUMBER) return dblm_fail(ctx, "dblm.mapGrow.args");
+        number = flat_number_as_f64(&option_value);
+        if (number < 0.0 || number > 86400000.0 ||
+            number != (double)(uint32_t)number) return dblm_fail(ctx, "dblm.mapGrow.args");
+        timeout_ms = (uint32_t)number;
+    }
+    if (mode != 2 && timeout_ms != 0) return dblm_fail(ctx, "dblm.mapGrow.args");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_map_grow(ctx->dblm, id, new_size, ctx->panic_detail,
+    if (flat_dblm_map_grow(ctx->dblm, id, dblm_task_id(ctx), new_size, mode,
+                           timeout_ms, ctx->panic_detail,
                            sizeof ctx->panic_detail, &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.mapGrow.failed", code);
     *ctx->io_status = FLAT_IO_OK;
