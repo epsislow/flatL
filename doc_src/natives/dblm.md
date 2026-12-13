@@ -289,9 +289,11 @@ make dblm=1                 # native, bundled LMDB
 make dblm=0                 # native without LMDB
 make -f Makefile.wasm dblm=1
 make -f Makefile.wasm dblm=0
+make fleditor-wasm-dblm-smoke dblm=1 jwt=0 tls=0
+make fleditor-wasm-test dblm=1 jwt=0 tls=0
 ```
 
-The current WASM build compiles the same LMDB implementation. FLEditor-specific IndexedDB persistence/export for LMDB environment directories is a separate follow-up; this module does not classify LMDB files as SQLite project assets.
+The current WASM build compiles the same LMDB implementation. `fleditor-wasm-dblm-smoke` runs a focused headless DBLM regression against the actual Emscripten module in Node.js, covering KV, explicit transactions, secondary indexes, JSON_QUERY wildcard expansion beyond 1,024 values, `find`, bulk deletion, storage statistics, map growth, clear, and reset. `fleditor-wasm-test` includes this DBLM smoke in the broader WASM suite. FLEditor-specific IndexedDB persistence/export for LMDB environment directories is a separate follow-up; this module does not classify LMDB files as SQLite project assets.
 
 ## Secondary index definitions
 

@@ -1,17 +1,19 @@
 #!/bin/sh
 # Compare DBLM cost-based indexed planning with an equivalent primary scan.
-# Usage: FLAT_DBLM_COMPARE_ROWS=4096 FLAT_DBLM_COMPARE_ROUNDS=5 sh test/bench/dblm_planner_vs_scan.sh REPO_ROOT
+# Usage: FLAT_DBLM_COMPARE_ROWS=4096 FLAT_DBLM_COMPARE_ROUNDS=5 FLAT_DBLM_COMPARE_MAP_SIZE=67108864 sh test/bench/dblm_planner_vs_scan.sh REPO_ROOT
 set -eu
 ROOT="${1:?repo root}"
 ROOT=$(cd "$ROOT" && pwd)
 ROWS="${FLAT_DBLM_COMPARE_ROWS:-4096}"
 ROUNDS="${FLAT_DBLM_COMPARE_ROUNDS:-5}"
-for pair in "ROWS:$ROWS" "ROUNDS:$ROUNDS"; do
+MAP_SIZE="${FLAT_DBLM_COMPARE_MAP_SIZE:-67108864}"
+for pair in "ROWS:$ROWS" "ROUNDS:$ROUNDS" "MAP_SIZE:$MAP_SIZE"; do
     name=${pair%%:*}; value=${pair#*:}
     case "$value" in ''|*[!0-9]*) echo "invalid $name: $value" >&2; exit 2;; esac
 done
 [ "$ROWS" -ge 1024 ] || { echo 'FLAT_DBLM_COMPARE_ROWS must be >= 1024' >&2; exit 2; }
 [ "$ROUNDS" -ge 1 ] && [ "$ROUNDS" -le 25 ] || { echo 'FLAT_DBLM_COMPARE_ROUNDS must be 1..25' >&2; exit 2; }
+[ "$MAP_SIZE" -ge 1048576 ] || { echo 'FLAT_DBLM_COMPARE_MAP_SIZE must be >= 1048576 bytes' >&2; exit 2; }
 FLC="$ROOT/bin/flc"
 FLVM="$ROOT/bin/flvm"
 [ -x "$FLC" ] || { echo "missing compiler: $FLC" >&2; exit 1; }
@@ -31,7 +33,7 @@ run_selectivity() {
         echo 'use native dblm'
         echo 'use native math'
         echo '#main'
-        printf "  db = dblm.open('%s')\n  jump #load_000\n" "$db"
+        printf "  db = dblm.open('%s', {mapSize: %s})\n  jump #load_000\n" "$db" "$MAP_SIZE"
         blocks=$(((ROWS + 49) / 50))
         block=0
         while [ "$block" -lt "$blocks" ]; do
@@ -99,5 +101,5 @@ FL
     (cd "$TMP" && "$FLVM" "$fb")
 }
 
-printf 'DBLM planner vs primary scan: rows=%s rounds=%s\n' "$ROWS" "$ROUNDS"
-for pct in 1 10 50 90; do run_selectivity "$pct"; done
+printf 'DBLM planner vs primary scan: rows=%s rounds=%s mapSize=%s\n' "$ROWS" "$ROUNDS" "$MAP_SIZE"
+for pct in 1 10 49 50 51 90; do run_selectivity "$pct"; done

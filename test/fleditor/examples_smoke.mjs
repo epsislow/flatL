@@ -35,6 +35,7 @@ if (!Array.isArray(manifest.files) || manifest.files.length < 3) {
 
 const requiredDblmExamples = [
   'dblm/21_practical_workflow.fl',
+  'dblm/26_storage_stats.fl',
   'dblm/products.jsonl',
   'dblm/README.MD',
 ];

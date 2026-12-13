@@ -3125,3 +3125,13 @@ Remove Emscripten single-thread unused wait-path warnings while retaining the Na
 ### Stage930 — DBLM storage statistics percentages
 
 Add derived `usedPercent` and `freePercent` fields to `dblm.storageStats()` so Native and FLEditor UIs can show map page-extent usage as a percentage. Keep the existing byte counters and semantics unchanged; percentage values are complementary, clamped to 0–100, and null for a zero map size. See [Stage930 plan](stage930-dblm-storage-stats-percentages.md).
+
+
+## Stage931 — DBLM storage statistics FLEditor discovery
+
+Expose `dblm/26_storage_stats.fl` in the FLEditor example picker and align the FLEditor documentation with the new `usedPercent` / `freePercent` fields. Add a focused smoke guard for API/docs/source parity. This does not add LMDB project persistence or cross-process resize. See [Stage931 plan](stage931-dblm-storage-stats-fleditor-discovery.md).
+
+
+## Stage932 — DBLM broad regression and boundary validation
+
+Broaden DBLM verification without changing runtime limits or storage semantics. Extend the planner-vs-primary-scan benchmark to 49%, 50%, and 51% around the default 2,048-candidate boundary while retaining exact expected-count assertions at 1%, 10%, 50%, and 90%. Give the benchmark a configurable explicit map size so larger row counts do not hit LMDB's 1 MiB default. Add a DBLM JSON_QUERY nested-wildcard regression that expands beyond 1,024 values and confirms that a record is counted once even when many nested values match. Add a dedicated headless Emscripten DBLM smoke and include it in the full WASM test target. Record Native suite, benchmark, LMDB probe, and repeated concurrency/lifecycle validation. Actual Emscripten build and browser validation are intentionally handed to the user. LMDB IndexedDB persistence, cross-process resize, and Remote Tunnel work are excluded. See [Stage932 plan](stage932-dblm-broad-validation.md).

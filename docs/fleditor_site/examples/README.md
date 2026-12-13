@@ -91,7 +91,7 @@ The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl
 ### DBLM / LMDB example
 
 | `dblm/21_practical_workflow.fl` + `dblm/products.jsonl` | End-to-end DBLM workflow: import JSONL, build READY indexes, execute a nested AND/OR query, save `EXPLAIN ANALYZE`, and demonstrate bulk delete, clear and reset |
-| `dblm/26_storage_stats.fl` | Compare DBLM online rebuild logical journal bytes with LMDB map capacity, `data.mdb` file length, and page extent |
+| `dblm/26_storage_stats.fl` | Compare online rebuild journal bytes with LMDB map capacity, file length, page extent, and the new `usedPercent` / `freePercent` capacity indicators |
 | `dblm/27_map_grow.fl` | Safely grow a process-local shared LMDB map with `dblm.mapGrow()` and verify persistence after a successful write/reopen |
 | `dblm/28_map_grow_modes.fl` | Use `dblm.mapGrow()` with immediate `noActivity` and bounded `wait` policies |
 | `dblm/29_map_grow_force.fl` | Abort eligible process-local DBLM transactions and invalidate their transaction/cursor handles before growing the map |

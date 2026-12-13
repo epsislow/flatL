@@ -45,10 +45,12 @@ with `dblm.rebuild.journal_limit` rather than dropping a delta entry.
 Open `26_storage_stats.fl` in FLEditor and run it with a WASM build that
 includes DBLM (`make -f Makefile.wasm dblm=1`). It compares the online rebuild
 journal's logical `journalBytes` with `dblm.storageStats()` map capacity,
-`data.mdb` file length, and page extent. `dataFileBytes` is file length, not
-filesystem-allocated blocks; `usedBytes` is a page-extent estimate, not live
-payload bytes. Automatic map growth and transparent `MDB_MAP_FULL` retries are
-not enabled.
+`data.mdb` file length, page extent, and the `usedPercent` / `freePercent`
+indicators. The percentages describe page-extent usage relative to the
+configured map, not live payload occupancy or a guarantee that a write will
+fit. `dataFileBytes` is file length, not filesystem-allocated blocks;
+`usedBytes` is a page-extent estimate, not live payload bytes. Automatic map
+growth and transparent `MDB_MAP_FULL` retries are not enabled.
 
 # DBLM safe process-local map growth
 

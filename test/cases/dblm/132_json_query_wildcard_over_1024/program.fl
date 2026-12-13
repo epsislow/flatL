@@ -1,0 +1,17 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  zeros = str.repeat('0,', 599)
+  ones = str.repeat('1,', 599)
+  first = str.concat('[', zeros, '0]')
+  second = str.concat('[', ones, '1]')
+  payload = str.concat('[', first, ',', second, ']')
+  dblm.set(db, 'large', payload)
+  dblm.count(db, '*', '$[*][*] = 1') == 1
+  dblm.count(db, '*', '$[*][*] >= 0') == 1
+  hits = dblm.find(db, '*', '$[*][*] = 1', 10, 0)
+  list.len(hits) == 1
+  io.outln('dblm-wildcard-over-1024-ok')
+  dblm.close(db)
+  OK

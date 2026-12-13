@@ -455,3 +455,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage929 — DBLM WASM warning cleanup and cross-thread force audit](stage929-dblm-wasm-warning-and-force-writer-audit.md): removes Emscripten single-thread unused wait-path warnings and records why foreign-thread LMDB write transactions must continue to be rejected by `mapGrow(force)`.
 
 - [Stage930 — DBLM storage statistics percentages](stage930-dblm-storage-stats-percentages.md): adds complementary `usedPercent` and `freePercent` fields derived from the existing LMDB map-capacity snapshot.
+
+- [Stage931 — DBLM storage statistics FLEditor discovery](stage931-dblm-storage-stats-fleditor-discovery.md): expose the Stage930 storage statistics example in the FLEditor picker and guard its API/docs/source parity.
+
+- [Stage932 — DBLM broad regression and boundary validation](stage932-dblm-broad-validation.md): expands planner selectivity coverage around the 50% candidate boundary, adds a DBLM nested-wildcard regression above 1,024 expanded values, adds a dedicated Emscripten DBLM smoke target, and records broad Native/LMDB validation results.

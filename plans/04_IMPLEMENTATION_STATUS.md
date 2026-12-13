@@ -5951,3 +5951,38 @@ Added a cheap equality-cardinality probe using LMDB `mdb_cursor_count()` on the 
 - Native and FLEditor `26_storage_stats.fl` examples: compile PASS; Native example runtime PASS.
 - `make docs`: PASS (89 sections); `node --check docs/doc_site/js/doc-data.js`: PASS.
 - Full suite not run. Actual Emscripten build/browser validation not run because `emcc` is unavailable in this environment.
+
+
+## Stage931 — DBLM storage statistics FLEditor discovery
+
+- Added `dblm/26_storage_stats.fl` to the FLEditor example picker manifest and kept the editor copy byte-identical to the Native example.
+- Updated the FLEditor examples index and DBLM README to explain `usedPercent` / `freePercent` as page-extent indicators, not live payload occupancy.
+- Added `fleditor-dblm-docs-smoke` and included it in `test-mjs`; the existing examples smoke also requires the storage statistics sample.
+
+### Stage931 validation results
+
+- `make fleditor-dblm-docs-smoke`: PASS.
+- `make fleditor-examples-smoke`: PASS (79 manifest files; imported TCP handlers and Stop control checked).
+- `node --check test/fleditor/dblm_docs_smoke.mjs`: PASS.
+- FLEditor examples manifest JSON parse: PASS.
+- Built `flc`, `fbdump`, and `flatl` with Clang to run the example-picker smoke; the only compiler warning was the existing unused `excl` parameter in vendored LMDB (`mdb.c:6583`).
+- No runtime or WASM behavior changed; browser/WASM execution was not run.
+
+
+## Stage932 — DBLM broad regression and boundary validation
+
+- Extended `test/bench/dblm_planner_vs_scan.sh` to cover 1%, 10%, 49%, 50%, 51%, and 90% selectivity. Each indexed and primary-scan path continues to be checked independently against the generated expected count through `explainAnalyze()`, `recordsMatched`, and `dblm.count()`. The benchmark now opens each environment with an explicit 64 MiB map by default, configurable through `FLAT_DBLM_COMPARE_MAP_SIZE`, so larger benchmark datasets do not measure the 1 MiB new-environment default.
+- Added DBLM regression #132: nested JSON_QUERY wildcard expansion over 1,024 values, including 600 matching scalar values in one record; `dblm.count()` and `dblm.find()` must return the record once, not once per matching nested value.
+- Added `test/fleditor/wasm_dblm_smoke.mjs` and `fleditor-wasm-dblm-smoke`; the focused test is also included in `fleditor-wasm-test` and exercises DBLM KV, transactions, indexes, wildcard expansion, find, bulk deletion, storage statistics, map growth, clear, and reset in the actual Emscripten module.
+- No runtime/API behavior, planner budgets, LMDB map semantics, cross-process behavior, or persistence architecture changed.
+
+### Stage932 validation results
+
+- Native build: `make -j2 CC=clang all`: PASS. Existing vendored LMDB warning remains (`mdb.c:6583`, unused `excl` parameter).
+- DBLM cases #1–#131 and #132: PASS when run in focused ranges (`1–39`, `40–77`, `78–131`, and `132`); 131 discovered DBLM cases total. A single unpartitioned `bin/run_tests dblm -v -e` invocation stalled after case #77 in this environment, so all cases were rerun successfully in separate ranges.
+- JSON suite: PASS 52/52, including nested wildcard expansion beyond 1,024 values.
+- DBLM planner benchmark `perf[36]`: PASS across 1%, 10%, 49%, 50%, 51%, and 90%; indexed and scan actual counts, `recordsMatched`, and independent `dblm.count()` values matched the exact expected counts (40, 409, 2007, 2048, 2088, 3686 for 4,096 rows). An 8,192-row run also passed all six selectivities (81, 819, 4014, 4096, 4177, 7372). The initial 8,192-row attempt with the LMDB 1 MiB default hit `MDB_MAP_FULL` during index build; setting the benchmark map to 64 MiB resolved the setup limit. An exploratory 16,384-row run passed through 50% but exceeded the 300-second execution window before all selectivities completed, so it is not counted as a full pass.
+- DBLM adaptive-intersection and cost-matrix benchmarks `perf[34–35]`: PASS.
+- Native LMDB probe suite (`CC=clang sh test/lmdb/run_all_probes.sh native`): PASS, including standard/WRITEMAP transactions, map growth, clean-close recovery, forced-process crash recovery, transaction-phase crash matrix, mmap/msync, and file locking.
+- Concurrent registry-open case #78: PASS 10/10 repeated runs. DBLM lifecycle cases #124–#130: PASS 5/5 repeated runs each (35/35 executions). Native C integration tests for mapGrow wait/force/gate/foreign-writer and resize event/waitResize: PASS.
+- `node --check test/fleditor/wasm_dblm_smoke.mjs`: PASS; `make -n fleditor-wasm-dblm-smoke dblm=1 jwt=0 tls=0`: PASS for source-manifest/target wiring. Actual Emscripten/Node and browser/WASM execution was not run here; user will perform it with their `emcc` toolchain. LMDB IndexedDB persistence and cross-process resize remain out of scope.

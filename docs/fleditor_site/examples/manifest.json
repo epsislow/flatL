@@ -76,6 +76,7 @@
     "dbsl/memory_crud.fl",
     "dbsl/project_database.fl",
     "dblm/21_practical_workflow.fl",
+    "dblm/26_storage_stats.fl",
     "dblm/products.jsonl",
     "dblm/README.MD"
   ]
