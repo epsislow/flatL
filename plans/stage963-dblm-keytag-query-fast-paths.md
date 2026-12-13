@@ -52,7 +52,7 @@ The default remains `numericKeyIndex: 0` to preserve existing write cost and sto
 - DBLM cases #156–175: 20/20 PASS, including new #174/#175 and the updated #160.
 - DBLM cases #1–40: 39/39 PASS (case #6 is absent from this archive snapshot).
 - DBLM cases #41–76: 36/36 PASS.
-- DBLM cases #78–155: 77/78 PASS. Existing case #148 fails its C-side posting-count verification (`MDB_stat.ms_entries` reports 22 where the test expects 4); its FlatL program and count assertion pass. This was not resolved as part of Stage963 and remains an open validation issue.
+- DBLM cases #78–155: the earlier #148 failure (`22` postings vs. expected `4`) was traced to test-fixture contamination, not DBLM posting maintenance: `kind = "exec"` expands `{tmp}` to the shared temporary parent, and #148 used the generic `/tmp/store` without clearing or isolating it. Stage964 gives the case a dedicated subdirectory. A fresh manual reproduction showed exactly 4 postings, 6 dictionary records, and the original C verifier passed.
 - An unbounded full-suite invocation reached case #77 and exceeded the execution time limit; case #77 was not independently verified in this environment.
 - Documentation generation: PASS, 89 sections. No generated documentation artifacts are included because Stage963 changes no public API documentation.
 - WASM/Emscripten: not rebuilt in this environment because `emcc` is unavailable. The project owner must verify this exact stage with their existing WASM workflow.
