@@ -6356,3 +6356,38 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   PASS. `sh test/lmdb/run_all_probes.sh native` PASS. `bin/run_tests
   'dblm[205]' -v -e` PASS (1/1; 1826 discovered). No WASM or Windows
   validation is claimed.
+
+---
+
+## DBLM retired DBI handle registry — Stage984 (2026-12-14)
+
+- Added a process-local registry keyed by environment and physical secondary
+  DBI name, with generation intervals based on LMDB transaction IDs.
+- Every tracked read transaction pins generations visible to its snapshot at
+  begin time, even if it has not opened an index cursor yet. Index cursor open
+  and close paths separately track cursor references.
+- `dblm.indexDrop()` now uses `mdb_drop(..., 0)`, removes the catalog entry,
+  retires the generation at the DROP writer transaction ID, and closes the
+  process-local DBI handle only after transaction and cursor references drain.
+  Failed commits restore the retirement marker.
+- Recreating the same index name starts a new generation. Online rebuild
+  publication retires the old physical DBI generation and registers its shadow
+  generation. A per-environment publication gate prevents new transaction
+  begins only during the commit-to-registry-publication window; existing
+  transactions retain their snapshots.
+- Reset forgets registry entries after its exclusive `mdb_drop(..., 1)` cleanup,
+  avoiding a second close of handles already closed by LMDB.
+- DBIs discovered outside the local catalog lifecycle remain unmanaged and are
+  conservatively retained until environment close. A snapshot that cannot be
+  mapped to a known local generation also sets `keep_open` as a safe fallback.
+  The registry is not shared across processes; no shared lease flags or
+  notification protocol was added.
+- Added DBLM case #206 for a real active secondary cursor across `indexDrop()`,
+  a second lookup through the old snapshot after DROP, missing-index behavior
+  for new snapshots, and same-name recreation.
+- No public API changes, no catalog cache, no transaction batching, no `noSync`
+  change, and no durability change.
+- Validation: full DBLM suite 204/204 PASS; focused #28/#47/#73/#195/#206
+  5/5 PASS; new integration executable 10/10 repeated runs with GCC and 10/10
+  with Clang; strict Clang syntax check PASS; native `flvm`/`flc` builds PASS.
+  WASM and Windows validation are not claimed.

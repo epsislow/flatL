@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 206
+desc = "indexDrop retires a DBI only after an active read snapshot and secondary cursor drain; same-name recreate works"
+kind = "exec"
+cmd = "make -s test-dblm-index-drop-retired TEST_BIN={tmp}/index_drop_retired_test && {tmp}/index_drop_retired_test"
+expect_exit = 0
+stdout_contains = "DBLM indexDrop retires DBI after active reader/cursor drain and same-name recreate works"

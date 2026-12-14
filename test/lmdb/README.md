@@ -78,3 +78,18 @@ requirements. In particular, the prototype is test-only and is not wired into
 The cross-process probe is POSIX-only (`fork`); it is skipped on Windows. The
 same-process tests and local lease prototype are designed to compile on native
 Windows toolchains that provide pthread compatibility.
+
+## DBLM retired index DBI registry (Stage984)
+
+The runtime now tracks secondary-index DBI generations using LMDB transaction
+IDs. Read snapshots pin every generation they could see, including before they
+open a cursor. Index cursors add a separate cursor reference. `indexDrop()`
+uses `mdb_drop(..., 0)` and retires the generation; the local DBI handle is
+closed only after both reference counts drain. Recreating the same index name
+registers a new generation for the same persistent DBI name.
+
+The registry is process-local. DBIs discovered after an external process has
+changed the catalog, and snapshots outside known local generation intervals,
+are retained conservatively rather than closed early; no cross-process lease
+metadata is introduced. See
+`plans/stage984-dblm-dbi-retired-handle-registry.md` and DBLM test #206.

@@ -2974,6 +2974,13 @@ test-wss-connect-cancel: $(FLVM_TEST_COMMON_OBJ)
 test-wss-connect-cancel-server:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/flvm/236_wss_connect_cancel_race/wss_connect_cancel_server.c $(LDFLAGS) $(HTTP_CFLAGS) $(HTTP_LIBS) $(shell pkg-config --cflags --libs openssl)
 
+# Integration test for retired secondary-index DBI handles with live snapshots/cursors.
+.PHONY: test-dblm-index-drop-retired
+test-dblm-index-drop-retired: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/206_index_drop_retired_snapshot/index_drop_retired_snapshot_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Integration test for DBLM resize lifecycle events and task.spawnFor delivery.
 .PHONY: test-dblm-resize-events
 test-dblm-resize-events: $(FLVM_TEST_COMMON_OBJ)

@@ -3265,3 +3265,13 @@ recreation, explicit local `mdb_dbi_close()` after old readers drain, and a
 test-only transaction/cursor lease registry prototype. Keep runtime behavior
 unchanged until these observations are reviewed. See
 [Stage983 plan](stage983-dblm-dbi-lifecycle-concurrency-tests.md).
+
+## Stage984 — DBLM Retired DBI Handle Registry
+
+Integrate transaction and cursor reference tracking for secondary-index DBI
+handles. `indexDrop()` now empties the named DBI with `mdb_drop(..., 0)`, retires
+the local generation by LMDB snapshot ID, and closes the local handle only after
+all snapshots/cursors that could see it have drained. Recreate registers a new
+generation. Online rebuild publication retires the old physical DBI and
+registers the shadow generation. See
+[Stage984 plan](stage984-dblm-dbi-retired-handle-registry.md).
