@@ -59,8 +59,8 @@ Build a diagnostic Native runtime with `make rebuild-native dblm_trace=1`, then 
 ### DBLM cost-based planner versus primary scan
 
 Run `sh test/bench/dblm_planner_vs_scan.sh .` to compare the cost-based
-multi-index plan with a logically equivalent primary scan at 1%, 10%, 49%,
-50%, 51%, and 90% selectivity. The 49/50/51% points explicitly bracket the
+multi-index plan with a logically equivalent primary scan at 0.1%, 1%, 10%,
+49%, 50%, 51%, and 90% selectivity. The 49/50/51% points explicitly bracket the
 2,048-candidate boundary in the default 4,096-row workload. Both query
 variants use duplicated fields populated with the same values. Each run now checks the indexed and primary-scan
 `explainAnalyze()` counts, their `recordsMatched` metrics, and independent
@@ -70,7 +70,9 @@ printed before the assertion. The output includes `EXPLAIN ANALYZE` elapsed
 microseconds, primary records fetched, and full-predicate evaluations for each
 path. The default
 dataset is 4,096 records; set `FLAT_DBLM_COMPARE_ROWS` (minimum 1,024) and
-`FLAT_DBLM_COMPARE_ROUNDS` (1–25) to adjust the workload. The benchmark
+`FLAT_DBLM_COMPARE_ROUNDS` (1–25) to adjust the workload. Per-round query
+samples are summarized as median and P95, and JSON index-build time is
+reported separately from query time. The benchmark
 opens each environment with an explicit 64 MiB map by default so larger row
 counts do not accidentally measure LMDB's 1 MiB new-environment default; set
 `FLAT_DBLM_COMPARE_MAP_SIZE` (minimum 1 MiB) to override it. Results are
@@ -111,3 +113,60 @@ memory, map space and runtime. Existing DBLM cases 34–36 remain unchanged.
 ### DBLM multi-value extraction allocation benchmark (Stage968)
 
 Run `sh test/bench/dblm_multivalue_extraction.sh .` after building `bin/flc`, `bin/flvm`, and the Native `list`/`math` plugins. `FLAT_DBLM_ARRAY_VALUES` selects 8–512 distinct values in one indexed JSON array (default 128); `FLAT_DBLM_ARRAY_WRITES` selects repeated overwrite count (default 2,000). The benchmark reports average overwrite time with a READY multi-value index. It is informational and does not enforce a machine-dependent threshold. Stage968 reduces descriptor-array reallocations; the benchmark does not isolate allocator calls or prove a before/after speedup by itself.
+
+### DBLM cross-platform strategy matrix (Stage979)
+
+Case **202** is registered under `test/cases/dblm/` with `categ = "perf"`.
+It runs the shared DBLM strategy suite on Native; `make test-perf` includes it.
+The suite covers primary scan versus JSON secondary indexes, Key Tags
+hash/dictionary/posting paths, numeric B-tree ranges, JSON + Key Tags cursor
+intersections, numeric B-tree + JSON cursor intersections, dictionary fallback,
+candidate-budget fallback, and uniform/dense/skewed distributions. Selectivity
+points include 0.1%, 1%, 10%, 49%, 50%, 51%, and 90% where applicable.
+
+Each generated `.fl` source is executed against a fresh isolated database on
+Native and, when requested, FLEditor WASM. The same source and deterministic
+fixture/query assertions are used on both runtimes. Stable result/strategy and
+planner-metric records are compared between the two runs; elapsed times are
+reported separately. Warm-up runs are excluded from measured samples. Query
+samples are summarized as median and nearest-rank P95 microseconds. Index
+build/backfill time is reported separately from query time. `explainAnalyze`
+metrics include selected strategy, numeric-index state/use, fallback reason,
+postings read, candidate counts, records evaluated, and temporary candidate
+buffer bytes.
+
+Default profile (kept intentionally small for the regular `perf` category):
+
+```sh
+bin/run_tests 'dblm[202]' --categ=perf -v -e
+```
+
+Run the same suite on both Native and FLEditor WASM after building both
+runtimes (`emcc` and Node.js required):
+
+```sh
+make test-dblm-perf-cross-platform
+```
+
+The workload can be scaled explicitly. `FLAT_DBLM_PERF_ROWS` accepts 2,000 to
+1,000,000 (use 10,000, 100,000 or 1,000,000 for larger profiles), and
+`FLAT_DBLM_PERF_ROUNDS` accepts 3 to 50. For example:
+
+```sh
+FLAT_DBLM_PERF_ROWS=10000 FLAT_DBLM_PERF_ROUNDS=5 make test-dblm-perf-cross-platform
+```
+
+Set `FLAT_DBLM_PERF_SCALE=1` to include the separate storage-scale workload.
+All timings are informational; correctness and result equivalence are
+asserted, but there are no machine-dependent latency thresholds. Larger
+profiles can require substantial build time, memory, and LMDB map space.
+
+The numeric Key Tags range comparison is available directly through
+`sh test/bench/dblm_numeric_keytag_range.sh .`. It compares dictionary lookup
+with a READY numeric B-tree at 0.1%, 1%, 10%, 50%, and 90% selectivity. It
+asserts the chosen `keyTags.strategy`/`numericIndexUsed` state and reports
+separate Key Tags/numeric index build time plus median/P95 query samples.
+`sh test/bench/dblm_numeric_json_cursor.sh .` adds the numeric B-tree + JSON
+cursor path, the NOT_BUILT dictionary fallback, and candidate-budget fallback;
+it reports postings, candidate counts, records evaluated, temporary candidate
+bytes, and separate Key Tags/JSON/numeric index build times.

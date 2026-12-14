@@ -1,0 +1,29 @@
+use native dblm
+#main
+  db = dblm.open('selective', {keyTagMode: 1, numericKeyIndex: 1, queryMaxCandidates: 6})
+  dblm.set(db, 'a/wide=1/narrow=10', '{"group":"yes"}')
+  dblm.set(db, 'b/wide=2/narrow=20', '{"group":"yes"}')
+  dblm.set(db, 'c/wide=3/narrow=100', '{"group":"yes"}')
+  dblm.set(db, 'd/wide=4/narrow=100', '{"group":"yes"}')
+  dblm.set(db, 'e/wide=5/narrow=100', '{"group":"yes"}')
+
+  dblm.keyTagRebuildStart(db)
+  key_status = dblm.keyTagRebuildStep(db, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(db)
+  numeric_status = dblm.numericIndexBuildStep(db, 100)
+  numeric_status.state == 'READY'
+  dblm.indexDefine(db, 'by_group_201', 'group')
+  dblm.indexBuild(db, 'by_group_201')
+
+  report = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'wide between 1 and 5 and narrow between 10 and 20')
+  report.keyTags.strategy == 'numeric_btree_range'
+  report.keyTags.numericIndexUsed == true
+  report.keyTags.numericIndexState == 'READY'
+  report.keyTags.fallbackReason == 'none'
+  report.keyTags.candidatesAfter == 2
+  report.actualCount == 2
+
+  dblm.close(db)
+  io.outln('dblm-numeric-selective-range-driver-ok')
+  OK

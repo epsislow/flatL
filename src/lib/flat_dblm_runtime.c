@@ -5,6 +5,7 @@
 #include "flat_number.h"
 #include "flat_sync.h"
 #include "flat_dblm_key_segments.h"
+#include "flat_dblm_key_query.h"
 #include "flat_dblm_numeric_key.h"
 
 #include <errno.h>
@@ -5614,12 +5615,26 @@ static int dblm_keytag_group_next(DblmKeyTagPostingStream *streams, size_t *heap
     return 1;
 }
 
+static int dblm_numeric_keytag_range_count(MDB_txn *txn, FlatDblmGlobalEnv *g,
+        const char *field, int compare, int64_t lower, int64_t upper,
+        uint64_t stop_after, uint64_t *out_count, uint64_t *out_reads);
+
+static int dblm_numeric_keytag_json_cursor_intersection(MDB_txn *txn,
+        FlatDblmGlobalEnv *g, const char *field, int compare, int64_t lower,
+        int64_t upper, MDB_cursor **index_cursors, const FlatDblmIndexScan *scans,
+        size_t scan_count, FlatDblmIndexLookupCallback callback, void *user,
+        size_t max_candidates, size_t max_bytes, uint64_t *out_count,
+        uint64_t *out_reads, uint64_t *out_unique, uint64_t *out_probes,
+        size_t *out_temporary_bytes);
+
 int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
         uint64_t task_id, const FlatDblmKeyTagAtom *atoms, size_t atom_count,
         const FlatDblmIndexScan *scans, size_t scan_count,
         FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
         uint64_t *out_tag_reads, uint64_t *out_unique_candidates,
-        uint64_t *out_index_probes, char *err, size_t err_sz, int *out_lmdb_code) {
+        uint64_t *out_index_probes, size_t max_candidates, size_t max_bytes,
+        int *out_numeric_state, int *out_numeric_used, size_t *out_temporary_bytes,
+        char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *g = NULL; MDB_txn *txn = NULL; MDB_cursor *records = NULL;
     MDB_cursor **index_cursors = NULL; MDB_dbi *index_dbis = NULL;
     DblmKeyTagPostingStream *streams = NULL; size_t *heaps = NULL, *heap_counts = NULL;
@@ -5629,17 +5644,38 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
     DblmKeyTagBackfillMeta meta; uint64_t emitted = 0, reads = 0, unique = 0, probes = 0, seek_calls = 0;
     size_t *seek_scratch = NULL;
     int explicit_txn = 0, found = 0, rc = 0;
+    int numeric_atom_index = -1, numeric_atom_count = 0;
+    int numeric_state = -1, numeric_ready = 0, numeric_used = 0;
+    size_t numeric_temporary_bytes = 0;
+    uint64_t numeric_reads = 0, numeric_unique = 0, numeric_probes = 0;
     if (out_count) *out_count = 0;
     if (out_tag_reads) *out_tag_reads = 0;
     if (out_unique_candidates) *out_unique_candidates = 0;
     if (out_index_probes) *out_index_probes = 0;
+    if (out_numeric_state) *out_numeric_state = -1;
+    if (out_numeric_used) *out_numeric_used = 0;
+    if (out_temporary_bytes) *out_temporary_bytes = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !atoms || atom_count < 2 || atom_count > FLAT_DBLM_MAX_INDEXES ||
         !scans || !scan_count || scan_count > FLAT_DBLM_MAX_INDEXES || !callback || !out_count) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.keyTagIntersectAtoms.args");
         return -1;
     }
-    for (i=0;i<atom_count;i++) if (!atoms[i].field || !atoms[i].field[0] || atoms[i].kind<0 || atoms[i].kind>3 || (atoms[i].kind==3 && !atoms[i].string_value)) return -1;
+    for (i=0;i<atom_count;i++) {
+        if (!atoms[i].field || !atoms[i].field[0] || atoms[i].kind<0 || atoms[i].kind>3 || (atoms[i].kind==3 && !atoms[i].string_value)) return -1;
+        if (atoms[i].kind == 2 && (atoms[i].compare == FLAT_DBLM_KQ_GT ||
+            atoms[i].compare == FLAT_DBLM_KQ_GE || atoms[i].compare == FLAT_DBLM_KQ_LT ||
+            atoms[i].compare == FLAT_DBLM_KQ_LE || atoms[i].compare == 6)) {
+            numeric_atom_index = (int)i;
+            numeric_atom_count++;
+        }
+    }
+    /* Any positive numeric range atom is a safe candidate superset for the
+     * enclosing AND. The callback rechecks every atom in the complete AST,
+     * so additional numeric ranges need not be merged across value-ordered
+     * postings (which would require a second primary-key materialization).
+     * Stage978 selects the smallest measured positive range as the driver. */
+    if (numeric_atom_count == 0) numeric_atom_index = -1;
     for (i=0;i<scan_count;i++) if (!scans[i].name || !dblm_index_name_valid(scans[i].name,scans[i].name_len) || !scans[i].index_key || !scans[i].index_key_len) return -1;
     index_cursors=calloc(scan_count,sizeof(*index_cursors)); index_dbis=calloc(scan_count,sizeof(*index_dbis));
     streams=calloc(FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,sizeof(*streams));
@@ -5654,6 +5690,86 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
     if(g->key_tag_mode!=1u){rc=1;goto done;}
     rc=dblm_keytag_backfill_get(txn,g,&meta,&found); if(rc!=0)goto fail;
     if(!found||meta.state!=FLAT_DBLM_KEYTAG_BACKFILL_READY){rc=1;goto done;}
+    if (numeric_atom_index >= 0) {
+        DblmKeyTagBackfillMeta numeric_meta; int numeric_found = 0;
+        numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_DISABLED;
+        if (g->numeric_key_index) {
+            rc = dblm_numeric_backfill_get(txn, g, &numeric_meta, &numeric_found);
+            if (rc != 0) goto fail;
+            if (!numeric_found) numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+            else if (numeric_meta.state == FLAT_DBLM_NUMERIC_BACKFILL_READY) {
+                numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_READY;
+                numeric_ready = 1;
+            } else numeric_state = numeric_meta.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED
+                ? FLAT_DBLM_NUMERIC_LOOKUP_PAUSED : FLAT_DBLM_NUMERIC_LOOKUP_BUILDING;
+        }
+        if (out_numeric_state) *out_numeric_state = numeric_state;
+    }
+    for(i=0;i<scan_count;i++){
+        FlatDblmIndexDef def; MDB_val ck,cv; ck.mv_data=(void*)scans[i].name;ck.mv_size=scans[i].name_len;
+        rc=mdb_get(txn,g->catalog_dbi,&ck,&cv);if(rc!=0)goto fail;
+        if(dblm_index_catalog_decode(&cv,scans[i].name,scans[i].name_len,&def)!=0||!def.ready||(scans[i].path&&(strlen(def.path)!=scans[i].path_len||memcmp(def.path,scans[i].path,scans[i].path_len)))){rc=MDB_NOTFOUND;goto fail;}
+        rc=mdb_dbi_open(txn,def.physical_name,0,&index_dbis[i]);if(rc!=0)goto fail;rc=mdb_cursor_open(txn,index_dbis[i],&index_cursors[i]);if(rc!=0)goto fail;
+    }
+    /* Stage978: among multiple positive numeric ranges, choose the one with
+     * the fewest measured postings as the bounded candidate driver. Counts
+     * are exact up to the current best and stop immediately once a range is
+     * known to be larger. A single range avoids this estimation pass. The
+     * callback still rechecks the complete AST, so all other predicates keep
+     * their normal semantics and same-snapshot visibility. */
+    if (numeric_ready) {
+        const FlatDblmKeyTagAtom *numeric_atom;
+        uint64_t estimate_reads = 0;
+        size_t effective_max_candidates = max_candidates ? max_candidates : 262144u;
+        if (numeric_atom_count > 1) {
+            uint64_t best_count = (uint64_t)effective_max_candidates;
+            int have_best = 0;
+            for (i = 0; i < atom_count; ++i) {
+                uint64_t candidate_count = 0, candidate_reads = 0;
+                int estimate_rc;
+                if (atoms[i].kind != 2 ||
+                    !((atoms[i].compare >= FLAT_DBLM_KQ_GT && atoms[i].compare <= FLAT_DBLM_KQ_LE) ||
+                      atoms[i].compare == 6)) continue;
+                estimate_rc = dblm_numeric_keytag_range_count(txn, g, atoms[i].field,
+                        atoms[i].compare, atoms[i].integer_value, atoms[i].integer_upper,
+                        best_count, &candidate_count, &candidate_reads);
+                if (estimate_rc != 0) {
+                    if (estimate_rc != 1) { rc = estimate_rc; goto fail; }
+                    continue;
+                }
+                estimate_reads += candidate_reads;
+                if (!have_best || candidate_count < best_count) {
+                    best_count = candidate_count;
+                    numeric_atom_index = (int)i;
+                    have_best = 1;
+                }
+                if (best_count == 0) break;
+            }
+        }
+        numeric_atom = &atoms[numeric_atom_index];
+        rc = dblm_numeric_keytag_json_cursor_intersection(txn, g, numeric_atom->field,
+                numeric_atom->compare, numeric_atom->integer_value,
+                numeric_atom->integer_upper, index_cursors, scans, scan_count,
+                callback, user, effective_max_candidates,
+                max_bytes ? max_bytes : (64u * 1024u * 1024u), &emitted,
+                &numeric_reads, &numeric_unique, &numeric_probes,
+                &numeric_temporary_bytes);
+        numeric_reads += estimate_reads;
+        if (rc == 0) {
+            numeric_used = 1;
+            reads = numeric_reads; unique = numeric_unique; probes = numeric_probes;
+            if (out_numeric_used) *out_numeric_used = 1;
+            if (out_temporary_bytes) *out_temporary_bytes = numeric_temporary_bytes;
+            goto done;
+        }
+        if (rc != 1) goto fail;
+        /* Include bounded estimate/materialization work even when the numeric
+         * attempt falls back to the dictionary posting merge. */
+        reads += numeric_reads;
+        rc = 0;
+        emitted = numeric_unique = numeric_probes = 0;
+        numeric_temporary_bytes = 0;
+    }
     /* Resolve exact positive atoms through hash -> canonical ID -> one posting
      * cursor. Only range/exists atoms enumerate the canonical records DBI. */
     for (i=0;i<atom_count;i++) {
@@ -5702,12 +5818,6 @@ int flat_dblm_keytag_intersect_indexes_atoms(FlatDblmRuntime *rt, uint32_t id,
         int nr=dblm_keytag_group_next(streams,heaps+i*FLAT_DBLM_KEYTAG_MAX_MERGE_STREAMS,&heap_counts[i],&current[i],&current_len[i],&reads);
         if(nr<0){rc=ENOMEM;goto fail;} if(!nr){rc=0;goto done;}
     }
-    for(i=0;i<scan_count;i++){
-        FlatDblmIndexDef def; MDB_val ck,cv; ck.mv_data=(void*)scans[i].name;ck.mv_size=scans[i].name_len;
-        rc=mdb_get(txn,g->catalog_dbi,&ck,&cv);if(rc!=0)goto fail;
-        if(dblm_index_catalog_decode(&cv,scans[i].name,scans[i].name_len,&def)!=0||!def.ready||(scans[i].path&&(strlen(def.path)!=scans[i].path_len||memcmp(def.path,scans[i].path,scans[i].path_len)))){rc=MDB_NOTFOUND;goto fail;}
-        rc=mdb_dbi_open(txn,def.physical_name,0,&index_dbis[i]);if(rc!=0)goto fail;rc=mdb_cursor_open(txn,index_dbis[i],&index_cursors[i]);if(rc!=0)goto fail;
-    }
     for(;;){
         size_t max_group=0; int changed;
         for(i=1;i<atom_count;i++) if(dblm_bytes_compare(current[i],current_len[i],current[max_group],current_len[max_group])>0)max_group=i;
@@ -5747,9 +5857,210 @@ done:
     if (out_tag_reads) *out_tag_reads = reads;
     if (out_unique_candidates) *out_unique_candidates = unique;
     if (out_index_probes) *out_index_probes = probes;
+    if (out_numeric_state && numeric_atom_index >= 0) *out_numeric_state = numeric_state;
+    if (out_numeric_used) *out_numeric_used = numeric_used;
+    if (out_temporary_bytes && numeric_used) *out_temporary_bytes = numeric_temporary_bytes;
     return rc;
 fail_no_txn:
     free(index_cursors);free(index_dbis);free(streams);free(heaps);free(heap_counts);free(current);free(current_len);free(seek_scratch);return -1;
+}
+
+typedef struct DblmNumericCandidateKey {
+    unsigned char *data;
+    size_t len;
+} DblmNumericCandidateKey;
+
+static int dblm_numeric_candidate_key_compare(const void *a, const void *b) {
+    const DblmNumericCandidateKey *x = (const DblmNumericCandidateKey *)a;
+    const DblmNumericCandidateKey *y = (const DblmNumericCandidateKey *)b;
+    return dblm_bytes_compare(x->data, x->len, y->data, y->len);
+}
+
+/* Stage978: count a numeric range's postings without materializing keys.
+ * Stop as soon as the current best candidate count is exceeded. This gives
+ * the planner an exact comparison whenever a range is no larger than the
+ * current best, while bounding work for broad ranges. */
+static int dblm_numeric_keytag_range_count(MDB_txn *txn, FlatDblmGlobalEnv *g,
+        const char *field, int compare, int64_t lower, int64_t upper,
+        uint64_t stop_after, uint64_t *out_count, uint64_t *out_reads) {
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value;
+    unsigned char seek[FLAT_DBLM_KEY_TAG_FIELD_MAX + 9u];
+    unsigned char min_encoded[8], bound[8], upper_encoded[8];
+    size_t field_len = strlen(field), key_len = field_len + 9u;
+    uint64_t count = 0;
+    int rc = 0;
+    if (out_count) *out_count = 0;
+    if (out_reads) *out_reads = 0;
+    if (field_len > FLAT_DBLM_KEY_TAG_FIELD_MAX) return 1;
+    memcpy(seek, field, field_len); seek[field_len] = 0;
+    flat_dblm_numeric_key_encode(INT64_MIN, min_encoded);
+    flat_dblm_numeric_key_encode(lower, bound);
+    if (compare == 6) flat_dblm_numeric_key_encode(upper, upper_encoded);
+    if (compare == FLAT_DBLM_KQ_LT || compare == FLAT_DBLM_KQ_LE)
+        memcpy(seek + field_len + 1u, min_encoded, 8);
+    else memcpy(seek + field_len + 1u, bound, 8);
+    rc = mdb_cursor_open(txn, g->numeric_index_dbi, &cursor);
+    if (rc != 0) goto done;
+    key.mv_data = seek; key.mv_size = key_len;
+    rc = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+    if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
+    if (compare == FLAT_DBLM_KQ_GT && key.mv_size == key_len &&
+        memcmp(key.mv_data, seek, key_len) == 0) {
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT_NODUP);
+        if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
+        if (rc != 0) goto done;
+    }
+    while (rc == 0) {
+        int cmp;
+        if (key.mv_size != key_len || memcmp(key.mv_data, field, field_len) != 0 ||
+            ((const unsigned char *)key.mv_data)[field_len] != 0) break;
+        cmp = memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                     compare == 6 ? upper_encoded : bound, 8);
+        if ((compare == FLAT_DBLM_KQ_LT && cmp >= 0) ||
+            (compare == FLAT_DBLM_KQ_LE && cmp > 0) ||
+            (compare == 6 && cmp > 0)) break;
+        count++;
+        if (count > stop_after) break;
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        if (rc == MDB_NOTFOUND) { rc = 0; break; }
+    }
+done:
+    if (cursor) mdb_cursor_close(cursor);
+    if (out_count) *out_count = count;
+    if (out_reads) *out_reads = count;
+    return rc;
+}
+
+/* Stage975: materialize only the bounded numeric-range side, sort/deduplicate
+ * primary keys, then probe the READY JSON cursors. Numeric DBI order is by
+ * (field,value), not primary key, so feeding it directly to the posting merge
+ * heap would be incorrect. The explicit budget makes this path fail closed. */
+static int dblm_numeric_keytag_json_cursor_intersection(MDB_txn *txn,
+        FlatDblmGlobalEnv *g, const char *field, int compare, int64_t lower,
+        int64_t upper, MDB_cursor **index_cursors, const FlatDblmIndexScan *scans,
+        size_t scan_count, FlatDblmIndexLookupCallback callback, void *user,
+        size_t max_candidates, size_t max_bytes, uint64_t *out_count,
+        uint64_t *out_reads, uint64_t *out_unique, uint64_t *out_probes,
+        size_t *out_temporary_bytes) {
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value;
+    DblmNumericCandidateKey *items = NULL;
+    size_t count = 0, capacity = 0, bytes = 0, i, unique_count = 0;
+    unsigned char seek[FLAT_DBLM_KEY_TAG_FIELD_MAX + 9u];
+    unsigned char min_encoded[8], bound[8], upper_encoded[8];
+    size_t field_len = strlen(field), key_len = field_len + 9u;
+    uint64_t reads = 0, unique = 0, probes = 0, emitted = 0;
+    size_t peak_bytes = 0;
+    int rc = 0;
+    if (field_len > FLAT_DBLM_KEY_TAG_FIELD_MAX) goto done;
+    memcpy(seek, field, field_len); seek[field_len] = 0;
+    flat_dblm_numeric_key_encode(INT64_MIN, min_encoded);
+    flat_dblm_numeric_key_encode(lower, bound);
+    if (compare == 6) flat_dblm_numeric_key_encode(upper, upper_encoded);
+    if (compare == FLAT_DBLM_KQ_LT || compare == FLAT_DBLM_KQ_LE)
+        memcpy(seek + field_len + 1u, min_encoded, 8);
+    else
+        memcpy(seek + field_len + 1u, bound, 8);
+    rc = mdb_cursor_open(txn, g->numeric_index_dbi, &cursor);
+    if (rc != 0) goto done;
+    key.mv_data = seek; key.mv_size = key_len;
+    rc = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+    if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
+    if (compare == FLAT_DBLM_KQ_GT && key.mv_size == key_len &&
+        memcmp(key.mv_data, seek, key_len) == 0) {
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT_NODUP);
+        if (rc == MDB_NOTFOUND) { rc = 0; goto done; }
+        if (rc != 0) goto done;
+    }
+    while (rc == 0) {
+        int cmp;
+        if (key.mv_size != key_len || memcmp(key.mv_data, field, field_len) != 0 ||
+            ((const unsigned char *)key.mv_data)[field_len] != 0) break;
+        cmp = memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                     compare == 6 ? upper_encoded : bound, 8);
+        if ((compare == FLAT_DBLM_KQ_LT && cmp >= 0) ||
+            (compare == FLAT_DBLM_KQ_LE && cmp > 0) ||
+            (compare == 6 && cmp > 0)) break;
+        if (count >= max_candidates || value.mv_size > max_bytes ||
+            bytes > max_bytes - value.mv_size ||
+            (count + 1u) > (max_bytes - bytes - value.mv_size) / sizeof(*items) ||
+            (capacity && capacity * sizeof(*items) > max_bytes - bytes - value.mv_size)) {
+            rc = 1; goto done;
+        }
+        if (count == capacity) {
+            size_t next = capacity ? capacity * 2u : 64u;
+            size_t budget_capacity = (max_bytes - bytes) / sizeof(*items);
+            DblmNumericCandidateKey *grown;
+            if (next > max_candidates) next = max_candidates;
+            if (next > budget_capacity) next = budget_capacity;
+            if (next <= capacity || next > SIZE_MAX / sizeof(*items)) { rc = 1; goto done; }
+            grown = (DblmNumericCandidateKey *)realloc(items, next * sizeof(*items));
+            if (!grown) { rc = ENOMEM; goto done; }
+            items = grown; capacity = next;
+            if (capacity * sizeof(*items) + bytes > peak_bytes)
+                peak_bytes = capacity * sizeof(*items) + bytes;
+        }
+        items[count].data = (unsigned char *)malloc(value.mv_size ? value.mv_size : 1u);
+        if (!items[count].data) { rc = ENOMEM; goto done; }
+        if (value.mv_size) memcpy(items[count].data, value.mv_data, value.mv_size);
+        items[count].len = value.mv_size;
+        bytes += value.mv_size;
+        if (capacity * sizeof(*items) + bytes > peak_bytes)
+            peak_bytes = capacity * sizeof(*items) + bytes;
+        count++; reads++;
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        if (rc == MDB_NOTFOUND) { rc = 0; break; }
+    }
+    if (rc != 0) goto done;
+    if (count > 1u) qsort(items, count, sizeof(*items), dblm_numeric_candidate_key_compare);
+    for (i = 0; i < count; ++i) {
+        size_t j;
+        int matches = 1;
+        if (unique_count && dblm_bytes_compare(items[i].data, items[i].len,
+                items[unique_count - 1u].data, items[unique_count - 1u].len) == 0) {
+            free(items[i].data); items[i].data = NULL; continue;
+        }
+        if (unique_count != i) {
+            items[unique_count] = items[i];
+            items[i].data = NULL;
+        }
+        unique_count++;
+        unique++;
+        for (j = 0; j < scan_count; ++j) {
+            MDB_val ik, iv;
+            ik.mv_data = (void *)scans[j].index_key; ik.mv_size = scans[j].index_key_len;
+            iv.mv_data = items[unique_count - 1u].data; iv.mv_size = items[unique_count - 1u].len;
+            probes++;
+            rc = mdb_cursor_get(index_cursors[j], &ik, &iv, MDB_GET_BOTH);
+            if (rc == MDB_NOTFOUND) { rc = 0; matches = 0; break; }
+            if (rc != 0) goto done;
+        }
+        if (matches) {
+            MDB_val pk, primary;
+            pk.mv_data = items[unique_count - 1u].data; pk.mv_size = items[unique_count - 1u].len;
+            rc = mdb_get(txn, g->dbi, &pk, &primary);
+            if (rc == MDB_NOTFOUND) rc = 0;
+            else if (rc != 0) goto done;
+            else {
+                int cb = callback(pk.mv_data, pk.mv_size, primary.mv_data, primary.mv_size, user);
+                if (cb < 0) { rc = -1; goto done; }
+                emitted++;
+                if (cb > 0) break;
+            }
+        }
+    }
+    rc = 0;
+done:
+    if (cursor) mdb_cursor_close(cursor);
+    for (i = 0; i < count; ++i) free(items[i].data);
+    free(items);
+    if (out_count) *out_count = emitted;
+    if (out_reads) *out_reads = reads;
+    if (out_unique) *out_unique = unique;
+    if (out_probes) *out_probes = probes;
+    if (out_temporary_bytes) *out_temporary_bytes = peak_bytes;
+    return rc;
 }
 
 int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
@@ -5757,6 +6068,8 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
         const char *string_value, const FlatDblmIndexScan *scans, size_t scan_count,
         FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
         uint64_t *out_tag_reads, uint64_t *out_unique_candidates, uint64_t *out_index_probes,
+        size_t max_candidates, size_t max_bytes, int *out_numeric_state,
+        int *out_numeric_used, size_t *out_temporary_bytes,
         char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *g = NULL;
     MDB_txn *txn = NULL;
@@ -5769,7 +6082,12 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
     MDB_val k, v, primary_value;
     DblmKeyTagBackfillMeta meta;
     uint64_t count = 0, tag_reads = 0, unique_candidates = 0, probes = 0;
+    size_t numeric_temporary_bytes = 0;
     int explicit_txn = 0, found = 0, rc = 0;
+    int numeric_state = -1, numeric_ready = 0;
+    if (out_numeric_state) *out_numeric_state = -1;
+    if (out_numeric_used) *out_numeric_used = 0;
+    if (out_temporary_bytes) *out_temporary_bytes = 0;
     if (out_count) *out_count = 0;
     if (out_tag_reads) *out_tag_reads = 0;
     if (out_unique_candidates) *out_unique_candidates = 0;
@@ -5810,6 +6128,26 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_KEYTAG_BACKFILL_READY) { rc = 1; goto done; }
 
+    if (kind == 2 && (compare == FLAT_DBLM_KQ_GT || compare == FLAT_DBLM_KQ_GE ||
+        compare == FLAT_DBLM_KQ_LT || compare == FLAT_DBLM_KQ_LE || compare == 6)) {
+        DblmKeyTagBackfillMeta numeric_meta; int numeric_found = 0;
+        numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_DISABLED;
+        if (!g->numeric_key_index) numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_DISABLED;
+        else {
+            rc = dblm_numeric_backfill_get(txn, g, &numeric_meta, &numeric_found);
+            if (rc != 0) goto fail;
+            if (!numeric_found) numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+            else if (numeric_meta.state == FLAT_DBLM_NUMERIC_BACKFILL_READY) {
+                numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_READY; numeric_ready = 1;
+            } else numeric_state = numeric_meta.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED
+                ? FLAT_DBLM_NUMERIC_LOOKUP_PAUSED : FLAT_DBLM_NUMERIC_LOOKUP_BUILDING;
+        }
+        if (out_numeric_state) *out_numeric_state = numeric_state;
+    }
+
+    /* A READY numeric range is the driving source for the JSON cursor path.
+     * Other states retain the established dictionary-posting fallback. */
+    if (!numeric_ready) {
     /* Exact positive equality atoms resolve one canonical ID by hash. */
     {
         uint64_t tag_id = 0; int tag_found = 0, has_postings = 0;
@@ -5850,7 +6188,8 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
             mdb_cursor_close(records); records = NULL;
         } else goto fail;
     }
-    if (!heap_count) { rc = 0; goto done; }
+    }
+    if (!numeric_ready && !heap_count) { rc = 0; goto done; }
 
     for (i = 0; i < scan_count; ++i) {
         FlatDblmIndexDef def;
@@ -5869,6 +6208,22 @@ int flat_dblm_keytag_intersect_indexes_atom(FlatDblmRuntime *rt, uint32_t id, ui
         if (rc != 0) goto fail;
         rc = mdb_cursor_open(txn, index_dbis[i], &index_cursors[i]);
         if (rc != 0) goto fail;
+    }
+
+    if (numeric_ready) {
+        rc = dblm_numeric_keytag_json_cursor_intersection(txn, g, field, compare,
+                integer_value, integer_upper, index_cursors, scans, scan_count,
+                callback, user, max_candidates ? max_candidates : 262144u,
+                max_bytes ? max_bytes : (64u * 1024u * 1024u), &count,
+                &tag_reads, &unique_candidates, &probes, &numeric_temporary_bytes);
+        if (rc == 0 && out_numeric_used) *out_numeric_used = 1;
+        if (out_temporary_bytes) *out_temporary_bytes = numeric_temporary_bytes;
+        if (rc == 1) { /* Budget overflow: let the caller use its safe fallback. */
+            count = tag_reads = unique_candidates = probes = 0;
+            goto done;
+        }
+        if (rc != 0) goto fail;
+        goto done;
     }
 
     while (heap_count) {

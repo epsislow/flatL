@@ -508,3 +508,13 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage972 — DBLM Numeric Range Query Planner Integration](stage972-dblm-numeric-range-query-planner-integration.md): uses the READY ordered numeric Key Tags B-tree for signed-int64 range and BETWEEN predicates, preserving equality hash lookup, safe Boolean planning, JSON-index intersection, complete AST rechecks, and scan/dictionary fallback.
 - [Stage973 — DBLM Numeric Index Benchmark & Optimization](stage973-dblm-numeric-index-benchmark-optimization.md): adds a verified numeric-vs-dictionary Key Tags range benchmark, reduces range seek scratch allocation and repeated bound encoding, and tests full signed-int64 endpoints without changing the persistent format or introducing a selectivity heuristic.
 - [Stage974 — DBLM Numeric Index Planner Observability](stage974-dblm-numeric-index-planner-observability.md): exposes numeric-vs-dictionary Key Tags range planning and posting/candidate counters in `explainAnalyze()`, and corrects BETWEEN dispatch to the READY numeric B-tree path.
+
+- [Stage975 — DBLM Numeric B-tree + JSON Cursor Intersection](stage975-dblm-numeric-json-cursor-intersection.md): uses the READY numeric Key Tags B-tree as a bounded, sorted/deduplicated candidate source for direct JSON equality-cursor intersection, retaining dictionary fallbacks and accurate telemetry.
+
+- [Stage976 — DBLM Numeric B-tree for Multi-Atom JSON Cursor Intersections](stage976-dblm-numeric-multi-atom-json-intersection.md): uses one READY numeric range atom to drive JSON cursor probes for a positive multi-atom Key Tags AND expression, with full-AST rechecks and dictionary-stream fallback.
+
+- [Stage977 — DBLM Numeric B-tree for Multiple Range Predicates](stage977-dblm-numeric-multiple-range-intersection.md): uses one positive numeric range as the candidate source for multi-range AND + JSON cursor plans and rechecks every additional range through the full Key Tags AST.
+
+- [Stage978 — DBLM Numeric B-tree Most-Selective Range Driver](stage978-dblm-numeric-most-selective-range-driver.md): compares bounded posting cardinalities in the same LMDB snapshot and selects the smallest numeric range as the candidate driver for multi-range AND + JSON cursor plans.
+
+- [Stage979 — DBLM Native + FLEditor WASM Strategy Benchmark Suite](stage979-dblm-cross-platform-perf-suite.md): adds perf-category case #202, isolated cross-platform execution of shared FlatL sources, median/P95 query timing, separate index-build timing, planner telemetry, and result/strategy comparisons.

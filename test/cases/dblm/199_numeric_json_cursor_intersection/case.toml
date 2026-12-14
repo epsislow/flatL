@@ -1,0 +1,9 @@
+suite = "dblm"
+mods = "dblm"
+id = 199
+desc = "numeric Key Tags B-tree intersects READY JSON equality cursors with multi-value deduplication"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/numeric_json_cursor && mkdir -p {tmp}/numeric_json_cursor && cd {tmp}/numeric_json_cursor && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-json-cursor-intersection-ok"
+use native dblm

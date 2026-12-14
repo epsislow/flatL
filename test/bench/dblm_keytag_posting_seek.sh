@@ -29,12 +29,18 @@ use native list
   for($ROWS, i, '#insert')
   dblm.commit(tx)
   dblm.set(db, 'z/group:common/marker:target', '{"status":"ready"}')
+  build_start = clock.now_us()
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
   dblm.keyTagRebuildStart(db)
   state = dblm.keyTagRebuildStep(db, $((ROWS + 100)))
   state.state == 'READY'
+  build_finish = clock.now_us()
+  build_us = math.calc('build_finish - build_start')
+  build_text = str.from_num(build_us, 0)
+  io.outln(str.concat('DBLM-BUILD|keytags_json_us=', build_text))
   tags = 'group = "common" AND marker = "target"'
+  for(2, r, '#warm_query')
   total_us = 0
   for($ROUNDS, r, '#measure_query')
   average_us = math.calc('total_us / $ROUNDS')
@@ -51,6 +57,10 @@ use native list
   io.outln(str.concat('DBLM-KEYTAG-SEEK posting_keys_read=', reads_text))
   dblm.close(db)
   OK
+#warm_query
+  warmed = dblm.find(db, tags, '\$.status = "ready"', 10, 0)
+  list.len(warmed) == 1
+  next
 #measure_query
   start = clock.now_us()
   found = dblm.find(db, tags, '\$.status = "ready"', 10, 0)
@@ -58,6 +68,11 @@ use native list
   list.len(found) == 1
   elapsed = math.calc('finish - start')
   total_us = math.calc('total_us + elapsed')
+  round_text = str.from_num(r, 0)
+  elapsed_text = str.from_num(elapsed, 0)
+  sample_line = str.concat('DBLM-SAMPLE|keytag_posting_seek|', round_text, '|')
+  sample_line = str.concat(sample_line, elapsed_text)
+  io.outln(sample_line)
   next
 #insert
   index_text = str.from_num(i, 0)
@@ -66,4 +81,4 @@ use native list
   next
 FL
 "$ROOT/bin/flc" -o "$TMP/seek.fb" "$TMP/seek.fl"
-(cd "$TMP" && "$ROOT/bin/flvm" seek.fb)
+sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$TMP/seek.fb" "$TMP/seek.fl" "$TMP/run_seek"

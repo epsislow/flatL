@@ -23,42 +23,46 @@ mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
 run_selectivity() {
-    pct=$1
-    hits=$((ROWS * pct / 100))
+    permille=$1
+    hits=$((ROWS * permille / 1000))
     [ "$hits" -gt 0 ] || hits=1
+    case "$permille" in 1) pct=0.1 ;; 10) pct=1 ;; 100) pct=10 ;; 490) pct=49 ;; 500) pct=50 ;; 510) pct=51 ;; 900) pct=90 ;; *) echo "unsupported selectivity: $permille" >&2; exit 2 ;; esac
+    misses=$((ROWS - hits))
     src="$TMP/selectivity_${pct}.fl"
     fb="$TMP/selectivity_${pct}.fb"
     db="planner_scan_${pct}.lmdb"
-    {
-        echo 'use native dblm'
-        echo 'use native math'
-        echo '#main'
-        printf "  db = dblm.open('%s', {mapSize: %s})\n  jump #load_000\n" "$db" "$MAP_SIZE"
-        blocks=$(((ROWS + 49) / 50))
-        block=0
-        while [ "$block" -lt "$blocks" ]; do
-            printf '#load_%03d\n' "$block"
-            first=$((block * 50))
-            last=$((first + 50))
-            [ "$last" -gt "$ROWS" ] && last=$ROWS
-            i=$first
-            while [ "$i" -lt "$last" ]; do
-                if [ "$i" -lt "$hits" ]; then v=hit; else v=miss; fi
-                printf "  dblm.set(db, 'k%07d', '{\"status\":\"%s\",\"zone\":\"%s\",\"mirror\":\"%s\",\"mirror_zone\":\"%s\"}')\n" \
-                    "$i" "$v" "$v" "$v" "$v"
-                i=$((i + 1))
-            done
-            if [ "$last" -lt "$ROWS" ]; then printf '  jump #load_%03d\n' "$((block + 1))"; else echo '  jump #measure'; fi
-            block=$((block + 1))
-        done
-        cat <<FL
+    cat > "$src" <<FL
+use native dblm
+use native math
+#main
+  db = dblm.open('$db', {mapSize: $MAP_SIZE})
+  for($hits, i, '#insert_hit')
+  for($misses, i, '#insert_miss')
+  jump #measure
+#insert_hit
+  idx = str.from_num(i, 0)
+  key = str.concat('hit-', idx)
+  dblm.set(db, key, '{"status":"hit","zone":"hit","mirror":"hit","mirror_zone":"hit"}')
+  next
+#insert_miss
+  idx = str.from_num(i, 0)
+  key = str.concat('miss-', idx)
+  dblm.set(db, key, '{"status":"miss","zone":"miss","mirror":"miss","mirror_zone":"miss"}')
+  next
 #measure
+  build_start = clock.now_us()
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
   dblm.indexDefine(db, 'by_zone', 'zone')
   dblm.indexBuild(db, 'by_zone')
-  for($ROUNDS, round, '#warm_indexed')
-  for($ROUNDS, round, '#warm_scan')
+  build_finish = clock.now_us()
+  build_us = math.calc('build_finish - build_start')
+  build_text = str.from_num(build_us, 0)
+  io.outln(str.concat('DBLM-BUILD|json_indexes_us=', build_text))
+  for($ROUNDS, r, '#warm_indexed')
+  for($ROUNDS, r, '#warm_scan')
+  for($ROUNDS, r, '#measure_indexed')
+  for($ROUNDS, r, '#measure_scan')
   indexed = dblm.explainAnalyze(db, '*', '\$.status = "hit" and \$.zone = "hit"')
   scanned = dblm.explainAnalyze(db, '*', '\$.mirror = "hit" and \$.mirror_zone = "hit"')
   indexed_count = dblm.count(db, '*', '\$.status = "hit" and \$.zone = "hit"')
@@ -76,8 +80,6 @@ run_selectivity() {
   io.outln(indexed_count)
   io.outln('primary_count_matched')
   io.outln(primary_count)
-  # Equality between two wrong results is not a valid benchmark. Verify each
-  # execution path independently against the known generated hit count.
   indexed.actualCount == $hits
   scanned.actualCount == $hits
   indexed.execution.recordsMatched == $hits
@@ -85,7 +87,7 @@ run_selectivity() {
   indexed_count == $hits
   primary_count == $hits
   indexed.actualCount == scanned.actualCount
-  indexed.plan == 'linear_index_plan'
+  indexed.plan == 'cursor_streaming_intersection'
   scanned.plan == 'primary_scan'
   dblm.close(db)
   OK
@@ -95,11 +97,34 @@ run_selectivity() {
 #warm_scan
   dblm.explainAnalyze(db, '*', '\$.mirror = "hit" and \$.mirror_zone = "hit"')
   next
+#measure_indexed
+  start = clock.now_us()
+  measured = dblm.count(db, '*', '\$.status = "hit" and \$.zone = "hit"')
+  finish = clock.now_us()
+  measured == $hits
+  elapsed = math.calc('finish - start')
+  round_text = str.from_num(r, 0)
+  elapsed_text = str.from_num(elapsed, 0)
+  sample_line = str.concat('DBLM-SAMPLE|json_indexed_sel_${pct}|', round_text, '|')
+  sample_line = str.concat(sample_line, elapsed_text)
+  io.outln(sample_line)
+  next
+#measure_scan
+  start = clock.now_us()
+  measured = dblm.count(db, '*', '\$.mirror = "hit" and \$.mirror_zone = "hit"')
+  finish = clock.now_us()
+  measured == $hits
+  elapsed = math.calc('finish - start')
+  round_text = str.from_num(r, 0)
+  elapsed_text = str.from_num(elapsed, 0)
+  sample_line = str.concat('DBLM-SAMPLE|primary_scan_sel_${pct}|', round_text, '|')
+  sample_line = str.concat(sample_line, elapsed_text)
+  io.outln(sample_line)
+  next
 FL
-    } > "$src"
     "$FLC" -o "$fb" "$src"
-    (cd "$TMP" && "$FLVM" "$fb")
+    sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$fb" "$src" "$TMP/run_${pct}"
 }
 
 printf 'DBLM planner vs primary scan: rows=%s rounds=%s mapSize=%s\n' "$ROWS" "$ROUNDS" "$MAP_SIZE"
-for pct in 1 10 49 50 51 90; do run_selectivity "$pct"; done
+for permille in 1 10 100 490 500 510 900; do run_selectivity "$permille"; done

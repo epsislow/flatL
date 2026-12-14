@@ -1,0 +1,86 @@
+use native dblm
+#main
+  ready = dblm.open('ready', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(ready, 'a/stock=10/stock=20/cost=100/status=1', '{"group":"yes"}')
+  dblm.set(ready, 'b/stock=20/cost=200/status=1', '{"group":"yes"}')
+  dblm.set(ready, 'c/stock=30/cost=300/status=0', '{"group":"yes"}')
+  dblm.set(ready, 'd/stock=20/cost=200/status=1', '{"group":"no"}')
+  dblm.keyTagRebuildStart(ready)
+  key_status = dblm.keyTagRebuildStep(ready, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(ready)
+  numeric_status = dblm.numericIndexBuildStep(ready, 100)
+  numeric_status.state == 'READY'
+  dblm.indexDefine(ready, 'by_group_200', 'group')
+  dblm.indexBuild(ready, 'by_group_200')
+
+  report = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock between 10 and 20 and status = 1')
+  report.keyTags.strategy == 'numeric_btree_range'
+  report.keyTags.numericIndexUsed == true
+  report.keyTags.numericIndexState == 'READY'
+  report.keyTags.fallbackReason == 'none'
+  report.keyTags.postingsRead == 4
+  report.keyTags.candidatesAfter == 2
+  report.actualCount == 2
+
+  greater = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock > 10 and status = 1')
+  greater.keyTags.strategy == 'numeric_btree_range'
+  greater.keyTags.numericIndexUsed == true
+  greater.keyTags.numericIndexState == 'READY'
+  greater.actualCount == 2
+
+  two_ranges = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock between 10 and 20 and stock > 10')
+  two_ranges.keyTags.strategy == 'numeric_btree_range'
+  two_ranges.keyTags.numericIndexUsed == true
+  two_ranges.keyTags.numericIndexState == 'READY'
+  two_ranges.keyTags.fallbackReason == 'none'
+  two_ranges.actualCount == 2
+
+  cross_field_ranges = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock between 10 and 20 and cost >= 100 and cost < 201')
+  cross_field_ranges.keyTags.strategy == 'numeric_btree_range'
+  cross_field_ranges.keyTags.numericIndexUsed == true
+  cross_field_ranges.keyTags.numericIndexState == 'READY'
+  cross_field_ranges.keyTags.fallbackReason == 'none'
+  cross_field_ranges.actualCount == 2
+
+  overflow = dblm.open('overflow', {keyTagMode: 1, numericKeyIndex: 1, queryMaxCandidates: 6})
+  dblm.set(overflow, 'a/stock=10/stock=20/cost=100/status=1', '{"group":"yes"}')
+  dblm.set(overflow, 'b/stock=20/cost=200/status=1', '{"group":"yes"}')
+  dblm.set(overflow, 'c/stock=30/cost=300/status=0', '{"group":"yes"}')
+  dblm.set(overflow, 'd/stock=20/cost=200/status=1', '{"group":"no"}')
+  dblm.keyTagRebuildStart(overflow)
+  key_status = dblm.keyTagRebuildStep(overflow, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(overflow)
+  numeric_status = dblm.numericIndexBuildStep(overflow, 100)
+  numeric_status.state == 'READY'
+  dblm.indexDefine(overflow, 'by_group_200', 'group')
+  dblm.indexBuild(overflow, 'by_group_200')
+  overflow_report = dblm.explainAnalyze(overflow, '*', '$.group = "yes"', 'stock between 10 and 20 and status = 1')
+  overflow_report.keyTags.strategy == 'keytag_posting_stream'
+  overflow_report.keyTags.numericIndexUsed == false
+  overflow_report.keyTags.numericIndexState == 'READY'
+  overflow_report.keyTags.fallbackReason == 'numeric_range_candidate_budget'
+  overflow_report.actualCount == 2
+
+  building = dblm.open('building', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(building, 'a/stock=10/status=1', '{"group":"yes"}')
+  dblm.set(building, 'b/stock=20/cost=200/status=1', '{"group":"yes"}')
+  dblm.keyTagRebuildStart(building)
+  key_status = dblm.keyTagRebuildStep(building, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(building)
+  dblm.indexDefine(building, 'by_group_200', 'group')
+  dblm.indexBuild(building, 'by_group_200')
+  fallback = dblm.explainAnalyze(building, '*', '$.group = "yes"', 'stock between 10 and 20 and status = 1')
+  fallback.keyTags.strategy == 'keytag_posting_stream'
+  fallback.keyTags.numericIndexUsed == false
+  fallback.keyTags.numericIndexState == 'BUILDING'
+  fallback.keyTags.fallbackReason == 'numeric_index_building'
+  fallback.actualCount == 2
+
+  dblm.close(ready)
+  dblm.close(overflow)
+  dblm.close(building)
+  io.outln('dblm-numeric-multi-atom-json-intersection-ok')
+  OK

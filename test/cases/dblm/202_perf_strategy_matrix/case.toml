@@ -1,0 +1,9 @@
+suite = "dblm"
+id = 202
+categ = "perf"
+desc = "DBLM strategy matrix across Native and optional FLEditor WASM: primary scan, JSON indexes, Key Tags dictionary/hash/posting paths, numeric B-tree and mixed intersections"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_strategy_suite.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-PERF-SUITE-DONE"
+show_output = true

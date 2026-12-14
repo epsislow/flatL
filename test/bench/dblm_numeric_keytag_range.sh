@@ -20,9 +20,10 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
 run_mode() {
   numeric=$1
-  pct=$2
-  hits=$((ROWS * pct / 100))
+  permille=$2
+  hits=$((ROWS * permille / 1000))
   [ "$hits" -gt 0 ] || hits=1
+  case "$permille" in 1) pct=0.1 ;; 10) pct=1 ;; 100) pct=10 ;; 500) pct=50 ;; 900) pct=90 ;; *) echo "unsupported selectivity: $permille" >&2; exit 2 ;; esac
   upper=$((hits - 1))
   src="$TMP/numeric_${numeric}_${pct}.fl"
   fb="$TMP/numeric_${numeric}_${pct}.fb"
@@ -34,6 +35,7 @@ run_mode() {
     echo '  tx = dblm.begin(db, '\''write'\'')'
     echo "  for($ROWS, i, '#insert')"
     echo '  dblm.commit(tx)'
+    echo '  build_start = clock.now_us()'
     echo '  dblm.keyTagRebuildStart(db)'
     echo '  key_status = dblm.keyTagRebuildStep(db, 1000000)'
     echo "  key_status.state == 'READY'"
@@ -42,10 +44,22 @@ run_mode() {
       echo '  numeric_status = dblm.numericIndexBuildStep(db, 1000000)'
       echo "  numeric_status.state == 'READY'"
     fi
+    echo '  build_finish = clock.now_us()'
+    echo "  build_us = math.calc('build_finish - build_start')"
+    echo '  build_text = str.from_num(build_us, 0)'
+    echo "  io.outln(str.concat('DBLM-BUILD|mode=$numeric|keytags_numeric_us=', build_text))"
     printf "  query = 'stock between 0 and %s'\n" "$upper"
     echo "  analysis = dblm.explainAnalyze(db, '*', '$.kind = \"record\"', query)"
     echo "  analysis.actualCount == $hits"
-    echo '  io.outln(analysis.plan)'
+    if [ "$numeric" = 1 ]; then
+      echo "  analysis.keyTags.numericIndexUsed == true"
+      echo "  analysis.keyTags.numericIndexState == 'READY'"
+      echo "  analysis.keyTags.strategy == 'numeric_btree_range'"
+    else
+      echo "  analysis.keyTags.numericIndexUsed == false"
+      echo "  analysis.keyTags.numericIndexState == 'DISABLED'"
+    fi
+    echo '  io.outln(analysis.keyTags.strategy)'
     echo '  io.outln(analysis.execution.recordsFetched)'
     echo '  io.outln(analysis.execution.recordsEvaluated)'
     echo "  for(2, r, '#warm')"
@@ -72,15 +86,20 @@ run_mode() {
     echo "  measured == $hits"
     echo "  elapsed = math.calc('finish - start')"
     echo "  total_us = math.calc('total_us + elapsed')"
+    echo '  round_text = str.from_num(r, 0)'
+    echo '  elapsed_text = str.from_num(elapsed, 0)'
+    echo "  sample_line = str.concat('DBLM-SAMPLE|numeric_${numeric}_sel_${pct}|', round_text, '|')"
+    echo '  sample_line = str.concat(sample_line, elapsed_text)'
+    echo '  io.outln(sample_line)' 
     echo '  next'
   } > "$src"
   "$ROOT/bin/flc" -o "$fb" "$src"
   mkdir -p "$TMP/run_${numeric}_${pct}"
-  (cd "$TMP/run_${numeric}_${pct}" && "$ROOT/bin/flvm" "$fb")
+  sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$fb" "$src" "$TMP/run_${numeric}_${pct}"
 }
 
 printf 'DBLM numeric Key Tags range benchmark: rows=%s rounds=%s mapSize=%s\n' "$ROWS" "$ROUNDS" "$MAP_SIZE"
-for pct in 1 10 50 90; do
-  run_mode 0 "$pct"
-  run_mode 1 "$pct"
+for permille in 1 10 100 500 900; do
+  run_mode 0 "$permille"
+  run_mode 1 "$permille"
 done

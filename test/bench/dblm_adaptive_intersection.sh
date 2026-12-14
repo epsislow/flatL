@@ -4,6 +4,7 @@
 set -eu
 ROOT="${1:?repo root}"
 ROWS="${FLAT_DBLM_BENCH_ROWS:-5000}"
+ROUNDS="${FLAT_DBLM_BENCH_ROUNDS:-5}"
 case "$ROWS" in ''|*[!0-9]*) echo "invalid FLAT_DBLM_BENCH_ROWS: $ROWS" >&2; exit 2;; esac
 [ "$ROWS" -ge 2000 ] || { echo 'FLAT_DBLM_BENCH_ROWS must be >= 2000' >&2; exit 2; }
 FLC="$ROOT/bin/flc"
@@ -21,9 +22,9 @@ run_scenario() {
     src="$TMP/$scenario.fl"
     fb="$TMP/$scenario.fb"
     case "$scenario" in
-        uniform) query='$.group = "g0" and $.active = true and $.region = "r0"' ;;
-        dense) query='$.group = "common" and $.active = true and $.region = "zone"' ;;
-        skewed) query='$.group = "base" and $.active = true and $.region = "target"' ;;
+        uniform) query='$.group = "g0" and $.active = true and $.region = "r0"'; expected=$(((ROWS + 3) / 4)) ;;
+        dense) query='$.group = "common" and $.active = true and $.region = "zone"'; expected=$((ROWS - (ROWS + 9) / 10)) ;;
+        skewed) query='$.group = "base" and $.active = true and $.region = "target"'; expected=$RARE ;;
     esac
     {
         echo 'use native dblm'
@@ -62,29 +63,43 @@ run_scenario() {
         done
         cat <<FL
 #indexes
+  build_start = clock.now_us()
   dblm.indexDefine(db, 'by_group', 'group')
   dblm.indexBuild(db, 'by_group')
   dblm.indexDefine(db, 'by_active', 'active')
   dblm.indexBuild(db, 'by_active')
   dblm.indexDefine(db, 'by_region', 'region')
   dblm.indexBuild(db, 'by_region')
-  started = clock.now_us()
-  for(5, i, '#bench_step')
-  finished = clock.now_us()
-  elapsed_us = math.calc('finished - started')
+  build_finish = clock.now_us()
+  build_us = math.calc('build_finish - build_start')
+  build_text = str.from_num(build_us, 0)
+  io.outln(str.concat('DBLM-BUILD|json_indexes_us=', build_text))
+  for(2, r, '#warm_step')
+  for($ROUNDS, r, '#bench_step')
   result_count = dblm.count(db, '*', '$query')
   io.outln('$scenario')
   io.outln(result_count)
-  io.outln(elapsed_us)
   dblm.close(db)
   OK
-#bench_step
+#warm_step
   dblm.count(db, '*', '$query')
+  next
+#bench_step
+  started = clock.now_us()
+  measured = dblm.count(db, '*', '$query')
+  finished = clock.now_us()
+  measured == $expected
+  elapsed_us = math.calc('finished - started')
+  round_text = str.from_num(r, 0)
+  elapsed_text = str.from_num(elapsed_us, 0)
+  sample_line = str.concat('DBLM-SAMPLE|adaptive_${scenario}|', round_text, '|')
+  sample_line = str.concat(sample_line, elapsed_text)
+  io.outln(sample_line)
   next
 FL
     } > "$src"
     "$FLC" -o "$fb" "$src"
-    (cd "$TMP" && "$FLVM" "$fb")
+    sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$fb" "$src" "$TMP/run_${scenario}"
 }
 
 run_scenario uniform

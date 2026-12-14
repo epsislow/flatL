@@ -72,4 +72,4 @@ use native math
   next
 FL
 "$ROOT/bin/flc" -o "$TMP/bulk.fb" "$TMP/bulk.fl"
-(cd "$TMP" && "$ROOT/bin/flvm" bulk.fb)
+sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$TMP/bulk.fb" "$TMP/bulk.fl" "$TMP/run_bulk"

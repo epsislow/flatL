@@ -1,0 +1,9 @@
+suite = "dblm"
+mods = "dblm"
+id = 200
+desc = "numeric Key Tags B-tree drives multi-atom AND plus JSON equality cursor intersection"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/numeric_multi_atom && mkdir -p {tmp}/numeric_multi_atom && cd {tmp}/numeric_multi_atom && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-multi-atom-json-intersection-ok"
+use native dblm

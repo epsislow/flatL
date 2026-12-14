@@ -3203,3 +3203,28 @@ Benchmark the numeric Key Tags B-tree against dictionary range scans with equiva
 ## Stage974 — DBLM Numeric Index Planner Observability
 
 Extend `explainAnalyze()` with explicit Key Tags strategy, numeric-index state/use, posting-read counts, candidate counts before/after deduplication, and precise fallback reasons. Correct the numeric planner dispatch so inclusive `between` also reaches the READY numeric B-tree path. Preserve the existing query semantics and persistent format. See [Stage974 plan](stage974-dblm-numeric-index-planner-observability.md).
+
+
+## Stage975 — DBLM Numeric B-tree + JSON Cursor Intersection
+
+Use the READY numeric Key Tags B-tree as the candidate source for a single integer range/BETWEEN atom when intersecting with READY JSON equality cursors. Because numeric postings are ordered by value rather than primary key, collect them under a bounded budget, sort/deduplicate primary keys, and probe JSON cursors in the same LMDB snapshot. Preserve dictionary-stream fallbacks for unavailable numeric indexes and current multi-atom execution. See [Stage975 plan](stage975-dblm-numeric-json-cursor-intersection.md).
+
+
+## Stage976 — DBLM Numeric B-tree for Multi-Atom JSON Cursor Intersections
+
+Extend the direct Key Tags/JSON equality-cursor path to use a READY numeric B-tree range as the candidate source for exactly one positive numeric range atom inside a multi-atom AND expression. Re-evaluate the complete Key Tags AST for every candidate, preserve same-snapshot JSON probes, and fall back to dictionary posting streams when the numeric index is unavailable or the bounded candidate buffer overflows. See [Stage976 plan](stage976-dblm-numeric-multi-atom-json-intersection.md).
+
+
+## Stage977 — DBLM Numeric B-tree for Multiple Range Predicates
+
+Extend the direct Key Tags/JSON equality-cursor path to use one READY numeric B-tree range as the candidate source when a positive AND expression contains multiple numeric range predicates. Recheck the complete Key Tags AST for every candidate rather than merging independently value-ordered posting streams; preserve bounded-memory dictionary fallback. See [Stage977 plan](stage977-dblm-numeric-multiple-range-intersection.md).
+
+
+## Stage978 — DBLM Numeric B-tree Most-Selective Range Driver
+
+For a multi-range Key Tags AND + JSON equality-cursor plan, compare numeric posting cardinalities in the same LMDB snapshot and use the smallest measured range as the bounded candidate driver. Bound each estimate by the best count already seen and the candidate budget; keep deterministic first-atom tie-breaking, full-AST rechecks, and dictionary fallback. Expose estimate reads through `postingsRead`. See [Stage978 plan](stage978-dblm-numeric-most-selective-range-driver.md).
+
+
+## Stage979 — DBLM Native + FLEditor WASM Strategy Benchmark Suite
+
+Add perf-category case #202 under `test/cases/dblm/` and a shared runner that executes identical generated FlatL benchmark sources on Native and FLEditor WASM in isolated LMDB environments. Cover primary scan/JSON index, Key Tags dictionary/hash/posting paths, numeric B-tree, JSON/Key Tags intersections, dictionary and candidate-budget fallbacks, and uniform/dense/skewed distributions. Report warm-up-separated median/P95 query timings, separate index-build time, and `explainAnalyze()` planner counters including temporary candidate bytes. See [Stage979 plan](stage979-dblm-cross-platform-perf-suite.md).

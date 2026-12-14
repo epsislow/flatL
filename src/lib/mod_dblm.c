@@ -2432,12 +2432,13 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
     int leaf_slots[FLAT_DBLM_MAX_INDEXES];
     FlatDblmIndexScan scans[FLAT_DBLM_MAX_INDEXES];
     size_t def_count = 0, leaf_count = 0, i;
+    size_t cursor_max_candidates = max_candidates, cursor_max_bytes = max_bytes;
     int root_slot = -1, rc = 0, code = 0;
     uint64_t emitted = 0, direct_tag_reads = 0, direct_unique = 0, direct_index_probes = 0;
     DblmKeyTagCursorFilter filter;
     FlatDblmKeyTagAtom atom_specs[FLAT_DBLM_MAX_INDEXES];
     size_t atom_count = 0;
-    int atom_kind = -1, compare = 0;
+    int atom_kind = -1, compare = 0, numeric_index_state = -1;
     int64_t integer_value = 0, integer_upper = 0;
     const char *string_value = NULL;
     char err[128] = {0};
@@ -2472,6 +2473,39 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
         atom_kind = 3; string_value = atom->string_value;
     }
     if (atom_kind < 0 && atom_kind != -2) return 0;
+    /* The numeric cursor's value-ordered posting buffer and the candidate
+     * result set coexist only when the numeric index is READY. Split the
+     * caller's budget between them in that case; dictionary fallback keeps
+     * the full budget. The state probe reuses the caller's transaction. */
+    if ((atom_kind == 2 && ((compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) || compare == 6)) ||
+        atom_kind == -2) {
+        int has_numeric_range = atom_kind == 2;
+        char state_err[128] = {0};
+        int state_code = 0;
+        if (atom_kind == -2) {
+            size_t numeric_ranges = 0, ai;
+            for (ai = 0; ai < atom_count; ++ai) {
+                if (atom_specs[ai].kind == 2 &&
+                    ((atom_specs[ai].compare >= FLAT_DBLM_KQ_GT && atom_specs[ai].compare <= FLAT_DBLM_KQ_LE) ||
+                     atom_specs[ai].compare == 6)) numeric_ranges++;
+            }
+            has_numeric_range = numeric_ranges > 0;
+        }
+        if (has_numeric_range) {
+            if (flat_dblm_numeric_keytag_index_state(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    &numeric_index_state, state_err, sizeof(state_err), &state_code) != 0) {
+                snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%.63s",
+                         state_err[0] ? state_err : "dblm.numericKeyTag.state.failed");
+                return -1;
+            }
+            result->numeric_range_state = numeric_index_state;
+            if (numeric_index_state == FLAT_DBLM_NUMERIC_LOOKUP_READY) {
+                if (max_candidates < 2u || max_bytes < 2u) return 0;
+                cursor_max_candidates = max_candidates / 2u;
+                cursor_max_bytes = max_bytes / 2u;
+            }
+        }
+    }
     if (flat_dblm_index_list(ctx->dblm, tx_id, dblm_task_id(ctx), defs,
             FLAT_DBLM_MAX_INDEXES, &def_count, ctx->panic_detail,
             sizeof(ctx->panic_detail), &code) != 0) return -1;
@@ -2487,22 +2521,28 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
         scans[i].path = op->path; scans[i].path_len = strlen(op->path);
         scans[i].index_key = op->index_key; scans[i].index_key_len = op->index_key_len;
     }
-    result->max_candidates = max_candidates;
-    result->max_bytes = max_bytes;
+    result->max_candidates = cursor_max_candidates;
+    result->max_bytes = cursor_max_bytes;
     result->collect = 1;
     filter.result = result; filter.query = key_query; filter.ctx = ctx;
     if (atom_kind == -2)
         rc = flat_dblm_keytag_intersect_indexes_atoms(ctx->dblm,tx_id,dblm_task_id(ctx),
                 atom_specs,atom_count,scans,leaf_count,dblm_query_keytag_cursor_filter_callback,
                 &filter,&emitted,&direct_tag_reads,&direct_unique,&direct_index_probes,
+                cursor_max_candidates,cursor_max_bytes,&result->numeric_range_state,
+                &result->numeric_range_used,&result->stream_temporary_bytes,
                 err,sizeof(err),&code);
     else
         rc = flat_dblm_keytag_intersect_indexes_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
                 atom->field, atom_kind, compare, integer_value, integer_upper, string_value,
                 scans, leaf_count, dblm_query_keytag_cursor_filter_callback, &filter, &emitted,
                 &direct_tag_reads, &direct_unique, &direct_index_probes,
+                cursor_max_candidates, cursor_max_bytes, &result->numeric_range_state,
+                &result->numeric_range_used, &result->stream_temporary_bytes,
                 err, sizeof(err), &code);
     result->collect = 0;
+    if (atom_kind == -2 && result->numeric_range_state == FLAT_DBLM_NUMERIC_LOOKUP_READY &&
+        !result->numeric_range_used) result->numeric_range_fallback = 1;
     if (result->failed) {
         dblm_query_candidates_free(result);
         ctx->panic_detail[0] = '\0';
@@ -2520,7 +2560,15 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
     result->stream_index_probes = direct_index_probes;
     result->stream_candidates_before = (size_t)direct_unique;
     result->stream_candidates_after = result->count;
-    result->stream_temporary_bytes = 0;
+    if (result->numeric_range_used) {
+        size_t candidate_bytes = dblm_query_candidate_bytes(result);
+        if (candidate_bytes == SIZE_MAX || candidate_bytes > max_bytes ||
+            result->stream_temporary_bytes > max_bytes - candidate_bytes) {
+            dblm_query_candidates_free(result);
+            rc = 0; goto done;
+        }
+        result->stream_temporary_bytes += candidate_bytes;
+    } else result->stream_temporary_bytes = 0;
     if (tag_reads) *tag_reads = direct_tag_reads;
     if (index_probes) *index_probes = direct_index_probes;
     rc = 1;
@@ -4436,11 +4484,12 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
         else flat_value_retain(ctx->coll, ctx->pool, &execution_value);
     }
     if (!failed) {
-        char keytag_keys[7][FLAT_OBJ_KEY_MAX + 1] = {
+        char keytag_keys[8][FLAT_OBJ_KEY_MAX + 1] = {
             {"strategy"}, {"numericIndexUsed"}, {"numericIndexState"},
-            {"postingsRead"}, {"candidatesBefore"}, {"candidatesAfter"}, {"fallbackReason"}
+            {"postingsRead"}, {"candidatesBefore"}, {"candidatesAfter"},
+            {"fallbackReason"}, {"temporaryBytes"}
         };
-        FlatValue kv[7];
+        FlatValue kv[8];
         const char *strategy = "not_applicable";
         const char *state_name = "NOT_APPLICABLE";
         const char *fallback_reason = "not_applicable";
@@ -4458,7 +4507,8 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             if (keytag_candidates.numeric_range_used) {
                 strategy = "numeric_btree_range";
                 fallback_reason = "none";
-            } else if (keytag_candidates.numeric_range_fallback) {
+            } else if (keytag_candidates.numeric_range_fallback &&
+                       !(keytag_selected == 2 && mixed_intersection_strategy >= 3)) {
                 strategy = "keytag_dictionary_scan";
                 fallback_reason = numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED ? "numeric_index_disabled" :
                     numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND ? "numeric_index_not_built" :
@@ -4467,7 +4517,9 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
                     "numeric_index_unavailable";
             } else if (keytag_selected == 2 && mixed_intersection_strategy >= 3) {
                 strategy = "keytag_posting_stream";
-                fallback_reason = numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED ? "numeric_index_disabled" :
+                fallback_reason = keytag_candidates.numeric_range_fallback && numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_READY
+                    ? "numeric_range_candidate_budget" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED ? "numeric_index_disabled" :
                     numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND ? "numeric_index_not_built" :
                     numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_BUILDING ? "numeric_index_building" :
                     numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_PAUSED ? "numeric_index_paused" :
@@ -4489,7 +4541,8 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             flat_value_set_number(&kv[4], (double)candidates_before) != 0 ||
             flat_value_set_number(&kv[5], (double)candidates_after) != 0 ||
             dblm_explain_set_text(ctx, &kv[6], fallback_reason) != 0 ||
-            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keytag_keys, kv, 7, &keytags_object_id) != 0 ||
+            flat_value_set_number(&kv[7], (double)keytag_candidates.stream_temporary_bytes) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keytag_keys, kv, 8, &keytags_object_id) != 0 ||
             flat_value_set_object(&keytags_value, keytags_object_id) != 0) failed = 1;
         else flat_value_retain(ctx->coll, ctx->pool, &keytags_value);
     }

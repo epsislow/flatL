@@ -60,4 +60,4 @@ use native list
   next
 FL
 "$ROOT/bin/flc" -o "$TMP/write.fb" "$TMP/write.fl"
-(cd "$TMP" && "$ROOT/bin/flvm" write.fb)
+sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$TMP/write.fb" "$TMP/write.fl" "$TMP/run_write"

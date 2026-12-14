@@ -4,8 +4,11 @@
 set -eu
 ROOT="${1:?repo root}"
 ROWS="${FLAT_DBLM_MATRIX_ROWS:-2048}"
+ROUNDS="${FLAT_DBLM_MATRIX_ROUNDS:-5}"
 case "$ROWS" in ''|*[!0-9]*) echo "invalid FLAT_DBLM_MATRIX_ROWS: $ROWS" >&2; exit 2;; esac
 [ "$ROWS" -ge 1024 ] || { echo 'FLAT_DBLM_MATRIX_ROWS must be >= 1024 to exercise sparse membership' >&2; exit 2; }
+case "$ROUNDS" in ''|*[!0-9]*) echo "invalid FLAT_DBLM_MATRIX_ROUNDS: $ROUNDS" >&2; exit 2;; esac
+[ "$ROUNDS" -ge 3 ] && [ "$ROUNDS" -le 50 ] || { echo 'FLAT_DBLM_MATRIX_ROUNDS must be 3..50' >&2; exit 2; }
 [ -f "$ROOT/bin/libflat_math.so" ] || make -C "$ROOT" bin/libflat_math.so
 TMP="${TMPDIR:-/tmp}/flatl_dblm_matrix_$$"
 mkdir -p "$TMP"
@@ -43,11 +46,16 @@ run_width() {
             fi
         done
         echo '#indexes'
+        echo '  build_start = clock.now_us()'
         j=0
         while [ "$j" -lt "$max_indexes" ]; do
             printf "  dblm.indexDefine(db, 'by_p%d', 'p%d')\n  dblm.indexBuild(db, 'by_p%d')\n" "$j" "$j" "$j"
             j=$((j + 1))
         done
+        echo '  build_finish = clock.now_us()'
+        echo "  build_us = math.calc('build_finish - build_start')"
+        echo '  build_text = str.from_num(build_us, 0)'
+        echo "  io.outln(str.concat('DBLM-BUILD|${name}_json_indexes_us=', build_text))"
         for width in 2 4 8; do
             [ "$width" -le "$max_indexes" ] || continue
             query=''
@@ -57,14 +65,14 @@ run_width() {
                 query="${query}\$.p${j} = \"hit\""
                 j=$((j + 1))
             done
+            if [ "$width" -eq 2 ]; then expected=$half; expected=$((expected / 5)); else expected=3; fi
             cat <<FL
-  started = clock.now_us()
-  for(5, i, '#bench_${width}')
-  finished = clock.now_us()
-  elapsed = math.calc('finished - started')
+  for(2, r, '#warm_${width}')
+  for($ROUNDS, r, '#measure_${width}')
   io.outln('$name indexes=$width')
-  io.outln(dblm.count(db, '*', '$query'))
-  io.outln(elapsed)
+  count = dblm.count(db, '*', '$query')
+  count == $expected
+  io.outln(count)
 FL
         done
         echo '  dblm.close(db)'
@@ -78,15 +86,28 @@ FL
                 query="${query}\$.p${j} = \"hit\""
                 j=$((j + 1))
             done
+            if [ "$width" -eq 2 ]; then expected=$half; expected=$((expected / 5)); else expected=3; fi
             cat <<FL
-#bench_${width}
+#warm_${width}
   dblm.count(db, '*', '$query')
+  next
+#measure_${width}
+  start = clock.now_us()
+  measured = dblm.count(db, '*', '$query')
+  measured == $expected
+  finish = clock.now_us()
+  elapsed = math.calc('finish - start')
+  round_text = str.from_num(r, 0)
+  elapsed_text = str.from_num(elapsed, 0)
+  sample_line = str.concat('DBLM-SAMPLE|${name}_indexes_${width}|', round_text, '|')
+  sample_line = str.concat(sample_line, elapsed_text)
+  io.outln(sample_line)
   next
 FL
         done
     } > "$src"
     "$ROOT/bin/flc" -o "$fb" "$src"
-    (cd "$TMP" && "$ROOT/bin/flvm" "$fb")
+    sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$fb" "$src" "$TMP/run_${name}"
 }
 
 run_width 8 short "$ROWS"

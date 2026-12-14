@@ -495,7 +495,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
+.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-dblm-perf-cross-platform test-flatl fixtures tools flvm flc flatl mkfb fbdump run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -594,6 +594,7 @@ help:
 	@echo "  make test-all     all + run_tests --categ=all"
 	@echo "  make test-bench   all + run_tests --categ=bench"
 	@echo "  make test-perf    all + run_tests --each --categ=perf (informational performance baselines)"
+	@echo "  make test-dblm-perf-cross-platform  DBLM strategy suite on Native + FLEditor WASM (emcc + Node)"
 	@echo "  make test-flatl     all + run_tests --flatl --categ=default"
 	@echo "  bin/run_tests -h  filters, -v, -e, -t, -b, -c, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
 	@echo "  bin/run_tests remote_tunnel --categ=integ_nat -v -e"
@@ -903,8 +904,16 @@ test-bench: all
 
 test-perf: all
 	@$(call announce,test: categ=perf)
-	./$(BINDIR)/run_tests$(EXEEXT) --each --categ=perf
+	FLAT_DBLM_PERF_NODE="$(FLEDITOR_TEST_NODE)" ./$(BINDIR)/run_tests$(EXEEXT) --each --categ=perf
 	@$(call done_msg,test-perf)
+
+test-dblm-perf-cross-platform: all fleditor-wasm
+	@$(call announce,DBLM perf: Native + FLEditor WASM)
+	FLAT_DBLM_PERF_WASM=1 FLAT_DBLM_PERF_NODE="$(FLEDITOR_TEST_NODE)" \
+		FLAT_DBLM_PERF_ROWS="$(if $(FLAT_DBLM_PERF_ROWS),$(FLAT_DBLM_PERF_ROWS),2000)" \
+		FLAT_DBLM_PERF_ROUNDS="$(if $(FLAT_DBLM_PERF_ROUNDS),$(FLAT_DBLM_PERF_ROUNDS),3)" \
+		sh test/bench/dblm_strategy_suite.sh "$(CURDIR)"
+	@$(call done_msg,test-dblm-perf-cross-platform)
 
 test-flatl: all
 	@$(call announce,test: flatl categ=default)

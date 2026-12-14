@@ -59,4 +59,4 @@ FL
 FL
 } > "$TMP/multi.fl"
 "$ROOT/bin/flc" -o "$TMP/multi.fb" "$TMP/multi.fl"
-(cd "$TMP" && "$ROOT/bin/flvm" multi.fb)
+sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$TMP/multi.fb" "$TMP/multi.fl" "$TMP/run_multi"

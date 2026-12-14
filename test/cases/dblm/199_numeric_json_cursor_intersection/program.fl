@@ -1,0 +1,61 @@
+use native dblm
+#main
+  db = dblm.open('numeric_json_cursor', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'a/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(db, 'b/stock=20', '{"group":"yes"}')
+  dblm.set(db, 'c/stock=30', '{"group":"yes"}')
+  dblm.set(db, 'd/stock=20', '{"group":"no"}')
+  dblm.keyTagRebuildStart(db)
+  key_status = dblm.keyTagRebuildStep(db, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(db)
+  numeric_status = dblm.numericIndexBuildStep(db, 100)
+  numeric_status.state == 'READY'
+  dblm.indexDefine(db, 'by_group_199', 'group')
+  dblm.indexBuild(db, 'by_group_199')
+
+  between = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'stock between 10 and 20')
+  between.keyTags.strategy == 'numeric_btree_range'
+  between.keyTags.numericIndexUsed == true
+  between.keyTags.numericIndexState == 'READY'
+  between.keyTags.fallbackReason == 'none'
+  between.keyTags.postingsRead == 4
+  between.keyTags.candidatesBefore == 4
+  between.keyTags.candidatesAfter == 2
+  between.actualCount == 2
+
+  greater = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'stock > 10')
+  greater.keyTags.strategy == 'numeric_btree_range'
+  greater.keyTags.numericIndexUsed == true
+  greater.keyTags.postingsRead == 4
+  greater.keyTags.candidatesBefore == 4
+  greater.keyTags.candidatesAfter == 3
+  greater.actualCount == 3
+
+  less = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'stock < 20')
+  less.keyTags.strategy == 'numeric_btree_range'
+  less.keyTags.numericIndexUsed == true
+  less.keyTags.postingsRead == 1
+  less.keyTags.candidatesBefore == 1
+  less.keyTags.candidatesAfter == 1
+  less.actualCount == 1
+
+  greater_equal = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'stock >= 20')
+  greater_equal.keyTags.strategy == 'numeric_btree_range'
+  greater_equal.keyTags.numericIndexUsed == true
+  greater_equal.keyTags.postingsRead == 4
+  greater_equal.keyTags.candidatesBefore == 4
+  greater_equal.keyTags.candidatesAfter == 3
+  greater_equal.actualCount == 3
+
+  less_equal = dblm.explainAnalyze(db, '*', '$.group = "yes"', 'stock <= 20')
+  less_equal.keyTags.strategy == 'numeric_btree_range'
+  less_equal.keyTags.numericIndexUsed == true
+  less_equal.keyTags.postingsRead == 4
+  less_equal.keyTags.candidatesBefore == 4
+  less_equal.keyTags.candidatesAfter == 2
+  less_equal.actualCount == 2
+
+  dblm.close(db)
+  io.outln('dblm-numeric-json-cursor-intersection-ok')
+  OK

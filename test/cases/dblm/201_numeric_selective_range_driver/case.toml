@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 201
+desc = "numeric Key Tags multi-range planner selects the most restrictive B-tree driver"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/numeric_selective_driver && mkdir -p {tmp}/numeric_selective_driver && cd {tmp}/numeric_selective_driver && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-selective-range-driver-ok"

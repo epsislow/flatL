@@ -47,7 +47,7 @@ use native math
   next
 FL
 "$ROOT/bin/flc" -o "$TMP/scale.fb" "$TMP/scale.fl"
-(cd "$TMP" && "$ROOT/bin/flvm" scale.fb)
+sh "$ROOT/test/bench/run_flatl_benchmark.sh" "$ROOT" "$TMP/scale.fb" "$TMP/scale.fl" "$TMP/run_scale"
 exit 0
 fi
 cat > "$TMP/scale.fl" <<FL
