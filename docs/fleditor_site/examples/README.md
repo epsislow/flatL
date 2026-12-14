@@ -100,4 +100,4 @@ The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl
 
 This sample requires a FLEditor WASM build with `dblm=1`. DBLM uses LMDB in
 WASM, but LMDB environment directories are not currently persisted/exported as
-IndexedDB project assets; see `dblm/README.md` for the runtime-storage caveat.
+IndexedDB project assets; see `dblm/README.MD` for the runtime-storage caveat.
