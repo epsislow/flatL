@@ -1,0 +1,44 @@
+use native dblm
+#main
+  init = dblm.open('stage992_init')
+  dblm.close(init)
+  init2 = dblm.open('stage992_init')
+  dblm.close(init2)
+
+  defined = dblm.open('stage992_define')
+  dblm.indexDefine(defined, 'by_status', 'status')
+  dblm.close(defined)
+
+  built = dblm.open('stage992_build')
+  dblm.set(built, 'one', '{"status":"open"}')
+  dblm.indexDefine(built, 'by_status', 'status')
+  dblm.indexBuild(built, 'by_status')
+  dblm.close(built)
+  built2 = dblm.open('stage992_build')
+  dblm.indexBuild(built2, 'by_status')
+  dblm.close(built2)
+
+  rebuilt = dblm.open('stage992_rebuild')
+  dblm.set(rebuilt, 'one', '{"status":"open"}')
+  dblm.set(rebuilt, 'two', '{"status":"closed"}')
+  dblm.indexDefine(rebuilt, 'by_status', 'status')
+  dblm.indexBuild(rebuilt, 'by_status')
+  dblm.indexRebuild(rebuilt, 'by_status')
+  dblm.close(rebuilt)
+
+  dropped = dblm.open('stage992_drop')
+  dblm.set(dropped, 'one', '{"status":"open"}')
+  dblm.indexDefine(dropped, 'by_status', 'status')
+  dblm.indexBuild(dropped, 'by_status')
+  dblm.indexDrop(dropped, 'by_status')
+  dblm.close(dropped)
+
+  resetdb = dblm.open('stage992_reset')
+  dblm.set(resetdb, 'one', '{"status":"open"}')
+  dblm.indexDefine(resetdb, 'by_status', 'status')
+  dblm.indexBuild(resetdb, 'by_status')
+  dblm.reset(resetdb)
+  dblm.close(resetdb)
+
+  io.outln('dblm-catalog-generation-runtime-ok')
+  OK

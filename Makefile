@@ -3078,3 +3078,10 @@ test-dblm-cross-process-simultaneous-reset: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/211_cross_process_simultaneous_reset/cross_process_simultaneous_reset_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Stage991 test-only model for catalog epoch/generation cache consistency.
+.PHONY: test-dblm-catalog-generation-cache
+test-dblm-catalog-generation-cache:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iexternal/lmdb/liblmdb -o $(TEST_BIN) test/cases/dblm/212_catalog_generation_cache_tests/catalog_generation_cache_tests.c external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c $(LDFLAGS) -lm

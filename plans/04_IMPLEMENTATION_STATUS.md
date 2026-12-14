@@ -6495,3 +6495,70 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   injected failures, Windows, WASM, sanitizers, and full DBLM suite remain
   untested.
 - See [Stage990 plan](stage990-dblm-simultaneous-cross-process-reset.md).
+
+---
+
+## DBLM catalog generation cache architecture & tests — Stage991 (2026-12-15)
+
+- Added `plans/stage991-dblm-catalog-generation-cache-architecture-tests.md`
+  documenting the proposed process-local immutable cache keyed by database
+  identity, `catalog_epoch`, and `catalog_generation`.
+- Documented atomic generation publication with catalog changes, snapshot-local
+  generation reads, cross-process invalidation through LMDB metadata, immutable
+  version references/refcounts, retirement, and compatibility with Stage897.
+- Added native standalone test-only LMDB model #212:
+  `test/cases/dblm/212_catalog_generation_cache_tests/` and Make target
+  `test-dblm-catalog-generation-cache`.
+- C1–C9 cover same-process snapshots, cross-process invalidation, drop/recreate
+  with old snapshots, 128 active transactions/refcounts, catalog publication
+  increments, abort behavior, reset epoch separation, simultaneous concurrent
+  cache loads, and explicit/autocommit isolation.
+- GCC: all 9 checks passed in 10/10 consecutive runs.
+- Clang: all 9 checks passed in 10/10 consecutive runs.
+- Both compilers report only the existing unused-parameter warning in vendored
+  `external/lmdb/liblmdb/mdb.c` (`mdb_env_close_active`).
+- This is a standalone model, not DBLM runtime integration. C5 models the
+  generation publication contract rather than invoking production schema APIs;
+  C9 models isolation, while existing Stage897 case #75 remains the runtime
+  regression test.
+- Attempted to run `bin/run_tests 'dblm[75]' -v -e`: the runner was generated,
+  but `bin/flc` was absent. `make all` was attempted twice; the environment's
+  build timed out while compiling `bin/flvm`, so #75 could not be rerun here.
+  This is recorded as not run, not as a test failure or pass.
+- No production runtime source, DBLM persistent format, public API, DBI DROP
+  policy, transaction batching, or durability behavior changed.
+- See [Stage991 plan](stage991-dblm-catalog-generation-cache-architecture-tests.md).
+
+
+---
+
+## DBLM persistent catalog epoch & generation metadata — Stage992 (2026-12-15)
+
+- Added internal named DBI `__flat_dblm_meta_v1` with fixed-width 8-byte
+  `catalog_epoch` and `catalog_generation` values using DBLM's existing
+  little-endian uint64 encoding. New/legacy environments initialize to epoch
+  1, generation 0; partial or malformed metadata fails open with
+  `dblm.open.catalog_meta_corrupt`.
+- Metadata lives in a separate DBI to avoid mixing internal keys with ordinary
+  index catalog records. The DBI descriptor is treated as reserved/internal
+  and excluded from public primary-key handling and internal descriptor counts.
+- Generation increments in the same write transaction as successful
+  `indexDefine`, `indexBuild`, `indexDrop`, and final online rebuild publish.
+  Partial rebuild progress/cleanup and no-op/failed operations do not bump it.
+- `reset` advances epoch and resets generation to zero atomically with the
+  catalog/index reset. Overflow is rejected rather than wrapped.
+- Added runtime integration case #213 covering init, define, build, synchronous
+  rebuild, drop, and reset metadata values. Added case #214 proving a failed
+  unique index build leaves generation unchanged.
+- Validation: #213 and #214 passed. Focused regressions #90, #112, #149,
+  #187, #194, #195, and #211 passed (7/7).
+- Full DBLM suite: 206 tests selected; execution reached #77 with no reported
+  failures, then timed out. This is explicitly not a full-suite pass; remaining
+  cases were not completed.
+- Clang syntax-only check of `flat_dblm_runtime.c` passed. Clang built `bin/flvm`;
+  only warning was the existing unused `excl` parameter in vendored LMDB.
+- No global decoded-catalog cache or `indexCache` open option was implemented.
+  The agreed future option remains per-handle, numeric 0/1, default 1, and is
+  not persisted or required to match across handles.
+- No transaction batching, `noSync`, durability, or DBI DROP policy changes.
+- See [Stage992 plan](stage992-dblm-catalog-generation-metadata.md).

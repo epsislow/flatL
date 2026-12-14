@@ -30,6 +30,9 @@
 
 #define FLAT_DBLM_GLOBAL_ENVS 64
 #define FLAT_DBLM_CATALOG_DBI_NAME "__flat_dblm_index_catalog_v1"
+#define FLAT_DBLM_META_DBI_NAME "__flat_dblm_meta_v1"
+#define FLAT_DBLM_META_EPOCH_KEY "catalog_epoch"
+#define FLAT_DBLM_META_GENERATION_KEY "catalog_generation"
 #define FLAT_DBLM_REBUILD_DBI_NAME "__flat_dblm_rebuild_meta_v1"
 #define FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME "__flat_dblm_keytag_settings_v1"
 #define FLAT_DBLM_KEYTAG_SETTINGS_KEY "config"
@@ -66,6 +69,7 @@ typedef struct FlatDblmGlobalEnv {
     MDB_env *env;
     MDB_dbi dbi;
     MDB_dbi catalog_dbi;
+    MDB_dbi meta_dbi;
     MDB_dbi rebuild_dbi;
     MDB_dbi keytag_settings_dbi;
     MDB_dbi keytag_postings_dbi;
@@ -1161,6 +1165,10 @@ static int dblm_index_name_valid(const char *name, size_t len);
 static int dblm_index_path_valid(const char *path, size_t len);
 static int dblm_index_catalog_decode(const MDB_val *value, const void *name, size_t name_len, FlatDblmIndexDef *out);
 static uint64_t dblm_u64_decode(const unsigned char *p);
+static void dblm_u64_encode(unsigned char *p, uint64_t value);
+static int dblm_catalog_meta_open_init(MDB_txn *txn, MDB_dbi meta_dbi);
+static int dblm_catalog_generation_bump(MDB_txn *txn, MDB_dbi meta_dbi);
+static int dblm_catalog_epoch_advance(MDB_txn *txn, MDB_dbi meta_dbi);
 static int dblm_validate_key(MDB_env *env, const void *key, size_t key_len, MDB_val *out, char *err, size_t err_sz);
 
 static FlatDblmCursor *dblm_cursor_for(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
@@ -1369,7 +1377,7 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
     MDB_envinfo env_info;
     const char *open_error = NULL;
     char open_error_buf[128] = {0};
-    MDB_dbi dbi = 0, catalog_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0;
+    MDB_dbi dbi = 0, catalog_dbi = 0, meta_dbi = 0, rebuild_dbi = 0, keytag_settings_dbi = 0;
     MDB_dbi keytag_postings_dbi = 0, keytag_hash_dbi = 0, keytag_records_dbi = 0, numeric_index_dbi = 0, opened_index_dbis[FLAT_DBLM_MAX_INDEXES];
     char opened_index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     char opened_index_physical_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
@@ -1479,6 +1487,11 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
     if (rc == 0) rc = mdb_txn_begin(env, NULL, 0, &txn);
     if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
+    if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_META_DBI_NAME, MDB_CREATE, &meta_dbi);
+    if (rc == 0) {
+        rc = dblm_catalog_meta_open_init(txn, meta_dbi);
+        if (rc != 0) { open_error = "dblm.open.catalog_meta_corrupt"; }
+    }
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &rebuild_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME, MDB_CREATE, &keytag_settings_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &keytag_postings_dbi);
@@ -1698,7 +1711,7 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t requested_
     dblm_lock();
     {
         FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
-        g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi; g->rebuild_dbi = rebuild_dbi;
+        g->env = env; g->dbi = dbi; g->catalog_dbi = catalog_dbi; g->meta_dbi = meta_dbi; g->rebuild_dbi = rebuild_dbi;
         g->keytag_settings_dbi = keytag_settings_dbi;
         g->keytag_postings_dbi = keytag_postings_dbi;
         g->keytag_hash_dbi = keytag_hash_dbi;
@@ -1749,6 +1762,7 @@ int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
 
 static int dblm_is_catalog_key(const void *key, size_t key_len) {
     static const char reserved[] = FLAT_DBLM_CATALOG_DBI_NAME;
+    static const char meta_reserved[] = FLAT_DBLM_META_DBI_NAME;
     static const char rebuild_reserved[] = FLAT_DBLM_REBUILD_DBI_NAME;
     static const char keytag_reserved[] = FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME;
     static const char keytag_postings_reserved[] = FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME;
@@ -1760,6 +1774,9 @@ static int dblm_is_catalog_key(const void *key, size_t key_len) {
     if ((key_len == sizeof(reserved) - 1 ||
          (key_len == sizeof(reserved) && s[sizeof(reserved) - 1] == '\0')) &&
         memcmp(key, reserved, sizeof(reserved) - 1) == 0) return 1;
+    if ((key_len == sizeof(meta_reserved) - 1 ||
+         (key_len == sizeof(meta_reserved) && s[sizeof(meta_reserved) - 1] == '\0')) &&
+        memcmp(key, meta_reserved, sizeof(meta_reserved) - 1) == 0) return 1;
     if ((key_len == sizeof(rebuild_reserved) - 1 ||
          (key_len == sizeof(rebuild_reserved) && s[sizeof(rebuild_reserved) - 1] == '\0')) &&
         memcmp(key, rebuild_reserved, sizeof(rebuild_reserved) - 1) == 0) return 1;
@@ -2918,7 +2935,7 @@ int flat_dblm_count(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id, uint64_t
     {
         MDB_cursor *cursor = NULL;
         MDB_val name, defv;
-        uint64_t internal = 6; /* catalog, rebuild, settings, and three Key Tags index DBIs */
+        uint64_t internal = 7 + (global->numeric_key_index ? 1u : 0u); /* catalog, metadata, rebuild, settings, three Key Tags DBIs, optional numeric DBI */
         unsigned catalog_entries = 0;
         MDB_stat rebuild_stat;
         MDB_val special_key, special_value;
@@ -3745,6 +3762,63 @@ static void dblm_u64_encode(unsigned char *p, uint64_t value) {
 static uint64_t dblm_u64_decode(const unsigned char *p) {
     uint64_t value = 0; int i; for (i = 7; i >= 0; --i) value = (value << 8) | p[i]; return value;
 }
+
+/* Persistent catalog identity is deliberately kept in its own metadata DBI,
+ * not mixed into the index-definition catalog: ordinary catalog scans and
+ * legacy index-name decoding therefore remain unchanged. Values use the
+ * existing fixed-width little-endian uint64 encoding. */
+static int dblm_catalog_meta_get(MDB_txn *txn, MDB_dbi meta_dbi,
+                                 const char *key_name, uint64_t *out) {
+    MDB_val key, value;
+    int rc;
+    key.mv_data = (void *)key_name; key.mv_size = strlen(key_name);
+    rc = mdb_get(txn, meta_dbi, &key, &value);
+    if (rc != 0) return rc;
+    if (value.mv_size != 8) return MDB_BAD_VALSIZE;
+    *out = dblm_u64_decode((const unsigned char *)value.mv_data);
+    return 0;
+}
+
+static int dblm_catalog_meta_put(MDB_txn *txn, MDB_dbi meta_dbi,
+                                 const char *key_name, uint64_t value) {
+    MDB_val key, data; unsigned char encoded[8];
+    dblm_u64_encode(encoded, value);
+    key.mv_data = (void *)key_name; key.mv_size = strlen(key_name);
+    data.mv_data = encoded; data.mv_size = sizeof(encoded);
+    return mdb_put(txn, meta_dbi, &key, &data, 0);
+}
+
+static int dblm_catalog_meta_open_init(MDB_txn *txn, MDB_dbi meta_dbi) {
+    uint64_t epoch = 0, generation = 0;
+    int erc = dblm_catalog_meta_get(txn, meta_dbi, FLAT_DBLM_META_EPOCH_KEY, &epoch);
+    int grc = dblm_catalog_meta_get(txn, meta_dbi, FLAT_DBLM_META_GENERATION_KEY, &generation);
+    if (erc == MDB_NOTFOUND && grc == MDB_NOTFOUND) {
+        int rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_EPOCH_KEY, 1);
+        if (rc == 0) rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_GENERATION_KEY, 0);
+        return rc;
+    }
+    if (erc != 0 || grc != 0) return (erc == MDB_BAD_VALSIZE || grc == MDB_BAD_VALSIZE) ? MDB_BAD_VALSIZE : MDB_CORRUPTED;
+    if (epoch == 0) return MDB_BAD_VALSIZE;
+    return 0;
+}
+
+static int dblm_catalog_generation_bump(MDB_txn *txn, MDB_dbi meta_dbi) {
+    uint64_t generation;
+    int rc = dblm_catalog_meta_get(txn, meta_dbi, FLAT_DBLM_META_GENERATION_KEY, &generation);
+    if (rc != 0) return rc;
+    if (generation == UINT64_MAX) return MDB_MAP_FULL;
+    return dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_GENERATION_KEY, generation + 1);
+}
+
+static int dblm_catalog_epoch_advance(MDB_txn *txn, MDB_dbi meta_dbi) {
+    uint64_t epoch;
+    int rc = dblm_catalog_meta_get(txn, meta_dbi, FLAT_DBLM_META_EPOCH_KEY, &epoch);
+    if (rc != 0) return rc;
+    if (epoch == UINT64_MAX) return MDB_MAP_FULL;
+    rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_EPOCH_KEY, epoch + 1);
+    if (rc == 0) rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_GENERATION_KEY, 0);
+    return rc;
+}
 static void dblm_u32_encode(unsigned char *p, uint32_t value) {
     p[0] = (unsigned char)value; p[1] = (unsigned char)(value >> 8);
     p[2] = (unsigned char)(value >> 16); p[3] = (unsigned char)(value >> 24);
@@ -4521,6 +4595,8 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
       rc = mdb_put(txn, global->catalog_dbi, &ck, &catalog_value, 0); }
     free(record); record = NULL;
     if (rc != 0) goto fail;
+    rc = dblm_catalog_generation_bump(txn, global->meta_dbi);
+    if (rc != 0) goto fail;
     build_txnid = (uint64_t)mdb_txn_id(txn);
     rc = dblm_dbi_publish_begin(global);
     if (rc != 0) goto fail;
@@ -4617,7 +4693,7 @@ static int dblm_rebuild_total_records(MDB_txn *txn, FlatDblmGlobalEnv *global,
     /* The main DBI contains one descriptor per named DBI: catalog, rebuild
      * metadata, Key Tags settings/postings/hash/records, active indexes, three DBIs per rebuild,
      * and empty old-index generations retained for existing MVCC readers. */
-    internal = 6 + ready + rebuilds * 3 + orphans;
+    internal = 7 + (global->numeric_key_index ? 1u : 0u) + ready + rebuilds * 3 + orphans;
     *out_total = primary_stat.ms_entries > internal ? (uint64_t)primary_stat.ms_entries - internal : 0;
     return 0;
 }
@@ -4975,6 +5051,8 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
         if (rc != 0) goto fail;
     }
     if (publish) {
+        rc = dblm_catalog_generation_bump(txn, global->meta_dbi);
+        if (rc != 0) goto fail;
         publish_txnid = (uint64_t)mdb_txn_id(txn);
         rc = dblm_dbi_registry_retire_prepare(global, old_physical, publish_txnid);
         if (rc == 0) retire_prepared = 1;
@@ -5089,6 +5167,7 @@ int flat_dblm_index_define(FlatDblmRuntime *rt, uint32_t id,
     v.mv_data = record; v.mv_size = path_len + 2;
     rc = mdb_put(txn, global->catalog_dbi, &k, &v, MDB_NOOVERWRITE);
     free(record);
+    if (rc == 0) rc = dblm_catalog_generation_bump(txn, global->meta_dbi);
     if (rc == 0) rc = mdb_txn_commit(txn); else mdb_txn_abort(txn);
     if (rc != 0) { dblm_error(err, err_sz, "index.define", rc); if (out_lmdb_code) *out_lmdb_code = rc; return -1; }
     return 0;
@@ -5128,6 +5207,8 @@ int flat_dblm_index_drop(FlatDblmRuntime *rt, uint32_t id,
         if (rc != 0) goto fail;
     }
     rc = mdb_del(txn, global->catalog_dbi, &k, NULL);
+    if (rc != 0) goto fail;
+    rc = dblm_catalog_generation_bump(txn, global->meta_dbi);
     if (rc != 0) goto fail;
     drop_txnid = (uint64_t)mdb_txn_id(txn);
     if (drop_def.ready) {
@@ -5332,6 +5413,11 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
         rc = mdb_del(txn, global->dbi, &key, NULL);
         if (rc != 0 && rc != MDB_NOTFOUND) goto fail;
     }
+
+    /* Reset publishes a new catalog epoch atomically with the cleared
+     * catalog/index state. Existing readers retain the prior LMDB snapshot. */
+    rc = dblm_catalog_epoch_advance(txn, global->meta_dbi);
+    if (rc != 0) goto fail;
 
     if (global->numeric_key_index) {
         unsigned char state = 1;

@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 213
+desc = "persistent catalog epoch/generation advances atomically at index publication and reset"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/stage992_*; {root}/bin/flc -o {tmp}/out.fb {case}/program.fl && cd {tmp} && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/verify_catalog_meta {case}/verify_catalog_meta.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c && {tmp}/verify_catalog_meta {tmp}/stage992_init 1 0 {tmp}/stage992_define 1 1 {tmp}/stage992_build 1 2 {tmp}/stage992_rebuild 1 3 {tmp}/stage992_drop 1 3 {tmp}/stage992_reset 2 0'"
+expect_exit = 0
+stdout_contains = "dblm-catalog-generation-runtime-ok"

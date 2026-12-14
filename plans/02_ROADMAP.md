@@ -3335,3 +3335,25 @@ Require both resets to complete and a fresh runtime to observe an empty
 primary DB. GCC and Clang focused binaries passed 10/10 runs each (Clang linked
 the GCC-built common objects). Test-only; no runtime/API changes. See
 [Stage990 plan](stage990-dblm-simultaneous-cross-process-reset.md).
+
+## Stage991 — DBLM Catalog Generation Cache Architecture & Tests
+
+Document the proposed process-local immutable decoded-catalog cache, persistent
+`catalog_epoch`/`catalog_generation`, transaction-snapshot selection, refcounted
+retirement, cross-process invalidation, and Stage897 compatibility. Add a
+standalone test-only LMDB cache model covering C1–C9; do not modify DBLM runtime
+or persistent production metadata in this stage. GCC and Clang focused probes
+pass 10/10 repetitions (9/9 checks per run). Runtime integration is deferred to
+Stage992+. See [Stage991 plan](stage991-dblm-catalog-generation-cache-architecture-tests.md).
+
+
+## Stage992 — DBLM Persistent Catalog Epoch & Generation Metadata
+
+Add `__flat_dblm_meta_v1` with persistent `catalog_epoch` and
+`catalog_generation`, initialize legacy environments transactionally, and bump
+generation atomically with successful index define/build/drop and final online
+rebuild publication. Reset advances epoch and restarts generation at zero in
+the reset transaction. Keep the global decoded-catalog cache and the future
+per-handle `indexCache: 0/1` option out of this stage. Runtime cases #213/#214
+verify publication and abort semantics; see
+[Stage992 plan](stage992-dblm-catalog-generation-metadata.md).

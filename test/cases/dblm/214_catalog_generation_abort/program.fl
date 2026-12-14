@@ -1,0 +1,8 @@
+use native dblm
+#main
+  db = dblm.open('stage992_abort')
+  dblm.set(db, 'one', '{"email":"same@example.test"}')
+  dblm.set(db, 'two', '{"email":"same@example.test"}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  OK
