@@ -3246,13 +3246,16 @@ typedef struct DblmExtractedKeys {
     size_t *lens;
     size_t count;
     size_t capacity;
+    size_t *hash_slots; /* open-addressed slots store key index + 1 */
+    size_t hash_capacity;
 } DblmExtractedKeys;
 
 static void dblm_index_keys_free(DblmExtractedKeys *set) {
     size_t i;
     if (!set) return;
     for (i = 0; i < set->count; ++i) free(set->keys[i]);
-    free(set->keys); free(set->lens); memset(set, 0, sizeof(*set));
+    free(set->keys); free(set->lens); free(set->hash_slots);
+    memset(set, 0, sizeof(*set));
 }
 
 static int dblm_index_encode_scalar(FlatStringPool *pool, const FlatValue *value,
@@ -3312,14 +3315,72 @@ static int dblm_index_keys_reserve(DblmExtractedKeys *set, size_t needed) {
     return 0;
 }
 
-static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_t len) {
+static uint64_t dblm_index_key_hash(const unsigned char *key, size_t len) {
+    uint64_t hash = UINT64_C(14695981039346656037);
     size_t i;
-    for (i = 0; i < set->count; ++i) {
-        if (set->lens[i] == len && memcmp(set->keys[i], key, len) == 0) { free(key); return 0; }
+    for (i = 0; i < len; ++i) {
+        hash ^= (uint64_t)key[i];
+        hash *= UINT64_C(1099511628211);
     }
-    if (dblm_index_keys_reserve(set, set->count + 1) != 0) { free(key); return -1; }
+    /* Keep zero available as the empty-slot marker. */
+    return hash ? hash : UINT64_C(1);
+}
+
+static int dblm_index_keys_hash_reserve(DblmExtractedKeys *set, size_t needed) {
+    size_t capacity = set->hash_capacity ? set->hash_capacity : 8;
+    size_t *slots;
+    if (set->hash_capacity && needed <= set->hash_capacity - set->hash_capacity / 4)
+        return 0;
+    while (needed > capacity - capacity / 4) {
+        if (capacity > SIZE_MAX / 2) return -1;
+        capacity *= 2;
+    }
+    if (capacity > SIZE_MAX / sizeof(*slots)) return -1;
+    slots = (size_t *)calloc(capacity, sizeof(*slots));
+    if (!slots) return -1;
+    if (set->hash_slots) {
+        size_t i;
+        for (i = 0; i < set->count; ++i) {
+            size_t pos = (size_t)dblm_index_key_hash(set->keys[i], set->lens[i]) & (capacity - 1);
+            while (slots[pos]) pos = (pos + 1) & (capacity - 1);
+            slots[pos] = i + 1;
+        }
+    }
+    free(set->hash_slots);
+    set->hash_slots = slots;
+    set->hash_capacity = capacity;
+    return 0;
+}
+
+static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_t len) {
+    uint64_t hash;
+    size_t pos;
+    if (set->hash_capacity == 0 && dblm_index_keys_hash_reserve(set, 1) != 0) {
+        free(key);
+        return -1;
+    }
+    hash = dblm_index_key_hash(key, len);
+    pos = (size_t)hash & (set->hash_capacity - 1);
+    while (set->hash_slots[pos]) {
+        size_t index = set->hash_slots[pos] - 1;
+        if (set->lens[index] == len && memcmp(set->keys[index], key, len) == 0) {
+            free(key);
+            return 0;
+        }
+        pos = (pos + 1) & (set->hash_capacity - 1);
+    }
+    if (set->count == SIZE_MAX ||
+        dblm_index_keys_hash_reserve(set, set->count + 1) != 0 ||
+        dblm_index_keys_reserve(set, set->count + 1) != 0) {
+        free(key);
+        return -1;
+    }
+    /* A hash-table growth may have changed the slot layout. */
+    pos = (size_t)hash & (set->hash_capacity - 1);
+    while (set->hash_slots[pos]) pos = (pos + 1) & (set->hash_capacity - 1);
     set->keys[set->count] = key;
     set->lens[set->count] = len;
+    set->hash_slots[pos] = set->count + 1;
     set->count++;
     return 0;
 }

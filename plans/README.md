@@ -501,3 +501,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage967 — DBLM write-path optimization](stage967-dblm-write-path-optimization.md): reuses the parsed primary-key Key Tags segments, skips redundant Key Tags dictionary/hash/posting work only for existing keys after backfill READY, and parses old/new JSON documents once each for all READY secondary indexes.
 - [Stage968 — DBLM multi-value extraction allocation reduction](stage968-dblm-multivalue-extraction-allocation-reduction.md): grows extracted-key descriptor arrays geometrically, avoiding two reallocations for every distinct scalar in array-valued secondary-index paths.
+- [Stage969 — DBLM multi-value hash deduplication](stage969-dblm-multivalue-hash-dedup.md): replaces quadratic extracted-key duplicate scans with a temporary collision-checked open-addressed hash table while preserving insertion order and persistent LMDB formats.
