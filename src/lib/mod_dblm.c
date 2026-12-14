@@ -2072,10 +2072,23 @@ static int dblm_keytag_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
         }
         if (atom_kind < 0 || !node->field) return 0;
         out->collect = 1;
-        rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
-                node->field, atom_kind, compare, integer_value, integer_upper,
-                string_value, dblm_query_candidate_callback, out, &ignored,
-                err, sizeof(err), &code);
+        if (atom_kind == 2 && compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) {
+            rc = flat_dblm_numeric_keytag_lookup_range(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    node->field, compare, integer_value, integer_upper,
+                    dblm_query_candidate_callback, out, &ignored, err, sizeof(err), &code);
+            /* An unavailable or not-yet-built numeric index keeps the existing
+             * dictionary-based Key Tags path as a correctness-preserving fallback. */
+            if (rc == 1)
+                rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
+                        node->field, atom_kind, compare, integer_value, integer_upper,
+                        string_value, dblm_query_candidate_callback, out, &ignored,
+                        err, sizeof(err), &code);
+        } else {
+            rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    node->field, atom_kind, compare, integer_value, integer_upper,
+                    string_value, dblm_query_candidate_callback, out, &ignored,
+                    err, sizeof(err), &code);
+        }
         out->collect = 0;
         if (rc == 1) { dblm_query_candidates_free(out); return 0; }
         if (out->failed) {
@@ -2158,10 +2171,22 @@ static int dblm_keytag_stream_apply_node(FlatNativeCtx *ctx, uint32_t tx_id,
     candidates->match_mode = 4;
     candidates->marked = 0;
     candidates->stream_temporary_bytes = bitmap_len;
-    rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
-            node->field, atom_kind, compare, integer_value, integer_upper,
-            string_value, dblm_query_candidate_callback, candidates, &postings_read,
-            err, sizeof(err), &code);
+    if (atom_kind == 2 && compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) {
+        rc = flat_dblm_numeric_keytag_lookup_range(ctx->dblm, tx_id, dblm_task_id(ctx),
+                node->field, compare, integer_value, integer_upper,
+                dblm_query_candidate_callback, candidates, &postings_read,
+                err, sizeof(err), &code);
+        if (rc == 1)
+            rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    node->field, atom_kind, compare, integer_value, integer_upper,
+                    string_value, dblm_query_candidate_callback, candidates, &postings_read,
+                    err, sizeof(err), &code);
+    } else {
+        rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
+                node->field, atom_kind, compare, integer_value, integer_upper,
+                string_value, dblm_query_candidate_callback, candidates, &postings_read,
+                err, sizeof(err), &code);
+    }
     candidates->match_mode = 0;
     if (rc == 1) { free(candidates->matched_bits); candidates->matched_bits = NULL; return 0; }
     if (rc != 0) {
@@ -4635,6 +4660,48 @@ int flat_native_dblm_keytag_rebuild_step(FlatNativeCtx *ctx) {
         return dblm_lmdb_fail(ctx,"dblm.keyTagRebuildStep.failed",code);
     return dblm_rebuild_status_value(ctx,&status);
 }
+int flat_native_dblm_numeric_index_build(FlatNativeCtx *ctx) {
+    char buf[256], *args[1]; int argc, code = 0; uint32_t id;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 1, &argc) != 0 ||
+        argc != 1 || dblm_parse_id(ctx, args[0], &id) != 0)
+        return dblm_fail(ctx, "dblm.numericIndexBuild.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_numeric_index_build(ctx->dblm, id, ctx->panic_detail,
+            sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.numericIndexBuild.failed", code);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_numeric_index_build_step(FlatNativeCtx *ctx) {
+    char buf[256], *args[2]; int argc, code = 0; uint32_t id, batch;
+    FlatDblmIndexRebuildStatus status;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 2, &argc) != 0 || argc != 2 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 || dblm_parse_id(ctx, args[1], &batch) != 0)
+        return dblm_fail(ctx, "dblm.numericIndexBuildStep.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_numeric_index_build_step(ctx->dblm, id, batch, &status,
+            ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.numericIndexBuildStep.failed", code);
+    return dblm_rebuild_status_value(ctx, &status);
+}
+
+int flat_native_dblm_numeric_index_build_status(FlatNativeCtx *ctx) {
+    char buf[256], *args[1]; int argc, code = 0; uint32_t id;
+    FlatDblmIndexRebuildStatus status;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
+        dblm_split_args(ctx->inner, buf, sizeof(buf), args, 1, &argc) != 0 ||
+        argc != 1 || dblm_parse_id(ctx, args[0], &id) != 0)
+        return dblm_fail(ctx, "dblm.numericIndexBuildStatus.args");
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_numeric_index_build_status(ctx->dblm, id, &status,
+            ctx->panic_detail, sizeof(ctx->panic_detail), &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.numericIndexBuildStatus.failed", code);
+    return dblm_rebuild_status_value(ctx, &status);
+}
+
 int flat_native_dblm_keytag_stats(FlatNativeCtx *ctx) {
     static const char *const key_names[6] = {
         "keyTagMode", "tagRecords", "hashEntries", "postingEntries",

@@ -283,6 +283,14 @@ int flat_dblm_keytag_rebuild_step(FlatDblmRuntime *rt, uint32_t id, uint32_t bat
 int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt, uint32_t id,
                                     FlatDblmIndexRebuildStatus *out,
                                     char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_numeric_index_build(FlatDblmRuntime *rt, uint32_t id,
+                                  char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_numeric_index_build_step(FlatDblmRuntime *rt, uint32_t id, uint32_t batch_size,
+                                       FlatDblmIndexRebuildStatus *out,
+                                       char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_numeric_index_build_status(FlatDblmRuntime *rt, uint32_t id,
+                                         FlatDblmIndexRebuildStatus *out,
+                                         char *err, size_t err_sz, int *out_lmdb_code);
 /* Read a READY Key Tags posting predicate from the caller's read snapshot.
  * Returns 0 when executed, 1 when Key Tags are not READY (safe scan fallback),
  * and -1 on a runtime/LMDB error. kind: 0=any field tag, 1=boolean true,
@@ -290,6 +298,12 @@ int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
                               uint64_t task_id, int *out_ready,
                               char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
+                                           uint64_t task_id, const char *field,
+                                           int compare, int64_t lower, int64_t upper,
+                                           FlatDblmIndexLookupCallback callback, void *user,
+                                           uint64_t *out_count, char *err, size_t err_sz,
+                                           int *out_lmdb_code);
 int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
                                  uint64_t task_id, const char *field,
                                  int kind, int compare, int64_t integer_value,

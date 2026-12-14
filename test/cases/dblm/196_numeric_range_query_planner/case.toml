@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm list"
+id = 196
+desc = "numeric Key Tags B-tree range planner handles signed boundaries, duplicates and live transactions"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm196_numeric_range && mkdir -p {tmp}/dblm196_numeric_range && cd {tmp}/dblm196_numeric_range && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-range-query-planner-ok"

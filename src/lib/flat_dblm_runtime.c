@@ -5,6 +5,7 @@
 #include "flat_number.h"
 #include "flat_sync.h"
 #include "flat_dblm_key_segments.h"
+#include "flat_dblm_numeric_key.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -37,6 +38,11 @@
 #define FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME "__flat_dblm_keytag_records_v1"
 #define FLAT_DBLM_NUMERIC_INDEX_DBI_NAME "__flat_dblm_numeric_keytags_v1"
 #define FLAT_DBLM_NUMERIC_INDEX_STATE_KEY "numericIndexState"
+#define FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY "numericIndexBackfill"
+#define FLAT_DBLM_NUMERIC_BACKFILL_HEADER 25u
+#define FLAT_DBLM_NUMERIC_BACKFILL_BUILDING 1u
+#define FLAT_DBLM_NUMERIC_BACKFILL_READY 2u
+#define FLAT_DBLM_NUMERIC_BACKFILL_PAUSED 3u
 #define FLAT_DBLM_KEYTAG_NEXT_ID_KEY "nextTagId"
 #define FLAT_DBLM_INDEX_DBI_PREFIX "__flat_dblm_idx_"
 #define FLAT_DBLM_INDEX_DBI_PREFIX_LEN (sizeof(FLAT_DBLM_INDEX_DBI_PREFIX) - 1)
@@ -67,7 +73,7 @@ typedef struct FlatDblmGlobalEnv {
     MDB_dbi numeric_index_dbi;
     unsigned key_tag_mode;
     unsigned numeric_key_index;
-    unsigned numeric_index_state; /* 0 disabled, 1 build required, 2 ready */
+    unsigned numeric_index_state; /* 0 disabled, 1 build required/building, 2 ready */
     MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     char index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
     unsigned index_count;
@@ -1626,6 +1632,59 @@ static int dblm_keytag_backfill_ready_txn(MDB_txn *txn,
                                            FlatDblmGlobalEnv *global,
                                            int *out_ready);
 
+static int dblm_numeric_index_update_segments(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                              const void *primary_key, size_t primary_len,
+                                              const FlatDblmKeySegments *segments,
+                                              int remove_postings) {
+    size_t i;
+    if (!global || !global->numeric_key_index || !segments || segments->opted_out || !segments->count)
+        return 0;
+    for (i = 0; i < segments->count; ++i) {
+        const FlatDblmKeyTag *tag = &segments->tags[i];
+        size_t field_len, key_len;
+        unsigned char encoded[8];
+        unsigned char *key_buf;
+        MDB_val key, value;
+        int rc;
+        if (tag->kind != FLAT_DBLM_TAG_INT) continue;
+        field_len = strlen(tag->field);
+        if (field_len > SIZE_MAX - 9u) return MDB_BAD_VALSIZE;
+        key_len = field_len + 1u + sizeof encoded;
+        key_buf = (unsigned char *)malloc(key_len);
+        if (!key_buf) return ENOMEM;
+        memcpy(key_buf, tag->field, field_len);
+        key_buf[field_len] = 0;
+        flat_dblm_numeric_key_encode(tag->integer_value, encoded);
+        memcpy(key_buf + field_len + 1u, encoded, sizeof encoded);
+        key.mv_data = key_buf; key.mv_size = key_len;
+        value.mv_data = (void *)primary_key; value.mv_size = primary_len;
+        if (remove_postings) {
+            rc = mdb_del(txn, global->numeric_index_dbi, &key, &value);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        } else {
+            rc = mdb_put(txn, global->numeric_index_dbi, &key, &value, MDB_NODUPDATA);
+            if (rc == MDB_KEYEXIST) rc = 0;
+        }
+        free(key_buf);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+static int dblm_numeric_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                            const void *primary_key, size_t primary_len,
+                                            int remove_postings) {
+    FlatDblmKeySegments segments;
+    int rc;
+    if (!global || !global->numeric_key_index) return 0;
+    if (flat_dblm_key_segments_parse((const char *)primary_key, primary_len,
+                                     &segments, NULL, 0) != 0) return MDB_BAD_VALSIZE;
+    rc = dblm_numeric_index_update_segments(txn, global, primary_key, primary_len,
+                                            &segments, remove_postings);
+    flat_dblm_key_segments_destroy(&segments);
+    return rc;
+}
+
 static int dblm_keytag_update_segments(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                        const void *primary_key, size_t primary_len,
                                        const FlatDblmKeySegments *segments,
@@ -1666,6 +1725,8 @@ static int dblm_keytag_update_segments(MDB_txn *txn, FlatDblmGlobalEnv *global,
         free(canonical);
         if (rc != 0) break;
     }
+    if (rc == 0) rc = dblm_numeric_index_update_segments(txn, global, primary_key, primary_len,
+                                                         segments, remove_postings);
     return rc;
 }
 
@@ -1744,7 +1805,8 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
      * overwrite must not repeat dictionary/hash lookups. While backfill is
      * absent or in progress, keep updating so a cursor that already passed
      * this key cannot leave it without postings. */
-    if ((!have_old || !keytags_ready) && have_key_segments) {
+    if ((!have_old || !keytags_ready ||
+         (global->numeric_key_index && global->numeric_index_state != 2u)) && have_key_segments) {
         rc = dblm_keytag_update_segments(txn, global, key, key_len,
                                          &key_segments, 0);
         if (rc != 0) goto fail_txn;
@@ -2748,6 +2810,153 @@ int flat_dblm_keytag_rebuild_status(FlatDblmRuntime *rt,uint32_t id,FlatDblmInde
 fail:if(txn)mdb_txn_abort(txn);dblm_error(err,err_sz,"keyTagRebuildStatus",rc);if(out_code)*out_code=rc;return -1;
 }
 
+static int dblm_numeric_backfill_get(MDB_txn *txn, FlatDblmGlobalEnv *g,
+                                     DblmKeyTagBackfillMeta *m, int *found) {
+    MDB_val k, v; const unsigned char *p; int rc;
+    k.mv_data = (void *)FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY;
+    k.mv_size = sizeof(FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY) - 1;
+    rc = mdb_get(txn, g->keytag_settings_dbi, &k, &v);
+    if (rc == MDB_NOTFOUND) { *found = 0; memset(m, 0, sizeof(*m)); return 0; }
+    if (rc != 0) return rc;
+    p = (const unsigned char *)v.mv_data;
+    if (v.mv_size < FLAT_DBLM_NUMERIC_BACKFILL_HEADER || memcmp(p, "NIB1", 4) != 0 ||
+        (p[4] != FLAT_DBLM_NUMERIC_BACKFILL_BUILDING &&
+         p[4] != FLAT_DBLM_NUMERIC_BACKFILL_READY &&
+         p[4] != FLAT_DBLM_NUMERIC_BACKFILL_PAUSED)) return MDB_BAD_VALSIZE;
+    m->state = p[4]; m->processed = dblm_keytag_u64_decode(p + 5);
+    m->total = dblm_keytag_u64_decode(p + 13); m->cursor_len = dblm_keytag_read_be32(p + 21);
+    if (m->cursor_len != v.mv_size - FLAT_DBLM_NUMERIC_BACKFILL_HEADER) return MDB_BAD_VALSIZE;
+    m->cursor = p + FLAT_DBLM_NUMERIC_BACKFILL_HEADER; *found = 1; return 0;
+}
+
+static int dblm_numeric_backfill_put(MDB_txn *txn, FlatDblmGlobalEnv *g,
+                                     const DblmKeyTagBackfillMeta *m) {
+    unsigned char *p; size_t n = FLAT_DBLM_NUMERIC_BACKFILL_HEADER + (size_t)m->cursor_len;
+    MDB_val k, v; int rc;
+    if (m->cursor_len && !m->cursor) return EINVAL;
+    p = (unsigned char *)malloc(n); if (!p) return ENOMEM;
+    memcpy(p, "NIB1", 4); p[4] = (unsigned char)m->state;
+    dblm_keytag_u64_encode(m->processed, p + 5); dblm_keytag_u64_encode(m->total, p + 13);
+    dblm_keytag_be32(p + 21, m->cursor_len);
+    if (m->cursor_len) memcpy(p + FLAT_DBLM_NUMERIC_BACKFILL_HEADER, m->cursor, m->cursor_len);
+    k.mv_data = (void *)FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY;
+    k.mv_size = sizeof(FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY) - 1;
+    v.mv_data = p; v.mv_size = n; rc = mdb_put(txn, g->keytag_settings_dbi, &k, &v, 0);
+    free(p); return rc;
+}
+
+int flat_dblm_numeric_index_build(FlatDblmRuntime *rt, uint32_t id,
+                                  char *err, size_t err_sz, int *out_code) {
+    FlatDblmGlobalEnv *g = dblm_global_for(rt, id); MDB_txn *txn = NULL; MDB_stat st;
+    DblmKeyTagBackfillMeta m; int rc, found = 0;
+    if (out_code) *out_code = 0;
+    if (!g || !g->numeric_key_index) { if (err && err_sz) snprintf(err, err_sz, "dblm.numericIndexBuild.disabled"); return -1; }
+    if (dblm_index_schema_begin(g, &txn, err, err_sz, out_code, "numericIndexBuild") != 0) return -1;
+    rc = dblm_numeric_backfill_get(txn, g, &m, &found);
+    if (rc == 0 && found && m.state == FLAT_DBLM_NUMERIC_BACKFILL_READY) { mdb_txn_abort(txn); return 0; }
+    if (rc == 0 && !found) {
+        rc = mdb_stat(txn, g->dbi, &st);
+        if (rc == 0) { memset(&m, 0, sizeof(m)); m.state = FLAT_DBLM_NUMERIC_BACKFILL_BUILDING; m.total = (uint64_t)st.ms_entries; }
+    } else if (rc == 0) m.state = FLAT_DBLM_NUMERIC_BACKFILL_BUILDING;
+    if (rc == 0) rc = dblm_numeric_backfill_put(txn, g, &m);
+    if (rc == 0) rc = mdb_txn_commit(txn); else mdb_txn_abort(txn);
+    if (rc != 0) { dblm_error(err, err_sz, "numericIndexBuild", rc); if (out_code) *out_code = rc; return -1; }
+    return 0;
+}
+
+int flat_dblm_numeric_index_build_step(FlatDblmRuntime *rt, uint32_t id, uint32_t batch,
+                                       FlatDblmIndexRebuildStatus *out,
+                                       char *err, size_t err_sz, int *out_code) {
+    FlatDblmGlobalEnv *g = dblm_global_for(rt, id); MDB_txn *txn = NULL; MDB_cursor *cur = NULL;
+    MDB_val k, v, state_key, state_value; DblmKeyTagBackfillMeta m;
+    int rc, found = 0, done = 0; uint32_t n = 0; unsigned char *last = NULL; size_t last_len = 0;
+    unsigned char ready_byte = 2;
+    if (out_code) *out_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!g || !g->numeric_key_index || !out || batch == 0 || batch > 1000000) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.numericIndexBuildStep.args");
+        return -1;
+    }
+    if (dblm_index_schema_begin(g, &txn, err, err_sz, out_code, "numericIndexBuildStep") != 0) return -1;
+    rc = dblm_numeric_backfill_get(txn, g, &m, &found);
+    if (rc != 0) goto fail;
+    if (!found) { rc = MDB_NOTFOUND; goto fail; }
+    if (m.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED) { rc = EINVAL; goto fail; }
+    if (m.state == FLAT_DBLM_NUMERIC_BACKFILL_READY) { done = 1; goto commit_status; }
+    rc = mdb_cursor_open(txn, g->dbi, &cur); if (rc != 0) goto fail;
+    if (m.cursor_len) {
+        k.mv_data = (void *)m.cursor; k.mv_size = m.cursor_len;
+        rc = mdb_cursor_get(cur, &k, &v, MDB_SET_RANGE);
+        if (rc == 0 && k.mv_size == m.cursor_len && memcmp(k.mv_data, m.cursor, m.cursor_len) == 0)
+            rc = mdb_cursor_get(cur, &k, &v, MDB_NEXT);
+    } else rc = mdb_cursor_get(cur, &k, &v, MDB_FIRST);
+    while (rc == 0 && n < batch) {
+        free(last); last = (unsigned char *)malloc(k.mv_size ? k.mv_size : 1);
+        if (!last) { rc = ENOMEM; break; }
+        if (k.mv_size) memcpy(last, k.mv_data, k.mv_size);
+        last_len = k.mv_size;
+        if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
+            rc = dblm_numeric_index_update_record(txn, g, k.mv_data, k.mv_size, 0);
+            if (rc != 0) break;
+            m.processed++;
+        }
+        n++; rc = mdb_cursor_get(cur, &k, &v, MDB_NEXT);
+    }
+    if (cur) { mdb_cursor_close(cur); cur = NULL; }
+    if (rc == MDB_NOTFOUND) {
+        rc = 0; done = 1; m.state = FLAT_DBLM_NUMERIC_BACKFILL_READY;
+        free(last); last = NULL; last_len = 0; m.cursor = NULL; m.cursor_len = 0;
+    } else if (rc == 0) { m.cursor = last; m.cursor_len = (uint32_t)last_len; }
+    if (rc != 0) goto fail;
+    if (done) {
+        m.state = FLAT_DBLM_NUMERIC_BACKFILL_READY;
+        state_key.mv_data = (void *)FLAT_DBLM_NUMERIC_INDEX_STATE_KEY;
+        state_key.mv_size = sizeof(FLAT_DBLM_NUMERIC_INDEX_STATE_KEY) - 1;
+        state_value.mv_data = &ready_byte; state_value.mv_size = 1;
+        rc = mdb_put(txn, g->keytag_settings_dbi, &state_key, &state_value, 0);
+        if (rc != 0) goto fail;
+    }
+    rc = dblm_numeric_backfill_put(txn, g, &m); if (rc != 0) goto fail;
+commit_status:
+    rc = mdb_txn_commit(txn); txn = NULL; if (rc != 0) goto fail;
+    if (done) { dblm_lock(); g->numeric_index_state = 2u; dblm_unlock(); }
+    out->state = done ? FLAT_DBLM_REBUILD_READY : FLAT_DBLM_REBUILD_BUILDING;
+    out->processed = m.processed; out->total = m.total;
+    out->progress = done ? 100u : (m.total ? (unsigned)((m.processed * 100u) / m.total) : 0u);
+    if (!done && out->progress > 99) out->progress = 99;
+    out->rebuilding = !done; out->done = done; free(last); return 0;
+fail:
+    free(last); if (cur) mdb_cursor_close(cur); if (txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "numericIndexBuildStep", rc); if (out_code) *out_code = rc; return -1;
+}
+
+int flat_dblm_numeric_index_build_status(FlatDblmRuntime *rt, uint32_t id,
+                                         FlatDblmIndexRebuildStatus *out,
+                                         char *err, size_t err_sz, int *out_code) {
+    FlatDblmGlobalEnv *g = dblm_global_for(rt, id); MDB_txn *txn = NULL;
+    DblmKeyTagBackfillMeta m; int rc, found = 0;
+    if (out_code) *out_code = 0;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!g || !g->numeric_key_index || !out) { if (err && err_sz) snprintf(err, err_sz, "dblm.numericIndexBuildStatus.args"); return -1; }
+    rc = mdb_txn_begin(g->env, NULL, MDB_RDONLY, &txn); if (rc != 0) goto fail;
+    rc = dblm_numeric_backfill_get(txn, g, &m, &found); if (rc != 0) goto fail;
+    if (!found) out->state = FLAT_DBLM_REBUILD_NOT_FOUND;
+    else {
+        out->state = m.state == FLAT_DBLM_NUMERIC_BACKFILL_READY ? FLAT_DBLM_REBUILD_READY :
+            (m.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED ? FLAT_DBLM_REBUILD_PAUSED : FLAT_DBLM_REBUILD_BUILDING);
+        out->processed = m.processed; out->total = m.total;
+        out->done = m.state == FLAT_DBLM_NUMERIC_BACKFILL_READY; out->rebuilding = !out->done;
+        out->progress = out->done ? 100u : (m.total ? (unsigned)((m.processed * 100u) / m.total) : 0u);
+        if (!out->done && out->progress > 99) out->progress = 99;
+    }
+    mdb_txn_abort(txn); return 0;
+fail:
+    if (txn) mdb_txn_abort(txn);
+    dblm_error(err, err_sz, "numericIndexBuildStatus", rc);
+    if (out_code) *out_code = rc;
+    return -1;
+}
+
 /* Exact positive atoms have one canonical representation and can resolve
  * directly through the collision-checked hash dictionary. Range/exists atoms
  * still need dictionary enumeration because they can match many tag IDs. */
@@ -2872,6 +3081,102 @@ int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
     }
     *out_ready = found && meta.state == FLAT_DBLM_KEYTAG_BACKFILL_READY;
     return 0;
+}
+
+/* Ordered numeric Key Tags range lookup. The composite DBI key is
+ * field NUL ordered-int64; LMDB's bytewise ordering gives signed numeric
+ * ordering. The caller's transaction supplies the READY snapshot. */
+int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
+        uint64_t task_id, const char *field, int compare, int64_t lower, int64_t upper,
+        FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
+        char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL;
+    MDB_txn *txn = NULL;
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value;
+    DblmKeyTagBackfillMeta meta;
+    unsigned char *prefix = NULL, *seek = NULL;
+    size_t field_len, key_len;
+    int explicit_txn = 0, rc = 0, found = 0, stop = 0;
+    uint64_t count = 0;
+    unsigned char bound[8], min_encoded[8];
+    if (out_count) *out_count = 0;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !field || !field[0] || !callback || !out_count ||
+        (compare != 2 && compare != 3 && compare != 4 && compare != 5 && compare != 6) ||
+        (compare == 6 && lower > upper)) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.numericKeyTag.lookup.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, tx_id, task_id, 0, &g, &txn, &explicit_txn,
+                     err, err_sz) != 0 || !explicit_txn || !txn) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.numericKeyTag.lookup.transaction_required");
+        return -1;
+    }
+    if (!g || !g->numeric_key_index) return 1;
+    rc = dblm_numeric_backfill_get(txn, g, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found || meta.state != FLAT_DBLM_NUMERIC_BACKFILL_READY) return 1;
+    field_len = strlen(field);
+    if (field_len > SIZE_MAX - 9u) { rc = MDB_BAD_VALSIZE; goto fail; }
+    key_len = field_len + 9u;
+    prefix = (unsigned char *)malloc(key_len);
+    seek = (unsigned char *)malloc(key_len);
+    if (!prefix || !seek) { rc = ENOMEM; goto fail; }
+    memcpy(prefix, field, field_len); prefix[field_len] = 0;
+    memcpy(seek, prefix, field_len + 1u);
+    flat_dblm_numeric_key_encode(INT64_MIN, min_encoded);
+    flat_dblm_numeric_key_encode(lower, bound);
+    if (compare == 4 || compare == 5)
+        memcpy(seek + field_len + 1u, min_encoded, 8);
+    else
+        memcpy(seek + field_len + 1u, bound, 8);
+    rc = mdb_cursor_open(txn, g->numeric_index_dbi, &cursor);
+    if (rc != 0) goto fail;
+    key.mv_data = seek; key.mv_size = key_len;
+    rc = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+    if (rc == MDB_NOTFOUND) { rc = 0; stop = 1; }
+    /* Strict lower-bound scans skip every duplicate at the bound. */
+    if (rc == 0 && compare == 2 && key.mv_size == key_len &&
+        memcmp(key.mv_data, seek, key_len) == 0) {
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT_NODUP);
+        if (rc == MDB_NOTFOUND) { rc = 0; stop = 1; }
+    }
+    while (rc == 0 && !stop) {
+        int cmp;
+        if (key.mv_size != key_len || memcmp(key.mv_data, prefix, field_len + 1u) != 0)
+            break;
+        cmp = memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                     bound, 8);
+        /* For upper-bound scans, bound is the requested threshold; for
+         * lower-bound scans it is the requested lower threshold. */
+        if (compare == 4 && cmp >= 0) break;
+        if (compare == 5 && cmp > 0) break;
+        if (compare == 6) {
+            unsigned char upper_encoded[8];
+            flat_dblm_numeric_key_encode(upper, upper_encoded);
+            if (memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                       upper_encoded, 8) > 0) break;
+        }
+        {
+            int cb = callback(value.mv_data, value.mv_size, NULL, 0, user);
+            if (cb < 0) { rc = MDB_BAD_VALSIZE; break; }
+            if (cb > 0) { stop = 1; break; }
+            count++;
+        }
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        if (rc == MDB_NOTFOUND) { rc = 0; stop = 1; }
+    }
+    if (rc != 0) goto fail;
+    mdb_cursor_close(cursor); free(prefix); free(seek);
+    *out_count = count;
+    return 0;
+fail:
+    if (cursor) mdb_cursor_close(cursor);
+    free(prefix); free(seek);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    dblm_error(err, err_sz, "numericKeyTagLookup", rc);
+    return -1;
 }
 
 int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
@@ -4451,7 +4756,7 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     FlatDblmResetBytes *internal_names = NULL, *records = NULL;
     size_t internal_count = 0, internal_capacity = 0, record_count = 0, record_capacity = 0;
     MDB_dbi new_catalog = 0, new_rebuild = 0;
-    MDB_dbi new_keytag_postings = 0, new_keytag_hash = 0, new_keytag_records = 0;
+    MDB_dbi new_keytag_postings = 0, new_keytag_hash = 0, new_keytag_records = 0, new_numeric_index = 0;
     size_t i;
     int rc = 0, reserved = 0, slot;
     if (out_lmdb_code) *out_lmdb_code = 0;
@@ -4501,11 +4806,13 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     if (rc == 0) rc = mdb_drop(txn, global->keytag_postings_dbi, 1);
     if (rc == 0) rc = mdb_drop(txn, global->keytag_hash_dbi, 1);
     if (rc == 0) rc = mdb_drop(txn, global->keytag_records_dbi, 1);
+    if (rc == 0 && global->numeric_key_index) rc = mdb_drop(txn, global->numeric_index_dbi, 1);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &new_catalog);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_REBUILD_DBI_NAME, MDB_CREATE, &new_rebuild);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_POSTINGS_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &new_keytag_postings);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_HASH_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &new_keytag_hash);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_KEYTAG_RECORDS_DBI_NAME, MDB_CREATE, &new_keytag_records);
+    if (rc == 0 && global->numeric_key_index) rc = mdb_dbi_open(txn, FLAT_DBLM_NUMERIC_INDEX_DBI_NAME, MDB_CREATE | MDB_DUPSORT, &new_numeric_index);
     if (rc == 0) {
         MDB_val next_key;
         next_key.mv_data = (void *)FLAT_DBLM_KEYTAG_NEXT_ID_KEY;
@@ -4517,6 +4824,13 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
             backfill_key.mv_data = (void *)FLAT_DBLM_KEYTAG_BACKFILL_KEY;
             backfill_key.mv_size = sizeof(FLAT_DBLM_KEYTAG_BACKFILL_KEY) - 1;
             rc = mdb_del(txn, global->keytag_settings_dbi, &backfill_key, NULL);
+            if (rc == MDB_NOTFOUND) rc = 0;
+        }
+        if (rc == 0 && global->numeric_key_index) {
+            MDB_val numeric_backfill_key;
+            numeric_backfill_key.mv_data = (void *)FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY;
+            numeric_backfill_key.mv_size = sizeof(FLAT_DBLM_NUMERIC_INDEX_BACKFILL_KEY) - 1;
+            rc = mdb_del(txn, global->keytag_settings_dbi, &numeric_backfill_key, NULL);
             if (rc == MDB_NOTFOUND) rc = 0;
         }
     }
@@ -4561,7 +4875,10 @@ int flat_dblm_reset(FlatDblmRuntime *rt, uint32_t id,
     global->keytag_postings_dbi = new_keytag_postings;
     global->keytag_hash_dbi = new_keytag_hash;
     global->keytag_records_dbi = new_keytag_records;
-    if (global->numeric_key_index) global->numeric_index_state = 1;
+    if (global->numeric_key_index) {
+        global->numeric_index_dbi = new_numeric_index;
+        global->numeric_index_state = 1;
+    }
     global->index_count = 0;
     memset(global->index_dbis, 0, sizeof(global->index_dbis));
     memset(global->index_names, 0, sizeof(global->index_names));

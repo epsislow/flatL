@@ -1,0 +1,27 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'x/score=1', '{}')
+  dblm.set(db, 'y/score=2', '{}')
+  dblm.numericIndexBuild(db)
+  step = dblm.numericIndexBuildStep(db, 100)
+  ready = dblm.numericIndexBuildStatus(db)
+  ready.state == 'READY'
+
+  dblm.clear(db)
+  after_clear = dblm.numericIndexBuildStatus(db)
+  after_clear.state == 'READY'
+  after_clear.done == true
+
+  dblm.set(db, 'z/score=3', '{}')
+  dblm.reset(db)
+  after_reset = dblm.numericIndexBuildStatus(db)
+  after_reset.state == 'NOT_FOUND'
+  dblm.set(db, 'z/score=3', '{}')
+  dblm.numericIndexBuild(db)
+  step = dblm.numericIndexBuildStep(db, 100)
+  done = dblm.numericIndexBuildStatus(db)
+  done.state == 'READY'
+  dblm.close(db)
+  io.outln('dblm-numeric-index-clear-reset-ok')
+  OK

@@ -3186,3 +3186,12 @@ secondary-index estimate, select the smaller safe candidate source, and expose
 the selected source through `explainAnalyze(..., keyQuery?)`. Preserve complete
 predicate verification and scan fallback. Cross-index posting intersection is
 deferred. [Stage949 plan](stage949-dblm-key-tag-cost-planner-explain.md).
+
+
+## Stage971 — DBLM Numeric Key Index Backfill & Atomic Maintenance
+
+Implemented the ordered numeric Key Tags DBI lifecycle after Stage970's foundation. `numericIndexBuild` creates or resumes a persisted NIB1 backfill, `numericIndexBuildStep` advances a bounded primary-key cursor, and `numericIndexBuildStatus` reports NOT_FOUND/BUILDING/READY. Integer postings use signed-order big-endian int64 encoding and are maintained atomically with set/delete/bulk-delete/clear. Live writes during backfill make the scan idempotent without a delta journal. READY is published with the final batch; reset recreates the numeric DBI and resets its state. Numeric range/BETWEEN query planning remains deferred to Stage972. See [Stage971 plan](stage971-dblm-numeric-index-backfill-maintenance.md).
+
+## Stage972 — DBLM Numeric Range Query Planner Integration
+
+Use the READY ordered numeric Key Tags DBI for signed-integer `>`, `>=`, `<`, `<=`, and inclusive `between` predicates. Keep integer equality on the collision-checked Key Tags hash path. Compose numeric candidate sets through the existing safe AND intersection and OR union planner rules, including the JSON-index streaming intersection path; retain scan/dictionary fallback whenever the numeric index is disabled or not READY. Re-evaluate the complete Key Tags AST and JSON_QUERY for every candidate. The numeric index remains exclusive to primary-key Key Tags and does not alter JSON secondary-index storage or planning. See [Stage972 plan](stage972-dblm-numeric-range-query-planner-integration.md).

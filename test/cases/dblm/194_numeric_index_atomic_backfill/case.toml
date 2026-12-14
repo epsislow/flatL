@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 194
+desc = "numeric Key Tags backfill resumes and live set/delete maintain ordered postings atomically"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm194_numeric_index && mkdir -p {tmp}/dblm194_numeric_index && cd {tmp}/dblm194_numeric_index && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -I{root}/src/lib -o verify_numeric {case}/verify_numeric.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && ./verify_numeric store'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-index-atomic-backfill-ok"

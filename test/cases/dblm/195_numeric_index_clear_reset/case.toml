@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 195
+desc = "numeric Key Tags postings follow clear and reset lifecycle semantics"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm195_numeric_index_reset && mkdir -p {tmp}/dblm195_numeric_index_reset && cd {tmp}/dblm195_numeric_index_reset && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o verify_reset {case}/verify_reset.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && ./verify_reset store'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-index-clear-reset-ok"

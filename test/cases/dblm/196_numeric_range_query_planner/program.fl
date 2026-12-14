@@ -1,0 +1,65 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'a/stock=-10', '{"group":"no"}')
+  dblm.set(db, 'b/stock=-1', '{"group":"no"}')
+  dblm.set(db, 'c/stock=0', '{"group":"no"}')
+  dblm.set(db, 'd/stock=1', '{"group":"no"}')
+  dblm.set(db, 'e/stock=10', '{"group":"yes"}')
+  dblm.set(db, 'f/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(db, 'g/stock=30', '{"group":"no"}')
+  dblm.set(db, 'h/stock2=100', '{"group":"yes"}')
+
+  dblm.keyTagRebuildStart(db)
+  key_status = dblm.keyTagRebuildStep(db, 100)
+  key_status.state == 'READY'
+
+  dblm.count(db, 'stock >= 10', '*') == 3
+  dblm.numericIndexBuild(db)
+  status = dblm.numericIndexBuildStep(db, 3)
+  status.state == 'BUILDING'
+  dblm.count(db, 'stock >= 10', '*') == 3
+  status = dblm.numericIndexBuildStep(db, 3)
+  status = dblm.numericIndexBuildStep(db, 3)
+  status = dblm.numericIndexBuildStep(db, 3)
+  status = dblm.numericIndexBuildStep(db, 3)
+  status.state == 'READY'
+  dblm.indexDefine(db, 'by_group', 'group')
+  dblm.indexBuild(db, 'by_group')
+
+  dblm.count(db, 'stock > -10', '*') == 6
+  dblm.count(db, 'stock >= -10', '*') == 7
+  dblm.count(db, 'stock < 10', '*') == 4
+  dblm.count(db, 'stock <= 10', '*') == 5
+  dblm.count(db, 'stock between -1 and 10', '*') == 5
+  dblm.count(db, 'stock between 10 and 20', '*') == 1
+  dblm.count(db, 'stock > 20', '*') == 1
+  dblm.count(db, 'stock >= 20', '*') == 2
+  dblm.count(db, 'stock < -10', '*') == 0
+  dblm.count(db, 'stock <= -10', '*') == 1
+  dblm.count(db, 'stock < -1 OR stock > 20', '*') == 2
+  dblm.count(db, 'stock >= 10 AND NOT stock = 20', '*') == 2
+  dblm.count(db, 'stock2 >= 100', '*') == 1
+  dblm.count(db, 'stock between 10 and 20', '$.group = "yes"') == 1
+  dblm.count(db, 'stock >= 10 AND stock <= 20', '$.group = "yes"') == 2
+
+  found = dblm.find(db, 'stock between 10 and 20', '*', 10, 0)
+  list.len(found) == 1
+  list.get(found, 0).key == 'f/stock=10/stock=20'
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'i/stock=15', '{"group":"yes"}')
+  dblm.count(tx, 'stock between 10 and 20', '*') == 2
+  dblm.count(db, 'stock between 10 and 20', '*') == 1
+  dblm.abort(tx)
+  dblm.count(db, 'stock between 10 and 20', '*') == 1
+
+  dblm.set(db, 'j/stock=15', '{"group":"yes"}')
+  dblm.count(db, 'stock between 10 and 20', '*') == 2
+  dblm.del(db, 'j/stock=15')
+  dblm.count(db, 'stock between 10 and 20', '*') == 1
+
+  dblm.close(db)
+  io.outln('dblm-numeric-range-query-planner-ok')
+  OK

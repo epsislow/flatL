@@ -1,0 +1,52 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'a/score=-10', '{"v":1}')
+  dblm.set(db, 'b/score=0', '{"v":2}')
+  dblm.set(db, 'c/score=10', '{"v":3}')
+
+  before = dblm.numericIndexBuildStatus(db)
+  before.state == 'NOT_FOUND'
+  dblm.numericIndexBuild(db)
+  started = dblm.numericIndexBuildStatus(db)
+  started.state == 'BUILDING'
+  step = dblm.numericIndexBuildStep(db, 1)
+  step.state == 'BUILDING'
+  tx_build = dblm.begin(db, 'write')
+  dblm.set(tx_build, 'f/score=40', '{"v":6}')
+  dblm.abort(tx_build)
+
+  # Writes after the cursor has started are maintained in the same txn.
+  dblm.set(db, 'd/score=20', '{"v":4}')
+  dblm.del(db, 'b/score=0')
+  step = dblm.numericIndexBuildStep(db, 2)
+  dblm.close(db)
+
+  # The persisted cursor resumes after reopening the same environment.
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.numericIndexBuild(db)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  step = dblm.numericIndexBuildStep(db, 2)
+  done = dblm.numericIndexBuildStatus(db)
+  done.state == 'READY'
+  done.done == true
+  done.progress == 100
+  dblm.close(db)
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  reopened = dblm.numericIndexBuildStatus(db)
+  reopened.state == 'READY'
+
+  # READY writes remain atomic.
+  dblm.set(db, 'e/score=30', '{"v":5}')
+  dblm.set(db, 'c/score=10', '{"v":33}')
+  dblm.del(db, 'a/score=-10')
+  dblm.close(db)
+  io.outln('dblm-numeric-index-atomic-backfill-ok')
+  OK

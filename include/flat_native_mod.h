@@ -608,6 +608,9 @@ int flat_native_dblm_reset(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_rebuild_start(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_rebuild_step(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_rebuild_status(FlatNativeCtx *ctx);
+int flat_native_dblm_numeric_index_build(FlatNativeCtx *ctx);
+int flat_native_dblm_numeric_index_build_step(FlatNativeCtx *ctx);
+int flat_native_dblm_numeric_index_build_status(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_stats(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_prune(FlatNativeCtx *ctx);
 

@@ -80,6 +80,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_START) return flat_native_dblm_keytag_rebuild_start(ctx);
     if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_STEP) return flat_native_dblm_keytag_rebuild_step(ctx);
     if (id == FLAT_NATIVE_DBLM_KEYTAG_REBUILD_STATUS) return flat_native_dblm_keytag_rebuild_status(ctx);
+    if (id == FLAT_NATIVE_DBLM_NUMERIC_INDEX_BUILD) return flat_native_dblm_numeric_index_build(ctx);
+    if (id == FLAT_NATIVE_DBLM_NUMERIC_INDEX_BUILD_STEP) return flat_native_dblm_numeric_index_build_step(ctx);
+    if (id == FLAT_NATIVE_DBLM_NUMERIC_INDEX_BUILD_STATUS) return flat_native_dblm_numeric_index_build_status(ctx);
     if (id == FLAT_NATIVE_DBLM_STORAGE_STATS) return flat_native_dblm_storage_stats(ctx);
     if (id == FLAT_NATIVE_DBLM_MAP_GROW) return flat_native_dblm_map_grow(ctx);
     if (id == FLAT_NATIVE_DBLM_RESIZE_STATE) return flat_native_dblm_resize_state(ctx);
