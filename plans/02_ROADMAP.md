@@ -3275,3 +3275,46 @@ all snapshots/cursors that could see it have drained. Recreate registers a new
 generation. Online rebuild publication retires the old physical DBI and
 registers the shadow generation. See
 [Stage984 plan](stage984-dblm-dbi-retired-handle-registry.md).
+
+
+## Stage985 — DBLM Cross-Process Index Generation Lifecycle
+
+Add a native POSIX two-process integration case proving that a process B
+read-only snapshot retains the pre-DROP secondary JSON index view while
+process A updates the record, drops the index with `mdb_drop(..., 0)`, and
+recreates the same index name. After B releases its old snapshot, a fresh
+transaction in B must resolve the recreated catalog/index and return the new
+JSON record. This validates LMDB MVCC plus process-local handle retention; it
+does not mean B learned A's local registry generation. See
+[Stage985 plan](stage985-dblm-cross-process-index-generation.md).
+
+## Stage986 — DBLM Cross-Process Lifecycle Stress & Recovery
+
+Add native POSIX case #208 with four consecutive cross-process
+DROP/recreate cycles while B retains one old snapshot. Verify the old snapshot
+after every cycle, then verify the final generation in B after the old
+transaction ends, after A closes its environment, and after B closes and
+reopens its own environment. No production runtime lifecycle changes. See
+[Stage986 plan](stage986-dblm-cross-process-lifecycle-stress.md).
+
+## Stage987 — DBLM Internal DBI Lifecycle Audit
+
+Audit main, catalog, rebuild metadata, Key Tags settings/postings/hash/records,
+optional numeric Key Tags, and secondary JSON index DBIs. Record the actual
+`open`/use/`clear`/`reset`/`close` lifecycle and keep the Stage984 registry
+limited to secondary JSON index generations unless tests prove another DBI
+needs leases. Highlight that `reset_begin()` is process-local and that
+cross-process `mdb_drop(..., 1)` behavior remains untested. Define Stage988's
+two-process reset/Key Tags test matrix. See
+[Stage987 plan](stage987-dblm-internal-dbi-lifecycle-audit.md).
+
+
+## Stage988 — DBLM Cross-Process Reset & KeyTags DBI Lifecycle
+
+Add native POSIX case #209 to test `dblm.reset()` from process A while process
+B holds a pre-reset read transaction. Cover Key Tags postings/hash/dictionary
+lookups and optional numeric range postings with `numericKeyIndex` disabled and
+enabled. Verify B's old snapshot, post-reset writes/rebuilds through its
+already-open runtime, and fresh-environment reopen. Focused GCC and Clang
+validation passed 10/10 each. No production lifecycle changes; see
+[Stage988 plan](stage988-dblm-cross-process-reset-keytag-lifecycle.md).

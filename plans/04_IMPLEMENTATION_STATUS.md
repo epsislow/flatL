@@ -6391,3 +6391,70 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   5/5 PASS; new integration executable 10/10 repeated runs with GCC and 10/10
   with Clang; strict Clang syntax check PASS; native `flvm`/`flc` builds PASS.
   WASM and Windows validation are not claimed.
+
+
+---
+
+## DBLM cross-process index lifecycle — Stages985–986 (2026-12-14)
+
+- Stage985 added native POSIX case #207. Process B holds a pre-DROP read
+  transaction while process A updates a primary record, drops and recreates
+  the same secondary JSON index, and rebuilds it. B verifies the old JSON
+  through its old snapshot and the new JSON through a fresh snapshot.
+- Stage985 focused validation: case #207 passed 10 consecutive GCC runs and
+  10 consecutive Clang runs. Existing case #206 was rebuilt and passed.
+- Stage986 added native POSIX case #208. It repeats DROP/recreate four times
+  while B retains one old snapshot, then checks the final generation after
+  B releases the old snapshot, after A closes its environment, and after B
+  closes/reopens its environment.
+- Stage986 focused validation: case #208 passed 10 consecutive GCC runs and
+  10 consecutive Clang runs. The exact Stage985 baseline-to-result source tree
+  comparison contained 5,874 matching files after patch application.
+- Neither stage changed production DBLM runtime code. The full DBLM suite,
+  Windows, WASM, and sanitizer validation were not claimed.
+
+## DBLM internal DBI lifecycle audit — Stage987 (2026-12-14)
+
+- Audited DBI open/use/close paths in `flat_dblm_runtime.c`, `mod_dblm.c`,
+  the public DBLM documentation, and the approved Stage907/Stage935 plans.
+- Confirmed `clear()` is a transactional record-delete operation: it preserves
+  DBI definitions and READY state while deleting JSON secondary-index and
+  Key Tags/numeric postings through the normal record-delete path.
+- Confirmed `reset()` is the lifecycle boundary: it drops/recreates catalog,
+  rebuild metadata, JSON secondary index DBIs, Key Tags postings/hash/records,
+  and optional numeric Key Tags DBI with `mdb_drop(..., 1)`. It preserves the
+  main DBI and Key Tags settings DBI, resetting selected settings counters.
+- Confirmed the Stage984 generation registry tracks secondary JSON index DBIs,
+  not the other long-lived internal DBIs.
+- Recorded the key unresolved risk: `flat_dblm_reset_begin()` checks only
+  process-local environment references/writer state. It cannot establish
+  that another process has no active DBI handles or read snapshots.
+- No production code or tests changed in Stage987. Stage988 is proposed to
+  test two-process `reset()` and Key Tags/numeric DBI behavior before deciding
+  whether runtime lifecycle changes or additional registry coverage are needed.
+- See [Stage987 audit](stage987-dblm-internal-dbi-lifecycle-audit.md).
+
+
+---
+
+## DBLM cross-process reset and Key Tags DBI lifecycle — Stage988 (2026-12-14)
+
+- Added native POSIX case #209 and Makefile target
+  `test-dblm-cross-process-reset-keytags`.
+- Process B holds a pre-reset read transaction while process A executes
+  `flat_dblm_reset()` from a separate process and closes its environment.
+- Verified B's old Key Tags snapshot after reset. With numeric Key Tags enabled,
+  also verified the old numeric range snapshot (`score > 0`).
+- Verified B can then write a new record through its already-open runtime,
+  rebuild Key Tags and optional numeric index, query the new generation, close
+  and reopen its environment, and query the persisted generation again.
+- Both configurations passed 10/10 GCC runs and 10/10 Clang runs.
+- The tested behavior does not require extending the Stage984 registry to
+  Key Tags postings/hash/records or numeric DBIs. This conclusion is limited
+  to the tested LMDB/DBLM interleaving; reset remains unprotected against
+  concurrent remote writes during A's reset transaction.
+- No production runtime source changes or public API changes.
+- Validation used `jwt=0` because the archive did not include the generated
+  TF-PSA-Crypto static library needed by the default JWT-enabled link. The
+  full DBLM suite, Windows, WASM, and sanitizers were not run.
+- See [Stage988 plan](stage988-dblm-cross-process-reset-keytag-lifecycle.md).
