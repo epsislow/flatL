@@ -1228,6 +1228,13 @@ test-dblm-transaction-lifetime: $(FLVM_TEST_COMMON_OBJ)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/133_transaction_reference_lifetime/dblm_transaction_lifetime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+# Cross-process reset waits for an active LMDB writer transaction to finish.
+.PHONY: test-dblm-cross-process-reset-writer
+test-dblm-cross-process-reset-writer: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/210_cross_process_reset_writer_serialization/cross_process_reset_writer_serialization_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Integration test for the public FlatRuntime -> real VM execution boundary.
 .PHONY: test-runtime-run-integration
 test-runtime-run-integration: $(FLVM_TEST_COMMON_OBJ)
@@ -3064,3 +3071,10 @@ test-dblm-key-matcher:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc/lib -o $(TEST_BIN) src/lib/flat_dblm_key_query.c src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c test/cases/dblm/138_key_matcher/key_matcher_test.c
+
+# Two processes issue reset concurrently against independently opened DB environments.
+.PHONY: test-dblm-cross-process-simultaneous-reset
+test-dblm-cross-process-simultaneous-reset: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -o $(TEST_BIN) test/cases/dblm/211_cross_process_simultaneous_reset/cross_process_simultaneous_reset_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

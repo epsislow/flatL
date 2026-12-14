@@ -3318,3 +3318,20 @@ enabled. Verify B's old snapshot, post-reset writes/rebuilds through its
 already-open runtime, and fresh-environment reopen. Focused GCC and Clang
 validation passed 10/10 each. No production lifecycle changes; see
 [Stage988 plan](stage988-dblm-cross-process-reset-keytag-lifecycle.md).
+
+## Stage989 — DBLM Cross-Process Reset Writer Serialization
+
+Add native POSIX test #210 for process A resetting while process B holds an
+active LMDB write transaction. Confirm reset serializes behind B's writer and
+leaves the database empty after B commits. GCC passed 10/10 repetitions. This
+is test-only and does not introduce cross-process leases or runtime changes;
+see [Stage989 plan](stage989-dblm-cross-process-reset-writer-serialization.md).
+
+## Stage990 — DBLM Simultaneous Cross-Process Reset
+
+Add native POSIX case #211: two processes independently open the same DBLM
+path, synchronize at a barrier, and execute `flat_dblm_reset()` concurrently.
+Require both resets to complete and a fresh runtime to observe an empty
+primary DB. GCC and Clang focused binaries passed 10/10 runs each (Clang linked
+the GCC-built common objects). Test-only; no runtime/API changes. See
+[Stage990 plan](stage990-dblm-simultaneous-cross-process-reset.md).

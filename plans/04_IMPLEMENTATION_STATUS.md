@@ -6458,3 +6458,40 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   TF-PSA-Crypto static library needed by the default JWT-enabled link. The
   full DBLM suite, Windows, WASM, and sanitizers were not run.
 - See [Stage988 plan](stage988-dblm-cross-process-reset-keytag-lifecycle.md).
+
+---
+
+## DBLM cross-process reset writer serialization — Stage989 (2026-12-15)
+
+- Added native POSIX test #210 and Make target
+  `test-dblm-cross-process-reset-writer`.
+- Process B holds an explicit LMDB write transaction while process A starts
+  `flat_dblm_reset()` from a separate process/runtime.
+- The test releases B only after A has entered the reset call; B commits,
+  allowing A's reset writer transaction to proceed.
+- Verified reset completes and primary record count is zero.
+- GCC: 10/10 and Clang: 10/10 consecutive executions passed (`jwt=0`).
+- Test-only stage; no production runtime/API changes.
+- This confirms LMDB writer serialization for this ordering only. Concurrent
+  post-reset autocommit writes, simultaneous resets, remote cursor families,
+  failure injection, Windows, WASM, and the full DBLM suite remain untested.
+- See [Stage989 plan](stage989-dblm-cross-process-reset-writer-serialization.md).
+
+---
+
+## DBLM simultaneous cross-process reset — Stage990 (2026-12-15)
+
+- Added native POSIX case #211 and Make target
+  `test-dblm-cross-process-simultaneous-reset`.
+- Two processes open the same DBLM environment independently, synchronize,
+  and invoke `flat_dblm_reset()` concurrently against a seeded database.
+- Both reset calls succeeded; after both processes closed, a fresh runtime
+  observed zero primary records.
+- GCC: 10/10 consecutive executions passed.
+- Clang binary: 10/10 consecutive executions passed, linked against the
+  existing GCC-built common object set (`jwt=0`); this was not a clean Clang
+  rebuild of all dependencies.
+- Test-only; no production runtime/API changes. Concurrent reset/rebuild,
+  injected failures, Windows, WASM, sanitizers, and full DBLM suite remain
+  untested.
+- See [Stage990 plan](stage990-dblm-simultaneous-cross-process-reset.md).
