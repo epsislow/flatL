@@ -1,0 +1,9 @@
+suite = "perf"
+id = 44
+categ = "perf"
+desc = "Informational DBLM indexed count/find-only benchmark; fixture insertion and index build excluded from timing"
+kind = "exec"
+cmd = "FLAT_DBLM_SCALE_PHASE=indexed-query FLAT_DBLM_SCALE_ROWS=${FLAT_DBLM_SCALE_ROWS:-100000} sh {root}/test/bench/dblm_scale.sh {root}"
+expect_exit = 0
+stdout_contains = "phase=indexed-query"
+show_output = true

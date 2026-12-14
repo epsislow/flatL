@@ -1,0 +1,640 @@
+~/flatL $ FLAT_DBLM_PERF_ROWS=10000 FLAT_DBLM_PERF_ROUNDS=5 make test-dblm-perf-cross-platform
+done: all
+DBLM perf: Native + FLEditor WASM
+DBLM-PERF-SUITE rows=10000 rounds=5 wasm=1 mapSize=268435456
+DBLM planner vs primary scan: rows=10000 rounds=5 mapSize=268435456
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_0.1.fl
+DBLM-BUILD|json_indexes_us=95653
+DBLM-SAMPLE|json_indexed_sel_0.1|0|1354
+DBLM-SAMPLE|json_indexed_sel_0.1|1|1268
+DBLM-SAMPLE|json_indexed_sel_0.1|2|1362
+DBLM-SAMPLE|json_indexed_sel_0.1|3|1259
+DBLM-SAMPLE|json_indexed_sel_0.1|4|1260
+DBLM-SAMPLE|primary_scan_sel_0.1|0|29438
+DBLM-SAMPLE|primary_scan_sel_0.1|1|29449
+DBLM-SAMPLE|primary_scan_sel_0.1|2|29468
+DBLM-SAMPLE|primary_scan_sel_0.1|3|29434
+DBLM-SAMPLE|primary_scan_sel_0.1|4|29412
+DBLM-COMPARE rows=10000 selectivity=0.1% expected=10
+indexed EXPLAIN ANALYZE
+{"actualCount":10,"estimatedCount":0,"execution":{"elapsedUs":120,"fallback":false,"recordsEvaluated":10,"recordsFetched":10,"recordsMatched":10},"indexes":[{"estimate":10,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":10,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":10,"estimate":10,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":10,"estimate":10,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":10,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":0,"index":"","indexProbes":0,"left":0,"mergeSteps":11,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":10,"estimatedCount":-1,"execution":{"elapsedUs":28109,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":10},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+10
+primary_explain_matched
+10
+indexed_count_matched
+10
+primary_count_matched
+10
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_0.1|samples=5|median_us=1268|p95_us=1362
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_0.1|samples=5|median_us=29438|p95_us=29468
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_0.1.fl
+DBLM-BUILD|json_indexes_us=114028
+DBLM-SAMPLE|json_indexed_sel_0.1|0|4206
+DBLM-SAMPLE|json_indexed_sel_0.1|1|658
+DBLM-SAMPLE|json_indexed_sel_0.1|2|527
+DBLM-SAMPLE|json_indexed_sel_0.1|3|588
+DBLM-SAMPLE|json_indexed_sel_0.1|4|498
+DBLM-SAMPLE|primary_scan_sel_0.1|0|27556
+DBLM-SAMPLE|primary_scan_sel_0.1|1|26608
+DBLM-SAMPLE|primary_scan_sel_0.1|2|26705
+DBLM-SAMPLE|primary_scan_sel_0.1|3|26748
+DBLM-SAMPLE|primary_scan_sel_0.1|4|26566
+DBLM-COMPARE rows=10000 selectivity=0.1% expected=10
+indexed EXPLAIN ANALYZE
+{"actualCount":10,"estimatedCount":0,"execution":{"elapsedUs":190,"fallback":false,"recordsEvaluated":10,"recordsFetched":10,"recordsMatched":10},"indexes":[{"estimate":10,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":10,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":10,"estimate":10,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":10,"estimate":10,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":10,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":0,"index":"","indexProbes":0,"left":0,"mergeSteps":11,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":10,"estimatedCount":-1,"execution":{"elapsedUs":27373,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":10},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+10
+primary_explain_matched
+10
+indexed_count_matched
+10
+primary_count_matched
+10
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_0.1|samples=5|median_us=588|p95_us=4206
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_0.1|samples=5|median_us=26705|p95_us=27556
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_1.fl
+DBLM-BUILD|json_indexes_us=105654
+DBLM-SAMPLE|json_indexed_sel_1|0|1713
+DBLM-SAMPLE|json_indexed_sel_1|1|1627
+DBLM-SAMPLE|json_indexed_sel_1|2|1714
+DBLM-SAMPLE|json_indexed_sel_1|3|1629
+DBLM-SAMPLE|json_indexed_sel_1|4|1724
+DBLM-SAMPLE|primary_scan_sel_1|0|29306
+DBLM-SAMPLE|primary_scan_sel_1|1|29436
+DBLM-SAMPLE|primary_scan_sel_1|2|29344
+DBLM-SAMPLE|primary_scan_sel_1|3|29419
+DBLM-SAMPLE|primary_scan_sel_1|4|29339
+DBLM-COMPARE rows=10000 selectivity=1% expected=100
+indexed EXPLAIN ANALYZE
+{"actualCount":100,"estimatedCount":1,"execution":{"elapsedUs":474,"fallback":false,"recordsEvaluated":100,"recordsFetched":100,"recordsMatched":100},"indexes":[{"estimate":100,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":100,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":100,"estimate":100,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":100,"estimate":100,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":100,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":1,"index":"","indexProbes":0,"left":0,"mergeSteps":101,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":100,"estimatedCount":-1,"execution":{"elapsedUs":27978,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":100},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+100
+primary_explain_matched
+100
+indexed_count_matched
+100
+primary_count_matched
+100
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_1|samples=5|median_us=1713|p95_us=1724
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_1|samples=5|median_us=29344|p95_us=29436
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_1.fl
+DBLM-BUILD|json_indexes_us=109065
+DBLM-SAMPLE|json_indexed_sel_1|0|4659
+DBLM-SAMPLE|json_indexed_sel_1|1|1020
+DBLM-SAMPLE|json_indexed_sel_1|2|814
+DBLM-SAMPLE|json_indexed_sel_1|3|775
+DBLM-SAMPLE|json_indexed_sel_1|4|795
+DBLM-SAMPLE|primary_scan_sel_1|0|27026
+DBLM-SAMPLE|primary_scan_sel_1|1|26215
+DBLM-SAMPLE|primary_scan_sel_1|2|26793
+DBLM-SAMPLE|primary_scan_sel_1|3|26378
+DBLM-SAMPLE|primary_scan_sel_1|4|26242
+DBLM-COMPARE rows=10000 selectivity=1% expected=100
+indexed EXPLAIN ANALYZE
+{"actualCount":100,"estimatedCount":1,"execution":{"elapsedUs":539,"fallback":false,"recordsEvaluated":100,"recordsFetched":100,"recordsMatched":100},"indexes":[{"estimate":100,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":100,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":100,"estimate":100,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":100,"estimate":100,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":100,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":1,"index":"","indexProbes":0,"left":0,"mergeSteps":101,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":100,"estimatedCount":-1,"execution":{"elapsedUs":26423,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":100},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+100
+primary_explain_matched
+100
+indexed_count_matched
+100
+primary_count_matched
+100
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_1|samples=5|median_us=814|p95_us=4659
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_1|samples=5|median_us=26378|p95_us=27026
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_10.fl
+DBLM-BUILD|json_indexes_us=141524
+DBLM-SAMPLE|json_indexed_sel_10|0|5166
+DBLM-SAMPLE|json_indexed_sel_10|1|5157
+DBLM-SAMPLE|json_indexed_sel_10|2|5116
+DBLM-SAMPLE|json_indexed_sel_10|3|5134
+DBLM-SAMPLE|json_indexed_sel_10|4|5095
+DBLM-SAMPLE|primary_scan_sel_10|0|30028
+DBLM-SAMPLE|primary_scan_sel_10|1|29921
+DBLM-SAMPLE|primary_scan_sel_10|2|29839
+DBLM-SAMPLE|primary_scan_sel_10|3|30004
+DBLM-SAMPLE|primary_scan_sel_10|4|29973
+DBLM-COMPARE rows=10000 selectivity=10% expected=1000
+indexed EXPLAIN ANALYZE
+{"actualCount":1000,"estimatedCount":100,"execution":{"elapsedUs":4022,"fallback":false,"recordsEvaluated":1000,"recordsFetched":1000,"recordsMatched":1000},"indexes":[{"estimate":1000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":1000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":1000,"estimate":1000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":1000,"estimate":1000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":1000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":100,"index":"","indexProbes":0,"left":0,"mergeSteps":1001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":1000,"estimatedCount":-1,"execution":{"elapsedUs":28806,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":1000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+1000
+primary_explain_matched
+1000
+indexed_count_matched
+1000
+primary_count_matched
+1000
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_10|samples=5|median_us=5134|p95_us=5166
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_10|samples=5|median_us=29973|p95_us=30028
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_10.fl
+DBLM-BUILD|json_indexes_us=114352
+DBLM-SAMPLE|json_indexed_sel_10|0|7807
+DBLM-SAMPLE|json_indexed_sel_10|1|4829
+DBLM-SAMPLE|json_indexed_sel_10|2|4118
+DBLM-SAMPLE|json_indexed_sel_10|3|4269
+DBLM-SAMPLE|json_indexed_sel_10|4|4108
+DBLM-SAMPLE|primary_scan_sel_10|0|28606
+DBLM-SAMPLE|primary_scan_sel_10|1|27796
+DBLM-SAMPLE|primary_scan_sel_10|2|27915
+DBLM-SAMPLE|primary_scan_sel_10|3|27904
+DBLM-SAMPLE|primary_scan_sel_10|4|27768
+DBLM-COMPARE rows=10000 selectivity=10% expected=1000
+indexed EXPLAIN ANALYZE
+{"actualCount":1000,"estimatedCount":100,"execution":{"elapsedUs":3907,"fallback":false,"recordsEvaluated":1000,"recordsFetched":1000,"recordsMatched":1000},"indexes":[{"estimate":1000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":1000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":1000,"estimate":1000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":1000,"estimate":1000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":1000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":100,"index":"","indexProbes":0,"left":0,"mergeSteps":1001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":1000,"estimatedCount":-1,"execution":{"elapsedUs":28449,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":1000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+1000
+primary_explain_matched
+1000
+indexed_count_matched
+1000
+primary_count_matched
+1000
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_10|samples=5|median_us=4269|p95_us=7807
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_10|samples=5|median_us=27904|p95_us=28606
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_49.fl
+DBLM-BUILD|json_indexes_us=129517
+DBLM-SAMPLE|json_indexed_sel_49|0|20072
+DBLM-SAMPLE|json_indexed_sel_49|1|20075
+DBLM-SAMPLE|json_indexed_sel_49|2|20067
+DBLM-SAMPLE|json_indexed_sel_49|3|20108
+DBLM-SAMPLE|json_indexed_sel_49|4|20016
+DBLM-SAMPLE|primary_scan_sel_49|0|30852
+DBLM-SAMPLE|primary_scan_sel_49|1|30862
+DBLM-SAMPLE|primary_scan_sel_49|2|30863
+DBLM-SAMPLE|primary_scan_sel_49|3|31149
+DBLM-SAMPLE|primary_scan_sel_49|4|30843
+DBLM-COMPARE rows=10000 selectivity=49% expected=4900
+indexed EXPLAIN ANALYZE
+{"actualCount":4900,"estimatedCount":2401,"execution":{"elapsedUs":18824,"fallback":false,"recordsEvaluated":4900,"recordsFetched":4900,"recordsMatched":4900},"indexes":[{"estimate":4900,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":4900,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":4900,"estimate":4900,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":4900,"estimate":4900,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":4900,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2401,"index":"","indexProbes":0,"left":0,"mergeSteps":4901,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":4900,"estimatedCount":-1,"execution":{"elapsedUs":29658,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":4900},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+4900
+primary_explain_matched
+4900
+indexed_count_matched
+4900
+primary_count_matched
+4900
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_49|samples=5|median_us=20072|p95_us=20108
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_49|samples=5|median_us=30862|p95_us=31149
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_49.fl
+DBLM-BUILD|json_indexes_us=114676
+DBLM-SAMPLE|json_indexed_sel_49|0|21254
+DBLM-SAMPLE|json_indexed_sel_49|1|18593
+DBLM-SAMPLE|json_indexed_sel_49|2|18006
+DBLM-SAMPLE|json_indexed_sel_49|3|18202
+DBLM-SAMPLE|json_indexed_sel_49|4|17634
+DBLM-SAMPLE|primary_scan_sel_49|0|27731
+DBLM-SAMPLE|primary_scan_sel_49|1|26851
+DBLM-SAMPLE|primary_scan_sel_49|2|26879
+DBLM-SAMPLE|primary_scan_sel_49|3|27144
+DBLM-SAMPLE|primary_scan_sel_49|4|26967
+DBLM-COMPARE rows=10000 selectivity=49% expected=4900
+indexed EXPLAIN ANALYZE
+{"actualCount":4900,"estimatedCount":2401,"execution":{"elapsedUs":17773,"fallback":false,"recordsEvaluated":4900,"recordsFetched":4900,"recordsMatched":4900},"indexes":[{"estimate":4900,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":4900,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":4900,"estimate":4900,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":4900,"estimate":4900,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":4900,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2401,"index":"","indexProbes":0,"left":0,"mergeSteps":4901,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":4900,"estimatedCount":-1,"execution":{"elapsedUs":27506,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":4900},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+4900
+primary_explain_matched
+4900
+indexed_count_matched
+4900
+primary_count_matched
+4900
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_49|samples=5|median_us=18202|p95_us=21254
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_49|samples=5|median_us=26967|p95_us=27731
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_50.fl
+DBLM-BUILD|json_indexes_us=92106
+DBLM-SAMPLE|json_indexed_sel_50|0|20911
+DBLM-SAMPLE|json_indexed_sel_50|1|20909
+DBLM-SAMPLE|json_indexed_sel_50|2|20810
+DBLM-SAMPLE|json_indexed_sel_50|3|20754
+DBLM-SAMPLE|json_indexed_sel_50|4|20756
+DBLM-SAMPLE|primary_scan_sel_50|0|30896
+DBLM-SAMPLE|primary_scan_sel_50|1|30897
+DBLM-SAMPLE|primary_scan_sel_50|2|30907
+DBLM-SAMPLE|primary_scan_sel_50|3|31008
+DBLM-SAMPLE|primary_scan_sel_50|4|30899
+DBLM-COMPARE rows=10000 selectivity=50% expected=5000
+indexed EXPLAIN ANALYZE
+{"actualCount":5000,"estimatedCount":2500,"execution":{"elapsedUs":19640,"fallback":false,"recordsEvaluated":5000,"recordsFetched":5000,"recordsMatched":5000},"indexes":[{"estimate":5000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":5000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5000,"estimate":5000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5000,"estimate":5000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":5000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2500,"index":"","indexProbes":0,"left":0,"mergeSteps":5001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":5000,"estimatedCount":-1,"execution":{"elapsedUs":29657,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":5000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+5000
+primary_explain_matched
+5000
+indexed_count_matched
+5000
+primary_count_matched
+5000
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_50|samples=5|median_us=20810|p95_us=20911
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_50|samples=5|median_us=30899|p95_us=31008
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_50.fl
+DBLM-BUILD|json_indexes_us=115261
+DBLM-SAMPLE|json_indexed_sel_50|0|21153
+DBLM-SAMPLE|json_indexed_sel_50|1|18078
+DBLM-SAMPLE|json_indexed_sel_50|2|17647
+DBLM-SAMPLE|json_indexed_sel_50|3|17993
+DBLM-SAMPLE|json_indexed_sel_50|4|17678
+DBLM-SAMPLE|primary_scan_sel_50|0|27780
+DBLM-SAMPLE|primary_scan_sel_50|1|26983
+DBLM-SAMPLE|primary_scan_sel_50|2|26956
+DBLM-SAMPLE|primary_scan_sel_50|3|27069
+DBLM-SAMPLE|primary_scan_sel_50|4|27070
+DBLM-COMPARE rows=10000 selectivity=50% expected=5000
+indexed EXPLAIN ANALYZE
+{"actualCount":5000,"estimatedCount":2500,"execution":{"elapsedUs":17934,"fallback":false,"recordsEvaluated":5000,"recordsFetched":5000,"recordsMatched":5000},"indexes":[{"estimate":5000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":5000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5000,"estimate":5000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5000,"estimate":5000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":5000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2500,"index":"","indexProbes":0,"left":0,"mergeSteps":5001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":5000,"estimatedCount":-1,"execution":{"elapsedUs":27572,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":5000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+5000
+primary_explain_matched
+5000
+indexed_count_matched
+5000
+primary_count_matched
+5000
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_50|samples=5|median_us=17993|p95_us=21153
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_50|samples=5|median_us=27069|p95_us=27780
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_51.fl
+DBLM-BUILD|json_indexes_us=130057
+DBLM-SAMPLE|json_indexed_sel_51|0|20759
+DBLM-SAMPLE|json_indexed_sel_51|1|20713
+DBLM-SAMPLE|json_indexed_sel_51|2|20840
+DBLM-SAMPLE|json_indexed_sel_51|3|20723
+DBLM-SAMPLE|json_indexed_sel_51|4|20689
+DBLM-SAMPLE|primary_scan_sel_51|0|30951
+DBLM-SAMPLE|primary_scan_sel_51|1|30856
+DBLM-SAMPLE|primary_scan_sel_51|2|30908
+DBLM-SAMPLE|primary_scan_sel_51|3|30959
+DBLM-SAMPLE|primary_scan_sel_51|4|30867
+DBLM-COMPARE rows=10000 selectivity=51% expected=5100
+indexed EXPLAIN ANALYZE
+{"actualCount":5100,"estimatedCount":2601,"execution":{"elapsedUs":19460,"fallback":false,"recordsEvaluated":5100,"recordsFetched":5100,"recordsMatched":5100},"indexes":[{"estimate":5100,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":5100,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5100,"estimate":5100,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5100,"estimate":5100,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":5100,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2601,"index":"","indexProbes":0,"left":0,"mergeSteps":5101,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":5100,"estimatedCount":-1,"execution":{"elapsedUs":29549,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":5100},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+5100
+primary_explain_matched
+5100
+indexed_count_matched
+5100
+primary_count_matched
+5100
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_51|samples=5|median_us=20723|p95_us=20840
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_51|samples=5|median_us=30908|p95_us=30959
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_51.fl
+DBLM-BUILD|json_indexes_us=115738
+DBLM-SAMPLE|json_indexed_sel_51|0|22548
+DBLM-SAMPLE|json_indexed_sel_51|1|20714
+DBLM-SAMPLE|json_indexed_sel_51|2|19131
+DBLM-SAMPLE|json_indexed_sel_51|3|19709
+DBLM-SAMPLE|json_indexed_sel_51|4|19140
+DBLM-SAMPLE|primary_scan_sel_51|0|29238
+DBLM-SAMPLE|primary_scan_sel_51|1|27990
+DBLM-SAMPLE|primary_scan_sel_51|2|27978
+DBLM-SAMPLE|primary_scan_sel_51|3|28151
+DBLM-SAMPLE|primary_scan_sel_51|4|27962
+DBLM-COMPARE rows=10000 selectivity=51% expected=5100
+indexed EXPLAIN ANALYZE
+{"actualCount":5100,"estimatedCount":2601,"execution":{"elapsedUs":18998,"fallback":false,"recordsEvaluated":5100,"recordsFetched":5100,"recordsMatched":5100},"indexes":[{"estimate":5100,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":5100,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5100,"estimate":5100,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":5100,"estimate":5100,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":5100,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":2601,"index":"","indexProbes":0,"left":0,"mergeSteps":5101,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":5100,"estimatedCount":-1,"execution":{"elapsedUs":27877,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":5100},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+5100
+primary_explain_matched
+5100
+indexed_count_matched
+5100
+primary_count_matched
+5100
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_51|samples=5|median_us=19709|p95_us=22548
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_51|samples=5|median_us=27990|p95_us=29238
+DBLM-CROSS-PLATFORM|platform=native|source=selectivity_90.fl
+DBLM-BUILD|json_indexes_us=138520
+DBLM-SAMPLE|json_indexed_sel_90|0|35968
+DBLM-SAMPLE|json_indexed_sel_90|1|36099
+DBLM-SAMPLE|json_indexed_sel_90|2|35968
+DBLM-SAMPLE|json_indexed_sel_90|3|35884
+DBLM-SAMPLE|json_indexed_sel_90|4|35870
+DBLM-SAMPLE|primary_scan_sel_90|0|31920
+DBLM-SAMPLE|primary_scan_sel_90|1|31948
+DBLM-SAMPLE|primary_scan_sel_90|2|31975
+DBLM-SAMPLE|primary_scan_sel_90|3|31912
+DBLM-SAMPLE|primary_scan_sel_90|4|31961
+DBLM-COMPARE rows=10000 selectivity=90% expected=9000
+indexed EXPLAIN ANALYZE
+{"actualCount":9000,"estimatedCount":8100,"execution":{"elapsedUs":34591,"fallback":false,"recordsEvaluated":9000,"recordsFetched":9000,"recordsMatched":9000},"indexes":[{"estimate":9000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":9000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":9000,"estimate":9000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":9000,"estimate":9000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":9000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":8100,"index":"","indexProbes":0,"left":0,"mergeSteps":9001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":9000,"estimatedCount":-1,"execution":{"elapsedUs":30775,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":9000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+9000
+primary_explain_matched
+9000
+indexed_count_matched
+9000
+primary_count_matched
+9000
+DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_90|samples=5|median_us=35968|p95_us=36099
+DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_90|samples=5|median_us=31948|p95_us=31975
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=selectivity_90.fl
+DBLM-BUILD|json_indexes_us=113247
+DBLM-SAMPLE|json_indexed_sel_90|0|37561
+DBLM-SAMPLE|json_indexed_sel_90|1|36115
+DBLM-SAMPLE|json_indexed_sel_90|2|34836
+DBLM-SAMPLE|json_indexed_sel_90|3|35137
+DBLM-SAMPLE|json_indexed_sel_90|4|34345
+DBLM-SAMPLE|primary_scan_sel_90|0|29460
+DBLM-SAMPLE|primary_scan_sel_90|1|28292
+DBLM-SAMPLE|primary_scan_sel_90|2|28305
+DBLM-SAMPLE|primary_scan_sel_90|3|28534
+DBLM-SAMPLE|primary_scan_sel_90|4|28184
+DBLM-COMPARE rows=10000 selectivity=90% expected=9000
+indexed EXPLAIN ANALYZE
+{"actualCount":9000,"estimatedCount":8100,"execution":{"elapsedUs":34020,"fallback":false,"recordsEvaluated":9000,"recordsFetched":9000,"recordsMatched":9000},"indexes":[{"estimate":9000,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":9000,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":9000,"estimate":9000,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":9000,"estimate":9000,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":9000,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":8100,"index":"","indexProbes":0,"left":0,"mergeSteps":9001,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+primary EXPLAIN ANALYZE
+{"actualCount":9000,"estimatedCount":-1,"execution":{"elapsedUs":28109,"fallback":false,"recordsEvaluated":10000,"recordsFetched":10000,"recordsMatched":9000},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}
+indexed_explain_matched
+9000
+primary_explain_matched
+9000
+indexed_count_matched
+9000
+primary_count_matched
+9000
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=json_indexed_sel_90|samples=5|median_us=35137|p95_us=37561
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=primary_scan_sel_90|samples=5|median_us=28305|p95_us=29460
+DBLM numeric Key Tags range benchmark: rows=10000 rounds=5 mapSize=268435456
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_0_0.1.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=58804
+keytag_dictionary_scan
+10
+10
+DBLM-SAMPLE|numeric_0_sel_0.1|0|1519
+DBLM-SAMPLE|numeric_0_sel_0.1|1|1511
+DBLM-SAMPLE|numeric_0_sel_0.1|2|1496
+DBLM-SAMPLE|numeric_0_sel_0.1|3|1509
+DBLM-SAMPLE|numeric_0_sel_0.1|4|1487
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=0.1% hits=10 rounds=5
+1504.3201995849608
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_0_sel_0.1|samples=5|median_us=1509|p95_us=1519
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_0_0.1.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=51581
+keytag_dictionary_scan
+10
+10
+DBLM-SAMPLE|numeric_0_sel_0.1|0|1390
+DBLM-SAMPLE|numeric_0_sel_0.1|1|1270
+DBLM-SAMPLE|numeric_0_sel_0.1|2|1357
+DBLM-SAMPLE|numeric_0_sel_0.1|3|1249
+DBLM-SAMPLE|numeric_0_sel_0.1|4|1296
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=0.1% hits=10 rounds=5
+1312.2500000000466
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_0_sel_0.1|samples=5|median_us=1296|p95_us=1390
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_1_0.1.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=110815
+numeric_btree_range
+10
+10
+DBLM-SAMPLE|numeric_1_sel_0.1|0|66
+DBLM-SAMPLE|numeric_1_sel_0.1|1|71
+DBLM-SAMPLE|numeric_1_sel_0.1|2|67
+DBLM-SAMPLE|numeric_1_sel_0.1|3|67
+DBLM-SAMPLE|numeric_1_sel_0.1|4|65
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=0.1% hits=10 rounds=5
+67.054399871826178
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_0.1|samples=5|median_us=67|p95_us=71
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_1_0.1.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=90786
+numeric_btree_range
+10
+10
+DBLM-SAMPLE|numeric_1_sel_0.1|0|216
+DBLM-SAMPLE|numeric_1_sel_0.1|1|151
+DBLM-SAMPLE|numeric_1_sel_0.1|2|157
+DBLM-SAMPLE|numeric_1_sel_0.1|3|140
+DBLM-SAMPLE|numeric_1_sel_0.1|4|146
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=0.1% hits=10 rounds=5
+161.97660000007599
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_1_sel_0.1|samples=5|median_us=151|p95_us=216
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_0_1.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=58749
+keytag_dictionary_scan
+100
+100
+DBLM-SAMPLE|numeric_0_sel_1|0|1613
+DBLM-SAMPLE|numeric_0_sel_1|1|1711
+DBLM-SAMPLE|numeric_0_sel_1|2|1602
+DBLM-SAMPLE|numeric_0_sel_1|3|1586
+DBLM-SAMPLE|numeric_0_sel_1|4|1595
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=1% hits=100 rounds=5
+1621.5388008117675
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_0_sel_1|samples=5|median_us=1602|p95_us=1711
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_0_1.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=51230
+keytag_dictionary_scan
+100
+100
+DBLM-SAMPLE|numeric_0_sel_1|0|1454
+DBLM-SAMPLE|numeric_0_sel_1|1|1496
+DBLM-SAMPLE|numeric_0_sel_1|2|1599
+DBLM-SAMPLE|numeric_0_sel_1|3|1384
+DBLM-SAMPLE|numeric_0_sel_1|4|1430
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=1% hits=100 rounds=5
+1472.6717999999878
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_0_sel_1|samples=5|median_us=1454|p95_us=1599
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_1_1.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=112091
+numeric_btree_range
+100
+100
+DBLM-SAMPLE|numeric_1_sel_1|0|196
+DBLM-SAMPLE|numeric_1_sel_1|1|200
+DBLM-SAMPLE|numeric_1_sel_1|2|194
+DBLM-SAMPLE|numeric_1_sel_1|3|195
+DBLM-SAMPLE|numeric_1_sel_1|4|192
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=1% hits=100 rounds=5
+195.50019912719728
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_1|samples=5|median_us=195|p95_us=200
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_1_1.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=95365
+numeric_btree_range
+100
+100
+DBLM-SAMPLE|numeric_1_sel_1|0|364
+DBLM-SAMPLE|numeric_1_sel_1|1|361
+DBLM-SAMPLE|numeric_1_sel_1|2|300
+DBLM-SAMPLE|numeric_1_sel_1|3|292
+DBLM-SAMPLE|numeric_1_sel_1|4|282
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=1% hits=100 rounds=5
+319.56999999992547
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_1_sel_1|samples=5|median_us=300|p95_us=364
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_0_10.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=58118
+keytag_dictionary_scan
+1000
+1000
+DBLM-SAMPLE|numeric_0_sel_10|0|3156
+DBLM-SAMPLE|numeric_0_sel_10|1|3200
+DBLM-SAMPLE|numeric_0_sel_10|2|3232
+DBLM-SAMPLE|numeric_0_sel_10|3|3136
+DBLM-SAMPLE|numeric_0_sel_10|4|3125
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=10% hits=1000 rounds=5
+3169.640998840332
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_0_sel_10|samples=5|median_us=3156|p95_us=3232
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_0_10.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=50750
+keytag_dictionary_scan
+1000
+1000
+DBLM-SAMPLE|numeric_0_sel_10|0|3285
+DBLM-SAMPLE|numeric_0_sel_10|1|3041
+DBLM-SAMPLE|numeric_0_sel_10|2|2924
+DBLM-SAMPLE|numeric_0_sel_10|3|2989
+DBLM-SAMPLE|numeric_0_sel_10|4|2992
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=10% hits=1000 rounds=5
+3046.1405999999492
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_0_sel_10|samples=5|median_us=2992|p95_us=3285
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_1_10.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=111732
+numeric_btree_range
+1000
+1000
+DBLM-SAMPLE|numeric_1_sel_10|0|1481
+DBLM-SAMPLE|numeric_1_sel_10|1|1564
+DBLM-SAMPLE|numeric_1_sel_10|2|1503
+DBLM-SAMPLE|numeric_1_sel_10|3|1530
+DBLM-SAMPLE|numeric_1_sel_10|4|1490
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=10% hits=1000 rounds=5
+1513.6015983581542
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_10|samples=5|median_us=1503|p95_us=1564
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_1_10.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=93333
+numeric_btree_range
+1000
+1000
+DBLM-SAMPLE|numeric_1_sel_10|0|1773
+DBLM-SAMPLE|numeric_1_sel_10|1|1638
+DBLM-SAMPLE|numeric_1_sel_10|2|1674
+DBLM-SAMPLE|numeric_1_sel_10|3|1730
+DBLM-SAMPLE|numeric_1_sel_10|4|1791
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=10% hits=1000 rounds=5
+1721.1168000000064
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_1_sel_10|samples=5|median_us=1730|p95_us=1791
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_0_50.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=57564
+keytag_dictionary_scan
+5000
+5000
+DBLM-SAMPLE|numeric_0_sel_50|0|10135
+DBLM-SAMPLE|numeric_0_sel_50|1|10186
+DBLM-SAMPLE|numeric_0_sel_50|2|10222
+DBLM-SAMPLE|numeric_0_sel_50|3|10084
+DBLM-SAMPLE|numeric_0_sel_50|4|10241
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=50% hits=5000 rounds=5                         10173.523400115966                              DBLM-PERF-SUMMARY|platform=native|scenario=numeric_0_sel_50|samples=5|median_us=10186|p95_us=10241                                              DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_0_50.fl                               DBLM-BUILD|mode=0|keytags_numeric_us=50991
+keytag_dictionary_scan                          5000
+5000
+DBLM-SAMPLE|numeric_0_sel_50|0|9516
+DBLM-SAMPLE|numeric_0_sel_50|1|9564
+DBLM-SAMPLE|numeric_0_sel_50|2|9377
+DBLM-SAMPLE|numeric_0_sel_50|3|9507             DBLM-SAMPLE|numeric_0_sel_50|4|9406             DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=50% hits=5000 rounds=5                         9473.9841999998789                              OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_0_sel_50|samples=5|median_us=9507|p95_us=9564
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_1_50.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=111433
+numeric_btree_range
+5000
+5000
+DBLM-SAMPLE|numeric_1_sel_50|0|7310
+DBLM-SAMPLE|numeric_1_sel_50|1|7355             DBLM-SAMPLE|numeric_1_sel_50|2|7347
+DBLM-SAMPLE|numeric_1_sel_50|3|7417
+DBLM-SAMPLE|numeric_1_sel_50|4|7363
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=50% hits=5000 rounds=5
+7358.3440002441403
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_50|samples=5|median_us=7355|p95_us=7417
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_1_50.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=91991
+numeric_btree_range
+5000
+5000
+DBLM-SAMPLE|numeric_1_sel_50|0|6666
+DBLM-SAMPLE|numeric_1_sel_50|1|6737
+DBLM-SAMPLE|numeric_1_sel_50|2|6558
+DBLM-SAMPLE|numeric_1_sel_50|3|6653
+DBLM-SAMPLE|numeric_1_sel_50|4|6649
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=50% hits=5000 rounds=5
+6652.4768000000158
+OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_1_sel_50|samples=5|median_us=6653|p95_us=6737
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_0_90.fl                                      DBLM-BUILD|mode=0|keytags_numeric_us=58101
+keytag_dictionary_scan
+9000                                            9000
+DBLM-SAMPLE|numeric_0_sel_90|0|16984
+DBLM-SAMPLE|numeric_0_sel_90|1|17037
+DBLM-SAMPLE|numeric_0_sel_90|2|16999
+DBLM-SAMPLE|numeric_0_sel_90|3|16890
+DBLM-SAMPLE|numeric_0_sel_90|4|17016
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=90% hits=9000 rounds=5                         16985.242199707031
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_0_sel_90|samples=5|median_us=16999|p95_us=17037
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_0_90.fl
+DBLM-BUILD|mode=0|keytags_numeric_us=51344
+keytag_dictionary_scan                          9000
+9000
+DBLM-SAMPLE|numeric_0_sel_90|0|16280
+DBLM-SAMPLE|numeric_0_sel_90|1|16057            DBLM-SAMPLE|numeric_0_sel_90|2|15544
+DBLM-SAMPLE|numeric_0_sel_90|3|15507
+DBLM-SAMPLE|numeric_0_sel_90|4|15501
+DBLM-NUMERIC-RANGE mode=0 rows=10000 selectivity=90% hits=9000 rounds=5
+15777.921800000035
+OK: FLEditor WASM DBLM benchmark source         DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_0_sel_90|samples=5|median_us=15544|p95_us=16280
+DBLM-CROSS-PLATFORM|platform=native|source=numeric_1_90.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=111019     numeric_btree_range
+9000                                            9000
+DBLM-SAMPLE|numeric_1_sel_90|0|13175            DBLM-SAMPLE|numeric_1_sel_90|1|13231
+DBLM-SAMPLE|numeric_1_sel_90|2|13338
+DBLM-SAMPLE|numeric_1_sel_90|3|13305            DBLM-SAMPLE|numeric_1_sel_90|4|13326
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=90% hits=9000 rounds=5                         13275.125000762939
+DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_90|samples=5|median_us=13305|p95_us=13338
+DBLM-CROSS-PLATFORM|platform=fleditor-wasm|source=numeric_1_90.fl
+DBLM-BUILD|mode=1|keytags_numeric_us=92672
+numeric_btree_range
+9000
+9000                                            DBLM-SAMPLE|numeric_1_sel_90|0|11478
+DBLM-SAMPLE|numeric_1_sel_90|1|11272            DBLM-SAMPLE|numeric_1_sel_90|2|11352
+DBLM-SAMPLE|numeric_1_sel_90|3|11280            DBLM-SAMPLE|numeric_1_sel_90|4|11214
+DBLM-NUMERIC-RANGE mode=1 rows=10000 selectivity=90% hits=9000 rounds=5
+11319.265599999902                              OK: FLEditor WASM DBLM benchmark source
+DBLM-PERF-SUMMARY|platform=fleditor-wasm|scenario=numeric_1_sel_90|samples=5|median_us=11280|p95_us=11478
+DBLM-CROSS-PLATFORM|platform=native|source=uniform.fl
+flvm: unhandled PANIC: dblm.index.build: MDB_MAP_FULL: Environment mapsize limit reach at #indexes.7
+[lmdb code -30792] dblm.index.build: MDB_MAP_FULL: Environment mapsize limit reach
+make: *** [Makefile:912: test-dblm-perf-cross-platform] Error 1                                 ~/flatL $

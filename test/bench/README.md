@@ -89,7 +89,7 @@ with `make rebuild-native dblm_trace=0` afterward.
 ### DBLM scale and bulk-delete benchmarks (Stage933)
 
 These informational benchmarks are registered as `perf[37]`–`perf[40]`, so they
-can be selected through `bin/run_tests` (for example, `bin/run_tests perf 37`).
+can be selected through `bin/run_tests` (for example, `bin/run_tests 'perf[37]'`).
 Cases 37 and 38 exercise 100K and 500K primary records respectively. They
 report transaction-batched insert time, secondary-index build and rebuild time,
 updates while the index is READY, indexed `find`/`count` timings and correctness,
@@ -170,3 +170,29 @@ separate Key Tags/numeric index build time plus median/P95 query samples.
 cursor path, the NOT_BUILT dictionary fallback, and candidate-budget fallback;
 it reports postings, candidate counts, records evaluated, temporary candidate
 bytes, and separate Key Tags/JSON/numeric index build times.
+
+### DBLM independent scale benchmark phases (Stage980)
+
+Run only the operation you want, without executing the other `perf` cases:
+
+```sh
+bin/run_tests 'perf[41]' --categ=perf -v -e  # batched insert only
+bin/run_tests 'perf[42]' --categ=perf -v -e  # updates with READY JSON index
+bin/run_tests 'perf[43]' --categ=perf -v -e  # secondary-index build only
+bin/run_tests 'perf[44]' --categ=perf -v -e  # indexed count/find only
+```
+
+The phase cases default to 100K rows. Override the fixture size and update
+sample when invoking the runner, for example:
+
+```sh
+FLAT_DBLM_SCALE_ROWS=500000 FLAT_DBLM_SCALE_UPDATE_ROWS=25000 \
+  bin/run_tests 'perf[42]' --categ=perf -v -e
+```
+
+For `perf[42]`, fixture insertion and JSON index construction happen before
+the timer; only the writes that update records while the index is READY are
+measured. Likewise, `perf[43]` excludes fixture insertion from index-build
+timing, and `perf[44]` excludes both fixture insertion and index construction
+from query timings. Every invocation uses a fresh temporary database and
+checks expected record counts. Existing combined cases 37–39 remain available.

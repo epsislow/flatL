@@ -1,0 +1,266 @@
+~/flatL $ make test-perf                        done: all                                       test: categ=perf
+Running (41 selected, 1817 discovered; categ=perf):
+
+dblm:
+  #202 (1/1) DBLM strategy matrix across Native and optional FLEditor WASM: primary scan, JSON indexes, Key Tags dictionary/hash/posting paths, numeric B-tree and mixed intersections
+    ;
+    e=numeric_1_90.fl
+    DBLM-BUILD|mode=1|keytags_numeric_us=34846      numeric_btree_range
+    1800
+    1800
+    DBLM-SAMPLE|numeric_1_sel_90|0|2412
+    DBLM-SAMPLE|numeric_1_sel_90|1|2381
+    DBLM-SAMPLE|numeric_1_sel_90|2|2396
+    DBLM-NUMERIC-RANGE mode=1 rows=2000 selectivity=90% hits=1800 rounds=3                          2396.0936673482261
+    DBLM-PERF-SUMMARY|platform=native|scenario=numeric_1_sel_90|samples=3|median_us=2396|p95_us=2412DBLM-CROSS-PLATFORM|platform=native|source=uniform.fl
+    DBLM-BUILD|json_indexes_us=29978
+    DBLM-SAMPLE|adaptive_uniform|0|3544             DBLM-SAMPLE|adaptive_uniform|1|3147             DBLM-SAMPLE|adaptive_uniform|2|3120
+    uniform
+    500                                             DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_uniform|samples=3|median_us=3147|p95_us=3544
+    DBLM-CROSS-PLATFORM|platform=native|source=dense.fl                                             DBLM-BUILD|json_indexes_us=84284                DBLM-SAMPLE|adaptive_dense|0|8202
+    DBLM-SAMPLE|adaptive_dense|1|8163
+    DBLM-SAMPLE|adaptive_dense|2|8132               dense                                           1800
+    DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_dense|samples=3|median_us=8163|p95_us=8202
+    DBLM-CROSS-PLATFORM|platform=native|source=skewed.fl
+    DBLM-BUILD|json_indexes_us=83083                DBLM-SAMPLE|adaptive_skewed|0|2452
+    DBLM-SAMPLE|adaptive_skewed|1|3155
+    DBLM-SAMPLE|adaptive_skewed|2|3248              skewed                                          200                                             DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_skewed|samples=3|median_us=3155|p95_us=3248
+    DBLM-CROSS-PLATFORM|platform=native|source=short.fl
+    DBLM-BUILD|short_json_indexes_us=111205         DBLM-SAMPLE|short_indexes_2|0|2349
+    DBLM-SAMPLE|short_indexes_2|1|2360
+    DBLM-SAMPLE|short_indexes_2|2|2248
+    short indexes=2                                 204
+    DBLM-SAMPLE|short_indexes_4|0|1447
+    DBLM-SAMPLE|short_indexes_4|1|1592
+    DBLM-SAMPLE|short_indexes_4|2|1449
+    short indexes=4
+    3
+    DBLM-SAMPLE|short_indexes_8|0|1774
+    DBLM-SAMPLE|short_indexes_8|1|1861              DBLM-SAMPLE|short_indexes_8|2|1781
+    short indexes=8                                 3                                               DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_2|samples=3|median_us=2349|p95_us=2360
+    DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_4|samples=3|median_us=1449|p95_us=1592 DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_8|samples=3|median_us=1781|p95_us=1861
+    DBLM-CROSS-PLATFORM|platform=native|source=long.fl                                              DBLM-BUILD|long_json_indexes_us=67518
+    DBLM-SAMPLE|long_indexes_2|0|3192
+    DBLM-SAMPLE|long_indexes_2|1|2598               DBLM-SAMPLE|long_indexes_2|2|2383               long indexes=2
+    102
+    DBLM-SAMPLE|long_indexes_4|0|1344               DBLM-SAMPLE|long_indexes_4|1|1448
+    DBLM-SAMPLE|long_indexes_4|2|1351
+    long indexes=4                                  3
+    DBLM-PERF-SUMMARY|platform=native|scenario=long_indexes_2|samples=3|median_us=2598|p95_us=3192
+    DBLM-PERF-SUMMARY|platform=native|scenario=long_indexes_4|samples=3|median_us=1351|p95_us=1448
+    DBLM-CROSS-PLATFORM|platform=native|source=seek.fl
+    DBLM-BUILD|keytags_json_us=21960                DBLM-SAMPLE|keytag_posting_seek|0|1236
+    DBLM-SAMPLE|keytag_posting_seek|1|1414          DBLM-SAMPLE|keytag_posting_seek|2|1286
+    DBLM-KEYTAG-SEEK rows=2000 hits=1 rounds=3      DBLM-KEYTAG-SEEK avg_find_us=1312
+    DBLM-KEYTAG-SEEK fallback=false
+    DBLM-KEYTAG-SEEK posting_keys_read=3
+    DBLM-PERF-SUMMARY|platform=native|scenario=keytag_posting_seek|samples=3|median_us=1286|p95_us=1414
+    DBLM-CROSS-PLATFORM|platform=native|source=numeric_json.fl
+    DBLM-SAMPLE|numeric_json_cursor|0|3086
+    DBLM-SAMPLE|numeric_json_cursor|1|2748
+    DBLM-SAMPLE|numeric_json_cursor|2|1198
+    DBLM-NUMERIC-JSON rows=2000 rare=1 rounds=3     DBLM-BUILD|keytags_us=29733
+    DBLM-BUILD|json_index_us=10398                  DBLM-BUILD|numeric_index_us=33942
+    DBLM-RESULT|dictionary_fallback|keytag_posting_stream|numeric_index_not_built|1
+    DBLM-RESULT|numeric_json_cursor|numeric_btree_range|none|1
+    DBLM-METRICS|postings=1
+    DBLM-METRICS|before=1
+    DBLM-METRICS|after=1
+    DBLM-METRICS|evaluated=1
+    DBLM-METRICS|temporary_bytes=5151               DBLM-SAMPLE|numeric_json_budget_fallback|0|1287 DBLM-SAMPLE|numeric_json_budget_fallback|1|1267 DBLM-SAMPLE|numeric_json_budget_fallback|2|1206
+    DBLM-RESULT|candidate_budget_fallback|keytag_posting_stream|numeric_range_candidate_budget|2    dblm-numeric-json-cursor-perf-ok
+    DBLM-PERF-SUMMARY|platform=native|scenario=numeric_json_cursor|samples=3|median_us=2748|p95_us=3086                                             DBLM-PERF-SUMMARY|platform=native|scenario=numeric_json_budget_fallback|samples=3|median_us=1267|p95_us=1287
+    DBLM-PERF-SUITE-DONE rows=2000 rounds=3
+                                                    perf:
+						      #1 (1/40) Informational performance baseline: vm_loop (compile and execution measured separately)
+						        ;
+							perf: scenario=vm_loop compile_ms=2 best_run_ms=26 avg_run_ms=26 rounds=5
+							  #2 (2/40) Informational performance baseline: string_churn (compile and execution measured separately)
+							    .                                             perf: scenario=string_churn compile_ms=3 best_run_ms=94 avg_run_ms=95 rounds=5                    #3 (3/40) Informational performance baseline: collection_pool_churn (compile and execution measured separately)
+							      .
+							      perf: scenario=collection_pool_churn compile_ms=2 best_run_ms=4 avg_run_ms=4 rounds=5
+							        #4 (4/40) Informational performance baseline: list_push_cow (compile and execution measured separately)
+								  .
+								  perf: scenario=list_push_cow compile_ms=2 best_run_ms=12 avg_run_ms=12 rounds=5
+								    #5 (5/40) Informational performance baseline: list_set_remove_cow (compile and execution measured separately)
+								      .
+								      perf: scenario=list_set_remove_cow compile_ms=3 best_run_ms=15 avg_run_ms=15 rounds=5             #6 (6/40) Informational performance baseline: object_set_cow (compile and execution measured separately)
+								        .                                             perf: scenario=object_set_cow compile_ms=2 best_run_ms=4 avg_run_ms=4 rounds=5                    #7 (7/40) Informational performance baseline: vars_16 (compile and execution measured separately)
+									  .                                             perf: scenario=vars_16 compile_ms=2 best_run_ms=177 avg_run_ms=181 rounds=5                       #8 (8/40) Informational performance baseline: vars_64 (compile and execution measured separately)                                               .
+									  perf: scenario=vars_64 compile_ms=6 best_run_ms=280 avg_run_ms=282 rounds=5
+									    #9 (9/40) Informational performance baseline: vars_256 (compile and execution measured separately)                                              .
+									    perf: scenario=vars_256 compile_ms=7 best_run_ms=720 avg_run_ms=734 rounds=5
+									      #10 (10/40) Informational performance baseline: vars_1024 (compile and execution measured separately)                                           .
+									      perf: scenario=vars_1024 compile_ms=16 best_run_ms=2615 avg_run_ms=2640 rounds=5
+									        #11 (11/40) Informational performance baseline: nested_collections (compile and execution measured separately)
+										  .
+										  perf: scenario=nested_collections compile_ms=3 best_run_ms=436 avg_run_ms=438 rounds=5
+										    #12 (12/40) Informational performance baseline: handle_churn (compile and execution measured separately)                                        .
+										    perf: scenario=handle_churn compile_ms=3 best_run_ms=6 avg_run_ms=7 rounds=5
+										      #13 (13/40) Pool scan: 256 live long strings versus numeric control
+										        .
+											perf: scenario=pool_strings_256 compile_ms=6 best_run_ms=26 avg_run_ms=26 rounds=5                #14 (14/40) Pool scan control: 256 numeric variables
+											  .
+											  perf: scenario=pool_numbers_256 compile_ms=5 best_run_ms=19 avg_run_ms=19 rounds=5
+											    #15 (15/40) Pool scan: 1024 live long strings versus numeric control
+											      .                                             perf: scenario=pool_strings_1024 compile_ms=18 best_run_ms=140 avg_run_ms=141 rounds=5
+											        #16 (16/40) Pool scan control: 1024 numeric variables
+												  .                                             perf: scenario=pool_numbers_1024 compile_ms=15 best_run_ms=110 avg_run_ms=111 rounds=5            #17 (17/40) VM variable lookup: first of 256 variables
+												    .
+												    perf: scenario=vm_lookup_first_256 compile_ms=6 best_run_ms=1286 avg_run_ms=1301 rounds=5
+												      #18 (18/40) VM variable lookup: last of 256 variables
+												        .
+													perf: scenario=vm_lookup_last_256 compile_ms=5 best_run_ms=1327 avg_run_ms=1338 rounds=5
+													  #19 (19/40) VCX variable lookup: first of 256 variables
+													    .                                             perf: scenario=vcx_lookup_first_256 compile_ms=6 best_run_ms=168 avg_run_ms=176 rounds=5          #20 (20/40) VCX variable lookup: last of 256 variables                                          .
+													    perf: scenario=vcx_lookup_last_256 compile_ms=6 best_run_ms=205 avg_run_ms=213 rounds=5
+													      #21 (21/40) List COW set: 8 elements            .
+													      perf: scenario=list_cow_8 compile_ms=3 best_run_ms=18 avg_run_ms=19 rounds=5
+													        #22 (22/40) List COW set: 64 elements
+														  .                                             perf: scenario=list_cow_64 compile_ms=4 best_run_ms=22 avg_run_ms=22 rounds=5                     #23 (23/40) List COW set: 256 elements
+														    .
+														    perf: scenario=list_cow_256 compile_ms=2 best_run_ms=37 avg_run_ms=38 rounds=5                    #24 (24/40) List COW set: 1024 elements
+														      .                                             perf: scenario=list_cow_1024 compile_ms=2 best_run_ms=97 avg_run_ms=98 rounds=5                   #25 (25/40) Object COW set: 8 properties
+														        .                                             perf: scenario=object_cow_8 compile_ms=4 best_run_ms=3 avg_run_ms=3 rounds=5                      #26 (26/40) Object COW set: 32 properties
+															  .                                             perf: scenario=object_cow_32 compile_ms=5 best_run_ms=4 avg_run_ms=5 rounds=5
+															    #27 (27/40) Object COW set: 64 properties
+															      .
+															      perf: scenario=object_cow_64 compile_ms=5 best_run_ms=9 avg_run_ms=9 rounds=5                     #28 (28/40) Object COW set: 96 properties
+															        .                                             perf: scenario=object_cow_96 compile_ms=4 best_run_ms=10 avg_run_ms=11 rounds=5                   #29 (29/40) Collection scan: 128 live lists
+																  .                                             perf: scenario=coll_lists_128 compile_ms=5 best_run_ms=57 avg_run_ms=58 rounds=5
+																    #30 (30/40) Collection scan: 128 live objects
+																      .                                             perf: scenario=coll_objects_128 compile_ms=4 best_run_ms=16 avg_run_ms=17 rounds=5
+																        #31 (31/40) Collection scan control: 128 numeric variables
+																	  .                                             perf: scenario=coll_numbers_128 compile_ms=4 best_run_ms=10 avg_run_ms=10 rounds=5                #32 (32/40) Informational UDP Remote Tunnel client throughput baseline across socket fan-out and datagram sizes
+																	    .                                             UDP Remote Tunnel client benchmark (native adapter; setup excluded)                             sockets,payload_bytes,datagrams,avg_ms,datagrams_per_sec,mebibytes_per_sec                      1,16,1000,0.257,3887425,59.317
+																	    1,256,1000,0.243,4111138,1003.696               1,1200,1000,0.273,3666921,4196.458
+																	    2,16,2000,1.135,1761690,26.881                  2,256,2000,0.483,4144070,1011.736
+																	    2,1200,2000,0.533,3753115,4295.099              4,16,4000,1.133,3531724,53.890
+																	    4,256,4000,1.124,3558481,868.770                4,1200,4000,1.153,3470167,3971.291
+																	    8,16,8000,2.067,3870847,59.064                  8,256,8000,2.121,3772588,921.042
+																	    8,1200,8000,2.483,3221274,3686.456              udp_tunnel_perf: ok
+																	      #33 (33/40) Informational UDP end-to-end latency samples through FLEditor WASM, JavaScript bridge, WebSocket and FLT1 relay                     .
+																	      UDP Remote Tunnel E2E benchmark (WASM + JS bridge + WebSocket + relay)
+																	      remote-tunnel-wasm-udp-e2e-ok: wasm-connect,auth,routed-udp,echo,cleanup
+																	      relay=41711 echo=8053 wasm_stdout_bytes=220 relay_messages=0
+																	      udp_e2e_bench,sockets=1,samples=5,min_ms=7.169,median_ms=8.124,max_ms=131.477
+																	      udp_e2e_bench: ok
+																	      remote-tunnel-wasm-udp-multiplex-e2e-ok: wasm-connect,auth,two-sockets,two-channels,isolated-replies,cleanup
+																	      relay=37651 echo=8053 wasm_stdout_bytes=270 relay_messages=0
+																	      udp_e2e_bench,sockets=2,samples=5,min_ms=8.779,median_ms=9.491,max_ms=135.784
+																	      udp_e2e_bench: ok                               udp_tunnel_e2e_perf: ok
+																	        #34 (34/40) Informational DBLM adaptive-intersection benchmark: uniform, dense and highly skewed distributions
+																		  .
+																		  DBLM-CROSS-PLATFORM|platform=native|source=uniform.fl
+																		  DBLM-BUILD|json_indexes_us=77334                DBLM-SAMPLE|adaptive_uniform|0|6344
+																		  DBLM-SAMPLE|adaptive_uniform|1|6268
+																		  DBLM-SAMPLE|adaptive_uniform|2|6314
+																		  DBLM-SAMPLE|adaptive_uniform|3|6332
+																		  DBLM-SAMPLE|adaptive_uniform|4|6272
+																		  uniform
+																		  1250
+																		  DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_uniform|samples=5|median_us=6314|p95_us=6344
+																		  DBLM-CROSS-PLATFORM|platform=native|source=dense.fl
+																		  DBLM-BUILD|json_indexes_us=105859
+																		  DBLM-SAMPLE|adaptive_dense|0|18572
+																		  DBLM-SAMPLE|adaptive_dense|1|18493
+																		  DBLM-SAMPLE|adaptive_dense|2|18450
+																		  DBLM-SAMPLE|adaptive_dense|3|18574
+																		  DBLM-SAMPLE|adaptive_dense|4|18544
+																		  dense
+																		  4500
+																		  DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_dense|samples=5|median_us=18544|p95_us=18574
+																		  DBLM-CROSS-PLATFORM|platform=native|source=skewed.fl
+																		  DBLM-BUILD|json_indexes_us=64329
+																		  DBLM-SAMPLE|adaptive_skewed|0|2392
+																		  DBLM-SAMPLE|adaptive_skewed|1|2409
+																		  DBLM-SAMPLE|adaptive_skewed|2|2332
+																		  DBLM-SAMPLE|adaptive_skewed|3|2330              DBLM-SAMPLE|adaptive_skewed|4|2358
+																		  skewed
+																		  200                                             DBLM-PERF-SUMMARY|platform=native|scenario=adaptive_skewed|samples=5|median_us=2358|p95_us=2409
+																		    #35 (35/40) Informational DBLM intersection matrix: 2/4/8 indexes with short and long keys
+																		      .
+																		      DBLM-CROSS-PLATFORM|platform=native|source=short.fl
+																		      DBLM-BUILD|short_json_indexes_us=197948         DBLM-SAMPLE|short_indexes_2|0|2950
+																		      DBLM-SAMPLE|short_indexes_2|1|2605              DBLM-SAMPLE|short_indexes_2|2|2445
+																		      DBLM-SAMPLE|short_indexes_2|3|2409
+																		      DBLM-SAMPLE|short_indexes_2|4|2413              short indexes=2
+																		      204
+																		      DBLM-SAMPLE|short_indexes_4|0|1659              DBLM-SAMPLE|short_indexes_4|1|1539
+																		      DBLM-SAMPLE|short_indexes_4|2|1598
+																		      DBLM-SAMPLE|short_indexes_4|3|1531
+																		      DBLM-SAMPLE|short_indexes_4|4|1634              short indexes=4
+																		      3
+																		      DBLM-SAMPLE|short_indexes_8|0|1933
+																		      DBLM-SAMPLE|short_indexes_8|1|1848
+																		      DBLM-SAMPLE|short_indexes_8|2|1971
+																		      DBLM-SAMPLE|short_indexes_8|3|1822
+																		      DBLM-SAMPLE|short_indexes_8|4|2003              short indexes=8
+																		      3                                               DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_2|samples=5|median_us=2445|p95_us=2950 DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_4|samples=5|median_us=1598|p95_us=1659 DBLM-PERF-SUMMARY|platform=native|scenario=short_indexes_8|samples=5|median_us=1933|p95_us=2003 DBLM-CROSS-PLATFORM|platform=native|source=long.fl                                              DBLM-BUILD|long_json_indexes_us=35554
+																		      DBLM-SAMPLE|long_indexes_2|0|2177
+																		      DBLM-SAMPLE|long_indexes_2|1|1931               DBLM-SAMPLE|long_indexes_2|2|1949
+																		      DBLM-SAMPLE|long_indexes_2|3|1871
+																		      DBLM-SAMPLE|long_indexes_2|4|1808               long indexes=2
+																		      102
+																		      DBLM-SAMPLE|long_indexes_4|0|1436               DBLM-SAMPLE|long_indexes_4|1|1455
+																		      DBLM-SAMPLE|long_indexes_4|2|1516
+																		      DBLM-SAMPLE|long_indexes_4|3|1420
+																		      DBLM-SAMPLE|long_indexes_4|4|1506
+																		      long indexes=4
+																		      3
+																		      DBLM-PERF-SUMMARY|platform=native|scenario=long_indexes_2|samples=5|median_us=1931|p95_us=2177
+																		      DBLM-PERF-SUMMARY|platform=native|scenario=long_indexes_4|samples=5|median_us=1455|p95_us=1516
+																		        #36 (36/40) Informational DBLM cost-based planner versus equivalent primary scan across selectivities                                           .
+																			ad":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":2088,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":1064,"index":"","indexProbes":0,"left":0,"mergeSteps":2089,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}
+																			primary EXPLAIN ANALYZE                         {"actualCount":2088,"estimatedCount":-1,"execution":{"elapsedUs":13424,"fallback":false,"recordsEvaluated":4096,"recordsFetched":4096,"recordsMatched":2088},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}               indexed_explain_matched                         2088
+																			primary_explain_matched
+																			2088
+																			indexed_count_matched
+																			2088
+																			primary_count_matched
+																			2088
+																			DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_51|samples=5|median_us=10023|p95_us=10052
+																			DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_51|samples=5|median_us=14782|p95_us=14801
+																			DBLM-CROSS-PLATFORM|platform=native|source=selectivity_90.fl
+																			DBLM-BUILD|json_indexes_us=70256
+																			DBLM-SAMPLE|json_indexed_sel_90|0|16777
+																			DBLM-SAMPLE|json_indexed_sel_90|1|16691
+																			DBLM-SAMPLE|json_indexed_sel_90|2|16763         DBLM-SAMPLE|json_indexed_sel_90|3|16864         DBLM-SAMPLE|json_indexed_sel_90|4|16846
+																			DBLM-SAMPLE|primary_scan_sel_90|0|15564
+																			DBLM-SAMPLE|primary_scan_sel_90|1|15611         DBLM-SAMPLE|primary_scan_sel_90|2|15498         DBLM-SAMPLE|primary_scan_sel_90|3|15548
+																			DBLM-SAMPLE|primary_scan_sel_90|4|15535
+																			DBLM-COMPARE rows=4096 selectivity=90% expected=3686                                            indexed EXPLAIN ANALYZE
+																			{"actualCount":3686,"estimatedCount":3317,"execution":{"elapsedUs":15452,"fallback":false,"recordsEvaluated":3686,"recordsFetched":3686,"recordsMatched":3686},"indexes":[{"estimate":3686,"estimateKnown":true,"name":"by_status","order":0,"path":"status"},{"estimate":3686,"estimateKnown":true,"name":"by_zone","order":1,"path":"zone"}],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":3686,"estimate":3686,"index":"by_status","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"status","postingKeysRead":0,"right":-1,"slot":0,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":-1,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":3686,"estimate":3686,"index":"by_zone","indexProbes":0,"left":-1,"mergeSteps":0,"op":"index_scan","path":"zone","postingKeysRead":0,"right":-1,"slot":1,"strategy":"cursor_input","temporaryBytes":0},{"actualCount":3686,"candidatesAfter":0,"candidatesBefore":0,"cursorReads":0,"estimate":3317,"index":"","indexProbes":0,"left":0,"mergeSteps":3687,"op":"cursor_intersection","path":"","postingKeysRead":0,"right":1,"slot":2,"strategy":"cursor_merge","temporaryBytes":0}],"plan":"cursor_streaming_intersection","reason":"two_sorted_index_cursors_merged","rootSlot":2}               primary EXPLAIN ANALYZE
+																			{"actualCount":3686,"estimatedCount":-1,"execution":{"elapsedUs":14082,"fallback":false,"recordsEvaluated":4096,"recordsFetched":4096,"recordsMatched":3686},"indexes":[],"keyTags":{"candidatesAfter":0,"candidatesBefore":0,"fallbackReason":"not_applicable","numericIndexState":"NOT_APPLICABLE","numericIndexUsed":false,"postingsRead":0,"strategy":"not_applicable","temporaryBytes":0},"operations":[],"plan":"primary_scan","reason":"no_safe_index_plan","rootSlot":-1}               indexed_explain_matched                         3686
+																			primary_explain_matched                         3686                                            indexed_count_matched
+																			3686
+																			primary_count_matched                           3686                                            DBLM-PERF-SUMMARY|platform=native|scenario=json_indexed_sel_90|samples=5|median_us=16777|p95_us=16864                                           DBLM-PERF-SUMMARY|platform=native|scenario=primary_scan_sel_90|samples=5|median_us=15548|p95_us=15611
+																			  #37 (37/40) Informational DBLM 100K record insert, index build/rebuild, indexed update, find/count and storage benchmark
+																			    .                                             DBLM-SCALE insert_us=2322448
+																			    DBLM-SCALE index_build_us=425066                DBLM-SCALE index_rebuild_us=591521
+																			    DBLM-SCALE indexed_update_us=24080786           DBLM-SCALE indexed_count_us=46653
+																			    DBLM-SCALE indexed_find_page10_us=8684          DBLM-SCALE rows=100000 updates=10000 map_bytes=1073741824                                       DBLM-SCALE data_file_bytes=29052928
+																			      #38 (38/40) Informational DBLM 500K record insert, index build/rebuild, indexed update, find/count and storage benchmark                        .
+																			      DBLM-SCALE insert_us=11374587
+																			      DBLM-SCALE index_build_us=2207677
+																			      DBLM-SCALE index_rebuild_us=3017559
+																			      DBLM-SCALE indexed_update_us=21750196
+																			      DBLM-SCALE indexed_count_us=48150
+																			      DBLM-SCALE indexed_find_page10_us=10468
+																			      DBLM-SCALE rows=500000 updates=10000 map_bytes=1073741824
+																			      DBLM-SCALE data_file_bytes=149831680
+																			        #39 (39/40) Informational DBLM 1M record batched insert and LMDB storage footprint benchmark
+																				  .
+																				  DBLM-CROSS-PLATFORM|platform=native|source=scale.fl
+																				  DBLM-SCALE insert_us=22602203                   DBLM-SCALE rows=1000000 map_bytes=1073741824
+																				  DBLM-SCALE data_file_bytes=164265984              #40 (40/40) Informational DBLM indexed delWhere and streaming delPrefixKeys throughput benchmark
+																				    .
+																				    DBLM-CROSS-PLATFORM|platform=native|source=bulk.fl
+																				    DBLM-BULK rows=100000 matched=10000 remaining=90000
+																				    DBLM-BULK delWhere_us=111394
+																				    DBLM-BULK delPrefixKeys_us=148831
+
+																				    Passed: 41 Failed: 0 Total: 41
+																				    Total tests time: 3:49,736
+																				    done: test-perf
+																				    ~/flatL $

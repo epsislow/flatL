@@ -518,3 +518,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage978 — DBLM Numeric B-tree Most-Selective Range Driver](stage978-dblm-numeric-most-selective-range-driver.md): compares bounded posting cardinalities in the same LMDB snapshot and selects the smallest numeric range as the candidate driver for multi-range AND + JSON cursor plans.
 
 - [Stage979 — DBLM Native + FLEditor WASM Strategy Benchmark Suite](stage979-dblm-cross-platform-perf-suite.md): adds perf-category case #202, isolated cross-platform execution of shared FlatL sources, median/P95 query timing, separate index-build timing, planner telemetry, and result/strategy comparisons.
+- [Stage980 — DBLM independent scale benchmark phases](stage980-dblm-independent-scale-benchmark-phases.md): adds individually selectable insert-only, index-build-only, indexed-update-only, and indexed-query-only performance cases while preserving the existing combined scale benchmarks.

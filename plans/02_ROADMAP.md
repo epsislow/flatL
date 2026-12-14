@@ -3228,3 +3228,11 @@ For a multi-range Key Tags AND + JSON equality-cursor plan, compare numeric post
 ## Stage979 — DBLM Native + FLEditor WASM Strategy Benchmark Suite
 
 Add perf-category case #202 under `test/cases/dblm/` and a shared runner that executes identical generated FlatL benchmark sources on Native and FLEditor WASM in isolated LMDB environments. Cover primary scan/JSON index, Key Tags dictionary/hash/posting paths, numeric B-tree, JSON/Key Tags intersections, dictionary and candidate-budget fallbacks, and uniform/dense/skewed distributions. Report warm-up-separated median/P95 query timings, separate index-build time, and `explainAnalyze()` planner counters including temporary candidate bytes. See [Stage979 plan](stage979-dblm-cross-platform-perf-suite.md).
+
+## Stage980 — DBLM Independent Scale Benchmark Phases
+
+Add individually selectable scale benchmark cases for transaction-batched
+insert, secondary-index build, indexed updates with a READY index, and indexed
+count/find. Keep fixture preparation outside each measured phase, preserve the
+existing combined #37–39 cases, and document direct `bin/run_tests` selectors.
+See [Stage980 plan](stage980-dblm-independent-scale-benchmark-phases.md).

@@ -6281,3 +6281,12 @@ Validation: DBLM cases #198–201 PASS 4/4. Strict GCC and Clang `-Wall -Wextra 
 Implemented perf-category case #202 under `test/cases/dblm/`, a strategy suite orchestrator, an isolated Native/WASM benchmark runner, and a Node Emscripten source runner. Existing DBLM benchmarks now use separate Native/WASM working directories and emit per-round samples where applicable. The suite covers primary scan versus JSON secondary index, Key Tags dictionary and exact/posting paths, numeric B-tree ranges, uniform/dense/skewed intersections, JSON multi-index matrix, numeric B-tree + JSON cursor, NOT_BUILT dictionary fallback, and candidate-budget fallback. It reports median/P95 query timings, separate index-build times, and planner metrics. Added `keyTags.temporaryBytes` to `dblm.explainAnalyze()` for temporary candidate-buffer memory. Added `make test-dblm-perf-cross-platform` to build both runtimes and run the same source suite.
 
 Validation: Native suite at 2,000 rows/3 rounds PASS; case #202 through `bin/run_tests` PASS; DBLM cases #85 and #156–201 PASS 47/47. Strict GCC/Clang checks, shell syntax checks, Node syntax checks, and `make docs` PASS. A 10,000-row full-suite attempt exceeded the available execution window during the numeric range matrix; no complete 10K suite pass is claimed. 100K/1M profiles were not run. `emcc` is unavailable, so no FLEditor WASM runtime validation is claimed.
+
+## Stage980 — DBLM Independent Scale Benchmark Phases
+
+Added `FLAT_DBLM_SCALE_PHASE` modes to `test/bench/dblm_scale.sh` and perf cases
+#41–44: insert-only, index-build-only, indexed-update-only, and indexed-query-
+only. Setup work is excluded from the timed phase; each invocation uses a
+fresh temporary LMDB database and verifies expected record counts. Updated
+`test/bench/README.md` with individual selectors and row/update-size overrides.
+Validation: shell syntax check PASS; Native cases #41–44 PASS 4/4 at 2,000 rows (1,000 indexed updates). Case #44 confirms the cost-based `linear_index_plan` is selected for a 1% indexed query. Native runtime, compiler, test runner, math plugin, and list plugin built successfully. The broad `make -j4` build hit the 5-minute execution limit while compiling unrelated optional dependencies; no full build or WASM validation is claimed.
