@@ -4,7 +4,7 @@
 #include <string.h>
 #include <limits.h>
 #define TAG_MAX_COUNT 256u
-#define TAG_MAX_FIELD 255u
+#define TAG_MAX_FIELD FLAT_DBLM_KEY_TAG_FIELD_MAX
 #define TAG_MAX_STRING 4096u
 static void seterr(char *e,size_t n,const char *r,size_t p){if(e&&n)snprintf(e,n,"dblm.key_tag.syntax:%s@%zu",r,p);}
 static char *dup_n(const char *s,size_t n){char *p=(char*)malloc(n+1);if(!p)return NULL;memcpy(p,s,n);p[n]=0;return p;}

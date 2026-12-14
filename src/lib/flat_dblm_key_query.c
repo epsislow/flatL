@@ -1,4 +1,5 @@
 #include "flat_dblm_key_query.h"
+#include "flat_dblm_key_segments.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -10,7 +11,7 @@
  * parser resource limits, not primary-key or LMDB key-size limits. */
 #define KQ_MAX_TOKENS 8192u
 #define KQ_MAX_NODES 4096u
-#define KQ_MAX_FIELD_BYTES 255u
+#define KQ_MAX_FIELD_BYTES FLAT_DBLM_KEY_TAG_FIELD_MAX
 #define KQ_MAX_STRING_BYTES 4096u
 #define KQ_MAX_PARSE_DEPTH 128u
 

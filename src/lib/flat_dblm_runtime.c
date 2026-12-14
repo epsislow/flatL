@@ -3095,11 +3095,11 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
     MDB_cursor *cursor = NULL;
     MDB_val key, value;
     DblmKeyTagBackfillMeta meta;
-    unsigned char *prefix = NULL, *seek = NULL;
+    unsigned char seek[FLAT_DBLM_KEY_TAG_FIELD_MAX + 9u];
     size_t field_len, key_len;
     int explicit_txn = 0, rc = 0, found = 0, stop = 0;
     uint64_t count = 0;
-    unsigned char bound[8], min_encoded[8];
+    unsigned char bound[8], min_encoded[8], upper_encoded[8];
     if (out_count) *out_count = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !field || !field[0] || !callback || !out_count ||
@@ -3118,15 +3118,14 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
     if (rc != 0) goto fail;
     if (!found || meta.state != FLAT_DBLM_NUMERIC_BACKFILL_READY) return 1;
     field_len = strlen(field);
-    if (field_len > SIZE_MAX - 9u) { rc = MDB_BAD_VALSIZE; goto fail; }
+    /* Stored Key Tags fields are bounded to 255 bytes. A longer query
+     * identifier cannot match any stored field and needs no cursor work. */
+    if (field_len > FLAT_DBLM_KEY_TAG_FIELD_MAX) return 0;
     key_len = field_len + 9u;
-    prefix = (unsigned char *)malloc(key_len);
-    seek = (unsigned char *)malloc(key_len);
-    if (!prefix || !seek) { rc = ENOMEM; goto fail; }
-    memcpy(prefix, field, field_len); prefix[field_len] = 0;
-    memcpy(seek, prefix, field_len + 1u);
+    memcpy(seek, field, field_len); seek[field_len] = 0;
     flat_dblm_numeric_key_encode(INT64_MIN, min_encoded);
     flat_dblm_numeric_key_encode(lower, bound);
+    if (compare == 6) flat_dblm_numeric_key_encode(upper, upper_encoded);
     if (compare == 4 || compare == 5)
         memcpy(seek + field_len + 1u, min_encoded, 8);
     else
@@ -3144,20 +3143,18 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
     }
     while (rc == 0 && !stop) {
         int cmp;
-        if (key.mv_size != key_len || memcmp(key.mv_data, prefix, field_len + 1u) != 0)
+        if (key.mv_size != key_len ||
+            memcmp(key.mv_data, field, field_len) != 0 ||
+            ((const unsigned char *)key.mv_data)[field_len] != 0)
             break;
-        cmp = memcmp((const unsigned char *)key.mv_data + field_len + 1u,
-                     bound, 8);
-        /* For upper-bound scans, bound is the requested threshold; for
-         * lower-bound scans it is the requested lower threshold. */
-        if (compare == 4 && cmp >= 0) break;
-        if (compare == 5 && cmp > 0) break;
-        if (compare == 6) {
-            unsigned char upper_encoded[8];
-            flat_dblm_numeric_key_encode(upper, upper_encoded);
-            if (memcmp((const unsigned char *)key.mv_data + field_len + 1u,
-                       upper_encoded, 8) > 0) break;
-        }
+        if (compare == 4 || compare == 5) {
+            cmp = memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                         bound, 8);
+            if (compare == 4 && cmp >= 0) break;
+            if (compare == 5 && cmp > 0) break;
+        } else if (compare == 6 &&
+                   memcmp((const unsigned char *)key.mv_data + field_len + 1u,
+                          upper_encoded, 8) > 0) break;
         {
             int cb = callback(value.mv_data, value.mv_size, NULL, 0, user);
             if (cb < 0) { rc = MDB_BAD_VALSIZE; break; }
@@ -3168,12 +3165,11 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
         if (rc == MDB_NOTFOUND) { rc = 0; stop = 1; }
     }
     if (rc != 0) goto fail;
-    mdb_cursor_close(cursor); free(prefix); free(seek);
+    mdb_cursor_close(cursor);
     *out_count = count;
     return 0;
 fail:
     if (cursor) mdb_cursor_close(cursor);
-    free(prefix); free(seek);
     if (out_lmdb_code) *out_lmdb_code = rc;
     dblm_error(err, err_sz, "numericKeyTagLookup", rc);
     return -1;

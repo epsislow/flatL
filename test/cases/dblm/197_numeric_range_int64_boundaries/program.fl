@@ -1,0 +1,28 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'a/stock=-9223372036854775808', '{}')
+  dblm.set(db, 'b/stock=-9223372036854775807', '{}')
+  dblm.set(db, 'c/stock=-1', '{}')
+  dblm.set(db, 'd/stock=0', '{}')
+  dblm.set(db, 'e/stock=1', '{}')
+  dblm.set(db, 'f/stock=9223372036854775806', '{}')
+  dblm.set(db, 'g/stock=9223372036854775807', '{}')
+  dblm.keyTagRebuildStart(db)
+  key_status = dblm.keyTagRebuildStep(db, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(db)
+  numeric_status = dblm.numericIndexBuildStep(db, 100)
+  numeric_status.state == 'READY'
+
+  dblm.count(db, 'stock >= -9223372036854775808', '*') == 7
+  dblm.count(db, 'stock > -9223372036854775808', '*') == 6
+  dblm.count(db, 'stock <= 9223372036854775807', '*') == 7
+  dblm.count(db, 'stock < 9223372036854775807', '*') == 6
+  dblm.count(db, 'stock between -9223372036854775808 and 9223372036854775807', '*') == 7
+  dblm.count(db, 'stock between -9223372036854775807 and 9223372036854775806', '*') == 5
+  dblm.count(db, 'stock > 9223372036854775807', '*') == 0
+  dblm.count(db, 'stock < -9223372036854775808', '*') == 0
+  dblm.close(db)
+  io.outln('dblm-numeric-range-int64-boundaries-ok')
+  OK

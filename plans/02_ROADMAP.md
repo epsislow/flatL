@@ -3195,3 +3195,7 @@ Implemented the ordered numeric Key Tags DBI lifecycle after Stage970's foundati
 ## Stage972 — DBLM Numeric Range Query Planner Integration
 
 Use the READY ordered numeric Key Tags DBI for signed-integer `>`, `>=`, `<`, `<=`, and inclusive `between` predicates. Keep integer equality on the collision-checked Key Tags hash path. Compose numeric candidate sets through the existing safe AND intersection and OR union planner rules, including the JSON-index streaming intersection path; retain scan/dictionary fallback whenever the numeric index is disabled or not READY. Re-evaluate the complete Key Tags AST and JSON_QUERY for every candidate. The numeric index remains exclusive to primary-key Key Tags and does not alter JSON secondary-index storage or planning. See [Stage972 plan](stage972-dblm-numeric-range-query-planner-integration.md).
+
+## Stage973 — DBLM Numeric Index Benchmark & Optimization
+
+Benchmark the numeric Key Tags B-tree against dictionary range scans with equivalent datasets and verified result counts. Reduce numeric range seek overhead with bounded stack scratch storage and one-time upper-bound encoding; add full signed-int64 endpoint coverage. Do not introduce an ungrounded selectivity threshold because observed crossover varies by cardinality and cache state. Numeric indexing remains opt-in. See [Stage973 plan](stage973-dblm-numeric-index-benchmark-optimization.md).

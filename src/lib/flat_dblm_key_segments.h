@@ -2,6 +2,7 @@
 #define FLAT_DBLM_KEY_SEGMENTS_H
 #include <stddef.h>
 #include <stdint.h>
+#define FLAT_DBLM_KEY_TAG_FIELD_MAX 255u
 typedef enum { FLAT_DBLM_TAG_BOOL=0, FLAT_DBLM_TAG_INT=1, FLAT_DBLM_TAG_STRING=2 } FlatDblmTagKind;
 typedef struct {
     FlatDblmTagKind kind;

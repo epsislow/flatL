@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 197
+desc = "numeric Key Tags range index preserves signed int64 minimum and maximum ordering"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm197_numeric_bounds && mkdir -p {tmp}/dblm197_numeric_bounds && cd {tmp}/dblm197_numeric_bounds && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-range-int64-boundaries-ok"
