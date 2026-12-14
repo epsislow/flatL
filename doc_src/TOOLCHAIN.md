@@ -14,7 +14,8 @@ make              # compile only: flc, flvm, mkfb, run_tests + fixtures (no test
 make tools        # flc, flvm, mkfb only (+ fbdump when AM-1.0 lands)
 make test         # compile, then ./bin/run_tests (flc + flvm)
 make test-mjs      # all standalone FLEditor .mjs tests (Node.js + Emscripten/WASM)
-# Optional: make test-mjs FLEDITOR_TEST_NODE=/path/to/node
+# Optional override: make test-mjs FLEDITOR_TEST_NODE=/path/to/node
+# (On WSL with EMSDK on PATH, Make defaults to scripts/fleditor_linux_node.sh — bare `node` can hit Permission denied.)
 make test-flatl   # same cases via [flatl] in case.toml (see run_tests --flatl)
 make clean        # remove bin/ (native objects + test bytecode) and generated min_ok.fb copies
 make clean-fb     # remove *.fb files recursively under bin/test-fb/

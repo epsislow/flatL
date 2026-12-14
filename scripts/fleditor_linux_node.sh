@@ -49,6 +49,14 @@ try_node() {
   return 1
 }
 
+# Prefer EMSDK’s bundled Node when active (newer LTS; avoids make direct-exec
+# hitting $EMSDK/node/ as a directory on PATH before a real node binary).
+if [ -n "${EMSDK_NODE:-}" ]; then
+  if try_node "$EMSDK_NODE"; then
+    exit 0
+  fi
+fi
+
 for c in /usr/bin/node /usr/local/bin/node /usr/bin/nodejs /usr/local/bin/nodejs /snap/bin/node; do
   if try_node "$c"; then
     exit 0

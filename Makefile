@@ -920,6 +920,22 @@ ifeq ($(origin NODE),command line)
 else
 override NODE := $(_FLEDITOR_LINUX_NODE)
 endif
+# Bare `node` in recipes breaks GNU make “direct exec” when EMSDK is on PATH:
+# $EMSDK/node/ is a directory, so execve hits EACCES (Permission denied) before /usr/bin/node.
+ifeq ($(origin FLEDITOR_TEST_NODE),undefined)
+ifeq ($(strip $(_FLEDITOR_LINUX_NODE)),)
+FLEDITOR_TEST_NODE := node
+else
+FLEDITOR_TEST_NODE := $(_FLEDITOR_LINUX_NODE)
+endif
+endif
+ifeq ($(origin WASM_NODE),undefined)
+ifeq ($(strip $(_FLEDITOR_LINUX_NODE)),)
+WASM_NODE := node
+else
+WASM_NODE := $(_FLEDITOR_LINUX_NODE)
+endif
+endif
 FLEDITOR_PORT ?= 8765
 
 define FLEDITOR_NODE_HINT
@@ -947,6 +963,8 @@ fleditor-node-check:
 	@/usr/bin/node --version 2>&1 || echo "FAIL: apt node does not run (common on WSL1 → Exec format error)"
 	@echo "=== Linux picker ==="
 	@sh "$(CURDIR)/scripts/fleditor_linux_node.sh" 2>/dev/null || echo "(none)"
+	@echo "=== make FLEDITOR_TEST_NODE (smokes / test-mjs) ==="
+	@echo "$(if $(strip $(FLEDITOR_TEST_NODE)),$(FLEDITOR_TEST_NODE),(unset — override with FLEDITOR_TEST_NODE=/path/to/node))"
 	@echo "=== PATH: command -v node / node.exe ==="
 	@command -v node 2>/dev/null && node --version 2>&1 || \
 	  command -v node.exe 2>/dev/null && node.exe --version 2>&1 || \
@@ -1090,10 +1108,7 @@ fleditor-block-map-smoke:
 	$(FLEDITOR_TEST_NODE) test/fleditor/local_blocks.mjs
 	@$(call step_end)
 
-# NODE is reserved for the Linux FLEditor server. Local smoke tests use a
-# separate host Node command so Termux/Android and WSL can run them too.
-FLEDITOR_TEST_NODE ?= node
-WASM_NODE ?= node
+# FLEDITOR_TEST_NODE / WASM_NODE: see _FLEDITOR_LINUX_NODE above (absolute path when known).
 
 fleditor-wasm-csv-smoke: fleditor-wasm
 	@$(call step_begin,fleditor-wasm-csv-smoke)
@@ -2595,16 +2610,16 @@ test-native-task-lifecycle: $(FLVM_TEST_COMMON_OBJ)
 
 .PHONY: fleditor-monitoring-performance-smoke fleditor-monitoring-perf
 fleditor-monitoring-performance-smoke:
-	node test/fleditor/monitoring_performance_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/monitoring_performance_smoke.mjs
 
 # Real WASM A/B benchmark; requires Emscripten.
 fleditor-monitoring-perf: fleditor-wasm
-	node test/fleditor/monitoring_perf.mjs
+	$(WASM_NODE) test/fleditor/monitoring_perf.mjs
 
 .PHONY: fleditor-task-inspector-smoke
 .PHONY: fleditor-monitoring-settings-smoke
 fleditor-task-inspector-smoke: all
-	@node test/fleditor/task_inspector_smoke.mjs
+	@$(FLEDITOR_TEST_NODE) test/fleditor/task_inspector_smoke.mjs
 
 .PHONY: fleditor-task-dependency-graph-smoke
 fleditor-task-dependency-graph-smoke:
@@ -2623,7 +2638,7 @@ fleditor-task-lifecycle-diagnostics-smoke:
 
 .PHONY: fleditor-telemetry-audit-smoke
 fleditor-telemetry-audit-smoke:
-	node test/fleditor/telemetry_audit_smoke.mjs
+	$(FLEDITOR_TEST_NODE) test/fleditor/telemetry_audit_smoke.mjs
 
 .PHONY: test-mq-blocking-send-receive
 test-mq-blocking-send-receive: $(FLVM_TEST_COMMON_OBJ)
