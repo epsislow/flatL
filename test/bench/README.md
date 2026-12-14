@@ -196,3 +196,21 @@ measured. Likewise, `perf[43]` excludes fixture insertion from index-build
 timing, and `perf[44]` excludes both fixture insertion and index construction
 from query timings. Every invocation uses a fresh temporary database and
 checks expected record counts. Existing combined cases 37–39 remain available.
+
+
+### DBLM unchanged-index-value update benchmark (Stage981)
+
+Case **045** (`perf[45]`) updates records individually through `dblm.set(db,
+...)` while a READY JSON index is active, but keeps the indexed `state` value
+unchanged and changes only the non-indexed `payload`. Fixture insertion and
+index build are outside the timed interval. The case verifies both the unchanged
+indexed population and the updated payload count. Run it with:
+
+```sh
+bin/run_tests 'perf[45]' --categ=perf -v -e
+FLAT_DBLM_SCALE_ROWS=500000 FLAT_DBLM_SCALE_UPDATE_ROWS=25000 bin/run_tests 'perf[45]' --categ=perf -v -e
+```
+
+Compare with `perf[42]` on the same machine and row/update counts. Both preserve
+per-call autocommit and default LMDB durability; the benchmark does not introduce
+explicit transaction batching or disable synchronization.

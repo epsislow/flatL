@@ -1,0 +1,20 @@
+use native dblm
+#main
+  db = dblm.open('store')
+  dblm.set(db, 'record/1', '{"state":"ready","payload":"one"}')
+  dblm.indexDefine(db, 'by_state', 'state')
+  dblm.indexBuild(db, 'by_state')
+
+  # The indexed scalar is unchanged; only the non-indexed payload changes.
+  dblm.set(db, 'record/1', '{"state":"ready","payload":"two"}')
+  dblm.count(db, '*', '$.state = "ready"') == 1
+  dblm.count(db, '*', '$.payload = "two"') == 1
+
+  # A genuinely changed indexed value must still remove the old posting and add the new one.
+  dblm.set(db, 'record/1', '{"state":"updated","payload":"three"}')
+  dblm.count(db, '*', '$.state = "ready"') == 0
+  dblm.count(db, '*', '$.state = "updated"') == 1
+  dblm.count(db, '*', '$.payload = "three"') == 1
+  dblm.close(db)
+  io.outln('dblm-index-unchanged-maintenance-ok')
+  OK

@@ -519,3 +519,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage979 — DBLM Native + FLEditor WASM Strategy Benchmark Suite](stage979-dblm-cross-platform-perf-suite.md): adds perf-category case #202, isolated cross-platform execution of shared FlatL sources, median/P95 query timing, separate index-build timing, planner telemetry, and result/strategy comparisons.
 - [Stage980 — DBLM independent scale benchmark phases](stage980-dblm-independent-scale-benchmark-phases.md): adds individually selectable insert-only, index-build-only, indexed-update-only, and indexed-query-only performance cases while preserving the existing combined scale benchmarks.
+
+- [Stage981 — DBLM Skip Unchanged Secondary-Index Postings](stage981-dblm-skip-unchanged-index-postings.md)

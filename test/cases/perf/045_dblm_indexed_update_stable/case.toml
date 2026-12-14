@@ -1,0 +1,9 @@
+suite = "perf"
+id = 45
+categ = "perf"
+desc = "Informational DBLM indexed-update benchmark with unchanged indexed values; fixture and index build excluded from timing"
+kind = "exec"
+cmd = "FLAT_DBLM_SCALE_PHASE=indexed-update-stable FLAT_DBLM_SCALE_ROWS=${FLAT_DBLM_SCALE_ROWS:-100000} sh {root}/test/bench/dblm_scale.sh {root}"
+expect_exit = 0
+stdout_contains = "phase=indexed-update-stable"
+show_output = true

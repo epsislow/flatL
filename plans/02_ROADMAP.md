@@ -3236,3 +3236,13 @@ insert, secondary-index build, indexed updates with a READY index, and indexed
 count/find. Keep fixture preparation outside each measured phase, preserve the
 existing combined #37–39 cases, and document direct `bin/run_tests` selectors.
 See [Stage980 plan](stage980-dblm-independent-scale-benchmark-phases.md).
+
+
+## Stage981 — DBLM Skip Unchanged Secondary-Index Postings
+
+For each READY JSON secondary index, compare the old and new deduplicated
+extracted-key sets and remove/insert only the keys that actually changed. Keep
+unique-index preflight and full-record online-rebuild journaling intact. Add a
+correctness regression and a separate individual-autocommit benchmark where the
+indexed value remains unchanged. Preserve default LMDB durability and do not
+introduce transaction batching. See [Stage981 plan](stage981-dblm-skip-unchanged-index-postings.md).

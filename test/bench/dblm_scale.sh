@@ -17,7 +17,7 @@ TARGET_ROWS=$((ROWS / 100))
 [ "$TARGET_ROWS" -ge 1 ] || TARGET_ROWS=1
 [ "$UPDATE_ROWS" -le "$ROWS" ] || UPDATE_ROWS=$ROWS
 [ "$MAP_SIZE" -ge 67108864 ] || { echo 'FLAT_DBLM_SCALE_MAP_SIZE must be >= 64 MiB' >&2; exit 2; }
-case "$PHASE" in all|insert|index-build|indexed-update|indexed-query) ;; *) echo 'FLAT_DBLM_SCALE_PHASE must be all, insert, index-build, indexed-update or indexed-query' >&2; exit 2;; esac
+case "$PHASE" in all|insert|index-build|indexed-update|indexed-update-stable|indexed-query) ;; *) echo 'FLAT_DBLM_SCALE_PHASE must be all, insert, index-build, indexed-update or indexed-query' >&2; exit 2;; esac
 [ -x "$ROOT/bin/flc" ] && [ -x "$ROOT/bin/flvm" ] || { echo 'build bin/flc and bin/flvm first' >&2; exit 1; }
 TMP="${TMPDIR:-/tmp}/flatl_dblm_scale_$$"
 mkdir -p "$TMP"
@@ -80,6 +80,33 @@ use native math
   OK
 FL
       ;;
+    indexed-update-stable)
+      cat > "$TMP/scale.fl" <<FL
+use native dblm
+use native math
+#main
+  db = dblm.open('scale.lmdb', {mapSize: $MAP_SIZE})
+  tx = dblm.begin(db, 'write')
+  for($ROWS, i, '#insert')
+  dblm.commit(tx)
+  dblm.count(db) == $ROWS
+  dblm.indexDefine(db, 'by_state', 'state')
+  dblm.indexBuild(db, 'by_state')
+  t0 = clock.now_us()
+  for($UPDATE_ROWS, i, '#update-stable')
+  t1 = clock.now_us()
+  elapsed = math.calc('t1 - t0')
+  n = str.from_num(elapsed, 0)
+  io.outln(str.concat('DBLM-SCALE phase=indexed-update-stable rows=$ROWS updates=$UPDATE_ROWS elapsed_us=', n))
+  dblm.count(db, '*', '\$.state = "ready"') == $ROWS
+  dblm.count(db, '*', '\$.payload = "updated"') == $UPDATE_ROWS
+  stats = dblm.storageStats(db)
+  n = str.from_num(stats.dataFileBytes, 0)
+  io.outln(str.concat('DBLM-SCALE data_file_bytes=', n))
+  dblm.close(db)
+  OK
+FL
+      ;;
     indexed-query)
       cat > "$TMP/scale.fl" <<FL
 use native dblm
@@ -128,6 +155,11 @@ FL
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
   dblm.set(db, key, '{"kind":"record","state":"updated","payload":"fixed-payload"}')
+  next
+#update-stable
+  idx = str.from_num(i, 0)
+  key = str.concat('record/', idx)
+  dblm.set(db, key, '{"kind":"record","state":"ready","payload":"updated"}')
   next
 #insert-cold
   idx = str.from_num(i, 0)

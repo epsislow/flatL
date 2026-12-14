@@ -1,3 +1,20 @@
+## DBLM write-path optimization — Stage981 (2026-12-14)
+
+- READY JSON secondary-index maintenance now compares old/new extracted key
+  sets and skips `mdb_del`/`mdb_put` for unchanged encoded index values.
+- Unique-index preflight and online-rebuild journaling remain unchanged; the
+  latter still records the full updated primary value even when index keys do
+  not change.
+- Added DBLM correctness case #203 and informational perf case #45 for
+  individual autocommit updates with an unchanged indexed field.
+- No transaction batching, API/persistent-format change, or durability change.
+- Validation: #203 and #39 PASS; perf #42 and #45 PASS at 100K/10K. One local
+  sample measured 18.964 s for changed indexed values and 20.260 s for unchanged
+  indexed values, so no wall-clock improvement is claimed from these samples.
+  Repeat on Termux with multiple rounds.
+
+---
+
 ## DBLM Numeric Key Index Foundation — Stage970 (2026-12-14)
 
 - Added `numericKeyIndex: 0|1` to `dblm.open()`; mode 1 requires Key Tags mode 1. Added `keyTagsMode` as a plural alias for `keyTagMode`, accepting both when values agree.

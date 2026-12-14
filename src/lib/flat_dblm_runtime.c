@@ -3729,6 +3729,22 @@ static int dblm_index_keys_hash_reserve(DblmExtractedKeys *set, size_t needed) {
     return 0;
 }
 
+static int dblm_index_keys_contains(const DblmExtractedKeys *set,
+                                    const unsigned char *key, size_t len) {
+    uint64_t hash;
+    size_t pos;
+    if (!set || !set->hash_capacity || !set->hash_slots) return 0;
+    hash = dblm_index_key_hash(key, len);
+    pos = (size_t)hash & (set->hash_capacity - 1);
+    while (set->hash_slots[pos]) {
+        size_t index = set->hash_slots[pos] - 1;
+        if (set->lens[index] == len &&
+            memcmp(set->keys[index], key, len) == 0) return 1;
+        pos = (pos + 1) & (set->hash_capacity - 1);
+    }
+    return 0;
+}
+
 static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_t len) {
     uint64_t hash;
     size_t pos;
@@ -4019,14 +4035,26 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                               primary_key, primary_len, new_value, new_len);
         if (rc != 0) goto done;
     }
+    /* Keep unchanged extracted values in place. In particular, changing an
+     * unrelated JSON field must not dirty READY secondary-index pages. The
+     * extracted sets are already hash-deduplicated, so membership checks are
+     * expected O(1) and preserve multi-value index semantics. */
     for (i = 0; i < count; ++i) if (defs[i].ready)
         for (j = 0; j < old_sets[i].count; ++j) {
-            rc = dblm_index_remove(txn, dbis[i], defs[i].unique, old_sets[i].keys[j], old_sets[i].lens[j], primary_key, primary_len);
+            if (dblm_index_keys_contains(&new_sets[i], old_sets[i].keys[j],
+                                         old_sets[i].lens[j])) continue;
+            rc = dblm_index_remove(txn, dbis[i], defs[i].unique,
+                                   old_sets[i].keys[j], old_sets[i].lens[j],
+                                   primary_key, primary_len);
             if (rc != 0) goto done;
         }
     for (i = 0; i < count; ++i) if (defs[i].ready)
         for (j = 0; j < new_sets[i].count; ++j) {
-            rc = dblm_index_insert(txn, dbis[i], defs[i].unique, new_sets[i].keys[j], new_sets[i].lens[j], primary_key, primary_len);
+            if (dblm_index_keys_contains(&old_sets[i], new_sets[i].keys[j],
+                                         new_sets[i].lens[j])) continue;
+            rc = dblm_index_insert(txn, dbis[i], defs[i].unique,
+                                   new_sets[i].keys[j], new_sets[i].lens[j],
+                                   primary_key, primary_len);
             if (rc != 0) goto done;
         }
     /* If an online rebuild is registered for this index, journal the latest
