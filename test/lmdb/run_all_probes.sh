@@ -75,4 +75,9 @@ sh "$ROOT/test/lmdb/run_mmap_probe.sh" "$MODE"
 echo "=== file locking ==="
 sh "$ROOT/test/lmdb/run_lock_probe.sh" "$MODE"
 
+if [ "$MODE" = native ]; then
+    echo "=== DBI lifecycle and concurrent drop ==="
+    sh "$ROOT/test/lmdb/run_dbi_lifecycle_probe.sh"
+fi
+
 echo "PASS: all LMDB $MODE probes completed"

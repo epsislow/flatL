@@ -3256,3 +3256,12 @@ Tags are enabled, retain the lookup needed to distinguish inserts from
 immutable-key overwrites. Preserve online rebuild journaling, explicit
 transaction snapshots, per-call autocommit, and default LMDB durability. See
 [Stage982 plan](stage982-dblm-skip-unneeded-old-value-read.md).
+
+## Stage983 — DBLM DBI Lifecycle & Concurrent Drop Tests
+
+Add native LMDB probes for active reader/cursor behavior across `mdb_drop(...,
+0)` and `mdb_drop(..., 1)`, in-process and cross-process. Test same-name DBI
+recreation, explicit local `mdb_dbi_close()` after old readers drain, and a
+test-only transaction/cursor lease registry prototype. Keep runtime behavior
+unchanged until these observations are reviewed. See
+[Stage983 plan](stage983-dblm-dbi-lifecycle-concurrency-tests.md).

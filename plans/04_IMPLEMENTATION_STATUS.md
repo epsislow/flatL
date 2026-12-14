@@ -6326,3 +6326,33 @@ Benchmark shell syntax and `make docs` PASS. New perf case #46 passes at
 100K/10K (15.61 s); 500K/25K exceeded the two-minute execution limit, so no
 large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 100K/10K (19.58 s / 15.76 s). No WASM validation is claimed.
+
+---
+
+## DBLM DBI lifecycle investigation — Stage983 (2026-12-14)
+
+- Added native LMDB probe `test/lmdb/dbi_lifecycle_probe.c` and runner
+  `test/lmdb/run_dbi_lifecycle_probe.sh`; registered as DBLM case #205.
+- Tested active read cursors across `mdb_drop(..., 0)` and `mdb_drop(..., 1)`
+  in one process (same-thread and separate reader thread) and across two
+  independently opened processes.
+- Tested recreating the same DBI name while an old reader remains active. In
+  these tested interleavings, the old cursor continued to read its old snapshot
+  while new readers saw the recreated contents.
+- Verified that `del=0` leaves the named empty DBI reopenable; after the old
+  cursor and transaction drain, a local `mdb_dbi_close()` can release the
+  handle and the name can be reopened. With `maxdbs=2`, a closed local handle
+  slot was reusable for another DBI while the original name remained present.
+  `del=1` removes the name and closes the dropping process's local handle;
+  another process's local handle is not directly closed by that operation.
+- Added a test-only thread-safe lease/refcount prototype with separate
+  transaction and cursor references. RETIRED rejects new leases and selects
+  exactly one close action after the final release.
+- No production runtime changes: `flat_dblm_index_drop()` still uses
+  `mdb_drop(..., 1)`. No cross-process lease protocol or catalog cache added.
+- Validation: standalone probe PASS with GCC and Clang (4 same-process
+  drop/recreate cases, DBI slot reuse, 2 separate-reader-thread cases,
+  deferred close, 2 cross-process cases, and refcount prototype); 10 consecutive repeat runs
+  PASS. `sh test/lmdb/run_all_probes.sh native` PASS. `bin/run_tests
+  'dblm[205]' -v -e` PASS (1/1; 1826 discovered). No WASM or Windows
+  validation is claimed.

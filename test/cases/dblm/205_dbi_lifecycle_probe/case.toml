@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 205
+desc = "LMDB DBI lifecycle: active readers across drop, recreate, cross-process handles and deferred close"
+kind = "exec"
+cmd = "sh {root}/test/lmdb/run_dbi_lifecycle_probe.sh"
+expect_exit = 0
+stdout_contains = "PASS: DBI lifecycle probe complete"

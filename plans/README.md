@@ -522,3 +522,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage981 — DBLM Skip Unchanged Secondary-Index Postings](stage981-dblm-skip-unchanged-index-postings.md)
 - [Stage982 — DBLM Skip Unneeded Old Primary-Value Reads](stage982-dblm-skip-unneeded-old-value-read.md): defers the old primary JSON lookup until READY secondary-index maintenance actually needs it, while retaining Key Tags existence checks, online rebuild behavior, per-call autocommit, and default LMDB durability.
+- [Stage983 — DBLM DBI Lifecycle & Concurrent Drop Tests](stage983-dblm-dbi-lifecycle-concurrency-tests.md): validates active reader/cursor behavior across `mdb_drop(..., 0|1)`, same-name recreation, cross-process visibility, explicit delayed local DBI close, and a test-only transaction/cursor lease registry. Runtime lifecycle remains unchanged.

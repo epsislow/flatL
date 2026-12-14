@@ -42,3 +42,39 @@ sh test/lmdb/run_crash_phase_probe.sh wasm
 ## Scope and limitations
 
 A successful WASM run proves only the operations exercised by these probes in the selected Emscripten/Node configuration. Stages 873 and 874 simulate abrupt process termination under Node.js; they do not simulate power loss or storage-device failure. Stage 874 covers selected transaction phases, including commit without an explicit environment sync. Browser persistence (IDBFS/WasmFS), browser reload recovery, pthread concurrency, multi-process writer contention, and FlatL runtime lifecycle remain separate tests. Native success is useful for checking the probe logic but does not replace a real Emscripten/WASM run.
+
+## DBI lifecycle and concurrent drop probe (native)
+
+Run:
+
+```sh
+sh test/lmdb/run_dbi_lifecycle_probe.sh
+```
+
+This probe uses the vendored LMDB source and covers:
+
+- An active read transaction/cursor while another transaction commits
+  `mdb_drop(..., 0)` or `mdb_drop(..., 1)` in the same process, both as a
+  same-thread interleaving and with the cursor held by a separate thread.
+- The same drop while a separate process holds an older read snapshot and
+  cursor. The processes open their own LMDB environment handles after `fork`.
+- Recreating the same named DBI after drop while the old reader remains active;
+  the old cursor is checked against its snapshot and a new reader is checked
+  against the recreated DBI.
+- Explicitly closing a `del=0` DBI handle with `mdb_dbi_close()` only after its
+  old cursor and read transaction have drained, then reopening the still-named
+  empty DBI.
+- Releasing one handle slot with `mdb_dbi_close()` and opening a different
+  named DBI under a deliberately small `maxdbs` limit; the original DBI name
+  remains reopenable after its local handle is closed.
+- A small thread-safe local lease/refcount prototype with separate transaction
+  and cursor references. It verifies that RETIRED denies new leases and that
+  the close action happens exactly once after the final old lease is released.
+
+The observations are specific to the vendored LMDB build and these tested
+interleavings; they are not a substitute for the LMDB API's handle-lifetime
+requirements. In particular, the prototype is test-only and is not wired into
+`FlatDblmGlobalEnv`. The current DBLM `indexDrop()` implementation is unchanged.
+The cross-process probe is POSIX-only (`fork`); it is skipped on Windows. The
+same-process tests and local lease prototype are designed to compile on native
+Windows toolchains that provide pthread compatibility.
