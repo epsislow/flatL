@@ -1,0 +1,44 @@
+use native dblm
+use native list
+#main
+  # Create legacy primary records while Key Tags are disabled.
+  db = dblm.open('store', {keyTagMode: 0})
+  dblm.set(db, 'a/active/stock=20', '{"status":"new","profile":{"tier":"gold"}}')
+  dblm.set(db, 'z/active/stock=30', '{"status":"new","profile":{"tier":"gold"}}')
+  dblm.close(db)
+
+  # Upgrade and pause the backfill after its first (lexically earliest) key.
+  db = dblm.open('store', {keyTagMode: 1})
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexDefine(db, 'by_tier', 'profile.tier')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexBuild(db, 'by_tier')
+  dblm.keyTagRebuildStart(db)
+  state = dblm.keyTagRebuildStep(db, 1)
+  state.state == 'BUILDING'
+
+  # The backfill cursor has passed key a. Its overwrite must add postings;
+  # otherwise READY publication would leave this legacy key unindexed.
+  dblm.set(db, 'a/active/stock=20', '{"status":"updated","profile":{"tier":"silver"}}')
+  state = dblm.keyTagRebuildStep(db, 100)
+  state.state == 'READY'
+
+  # Once READY, repeated overwrites must not repeat dictionary/hash lookups.
+  dblm.set(db, 'z/active/stock=30', '{"status":"updated","profile":{"tier":"silver"}}')
+  dblm.set(db, 'z/active/stock=30', '{"status":"final","profile":{"tier":"bronze"}}')
+
+  found = dblm.find(db, 'active = true AND stock = 20', '$.status = "updated"', 10, 0)
+  list.len(found) == 1
+  list.get(found, 0).key == 'a/active/stock=20'
+  dblm.count(db, 'active = true AND stock = 20', '$.status = "updated"') == 1
+  dblm.count(db, 'active = true AND stock = 30', '$.status = "final"') == 1
+  dblm.count(db, 'active = true AND stock = 30', '$.status = "updated"') == 0
+
+  # Both secondary indexes must reflect the last value after shared parsing.
+  dblm.count(db, '*', '$.status = "final"') == 1
+  dblm.count(db, '*', '$.status = "updated"') == 1
+  dblm.count(db, '*', '$.profile.tier = "bronze"') == 1
+  dblm.count(db, '*', '$.profile.tier = "silver"') == 0
+  dblm.close(db)
+  io.outln('dblm-keytag-overwrite-posting-stability-ok')
+  OK

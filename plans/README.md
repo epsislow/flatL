@@ -498,3 +498,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage965 — DBLM JSON index long values](stage965-dblm-json-index-long-values.md): uses the environment-specific LMDB key limit and rejects oversized indexed strings with `dblm.index.value_too_long` rather than silently omitting postings.
 - [Stage966 — DBLM posting intersection optimization](stage966-dblm-posting-intersection-optimization.md): leapfrog seeks across Key Tags DUPSORT posting streams with `MDB_GET_BOTH_RANGE` and reuses stable LMDB key views to remove per-candidate copies.
+
+- [Stage967 — DBLM write-path optimization](stage967-dblm-write-path-optimization.md): reuses the parsed primary-key Key Tags segments, skips redundant Key Tags dictionary/hash/posting work only for existing keys after backfill READY, and parses old/new JSON documents once each for all READY secondary indexes.
