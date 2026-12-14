@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('store_fkt2', {keyTagMode: 1})
+  dblm.close(db)
+  io.outln('dblm-key-tag-settings-v2-upgrade-ok')
+  OK

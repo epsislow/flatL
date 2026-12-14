@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 192
+desc = "upgrade a Stage945 FKT2 settings record to FKT3 while preserving Key Tags mode"
+kind = "exec"
+cmd = "sh -c '{root}/bin/flc -o {tmp}/create.fb {case}/create.fl && cd {tmp} && {root}/bin/flvm create.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/write_fkt2 {case}/write_fkt2.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && {tmp}/write_fkt2 {tmp}/store_fkt2 && {root}/bin/flc -o {tmp}/reopen.fb {case}/reopen.fl && {root}/bin/flvm reopen.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/verify_fkt3 {case}/verify_fkt3.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && {tmp}/verify_fkt3 {tmp}/store_fkt2'"
+expect_exit = 0
+stdout_contains = "dblm-key-tag-settings-v2-upgrade-ok"

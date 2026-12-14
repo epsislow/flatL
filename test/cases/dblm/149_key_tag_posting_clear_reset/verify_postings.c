@@ -49,8 +49,8 @@ int main(int argc, char **argv) {
         stat_count(txn, records, expected_records, "records") != 0) goto done;
     cfg_key.mv_data = (void *)"config"; cfg_key.mv_size = 6;
     rc = mdb_get(txn, settings, &cfg_key, &cfg_value);
-    if (rc != 0 || cfg_value.mv_size != 8 || memcmp(cfg_value.mv_data, "FKT2", 4) != 0 ||
-        ((const unsigned char *)cfg_value.mv_data)[5] != 2 ||
+    if (rc != 0 || cfg_value.mv_size != 8 || memcmp(cfg_value.mv_data, "FKT3", 4) != 0 ||
+        ((const unsigned char *)cfg_value.mv_data)[5] != 3 ||
         ((const unsigned char *)cfg_value.mv_data)[6] != expected_mode) {
         fprintf(stderr, "keyTagMode settings mismatch rc=%d\n", rc); goto done;
     }

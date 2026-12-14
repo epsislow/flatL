@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 190
+desc = "signed int64 numeric index encoding is reversible and lexically ordered"
+kind = "exec"
+cmd = "gcc -std=c11 -Wall -Wextra -Werror -I{root}/src/lib -o {tmp}/numeric_key_test {case}/numeric_key_test.c && {tmp}/numeric_key_test"
+expect_exit = 0
+stdout_contains = "dblm-numeric-key-encoding-ok"

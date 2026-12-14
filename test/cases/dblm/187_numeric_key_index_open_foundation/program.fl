@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('store_stage970_numeric', {keyTagMode: 1, keyTagsMode: 1, numericKeyIndex: 1})
+  dblm.set(db, 'item/score=-7', '{"score":-7}')
+  dblm.close(db)
+  db2 = dblm.open('store_stage970_numeric', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.reset(db2)
+  dblm.close(db2)
+  io.outln('dblm-numeric-index-open-foundation-ok')
+  OK

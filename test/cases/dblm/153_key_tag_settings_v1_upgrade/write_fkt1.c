@@ -14,8 +14,8 @@ int main(int argc, char **argv) {
     }
     key.mv_data=(void *)"config"; key.mv_size=6;
     if ((rc=mdb_get(txn,dbi,&key,&value)) || value.mv_size != sizeof config ||
-        memcmp(value.mv_data,"FKT2",4) != 0 || ((unsigned char*)value.mv_data)[6] != 1) {
-        fprintf(stderr,"expected FKT2 mode1 record, rc=%d\n",rc); goto done;
+        memcmp(value.mv_data,"FKT3",4) != 0 || ((unsigned char*)value.mv_data)[6] != 1) {
+        fprintf(stderr,"expected FKT3 mode1 record, rc=%d\n",rc); goto done;
     }
     memcpy(config,value.mv_data,sizeof config);
     memcpy(config,"FKT1",4); config[5]=1;

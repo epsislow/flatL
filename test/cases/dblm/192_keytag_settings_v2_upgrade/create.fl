@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('store_fkt2', {keyTagMode: 1})
+  dblm.set(db, 'item/score=4', '{}')
+  dblm.close(db)
+  OK

@@ -1,3 +1,14 @@
+## DBLM Numeric Key Index Foundation — Stage970 (2026-12-14)
+
+- Added `numericKeyIndex: 0|1` to `dblm.open()`; mode 1 requires Key Tags mode 1. Added `keyTagsMode` as a plural alias for `keyTagMode`, accepting both when values agree.
+- Persisted the numeric mode in FKT3 settings while retaining FKT1/FKT2 compatibility. Shared handles reject a numeric-mode mismatch; reopening a numeric-enabled environment without the option is rejected.
+- Created the reserved `__flat_dblm_numeric_keytags_v1` `MDB_DUPSORT` DBI and persisted `numericIndexState` (`BUILD_REQUIRED` until explicit backfill). `dblm.reset()` preserves the empty DBI and resets that state.
+- Added the sortable signed-int64 encoding primitive (sign-bit flip + big-endian) and tests #187–193, including FKT2 migration and shared-handle mode compatibility.
+- Deliberately did not add query planner use, posting writes, or `numericIndexBuild()` yet. Range/`between` queries remain on the existing correct dictionary-scan path until the next stage can build and publish a complete index.
+- Validation: DBLM harness 184 PASS; eight additional cases (#78, #124, #125, #127–#130, #133) require the unavailable TF-PSA native static library. `make CC=clang flvm jwt=0` PASS; GCC strict syntax validation PASS; `make docs jwt=0 tls=0` PASS (89 sections). WASM/Emscripten not run because `emcc` is unavailable.
+
+---
+
 ## DBLM Native core — Archive 875 (2026-12-12)
 
 - Integrated the real vendored LMDB source under `external/lmdb/liblmdb/` into

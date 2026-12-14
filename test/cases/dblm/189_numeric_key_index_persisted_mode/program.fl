@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('store', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.close(db)
+  db2 = dblm.open('store', {keyTagMode: 1})
+  OK

@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 187
+desc = "numericKeyIndex persists its mode and creates the ordered duplicate-sorted DBI"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/store_stage970_numeric; {root}/bin/flc -o {tmp}/out.fb {case}/program.fl && cd {tmp} && {root}/bin/flvm out.fb && gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -I{root}/external/lmdb/liblmdb -o {tmp}/verify_numeric {case}/verify_numeric.c {root}/external/lmdb/liblmdb/mdb.c {root}/external/lmdb/liblmdb/midl.c -pthread && {tmp}/verify_numeric {tmp}/store_stage970_numeric'"
+expect_exit = 0
+stdout_contains = "dblm-numeric-index-open-foundation-ok"
