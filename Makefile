@@ -168,7 +168,7 @@ DBLM_CFLAGS =
 else ifeq ($(dblm),1)
 CFLAGS += -DFLAT_WITH_DBLM=1
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
-           src/lib/flat_dblm_runtime.c src/lib/flat_dblm_key_query.c \
+           src/lib/flat_dblm_runtime.c src/lib/flat_dblm_catalog_cache.c src/lib/flat_dblm_key_query.c \
            src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c \
            src/lib/mod_dblm.c
 DBLM_CFLAGS = -Iexternal/lmdb/liblmdb
@@ -3085,3 +3085,10 @@ test-dblm-catalog-generation-cache:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iexternal/lmdb/liblmdb -o $(TEST_BIN) test/cases/dblm/212_catalog_generation_cache_tests/catalog_generation_cache_tests.c external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c $(LDFLAGS) -lm
+
+.PHONY: test-dblm-catalog-cache-registry
+test-dblm-catalog-cache-registry:
+	$(CC) $(CFLAGS) -Iinclude -Iexternal/lmdb/liblmdb -pthread -o /tmp/flatl-dblm-catalog-cache-registry-test \
+		test/cases/dblm/215_catalog_cache_registry/catalog_cache_registry_test.c \
+		src/lib/flat_dblm_catalog_cache.c external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c
+	/tmp/flatl-dblm-catalog-cache-registry-test

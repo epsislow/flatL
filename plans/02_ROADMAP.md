@@ -3357,3 +3357,25 @@ the reset transaction. Keep the global decoded-catalog cache and the future
 per-handle `indexCache: 0/1` option out of this stage. Runtime cases #213/#214
 verify publication and abort semantics; see
 [Stage992 plan](stage992-dblm-catalog-generation-metadata.md).
+
+
+## Stage993 — DBLM Process-local Immutable Catalog Cache Registry
+
+Implement the process-local immutable `FlatDblmIndexDef` version registry keyed
+by environment identity + persistent epoch/generation. Loader work stays
+outside the registry mutex; publication rechecks concurrent loads; refcounted
+retirement preserves old snapshots and late old-snapshot loaders cannot evict
+newer versions. Add standalone real-LMDB tests (#215). Keep DBLM `set`/`del`
+integration and `indexCache` option for later stages. See
+[Stage993 plan](stage993-dblm-process-local-catalog-cache-registry.md).
+
+
+## Stage994 — DBLM Autocommit Catalog Cache Integration
+
+Connect the Stage993 immutable catalog cache to autocommit secondary-index
+maintenance in `set` and `del`. Read epoch/generation in the consuming LMDB
+snapshot, load definitions from that same snapshot, and leave explicit
+transactions on the Stage897 transaction-local cache. Add regression case #216
+for generation transitions, multiple handles, explicit abort, rebuild, and
+reset. The public `indexCache` option remains deferred. See
+[Stage994 plan](stage994-dblm-autocommit-catalog-cache-integration.md).

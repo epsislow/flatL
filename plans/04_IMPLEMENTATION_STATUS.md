@@ -6562,3 +6562,60 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   not persisted or required to match across handles.
 - No transaction batching, `noSync`, durability, or DBI DROP policy changes.
 - See [Stage992 plan](stage992-dblm-catalog-generation-metadata.md).
+
+
+---
+
+## DBLM process-local immutable catalog cache registry — Stage993 (2026-12-15)
+
+- Added `include/flat_dblm_catalog_cache.h` and
+  `src/lib/flat_dblm_catalog_cache.c`, a process-local registry keyed by
+  environment identity + `catalog_epoch` + `catalog_generation`.
+- Cache versions own immutable decoded `FlatDblmIndexDef` arrays and expose
+  const views under a refcounted lease. Loader scan/decode runs outside the
+  registry mutex; publication rechecks for a concurrent winner.
+- Newer observed versions retire older versions; zero-ref retired versions are
+  reclaimed immediately and pinned versions are reclaimed on final release.
+  Late old-snapshot loads are marked retired and cannot evict newer versions.
+- `clear(identity)` checks all leases before mutating and returns `EBUSY`
+  without partial removal if any lease remains.
+- Added native/WASM source-list entries and standalone real-LMDB test #215.
+  GCC and Clang: 9/9 checks pass; GCC repeated the full probe 10/10 times.
+- Built `bin/flvm` with Clang. Existing vendored LMDB warning for unused
+  parameter `excl` remains.
+- Stage992 runtime tests #213/#214 passed (2/2); focused regressions #90,
+  #112, #149, #187, #194, #195 passed (6/6).
+- No runtime `set`/`del` consumer and no `indexCache` option yet. Stage897's
+  explicit-transaction-local cache remains unchanged. Stage994 will integrate
+  the registry with the autocommit write paths.
+- No durability, batching, `noSync`, DBI DROP, or query semantics changes.
+- See [Stage993 plan](stage993-dblm-process-local-catalog-cache-registry.md).
+
+
+---
+
+## DBLM autocommit catalog cache integration — Stage994 (2026-12-15)
+
+- Integrated Stage993's immutable catalog registry into the common secondary
+  index maintenance path used by autocommit `set` and `del`.
+- Autocommit reads `catalog_epoch` and `catalog_generation` from the same LMDB
+  transaction snapshot used for index DBI lookup and maintenance. Cache misses
+  decode the catalog from that snapshot outside the registry mutex.
+- The operation copies immutable definitions while holding a version lease and
+  releases the lease before continuing index maintenance.
+- Explicit transactions still use their Stage897 transaction-local cache and
+  do not consult the process-global registry.
+- Last-reference environment shutdown clears cache entries for the canonical
+  environment path before closing LMDB.
+- Added case #216 for autocommit writes across define/build/drop/recreate/
+  rebuild/reset generation changes, two handles, delete, and explicit abort.
+  The FlatL compiler accepted the program.
+- Stage993 standalone registry suite: 9/9; 10 consecutive GCC runs passed.
+  GCC compiled the modified runtime translation unit; Clang syntax-only check
+  passed for runtime/cache/test sources.
+- Full `bin/flvm` rebuild was attempted with GCC and Clang but did not complete
+  within 300 seconds. Therefore #216 and runtime regression suites were not run
+  against the Stage994 runtime; no such pass is claimed.
+- `indexCache` option, query-path integration, and cache stats remain deferred.
+  No durability, batching, `noSync`, DBI DROP, or query semantics changes.
+- See [Stage994 plan](stage994-dblm-autocommit-catalog-cache-integration.md).

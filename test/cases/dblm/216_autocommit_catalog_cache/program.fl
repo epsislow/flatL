@@ -1,0 +1,69 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('store')
+  db2 = dblm.open('store')
+
+  # First autocommit write warms generation 0 (empty catalog).
+  dblm.set(db, 'one', '{"status":"before"}')
+
+  # Definition publication changes generation; writes must not reuse gen 0.
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.set(db2, 'two', '{"status":"defined_not_ready"}')
+  dblm.indexBuild(db, 'by_status')
+
+  # READY definition is consumed by autocommit set/del from both handles.
+  dblm.set(db2, 'three', '{"status":"ready"}')
+  ready = dblm.indexLookup(db, 'by_status', 'ready')
+  list.len(ready) == 1
+  list.get(ready, 0) == 'three'
+
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'tx-only', '{"status":"explicit"}')
+  tx_result = dblm.indexLookup(tx, 'by_status', 'explicit')
+  list.len(tx_result) == 1
+  dblm.abort(tx)
+  explicit_rollback = dblm.indexLookup(db, 'by_status', 'explicit')
+  list.len(explicit_rollback) == 0
+
+  dblm.del(db2, 'two')
+  removed = dblm.indexLookup(db, 'by_status', 'defined_not_ready')
+  list.len(removed) == 0
+
+  # Drop and recreate the same logical index name with a new generation.
+  dblm.indexDrop(db, 'by_status')
+  dblm.set(db, 'four', '{"status":"after_drop"}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.set(db2, 'five', '{"status":"recreated"}')
+  recreated = dblm.indexLookup(db, 'by_status', 'recreated')
+  list.len(recreated) == 1
+  list.get(recreated, 0) == 'five'
+
+  # Rebuild publication must switch the cache generation too.
+  dblm.indexRebuild(db, 'by_status')
+  dblm.set(db2, 'six', '{"status":"after_rebuild"}')
+  rebuilt = dblm.indexLookup(db, 'by_status', 'after_rebuild')
+  list.len(rebuilt) == 1
+
+  # Reset requires the environment's other local handles to be closed.
+  dblm.close(db2)
+  # Reset uses a new epoch even though generation restarts at zero.
+  dblm.reset(db)
+  db2 = dblm.open('store')
+  dblm.set(db2, 'seven', '{"status":"after_reset"}')
+  dblm.indexDefine(db2, 'by_status', 'status')
+  dblm.indexBuild(db2, 'by_status')
+  dblm.set(db, 'eight', '{"status":"after_reset_ready"}')
+  after_reset = dblm.indexLookup(db2, 'by_status', 'after_reset_ready')
+  list.len(after_reset) == 1
+
+  check = dblm.indexCheck(db2, 'by_status')
+  check.valid == true
+  check.missingEntries == 0
+  check.orphanEntries == 0
+
+  dblm.close(db2)
+  dblm.close(db)
+  io.outln('dblm-autocommit-catalog-cache-ok')
+  OK

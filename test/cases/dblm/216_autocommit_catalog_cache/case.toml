@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm"
+id = 216
+desc = "autocommit writes reuse snapshot-versioned catalog cache across schema publication and reset"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/stage994_cache_store; mkdir -p {tmp}/stage994_cache_store; cd {tmp}/stage994_cache_store; {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-autocommit-catalog-cache-ok"

@@ -7,6 +7,7 @@
 #include "flat_dblm_key_segments.h"
 #include "flat_dblm_key_query.h"
 #include "flat_dblm_numeric_key.h"
+#include "flat_dblm_catalog_cache.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -929,6 +930,9 @@ static void dblm_release_global_ref(int global_index) {
     }
     dblm_unlock();
     if (!env) return;
+    /* The decoded catalog cache is process-local and independent of LMDB DBI
+     * handles. Remove this environment identity before its slot can be reused. */
+    (void)flat_dblm_catalog_cache_clear(flat_dblm_global_envs[global_index].path);
     dblm_dbi_registry_clear_global(global_index, env);
     if (numeric_index_dbi) mdb_dbi_close(env, numeric_index_dbi);
     mdb_dbi_close(env, keytag_records_dbi);
@@ -4357,36 +4361,113 @@ static int dblm_index_remove(MDB_txn *txn, MDB_dbi dbi, int unique,
     return rc == MDB_NOTFOUND ? 0 : rc;
 }
 
+typedef struct DblmCatalogCacheLoadContext {
+    FlatDblmGlobalEnv *global;
+    MDB_txn *txn;
+} DblmCatalogCacheLoadContext;
+
+static int dblm_catalog_cache_load(void *opaque, FlatDblmIndexDef **out_defs,
+                                   size_t *out_count) {
+    DblmCatalogCacheLoadContext *context = (DblmCatalogCacheLoadContext *)opaque;
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value;
+    FlatDblmIndexDef *defs = NULL;
+    size_t count = 0;
+    int rc;
+    if (!context || !context->global || !context->txn || !out_defs || !out_count)
+        return EINVAL;
+    *out_defs = NULL;
+    *out_count = 0;
+    defs = (FlatDblmIndexDef *)calloc(FLAT_DBLM_MAX_INDEXES, sizeof(*defs));
+    if (!defs) return ENOMEM;
+    rc = mdb_cursor_open(context->txn, context->global->catalog_dbi, &cursor);
+    if (rc == 0) rc = mdb_cursor_get(cursor, &key, &value, MDB_FIRST);
+    while (rc == 0) {
+        if (count >= FLAT_DBLM_MAX_INDEXES ||
+            dblm_index_catalog_decode(&value, key.mv_data, key.mv_size, &defs[count]) != 0) {
+            rc = MDB_BAD_VALSIZE;
+            break;
+        }
+        count++;
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+    }
+    if (cursor) mdb_cursor_close(cursor);
+    if (rc == MDB_NOTFOUND) rc = 0;
+    if (rc != 0) {
+        free(defs);
+        return rc;
+    }
+    if (count == 0) {
+        free(defs);
+        defs = NULL;
+    } else {
+        FlatDblmIndexDef *compact = (FlatDblmIndexDef *)realloc(defs, count * sizeof(*defs));
+        if (compact) defs = compact;
+    }
+    *out_defs = defs;
+    *out_count = count;
+    return 0;
+}
+
 static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
                                FlatDblmTransaction *tx_owner,
                                FlatDblmIndexDef *defs, size_t *count) {
-    MDB_cursor *cursor = NULL; MDB_val k, v; int rc; size_t n = 0;
+    MDB_cursor *cursor = NULL;
+    MDB_val key, value;
+    int rc;
+    size_t n = 0;
     if (tx_owner && tx_owner->index_defs_cached) {
         *count = tx_owner->index_def_count;
         if (*count) memcpy(defs, tx_owner->index_defs, *count * sizeof(*defs));
         return 0;
     }
+    if (!tx_owner) {
+        uint64_t epoch = 0, generation = 0;
+        DblmCatalogCacheLoadContext context;
+        FlatDblmCatalogCacheVersion *version = NULL;
+        const FlatDblmIndexDef *cached_defs;
+        size_t cached_count = 0;
+        /* Read the version from the exact LMDB snapshot that consumes it. */
+        rc = dblm_catalog_meta_get(txn, global->meta_dbi, FLAT_DBLM_META_EPOCH_KEY, &epoch);
+        if (rc == 0) rc = dblm_catalog_meta_get(txn, global->meta_dbi,
+                                               FLAT_DBLM_META_GENERATION_KEY, &generation);
+        if (rc != 0) return rc;
+        context.global = global;
+        context.txn = txn;
+        rc = flat_dblm_catalog_cache_acquire(global->path, epoch, generation,
+                                              dblm_catalog_cache_load, &context, &version);
+        if (rc != 0) return rc;
+        cached_defs = flat_dblm_catalog_cache_defs(version, &cached_count);
+        if (cached_count > FLAT_DBLM_MAX_INDEXES || (cached_count && !cached_defs)) {
+            flat_dblm_catalog_cache_release(version);
+            return MDB_BAD_VALSIZE;
+        }
+        if (cached_count) memcpy(defs, cached_defs, cached_count * sizeof(*defs));
+        *count = cached_count;
+        flat_dblm_catalog_cache_release(version);
+        return 0;
+    }
     rc = mdb_cursor_open(txn, global->catalog_dbi, &cursor);
-    if (rc == 0) rc = mdb_cursor_get(cursor, &k, &v, MDB_FIRST);
+    if (rc == 0) rc = mdb_cursor_get(cursor, &key, &value, MDB_FIRST);
     while (rc == 0) {
         if (n >= FLAT_DBLM_MAX_INDEXES ||
-            dblm_index_catalog_decode(&v, k.mv_data, k.mv_size, &defs[n]) != 0) {
-            rc = MDB_BAD_VALSIZE; break;
+            dblm_index_catalog_decode(&value, key.mv_data, key.mv_size, &defs[n]) != 0) {
+            rc = MDB_BAD_VALSIZE;
+            break;
         }
-        n++; rc = mdb_cursor_get(cursor, &k, &v, MDB_NEXT);
+        n++;
+        rc = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
     }
     if (cursor) mdb_cursor_close(cursor);
     if (rc == MDB_NOTFOUND) {
         *count = n;
-        if (tx_owner) {
-            if (n) {
-                tx_owner->index_defs = (FlatDblmIndexDef *)malloc(n * sizeof(*tx_owner->index_defs));
-                if (!tx_owner->index_defs) return ENOMEM;
-                memcpy(tx_owner->index_defs, defs, n * sizeof(*defs));
-            }
-            tx_owner->index_def_count = n;
-            tx_owner->index_defs_cached = 1;
+        if (n) {
+            tx_owner->index_defs = (FlatDblmIndexDef *)malloc(n * sizeof(*tx_owner->index_defs));
+            if (!tx_owner->index_defs) return ENOMEM;
+            memcpy(tx_owner->index_defs, defs, n * sizeof(*defs));
         }
+        tx_owner->index_def_count = n;
+        tx_owner->index_defs_cached = 1;
         return 0;
     }
     return rc;
