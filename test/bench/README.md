@@ -106,3 +106,8 @@ All timings are informational: the tests assert generated record counts and
 query/delete results, not machine-dependent latency thresholds. These cases
 are intentionally separate because the 500K/1M datasets can require substantial
 memory, map space and runtime. Existing DBLM cases 34–36 remain unchanged.
+
+
+### DBLM multi-value extraction allocation benchmark (Stage968)
+
+Run `sh test/bench/dblm_multivalue_extraction.sh .` after building `bin/flc`, `bin/flvm`, and the Native `list`/`math` plugins. `FLAT_DBLM_ARRAY_VALUES` selects 8–512 distinct values in one indexed JSON array (default 128); `FLAT_DBLM_ARRAY_WRITES` selects repeated overwrite count (default 2,000). The benchmark reports average overwrite time with a READY multi-value index. It is informational and does not enforce a machine-dependent threshold. Stage968 reduces descriptor-array reallocations; the benchmark does not isolate allocator calls or prove a before/after speedup by itself.

@@ -500,3 +500,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage966 — DBLM posting intersection optimization](stage966-dblm-posting-intersection-optimization.md): leapfrog seeks across Key Tags DUPSORT posting streams with `MDB_GET_BOTH_RANGE` and reuses stable LMDB key views to remove per-candidate copies.
 
 - [Stage967 — DBLM write-path optimization](stage967-dblm-write-path-optimization.md): reuses the parsed primary-key Key Tags segments, skips redundant Key Tags dictionary/hash/posting work only for existing keys after backfill READY, and parses old/new JSON documents once each for all READY secondary indexes.
+- [Stage968 — DBLM multi-value extraction allocation reduction](stage968-dblm-multivalue-extraction-allocation-reduction.md): grows extracted-key descriptor arrays geometrically, avoiding two reallocations for every distinct scalar in array-valued secondary-index paths.

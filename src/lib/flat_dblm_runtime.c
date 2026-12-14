@@ -3245,6 +3245,7 @@ typedef struct DblmExtractedKeys {
     unsigned char **keys;
     size_t *lens;
     size_t count;
+    size_t capacity;
 } DblmExtractedKeys;
 
 static void dblm_index_keys_free(DblmExtractedKeys *set) {
@@ -3287,17 +3288,39 @@ static int dblm_index_encode_scalar(FlatStringPool *pool, const FlatValue *value
     *out = encoded; return 1;
 }
 
+static int dblm_index_keys_reserve(DblmExtractedKeys *set, size_t needed) {
+    size_t capacity;
+    unsigned char **keys;
+    size_t *lens;
+    if (needed <= set->capacity) return 0;
+    /* Multi-value paths can yield hundreds of distinct scalars. Grow the
+     * descriptor arrays geometrically instead of reallocating on every key. */
+    capacity = set->capacity ? set->capacity : 4;
+    while (capacity < needed) {
+        if (capacity > SIZE_MAX / 2) { capacity = needed; break; }
+        capacity *= 2;
+    }
+    if (capacity > SIZE_MAX / sizeof(*keys) ||
+        capacity > SIZE_MAX / sizeof(*lens)) return -1;
+    keys = (unsigned char **)realloc(set->keys, capacity * sizeof(*keys));
+    if (!keys) return -1;
+    set->keys = keys;
+    lens = (size_t *)realloc(set->lens, capacity * sizeof(*lens));
+    if (!lens) return -1;
+    set->lens = lens;
+    set->capacity = capacity;
+    return 0;
+}
+
 static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_t len) {
-    size_t i; unsigned char **keys; size_t *lens;
+    size_t i;
     for (i = 0; i < set->count; ++i) {
         if (set->lens[i] == len && memcmp(set->keys[i], key, len) == 0) { free(key); return 0; }
     }
-    keys = (unsigned char **)realloc(set->keys, (set->count + 1) * sizeof(*keys));
-    if (!keys) { free(key); return -1; }
-    set->keys = keys;
-    lens = (size_t *)realloc(set->lens, (set->count + 1) * sizeof(*lens));
-    if (!lens) { free(key); return -1; }
-    set->lens = lens; set->keys[set->count] = key; set->lens[set->count] = len; set->count++;
+    if (dblm_index_keys_reserve(set, set->count + 1) != 0) { free(key); return -1; }
+    set->keys[set->count] = key;
+    set->lens[set->count] = len;
+    set->count++;
     return 0;
 }
 
