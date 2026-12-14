@@ -1746,6 +1746,12 @@ static int dblm_keytag_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     return rc;
 }
 
+static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                      FlatDblmTransaction *tx_owner,
+                                      const void *primary_key, size_t primary_len,
+                                      MDB_val *old_record, int *old_lookup_done,
+                                      int *old_found,
+                                      const void *new_value, size_t new_len);
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                    FlatDblmTransaction *tx_owner,
                                    const void *primary_key, size_t primary_len,
@@ -1758,7 +1764,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     FlatDblmGlobalEnv *global = NULL;
     MDB_txn *txn = NULL;
     MDB_val k, v, old;
-    int explicit_txn = 0, rc, have_old = 0, have_key_segments = 0;
+    int explicit_txn = 0, rc, have_old = 0, old_lookup_done = 0, have_key_segments = 0;
     int keytags_ready = 0;
     FlatDblmKeySegments key_segments;
     FlatDblmTransaction *tx_owner = NULL;
@@ -1790,16 +1796,23 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         rc = mdb_txn_begin(global->env, NULL, 0, &txn);
         if (rc != 0) goto fail;
     }
-    rc = mdb_get(txn, global->dbi, &k, &old);
-    if (rc == 0) have_old = 1;
-    else if (rc != MDB_NOTFOUND) goto fail_txn;
+    /* Key Tags need to know whether this is an overwrite because their
+     * postings are derived from the immutable primary key. Without Key Tags,
+     * the secondary-index updater performs the old-value lookup only when at
+     * least one READY index actually needs maintenance. */
+    if (global->key_tag_mode == 1u) {
+        rc = mdb_get(txn, global->dbi, &k, &old);
+        old_lookup_done = 1;
+        if (rc == 0) have_old = 1;
+        else if (rc != MDB_NOTFOUND) goto fail_txn;
+    }
     if (have_old && have_key_segments) {
         rc = dblm_keytag_backfill_ready_txn(txn, global, &keytags_ready);
         if (rc != 0) goto fail_txn;
     }
-    rc = dblm_index_update_record(txn, global, tx_owner, key, key_len,
-                                  have_old ? old.mv_data : NULL, have_old ? old.mv_size : 0,
-                                  value, value_len);
+    rc = dblm_index_update_record_ex(txn, global, tx_owner, key, key_len,
+                                     &old, &old_lookup_done, &have_old,
+                                     value, value_len);
     if (rc != 0) goto fail_txn;
     /* Key Tags are derived from the immutable primary key, not the JSON value.
      * Once backfill is READY, every existing key has its postings and an
@@ -3981,11 +3994,12 @@ static int dblm_index_open_ready(FlatDblmGlobalEnv *global, MDB_txn *txn,
     return 0;
 }
 
-static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
-                                   FlatDblmTransaction *tx_owner,
-                                   const void *primary_key, size_t primary_len,
-                                   const void *old_value, size_t old_len,
-                                   const void *new_value, size_t new_len) {
+static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                      FlatDblmTransaction *tx_owner,
+                                      const void *primary_key, size_t primary_len,
+                                      MDB_val *old_record, int *old_lookup_done,
+                                      int *old_found,
+                                      const void *new_value, size_t new_len) {
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES]; MDB_dbi dbis[FLAT_DBLM_MAX_INDEXES];
     DblmExtractedKeys old_sets[FLAT_DBLM_MAX_INDEXES] = {0};
     DblmExtractedKeys new_sets[FLAT_DBLM_MAX_INDEXES] = {0};
@@ -3997,8 +4011,17 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     for (i = 0; i < count; ++i) if (defs[i].ready) { has_ready = 1; break; }
     memset(&old_doc, 0, sizeof(old_doc)); memset(&new_doc, 0, sizeof(new_doc));
     if (!has_ready) { rc = 0; goto done; }
-    if (old_value) {
-        rc = dblm_json_document_init(&old_doc, old_value, old_len);
+    if (!*old_lookup_done) {
+        MDB_val primary;
+        primary.mv_data = (void *)primary_key; primary.mv_size = primary_len;
+        rc = mdb_get(txn, global->dbi, &primary, old_record);
+        *old_lookup_done = 1;
+        if (rc == 0) *old_found = 1;
+        else if (rc == MDB_NOTFOUND) { *old_found = 0; rc = 0; }
+        else goto done;
+    }
+    if (*old_found) {
+        rc = dblm_json_document_init(&old_doc, old_record->mv_data, old_record->mv_size);
         if (rc != 0) goto done;
         old_doc_ready = 1;
     }
@@ -4008,7 +4031,7 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
         new_doc_ready = 1;
     }
     for (i = 0; i < count; ++i) if (defs[i].ready) {
-        if (old_value) {
+        if (*old_found) {
             int er = dblm_index_extract_document(&defs[i], &old_doc,
                     (size_t)mdb_env_get_maxkeysize(global->env), &old_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
@@ -4071,6 +4094,20 @@ done:
     if (new_doc_ready) dblm_json_document_destroy(&new_doc);
     for (i = 0; i < FLAT_DBLM_MAX_INDEXES; ++i) { dblm_index_keys_free(&old_sets[i]); dblm_index_keys_free(&new_sets[i]); }
     return rc;
+}
+
+static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                   FlatDblmTransaction *tx_owner,
+                                   const void *primary_key, size_t primary_len,
+                                   const void *old_value, size_t old_len,
+                                   const void *new_value, size_t new_len) {
+    MDB_val old_record;
+    int lookup_done = 1, old_found = old_value != NULL;
+    old_record.mv_data = (void *)old_value;
+    old_record.mv_size = old_len;
+    return dblm_index_update_record_ex(txn, global, tx_owner,
+            primary_key, primary_len, &old_record, &lookup_done, &old_found,
+            new_value, new_len);
 }
 
 static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,

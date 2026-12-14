@@ -3246,3 +3246,13 @@ unique-index preflight and full-record online-rebuild journaling intact. Add a
 correctness regression and a separate individual-autocommit benchmark where the
 indexed value remains unchanged. Preserve default LMDB durability and do not
 introduce transaction batching. See [Stage981 plan](stage981-dblm-skip-unchanged-index-postings.md).
+
+## Stage982 — DBLM Skip Unneeded Old Primary-Value Reads
+
+Avoid the primary-record `mdb_get()` in `dblm.set()` when Key Tags are disabled
+and the catalog snapshot contains no READY secondary JSON index. When READY
+indexes exist, load the old value lazily inside index maintenance; when Key
+Tags are enabled, retain the lookup needed to distinguish inserts from
+immutable-key overwrites. Preserve online rebuild journaling, explicit
+transaction snapshots, per-call autocommit, and default LMDB durability. See
+[Stage982 plan](stage982-dblm-skip-unneeded-old-value-read.md).

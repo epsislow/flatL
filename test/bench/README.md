@@ -214,3 +214,20 @@ FLAT_DBLM_SCALE_ROWS=500000 FLAT_DBLM_SCALE_UPDATE_ROWS=25000 bin/run_tests 'per
 Compare with `perf[42]` on the same machine and row/update counts. Both preserve
 per-call autocommit and default LMDB durability; the benchmark does not introduce
 explicit transaction batching or disable synchronization.
+
+### DBLM unindexed-update benchmark (Stage982)
+
+Case **046** (`perf[46]`) updates existing records individually through
+`dblm.set(db, ...)` with no secondary JSON index and Key Tags disabled. Fixture
+insertion is outside the timed interval. The case verifies that every updated
+payload is visible. This isolates the path where Stage982 can skip the old
+primary-value `mdb_get()` entirely. Run it with:
+
+```sh
+bin/run_tests 'perf[46]' --categ=perf -v -e
+FLAT_DBLM_SCALE_ROWS=500000 FLAT_DBLM_SCALE_UPDATE_ROWS=25000 bin/run_tests 'perf[46]' --categ=perf -v -e
+```
+
+Compare #46 before/after Stage982 on the same machine and row/update counts.
+Cases #42 and #45 remain useful regression benchmarks, but their READY JSON
+index requires the old value and therefore does not exercise this optimization.

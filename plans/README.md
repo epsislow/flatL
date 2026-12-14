@@ -521,3 +521,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage980 — DBLM independent scale benchmark phases](stage980-dblm-independent-scale-benchmark-phases.md): adds individually selectable insert-only, index-build-only, indexed-update-only, and indexed-query-only performance cases while preserving the existing combined scale benchmarks.
 
 - [Stage981 — DBLM Skip Unchanged Secondary-Index Postings](stage981-dblm-skip-unchanged-index-postings.md)
+- [Stage982 — DBLM Skip Unneeded Old Primary-Value Reads](stage982-dblm-skip-unneeded-old-value-read.md): defers the old primary JSON lookup until READY secondary-index maintenance actually needs it, while retaining Key Tags existence checks, online rebuild behavior, per-call autocommit, and default LMDB durability.

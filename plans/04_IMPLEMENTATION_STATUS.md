@@ -6307,3 +6307,22 @@ only. Setup work is excluded from the timed phase; each invocation uses a
 fresh temporary LMDB database and verifies expected record counts. Updated
 `test/bench/README.md` with individual selectors and row/update-size overrides.
 Validation: shell syntax check PASS; Native cases #41–44 PASS 4/4 at 2,000 rows (1,000 indexed updates). Case #44 confirms the cost-based `linear_index_plan` is selected for a 1% indexed query. Native runtime, compiler, test runner, math plugin, and list plugin built successfully. The broad `make -j4` build hit the 5-minute execution limit while compiling unrelated optional dependencies; no full build or WASM validation is claimed.
+
+## Stage982 — DBLM Skip Unneeded Old Primary-Value Reads
+
+Implemented a lazy old-record lookup for `dblm.set()`. When Key Tags are off,
+`flat_dblm_set()` no longer reads the primary DBI before index maintenance;
+the index updater first reads catalog definitions and performs `mdb_get()`
+only if at least one secondary index is READY. If there are no READY indexes
+(including definitions that have not yet been built), the old JSON read is
+skipped. Key Tags mode retains its required existence lookup. Delete and
+scan-delete paths retain their existing behavior. Added DBLM #204 for no-index
+overwrites, writes while an index is not READY, index build over the latest
+value, and post-READY maintenance.
+
+Validation: Clang Native build PASS; targeted DBLM regressions #111–115,
+#148–155, #184, #187–201, #203–204 PASS 31/31; additional #85/#165 PASS.
+Benchmark shell syntax and `make docs` PASS. New perf case #46 passes at
+100K/10K (15.61 s); 500K/25K exceeded the two-minute execution limit, so no
+large-scale result is claimed. Existing READY-index cases #42/#45 pass at
+100K/10K (19.58 s / 15.76 s). No WASM validation is claimed.

@@ -1,0 +1,25 @@
+use native dblm
+#main
+  db = dblm.open('store')
+
+  # With no secondary indexes, inserts and overwrites do not need the old JSON.
+  dblm.set(db, 'record/1', '{"state":"first","payload":1}')
+  dblm.set(db, 'record/1', '{"state":"second","payload":2}')
+  dblm.count(db, '*', '$.state = "second"') == 0
+
+  # A defined but not-yet-built index is not maintained during writes. The
+  # subsequent build must see the latest primary value.
+  dblm.indexDefine(db, 'by_state', 'state')
+  dblm.set(db, 'record/1', '{"state":"building-one","payload":3}')
+  dblm.set(db, 'record/1', '{"state":"building-latest","payload":4}')
+  dblm.indexBuild(db, 'by_state')
+  dblm.count(db, '*', '$.state = "building-latest"') == 1
+  dblm.count(db, '*', '$.state = "building-one"') == 0
+
+  # Once READY, overwrite maintenance must still remove and add postings.
+  dblm.set(db, 'record/1', '{"state":"ready-update","payload":5}')
+  dblm.count(db, '*', '$.state = "building-latest"') == 0
+  dblm.count(db, '*', '$.state = "ready-update"') == 1
+  dblm.close(db)
+  io.outln('dblm-set-no-ready-index-ok')
+  OK

@@ -1,0 +1,9 @@
+suite = "perf"
+id = 46
+categ = "perf"
+desc = "Informational DBLM unindexed-update-only benchmark; fixture insertion excluded from timing"
+kind = "exec"
+cmd = "FLAT_DBLM_SCALE_PHASE=unindexed-update FLAT_DBLM_SCALE_ROWS=${FLAT_DBLM_SCALE_ROWS:-100000} sh {root}/test/bench/dblm_scale.sh {root}"
+expect_exit = 0
+stdout_contains = "phase=unindexed-update"
+show_output = true
