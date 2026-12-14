@@ -298,12 +298,20 @@ int flat_dblm_numeric_index_build_status(FlatDblmRuntime *rt, uint32_t id,
 int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
                               uint64_t task_id, int *out_ready,
                               char *err, size_t err_sz, int *out_lmdb_code);
+#define FLAT_DBLM_NUMERIC_LOOKUP_DISABLED 0
+#define FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND 1
+#define FLAT_DBLM_NUMERIC_LOOKUP_BUILDING 2
+#define FLAT_DBLM_NUMERIC_LOOKUP_PAUSED 3
+#define FLAT_DBLM_NUMERIC_LOOKUP_READY 4
+int flat_dblm_numeric_keytag_index_state(FlatDblmRuntime *rt, uint32_t tx_id,
+                                           uint64_t task_id, int *out_index_state,
+                                           char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
                                            uint64_t task_id, const char *field,
                                            int compare, int64_t lower, int64_t upper,
                                            FlatDblmIndexLookupCallback callback, void *user,
-                                           uint64_t *out_count, char *err, size_t err_sz,
-                                           int *out_lmdb_code);
+                                           uint64_t *out_count, int *out_index_state,
+                                           char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_keytag_lookup_atom(FlatDblmRuntime *rt, uint32_t tx_id,
                                  uint64_t task_id, const char *field,
                                  int kind, int compare, int64_t integer_value,

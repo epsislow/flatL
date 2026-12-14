@@ -3199,3 +3199,7 @@ Use the READY ordered numeric Key Tags DBI for signed-integer `>`, `>=`, `<`, `<
 ## Stage973 — DBLM Numeric Index Benchmark & Optimization
 
 Benchmark the numeric Key Tags B-tree against dictionary range scans with equivalent datasets and verified result counts. Reduce numeric range seek overhead with bounded stack scratch storage and one-time upper-bound encoding; add full signed-int64 endpoint coverage. Do not introduce an ungrounded selectivity threshold because observed crossover varies by cardinality and cache state. Numeric indexing remains opt-in. See [Stage973 plan](stage973-dblm-numeric-index-benchmark-optimization.md).
+
+## Stage974 — DBLM Numeric Index Planner Observability
+
+Extend `explainAnalyze()` with explicit Key Tags strategy, numeric-index state/use, posting-read counts, candidate counts before/after deduplication, and precise fallback reasons. Correct the numeric planner dispatch so inclusive `between` also reaches the READY numeric B-tree path. Preserve the existing query semantics and persistent format. See [Stage974 plan](stage974-dblm-numeric-index-planner-observability.md).

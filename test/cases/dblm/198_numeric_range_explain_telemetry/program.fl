@@ -1,0 +1,94 @@
+use native dblm
+#main
+  ready = dblm.open('ready', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(ready, 'a/stock=10', '{"group":"yes"}')
+  dblm.set(ready, 'b/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(ready, 'c/stock=30', '{"group":"no"}')
+  dblm.keyTagRebuildStart(ready)
+  key_status = dblm.keyTagRebuildStep(ready, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(ready)
+  numeric_status = dblm.numericIndexBuildStep(ready, 100)
+  numeric_status.state == 'READY'
+
+  ready_report = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock between 10 and 20')
+  ready_report.keyTags.strategy == 'numeric_btree_range'
+  ready_report.keyTags.numericIndexUsed == true
+  ready_report.keyTags.numericIndexState == 'READY'
+  ready_report.keyTags.fallbackReason == 'none'
+  ready_report.keyTags.postingsRead == 3
+  ready_report.keyTags.candidatesBefore == 3
+  ready_report.keyTags.candidatesAfter == 2
+  ready_report.actualCount == 2
+  greater_report = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock > 10')
+  greater_report.keyTags.strategy == 'numeric_btree_range'
+  greater_report.keyTags.numericIndexUsed == true
+  greater_report.keyTags.numericIndexState == 'READY'
+  greater_report.keyTags.postingsRead == 2
+  greater_report.keyTags.candidatesBefore == 2
+  greater_report.keyTags.candidatesAfter == 2
+  greater_report.actualCount == 1
+  dblm.indexDefine(ready, 'by_group', 'group')
+  dblm.indexBuild(ready, 'by_group')
+  mixed_report = dblm.explainAnalyze(ready, '*', '$.group = "yes"', 'stock between 10 and 20')
+  mixed_report.keyTags.strategy == 'keytag_posting_stream'
+  mixed_report.keyTags.numericIndexUsed == false
+  mixed_report.keyTags.numericIndexState == 'READY'
+  mixed_report.keyTags.fallbackReason == 'numeric_range_not_selected_by_streaming_plan'
+  mixed_report.actualCount == 2
+
+  building = dblm.open('building', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(building, 'a/stock=10', '{"group":"yes"}')
+  dblm.set(building, 'b/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(building, 'c/stock=30', '{"group":"no"}')
+  dblm.keyTagRebuildStart(building)
+  key_status = dblm.keyTagRebuildStep(building, 100)
+  key_status.state == 'READY'
+  dblm.numericIndexBuild(building)
+  building_report = dblm.explainAnalyze(building, '*', '$.group = "yes"', 'stock between 10 and 20')
+  building_report.keyTags.strategy == 'keytag_dictionary_scan'
+  building_report.keyTags.numericIndexUsed == false
+  building_report.keyTags.numericIndexState == 'BUILDING'
+  building_report.keyTags.fallbackReason == 'numeric_index_building'
+  building_report.keyTags.postingsRead == 3
+  building_report.keyTags.candidatesBefore == 3
+  building_report.keyTags.candidatesAfter == 2
+  building_report.actualCount == 2
+
+  not_built = dblm.open('not_built', {keyTagMode: 1, numericKeyIndex: 1})
+  dblm.set(not_built, 'a/stock=10', '{"group":"yes"}')
+  dblm.set(not_built, 'b/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(not_built, 'c/stock=30', '{"group":"no"}')
+  dblm.keyTagRebuildStart(not_built)
+  key_status = dblm.keyTagRebuildStep(not_built, 100)
+  key_status.state == 'READY'
+  not_built_report = dblm.explainAnalyze(not_built, '*', '$.group = "yes"', 'stock between 10 and 20')
+  not_built_report.keyTags.strategy == 'keytag_dictionary_scan'
+  not_built_report.keyTags.numericIndexUsed == false
+  not_built_report.keyTags.numericIndexState == 'NOT_FOUND'
+  not_built_report.keyTags.fallbackReason == 'numeric_index_not_built'
+  not_built_report.actualCount == 2
+
+  disabled = dblm.open('disabled', {keyTagMode: 1, numericKeyIndex: 0})
+  dblm.set(disabled, 'a/stock=10', '{"group":"yes"}')
+  dblm.set(disabled, 'b/stock=10/stock=20', '{"group":"yes"}')
+  dblm.set(disabled, 'c/stock=30', '{"group":"no"}')
+  dblm.keyTagRebuildStart(disabled)
+  key_status = dblm.keyTagRebuildStep(disabled, 100)
+  key_status.state == 'READY'
+  disabled_report = dblm.explainAnalyze(disabled, '*', '$.group = "yes"', 'stock between 10 and 20')
+  disabled_report.keyTags.strategy == 'keytag_dictionary_scan'
+  disabled_report.keyTags.numericIndexUsed == false
+  disabled_report.keyTags.numericIndexState == 'DISABLED'
+  disabled_report.keyTags.fallbackReason == 'numeric_index_disabled'
+  disabled_report.keyTags.postingsRead == 3
+  disabled_report.keyTags.candidatesBefore == 3
+  disabled_report.keyTags.candidatesAfter == 2
+  disabled_report.actualCount == 2
+
+  dblm.close(ready)
+  dblm.close(building)
+  dblm.close(not_built)
+  dblm.close(disabled)
+  io.outln('dblm-numeric-range-explain-telemetry-ok')
+  OK

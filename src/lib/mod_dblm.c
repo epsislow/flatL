@@ -1363,6 +1363,10 @@ typedef struct DblmQueryCandidateSet {
     size_t stream_candidates_before;
     size_t stream_candidates_after;
     size_t stream_temporary_bytes;
+    int numeric_range_used;
+    int numeric_range_state; /* FLAT_DBLM_NUMERIC_LOOKUP_*; -1=not applicable */
+    int numeric_range_fallback;
+    uint64_t keytag_postings_read;
     int collect;
     int failed;
 #ifdef FLAT_DBLM_INTERSECTION_TELEMETRY
@@ -1858,6 +1862,20 @@ static void dblm_linear_set_sort_unique(DblmQueryCandidateSet *set) {
     set->count = out;
 }
 
+static void dblm_query_candidate_numeric_stats(DblmQueryCandidateSet *out,
+        const DblmQueryCandidateSet *a, const DblmQueryCandidateSet *b) {
+    int a_attempted = a->numeric_range_used || a->numeric_range_fallback;
+    int b_attempted = b->numeric_range_used || b->numeric_range_fallback;
+    out->numeric_range_used = a->numeric_range_used || b->numeric_range_used;
+    out->numeric_range_fallback = a->numeric_range_fallback || b->numeric_range_fallback;
+    out->numeric_range_state = a_attempted ? a->numeric_range_state :
+                               (b_attempted ? b->numeric_range_state : -1);
+    if (a_attempted && b_attempted && a->numeric_range_state != b->numeric_range_state)
+        out->numeric_range_state = -2;
+    out->keytag_postings_read = a->keytag_postings_read > UINT64_MAX - b->keytag_postings_read
+        ? UINT64_MAX : a->keytag_postings_read + b->keytag_postings_read;
+}
+
 static int dblm_linear_set_union(DblmQueryCandidateSet *out,
                                  const DblmQueryCandidateSet *a,
                                  const DblmQueryCandidateSet *b,
@@ -1868,6 +1886,7 @@ static int dblm_linear_set_union(DblmQueryCandidateSet *out,
     if (dblm_linear_set_append(out, a) != 0 || dblm_linear_set_append(out, b) != 0 || out->failed) return -1;
     out->collect = 0;
     dblm_linear_set_sort_unique(out);
+    dblm_query_candidate_numeric_stats(out, a, b);
     return out->failed ? -1 : 0;
 }
 
@@ -1930,6 +1949,7 @@ static int dblm_linear_set_union_sorted(DblmQueryCandidateSet *out,
         }
     }
     out->collect = 0;
+    dblm_query_candidate_numeric_stats(out, a, b);
     return out->failed ? -1 : 0;
 }
 
@@ -1971,6 +1991,7 @@ static int dblm_linear_set_intersection(DblmQueryCandidateSet *out,
         small->collect = 0;
         small->intersection_strategy = 2;
         *out = *small;
+        dblm_query_candidate_numeric_stats(out, a, b);
         memset(small, 0, sizeof(*small));
         return 0;
     }
@@ -1988,6 +2009,7 @@ static int dblm_linear_set_intersection(DblmQueryCandidateSet *out,
     }
     out->collect = 0;
     out->intersection_strategy = 1;
+    dblm_query_candidate_numeric_stats(out, a, b);
     return out->failed ? -1 : 0;
 }
 
@@ -2005,12 +2027,14 @@ static int dblm_keytag_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
         return 0;
     node = &query->nodes[node_id];
     memset(out, 0, sizeof(*out));
+    out->numeric_range_state = -1;
     out->max_candidates = max_candidates;
     out->max_bytes = max_bytes;
     if (node->kind == FLAT_DBLM_KQ_AND || node->kind == FLAT_DBLM_KQ_OR) {
         DblmQueryCandidateSet left, right;
         int left_rc, right_rc;
         memset(&left, 0, sizeof(left)); memset(&right, 0, sizeof(right));
+        left.numeric_range_state = right.numeric_range_state = -1;
         left_rc = dblm_keytag_plan_node(ctx, tx_id, query, node->left, &left,
                                        depth + 1, max_candidates, max_bytes);
         right_rc = dblm_keytag_plan_node(ctx, tx_id, query, node->right, &right,
@@ -2053,6 +2077,7 @@ static int dblm_keytag_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
         int64_t integer_value = 0, integer_upper = 0;
         const char *string_value = NULL;
         uint64_t ignored = 0;
+        int numeric_index_state = -1;
         char err[128] = {0};
         int code = 0;
         if (node->kind == FLAT_DBLM_KQ_EXISTS) atom_kind = 0;
@@ -2072,22 +2097,32 @@ static int dblm_keytag_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
         }
         if (atom_kind < 0 || !node->field) return 0;
         out->collect = 1;
-        if (atom_kind == 2 && compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) {
+        if (atom_kind == 2 && ((compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) || compare == 6)) {
             rc = flat_dblm_numeric_keytag_lookup_range(ctx->dblm, tx_id, dblm_task_id(ctx),
                     node->field, compare, integer_value, integer_upper,
-                    dblm_query_candidate_callback, out, &ignored, err, sizeof(err), &code);
+                    dblm_query_candidate_callback, out, &ignored, &numeric_index_state,
+                    err, sizeof(err), &code);
+            out->numeric_range_state = numeric_index_state;
+            if (rc == 0) {
+                out->numeric_range_used = 1;
+                out->keytag_postings_read = ignored;
+            }
             /* An unavailable or not-yet-built numeric index keeps the existing
              * dictionary-based Key Tags path as a correctness-preserving fallback. */
-            if (rc == 1)
+            if (rc == 1) {
+                out->numeric_range_fallback = 1;
                 rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
                         node->field, atom_kind, compare, integer_value, integer_upper,
                         string_value, dblm_query_candidate_callback, out, &ignored,
                         err, sizeof(err), &code);
+                out->keytag_postings_read = ignored;
+            }
         } else {
             rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
                     node->field, atom_kind, compare, integer_value, integer_upper,
                     string_value, dblm_query_candidate_callback, out, &ignored,
                     err, sizeof(err), &code);
+            out->keytag_postings_read = ignored;
         }
         out->collect = 0;
         if (rc == 1) { dblm_query_candidates_free(out); return 0; }
@@ -2171,21 +2206,31 @@ static int dblm_keytag_stream_apply_node(FlatNativeCtx *ctx, uint32_t tx_id,
     candidates->match_mode = 4;
     candidates->marked = 0;
     candidates->stream_temporary_bytes = bitmap_len;
-    if (atom_kind == 2 && compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) {
+    if (atom_kind == 2 && ((compare >= FLAT_DBLM_KQ_GT && compare <= FLAT_DBLM_KQ_LE) || compare == 6)) {
+        int numeric_index_state = -1;
         rc = flat_dblm_numeric_keytag_lookup_range(ctx->dblm, tx_id, dblm_task_id(ctx),
                 node->field, compare, integer_value, integer_upper,
-                dblm_query_candidate_callback, candidates, &postings_read,
+                dblm_query_candidate_callback, candidates, &postings_read, &numeric_index_state,
                 err, sizeof(err), &code);
-        if (rc == 1)
+        candidates->numeric_range_state = numeric_index_state;
+        if (rc == 0) {
+            candidates->numeric_range_used = 1;
+            candidates->keytag_postings_read += postings_read;
+        }
+        if (rc == 1) {
+            candidates->numeric_range_fallback = 1;
             rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
                     node->field, atom_kind, compare, integer_value, integer_upper,
                     string_value, dblm_query_candidate_callback, candidates, &postings_read,
                     err, sizeof(err), &code);
+            candidates->keytag_postings_read += postings_read;
+        }
     } else {
         rc = flat_dblm_keytag_lookup_atom(ctx->dblm, tx_id, dblm_task_id(ctx),
                 node->field, atom_kind, compare, integer_value, integer_upper,
                 string_value, dblm_query_candidate_callback, candidates, &postings_read,
                 err, sizeof(err), &code);
+        candidates->keytag_postings_read += postings_read;
     }
     candidates->match_mode = 0;
     if (rc == 1) { free(candidates->matched_bits); candidates->matched_bits = NULL; return 0; }
@@ -2225,6 +2270,7 @@ static int dblm_query_materialize_linear_candidates(FlatNativeCtx *ctx,
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(slots, 0, sizeof(slots));
     memset(result, 0, sizeof(*result));
+    result->numeric_range_state = -1;
     result->max_candidates = max_candidates;
     result->max_bytes = max_bytes;
     if (!query) return 0;
@@ -2398,6 +2444,7 @@ static int dblm_query_try_keytag_cursor_cross_root(FlatNativeCtx *ctx, uint32_t 
     const FlatDblmKeyQueryNode *atom;
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(result, 0, sizeof(*result));
+    result->numeric_range_state = -1;
     if (!key_query || key_root < 0 || (size_t)key_root >= key_query->count || !json_query) return 0;
     branch_query = *key_query;
     branch_query.root = key_root;
@@ -2519,6 +2566,7 @@ static int dblm_query_try_keytag_or_cursor_union(FlatNativeCtx *ctx, uint32_t tx
     int rc = 0;
     memset(&accumulated, 0, sizeof(accumulated));
     memset(result, 0, sizeof(*result));
+    result->numeric_range_state = -1;
     if (tag_reads) *tag_reads = 0;
     if (candidates_before) *candidates_before = 0;
     if (candidates_after) *candidates_after = 0;
@@ -3977,6 +4025,21 @@ int flat_native_dblm_explain(FlatNativeCtx *ctx) {
 }
 
 
+static int dblm_key_query_has_numeric_range(const FlatDblmKeyQuery *query,
+        int node_id, unsigned depth) {
+    const FlatDblmKeyQueryNode *node;
+    if (!query || node_id < 0 || (size_t)node_id >= query->count || depth > 128) return 0;
+    node = &query->nodes[node_id];
+    if (node->kind == FLAT_DBLM_KQ_AND || node->kind == FLAT_DBLM_KQ_OR)
+        return dblm_key_query_has_numeric_range(query, node->left, depth + 1) ||
+               dblm_key_query_has_numeric_range(query, node->right, depth + 1);
+    if (node->kind == FLAT_DBLM_KQ_NOT)
+        return dblm_key_query_has_numeric_range(query, node->left, depth + 1);
+    if (node->kind == FLAT_DBLM_KQ_INT_BETWEEN) return 1;
+    return node->kind == FLAT_DBLM_KQ_INT_CMP && node->compare >= FLAT_DBLM_KQ_GT &&
+           node->compare <= FLAT_DBLM_KQ_LE;
+}
+
 static uint64_t dblm_explain_now_us(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
@@ -3987,7 +4050,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     char buf[8192], *args[4], selector_text[512], query_text[4096], key_query_text[4096];
     const void *selector_bytes;
     size_t selector_len, i, def_count = 0;
-    FlatValue selector_value, object_value, indexes_value, operations_value, execution_value;
+    FlatValue selector_value, object_value, indexes_value, operations_value, execution_value, keytags_value;
     FlatValue index_items[256], operation_items[256];
     FlatDblmIndexDef defs[FLAT_DBLM_MAX_INDEXES];
     DblmQuerySelector selector;
@@ -3997,7 +4060,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     DblmQueryState state;
     DblmLinearMetrics metrics;
     void *query = NULL;
-    uint32_t id, tx_id = 0, query_id = 0, indexes_list = 0, operations_list = 0, object_id = 0;
+    uint32_t id, tx_id = 0, query_id = 0, indexes_list = 0, operations_list = 0, object_id = 0, keytags_object_id = 0;
     int argc, code = 0, owned_tx = 0, failed = 0, root_slot = -1, optimized = 0;
     int keytag_plan_rc = 0, keytag_selected = 0, json_candidate_rc = 0;
     uint64_t mixed_tag_estimate = 0, mixed_json_estimate = 0;
@@ -4009,19 +4072,22 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
     double estimated = -1.0;
     char tx_err[128] = {0}, reason[64] = "no_safe_index_plan";
     const char *plan_name = "primary_scan";
-    char object_keys[8][FLAT_OBJ_KEY_MAX + 1] = {
+    char object_keys[9][FLAT_OBJ_KEY_MAX + 1] = {
         {"plan"}, {"reason"}, {"indexes"}, {"operations"},
-        {"estimatedCount"}, {"rootSlot"}, {"actualCount"}, {"execution"}
+        {"estimatedCount"}, {"rootSlot"}, {"actualCount"}, {"execution"}, {"keyTags"}
     };
     memset(&plan, 0, sizeof(plan)); plan.root_slot = -1;
     memset(&key_filter, 0, sizeof(key_filter));
     memset(&keytag_candidates, 0, sizeof(keytag_candidates));
+    keytag_candidates.numeric_range_state = -1;
     memset(&json_candidates, 0, sizeof(json_candidates));
+    json_candidates.numeric_range_state = -1;
     memset(&state, 0, sizeof(state));
     memset(&metrics, 0, sizeof(metrics));
     memset(&indexes_value, 0, sizeof(indexes_value));
     memset(&operations_value, 0, sizeof(operations_value));
     memset(&execution_value, 0, sizeof(execution_value));
+    memset(&keytags_value, 0, sizeof(keytags_value));
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->coll || !ctx->pool)
         return dblm_fail(ctx, "dblm.context");
     if (dblm_split_args(ctx->inner, buf, sizeof(buf), args, 4, &argc) != 0 || (argc != 3 && argc != 4) ||
@@ -4110,6 +4176,7 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
             mixed_json_estimate = stream_before;
             mixed_intersection_strategy = keytag_candidates.intersection_strategy >= 4 ? keytag_candidates.intersection_strategy : 3;
             mixed_postings_read = stream_postings;
+            keytag_candidates.keytag_postings_read = stream_postings;
             mixed_index_probes = keytag_candidates.stream_index_probes;
             mixed_candidates_before = stream_before;
             mixed_candidates_after = stream_after;
@@ -4197,6 +4264,21 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
                 keytag_plan_rc = 0;
             }
         }
+    }
+    if (!failed && state.key_query && keytag_candidates.numeric_range_state < 0 &&
+        dblm_key_query_has_numeric_range(state.key_query, state.key_query->root, 0)) {
+        char state_err[128] = {0};
+        int state_code = 0, numeric_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+        if (flat_dblm_numeric_keytag_index_state(ctx->dblm, tx_id, dblm_task_id(ctx),
+                &numeric_state, state_err, sizeof(state_err), &state_code) != 0) {
+            if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx), tx_err, sizeof(tx_err), &code);
+            dblm_query_candidates_free(&keytag_candidates);
+            dblm_query_candidates_free(&json_candidates);
+            dblm_key_filter_destroy(&key_filter);
+            dblm_linear_plan_free(&plan); flat_json_query_free(query);
+            return dblm_lmdb_fail(ctx, "dblm.explainAnalyze.failed", state_code);
+        }
+        keytag_candidates.numeric_range_state = numeric_state;
     }
     started = dblm_explain_now_us();
     /* Keep the planning snapshot open through execution. The shared executor
@@ -4354,20 +4436,79 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
         else flat_value_retain(ctx->coll, ctx->pool, &execution_value);
     }
     if (!failed) {
-        FlatValue v[8];
+        char keytag_keys[7][FLAT_OBJ_KEY_MAX + 1] = {
+            {"strategy"}, {"numericIndexUsed"}, {"numericIndexState"},
+            {"postingsRead"}, {"candidatesBefore"}, {"candidatesAfter"}, {"fallbackReason"}
+        };
+        FlatValue kv[7];
+        const char *strategy = "not_applicable";
+        const char *state_name = "NOT_APPLICABLE";
+        const char *fallback_reason = "not_applicable";
+        uint64_t postings_read = keytag_candidates.keytag_postings_read;
+        size_t candidates_before = (size_t)postings_read;
+        size_t candidates_after = keytag_candidates.count;
+        int numeric_state = keytag_candidates.numeric_range_state;
+        if (state.key_query) {
+            if (numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED) state_name = "DISABLED";
+            else if (numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND) state_name = "NOT_FOUND";
+            else if (numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_BUILDING) state_name = "BUILDING";
+            else if (numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_PAUSED) state_name = "PAUSED";
+            else if (numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_READY) state_name = "READY";
+            else if (numeric_state == -2) state_name = "MIXED";
+            if (keytag_candidates.numeric_range_used) {
+                strategy = "numeric_btree_range";
+                fallback_reason = "none";
+            } else if (keytag_candidates.numeric_range_fallback) {
+                strategy = "keytag_dictionary_scan";
+                fallback_reason = numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED ? "numeric_index_disabled" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND ? "numeric_index_not_built" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_BUILDING ? "numeric_index_building" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_PAUSED ? "numeric_index_paused" :
+                    "numeric_index_unavailable";
+            } else if (keytag_selected == 2 && mixed_intersection_strategy >= 3) {
+                strategy = "keytag_posting_stream";
+                fallback_reason = numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_DISABLED ? "numeric_index_disabled" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND ? "numeric_index_not_built" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_BUILDING ? "numeric_index_building" :
+                    numeric_state == FLAT_DBLM_NUMERIC_LOOKUP_PAUSED ? "numeric_index_paused" :
+                    "numeric_range_not_selected_by_streaming_plan";
+                candidates_before = mixed_candidates_before;
+                candidates_after = mixed_candidates_after;
+            } else if (keytag_selected) {
+                strategy = "keytag_posting_plan";
+                fallback_reason = "numeric_range_not_applicable";
+            } else {
+                strategy = "primary_scan";
+                fallback_reason = "no_safe_keytag_candidate_plan";
+            }
+        }
+        if (dblm_explain_set_text(ctx, &kv[0], strategy) != 0 ||
+            flat_value_set_bool(&kv[1], keytag_candidates.numeric_range_used) != 0 ||
+            dblm_explain_set_text(ctx, &kv[2], state_name) != 0 ||
+            flat_value_set_number(&kv[3], (double)postings_read) != 0 ||
+            flat_value_set_number(&kv[4], (double)candidates_before) != 0 ||
+            flat_value_set_number(&kv[5], (double)candidates_after) != 0 ||
+            dblm_explain_set_text(ctx, &kv[6], fallback_reason) != 0 ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])keytag_keys, kv, 7, &keytags_object_id) != 0 ||
+            flat_value_set_object(&keytags_value, keytags_object_id) != 0) failed = 1;
+        else flat_value_retain(ctx->coll, ctx->pool, &keytags_value);
+    }
+    if (!failed) {
+        FlatValue v[9];
         if (dblm_explain_set_text(ctx, &v[0], plan_name) != 0 ||
             dblm_explain_set_text(ctx, &v[1], reason) != 0 ||
             (v[2] = indexes_value, 0) || (v[3] = operations_value, 0) ||
             flat_value_set_number(&v[4], estimated) != 0 ||
             flat_value_set_number(&v[5], (double)root_slot) != 0 ||
             flat_value_set_number(&v[6], (double)metrics.records_matched) != 0 ||
-            (v[7] = execution_value, 0) ||
-            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys, v, 8, &object_id) != 0 ||
+            (v[7] = execution_value, 0) || (v[8] = keytags_value, 0) ||
+            flat_obj_build(ctx->coll, ctx->pool, (const char (*)[FLAT_OBJ_KEY_MAX+1])object_keys, v, 9, &object_id) != 0 ||
             flat_value_set_object(&object_value, object_id) != 0) failed = 1;
     }
     if (indexes_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &indexes_value);
     if (operations_value.tag == VAL_LIST) flat_value_release(ctx->coll, ctx->pool, &operations_value);
     if (execution_value.tag == VAL_OBJECT) flat_value_release(ctx->coll, ctx->pool, &execution_value);
+    if (keytags_value.tag == VAL_OBJECT) flat_value_release(ctx->coll, ctx->pool, &keytags_value);
     dblm_query_candidates_free(&keytag_candidates);
     dblm_query_candidates_free(&json_candidates);
     dblm_key_filter_destroy(&key_filter);

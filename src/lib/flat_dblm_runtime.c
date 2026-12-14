@@ -3083,13 +3083,53 @@ int flat_dblm_keytag_is_ready(FlatDblmRuntime *rt, uint32_t tx_id,
     return 0;
 }
 
+/* Read numeric-index availability from the caller's LMDB snapshot without
+ * opening a second transaction. This is used by explainAnalyze when another
+ * safe Key Tags cursor plan is selected and the numeric range cursor is not. */
+int flat_dblm_numeric_keytag_index_state(FlatDblmRuntime *rt, uint32_t tx_id,
+        uint64_t task_id, int *out_index_state, char *err, size_t err_sz,
+        int *out_lmdb_code) {
+    FlatDblmGlobalEnv *g = NULL;
+    MDB_txn *txn = NULL;
+    DblmKeyTagBackfillMeta meta;
+    int explicit_txn = 0, rc = 0, found = 0;
+    if (out_index_state) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (!rt || !out_index_state) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.numericKeyTag.state.args");
+        return -1;
+    }
+    if (dblm_resolve(rt, tx_id, task_id, 0, &g, &txn, &explicit_txn,
+            err, err_sz) != 0 || !explicit_txn || !txn) {
+        if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.numericKeyTag.state.transaction_required");
+        return -1;
+    }
+    if (!g || !g->numeric_key_index) {
+        *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_DISABLED;
+        return 0;
+    }
+    rc = dblm_numeric_backfill_get(txn, g, &meta, &found);
+    if (rc != 0) goto fail;
+    if (!found) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+    else if (meta.state == FLAT_DBLM_NUMERIC_BACKFILL_READY)
+        *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_READY;
+    else if (meta.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED)
+        *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_PAUSED;
+    else *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_BUILDING;
+    return 0;
+fail:
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    dblm_error(err, err_sz, "numericKeyTagState", rc);
+    return -1;
+}
+
 /* Ordered numeric Key Tags range lookup. The composite DBI key is
  * field NUL ordered-int64; LMDB's bytewise ordering gives signed numeric
  * ordering. The caller's transaction supplies the READY snapshot. */
 int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
         uint64_t task_id, const char *field, int compare, int64_t lower, int64_t upper,
         FlatDblmIndexLookupCallback callback, void *user, uint64_t *out_count,
-        char *err, size_t err_sz, int *out_lmdb_code) {
+        int *out_index_state, char *err, size_t err_sz, int *out_lmdb_code) {
     FlatDblmGlobalEnv *g = NULL;
     MDB_txn *txn = NULL;
     MDB_cursor *cursor = NULL;
@@ -3101,6 +3141,7 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
     uint64_t count = 0;
     unsigned char bound[8], min_encoded[8], upper_encoded[8];
     if (out_count) *out_count = 0;
+    if (out_index_state) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !field || !field[0] || !callback || !out_count ||
         (compare != 2 && compare != 3 && compare != 4 && compare != 5 && compare != 6) ||
@@ -3113,10 +3154,22 @@ int flat_dblm_numeric_keytag_lookup_range(FlatDblmRuntime *rt, uint32_t tx_id,
         if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.numericKeyTag.lookup.transaction_required");
         return -1;
     }
-    if (!g || !g->numeric_key_index) return 1;
+    if (!g || !g->numeric_key_index) {
+        if (out_index_state) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_DISABLED;
+        return 1;
+    }
     rc = dblm_numeric_backfill_get(txn, g, &meta, &found);
     if (rc != 0) goto fail;
-    if (!found || meta.state != FLAT_DBLM_NUMERIC_BACKFILL_READY) return 1;
+    if (!found) {
+        if (out_index_state) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_NOT_FOUND;
+        return 1;
+    }
+    if (meta.state != FLAT_DBLM_NUMERIC_BACKFILL_READY) {
+        if (out_index_state) *out_index_state = meta.state == FLAT_DBLM_NUMERIC_BACKFILL_PAUSED
+            ? FLAT_DBLM_NUMERIC_LOOKUP_PAUSED : FLAT_DBLM_NUMERIC_LOOKUP_BUILDING;
+        return 1;
+    }
+    if (out_index_state) *out_index_state = FLAT_DBLM_NUMERIC_LOOKUP_READY;
     field_len = strlen(field);
     /* Stored Key Tags fields are bounded to 255 bytes. A longer query
      * identifier cannot match any stored field and needs no cursor work. */
