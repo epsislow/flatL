@@ -3390,3 +3390,12 @@ test-harness portability fix only; no DBLM runtime or LMDB lifecycle semantics
 change. #205 passed on the Linux validation host. #206 remains pending
 Termux-side validation because the local native build could not complete.
 See [Stage995 plan](stage995-dblm-lifecycle-probes-tmpdir.md).
+
+## Stage996 — FGIR Instruction Limit 8192 & DBLM #196 Backfill Test
+
+Raise the per-block FGIR instruction ceiling from 128 to 8192 while retaining
+geometric dynamic allocation. Correct DBLM case #196 to perform six
+`numericIndexBuildStep(db, 3)` calls before asserting `READY`, based on the
+fresh-environment progress observed during Termux diagnosis. Remove temporary
+debug output. No DBLM runtime or LMDB behavior changes; see
+[Stage996 plan](stage996-fgir-limit-and-dblm196-backfill-test.md).

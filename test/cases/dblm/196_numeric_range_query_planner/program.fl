@@ -24,6 +24,7 @@ use native list
   status = dblm.numericIndexBuildStep(db, 3)
   status = dblm.numericIndexBuildStep(db, 3)
   status = dblm.numericIndexBuildStep(db, 3)
+  status = dblm.numericIndexBuildStep(db, 3)
   status.state == 'READY'
   dblm.indexDefine(db, 'by_group', 'group')
   dblm.indexBuild(db, 'by_group')

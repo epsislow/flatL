@@ -6638,3 +6638,19 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - #196's `unmapped guard at #main.22` remains a separate investigation.
 - No DBLM/LMDB runtime code, durability, transaction behavior, or DBI policy
   was changed. See [Stage995 plan](stage995-dblm-lifecycle-probes-tmpdir.md).
+
+## FGIR instruction ceiling and DBLM #196 backfill test — Stage996 (2026-12-15)
+
+- Raised `FGIR_MAX_INSTR` from 128 to 8192. Per-block instruction storage
+  remains dynamically allocated with geometric capacity growth; no eager
+  8192-instruction allocation was introduced.
+- Corrected #196 to allow six numeric-index backfill steps before requiring
+  `READY`. A fresh Termux environment reported processed/total progress of
+  0/16, 0/16, 1/16, 4/16, 7/16, then 8/16 with `READY` on step 6.
+- Removed temporary diagnostic output from the final test source.
+- User-reported validation: #196 passed after the FGIR limit increase; the
+  fresh-environment diagnostic run printed the expected final success marker.
+  The cleaned six-step source in this patch still requires a focused rerun.
+- No full DBLM suite or full repository suite pass is claimed. No DBLM runtime,
+  LMDB persistence, durability, transaction, or query-planner behavior changed.
+- See [Stage996 plan](stage996-fgir-limit-and-dblm196-backfill-test.md).
