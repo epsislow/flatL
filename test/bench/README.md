@@ -309,3 +309,7 @@ posting fast path while increasing catalog size. The phase output separately
 reports fixture setup, definition/build/check work, and timed updates. Run each
 catalog size as a separate invocation so the resulting summaries remain easy
 to compare. This is informational and has no timing thresholds.
+
+Stage1003 builds the DBLM index-cache benchmark fixture JSON from short runtime
+string fragments so catalog sizes of up to 32 indexes stay within FlatL source
+and native-call payload limits.

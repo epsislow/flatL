@@ -6780,3 +6780,13 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - Preserves individual autocommit updates, default LMDB durability, and the
   original update timing boundaries. Benchmark-only; no runtime changes.
 - See [Stage1002 plan](stage1002-dblm-index-cache-catalog-scale.md).
+
+## Stage1003 — DBLM Index-Cache Benchmark Payload Chunking
+
+- Builds insert/update JSON values from short `str.concat` fragments instead
+  of one large generated string literal.
+- Keeps additional indexed values identical across insert and update; only
+  `state` changes.
+- No runtime or LMDB behavior changes. Actual 16/32-index Native compilation
+  remains to be confirmed on the user's PC/WSL build.
+- See [Stage1003 plan](stage1003-dblm-index-cache-benchmark-payload-chunking.md).

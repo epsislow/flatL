@@ -37,14 +37,17 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 make_source() {
   mode=$1
   src=$2
-  ready_json='{"state":"ready"'
-  updated_json='{"state":"updated"'
+  payloads="$src.payloads"
   defs="$src.defs"
   builds="$src.builds"
   checks="$src.checks"
   : > "$defs"
   : > "$builds"
   : > "$checks"
+  cat > "$payloads" <<'PAYLOADS'
+  insert_json = '{"kind":"record","state":"ready","payload":"fixed-payload"'
+  update_json = '{"kind":"record","state":"updated","payload":"fixed-payload"'
+PAYLOADS
   printf "  dblm.indexDefine(db, 'by_state', 'state')\n" >> "$defs"
   printf "  dblm.indexBuild(db, 'by_state')\n" >> "$builds"
   printf "  check = dblm.indexCheck(db, 'by_state')\n  check.valid == true\n  check.checkedRecords == $ROWS\n  check.missingEntries == 0\n  check.orphanEntries == 0\n" >> "$checks"
@@ -52,20 +55,23 @@ make_source() {
   while [ "$index_i" -le "$INDEXES" ]; do
     field=$(printf 'f%02d' "$index_i")
     value=$(printf 'fixed-%02d' "$index_i")
-    ready_json="$ready_json,\"$field\":\"$value\""
-    updated_json="$updated_json,\"$field\":\"$value\""
+    printf "  insert_json = str.concat(insert_json, ',\"%s\":\"%s\"')\n" "$field" "$value" >> "$payloads"
+    printf "  update_json = str.concat(update_json, ',\"%s\":\"%s\"')\n" "$field" "$value" >> "$payloads"
     printf "  dblm.indexDefine(db, 'by_%s', '%s')\n" "$field" "$field" >> "$defs"
     printf "  dblm.indexBuild(db, 'by_%s')\n" "$field" >> "$builds"
     printf "  check = dblm.indexCheck(db, 'by_%s')\n  check.valid == true\n  check.checkedRecords == $ROWS\n  check.missingEntries == 0\n  check.orphanEntries == 0\n" "$field" >> "$checks"
     index_i=$((index_i + 1))
   done
-  ready_json="$ready_json}"
-  updated_json="$updated_json}"
+  cat >> "$payloads" <<'PAYLOADS'
+  insert_json = str.concat(insert_json, '}')
+  update_json = str.concat(update_json, '}')
+PAYLOADS
   cat > "$src" <<FL
 use native dblm
 use native math
 use native list
 #main
+$(cat "$payloads")
   io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=db_open|status=started')
   phase_t0 = clock.now_us()
   db = dblm.open('cache-bench.lmdb', {mapSize: $MAP_SIZE, indexCache: $mode})
@@ -165,12 +171,12 @@ $(cat "$checks")
 #insert
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
-  dblm.set(tx, key, '$ready_json')
+  dblm.set(tx, key, insert_json)
   next
 #update
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
-  dblm.set(db, key, '$updated_json')
+  dblm.set(db, key, update_json)
   next
 FL
 }

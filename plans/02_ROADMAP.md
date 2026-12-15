@@ -3494,3 +3494,11 @@ index outside the timed update loop, and retain separate phase timings. This
 isolates whether the catalog cache advantage grows with definition count while
 keeping the same autocommit workload. Benchmark-only; no runtime changes. See
 [Stage1002 plan](stage1002-dblm-index-cache-catalog-scale.md).
+
+## Stage1003 — DBLM Index-Cache Benchmark Payload Chunking
+
+Generate fixture JSON from short runtime string fragments so all 1–32-index
+benchmark variants remain within FlatL compiler payload and source-line limits.
+The record contents and update workload are unchanged. Benchmark-only; no DBLM
+runtime changes. See
+[Stage1003 plan](stage1003-dblm-index-cache-benchmark-payload-chunking.md).
