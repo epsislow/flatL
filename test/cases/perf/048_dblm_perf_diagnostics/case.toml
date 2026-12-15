@@ -1,0 +1,10 @@
+suite = "perf"
+id = 48
+categ = "perf"
+desc = "Exercise opt-in DBLM runtime diagnostics while verifying index-cache benchmark correctness"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_perf_diagnostics.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-PERF-DIAG|"
+show_output = true
+outlive = true

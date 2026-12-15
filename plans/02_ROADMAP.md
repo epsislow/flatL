@@ -1,3 +1,9 @@
+## Stage1004 — DBLM Performance Diagnostics
+
+Add opt-in measurements for rebuild metadata reads, DBI registry scans, catalog-cache loads/copies, and `dblm.indexCheck`, plus perf case #48. This is a measurement-only stage: no changes to index/cache algorithms, transaction behavior, durability, or persisted formats. See [1004_DBLM_PERFORMANCE_DIAGNOSTICS.md](1004_DBLM_PERFORMANCE_DIAGNOSTICS.md). Diagnostics are enabled with `FLAT_DBLM_PERF_DIAG=1` and disabled by default.
+
+---
+
 # Task Runtime & Channels — roadmap de implementare
 
 **Versiune document:** 1.0 (plan)  

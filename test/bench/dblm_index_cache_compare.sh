@@ -222,7 +222,16 @@ run_one() {
     exit "$run_status"
   fi
   # out already streamed via tee; keep the file for parsing below
-  [ ! -s "$work/err" ] || { cat "$work/err" >&2; exit 1; }
+  if [ -s "$work/err" ]; then
+    if [ "${FLAT_DBLM_PERF_DIAG:-0}" = "1" ]; then
+      if grep -v '^DBLM-PERF-DIAG|' "$work/err" >/dev/null; then cat "$work/err" >&2; exit 1; fi
+      cat "$work/err"
+      grep '^DBLM-PERF-DIAG|' "$work/err" >/dev/null || { echo "missing DBLM diagnostics for mode=$mode sample=$label" >&2; exit 1; }
+    else
+      cat "$work/err" >&2
+      exit 1
+    fi
+  fi
   elapsed=$(sed -n 's/^DBLM-INDEX-CACHE|.*|elapsed_us=//p' "$work/out" | tail -n 1)
   verify=$(grep '^DBLM-INDEX-CACHE-VERIFY|' "$work/out" || true)
   case "$elapsed" in ''|*[!0-9]*) echo "missing/invalid elapsed time for indexCache=$mode" >&2; exit 1;; esac

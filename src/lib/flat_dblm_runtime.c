@@ -91,6 +91,15 @@ typedef struct FlatDblmGlobalEnv {
     uint64_t query_max_bytes;
     uint64_t rebuild_journal_max_entries;
     uint64_t rebuild_journal_max_bytes;
+    /* Opt-in, process-local diagnostics. Updated under dblm_global_mutex. */
+    int perf_diag_enabled;
+    uint64_t diag_rebuild_meta_calls, diag_rebuild_meta_found, diag_rebuild_meta_missing;
+    uint64_t diag_rebuild_meta_elapsed_ns;
+    uint64_t diag_registry_lookups, diag_registry_entries_in_list, diag_registry_scan_ns;
+    uint64_t diag_catalog_loads, diag_catalog_cache_requests, diag_catalog_meta_reads;
+    uint64_t diag_catalog_copy_bytes, diag_catalog_defs;
+    uint64_t diag_indexcheck_calls, diag_indexcheck_primary_records, diag_indexcheck_postings;
+    uint64_t diag_indexcheck_extracts, diag_indexcheck_elapsed_ns;
     int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
     int dbi_publish_active;
@@ -144,6 +153,16 @@ static uint64_t flat_dblm_next_resize_id = 1;
 
 static void dblm_lock(void) { (void)flat_mutex_lock(&flat_dblm_global_mutex); }
 static void dblm_unlock(void) { (void)flat_mutex_unlock(&flat_dblm_global_mutex); }
+
+static uint64_t dblm_perf_now_ns(void) {
+#if defined(_WIN32)
+    return (uint64_t)GetTickCount64() * UINT64_C(1000000);
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
+}
 
 int flat_dblm_native_enter(char *err, size_t err_sz) {
     dblm_lock();
@@ -433,7 +452,19 @@ static int dblm_index_dbi_open(MDB_txn *txn, FlatDblmGlobalEnv *global,
     uint64_t txnid = (uint64_t)mdb_txn_id(txn);
     if (global_index < 0 || !physical_name || !out_dbi) return EINVAL;
     dblm_lock();
-    entry = dblm_dbi_registry_find_locked(global_index, physical_name);
+    if (global->perf_diag_enabled) global->diag_registry_lookups++;
+    {
+        FlatDblmDbiRegistryEntry *scan;
+        uint64_t scanned = 0;
+        uint64_t started = global->perf_diag_enabled ? dblm_perf_now_ns() : 0;
+        for (scan = flat_dblm_dbi_registry; scan; scan = scan->next) scanned++;
+        entry = dblm_dbi_registry_find_locked(global_index, physical_name);
+        if (global->perf_diag_enabled) {
+            uint64_t ended = dblm_perf_now_ns();
+            global->diag_registry_entries_in_list += scanned;
+            if (ended >= started) global->diag_registry_scan_ns += ended - started;
+        }
+    }
     if (entry && entry->dbi_open) {
         if (entry->unmanaged || dblm_dbi_generation_for_txn_locked(entry, txnid) || (flags & MDB_CREATE)) {
             *out_dbi = entry->dbi;
@@ -935,6 +966,32 @@ static void dblm_release_global_ref(int global_index) {
     }
     dblm_unlock();
     if (!env) return;
+    if (flat_dblm_global_envs[global_index].perf_diag_enabled) {
+        FlatDblmGlobalEnv *g = &flat_dblm_global_envs[global_index];
+        fprintf(stderr,
+            "DBLM-PERF-DIAG|path=%s|rebuild_meta_calls=%llu|found=%llu|missing=%llu|rebuild_meta_ns=%llu"
+            "|registry_lookups=%llu|registry_entries_in_list=%llu|registry_scan_ns=%llu"
+            "|catalog_loads=%llu|catalog_cache_requests=%llu|catalog_meta_reads=%llu|catalog_defs=%llu|catalog_copy_bytes=%llu"
+            "|indexcheck_calls=%llu|indexcheck_primary_records=%llu|indexcheck_postings=%llu|indexcheck_extracts=%llu|indexcheck_ns=%llu\n",
+            g->path,
+            (unsigned long long)g->diag_rebuild_meta_calls,
+            (unsigned long long)g->diag_rebuild_meta_found,
+            (unsigned long long)g->diag_rebuild_meta_missing,
+            (unsigned long long)g->diag_rebuild_meta_elapsed_ns,
+            (unsigned long long)g->diag_registry_lookups,
+            (unsigned long long)g->diag_registry_entries_in_list,
+            (unsigned long long)g->diag_registry_scan_ns,
+            (unsigned long long)g->diag_catalog_loads,
+            (unsigned long long)g->diag_catalog_cache_requests,
+            (unsigned long long)g->diag_catalog_meta_reads,
+            (unsigned long long)g->diag_catalog_defs,
+            (unsigned long long)g->diag_catalog_copy_bytes,
+            (unsigned long long)g->diag_indexcheck_calls,
+            (unsigned long long)g->diag_indexcheck_primary_records,
+            (unsigned long long)g->diag_indexcheck_postings,
+            (unsigned long long)g->diag_indexcheck_extracts,
+            (unsigned long long)g->diag_indexcheck_elapsed_ns);
+    }
     /* The decoded catalog cache is process-local and independent of LMDB DBI
      * handles. Remove this environment identity before its slot can be reused. */
     (void)flat_dblm_catalog_cache_clear(flat_dblm_global_envs[global_index].path);
@@ -1741,6 +1798,8 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
         g->rebuild_journal_max_entries = rebuild_journal_max_entries;
         g->rebuild_journal_max_bytes = rebuild_journal_max_bytes;
         g->refs = 1; g->state = 2;
+        g->perf_diag_enabled = getenv("FLAT_DBLM_PERF_DIAG") &&
+            strcmp(getenv("FLAT_DBLM_PERF_DIAG"), "1") == 0;
         if (flat_dblm_next_event_source_id == 0 || flat_dblm_next_event_source_id > UINT64_C(9007199254740991))
             flat_dblm_next_event_source_id = 1;
         g->event_source_id = flat_dblm_next_event_source_id++;
@@ -3902,8 +3961,18 @@ static int dblm_rebuild_meta_get(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                  const char *name, size_t name_len,
                                  DblmRebuildMeta *meta, int *found) {
     MDB_val k, v; int rc;
+    uint64_t started = global && global->perf_diag_enabled ? dblm_perf_now_ns() : 0;
     k.mv_data = (void *)name; k.mv_size = name_len;
     rc = mdb_get(txn, global->rebuild_dbi, &k, &v);
+    if (global && global->perf_diag_enabled) {
+        uint64_t ended = dblm_perf_now_ns();
+        dblm_lock();
+        global->diag_rebuild_meta_calls++;
+        if (rc == MDB_NOTFOUND) global->diag_rebuild_meta_missing++;
+        else if (rc == 0) global->diag_rebuild_meta_found++;
+        if (ended >= started) global->diag_rebuild_meta_elapsed_ns += ended - started;
+        dblm_unlock();
+    }
     if (rc == MDB_NOTFOUND) { if (found) *found = 0; return 0; }
     if (rc != 0) return rc;
     if (dblm_rebuild_meta_decode(&v, meta) != 0) return MDB_BAD_VALSIZE;
@@ -4395,6 +4464,9 @@ static int dblm_catalog_cache_load(void *opaque, FlatDblmIndexDef **out_defs,
     int rc;
     if (!context || !context->global || !context->txn || !out_defs || !out_count)
         return EINVAL;
+    if (context->global->perf_diag_enabled) {
+        dblm_lock(); context->global->diag_catalog_loads++; dblm_unlock();
+    }
     *out_defs = NULL;
     *out_count = 0;
     defs = (FlatDblmIndexDef *)calloc(FLAT_DBLM_MAX_INDEXES, sizeof(*defs));
@@ -4447,6 +4519,9 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
         const FlatDblmIndexDef *cached_defs;
         size_t cached_count = 0;
         /* Read the version from the exact LMDB snapshot that consumes it. */
+        if (global->perf_diag_enabled) {
+            dblm_lock(); global->diag_catalog_cache_requests++; global->diag_catalog_meta_reads += 2; dblm_unlock();
+        }
         rc = dblm_catalog_meta_get(txn, global->meta_dbi, FLAT_DBLM_META_EPOCH_KEY, &epoch);
         if (rc == 0) rc = dblm_catalog_meta_get(txn, global->meta_dbi,
                                                FLAT_DBLM_META_GENERATION_KEY, &generation);
@@ -4462,6 +4537,12 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
             return MDB_BAD_VALSIZE;
         }
         if (cached_count) memcpy(defs, cached_defs, cached_count * sizeof(*defs));
+        if (global->perf_diag_enabled) {
+            dblm_lock();
+            global->diag_catalog_defs += cached_count;
+            global->diag_catalog_copy_bytes += cached_count * sizeof(*defs);
+            dblm_unlock();
+        }
         *count = cached_count;
         flat_dblm_catalog_cache_release(version);
         return 0;
@@ -5587,6 +5668,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     FlatDblmIndexDef def;
     int explicit_txn = 0, rc;
     unsigned int flags = 0;
+    uint64_t diag_started = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out) memset(out, 0, sizeof(*out));
     if (!out || !dblm_index_name_valid(name, name_len)) {
@@ -5595,6 +5677,10 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     }
     if (dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
+    if (global->perf_diag_enabled) {
+        diag_started = dblm_perf_now_ns();
+        dblm_lock(); global->diag_indexcheck_calls++; dblm_unlock();
+    }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
@@ -5635,6 +5721,9 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             DblmExtractedKeys extracted; size_t ei;
             out->checked_records++;
             {
+                if (global->perf_diag_enabled) {
+                    dblm_lock(); global->diag_indexcheck_extracts++; global->diag_indexcheck_primary_records++; dblm_unlock();
+                }
                 int er = dblm_index_extract(&def, pv.mv_data, pv.mv_size,
                                             (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
                 if (er < 0) {
@@ -5671,6 +5760,9 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     while (rc == 0) {
         MDB_val primary_value; DblmExtractedKeys expected; size_t ei; int found = 0;
         out->actual_entries++;
+        if (global->perf_diag_enabled) {
+            dblm_lock(); global->diag_indexcheck_postings++; dblm_unlock();
+        }
         primary_value.mv_data = NULL; primary_value.mv_size = 0;
         {
             int prc = mdb_get(txn, global->dbi, &iv, &primary_value);
@@ -5678,6 +5770,9 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             else if (prc != 0) { rc = prc; goto fail; }
             else {
                 {
+                    if (global->perf_diag_enabled) {
+                        dblm_lock(); global->diag_indexcheck_extracts++; dblm_unlock();
+                    }
                     int er = dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size,
                                                 (size_t)mdb_env_get_maxkeysize(global->env), &expected);
                     if (er < 0) {
@@ -5699,6 +5794,10 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     mdb_cursor_close(primary); primary = NULL;
     dblm_index_cursor_close(txn, global, index_dbi, index); index = NULL;
     if (!explicit_txn) mdb_txn_abort(txn);
+    if (global && global->perf_diag_enabled && diag_started) {
+        uint64_t ended = dblm_perf_now_ns();
+        dblm_lock(); if (ended >= diag_started) global->diag_indexcheck_elapsed_ns += ended - diag_started; dblm_unlock();
+    }
     return 0;
 fail:
     if (primary) mdb_cursor_close(primary);
@@ -5708,9 +5807,17 @@ fail:
         dblm_error(err, err_sz, "index.check", rc);
         if (out_lmdb_code) *out_lmdb_code = rc;
     } else if (err && err_sz && !err[0]) snprintf(err, err_sz, "dblm.indexCheck.failed");
+    if (global && global->perf_diag_enabled && diag_started) {
+        uint64_t ended = dblm_perf_now_ns();
+        dblm_lock(); if (ended >= diag_started) global->diag_indexcheck_elapsed_ns += ended - diag_started; dblm_unlock();
+    }
     return -1;
 fail_no_lmdb:
     if (!explicit_txn && txn) mdb_txn_abort(txn);
+    if (global && global->perf_diag_enabled && diag_started) {
+        uint64_t ended = dblm_perf_now_ns();
+        dblm_lock(); if (ended >= diag_started) global->diag_indexcheck_elapsed_ns += ended - diag_started; dblm_unlock();
+    }
     return -1;
 }
 

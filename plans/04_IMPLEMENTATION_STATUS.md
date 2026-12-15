@@ -1,3 +1,22 @@
+## DBLM Performance Diagnostics — Stage1004
+
+- Added opt-in per-environment counters and monotonic timing for rebuild metadata
+  reads, DBI registry lookup scans, catalog-cache requests/loader activity and
+  copied definition bytes, plus `dblm.indexCheck` work.
+- Emits a machine-readable `DBLM-PERF-DIAG` record to stderr when the final
+  process-local handle for the environment closes.
+- Added perf case #48, which runs the existing index-cache comparison with
+  diagnostics enabled and a smaller default workload. Perf case #47 remains
+  unchanged when the diagnostic environment variable is unset.
+- No changes to index maintenance algorithms, transaction boundaries,
+  durability, or persisted DBLM formats.
+- Diagnostics are disabled by default; enabling them adds measurement overhead.
+- Validation pending: rebuild and run
+  `bin/run_tests 'perf[48]' --categ=perf -v -e -o`, then run normal tests with
+  `FLAT_DBLM_PERF_DIAG` unset.
+
+---
+
 ## DBLM write-path optimization — Stage981 (2026-12-14)
 
 - READY JSON secondary-index maintenance now compares old/new extracted key

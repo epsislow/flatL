@@ -1,3 +1,5 @@
+**Stage1004 — DBLM Performance Diagnostics:** adds opt-in process-local counters and timing for rebuild metadata reads, DBI registry lookups, catalog-cache activity/copy volume, and `dblm.indexCheck`; emits `DBLM-PERF-DIAG` records on final close. Perf case #48 exercises the diagnostic path. Details: [1004_DBLM_PERFORMANCE_DIAGNOSTICS.md](1004_DBLM_PERFORMANCE_DIAGNOSTICS.md). Diagnostics are disabled by default and add overhead when enabled.
+
 # FlatL — Task Runtime & Channels plans
 
 Acest director păstrează deciziile de arhitectură, direcția și ordinea de implementare pentru Task Runtime, Channel și viitoarea integrare UI. Scopul este ca lucrul să poată continua într-o conversație nouă fără să depindă de istoricul chatului.
