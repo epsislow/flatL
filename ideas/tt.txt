@@ -1,0 +1,179 @@
+Da — e o direcție rezonabilă pentru FlatL/DBLM, și se potrivește cu ce faceți deja: **la margine JSON (API, `JSON_QUERY`, editor)**, **în LMDB altceva optimizat pentru citire și indexare**.
+
+## Ce aveți acum
+
+- LMDB primește **octeți opaci** (de obicei text JSON din `dblm.set`).
+- La fiecare write cu indexi READY: **parse JSON → structură internă → extragere câmp → chei index → LMDB**.
+- Documentația spune explicit că **bytes stocați nu sunt rescriși** ca JSON „mai frumos”; semantica query decodează la nevoie.
+
+Deci motorul **deja „știe JSON”** — dar doar **în RAM**, la operație, nu **persistă** forma structurată.
+
+## Ce ați putea face (fără să schimbați LMDB)
+
+**1. Format înregistrare binar (ex. „FRecord” / coloane / CBOR cu tabel de câmpuri)**
+
+La `dblm.set(db, key, jsonString)`:
+
+1. Parse o dată (același parser ca acum).
+2. Scrie în LMDB un blob versionat, de ex.:
+   - header (versiune, flags),
+   - dicționar nume câmp → offset/tip,
+   - zone cu valori scalare (int, bool, string) fără să reparcurgi textul.
+3. Indexarea citește câmpul **din blob** (sau din cache derivat), nu din `{"state":"updated",...}`.
+
+**Câștig:** mult mai puțin parse text la update; acces la câmp ≈ O(adâncime path) sau O(1) dacă ai hash pe nume câmp.
+
+**2. Păstrați JSON la API, opțional la stocare**
+
+- **Varianta A:** doar binar în LMDB; `get`/`find` decodează la JSON când expuneți string (cost la citire dacă tot JSON vreți).
+- **Varianta B:** binar + JSON compact (dublare spațiu — rar merită).
+- **Varianta C:** binar canonical; JSON doar la export/backup.
+
+**3. Legătura cu indexii**
+
+Indexii secundari rămân DBI-uri LMDB separate (corect). Ce se schimbă: **sursa cheilor** vine din blob, nu din re-parse.  
+Următorul pas logic: **actualizare diferențială** — știi ce câmpuri s-au schimbat din compararea structurilor la `set`, rulezi LMDB doar pe indexii afectați.
+
+**4. Compatibilitate**
+
+- `open({ valueFormat: 0 })` — JSON text (comportament actual).
+- `open({ valueFormat: 1 })` — binar; `set` acceptă în continuare string JSON la API.
+- Migrare: job explicit `reencode` sau la prima rescriere a cheii.
+- DB vechi: citire JSON; DB nou: citire binar → același model pentru `JSON_QUERY` după materializare în structura de evaluare (ca la parse acum).
+
+## Ce nu rezolvă singur formatul binar
+
+- Tot trebuie **N operații LMDB** dacă ai N indexi și câmpurile lor sunt „atinse” de write.
+- `indexCheck`, rebuild, Key Tags — tot muncă I/O.
+
+Deci binarul atacă **CPU (parse + extract)**, nu neapărat **timpul de 117 s** dacă LMDB domină.
+
+## Cum ar arăta ca etapă în proiect (conceptual)
+
+| Pas | Conținut |
+|-----|----------|
+| Design | schema blob, versiune, limite LMDB, interacțiune `json.query` |
+| `set`/`get` | encode/decode la frontieră |
+| Index path | `extract` din blob în loc de `flat_json_query_parse_value` pe bytes primari |
+| Opt | dirty-field tracking pentru indexi |
+| Teste | round-trip JSON, index build, `find`, compat DB vechi |
+
+## Concluzie
+
+**Da — „noi știm JSON și punem în LMDB ceva pentru access rapid”** e aliniat cu arhitectura voastră: LMDB rămâne KV; DBLM devine responsabil de **canonical storage + index**.  
+Pasul natural după 1008 nu e „mai mult catalog cache”, ci un **Stage ~1012: persistent value encoding** (nume de lucru), eventual împreună cu **index doar pe câmpuri modificate**.
+
+Dacă vrei să mergem concret, următorul pas ar fi un scurt plan de design: ce câmpuri sunt obligatorii în blob (doar ce indexați vs tot obiectul), și dacă `get` trebuie să returneze mereu string JSON ca acum sau acceptăm și un mod „raw bytes” pentru aplicații interne.
+
+=====
+În proiect **nu există încă** un format binar oficial pentru valorile primare din LMDB — acum stocați **text JSON (octeți)**. Mai jos e cum arată, în general, un astfel de format și cum s-ar lega de ce face DBLM deja în memorie după parse.
+
+## Ideea de bază
+
+JSON e **text self-describing**: la fiecare acces repeți scan, ghilimele, escape, nume câmp.
+
+Formatul binar e **schema + payload**:
+
+- **o dată** în blob: ce câmpuri există, unde sunt, ce tip au;
+- la acces: sari la offset, citești tip + bytes, **fără** să repasezi tot stringul `{"state":"updated",...}`.
+
+LMDB vede în continuare doar un `STRING` (blob); diferența e **conținutul** octeților.
+
+## Anatomie tipică (exemplu didactic)
+
+Imaginează un obiect:
+
+```json
+{"kind":"record","state":"updated","f02":"fixed-02"}
+```
+
+Un encoding posibil (versiune 1, conceptual):
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ HEADER                                                       │
+│  magic "FD01" (4) │ version (1) │ flags (1) │ field_count   │
+└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ DIRECTORY (fix sau variabil)                                   │
+│  per câmp: name (len + utf8) SAU name_id (u16)              │
+│            type (u8): null|bool|int|string|object_ref...       │
+│            offset (u32) → poziție în DATA                      │
+└─────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ DATA (valori consecutive sau aliniate)                         │
+│  "record"  "updated"  "fixed-02"  ...                          │
+│  (string: u32 len + bytes fără NUL)                           │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Variantă mai rapidă pentru indexare:** la write calculezi un **tabel hash** nume câmp → (tip, offset), îl salvezi lângă directory. Pentru index pe `state` faci lookup `state` → citești string la offset — echivalent cu `flat_obj_get` pe obiectul deja parsat, dar **persistat**.
+
+## Ce se întâmplă la `dblm.set`
+
+```mermaid
+flowchart LR
+  A[JSON text API] --> B[Parse o dată]
+  B --> C[Encode blob FRecord]
+  C --> D[LMDB put primary]
+  B --> E[Extrage chei index]
+  E --> F[LMDB put index DBIs]
+```
+
+- **Azi:** D e același JSON text; extragerea pornește din parse la fiecare write.
+- **Cu binar:** D e blobul; extragerea poate citi **din blob** (sau din același arbore în RAM în timpul encode-ului, fără să mai scrii JSON în LMDB).
+
+## Tipuri de câmpuri (minim pentru DBLM)
+
+Pentru indexi pe scalar JSON (cum aveți acum):
+
+| Tip în blob | În JSON | Pentru index |
+|-------------|---------|--------------|
+| BOOL | `true`/`false` | encode ca acum `dblm_index_encode_scalar` |
+| INT | număr | idem |
+| STRING | `"..."` | idem + limită `maxkeysize` |
+| NULL | `null` | de obicei fără posting |
+| LIST | `[...]` | expandare la elemente (ca acum la extract) |
+
+Obiecte imbricate: fie **path flat** (`f02` la rădăcină), fie **sub-blob** / offset către altă zonă (pentru `parent.child`).
+
+## Legătura cu ce aveți intern acum
+
+La write, DBLM deja face ceva foarte asemănător **în RAM**:
+
+- `flat_pool` + `flat_coll` + `FlatValue` (`VAL_OBJECT`, etc.) după `flat_json_query_parse_value`.
+
+Formatul binar ar fi, în esență, **serializarea acelui arbore** într-un layout citibil rapid:
+
+- fie **columnar** (toate stringurile într-o zonă, directory cu pointeri),
+- fie **CBOR/MessagePack** (standard, dar acces la un câmp tot poate însemna parse parțial),
+- fie **format custom FlatL** optimizat pentru `index.path` cunoscute (mai agresiv, mai puțin generic).
+
+## `get` și `JSON_QUERY`
+
+- **`dblm.get`:** fie decode blob → `JSON.stringify` (cost CPU la citire), fie API nou `getRaw` pentru aplicații care știu formatul.
+- **`find` / `jsonQuery`:** evaluatorul are nevoie de structură — fie **decode blob → FlatValue** (o dată per înregistrare în plan), fie interpretezi expresii direct pe blob (mult mai greu de implementat).
+
+De obicei: **blob → încarcă în FlatValue doar pentru candidații filtrați** (ca acum cu JSON text, dar decode-ul binar e mai ieftin decât parse text).
+
+## Compatibilitate și versiuni
+
+Orice format serios are:
+
+- **magic + version** în header;
+- reguli clare: UTF-8, int width (ex. int64), ordinea câmpurilor;
+- **refuz** sau migrare dacă deschizi DB v2 cu engine v1.
+
+DB vechi = valori care încep cu `{` → tratezi ca JSON text; valori cu magic `FD01` → binar (detection la primul byte sau flag per environment în settings).
+
+## Ce nu e „format binar”
+
+- Nu înseamnă că LMDB devine document DB.
+- Nu elimină automat indexii secundari — tot faci `del`/`put` pe fiecare index atins.
+- Nu trebuie să stochezi **și** JSON **și** binar decât dacă vrei compatibilitate umană fără decode (scump la spațiu).
+
+## Rezumat
+
+**Format binar** = în LMDB un **blob versionat**: antet, **director de câmpuri** (nume, tip, unde e valoarea), **zonă de date** cu scalari/liste encodate compact. API-ul rămâne JSON la `set`; transformarea e **înainte de `mdb_put`**. Câștigul principal e **mai puțin parse text și acces la câmp mai direct** la fiecare update/indexare; LMDB rămâne la fel.
+
+Dacă vrei în pasul următor, putem schița un **layout concret v1** (fixed vs variabil, cum mapăm `index.path` cu puncte, listele multi-value) potrivit benchmark-ului cu 32 câmpuri la rădăcină — tot ca design în `plans/1012_...`, fără cod încă.
