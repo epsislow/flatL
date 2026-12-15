@@ -1,0 +1,67 @@
+use native dblm
+use native list
+#main
+  db_no_cache = dblm.open('store', {indexCache: 0})
+  db_cache = dblm.open('store', {indexCache: 1})
+
+  # Both handles share the environment but have independent cache policy.
+  dblm.set(db_cache, 'one', '{"status":"before"}')
+  dblm.indexDefine(db_no_cache, 'by_status', 'status')
+  dblm.indexBuild(db_no_cache, 'by_status')
+
+  # Cached and uncached autocommit writes must both consume the new generation.
+  dblm.set(db_no_cache, 'two', '{"status":"uncached"}')
+  dblm.set(db_cache, 'three', '{"status":"cached"}')
+  # The global cache is now warm for this generation; the disabled handle
+  # must still bypass it and read the catalog from its own write snapshot.
+  dblm.set(db_no_cache, 'two-after-cache-warm', '{"status":"uncached_after_warm"}')
+  found_uncached = dblm.indexLookup(db_cache, 'by_status', 'uncached')
+  found_uncached_after_warm = dblm.indexLookup(db_cache, 'by_status', 'uncached_after_warm')
+  found_cached = dblm.indexLookup(db_no_cache, 'by_status', 'cached')
+  list.len(found_uncached) == 1
+  list.get(found_uncached, 0) == 'two'
+  list.len(found_uncached_after_warm) == 1
+  list.get(found_uncached_after_warm, 0) == 'two-after-cache-warm'
+  list.len(found_cached) == 1
+  list.get(found_cached, 0) == 'three'
+
+  # Explicit transactions continue to use their Stage897 transaction-local cache
+  # even when the originating database handle disables the global cache.
+  tx = dblm.begin(db_no_cache, 'write')
+  dblm.set(tx, 'tx-only', '{"status":"explicit"}')
+  tx_found = dblm.indexLookup(tx, 'by_status', 'explicit')
+  list.len(tx_found) == 1
+  dblm.abort(tx)
+  after_abort = dblm.indexLookup(db_cache, 'by_status', 'explicit')
+  list.len(after_abort) == 0
+
+  # Exercise delete maintenance under both per-handle policies.
+  dblm.del(db_no_cache, 'two')
+  dblm.del(db_no_cache, 'two-after-cache-warm')
+  dblm.del(db_cache, 'three')
+  removed_uncached = dblm.indexLookup(db_cache, 'by_status', 'uncached')
+  removed_uncached_after_warm = dblm.indexLookup(db_cache, 'by_status', 'uncached_after_warm')
+  removed_cached = dblm.indexLookup(db_no_cache, 'by_status', 'cached')
+  list.len(removed_uncached) == 0
+  list.len(removed_uncached_after_warm) == 0
+  list.len(removed_cached) == 0
+
+  # A schema generation change through one handle must be visible to the other.
+  dblm.indexDrop(db_cache, 'by_status')
+  dblm.set(db_cache, 'four', '{"status":"after_drop"}')
+  dblm.indexDefine(db_cache, 'by_status', 'status')
+  dblm.indexBuild(db_cache, 'by_status')
+  dblm.set(db_no_cache, 'five', '{"status":"after_recreate"}')
+  recreated = dblm.indexLookup(db_cache, 'by_status', 'after_recreate')
+  list.len(recreated) == 1
+  list.get(recreated, 0) == 'five'
+
+  check = dblm.indexCheck(db_cache, 'by_status')
+  check.valid == true
+  check.missingEntries == 0
+  check.orphanEntries == 0
+
+  dblm.close(db_cache)
+  dblm.close(db_no_cache)
+  io.outln('dblm-per-handle-catalog-cache-ok')
+  OK

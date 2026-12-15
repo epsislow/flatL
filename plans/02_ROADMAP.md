@@ -3399,3 +3399,26 @@ geometric dynamic allocation. Correct DBLM case #196 to perform six
 fresh-environment progress observed during Termux diagnosis. Remove temporary
 debug output. No DBLM runtime or LMDB behavior changes; see
 [Stage996 plan](stage996-fgir-limit-and-dblm196-backfill-test.md).
+
+## Stage997 — DBLM Per-Handle Catalog Cache Option
+
+Expose `indexCache: 0|1` in `dblm.open(path, options?)`, defaulting to `1`.
+The setting belongs to each local DBLM handle and must not participate in
+shared-environment compatibility checks: handles sharing one LMDB environment
+may choose different values. `0` bypasses the process-local immutable catalog
+cache for autocommit secondary-index maintenance; `1` uses the Stage993/994
+cache. Explicit transactions always retain the Stage897 transaction-local
+catalog snapshot cache, regardless of the originating handle's setting.
+Cover mixed-policy handles, schema generation changes, autocommit set/delete,
+and explicit transaction rollback. See
+[Stage997 plan](stage997-dblm-per-handle-index-cache-option.md).
+
+## Stage998 — DBLM Catalog Cache Performance Comparison
+
+Add reproducible performance cases comparing `indexCache: 0` and `indexCache: 1`
+on the same DBLM workload and hardware. Include a 500,000-record initial
+dataset and 25,000 autocommit updates, separate setup/build timing from update
+timing, verify index consistency and equal final data, and report repeated
+measurements (median and P95). Keep durability defaults unchanged and avoid
+combining autocommit writes into larger transactions. This stage measures the
+per-handle option introduced in Stage997; it does not change cache semantics.

@@ -1,0 +1,8 @@
+suite = "dblm"
+mods = "dblm list"
+id = 217
+desc = "per-handle indexCache policy allows mixed cache settings on one LMDB environment"
+kind = "exec"
+cmd = "sh -c 'rm -rf {tmp}/dblm217_per_handle_cache && mkdir -p {tmp}/dblm217_per_handle_cache && cd {tmp}/dblm217_per_handle_cache && {root}/bin/flc -o out.fb {case}/program.fl && {root}/bin/flvm out.fb'"
+expect_exit = 0
+stdout_contains = "dblm-per-handle-catalog-cache-ok"

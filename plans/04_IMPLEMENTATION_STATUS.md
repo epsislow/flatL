@@ -6654,3 +6654,30 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - No full DBLM suite or full repository suite pass is claimed. No DBLM runtime,
   LMDB persistence, durability, transaction, or query-planner behavior changed.
 - See [Stage996 plan](stage996-fgir-limit-and-dblm196-backfill-test.md).
+
+## DBLM per-handle catalog cache option — Stage997 (2026-12-15)
+
+- Added numeric `indexCache: 0|1` to `dblm.open(path, options?)`; omitted
+  defaults to `1`. Values outside 0/1 are rejected by the existing open-options
+  validation.
+- Stored the setting on each local `FlatDblmEntry`. It is not stored in the
+  shared LMDB environment registry and does not create open-time mismatches
+  between handles sharing the same canonical path.
+- Autocommit `set` and `del` use the global immutable catalog cache only when
+  the invoking handle has `indexCache: 1`. With `0`, catalog definitions are
+  decoded directly from the same consuming LMDB transaction snapshot.
+- Explicit transactions continue to use their Stage897 transaction-local
+  catalog cache regardless of the originating handle's `indexCache` value.
+- Kept the existing C `flat_dblm_open_ex()` API source-compatible and defaulted
+  it to cache enabled; the native open path uses the new extended entry point.
+- Added case #217 for simultaneous `indexCache: 0` and `indexCache: 1` handles
+  sharing one environment, schema generation changes, autocommit writes and
+  deletes, and explicit-transaction abort behavior.
+- GCC syntax-only checks passed for `flat_dblm_runtime.c` and `mod_dblm.c`.
+  A reduced native build of `flvm`, `flc`, and the List plugin succeeded.
+  Manual runs of #216 and #217 both passed on the validation host.
+- The full Termux suite has not yet been rerun against Stage997. The planned
+  500,000-record / 25,000-autocommit-update performance comparison is Stage998.
+- No LMDB persistence format, durability, transaction batching, index schema,
+  or query semantics changed. See
+  [Stage997 plan](stage997-dblm-per-handle-index-cache-option.md).

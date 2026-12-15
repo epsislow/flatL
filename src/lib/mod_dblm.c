@@ -113,7 +113,7 @@ static void dblm_record_lmdb_error(FlatNativeCtx *ctx, int code) {
 static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
                                    uint64_t *map_size, uint64_t *max_candidates,
                                    uint64_t *max_bytes, uint64_t *journal_max_entries,
-                                   uint64_t *journal_max_bytes, unsigned *key_tag_mode, unsigned *numeric_key_index) {
+                                   uint64_t *journal_max_bytes, unsigned *key_tag_mode, unsigned *numeric_key_index, unsigned *index_cache) {
     FlatValue options;
     int count = 0, i, rc = -1;
     unsigned seen = 0;
@@ -125,9 +125,10 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
     *journal_max_bytes = 0;
     *key_tag_mode = 0;
     *numeric_key_index = 0;
+    *index_cache = 1u;
     memset(&options, 0, sizeof options);
     if (flat_native_parse_rhs(ctx, expr, &options) != 0 || options.tag != VAL_OBJECT ||
-        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 7) goto done;
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 8) goto done;
     for (i = 0; i < count; ++i) {
         const char *key = NULL;
         FlatValue value;
@@ -144,13 +145,14 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
         else if (strcmp(key, "rebuildJournalMaxBytes") == 0) bit = 16u;
         else if (strcmp(key, "keyTagMode") == 0 || strcmp(key, "keyTagsMode") == 0) bit = 32u;
         else if (strcmp(key, "numericKeyIndex") == 0) bit = 64u;
+        else if (strcmp(key, "indexCache") == 0) bit = 128u;
         else goto done;
         if ((seen & bit) && bit != 32u) goto done;
         seen |= bit;
         number = flat_number_as_f64(&value);
         if (number < 0.0 || number != number || number > 9007199254740991.0 ||
             number != (double)(uint64_t)number ||
-            (number == 0.0 && bit != 8u && bit != 16u && bit != 32u && bit != 64u)) goto done;
+            (number == 0.0 && bit != 8u && bit != 16u && bit != 32u && bit != 64u && bit != 128u)) goto done;
         parsed = (uint64_t)number;
         if (bit == 1u) {
             if (parsed > (uint64_t)SIZE_MAX) goto done;
@@ -169,9 +171,12 @@ static int dblm_parse_open_options(FlatNativeCtx *ctx, const char *expr,
             if (parsed > 1u || (key_tag_mode_seen && *key_tag_mode != (unsigned)parsed)) goto done;
             *key_tag_mode = (unsigned)parsed;
             key_tag_mode_seen = 1;
-        } else {
+        } else if (bit == 64u) {
             if (parsed > 1u) goto done;
             *numeric_key_index = (unsigned)parsed;
+        } else {
+            if (parsed > 1u) goto done;
+            *index_cache = (unsigned)parsed;
         }
     }
     rc = 0;
@@ -189,7 +194,7 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
     uint64_t map_size = 0, query_max_candidates = DBLM_QUERY_DEFAULT_MAX_CANDIDATES;
     uint64_t query_max_bytes = DBLM_QUERY_DEFAULT_MAX_BYTES;
     uint64_t rebuild_journal_max_entries = 0, rebuild_journal_max_bytes = 0;
-    unsigned key_tag_mode = 0, numeric_key_index = 0;
+    unsigned key_tag_mode = 0, numeric_key_index = 0, index_cache = 1u;
     uint32_t id;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm)
         return dblm_fail(ctx, "dblm.context");
@@ -199,14 +204,14 @@ int flat_native_dblm_open(FlatNativeCtx *ctx) {
         memchr(bytes, 0, len) != NULL)
         return dblm_fail(ctx, "dblm.open.args");
     if (count == 2 && dblm_parse_open_options(ctx, args[1], &map_size, &query_max_candidates, &query_max_bytes,
-                                &rebuild_journal_max_entries, &rebuild_journal_max_bytes, &key_tag_mode, &numeric_key_index) != 0)
+                                &rebuild_journal_max_entries, &rebuild_journal_max_bytes, &key_tag_mode, &numeric_key_index, &index_cache) != 0)
         return dblm_fail(ctx, "dblm.open.options");
     if (numeric_key_index && !key_tag_mode) return dblm_fail(ctx, "dblm.open.numeric_key_index_requires_key_tags");
     memcpy(path, bytes, len); path[len] = '\0';
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_open_ex(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes,
-                          rebuild_journal_max_entries, rebuild_journal_max_bytes, key_tag_mode, numeric_key_index,
-                          &id, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) {
+    if (flat_dblm_open_ex_cache(ctx->dblm, path, map_size, query_max_candidates, query_max_bytes,
+                                rebuild_journal_max_entries, rebuild_journal_max_bytes, key_tag_mode, numeric_key_index,
+                                index_cache, &id, ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) {
         dblm_record_lmdb_error(ctx, code);
         return dblm_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dblm.open.failed");
     }
