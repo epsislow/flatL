@@ -1,8 +1,46 @@
 #include "flat_dblm_catalog_cache.h"
 #include "flat_sync.h"
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <time.h>
+#endif
+
+static int catalog_cache_diag_enabled(void) {
+    const char *value = getenv("FLAT_DBLM_PERF_DIAG");
+    return value && strcmp(value, "1") == 0;
+}
+
+static uint64_t catalog_cache_now_ns(void) {
+#if defined(_WIN32)
+    return 0;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
+}
+
+static uint64_t g_diag_registry_hit_ns;
+static uint64_t g_diag_registry_miss_ns;
+static uint64_t g_diag_hits;
+static uint64_t g_diag_misses;
+
+void flat_dblm_catalog_cache_diag_take(uint64_t *registry_hit_ns,
+                                       uint64_t *registry_miss_ns,
+                                       uint64_t *hits,
+                                       uint64_t *misses) {
+    if (registry_hit_ns) *registry_hit_ns = g_diag_registry_hit_ns;
+    if (registry_miss_ns) *registry_miss_ns = g_diag_registry_miss_ns;
+    if (hits) *hits = g_diag_hits;
+    if (misses) *misses = g_diag_misses;
+    g_diag_registry_hit_ns = 0;
+    g_diag_registry_miss_ns = 0;
+    g_diag_hits = 0;
+    g_diag_misses = 0;
+}
 
 struct FlatDblmCatalogCacheVersion {
     char *identity;
@@ -53,15 +91,25 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
         return EINVAL;
     *out_version = NULL;
 
-    (void)flat_mutex_lock(&g_catalog_cache_mutex);
-    version = version_find_locked(identity, epoch, generation);
-    if (version) {
-        version->refs++;
+    {
+        uint64_t started = catalog_cache_diag_enabled() ? catalog_cache_now_ns() : 0;
+        (void)flat_mutex_lock(&g_catalog_cache_mutex);
+        version = version_find_locked(identity, epoch, generation);
+        if (version) {
+            version->refs++;
+            (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+            if (catalog_cache_diag_enabled()) {
+                uint64_t ended = catalog_cache_now_ns();
+                g_diag_hits++;
+                if (ended >= started) g_diag_registry_hit_ns += ended - started;
+            }
+            *out_version = version;
+            return 0;
+        }
         (void)flat_mutex_unlock(&g_catalog_cache_mutex);
-        *out_version = version;
-        return 0;
     }
-    (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+
+    if (catalog_cache_diag_enabled()) g_diag_misses++;
 
     /* Catalog cursor scan and decode deliberately happen outside the mutex. */
     rc = loader(context, &defs, &count);
@@ -78,15 +126,22 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
     fresh->count = count;
     fresh->defs = defs;
 
-    (void)flat_mutex_lock(&g_catalog_cache_mutex);
-    version = version_find_locked(identity, epoch, generation);
-    if (version) {
-        version->refs++;
-        (void)flat_mutex_unlock(&g_catalog_cache_mutex);
-        version_free(fresh);
-        *out_version = version;
-        return 0;
-    }
+    {
+        uint64_t started = catalog_cache_diag_enabled() ? catalog_cache_now_ns() : 0;
+        (void)flat_mutex_lock(&g_catalog_cache_mutex);
+        version = version_find_locked(identity, epoch, generation);
+        if (version) {
+            version->refs++;
+            (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+            if (catalog_cache_diag_enabled()) {
+                uint64_t ended = catalog_cache_now_ns();
+                g_diag_hits++;
+                if (ended >= started) g_diag_registry_hit_ns += ended - started;
+            }
+            version_free(fresh);
+            *out_version = version;
+            return 0;
+        }
 
     /* Retire only versions older than the snapshot being published. A late
      * old-snapshot loader must never evict a newer generation. */
@@ -118,7 +173,12 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
     }
     fresh->next = g_catalog_cache_versions;
     g_catalog_cache_versions = fresh;
-    (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+        if (catalog_cache_diag_enabled()) {
+            uint64_t ended = catalog_cache_now_ns();
+            if (ended >= started) g_diag_registry_miss_ns += ended - started;
+        }
+        (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+    }
     while (dead) { FlatDblmCatalogCacheVersion *next = dead->next; version_free(dead); dead = next; }
     *out_version = fresh;
     return 0;

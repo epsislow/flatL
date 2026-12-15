@@ -26,4 +26,10 @@ const FlatDblmIndexDef *flat_dblm_catalog_cache_defs(
 int flat_dblm_catalog_cache_clear(const char *identity);
 size_t flat_dblm_catalog_cache_count(const char *identity);
 
+/* Opt-in diagnostics (FLAT_DBLM_PERF_DIAG=1). Snapshot is zeroed after read. */
+void flat_dblm_catalog_cache_diag_take(uint64_t *registry_hit_ns,
+                                       uint64_t *registry_miss_ns,
+                                       uint64_t *hits,
+                                       uint64_t *misses);
+
 #endif

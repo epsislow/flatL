@@ -1,0 +1,10 @@
+suite = "perf"
+id = 50
+categ = "perf"
+desc = "Measure catalog-definition lookup sub-phases for indexCache 0 vs 1 with opt-in DBLM perf diagnostics"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_catalog_cache_diagnostics.sh {root}"
+expect_exit = 0
+stdout_contains = "catalog_meta_ns="
+show_output = true
+outlive = true

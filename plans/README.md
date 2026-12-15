@@ -547,3 +547,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1003 — DBLM index-cache benchmark payload chunking](stage1003-dblm-index-cache-benchmark-payload-chunking.md): assembles fixture JSON from short runtime string fragments so 16- and 32-index generated sources stay within compiler payload and line-length limits.
 
 - [Stage1006 — DBLM indexCheck Diagnostics](1006_DBLM_INDEXCHECK_DIAGNOSTICS.md): isolate pre/post indexCheck timings and report cursor-operation counts in perf[49].
+- [Stage1007 — DBLM Catalog Cache Diagnostics](1007_DBLM_CATALOG_CACHE_DIAGNOSTICS.md): time catalog-definition lookup sub-phases (meta, acquire, load, direct) in perf[50].
+- [Stage1009 — DBLM Rebuild Journal Fast Path](1009_DBLM_REBUILD_JOURNAL_FAST_PATH.md): skip journal probes on set/del when no online rebuild metadata is active.
