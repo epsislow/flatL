@@ -1521,6 +1521,107 @@ int flat_parse_file(const char *path, FgirProgram *out, char *err, size_t err_si
     return flat_link_program(path, &opts, out, NULL, err, err_size);
 }
 
+static const char *fgir_kind_name(FgirInstrKind kind) {
+    switch (kind) {
+    case FGIR_OK:
+        return "OK";
+    case FGIR_FAIL:
+        return "FAIL";
+    case FGIR_RETURN:
+        return "RETURN";
+    case FGIR_NEXT:
+        return "NEXT";
+    case FGIR_ASSIGN:
+        return "ASSIGN";
+    case FGIR_GUARD:
+        return "GUARD";
+    case FGIR_CALL:
+        return "CALL";
+    case FGIR_CALL_BLOCK:
+        return "CALL_BLOCK";
+    case FGIR_FOREACH:
+        return "FOREACH";
+    case FGIR_FOR:
+        return "FOR";
+    case FGIR_WHILE:
+        return "WHILE";
+    case FGIR_DOWHILE:
+        return "DOWHILE";
+    case FGIR_LOOP:
+        return "LOOP";
+    case FGIR_RAISE_PANIC:
+        return "PANIC";
+    case FGIR_IO:
+        return "IO";
+    case FGIR_FREE:
+        return "FREE";
+    case FGIR_FREEZE:
+        return "FREEZE";
+    case FGIR_PANIC_RESET:
+        return "PANIC_RESET";
+    case FGIR_PANIC_REASON:
+        return "PANIC_REASON";
+    case FGIR_PANIC_LOC:
+        return "PANIC_LOC";
+    case FGIR_JUMP:
+        return "JUMP";
+    case FGIR_FUNC_CALL:
+        return "FUNC_CALL";
+    case FGIR_FUNC_CALL_VM:
+        return "FUNC_CALL_VM";
+    default:
+        return "?";
+    }
+}
+
+static void fgir_dump_instr_extras(const FgirInstr *ins, FILE *out) {
+    switch (ins->kind) {
+    case FGIR_FOREACH:
+        if (ins->foreach_item[0] != '\0' || ins->foreach_block[0] != '\0') {
+            fprintf(out, "  item=%s body=%s", ins->foreach_item, ins->foreach_block);
+        }
+        break;
+    case FGIR_FOR:
+        if (ins->for_limit[0] != '\0' || ins->foreach_item[0] != '\0' ||
+            ins->foreach_block[0] != '\0') {
+            fprintf(out, "  ntimes=%s item=%s body=%s", ins->for_limit, ins->foreach_item,
+                    ins->foreach_block);
+        }
+        break;
+    case FGIR_WHILE:
+    case FGIR_DOWHILE:
+        if (ins->loop_cond[0] != '\0' || ins->foreach_block[0] != '\0') {
+            fprintf(out, "  cond=%s%s body=%s", ins->loop_cond,
+                    ins->loop_cond_is_var ? "(var)" : "(literal)", ins->foreach_block);
+        }
+        break;
+    case FGIR_LOOP:
+        if (ins->foreach_block[0] != '\0') {
+            fprintf(out, "  body=%s", ins->foreach_block);
+        }
+        break;
+    case FGIR_CALL:
+    case FGIR_JUMP:
+        if (ins->call_target[0] != '\0') {
+            fprintf(out, "  target=%s", ins->call_target);
+        }
+        if (ins->call_out[0] != '\0') {
+            fprintf(out, " out=%s", ins->call_out);
+        }
+        break;
+    case FGIR_CALL_BLOCK:
+        if (ins->call_target[0] != '\0') {
+            fprintf(out, "  expr=%s", ins->call_target);
+        }
+        if (ins->call_out[0] != '\0') {
+            fprintf(out, " bind=%s", ins->call_out);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 void flat_fgir_dump(const FgirProgram *prog, FILE *out) {
     int i, j;
     fprintf(out, "FGIR blocks=%d main_index=%d\n", prog->block_count, prog->main_index);
@@ -1528,7 +1629,10 @@ void flat_fgir_dump(const FgirProgram *prog, FILE *out) {
         const FgirBlock *b = &prog->blocks[i];
         fprintf(out, "block %s (%d instr)\n", b->label, b->instr_count);
         for (j = 0; j < b->instr_count; j++) {
-            fprintf(out, "  %d: %s\n", b->instr[j].index, b->instr[j].text);
+            const FgirInstr *ins = &b->instr[j];
+            fprintf(out, "  %d: [%s] %s", ins->index, fgir_kind_name(ins->kind), ins->text);
+            fgir_dump_instr_extras(ins, out);
+            fputc('\n', out);
         }
     }
 }
