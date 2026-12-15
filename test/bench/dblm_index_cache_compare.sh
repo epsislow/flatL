@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage1000: compare DBLM per-handle catalog cache policies with per-phase timings.
+# Stage1001: exclude warm-up runs from DBLM index-cache benchmark statistics.
 # Usage: FLAT_DBLM_INDEX_CACHE_ROWS=500000 FLAT_DBLM_INDEX_CACHE_UPDATES=25000 \
 #        FLAT_DBLM_INDEX_CACHE_ROUNDS=5 FLAT_DBLM_INDEX_CACHE_WARMUPS=1 \
 #        FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS=30 \
@@ -207,8 +207,15 @@ run_one() {
     echo "actual:   $verify" >&2
     exit 1
   }
-  printf '%s\n' "$elapsed" >> "$TMP/samples-$mode"
-  echo "DBLM-INDEX-CACHE-SAMPLE|mode=$mode|sample=$label|elapsed_us=$elapsed"
+  case "$label" in
+    warmup-*)
+      echo "DBLM-INDEX-CACHE-SAMPLE|mode=$mode|sample=$label|elapsed_us=$elapsed|included=0"
+      ;;
+    *)
+      printf '%s\n' "$elapsed" >> "$TMP/samples-$mode"
+      echo "DBLM-INDEX-CACHE-SAMPLE|mode=$mode|sample=$label|elapsed_us=$elapsed|included=1"
+      ;;
+  esac
 }
 
 : > "$TMP/samples-0"

@@ -537,3 +537,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - Stage998.1 — visible progress and heartbeat for the DBLM index-cache benchmark (part of [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md)).
 - [Stage999 — POSIX Live PTY EOF Handling](stage999-run-tests-pty-eio-fix.md): treats Linux PTY-master `EIO` after child exit as normal EOF and adds a focused regression for successful live capture.
 - [Stage1000 — DBLM Index-Cache Benchmark Phase Timing](stage1000-dblm-benchmark-phase-timing.md): instruments database setup, fixture insertion, index build/check, timed updates, lookups, and close independently without changing the compared workload or update timer boundaries.
+
+- [Stage1001 — DBLM benchmark warm-up statistics correction](stage1001-dblm-benchmark-warmup-stats.md): excludes warm-up runs from the median/P95/min/max sample set while retaining their execution and visible output.

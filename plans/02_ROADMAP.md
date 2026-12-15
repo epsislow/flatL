@@ -3475,3 +3475,12 @@ heartbeats identify the phase currently executing. Preserve the existing
 LMDB durability, correctness checks, and summary statistics. Benchmark-only; no
 DBLM runtime changes. See
 [Stage1000 plan](stage1000-dblm-benchmark-phase-timing.md).
+
+
+## Stage1001 — DBLM Benchmark Warm-up Statistics Correction
+
+Correct the Stage1000 benchmark runner so explicitly configured warm-up runs are
+not appended to measured sample files. Warm-ups remain visible and execute the
+same workload; only measured rounds contribute to summary statistics. No runtime
+or benchmark workload semantics change. See
+[Stage1001 plan](stage1001-dblm-benchmark-warmup-stats.md).

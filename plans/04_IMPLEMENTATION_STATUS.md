@@ -6761,3 +6761,12 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - Validation: pending focused reduced Native `perf[47]` run and user Termux
   validation.
 - See [Stage1000 plan](stage1000-dblm-benchmark-phase-timing.md).
+
+
+## Stage1001 — DBLM Benchmark Warm-up Statistics Correction
+
+- Excludes `warmup-*` runs from measured sample files and reports whether each
+  sample is included in statistics.
+- Warm-up execution, phase output, measured update timer, and DBLM behavior are
+  unchanged.
+- See [Stage1001 plan](stage1001-dblm-benchmark-warmup-stats.md).
