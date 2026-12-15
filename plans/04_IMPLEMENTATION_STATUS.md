@@ -6619,3 +6619,22 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - `indexCache` option, query-path integration, and cache stats remain deferred.
   No durability, batching, `noSync`, DBI DROP, or query semantics changes.
 - See [Stage994 plan](stage994-dblm-autocommit-catalog-cache-integration.md).
+
+
+---
+
+## DBLM lifecycle probes honor TMPDIR — Stage995 (2026-12-15)
+
+- Updated #205's POSIX LMDB probe directory creation to use non-empty
+  `TMPDIR`, falling back to `/tmp`; Windows continues using `GetTempPathA()`.
+- Updated #206's DBLM retired-index probe to use the same POSIX `TMPDIR`
+  policy. This also requires setting `TMPDIR` when running the test executable,
+  not only when compiling it.
+- #205 passed on the Linux validation host with all subtests and final
+  completion marker; exit code 0.
+- #206 source change is present, but validation remains pending: the local
+  build timed out and a retry found the generated TF-PSA-Crypto static library
+  absent. No #206 pass is claimed.
+- #196's `unmapped guard at #main.22` remains a separate investigation.
+- No DBLM/LMDB runtime code, durability, transaction behavior, or DBI policy
+  was changed. See [Stage995 plan](stage995-dblm-lifecycle-probes-tmpdir.md).

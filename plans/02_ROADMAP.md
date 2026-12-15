@@ -3379,3 +3379,14 @@ transactions on the Stage897 transaction-local cache. Add regression case #216
 for generation transitions, multiple handles, explicit abort, rebuild, and
 reset. The public `indexCache` option remains deferred. See
 [Stage994 plan](stage994-dblm-autocommit-catalog-cache-integration.md).
+
+
+## Stage995 — DBLM Lifecycle Probes Honor TMPDIR
+
+Update native lifecycle probes #205 and #206 to create their temporary LMDB
+environments beneath `TMPDIR` when configured, retaining `/tmp` as the POSIX
+fallback and leaving the Windows temp-path behavior unchanged. This is a
+test-harness portability fix only; no DBLM runtime or LMDB lifecycle semantics
+change. #205 passed on the Linux validation host. #206 remains pending
+Termux-side validation because the local native build could not complete.
+See [Stage995 plan](stage995-dblm-lifecycle-probes-tmpdir.md).

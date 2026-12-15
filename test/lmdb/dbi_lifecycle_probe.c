@@ -29,7 +29,13 @@ static int make_root(char *root, size_t cap, const char *tag) {
     }
     return 0;
 #else
-    int n = snprintf(root, cap, "/tmp/flatl-dbi-%s-XXXXXX", tag);
+    const char *tmpdir = getenv("TMPDIR");
+    size_t tmp_len;
+    int n;
+    if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
+    tmp_len = strlen(tmpdir);
+    n = snprintf(root, cap, "%s%sflatl-dbi-%s-XXXXXX",
+                 tmpdir, tmp_len && tmpdir[tmp_len - 1] == '/' ? "" : "/", tag);
     return n > 0 && (size_t)n < cap && mkdtemp(root) != NULL;
 #endif
 }

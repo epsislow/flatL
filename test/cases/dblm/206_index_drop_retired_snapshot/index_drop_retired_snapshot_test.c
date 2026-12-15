@@ -98,7 +98,13 @@ done:
 }
 
 static int make_temp_dir(char *path, size_t path_size) {
-    int n = snprintf(path, path_size, "/tmp/flatl-dblm-drop-retired-XXXXXX");
+    const char *tmpdir = getenv("TMPDIR");
+    size_t tmp_len;
+    int n;
+    if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
+    tmp_len = strlen(tmpdir);
+    n = snprintf(path, path_size, "%s%sflatl-dblm-drop-retired-XXXXXX",
+                 tmpdir, tmp_len && tmpdir[tmp_len - 1] == '/' ? "" : "/");
     return n > 0 && (size_t)n < path_size && mkdtemp(path) != NULL;
 }
 
