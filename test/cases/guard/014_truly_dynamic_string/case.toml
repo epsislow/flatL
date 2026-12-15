@@ -1,0 +1,9 @@
+suite = "guard"
+id = 14
+desc = "guard.truly accepts STRING variable or str.concat expression"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0

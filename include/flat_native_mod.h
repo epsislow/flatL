@@ -10,6 +10,9 @@ int flat_native_panic_ext_err_code(FlatNativeCtx *ctx);
 int flat_native_panic_ext_err_code2(FlatNativeCtx *ctx);
 int flat_native_panic_ext_err_source(FlatNativeCtx *ctx);
 
+int flat_native_guard_truly(FlatNativeCtx *ctx);
+int flat_native_guard_falsely(FlatNativeCtx *ctx);
+
 int flat_native_io_outln(FlatNativeCtx *ctx);
 int flat_native_io_out(FlatNativeCtx *ctx);
 int flat_native_io_outvar(FlatNativeCtx *ctx);

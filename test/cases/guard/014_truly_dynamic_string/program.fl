@@ -1,0 +1,8 @@
+#main
+  code = '127'
+  condition = 'code == '
+  condition = str.concat(condition, '"127"')
+  guard.truly(condition) -> isMatch
+  isMatch == true
+  isMatch = guard.truly(condition)
+  OK
