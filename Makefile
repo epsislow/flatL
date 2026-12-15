@@ -596,7 +596,7 @@ help:
 	@echo "  make test-perf    all + run_tests --each --categ=perf (informational performance baselines)"
 	@echo "  make test-dblm-perf-cross-platform  DBLM strategy suite on Native + FLEditor WASM (emcc + Node)"
 	@echo "  make test-flatl     all + run_tests --flatl --categ=default"
-	@echo "  bin/run_tests -h  filters, -v, -e, -t, -b, -c, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
+	@echo "  bin/run_tests -h  filters, -v, -e, -t, -b, -c, -o/--outlive, --list, -w, --flatl (see doc_src/TOOLCHAIN.md)"
 	@echo "  bin/run_tests remote_tunnel --categ=integ_nat -v -e"
 	@echo "  bin/run_tests remote_tunnel_wasm --categ=integ_nat -v -e"
 	@echo ""

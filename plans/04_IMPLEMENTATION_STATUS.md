@@ -6682,6 +6682,16 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   or query semantics changed. See
   [Stage997 plan](stage997-dblm-per-handle-index-cache-option.md).
 
+## Stage998.2 — Live Output in the Native Test Runner
+
+- Added `-o` / `--outlive` to `bin/run_tests`.
+- POSIX and Windows shell-capture paths forward child output as it is read and
+  continue maintaining the existing captured tail for assertions.
+- Live mode suppresses the runner's later `show_output` replay to avoid duplicate
+  output. Default behavior is unchanged.
+- POSIX build and smoke validation passed; Windows build remains to be verified
+  on the Windows toolchain.
+
 ## DBLM per-handle catalog-cache performance comparison — Stage998 (2026-12-15)
 
 - Added `test/bench/dblm_index_cache_compare.sh` and `perf[47]`.
@@ -6707,3 +6717,17 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - No DBLM runtime code, LMDB durability settings, persistent formats, or
   transaction semantics changed in Stage998.
 - See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).
+
+
+## DBLM index-cache benchmark progress visibility — Stage998.1 (2026-12-15)
+
+- Added compile/run phase markers and a configurable periodic heartbeat
+  (`FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS`, default 30 seconds) while each
+  benchmark child process is active.
+- Warm-up phases are now visible rather than redirected away; they remain
+  excluded from measured statistics.
+- The heartbeat reports liveness, not percentage completion. Internal setup
+  phases and the timed update loop are unchanged; no DBLM runtime or LMDB
+  durability behavior changed.
+- Shell syntax and patch whitespace checks passed; Termux execution remains
+  pending. See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).

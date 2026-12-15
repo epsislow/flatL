@@ -531,4 +531,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage995 — DBLM Lifecycle Probes Honor TMPDIR](stage995-dblm-lifecycle-probes-tmpdir.md): makes the #205 LMDB lifecycle probe and #206 retired-index integration test create temporary environments beneath `TMPDIR`, avoiding Termux `/tmp` permission failures; no runtime behavior changes.
 - [Stage996 — FGIR Instruction Limit 8192 & DBLM #196 Backfill Test](stage996-fgir-limit-and-dblm196-backfill-test.md): raises the dynamically allocated FGIR per-block instruction ceiling to 8192 and corrects #196 to allow the sixth numeric-index backfill step; removes temporary diagnostics and changes no DBLM runtime behavior.
 - [Stage997 — DBLM Per-Handle Catalog Cache Option](stage997-dblm-per-handle-index-cache-option.md): adds `indexCache: 0|1` to `dblm.open()`, keeps the policy local to each handle, and preserves Stage897 explicit-transaction caching.
+- [Stage998.2 — Live Output in the Native Test Runner](stage9982-run-tests-live-output.md): adds `-o` / `--outlive` to stream child stdout/stderr as it arrives while retaining captured output for assertions.
 - [Stage998 — DBLM Per-Handle Catalog Cache Benchmark](stage998-dblm-index-cache-performance-benchmark.md): compares `indexCache: 0` and `indexCache: 1` on 500K records and 25K individual autocommit updates, with correctness checks and median/P95 reporting.
+
+- Stage998.1 — visible progress and heartbeat for the DBLM index-cache benchmark (part of [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md)).

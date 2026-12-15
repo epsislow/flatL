@@ -572,9 +572,10 @@ static void inject_runner_cache_options(char *cmd, size_t cap, const FlatCaseRun
     snprintf(cmd, cap, "%s%s", prefix, original);
 }
 
-static int shell_capture_timed(const char *cmd, int *code, char *out, size_t out_sz, double *ms_out) {
+static int shell_capture_timed(const char *cmd, int *code, char *out, size_t out_sz,
+                               double *ms_out, int live_output) {
     double t0 = flat_time_monotonic_ms();
-    int rc = flat_port_shell_capture(cmd, code, out, (int)out_sz);
+    int rc = flat_port_shell_capture(cmd, code, out, (int)out_sz, live_output);
     if (ms_out) {
         *ms_out = flat_time_monotonic_ms() - t0;
     }
@@ -745,7 +746,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         if (timing && measure) {
             timing->prep_ms = t_prep_done - t_case;
         }
-        if (shell_capture_timed(cmd, &code, out, sizeof out, &exec_ms) != 0) {
+        if (shell_capture_timed(cmd, &code, out, sizeof out, &exec_ms, opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "failed to run: %s", cmd);
             timing_finish(timing, t_case, measure);
             return -1;
@@ -838,7 +839,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             if (timing && measure) {
                 timing->prep_ms = t_prep_done - t_case;
             }
-            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, &crun_ms) != 0) {
+            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, &crun_ms, opts && opts->live_output) != 0) {
                 snprintf(err, (size_t)err_size, "flatl crun failed: %s", compile_cmd);
                 timing_finish(timing, t_case, measure);
                 return -1;
@@ -892,7 +893,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             if (timing && measure) {
                 timing->prep_ms = t_prep_done - t_case;
             }
-            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &compile_ms : NULL) !=
+            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &compile_ms : NULL, opts && opts->live_output) !=
                 0) {
                 snprintf(err, (size_t)err_size, "flatl compile failed: %s", compile_cmd);
                 timing_finish(timing, t_case, measure);
@@ -909,7 +910,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 timing_finish(timing, t_case, measure);
                 return -1;
             }
-            if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &run_ms : NULL) != 0) {
+            if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &run_ms : NULL, opts && opts->live_output) != 0) {
                 snprintf(err, (size_t)err_size, "flatl run failed: %s", run_cmd);
                 timing_finish(timing, t_case, measure);
                 return -1;
@@ -980,7 +981,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         {
             double flc_ms = 0.0;
             double flvm_ms = 0.0;
-        if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &flc_ms : NULL) != 0) {
+        if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &flc_ms : NULL, opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "compile failed: %s", compile_cmd);
             timing_finish(timing, t_case, measure);
             return -1;
@@ -1005,7 +1006,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             timing_finish(timing, t_case, measure);
             return -1;
         }
-        if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &flvm_ms : NULL) != 0) {
+        if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &flvm_ms : NULL, opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "run failed: %s", run_cmd);
             timing_finish(timing, t_case, measure);
             return -1;

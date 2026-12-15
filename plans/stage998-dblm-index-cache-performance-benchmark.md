@@ -103,3 +103,26 @@ A smaller smoke profile can be used by setting all five variables.
 - No grouped transactions or disabled synchronization in the timed update
   phase.
 - Does not measure Stage897 explicit-transaction-local cache performance.
+
+
+## Stage998.1 — Visible benchmark progress (2026-12-15)
+
+The benchmark now prints explicit compile/run phase markers and a periodic
+heartbeat while each Native benchmark process is running. The heartbeat is a
+process-liveness indicator, not a percentage estimate: fixture insertion,
+index construction, timed updates, and correctness checks still execute inside
+the same FlatL program and are not individually instrumented. This avoids
+changing transaction boundaries or the measured workload.
+
+- `FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS` controls the heartbeat interval;
+  default is 30 seconds and minimum is 1 second.
+- Heartbeats identify cache mode, warm-up/measured sample, elapsed wait time,
+  and that the child process is still running.
+- The benchmark prints compile start/finish and run start/finish markers.
+- Warm-up runs are no longer hidden; their phase and heartbeat output is
+  visible, but warm-up timings remain excluded from statistics.
+- No DBLM runtime, LMDB durability, transaction, fixture, or timing semantics
+  changed.
+
+Validation: shell syntax and whitespace checks passed. The full benchmark and
+Termux runtime validation remain to be performed by the user.

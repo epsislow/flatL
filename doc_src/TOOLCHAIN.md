@@ -441,10 +441,13 @@ bin/run_tests schedule -v -e # scheduler regressions
 bin/run_tests sync -v -e     # synchronization primitives
 bin/run_tests e2e[1-7] flc -v -e
 bin/run_tests -w 20          # wrap progress dots (default: 40 per line)
+bin/run_tests perf[47] -o      # stream child output while the selected case runs
 bin/run_tests flvm[229] -b   # force fresh FlatL bytecode for selected tests
 bin/run_tests flvm[229] -c   # force fresh native test launcher / C objects
 bin/run_tests flvm[229] -b -c # force both FB and native C rebuilds
 ```
+
+`-o` / `--outlive` forwards child stdout/stderr as it arrives while retaining the captured output used by assertions. Without this option, the existing buffered behavior is unchanged.
 
 Progress prints `;` for the first successful test in each selected suite, then `.` for subsequent successful tests; `F` marks failures and `s` marks skips. The first-success marker makes suite boundaries visible in compact output. Successful-test markers alternate green/cyan by suite: the first selected suite is green, the next cyan, then green/cyan in turn. This also applies without `-e`, even though suite headings are only shown with `-e`. ANSI colors are enabled only when stdout is a terminal; they are disabled when `NO_COLOR` is set or `TERM=dumb`. After every **N** progress characters (see **`-w` / `--progress-width`**, default **40**) a line ends with **`(run/total)`**, same idea as `sside`’s `node/run_tests.js`.
 

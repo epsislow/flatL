@@ -98,6 +98,7 @@ typedef struct {
     int measure;
     int no_fb_cache;
     int no_cc_cache;
+    int live_output; /* retransmit captured child output immediately */
     char *captured_output;
     size_t captured_output_size;
 } FlatCaseRunOptions;

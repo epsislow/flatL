@@ -264,7 +264,7 @@ static void capture_tail_append(char *dst, size_t capacity, size_t *used,
 }
 
 static int run_create_process_capture(char *cmdline_mut, char *out_buf, int out_buf_size,
-                                      int *exit_code) {
+                                      int *exit_code, int live_output) {
     HANDLE rd = NULL;
     HANDLE wr = NULL;
     HANDLE stdin_inherited = NULL;
@@ -346,6 +346,10 @@ static int run_create_process_capture(char *cmdline_mut, char *out_buf, int out_
                 capture_tail_append(out_buf, capacity, &used, buf, (size_t)nread);
                 out_buf[used] = '\0';
             }
+            if (live_output) {
+                (void)fwrite(buf, 1, (size_t)nread, stdout);
+                fflush(stdout);
+            }
         }
     } else {
         for (;;) {
@@ -394,7 +398,8 @@ fail:
     return ok;
 }
 
-int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int out_buf_size) {
+int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int out_buf_size,
+                            int live_output) {
     char shpath[FLAT_PORT_PATH_MAX];
     char prefixed[16384];
     char script_win[FLAT_PORT_PATH_MAX];
@@ -456,7 +461,7 @@ int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int 
         return -1;
     }
 
-    rc = run_create_process_capture(cmdline, out_buf, out_buf_size, exit_code);
+    rc = run_create_process_capture(cmdline, out_buf, out_buf_size, exit_code, live_output);
     free(cmdline);
     DeleteFileA(script_win);
     return rc;

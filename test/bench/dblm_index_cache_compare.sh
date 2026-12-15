@@ -2,6 +2,7 @@
 # Stage998: compare DBLM per-handle catalog cache policies on identical workloads.
 # Usage: FLAT_DBLM_INDEX_CACHE_ROWS=500000 FLAT_DBLM_INDEX_CACHE_UPDATES=25000 \
 #        FLAT_DBLM_INDEX_CACHE_ROUNDS=5 FLAT_DBLM_INDEX_CACHE_WARMUPS=1 \
+#        FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS=30 \
 #        sh test/bench/dblm_index_cache_compare.sh REPO_ROOT
 set -eu
 
@@ -11,12 +12,13 @@ UPDATES="${FLAT_DBLM_INDEX_CACHE_UPDATES:-25000}"
 ROUNDS="${FLAT_DBLM_INDEX_CACHE_ROUNDS:-5}"
 WARMUPS="${FLAT_DBLM_INDEX_CACHE_WARMUPS:-1}"
 MAP_SIZE="${FLAT_DBLM_INDEX_CACHE_MAP_SIZE:-2147483648}"
+HEARTBEAT_SECS="${FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS:-30}"
 READY_ROWS=$((ROWS - UPDATES))
 BASE_TMP="${TMPDIR:-${TMP:-.}}"
 BASE_TMP=$(cd "$BASE_TMP" && pwd)
 TMP="$BASE_TMP/flatl_dblm_index_cache_$$"
 
-for pair in "ROWS:$ROWS" "UPDATES:$UPDATES" "ROUNDS:$ROUNDS" "WARMUPS:$WARMUPS" "MAP_SIZE:$MAP_SIZE"; do
+for pair in "ROWS:$ROWS" "UPDATES:$UPDATES" "ROUNDS:$ROUNDS" "WARMUPS:$WARMUPS" "MAP_SIZE:$MAP_SIZE" "HEARTBEAT_SECS:$HEARTBEAT_SECS"; do
   name=${pair%%:*}; value=${pair#*:}
   case "$value" in ''|*[!0-9]*) echo "invalid $name: $value" >&2; exit 2;; esac
 done
@@ -25,6 +27,7 @@ done
 [ "$ROUNDS" -ge 3 ] || { echo 'ROUNDS must be >= 3 to report median/P95' >&2; exit 2; }
 [ "$WARMUPS" -ge 0 ] || { echo 'WARMUPS must be >= 0' >&2; exit 2; }
 [ "$MAP_SIZE" -ge 67108864 ] || { echo 'MAP_SIZE must be >= 64 MiB' >&2; exit 2; }
+[ "$HEARTBEAT_SECS" -ge 1 ] || { echo 'HEARTBEAT_SECS must be >= 1' >&2; exit 2; }
 [ -x "$ROOT/bin/flc" ] && [ -x "$ROOT/bin/flvm" ] || { echo 'build bin/flc and bin/flvm first' >&2; exit 1; }
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
@@ -81,24 +84,45 @@ FL
 }
 
 # Compile both variants once. Only the literal per-handle option differs.
+echo "DBLM-INDEX-CACHE-PHASE|name=compile|status=started"
 for mode in 0 1; do
+  echo "DBLM-INDEX-CACHE-PHASE|name=compile|mode=$mode|status=started"
   make_source "$mode" "$TMP/cache-$mode.fl"
   "$ROOT/bin/flc" -o "$TMP/cache-$mode.fb" "$TMP/cache-$mode.fl"
+  echo "DBLM-INDEX-CACHE-PHASE|name=compile|mode=$mode|status=finished"
 done
+echo "DBLM-INDEX-CACHE-PHASE|name=compile|status=finished"
 
 run_one() {
   mode=$1
   label=$2
   work="$TMP/run-${mode}-${label}"
   mkdir -p "$work"
+  echo "DBLM-INDEX-CACHE-PHASE|name=run|mode=$mode|sample=$label|status=started|heartbeat_secs=$HEARTBEAT_SECS"
   (
     cd "$work"
     FLAT_NATIVE_PATH="$ROOT/bin" "$ROOT/bin/flvm" "$TMP/cache-$mode.fb"
-  ) > "$work/out" 2> "$work/err" || {
+  ) > "$work/out" 2> "$work/err" &
+  runner_pid=$!
+  elapsed_wait=0
+  while kill -0 "$runner_pid" 2>/dev/null; do
+    sleep "$HEARTBEAT_SECS"
+    if kill -0 "$runner_pid" 2>/dev/null; then
+      elapsed_wait=$((elapsed_wait + HEARTBEAT_SECS))
+      echo "DBLM-INDEX-CACHE-HEARTBEAT|mode=$mode|sample=$label|elapsed_wait_secs=$elapsed_wait|status=running"
+    fi
+  done
+  if wait "$runner_pid"; then
+    run_status=0
+  else
+    run_status=$?
+  fi
+  echo "DBLM-INDEX-CACHE-PHASE|name=run|mode=$mode|sample=$label|status=finished|exit=$run_status"
+  if [ "$run_status" -ne 0 ]; then
     cat "$work/out"
     cat "$work/err" >&2
-    exit 1
-  }
+    exit "$run_status"
+  fi
   cat "$work/out"
   [ ! -s "$work/err" ] || { cat "$work/err" >&2; exit 1; }
   elapsed=$(sed -n 's/^DBLM-INDEX-CACHE|.*|elapsed_us=//p' "$work/out" | tail -n 1)
@@ -117,12 +141,12 @@ run_one() {
 
 : > "$TMP/samples-0"
 : > "$TMP/samples-1"
-echo "DBLM-INDEX-CACHE-CONFIG|rows=$ROWS|updates=$UPDATES|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|durability=lmdb-default|update_mode=individual-autocommit"
+echo "DBLM-INDEX-CACHE-CONFIG|rows=$ROWS|updates=$UPDATES|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|heartbeat_secs=$HEARTBEAT_SECS|durability=lmdb-default|update_mode=individual-autocommit"
 # Warm each mode once (or requested count), not included in the statistics.
 i=1
 while [ "$i" -le "$WARMUPS" ]; do
-  run_one 0 "warmup-$i" >/dev/null
-  run_one 1 "warmup-$i" >/dev/null
+  run_one 0 "warmup-$i"
+  run_one 1 "warmup-$i"
   i=$((i + 1))
 done
 

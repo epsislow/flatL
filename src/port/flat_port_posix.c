@@ -185,7 +185,8 @@ static void capture_tail_append(char *dst, size_t capacity, size_t *used,
     }
 }
 
-int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int out_buf_size) {
+int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int out_buf_size,
+                            int live_output) {
     char shell_cmd[16384];
     FILE *fp;
 
@@ -211,6 +212,10 @@ int flat_port_shell_capture(const char *cmd, int *exit_code, char *out_buf, int 
             if (n > 0) {
                 capture_tail_append(out_buf, capacity, &used, chunk, n);
                 out_buf[used] = '\0';
+                if (live_output) {
+                    (void)fwrite(chunk, 1, n, stdout);
+                    fflush(stdout);
+                }
             }
             if (n < sizeof chunk) {
                 if (feof(fp)) break;
@@ -271,7 +276,7 @@ static int resolve_cmd_on_path(const char *which_cmd, char *out, size_t out_size
         return -1;
     }
     out[0] = '\0';
-    if (flat_port_shell_capture(which_cmd, &code, buf, (int)sizeof buf) != 0 || code != 0 ||
+    if (flat_port_shell_capture(which_cmd, &code, buf, (int)sizeof buf, 0) != 0 || code != 0 ||
         !buf[0]) {
         return -1;
     }

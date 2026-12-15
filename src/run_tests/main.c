@@ -82,6 +82,7 @@ static void print_help(const char *prog) {
            DEFAULT_PROGRESS_WIDTH);
     printf("  -b                         bypass test FlatL bytecode cache for selected cases\n");
     printf("  -c                         bypass native C object/launcher cache for selected cases\n");
+    printf("  -o, --outlive              stream child output while each case is running\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
@@ -144,13 +145,13 @@ static int load_built_mods(const char *repo, BuiltMods *out) {
     memset(out, 0, sizeof *out);
     snprintf(cmd, sizeof cmd, "%s/bin/flvm --mods", repo);
     flat_port_prepare_shell_cmd(cmd, sizeof cmd);
-    if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf) != 0 || exit_code != 0) {
+    if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0) {
         snprintf(cmd, sizeof cmd, "%s/bin/flc --mods", repo);
         flat_port_prepare_shell_cmd(cmd, sizeof cmd);
-        if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf) != 0 || exit_code != 0) {
+        if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0) {
             snprintf(cmd, sizeof cmd, "%s/bin/flatl --mods", repo);
             flat_port_prepare_shell_cmd(cmd, sizeof cmd);
-            if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf) != 0 ||
+            if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 ||
                 exit_code != 0) {
                 return -1;
             }
@@ -437,7 +438,7 @@ static int filter_push(FilterList *fl, const char *suite, const char *spec) {
 
 static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ, int *verbose,
                       int *each, int *help, int *progress_width, int *use_flatl, int *show_time,
-                      int *list_only, int *no_fb_cache, int *no_cc_cache) {
+                      int *list_only, int *no_fb_cache, int *no_cc_cache, int *live_output) {
     int i;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -455,6 +456,8 @@ static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ,
             *no_fb_cache = 1;
         } else if (strcmp(arg, "-c") == 0) {
             *no_cc_cache = 1;
+        } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--outlive") == 0) {
+            *live_output = 1;
         } else if (strcmp(arg, "--flatl") == 0) {
             *use_flatl = 1;
         } else if (strcmp(arg, "-w") == 0 || strcmp(arg, "--progress-width") == 0) {
@@ -680,6 +683,7 @@ int main(int argc, char **argv) {
     int list_only = 0;
     int no_fb_cache = 0;
     int no_cc_cache = 0;
+    int live_output = 0;
     Progress progress;
     int run_total = 0;
     int passed = 0;
@@ -697,7 +701,7 @@ int main(int argc, char **argv) {
     categ_filter_init_default(&categ);
 
     if (parse_args(argc, argv, &filters, &categ, &verbose, &each, &help, &progress_width, &use_flatl,
-                   &show_time, &list_only, &no_fb_cache, &no_cc_cache) != 0) {
+                   &show_time, &list_only, &no_fb_cache, &no_cc_cache, &live_output) != 0) {
         return 2;
     }
     g_color_enabled = progress_detect_color();
@@ -733,6 +737,7 @@ int main(int argc, char **argv) {
     run_opts.inject_tool_time = each && show_time;
     run_opts.no_fb_cache = no_fb_cache;
     run_opts.no_cc_cache = no_cc_cache;
+    run_opts.live_output = live_output;
     run_opts.captured_output = captured_output;
     run_opts.captured_output_size = sizeof captured_output;
 
@@ -853,7 +858,7 @@ int main(int argc, char **argv) {
             } else {
                 progress_on_result(&progress, ok, c, verbose, each, 0, use_flatl, NULL, err);
             }
-            if (c->show_output && captured_output[0] != '\0') {
+            if (!live_output && c->show_output && captured_output[0] != '\0') {
                 size_t output_len = strlen(captured_output);
                 printf("%s", captured_output);
                 if (output_len > 0 && captured_output[output_len - 1] != '\n') {

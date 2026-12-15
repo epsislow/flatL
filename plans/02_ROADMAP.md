@@ -3413,6 +3413,15 @@ Cover mixed-policy handles, schema generation changes, autocommit set/delete,
 and explicit transaction rollback. See
 [Stage997 plan](stage997-dblm-per-handle-index-cache-option.md).
 
+
+## Stage998.2 — Live Output in the Native Test Runner
+
+Add opt-in `bin/run_tests -o` / `--outlive` behavior. The runner forwards child
+stdout/stderr immediately while continuing to retain the bounded capture buffer
+used by existing assertions. Preserve the default buffered behavior when the
+option is absent, avoid printing captured output twice, and implement matching
+POSIX and Windows pipe behavior.
+
 ## Stage998 — DBLM Catalog Cache Performance Comparison
 
 Add reproducible performance cases comparing `indexCache: 0` and `indexCache: 1`
@@ -3434,3 +3443,14 @@ transactions. Run warm-ups and repeated alternating samples, reporting median
 and nearest-rank P95. Each sample must verify identical expected final
 populations and `dblm.indexCheck()` integrity (zero missing/orphan entries).
 See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).
+
+
+## Stage998.1 — DBLM Benchmark Progress Visibility
+
+- Add compile/run phase markers and periodic child-process heartbeat output to
+  `test/bench/dblm_index_cache_compare.sh`.
+- Keep the workload, LMDB durability, setup transaction, and timed individual
+  autocommit update loop unchanged.
+- Heartbeat indicates process liveness only; it does not claim percentage
+  progress within fixture insertion or index construction.
+- See [Stage998 benchmark plan](stage998-dblm-index-cache-performance-benchmark.md).
