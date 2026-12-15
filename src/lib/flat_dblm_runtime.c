@@ -99,6 +99,7 @@ typedef struct FlatDblmGlobalEnv {
     uint64_t diag_rebuild_meta_elapsed_ns;
     uint64_t diag_rebuild_journal_fast_skips;
     uint64_t diag_registry_lookups, diag_registry_entries_in_list, diag_registry_scan_ns;
+    uint64_t diag_registry_batch_opens;
     uint64_t diag_catalog_loads, diag_catalog_cache_requests, diag_catalog_meta_reads;
     uint64_t diag_catalog_copy_bytes, diag_catalog_defs;
     uint64_t diag_catalog_meta_ns, diag_catalog_acquire_ns, diag_catalog_load_ns;
@@ -145,7 +146,7 @@ typedef struct FlatDblmDbiRegistryEntry {
 /* A DBI generation is visible to read transactions whose LMDB snapshot ID is
  * in [start_txnid, end_txnid). Retired handles are closed only after every
  * transaction and cursor that could see that generation has drained. */
-static FlatDblmDbiRegistryEntry *flat_dblm_dbi_registry;
+static FlatDblmDbiRegistryEntry *flat_dblm_dbi_registry_env[FLAT_DBLM_GLOBAL_ENVS];
 
 /* LMDB explicitly forbids opening the same environment more than once in one
  * process. Per-VM handles and transaction handles share this registry. */
@@ -312,9 +313,9 @@ static int dblm_global_index_of(FlatDblmGlobalEnv *global) {
 static FlatDblmDbiRegistryEntry *dblm_dbi_registry_find_locked(int global_index,
                                                                const char *physical_name) {
     FlatDblmDbiRegistryEntry *entry;
-    for (entry = flat_dblm_dbi_registry; entry; entry = entry->next)
-        if (entry->global_index == global_index &&
-            strcmp(entry->physical_name, physical_name) == 0) return entry;
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return NULL;
+    for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = entry->next)
+        if (strcmp(entry->physical_name, physical_name) == 0) return entry;
     return NULL;
 }
 
@@ -337,8 +338,8 @@ static int dblm_dbi_registry_add_locked(int global_index, const char *physical_n
         if (!entry) return ENOMEM;
         entry->global_index = global_index;
         snprintf(entry->physical_name, sizeof(entry->physical_name), "%s", physical_name);
-        entry->next = flat_dblm_dbi_registry;
-        flat_dblm_dbi_registry = entry;
+        entry->next = flat_dblm_dbi_registry_env[global_index];
+        flat_dblm_dbi_registry_env[global_index] = entry;
     }
     if (dbi) { entry->dbi = dbi; entry->dbi_open = 1; }
     for (generation = entry->generations; generation; generation = generation->next)
@@ -429,10 +430,11 @@ static void dblm_dbi_registry_retire_finish(FlatDblmGlobalEnv *global,
 static void dblm_dbi_registry_txn_begin(int global_index, MDB_txn *txn) {
     FlatDblmDbiRegistryEntry *entry;
     uint64_t txnid = (uint64_t)mdb_txn_id(txn);
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return;
     dblm_lock();
-    for (entry = flat_dblm_dbi_registry; entry; entry = entry->next) {
+    for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = entry->next) {
         FlatDblmDbiGeneration *generation;
-        if (entry->global_index != global_index || entry->unmanaged) continue;
+        if (entry->unmanaged) continue;
         generation = dblm_dbi_generation_for_txn_locked(entry, txnid);
         if (generation) generation->txn_refs++;
     }
@@ -441,10 +443,11 @@ static void dblm_dbi_registry_txn_begin(int global_index, MDB_txn *txn) {
 
 static void dblm_dbi_registry_txn_finish(int global_index, uint64_t txnid) {
     FlatDblmDbiRegistryEntry *entry;
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return;
     dblm_lock();
-    for (entry = flat_dblm_dbi_registry; entry; entry = entry->next) {
+    for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = entry->next) {
         FlatDblmDbiGeneration *generation;
-        if (entry->global_index != global_index || entry->unmanaged) continue;
+        if (entry->unmanaged) continue;
         generation = dblm_dbi_generation_for_txn_locked(entry, txnid);
         if (generation && generation->txn_refs) generation->txn_refs--;
         dblm_dbi_registry_maybe_close_locked(entry);
@@ -452,56 +455,61 @@ static void dblm_dbi_registry_txn_finish(int global_index, uint64_t txnid) {
     dblm_unlock();
 }
 
-static int dblm_index_dbi_open(MDB_txn *txn, FlatDblmGlobalEnv *global,
-                               const char *physical_name, unsigned flags, MDB_dbi *out_dbi) {
-    int global_index = dblm_global_index_of(global), rc;
+static int dblm_index_dbi_open_locked(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                                      int global_index, uint64_t txnid,
+                                      const char *physical_name, unsigned flags,
+                                      MDB_dbi *out_dbi) {
     FlatDblmDbiRegistryEntry *entry;
-    uint64_t txnid = (uint64_t)mdb_txn_id(txn);
-    if (global_index < 0 || !physical_name || !out_dbi) return EINVAL;
-    dblm_lock();
-    if (global->perf_diag_enabled) global->diag_registry_lookups++;
-    {
-        FlatDblmDbiRegistryEntry *scan;
-        uint64_t scanned = 0;
-        uint64_t started = global->perf_diag_enabled ? dblm_perf_now_ns() : 0;
-        for (scan = flat_dblm_dbi_registry; scan; scan = scan->next) scanned++;
-        entry = dblm_dbi_registry_find_locked(global_index, physical_name);
-        if (global->perf_diag_enabled) {
-            uint64_t ended = dblm_perf_now_ns();
-            global->diag_registry_entries_in_list += scanned;
-            if (ended >= started) global->diag_registry_scan_ns += ended - started;
-        }
-    }
+    int rc;
+    (void)global;
+    entry = dblm_dbi_registry_find_locked(global_index, physical_name);
     if (entry && entry->dbi_open) {
         if (entry->unmanaged || dblm_dbi_generation_for_txn_locked(entry, txnid) || (flags & MDB_CREATE)) {
             *out_dbi = entry->dbi;
-            dblm_unlock();
             return 0;
         }
-        /* A READY definition may have been published by another process, or
-         * by a concurrent recreate before its local registry publication.
-         * Retain this handle conservatively until environment close. */
         entry->keep_open = 1;
         *out_dbi = entry->dbi;
-        dblm_unlock();
         return 0;
     }
     rc = mdb_dbi_open(txn, physical_name, flags, out_dbi);
     if (rc == 0) {
         if (!entry) {
             entry = (FlatDblmDbiRegistryEntry *)calloc(1, sizeof(*entry));
-            if (!entry) { dblm_unlock(); return ENOMEM; }
+            if (!entry) return ENOMEM;
             entry->global_index = global_index;
             snprintf(entry->physical_name, sizeof(entry->physical_name), "%s", physical_name);
-            entry->unmanaged = 1; /* No begin-time refs existed for this externally discovered DBI. */
-            entry->next = flat_dblm_dbi_registry;
-            flat_dblm_dbi_registry = entry;
+            entry->unmanaged = 1;
+            entry->next = flat_dblm_dbi_registry_env[global_index];
+            flat_dblm_dbi_registry_env[global_index] = entry;
         }
         if (!entry->unmanaged && !dblm_dbi_generation_for_txn_locked(entry, txnid) && !(flags & MDB_CREATE))
             entry->keep_open = 1;
         entry->dbi = *out_dbi;
         entry->dbi_open = 1;
     }
+    return rc;
+}
+
+static int dblm_index_dbi_open(MDB_txn *txn, FlatDblmGlobalEnv *global,
+                               const char *physical_name, unsigned flags, MDB_dbi *out_dbi) {
+    int global_index = dblm_global_index_of(global), rc;
+    uint64_t txnid = (uint64_t)mdb_txn_id(txn);
+    if (global_index < 0 || !physical_name || !out_dbi) return EINVAL;
+    dblm_lock();
+    if (global->perf_diag_enabled) {
+        FlatDblmDbiRegistryEntry *scan;
+        uint64_t scanned = 0;
+        uint64_t started = dblm_perf_now_ns();
+        global->diag_registry_lookups++;
+        for (scan = flat_dblm_dbi_registry_env[global_index]; scan; scan = scan->next) scanned++;
+        {
+            uint64_t ended = dblm_perf_now_ns();
+            global->diag_registry_entries_in_list += scanned;
+            if (ended >= started) global->diag_registry_scan_ns += ended - started;
+        }
+    }
+    rc = dblm_index_dbi_open_locked(txn, global, global_index, txnid, physical_name, flags, out_dbi);
     dblm_unlock();
     return rc;
 }
@@ -514,8 +522,10 @@ static int dblm_index_cursor_open(MDB_txn *txn, FlatDblmGlobalEnv *global,
     int global_index = dblm_global_index_of(global), rc;
     if (global_index < 0) return EINVAL;
     dblm_lock();
-    for (entry = flat_dblm_dbi_registry; entry; entry = entry->next)
-        if (entry->global_index == global_index && entry->dbi_open && entry->dbi == dbi) break;
+    if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS) {
+        for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = entry->next)
+            if (entry->dbi_open && entry->dbi == dbi) break;
+    } else entry = NULL;
     generation = entry && !entry->unmanaged ? dblm_dbi_generation_for_txn_locked(entry, txnid) : NULL;
     if (entry) {
         if (generation) generation->cursor_refs++;
@@ -540,8 +550,10 @@ static void dblm_index_cursor_close(MDB_txn *txn, FlatDblmGlobalEnv *global,
     mdb_cursor_close(cursor);
     if (global_index < 0) return;
     dblm_lock();
-    for (entry = flat_dblm_dbi_registry; entry; entry = entry->next)
-        if (entry->global_index == global_index && entry->dbi_open && entry->dbi == dbi) break;
+    if (global_index >= 0 && global_index < FLAT_DBLM_GLOBAL_ENVS) {
+        for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = entry->next)
+            if (entry->dbi_open && entry->dbi == dbi) break;
+    } else entry = NULL;
     generation = entry && !entry->unmanaged ? dblm_dbi_generation_for_txn_locked(entry, txnid) : NULL;
     if (generation && generation->cursor_refs) generation->cursor_refs--;
     else if (entry && entry->untracked_cursor_refs) entry->untracked_cursor_refs--;
@@ -558,22 +570,20 @@ static void dblm_dbi_registry_mark_closed(int global_index, const char *physical
 }
 
 static void dblm_dbi_registry_clear_global(int global_index, MDB_env *env) {
-    FlatDblmDbiRegistryEntry **link;
+    FlatDblmDbiRegistryEntry *entry, *next;
+    if (global_index < 0 || global_index >= FLAT_DBLM_GLOBAL_ENVS) return;
     dblm_lock();
-    link = &flat_dblm_dbi_registry;
-    while (*link) {
-        FlatDblmDbiRegistryEntry *entry = *link;
-        if (entry->global_index == global_index) {
-            FlatDblmDbiGeneration *generation = entry->generations;
-            *link = entry->next;
-            if (entry->dbi_open && env) mdb_dbi_close(env, entry->dbi);
-            while (generation) {
-                FlatDblmDbiGeneration *next = generation->next;
-                free(generation); generation = next;
-            }
-            free(entry);
-        } else link = &entry->next;
+    for (entry = flat_dblm_dbi_registry_env[global_index]; entry; entry = next) {
+        FlatDblmDbiGeneration *generation = entry->generations;
+        next = entry->next;
+        if (entry->dbi_open && env) mdb_dbi_close(env, entry->dbi);
+        while (generation) {
+            FlatDblmDbiGeneration *gnext = generation->next;
+            free(generation); generation = gnext;
+        }
+        free(entry);
     }
+    flat_dblm_dbi_registry_env[global_index] = NULL;
     dblm_unlock();
 }
 
@@ -981,7 +991,7 @@ static void dblm_release_global_ref(int global_index) {
                                               &cache_misses);
             fprintf(stderr,
                 "DBLM-PERF-DIAG|path=%s|rebuild_meta_calls=%llu|found=%llu|missing=%llu|rebuild_meta_ns=%llu"
-                "|registry_lookups=%llu|registry_entries_in_list=%llu|registry_scan_ns=%llu"
+                "|registry_lookups=%llu|registry_entries_in_list=%llu|registry_scan_ns=%llu|registry_batch_opens=%llu"
                 "|catalog_loads=%llu|catalog_cache_requests=%llu|catalog_meta_reads=%llu|catalog_defs=%llu|catalog_copy_bytes=%llu"
                 "|catalog_meta_ns=%llu|catalog_acquire_ns=%llu|catalog_load_ns=%llu|catalog_direct_ns=%llu|catalog_copy_ns=%llu"
                 "|catalog_tx_snapshots=%llu|catalog_direct_requests=%llu"
@@ -996,6 +1006,7 @@ static void dblm_release_global_ref(int global_index) {
                 (unsigned long long)g->diag_registry_lookups,
                 (unsigned long long)g->diag_registry_entries_in_list,
                 (unsigned long long)g->diag_registry_scan_ns,
+                (unsigned long long)g->diag_registry_batch_opens,
                 (unsigned long long)g->diag_catalog_loads,
                 (unsigned long long)g->diag_catalog_cache_requests,
                 (unsigned long long)g->diag_catalog_meta_reads,
@@ -4734,14 +4745,33 @@ static int dblm_index_defs_txn(FlatDblmGlobalEnv *global, MDB_txn *txn,
 
 static int dblm_index_open_ready(FlatDblmGlobalEnv *global, MDB_txn *txn,
                                  FlatDblmIndexDef *defs, size_t count, MDB_dbi *dbis) {
-    size_t i; int rc;
+    int global_index = dblm_global_index_of(global);
+    uint64_t txnid = (uint64_t)mdb_txn_id(txn);
+    size_t i;
+    int rc = 0;
+    if (global_index < 0) return EINVAL;
+    dblm_lock();
+    if (global->perf_diag_enabled) {
+        FlatDblmDbiRegistryEntry *scan;
+        uint64_t scanned = 0;
+        uint64_t started = dblm_perf_now_ns();
+        for (scan = flat_dblm_dbi_registry_env[global_index]; scan; scan = scan->next) scanned++;
+        {
+            uint64_t ended = dblm_perf_now_ns();
+            global->diag_registry_batch_opens++;
+            global->diag_registry_entries_in_list += scanned;
+            if (ended >= started) global->diag_registry_scan_ns += ended - started;
+        }
+    }
     for (i = 0; i < count; ++i) {
         if (!defs[i].ready) { dbis[i] = 0; continue; }
-        rc = dblm_index_dbi_open(txn, global, defs[i].physical_name, 0, &dbis[i]);
-        if (rc != 0) return rc;
+        if (global->perf_diag_enabled) global->diag_registry_lookups++;
+        rc = dblm_index_dbi_open_locked(txn, global, global_index, txnid,
+                                        defs[i].physical_name, 0, &dbis[i]);
+        if (rc != 0) break;
     }
-    (void)global;
-    return 0;
+    dblm_unlock();
+    return rc;
 }
 
 static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
@@ -4755,7 +4785,9 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     DblmExtractedKeys new_sets[FLAT_DBLM_MAX_INDEXES] = {0};
     DblmJsonDocument old_doc, new_doc;
     int old_doc_ready = 0, new_doc_ready = 0, has_ready = 0;
-    size_t count = 0, i, j; int rc = dblm_index_defs_txn(global, txn, tx_owner, use_global_cache, defs, &count);
+    size_t count = 0, i, j;
+    size_t max_key_size = (size_t)mdb_env_get_maxkeysize(global->env);
+    int rc = dblm_index_defs_txn(global, txn, tx_owner, use_global_cache, defs, &count);
     if (rc != 0) return rc;
     rc = dblm_index_open_ready(global, txn, defs, count, dbis); if (rc != 0) return rc;
     for (i = 0; i < count; ++i) if (defs[i].ready) { has_ready = 1; break; }
@@ -4782,13 +4814,11 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     }
     for (i = 0; i < count; ++i) if (defs[i].ready) {
         if (*old_found) {
-            int er = dblm_index_extract_document(&defs[i], &old_doc,
-                    (size_t)mdb_env_get_maxkeysize(global->env), &old_sets[i]);
+            int er = dblm_index_extract_document(&defs[i], &old_doc, max_key_size, &old_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
         }
         if (new_value) {
-            int er = dblm_index_extract_document(&defs[i], &new_doc,
-                    (size_t)mdb_env_get_maxkeysize(global->env), &new_sets[i]);
+            int er = dblm_index_extract_document(&defs[i], &new_doc, max_key_size, &new_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
         }
         if (defs[i].unique) for (j = 0; j < new_sets[i].count; ++j) {
