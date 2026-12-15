@@ -146,3 +146,39 @@ int flat_str_split_three(char *inner, char **first, char **second, char **third)
     *third = flat_str_trim(c2 + 1);
     return 0;
 }
+
+int flat_str_split_two(char *inner, char **first, char **second) {
+    int depth = 0;
+    char quote = 0;
+    char *p;
+    char *c1 = NULL;
+
+    if (!inner || !first || !second) {
+        return -1;
+    }
+    for (p = inner; *p; p++) {
+        if (!quote && (*p == '\'' || *p == '"')) {
+            quote = *p;
+        } else if (quote && *p == quote) {
+            quote = 0;
+        } else if (!quote && (*p == '[' || *p == '(')) {
+            depth++;
+        } else if (!quote && (*p == ']' || *p == ')')) {
+            if (depth > 0) {
+                depth--;
+            }
+        } else if (!quote && depth == 0 && *p == ',') {
+            if (!c1) {
+                *p = '\0';
+                c1 = p;
+                break;
+            }
+        }
+    }
+    if (!c1) {
+        return -1;
+    }
+    *first = flat_str_trim(inner);
+    *second = flat_str_trim(c1 + 1);
+    return 0;
+}

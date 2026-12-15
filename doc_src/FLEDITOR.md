@@ -123,7 +123,7 @@ The graph has two layout modes, selectable from its toolbar:
 - **Connected** (default): blocks are arranged by transfer distance from blocks in the entry file. Nodes from different files can be interleaved; each node shows its source file and line. Disconnected blocks remain visible after the connected portion.
 - **By file**: the same nodes and edges are grouped into columns by source file. Cross-file transfers remain visible.
 
-Both modes use the same graph and transfer model. The analyzer draws `jump`, `call`, `#or` guard/`~` handler, `for`, `foreach`, explicit `PANIC` indexed/line-labelled handlers, and automatic runtime panic routes to `#panic.any` where statically identifiable. Edge clicks navigate to the source instruction; node clicks open the source file and move the cursor to the block declaration.
+Both modes use the same graph and transfer model. The analyzer draws `jump`, `call`, `#or` guard/`~` handler, `for`, `foreach`, `while`, `dowhile`, `loop`, explicit `PANIC` indexed/line-labelled handlers, and automatic runtime panic routes to `#panic.any` where statically identifiable. Edge clicks navigate to the source instruction; node clicks open the source file and move the cursor to the block declaration.
 
 - The selected node follows the cursor in the source editor: a cursor inside a block selects that block; a cursor outside all blocks clears the selection. Moving focus away from the editor preserves the last cursor position and therefore the last selection.
 - The selected block and its direct neighbours/transfers are highlighted, while the rest of the graph stays visible at reduced emphasis. Every node remains draggable regardless of selection.

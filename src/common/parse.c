@@ -574,6 +574,15 @@ static FgirInstrKind classify(const char *line) {
     if (starts_with_kw(line, "foreach")) {
         return FGIR_FOREACH;
     }
+    if (starts_with_kw(line, "dowhile")) {
+        return FGIR_DOWHILE;
+    }
+    if (starts_with_kw(line, "while")) {
+        return FGIR_WHILE;
+    }
+    if (starts_with_kw(line, "loop")) {
+        return FGIR_LOOP;
+    }
     if (starts_with_kw(line, "for")) {
         return FGIR_FOR;
     }
@@ -762,6 +771,74 @@ static void parse_for_extras(FgirInstr *ins) {
     snprintf(ins->for_limit, sizeof ins->for_limit, "%s", a);
     snprintf(ins->foreach_item, sizeof ins->foreach_item, "%s", b);
     parse_loop_third_arg(c, ins->foreach_block, sizeof ins->foreach_block);
+}
+
+static void parse_loop_cond_token(const char *raw, char *cond, size_t cond_sz, uint8_t *is_var) {
+    char buf[FGIR_MAX_LINE];
+    size_t n;
+
+    if (cond && cond_sz > 0) {
+        cond[0] = '\0';
+    }
+    if (is_var) {
+        *is_var = 0;
+    }
+    if (!raw || !cond || cond_sz == 0) {
+        return;
+    }
+    snprintf(buf, sizeof buf, "%s", raw);
+    trim(buf);
+    if (buf[0] == '"' || buf[0] == '\'') {
+        n = strlen(buf);
+        if (n >= 2u && buf[n - 1] == buf[0]) {
+            buf[n - 1] = '\0';
+            memmove(buf, buf + 1, n - 1);
+        }
+        snprintf(cond, cond_sz, "%s", buf);
+        return;
+    }
+    snprintf(cond, cond_sz, "%s", buf);
+    if (is_var) {
+        *is_var = 1;
+    }
+}
+
+static void parse_while_extras(FgirInstr *ins) {
+    const char *s = ins->text;
+    const char *lp = strchr(s, '(');
+    const char *rp = strrchr(s, ')');
+    char inner[FGIR_MAX_LINE];
+    char *a;
+    char *b;
+
+    ins->loop_cond[0] = '\0';
+    ins->loop_cond_is_var = 0;
+    if (!lp || !rp || rp <= lp) {
+        return;
+    }
+    snprintf(inner, sizeof inner, "%.*s", (int)(rp - lp - 1), lp + 1);
+    if (flat_str_split_two(inner, &a, &b) != 0) {
+        return;
+    }
+    parse_loop_cond_token(trim(a), ins->loop_cond, sizeof ins->loop_cond, &ins->loop_cond_is_var);
+    parse_loop_third_arg(b, ins->foreach_block, sizeof ins->foreach_block);
+}
+
+static void parse_loop_keyword_extras(FgirInstr *ins) {
+    const char *s = ins->text;
+    const char *lp = strchr(s, '(');
+    const char *rp = strrchr(s, ')');
+    char inner[FGIR_MAX_LINE];
+    char *a;
+
+    ins->loop_cond[0] = '\0';
+    ins->loop_cond_is_var = 0;
+    if (!lp || !rp || rp <= lp) {
+        return;
+    }
+    snprintf(inner, sizeof inner, "%.*s", (int)(rp - lp - 1), lp + 1);
+    a = flat_str_trim(inner);
+    parse_loop_third_arg(a, ins->foreach_block, sizeof ins->foreach_block);
 }
 
 static void parse_foreach_extras(FgirInstr *ins) {
@@ -1276,6 +1353,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             if (ins->kind == FGIR_FOR) {
                 parse_for_extras(ins);
             }
+            if (ins->kind == FGIR_WHILE || ins->kind == FGIR_DOWHILE) {
+                parse_while_extras(ins);
+            }
+            if (ins->kind == FGIR_LOOP) {
+                parse_loop_keyword_extras(ins);
+            }
             if (ins->kind == FGIR_IO) {
                 parse_io_bind(ins);
             }
@@ -1293,6 +1376,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     kind = "for"; wants_local = required = 1;
                 } else if (ins->kind == FGIR_FOREACH && strcmp(ins->foreach_block, "#:") == 0) {
                     kind = "foreach"; wants_local = required = 1;
+                } else if (ins->kind == FGIR_WHILE && strcmp(ins->foreach_block, "#:") == 0) {
+                    kind = "while"; wants_local = required = 1;
+                } else if (ins->kind == FGIR_DOWHILE && strcmp(ins->foreach_block, "#:") == 0) {
+                    kind = "dowhile"; wants_local = required = 1;
+                } else if (ins->kind == FGIR_LOOP && strcmp(ins->foreach_block, "#:") == 0) {
+                    kind = "loop"; wants_local = required = 1;
                 } else if ((ins->kind == FGIR_CALL || ins->kind == FGIR_JUMP) &&
                            strcmp(ins->call_target, "#:") == 0) {
                     kind = ins->kind == FGIR_CALL ? "call" : "jump";
@@ -1365,7 +1454,8 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             fclose(f);
                             return -1;
                         }
-                        if (ins->kind == FGIR_FOR || ins->kind == FGIR_FOREACH) {
+                        if (ins->kind == FGIR_FOR || ins->kind == FGIR_FOREACH || ins->kind == FGIR_WHILE ||
+                            ins->kind == FGIR_DOWHILE || ins->kind == FGIR_LOOP) {
                             snprintf(ins->foreach_block, sizeof ins->foreach_block, "%s", target);
                             replace_local_token(ins->text, target);
                         } else {

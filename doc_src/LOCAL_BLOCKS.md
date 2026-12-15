@@ -34,6 +34,30 @@ The `call` invokes the indented block. The existing call stack and `return` beha
 
 The generated block is used as the loop body. `next` keeps its normal loop-continuation behavior.
 
+### `while` / `dowhile`
+
+```flatL
+#main
+  i = 0
+  while("i < 3", '#:')
+    io.outln(i)
+    i = i + 1
+    next
+  OK
+```
+
+`dowhile("…", '#:')` uses the same local-block form; the indented block is the body.
+
+### `loop`
+
+```flatL
+#main
+  loop('#:')
+    io.outln('tick')
+    return
+  OK
+```
+
 ### `foreach`
 
 ```flatL

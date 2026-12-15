@@ -25,6 +25,12 @@ static const char *disasm_opcode_name(uint8_t opcode) {
         return "FOREACH";
     case OP_FOR:
         return "FOR";
+    case OP_WHILE:
+        return "WHILE";
+    case OP_DOWHILE:
+        return "DOWHILE";
+    case OP_LOOP:
+        return "LOOP";
     case OP_OK:
         return "OK";
     case OP_FAIL:
@@ -172,6 +178,19 @@ static void print_payload(FILE *out, uint8_t opcode, const uint8_t *payload, uin
         if (psz >= 4) {
             uint32_t t = read_u32_le(payload);
             fprintf(out, " loop_ip=%" PRIu32 " line=%s", t, (const char *)(payload + 4));
+        }
+        break;
+    case OP_WHILE:
+    case OP_DOWHILE:
+        if (psz >= 6) {
+            uint32_t t = read_u32_le(payload);
+            fprintf(out, " loop_ip=%" PRIu32 " cond_var=%u cond=%s", t, (unsigned)payload[4],
+                    (const char *)(payload + 5));
+        }
+        break;
+    case OP_LOOP:
+        if (psz >= 4) {
+            fprintf(out, " loop_ip=%" PRIu32, read_u32_le(payload));
         }
         break;
     case OP_CALL_FUNCTION:

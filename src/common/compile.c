@@ -198,6 +198,13 @@ static int validate_free_in_program(const FgirProgram *prog,
                     rc = varset_add(&vs, ins->foreach_item);
                 }
                 break;
+            case FGIR_WHILE:
+            case FGIR_DOWHILE:
+                if (ins->loop_cond_is_var && ins->loop_cond[0] &&
+                    !bind_name_forbidden(ins->loop_cond)) {
+                    rc = varset_add(&vs, ins->loop_cond);
+                }
+                break;
             case FGIR_PANIC_REASON: {
                 char var[64];
                 if (flat_parse_panic_reason_bind(ins->text, var, sizeof var) == 0) {
@@ -300,6 +307,13 @@ static int count_var_slots(const FgirProgram *prog, const FlatSchemaCatalog *sch
             case FGIR_FOR:
                 if (ins->foreach_item[0] && !bind_name_forbidden(ins->foreach_item)) {
                     rc = varset_add(&vs, ins->foreach_item);
+                }
+                break;
+            case FGIR_WHILE:
+            case FGIR_DOWHILE:
+                if (ins->loop_cond_is_var && ins->loop_cond[0] &&
+                    !bind_name_forbidden(ins->loop_cond)) {
+                    rc = varset_add(&vs, ins->loop_cond);
                 }
                 break;
             case FGIR_PANIC_REASON: {
@@ -847,6 +861,58 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             memcpy(payload, &off32, 4);
             memcpy(payload + 4, ins->text, strlen(ins->text) + 1);
             if (emit_instr_site(ctx, code, OP_FOR, payload, plen) != 0) {
+                return -1;
+            }
+            break;
+        }
+        case FGIR_WHILE:
+        case FGIR_DOWHILE: {
+            uint8_t payload[4 + 1 + FGIR_MAX_LINE];
+            size_t clen;
+            int tgt = loop_block_compile_idx(prog, ins->foreach_block);
+            uint32_t off32 = 0;
+            uint8_t plen;
+            OpCode opc = (ins->kind == FGIR_DOWHILE) ? OP_DOWHILE : OP_WHILE;
+
+            if (ins->loop_cond[0] == '\0' || ins->foreach_block[0] == '\0') {
+                snprintf(err, err_size, "invalid while/dowhile: %s", ins->text);
+                return -1;
+            }
+            clen = strlen(ins->loop_cond);
+            if (clen + 6 > sizeof payload) {
+                snprintf(err, err_size, "while/dowhile condition too long");
+                return -1;
+            }
+            if (tgt < 0) {
+                off32 = 0;
+            } else {
+                off32 = (uint32_t)offs[tgt].abs_offset;
+            }
+            memcpy(payload, &off32, 4);
+            payload[4] = ins->loop_cond_is_var ? (uint8_t)1 : (uint8_t)0;
+            memcpy(payload + 5, ins->loop_cond, clen + 1);
+            plen = (uint8_t)(5 + clen + 1);
+            if (emit_instr_site(ctx, code, opc, payload, plen) != 0) {
+                return -1;
+            }
+            break;
+        }
+        case FGIR_LOOP: {
+            uint8_t payload[4];
+            int tgt = loop_block_compile_idx(prog, ins->foreach_block);
+            uint32_t off32 = 0;
+
+            if (ins->foreach_block[0] == '\0') {
+                snprintf(err, err_size, "invalid loop: %s", ins->text);
+                return -1;
+            }
+            if (tgt < 0) {
+                off32 = 0;
+            } else {
+                off32 = (uint32_t)offs[tgt].abs_offset;
+            }
+            memcpy(payload, &off32, 4);
+            if (emit_instr_site(ctx, code, OP_LOOP, payload, 4) != 0) {
                 return -1;
             }
             break;

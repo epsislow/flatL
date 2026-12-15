@@ -32,10 +32,14 @@ Programs are **not** abstract syntax trees. They are a **flat graph** of **basic
 | `return expr` | Return from block to caller |
 | `foreach(coll, item, '#loop')` | Iterate collection via sub-block |
 | `for(ntimes, i, '#loop')` | Fixed-count loop: `i` = `0 … floor(ntimes)-1` (see §1.4) |
+| `while("cond", '#loop')` | Guard-text loop; test before entry and at each `next` (see §1.4.4) |
+| `dowhile("cond", '#loop')` | Same as `while`, but first body entry is unconditional (see §1.4.5) |
+| `loop('#loop')` | Unconditional loop; exit with `return` / `jump` (see §1.4.6) |
 | `-- …` | Full-line comment (from `--` to end of line) |
 | `--<` … `-->` | Block comment (multiple lines; see below) |
 | `call #:` / `jump #:` | Use the immediately following indented local block as the target |
 | `for(..., '#:')` / `foreach(..., '#:')` | Use the immediately following indented local block as the loop body |
+| `while` / `dowhile` / `loop` + `'#:'` | Local indented block as loop body (see [LOCAL_BLOCKS.md](./LOCAL_BLOCKS.md)) |
 | Guard followed by an indented block | Use that block as the guard's local `#or` handler |
 
 **Comments (v0.2):**
@@ -53,7 +57,7 @@ Local block syntax, indentation boundaries, generated labels and Code Map behavi
 
 **Keywords** (compile to VM opcodes — not optional “built-in functions”):
 
-- `#block`, `call`, `jump`, `return`, `foreach`, `for`, `OK`, `FAIL`, `->` (call result binding)
+- `#block`, `call`, `jump`, `return`, `foreach`, `for`, `while`, `dowhile`, `loop`, `OK`, `FAIL`, `->` (call result binding)
 - **`free(var)`** — release pool-backed value held by **`var`**; **`var`** becomes **`null`** (see [LANGUAGE_TYPES.md](./LANGUAGE_TYPES.md) §5)
 - **`freeze(var)`** — slot immutability after bind (see [TYPED_BIND.md](./TYPED_BIND.md) §8); pair with **`free(var)`**
 - **`const name:type = expr`** — immutable typed bind from first assignment (same doc)
@@ -280,7 +284,7 @@ An **empty** `#or` handler block for a guard inside the loop body means **contin
 |------|--------|
 | Syntax | **`jump #block`** — no semicolon; **`#block`** must exist |
 | Call stack | **Unchanged** — no push, no pop |
-| Loop stack | **`for` / `foreach` frames cleared** on `jump` (abandon active loops) |
+| Loop stack | **`for` / `foreach` / `while` / `dowhile` / `loop` frames cleared** on `jump` (abandon active loops) |
 | After jump | Instructions below `jump` in the same block are **not** executed |
 | vs `call` | Use **`call`** when you need a **`return`** back to the caller; use **`jump`** for shared paths (e.g. `#common`) without a frame |
 | Jump budget | Default **1000** `OP_JUMP` executions per run (`FLAT_VM_DEFAULT_MAX_JUMPS`); exceed → PANIC `vm.jump_limit` (routed like other panics). Override: `flvm --max-jumps N`, or `--no-jump-limit`. **fleditor WASM:** Settings → Terminal, or `flat_wasm_set_run_limits` before run |
@@ -318,6 +322,42 @@ Example:
 ```
 
 With `count = 0`, the body never runs.
+
+#### 1.4.4 `while` (guard text)
+
+`while(conditionText, '#loop_body')` — **`conditionText`** is a **STRING literal** (guard comparison text) or a **variable** bound to **STRING** whose content is interpreted like a guard line (same rules as [`guard.truly`](./natives/guard.md); no branch to `#or`).
+
+| Rule | Detail |
+|------|--------|
+| Entry | Evaluate text **before** the first body entry; if false, **0 iterations** (continue below `while`) |
+| `next` | Re-evaluate text; if true, re-enter `#loop_body`; if false, exit the loop |
+| `return` in body | Exit the loop (resume after `while`) — same as `for` / `foreach` |
+| `call` in body | `return` from callee returns to the loop body; `next` continues the **outer** loop (loop stack wins over call stack) |
+| PANIC | Invalid / non-STRING variable → **`while.cond.type`**; guard type errors match guard lines; bad block → **`while.loop.block`** |
+| Dynamic condition | `cond = "i < 3"` then `while(cond, '#step')` |
+
+Example:
+
+```text
+#main
+  i = 0
+  while("i < 3", '#step')
+  OK
+
+#step
+  m.calc('i + 1') -> i
+  next
+```
+
+#### 1.4.5 `dowhile`
+
+`dowhile(conditionText, '#loop_body')` — same arguments as `while`. The body runs **once** before the first condition test; every later iteration tests at `next`.
+
+#### 1.4.6 `loop` (unconditional)
+
+`loop('#loop_body')` — one argument (block label). No condition. **`next`** always starts another iteration; **`return`** exits the loop; **`jump`** clears all loop frames.
+
+Use for event-style loops; prefer `while` / `dowhile` when the guard text is known.
 
 ### 1.2 Source units (`use`)
 
@@ -433,7 +473,10 @@ Payload interpretation is **opcode-specific** (see below). The compiler replaces
 | `OP_PANIC_RESET` | `0x11` | (none) |
 | `OP_PANIC_REASON` | `0x12` | bind var name NUL-terminated |
 | `OP_PANIC_LOC` | `0x14` | bind var name NUL-terminated |
-| `OP_NEXT` | `0x0F` | Empty — `for` / `foreach` continue |
+| `OP_NEXT` | `0x0F` | Empty — loop continue (`for` / `foreach` / `while` / `dowhile` / `loop`) |
+| `OP_WHILE` | `0x15` | `uint32` body IP + `u8 cond_is_var` + cond text `NUL` |
+| `OP_DOWHILE` | `0x16` | Same payload as `OP_WHILE` |
+| `OP_LOOP` | `0x17` | `uint32` body IP |
 | `OP_CALL_FUNCTION` | `0x10` | **`func:callVM 1`:** `u16` FFUN index + `u8` argc + `u8` global + callee return name **NUL** + formal param names each **NUL-terminated** (see [USER_FUNCTIONS.md](./USER_FUNCTIONS.md)) |
 
 Block directory **block id**: `0` for `#main`; other blocks use a stable hash of the label string.
@@ -493,8 +536,8 @@ Loads `.fb`, starts at `#main`, dispatches opcodes. **No full expression parser*
 | **Call** | Push return IP, jump to target block; clears “entered via jump” flag. |
 | **Call block** | Source line **`call block` *expr*** — *expr* is evaluated at run time to a **whole NUMBER** **block id** (see block directory); same call/return stack as **`call #…`**. PANIC: **`call.block.arg`**, **`call.block.id`**, **`call.block.notfound`**, **`call.block.limit`**. Details: [CALL_BLOCK.md](./CALL_BLOCK.md). |
 | **Jump** | Set IP to target block; **clear** active `for`/`foreach` frames; mark entry as via jump (no call frame). |
-| **Return** | Pop **call** frame first if any; else if inside `foreach` / `for` body: **exit the loop** (resume after the loop); else exit 0 (complete). |
-| **Next** | Pop **call** frame if any (like `return`); else if inside a loop body: **next iteration**; else complete (exit 0). |
+| **Return** | Pop **call** frame first if any; else if inside a loop body (`for` / `foreach` / `while` / `dowhile` / `loop`): **exit the loop**; else exit 0 (complete). |
+| **Next** | If inside a loop body: **next iteration** (re-check guard for `while` / `dowhile`); else pop **call** frame if any; else complete (exit 0). |
 | **Foreach** | Reads collection variable as comma-separated list; binds item var; enters loop block; `return` advances iterator. |
 | **PANIC** | Keyword in source emits `OP_PANIC`; jumps to handler block (handler may end with `OK`). |
 

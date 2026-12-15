@@ -12,6 +12,7 @@ char *flat_str_next(char **cursor, char delim);
 
 /* Split inner arg list at top-level commas (respects quotes and bracket depth). */
 int flat_str_split_three(char *inner, char **first, char **second, char **third);
+int flat_str_split_two(char *inner, char **first, char **second);
 
 /*
  * Bounded string join / assign-line builders (memcpy + length checks).

@@ -46,3 +46,4 @@ Malformed expressions with no comparison operator evaluate to **`false`** (`trul
 
 - Comparison rules and structural equality for LIST/OBJECT match [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) guard behavior.
 - `?` / `~` line modifiers do not apply; only the expression text is evaluated.
+- **`while` / `dowhile`** use the same guard-text interpreter at loop entry and at each `next` (see [SPECIFICATION.md](../SPECIFICATION.md) §1.4.4–1.4.5); they do **not** call `guard.truly` as a native at runtime.
