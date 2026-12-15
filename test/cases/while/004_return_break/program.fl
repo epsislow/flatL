@@ -1,0 +1,18 @@
+use native math with m
+
+#main
+  i = 0
+  while("i < 10", '#step')
+  io.outln('after')
+  OK
+
+#step
+  io.outln(i)
+  i == 1
+  return
+  m.calc('i + 1') -> i
+  next
+
+#or.#step.2
+  m.calc('i + 1') -> i
+  next

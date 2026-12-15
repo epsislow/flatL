@@ -196,6 +196,8 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     case FLAT_NATIVE_PANIC_EXT_ERR_CODE: return flat_native_panic_ext_err_code(ctx);
     case FLAT_NATIVE_PANIC_EXT_ERR_CODE2: return flat_native_panic_ext_err_code2(ctx);
     case FLAT_NATIVE_PANIC_EXT_ERR_SOURCE: return flat_native_panic_ext_err_source(ctx);
+    case FLAT_NATIVE_GUARD_TRULY: return flat_native_guard_truly(ctx);
+    case FLAT_NATIVE_GUARD_FALSELY: return flat_native_guard_falsely(ctx);
     case FLAT_NATIVE_IO_OUTLN:
         return flat_native_io_outln(ctx);
     case FLAT_NATIVE_IO_OUT:

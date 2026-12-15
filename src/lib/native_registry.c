@@ -596,6 +596,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("panic", "extErrCode", "panic.extErrCode()"),
     META_SIG("panic", "extErrCode2", "panic.extErrCode2()"),
     META_SIG("panic", "extErrSource", "panic.extErrSource()"),
+    META_SIG("guard", "truly", "guard.truly(expression)"),
+    META_SIG("guard", "falsely", "guard.falsely(expression)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -605,7 +607,8 @@ int flat_native_is_core_module(const char *mod) {
     return strcmp(mod, "io") == 0 || strcmp(mod, "json") == 0 || strcmp(mod, "str") == 0 ||
            strcmp(mod, FLAT_NATIVE_MODULE_DATE) == 0 || strcmp(mod, FLAT_NATIVE_MODULE_CLOCK) == 0 ||
            strcmp(mod, FLAT_NATIVE_MODULE_MEM) == 0 ||
-           strcmp(mod, FLAT_NATIVE_MODULE_FILE) == 0 || strcmp(mod, "panic") == 0;
+           strcmp(mod, FLAT_NATIVE_MODULE_FILE) == 0 || strcmp(mod, "panic") == 0 ||
+           strcmp(mod, "guard") == 0;
 }
 
 int flat_native_is_module_id(const char *mod) {
@@ -627,6 +630,7 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_MEM,
         FLAT_NATIVE_MODULE_FILE,
         "panic",
+        "guard",
         FLAT_NATIVE_MODULE_MATH_TRIG,
         FLAT_NATIVE_MODULE_MATH_STATS,
         FLAT_NATIVE_MODULE_MATH_MDIM,
@@ -718,6 +722,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_KEYTAG_PRUNE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_GUARD_TRULY && id <= (uint16_t)FLAT_NATIVE_GUARD_FALSELY) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {
         return 0;
     }

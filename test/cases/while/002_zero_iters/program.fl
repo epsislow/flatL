@@ -1,0 +1,9 @@
+#main
+  i = 5
+  while("i < 3", '#step')
+  io.outln('skipped')
+  OK
+
+#step
+  io.outln('body')
+  next

@@ -12,6 +12,7 @@ static const FlatModEntry BUILT_MODS[] = {
     {"io", 1},
     {"json", 1},
     {"str", 1},
+    {"guard", 1},
     {FLAT_NATIVE_MODULE_DATE, 1},
     {FLAT_NATIVE_MODULE_CLOCK, 1},
     {FLAT_NATIVE_MODULE_MEM, 1},

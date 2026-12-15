@@ -1,0 +1,13 @@
+use native math with m
+
+#main
+  i = 0
+  cond = "i < 2"
+  while(cond, '#step')
+  io.outln('ok')
+  OK
+
+#step
+  io.outln(i)
+  m.calc('i + 1') -> i
+  next

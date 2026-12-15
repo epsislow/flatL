@@ -1,0 +1,11 @@
+suite = "while"
+id = 2
+desc = "while skips body when condition false at entry"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "skipped"
+stdout_must_not_contain = "body"

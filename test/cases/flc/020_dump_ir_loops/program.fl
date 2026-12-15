@@ -1,0 +1,18 @@
+#main
+  for(2, i, '#f')
+  while("i < 5", '#w')
+  dowhile("i < 6", '#d')
+  loop('#l')
+  OK
+
+#f
+  next
+
+#w
+  next
+
+#d
+  next
+
+#l
+  return

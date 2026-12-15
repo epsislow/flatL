@@ -76,6 +76,12 @@ typedef struct {
     uint64_t continuation_token;
 } CallFrame;
 
+#define LOOP_KIND_FOREACH 0
+#define LOOP_KIND_FOR 1
+#define LOOP_KIND_WHILE 2
+#define LOOP_KIND_DOWHILE 3
+#define LOOP_KIND_PLAIN 4
+
 typedef struct {
     uint32_t resume_ip;
     uint32_t loop_block_ip;
@@ -83,8 +89,10 @@ typedef struct {
     int index;
     char item_var[FLAT_VAR_NAME_MAX + 1];
     uint32_t list_id;
-    int is_for;
+    int loop_kind;
     int list_retained;
+    char loop_cond[FGIR_MAX_LINE];
+    int loop_cond_is_var;
 } ForeachFrame;
 
 typedef struct {
@@ -1541,7 +1549,7 @@ static int setup_for(VmState *st, const FlatBytecode *bc, uint32_t *ip, const ch
     fr->resume_ip = resume_ip;
     fr->loop_block_ip = loop_ip;
     snprintf(fr->item_var, sizeof fr->item_var, "%s", item);
-    fr->is_for = 1;
+    fr->loop_kind = LOOP_KIND_FOR;
     fr->list_id = 0;
     fr->item_count = iters;
     fr->index = 0;
@@ -1561,6 +1569,187 @@ static void foreach_frame_end(VmState *st, ForeachFrame *fr) {
         flat_value_release(st->coll, st->pool, &lv);
         fr->list_retained = 0;
     }
+}
+
+/* 1 = guard true, 0 = false, -1 = error (panic_out set). */
+static int loop_cond_expr(VmState *st, const ForeachFrame *fr, char *expr, size_t expr_sz) {
+    int vi;
+
+    if (!fr->loop_cond_is_var) {
+        snprintf(expr, expr_sz, "%s", fr->loop_cond);
+        return 0;
+    }
+    vi = find_var(st, fr->loop_cond);
+    if (vi < 0) {
+        return -1;
+    }
+    if (st->vars[vi].val.tag == VAL_STR_INLINE) {
+        snprintf(expr, expr_sz, "%s", st->vars[vi].val.u.ins.bytes);
+        return 0;
+    }
+    if (st->vars[vi].val.tag == VAL_STR_REF) {
+        size_t len = 0;
+        const uint8_t *bp = flat_pool_read(st->pool, st->vars[vi].val.u.ref_id, &len);
+        if (!bp || len >= expr_sz) {
+            return -1;
+        }
+        memcpy(expr, bp, len);
+        expr[len] = '\0';
+        return 0;
+    }
+    return -1;
+}
+
+static int loop_eval_guard_frame(VmState *st, const ForeachFrame *fr, char *panic_out,
+                                 size_t panic_sz) {
+    char expr[FGIR_MAX_LINE];
+    char (*names)[64];
+    FlatValue *vals;
+    uint8_t *has_ty;
+    FlatSlotType *slot_ty;
+    int gi;
+    int grc;
+
+    if (loop_cond_expr(st, fr, expr, sizeof expr) != 0) {
+        if (panic_out && panic_sz > 0) {
+            snprintf(panic_out, panic_sz, "while.cond.type");
+        }
+        return -1;
+    }
+    if (expr[0] == '\0') {
+        if (panic_out && panic_sz > 0) {
+            snprintf(panic_out, panic_sz, "guard.eval.expr");
+        }
+        return -1;
+    }
+    names = calloc((size_t)st->var_count, 64);
+    vals = calloc((size_t)st->var_count, sizeof(FlatValue));
+    has_ty = calloc((size_t)st->var_count, sizeof *has_ty);
+    slot_ty = calloc((size_t)st->var_count, sizeof *slot_ty);
+    if ((!names || !vals || !has_ty || !slot_ty) && st->var_count > 0) {
+        free(names);
+        free(vals);
+        free(has_ty);
+        free(slot_ty);
+        if (panic_out && panic_sz > 0) {
+            snprintf(panic_out, panic_sz, "memory.alloc");
+        }
+        return -1;
+    }
+    var_names_table(st, names);
+    for (gi = 0; gi < st->var_count; gi++) {
+        vals[gi] = st->vars[gi].val;
+        if (st->vars[gi].has_slot_type) {
+            has_ty[gi] = 1;
+            slot_ty[gi] = st->vars[gi].slot_type;
+        } else {
+            flat_slot_type_clear(&slot_ty[gi]);
+        }
+    }
+    grc = flat_value_eval_guard(expr, vals, st->var_count, names, st->pool, st->coll, has_ty,
+                                slot_ty, panic_out, panic_sz);
+    free(names);
+    free(vals);
+    free(has_ty);
+    free(slot_ty);
+    if (grc < 0) {
+        if (panic_out && panic_sz > 0 && panic_out[0] == '\0') {
+            snprintf(panic_out, panic_sz, "type.compare.incompatible");
+        }
+        return -1;
+    }
+    return grc ? 1 : 0;
+}
+
+/* Returns: 1 = frame pushed or 0 iterations; 2 = routed to #panic.any; 0 = unhandled panic. */
+static int setup_cond_loop(VmState *st, const FlatBytecode *bc, uint32_t *ip, uint32_t resume_ip,
+                           const uint8_t *payload, size_t payload_size, int trace, int loop_kind) {
+    uint32_t loop_ip = 0;
+    int cond_is_var = 0;
+    const char *cond = "";
+    ForeachFrame *fr;
+
+    if (payload_size < 6) {
+        return 0;
+    }
+    memcpy(&loop_ip, payload, 4);
+    cond_is_var = payload[4] ? 1 : 0;
+    cond = (const char *)(payload + 5);
+    if (cond[0] == '\0' || loop_ip == 0) {
+        if (vm_jump_panic_any(st, bc, ip, "while.loop.block", trace) == 0) {
+            return 2;
+        }
+        return 0;
+    }
+    if (loop_kind == LOOP_KIND_WHILE) {
+        ForeachFrame scratch;
+        char panic[64];
+
+        memset(&scratch, 0, sizeof scratch);
+        snprintf(scratch.loop_cond, sizeof scratch.loop_cond, "%s", cond);
+        scratch.loop_cond_is_var = cond_is_var;
+        panic[0] = '\0';
+        {
+            int ev = loop_eval_guard_frame(st, &scratch, panic, sizeof panic);
+            if (ev < 0) {
+                if (vm_jump_panic_any(st, bc, ip, panic[0] ? panic : "while.cond.type", trace) ==
+                    0) {
+                    return 2;
+                }
+                return 0;
+            }
+            if (ev == 0) {
+                return 1;
+            }
+        }
+    }
+    if (st->loop_sp >= VM_MAX_FOREACH) {
+        return 0;
+    }
+    fr = &st->loops[st->loop_sp++];
+    fr->resume_ip = resume_ip;
+    fr->loop_block_ip = loop_ip;
+    fr->loop_kind = loop_kind;
+    fr->item_count = 0;
+    fr->index = 0;
+    fr->list_id = 0;
+    fr->list_retained = 0;
+    fr->item_var[0] = '\0';
+    snprintf(fr->loop_cond, sizeof fr->loop_cond, "%s", cond);
+    fr->loop_cond_is_var = cond_is_var;
+    return 1;
+}
+
+static int setup_plain_loop(VmState *st, const FlatBytecode *bc, uint32_t *ip, uint32_t resume_ip,
+                            const uint8_t *payload, size_t payload_size, int trace) {
+    uint32_t loop_ip = 0;
+    ForeachFrame *fr;
+
+    if (payload_size < 4) {
+        return 0;
+    }
+    memcpy(&loop_ip, payload, 4);
+    if (loop_ip == 0) {
+        if (vm_jump_panic_any(st, bc, ip, "loop.block", trace) == 0) {
+            return 2;
+        }
+        return 0;
+    }
+    if (st->loop_sp >= VM_MAX_FOREACH) {
+        return 0;
+    }
+    fr = &st->loops[st->loop_sp++];
+    fr->resume_ip = resume_ip;
+    fr->loop_block_ip = loop_ip;
+    fr->loop_kind = LOOP_KIND_PLAIN;
+    fr->item_count = 0;
+    fr->index = 0;
+    fr->list_id = 0;
+    fr->list_retained = 0;
+    fr->item_var[0] = '\0';
+    fr->loop_cond[0] = '\0';
+    fr->loop_cond_is_var = 0;
+    return 1;
 }
 
 /* Returns: 1 = frame pushed (maybe 0 items); 2 = routed to #panic.any; 0 = unhandled panic. */
@@ -1630,7 +1819,7 @@ static int setup_foreach(VmState *st, const FlatBytecode *bc, uint32_t *ip, cons
     fr->resume_ip = resume_ip;
     fr->loop_block_ip = loop_ip;
     snprintf(fr->item_var, sizeof fr->item_var, "%s", item);
-    fr->is_for = 0;
+    fr->loop_kind = LOOP_KIND_FOREACH;
     fr->list_id = cv.u.coll_id;
     fr->list_retained = 0;
     fr->item_count = 0;
@@ -1721,6 +1910,12 @@ static const char *opcode_name(uint8_t opcode) {
         return "FOREACH";
     case OP_FOR:
         return "FOR";
+    case OP_WHILE:
+        return "WHILE";
+    case OP_DOWHILE:
+        return "DOWHILE";
+    case OP_LOOP:
+        return "LOOP";
     case OP_OK:
         return "OK";
     case OP_FAIL:
@@ -2555,9 +2750,36 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
              * inside an OP_CALL block (call #worker with for in the body). */
             if (st.loop_sp > 0) {
                 ForeachFrame *fr = &st.loops[st.loop_sp - 1];
+                if (fr->loop_kind == LOOP_KIND_PLAIN) {
+                    ip = fr->loop_block_ip;
+                    continue;
+                }
+                if (fr->loop_kind == LOOP_KIND_WHILE || fr->loop_kind == LOOP_KIND_DOWHILE) {
+                    char panic[64];
+                    int ev;
+
+                    panic[0] = '\0';
+                    ev = loop_eval_guard_frame(&st, fr, panic, sizeof panic);
+                    if (ev < 0) {
+                        if (vm_jump_panic_any(&st, bc, &ip, panic[0] ? panic : "while.cond.type",
+                                              trace) != 0) {
+                            return vm_finish(&st, (char *)guard_names, guard_vals, 1,
+                                             FLAT_TERM_PANIC, opts);
+                        }
+                        continue;
+                    }
+                    if (ev > 0) {
+                        ip = fr->loop_block_ip;
+                        continue;
+                    }
+                    foreach_frame_end(&st, fr);
+                    st.loop_sp--;
+                    ip = fr->resume_ip;
+                    continue;
+                }
                 fr->index++;
                 if (fr->index < fr->item_count) {
-                    if (fr->is_for) {
+                    if (fr->loop_kind == LOOP_KIND_FOR) {
                         set_var_from_number(&st, fr->item_var, (double)fr->index);
                     } else {
                         FlatValue el;
@@ -2934,6 +3156,65 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
                 continue;
             }
             if (st.loop_sp > 0 && st.loops[st.loop_sp - 1].item_count > 0) {
+                ip = st.loops[st.loop_sp - 1].loop_block_ip;
+            } else {
+                ip += 2u + payload_size;
+            }
+            continue;
+        }
+        case OP_WHILE: {
+            uint32_t target = 0;
+            int sr;
+
+            memcpy(&target, payload, 4);
+            (void)target;
+            sr = setup_cond_loop(&st, bc, &ip, ip + 2u + payload_size, payload, payload_size, trace,
+                                 LOOP_KIND_WHILE);
+            if (sr == 0) {
+                return vm_finish(&st, (char *)guard_names, guard_vals, 1, FLAT_TERM_PANIC, opts);
+            }
+            if (sr == 2) {
+                continue;
+            }
+            if (st.loop_sp > 0 && (st.loops[st.loop_sp - 1].loop_kind == LOOP_KIND_WHILE ||
+                                   st.loops[st.loop_sp - 1].loop_kind == LOOP_KIND_DOWHILE ||
+                                   st.loops[st.loop_sp - 1].loop_kind == LOOP_KIND_PLAIN)) {
+                ip = st.loops[st.loop_sp - 1].loop_block_ip;
+            } else {
+                ip += 2u + payload_size;
+            }
+            continue;
+        }
+        case OP_DOWHILE: {
+            int sr;
+
+            sr = setup_cond_loop(&st, bc, &ip, ip + 2u + payload_size, payload, payload_size, trace,
+                                 LOOP_KIND_DOWHILE);
+            if (sr == 0) {
+                return vm_finish(&st, (char *)guard_names, guard_vals, 1, FLAT_TERM_PANIC, opts);
+            }
+            if (sr == 2) {
+                continue;
+            }
+            if (st.loop_sp > 0) {
+                ip = st.loops[st.loop_sp - 1].loop_block_ip;
+            } else {
+                ip += 2u + payload_size;
+            }
+            continue;
+        }
+        case OP_LOOP: {
+            int sr;
+
+            sr = setup_plain_loop(&st, bc, &ip, ip + 2u + payload_size, payload, payload_size,
+                                  trace);
+            if (sr == 0) {
+                return vm_finish(&st, (char *)guard_names, guard_vals, 1, FLAT_TERM_PANIC, opts);
+            }
+            if (sr == 2) {
+                continue;
+            }
+            if (st.loop_sp > 0) {
                 ip = st.loops[st.loop_sp - 1].loop_block_ip;
             } else {
                 ip += 2u + payload_size;

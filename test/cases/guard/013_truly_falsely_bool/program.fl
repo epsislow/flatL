@@ -1,0 +1,12 @@
+#main
+  status = 'ready'
+  guard.truly("status == 'ready'") -> isReady
+  isReady == true
+  status = 'other'
+  guard.truly("status == 'ready'") -> isReady
+  isReady == false
+  guard.truly('status == "ready"') -> again
+  again == false
+  guard.falsely("status == 'ready'") -> isNotReady
+  isNotReady == true
+  OK

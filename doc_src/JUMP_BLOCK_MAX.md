@@ -40,7 +40,7 @@ Only **`jump #block`** (compiled `OP_JUMP` to that block):
 - Each such transfer increments the counter for the **target** block **before** entry.
 - Entries **1…N** succeed; attempt **N+1** triggers PANIC **`jump.block.reached.max`** (you do not enter the block).
 
-**Not counted:** `call #block`, `next` / `for` / `foreach` body entry, `#or` handler entry, `return`, initial `#main` start.
+**Not counted:** `call #block`, `next` / `for` / `foreach` / `while` / `dowhile` / `loop` body entry, `#or` handler entry, `return`, initial `#main` start.
 
 Counters live for one `flvm` run and are not reset by `panicReset()` or recovered `#panic` handlers.
 

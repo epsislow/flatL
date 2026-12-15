@@ -48,6 +48,9 @@ typedef enum {
     FGIR_CALL_BLOCK,
     FGIR_FOREACH,
     FGIR_FOR,
+    FGIR_WHILE,
+    FGIR_DOWHILE,
+    FGIR_LOOP,
     FGIR_RAISE_PANIC,
     FGIR_IO,
     FGIR_FREE,
@@ -76,6 +79,8 @@ typedef struct {
     char foreach_item[64];
     char foreach_block[FGIR_MAX_LABEL];
     char for_limit[64];
+    char loop_cond[FGIR_MAX_LINE];
+    uint8_t loop_cond_is_var;
     char line_label[64];
     char func_name[FGIR_MAX_FUNC_NAME];
     char func_args[FGIR_MAX_LINE];

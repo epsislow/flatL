@@ -1,0 +1,11 @@
+suite = "flc"
+id = 20
+desc = "flc --dump-ir labels loop instruction kinds"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "[FOR]"
+stdout_contains = "[WHILE]"
+stdout_contains = "[DOWHILE]"
+stdout_contains = "[LOOP]"

@@ -24,7 +24,10 @@ typedef enum {
     OP_PANIC_RESET   = 0x11,
     OP_PANIC_REASON  = 0x12, /* bind var name NUL-terminated */
     OP_FREEZE        = 0x13, /* var name\\0 — slot_frozen on VCX */
-    OP_PANIC_LOC     = 0x14  /* bind var name NUL-terminated */
+    OP_PANIC_LOC     = 0x14, /* bind var name NUL-terminated */
+    OP_WHILE         = 0x15, /* uint32 body ip + u8 cond_is_var + cond text NUL */
+    OP_DOWHILE       = 0x16, /* same payload as OP_WHILE */
+    OP_LOOP          = 0x17  /* uint32 body ip */
 } OpCode;
 
 #define FLAT_PANIC_LOC_MAX 96

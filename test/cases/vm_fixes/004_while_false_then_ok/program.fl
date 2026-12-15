@@ -1,0 +1,9 @@
+#main
+  i = 9
+  while("i < 3", '#step')
+  io.outln('once')
+  OK
+
+#step
+  io.outln('body')
+  next
