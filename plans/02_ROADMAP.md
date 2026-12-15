@@ -3422,3 +3422,15 @@ timing, verify index consistency and equal final data, and report repeated
 measurements (median and P95). Keep durability defaults unchanged and avoid
 combining autocommit writes into larger transactions. This stage measures the
 per-handle option introduced in Stage997; it does not change cache semantics.
+
+## Stage998 — DBLM Catalog Cache Performance Comparison
+
+Compare the per-handle `indexCache: 0` and `indexCache: 1` policies introduced
+in Stage997 using identical 500,000-record fixtures and 25,000 individual
+autocommit updates. Keep fixture creation and secondary-index construction
+outside the timed update interval. Preserve LMDB's default durability and
+individual autocommit semantics; do not use `noSync` or grouped update
+transactions. Run warm-ups and repeated alternating samples, reporting median
+and nearest-rank P95. Each sample must verify identical expected final
+populations and `dblm.indexCheck()` integrity (zero missing/orphan entries).
+See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).

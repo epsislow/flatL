@@ -231,3 +231,52 @@ FLAT_DBLM_SCALE_ROWS=500000 FLAT_DBLM_SCALE_UPDATE_ROWS=25000 bin/run_tests 'per
 Compare #46 before/after Stage982 on the same machine and row/update counts.
 Cases #42 and #45 remain useful regression benchmarks, but their READY JSON
 index requires the old value and therefore does not exercise this optimization.
+
+### DBLM per-handle catalog-cache comparison (Stage998)
+
+Case **047** (`perf[47]`) compares `indexCache: 0` and `indexCache: 1` on
+identical fresh LMDB fixtures. Defaults are 500,000 initial records, 25,000
+individual autocommit updates, one warm-up per mode, and five measured rounds
+per mode. Fixture insertion is performed in one setup transaction and index
+construction is outside the timed interval; every measured update is an
+individual `dblm.set(db, ...)` autocommit with the default LMDB durability
+settings. No `noSync` or grouped update transactions are used.
+
+Each sample checks the final indexed populations and runs `dblm.indexCheck()`
+to require a valid index with zero missing/orphan entries. The script alternates
+mode execution order between rounds and reports median, nearest-rank P95,
+minimum, and maximum update time in microseconds. Timings are informational;
+there are no machine-dependent pass/fail thresholds.
+
+Run the full requested workload:
+
+```sh
+bin/run_tests 'perf[47]' --categ=perf -v -e
+```
+
+Or invoke the script directly:
+
+```sh
+sh test/bench/dblm_index_cache_compare.sh .
+```
+
+Override the workload for a quick smoke test or a different device profile:
+
+```sh
+FLAT_DBLM_INDEX_CACHE_ROWS=2000 \
+FLAT_DBLM_INDEX_CACHE_UPDATES=100 \
+FLAT_DBLM_INDEX_CACHE_ROUNDS=3 \
+FLAT_DBLM_INDEX_CACHE_WARMUPS=0 \
+FLAT_DBLM_INDEX_CACHE_MAP_SIZE=268435456 \
+  sh test/bench/dblm_index_cache_compare.sh .
+```
+
+Environment variables:
+- `FLAT_DBLM_INDEX_CACHE_ROWS` (default `500000`)
+- `FLAT_DBLM_INDEX_CACHE_UPDATES` (default `25000`, must not exceed rows)
+- `FLAT_DBLM_INDEX_CACHE_ROUNDS` (default `5`, minimum `3`)
+- `FLAT_DBLM_INDEX_CACHE_WARMUPS` (default `1`)
+- `FLAT_DBLM_INDEX_CACHE_MAP_SIZE` (default `2147483648` bytes)
+
+The benchmark isolates the per-handle global catalog-cache policy introduced
+in Stage997. It does not measure explicit-transaction Stage897 cache behavior.

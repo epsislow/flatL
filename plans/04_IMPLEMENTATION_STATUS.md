@@ -6681,3 +6681,29 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - No LMDB persistence format, durability, transaction batching, index schema,
   or query semantics changed. See
   [Stage997 plan](stage997-dblm-per-handle-index-cache-option.md).
+
+## DBLM per-handle catalog-cache performance comparison — Stage998 (2026-12-15)
+
+- Added `test/bench/dblm_index_cache_compare.sh` and `perf[47]`.
+- Default workload: 500,000 fixture records and 25,000 individual autocommit
+  updates for each cache policy. The fixture is populated in a setup
+  transaction; the READY secondary index is built before timing. Each update
+  uses its own `dblm.set(db, ...)` autocommit.
+- Compares `indexCache: 0` and `indexCache: 1` on fresh, equivalent databases.
+  The two modes are alternated between measured rounds. Defaults are one
+  warm-up per mode and five measured rounds per mode.
+- Reports median, nearest-rank P95, minimum, and maximum update elapsed
+  microseconds. No machine-dependent timing thresholds are asserted.
+- Each sample verifies the READY index with `dblm.indexCheck()`, zero missing
+  and orphan entries, and exact expected indexed populations for ready and
+  updated records.
+- Added environment overrides for row count, update count, rounds, warm-ups,
+  and LMDB map size. The benchmark does not include Stage897 explicit
+  transaction-cache performance.
+- Validation on the assistant host: shell syntax check passed; reduced
+  2,000-record / 100-update profile passed all six measured samples (three per
+  mode), with index integrity and population checks passing in every sample.
+  The full 500,000 / 25,000 workload has not yet been run on Termux.
+- No DBLM runtime code, LMDB durability settings, persistent formats, or
+  transaction semantics changed in Stage998.
+- See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).
