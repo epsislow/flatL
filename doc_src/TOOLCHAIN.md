@@ -447,7 +447,7 @@ bin/run_tests flvm[229] -c   # force fresh native test launcher / C objects
 bin/run_tests flvm[229] -b -c # force both FB and native C rebuilds
 ```
 
-`-o` / `--outlive` forwards child stdout/stderr as it arrives while retaining the captured output used by assertions. Without this option, the existing buffered behavior is unchanged.
+`-o` / `--outlive` forwards child stdout/stderr as it arrives for cases that set **`outlive = true`** in `case.toml` (other cases keep buffered capture even when `-o` is passed). On POSIX the runner uses a pseudo-TTY so line-oriented output is not block-buffered on a pipe. Captured output used by assertions is still retained (tail buffer). Without `-o`, `show_output = true` replays captured output after the case as before.
 
 Progress prints `;` for the first successful test in each selected suite, then `.` for subsequent successful tests; `F` marks failures and `s` marks skips. The first-success marker makes suite boundaries visible in compact output. Successful-test markers alternate green/cyan by suite: the first selected suite is green, the next cyan, then green/cyan in turn. This also applies without `-e`, even though suite headings are only shown with `-e`. ANSI colors are enabled only when stdout is a terminal; they are disabled when `NO_COLOR` is set or `TERM=dumb`. After every **N** progress characters (see **`-w` / `--progress-width`**, default **40**) a line ends with **`(run/total)`**, same idea as `sside`’s `node/run_tests.js`.
 

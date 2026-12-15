@@ -10,13 +10,15 @@ capture-and-assert behavior.
 - `-o`
 - `--outlive`
 
-Both enable live forwarding of child stdout and stderr. The option is opt-in;
-without it, output remains buffered and displayed according to `show_output`.
+Both enable live forwarding of child stdout and stderr when the case sets
+**`outlive = true`** in `case.toml`. The CLI flag is opt-in; per-case `outlive`
+limits which tests stream (and use a PTY on POSIX).
 
 ## Implementation
 
-- Carry the option through `FlatCaseRunOptions`.
-- POSIX `popen()` capture forwards each read chunk to runner stdout and flushes.
+- Carry the option through `FlatCaseRunOptions` (`live_output = CLI -o && case outlive`).
+- POSIX live capture uses `forkpty()`; pipe/`popen()` remains for non-live runs.
+- Live `popen()` reads use `_IONBF` and forward each chunk to runner stdout with flush.
 - Windows `CreateProcess` pipe capture does the same.
 - Continue retaining the existing bounded output tail for output assertions and
   error reporting.

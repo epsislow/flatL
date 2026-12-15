@@ -238,6 +238,7 @@ PORT_SRC = src/port/flat_port_win.c
 else
 EXEEXT =
 PORT_SRC = src/port/flat_port_posix.c
+LDFLAGS += -lutil
 endif
 
 # Optional native UIWeb backend. The default build remains C-only and links

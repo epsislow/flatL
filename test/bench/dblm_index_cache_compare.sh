@@ -102,7 +102,7 @@ run_one() {
   (
     cd "$work"
     FLAT_NATIVE_PATH="$ROOT/bin" "$ROOT/bin/flvm" "$TMP/cache-$mode.fb"
-  ) > "$work/out" 2> "$work/err" &
+  ) 2> "$work/err" | tee "$work/out" &
   runner_pid=$!
   elapsed_wait=0
   while kill -0 "$runner_pid" 2>/dev/null; do
@@ -123,7 +123,7 @@ run_one() {
     cat "$work/err" >&2
     exit "$run_status"
   fi
-  cat "$work/out"
+  # out already streamed via tee; keep the file for parsing below
   [ ! -s "$work/err" ] || { cat "$work/err" >&2; exit 1; }
   elapsed=$(sed -n 's/^DBLM-INDEX-CACHE|.*|elapsed_us=//p' "$work/out" | tail -n 1)
   verify=$(grep '^DBLM-INDEX-CACHE-VERIFY|' "$work/out" || true)

@@ -42,6 +42,7 @@ typedef struct {
     char stdout_must_not_contain[FLAT_CASE_MAX_DESC];
     char stderr_contains[FLAT_CASE_MAX_DESC];
     int show_output; /* print captured command output after this case */
+    int outlive;     /* with run_tests -o: stream child output live (PTY on POSIX) */
     int http_mock_enabled; /* [http.mock] fixture in this case.toml */
     /* Required built modules (from mods= in case.toml); empty = no requirement. */
     char mods[FLAT_CASE_MAX_MODS][FLAT_CASE_MOD_LEN];

@@ -12,7 +12,7 @@ int main(void) {
     int code = 0;
     char output[128];
     int rc = flat_port_shell_capture("exec kill -SEGV $$", &code, output,
-                                     (int)sizeof output);
+                                     (int)sizeof output, 0);
     if (rc != 0) {
         fprintf(stderr, "shell capture failed: %d\n", rc);
         return 1;

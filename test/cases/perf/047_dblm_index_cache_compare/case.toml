@@ -7,3 +7,4 @@ cmd = "sh {root}/test/bench/dblm_index_cache_compare.sh {root}"
 expect_exit = 0
 stdout_contains = "DBLM-INDEX-CACHE-DONE|correctness=PASS"
 show_output = true
+outlive = true

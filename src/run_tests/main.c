@@ -82,7 +82,7 @@ static void print_help(const char *prog) {
            DEFAULT_PROGRESS_WIDTH);
     printf("  -b                         bypass test FlatL bytecode cache for selected cases\n");
     printf("  -c                         bypass native C object/launcher cache for selected cases\n");
-    printf("  -o, --outlive              stream child output while each case is running\n");
+    printf("  -o, --outlive              stream output live for cases with outlive=true in case.toml\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
@@ -705,6 +705,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     g_color_enabled = progress_detect_color();
+    if (live_output) {
+        flat_port_stdio_setup();
+        (void)setvbuf(stdout, NULL, _IOLBF, 0);
+        (void)setvbuf(stderr, NULL, _IOLBF, 0);
+    }
     if (help) {
         print_help(argv[0]);
         filters_free(&filters);
@@ -737,7 +742,6 @@ int main(int argc, char **argv) {
     run_opts.inject_tool_time = each && show_time;
     run_opts.no_fb_cache = no_fb_cache;
     run_opts.no_cc_cache = no_cc_cache;
-    run_opts.live_output = live_output;
     run_opts.captured_output = captured_output;
     run_opts.captured_output_size = sizeof captured_output;
 
@@ -824,6 +828,7 @@ int main(int argc, char **argv) {
             }
 
             captured_output[0] = '\0';
+            run_opts.live_output = live_output && c->outlive;
             {
                 int run_rc =
                     flat_case_run_ex(c, repo, use_flatl, &run_opts, &timing, err, sizeof err);
@@ -858,7 +863,7 @@ int main(int argc, char **argv) {
             } else {
                 progress_on_result(&progress, ok, c, verbose, each, 0, use_flatl, NULL, err);
             }
-            if (!live_output && c->show_output && captured_output[0] != '\0') {
+            if (!run_opts.live_output && c->show_output && captured_output[0] != '\0') {
                 size_t output_len = strlen(captured_output);
                 printf("%s", captured_output);
                 if (output_len > 0 && captured_output[output_len - 1] != '\n') {

@@ -173,6 +173,8 @@ static void apply_kv(FlatCase *c, const char *key, char *val) {
         c->stderr_contains[sizeof c->stderr_contains - 1] = '\0';
     } else if (strcmp(key, "show_output") == 0) {
         c->show_output = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
+    } else if (strcmp(key, "outlive") == 0) {
+        c->outlive = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
     } else if (strcmp(key, "mods") == 0) {
         char *p = val;
         while (*p && c->mods_count < FLAT_CASE_MAX_MODS) {
