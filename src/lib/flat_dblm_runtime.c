@@ -5668,6 +5668,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     FlatDblmIndexDef def;
     int explicit_txn = 0, rc;
     unsigned int flags = 0;
+    size_t max_key_size = 0;
     uint64_t diag_started = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out) memset(out, 0, sizeof(*out));
@@ -5704,6 +5705,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if (rc != 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_missing"); goto fail; }
     rc = mdb_dbi_flags(txn, index_dbi, &flags);
     if (rc != 0) goto fail;
+    max_key_size = (size_t)mdb_env_get_maxkeysize(global->env);
     if (!def.unique && !(flags & MDB_DUPSORT)) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.index.dbi_flags");
         goto fail_no_lmdb;
@@ -5725,7 +5727,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                     dblm_lock(); global->diag_indexcheck_extracts++; global->diag_indexcheck_primary_records++; dblm_unlock();
                 }
                 int er = dblm_index_extract(&def, pv.mv_data, pv.mv_size,
-                                            (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+                                            max_key_size, &extracted);
                 if (er < 0) {
                     if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
                         snprintf(err, err_sz, "dblm.index.value_too_long");
@@ -5737,15 +5739,25 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                 int found = 0, irc;
                 out->expected_entries++;
                 ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei];
-                irc = mdb_cursor_get(index, &ik, &iv, MDB_SET);
-                if (irc == 0) {
-                    if (def.unique) found = iv.mv_size == pk.mv_size && memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0;
-                    else do {
-                        if (iv.mv_size == pk.mv_size && memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0) { found = 1; break; }
-                        irc = mdb_cursor_get(index, &ik, &iv, MDB_NEXT_DUP);
-                    } while (irc == 0);
-                    if (!def.unique && irc != MDB_NOTFOUND && irc != 0) { dblm_index_keys_free(&extracted); rc = irc; goto fail; }
-                } else if (irc != MDB_NOTFOUND) { dblm_index_keys_free(&extracted); rc = irc; goto fail; }
+                if (def.unique) {
+                    irc = mdb_cursor_get(index, &ik, &iv, MDB_SET);
+                    if (irc == 0)
+                        found = iv.mv_size == pk.mv_size &&
+                                memcmp(iv.mv_data, pk.mv_data, pk.mv_size) == 0;
+                    else if (irc != MDB_NOTFOUND) {
+                        dblm_index_keys_free(&extracted); rc = irc; goto fail;
+                    }
+                } else {
+                    /* DUPSORT permits an exact key+primary-key seek. Avoid
+                     * MDB_SET followed by a duplicate scan for every posting. */
+                    iv.mv_data = pk.mv_data;
+                    iv.mv_size = pk.mv_size;
+                    irc = mdb_cursor_get(index, &ik, &iv, MDB_GET_BOTH);
+                    if (irc == 0) found = 1;
+                    else if (irc != MDB_NOTFOUND) {
+                        dblm_index_keys_free(&extracted); rc = irc; goto fail;
+                    }
+                }
                 if (!found) out->missing_entries++;
             }
             dblm_index_keys_free(&extracted);
@@ -5765,7 +5777,9 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         }
         primary_value.mv_data = NULL; primary_value.mv_size = 0;
         {
-            int prc = mdb_get(txn, global->dbi, &iv, &primary_value);
+            int prc;
+            MDB_val primary_key = iv;
+            prc = mdb_cursor_get(primary, &primary_key, &primary_value, MDB_SET);
             if (prc == MDB_NOTFOUND) out->orphan_entries++;
             else if (prc != 0) { rc = prc; goto fail; }
             else {
@@ -5774,7 +5788,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                         dblm_lock(); global->diag_indexcheck_extracts++; dblm_unlock();
                     }
                     int er = dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size,
-                                                (size_t)mdb_env_get_maxkeysize(global->env), &expected);
+                                                max_key_size, &expected);
                     if (er < 0) {
                         if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
                             snprintf(err, err_sz, "dblm.index.value_too_long");

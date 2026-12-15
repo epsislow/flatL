@@ -1,3 +1,9 @@
+## Stage1005 — DBLM indexCheck Performance Optimization
+
+Optimize avoidable LMDB cursor operations in `dblm.indexCheck()` while retaining both integrity passes, the single-snapshot contract, and unique/non-unique semantics. Use exact `MDB_GET_BOTH` lookup for non-unique duplicate indexes, reuse the primary cursor for reverse primary-key lookups, and hoist the environment max-key-size query. See [1005_DBLM_INDEXCHECK_PERFORMANCE.md](1005_DBLM_INDEXCHECK_PERFORMANCE.md). Runtime validation is pending.
+
+---
+
 ## Stage1004 — DBLM Performance Diagnostics
 
 Add opt-in measurements for rebuild metadata reads, DBI registry scans, catalog-cache loads/copies, and `dblm.indexCheck`, plus perf case #48. This is a measurement-only stage: no changes to index/cache algorithms, transaction behavior, durability, or persisted formats. See [1004_DBLM_PERFORMANCE_DIAGNOSTICS.md](1004_DBLM_PERFORMANCE_DIAGNOSTICS.md). Diagnostics are enabled with `FLAT_DBLM_PERF_DIAG=1` and disabled by default.

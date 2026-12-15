@@ -1,3 +1,17 @@
+## DBLM indexCheck Performance Optimization — Stage1005
+
+- Replaced non-unique expected-posting lookup (`MDB_SET` + duplicate scan)
+  with exact `MDB_GET_BOTH` lookup for the `(index key, primary key)` pair.
+- Reused the existing primary cursor for second-pass primary-key lookups
+  instead of issuing a separate `mdb_get()` per stored posting.
+- Hoisted `mdb_env_get_maxkeysize()` out of the per-record loops.
+- Kept both integrity passes and the same LMDB snapshot; unique-index lookup
+  retains its existing `MDB_SET` plus value comparison.
+- Runtime validation pending; see
+  [1005_DBLM_INDEXCHECK_PERFORMANCE.md](1005_DBLM_INDEXCHECK_PERFORMANCE.md).
+
+---
+
 ## DBLM Performance Diagnostics — Stage1004
 
 - Added opt-in per-environment counters and monotonic timing for rebuild metadata

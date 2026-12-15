@@ -1,3 +1,5 @@
+**Stage1005 — DBLM indexCheck Performance Optimization:** reduces repeated LMDB cursor work by using exact `MDB_GET_BOTH` posting lookup for non-unique indexes, reusing the primary cursor for reverse lookups, and hoisting max-key-size lookup. Both integrity passes and snapshot semantics remain. Details: [1005_DBLM_INDEXCHECK_PERFORMANCE.md](1005_DBLM_INDEXCHECK_PERFORMANCE.md). Runtime validation pending.
+
 **Stage1004 — DBLM Performance Diagnostics:** adds opt-in process-local counters and timing for rebuild metadata reads, DBI registry lookups, catalog-cache activity/copy volume, and `dblm.indexCheck`; emits `DBLM-PERF-DIAG` records on final close. Perf case #48 exercises the diagnostic path. Details: [1004_DBLM_PERFORMANCE_DIAGNOSTICS.md](1004_DBLM_PERFORMANCE_DIAGNOSTICS.md). Diagnostics are disabled by default and add overhead when enabled.
 
 # FlatL — Task Runtime & Channels plans
