@@ -545,3 +545,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1001 — DBLM benchmark warm-up statistics correction](stage1001-dblm-benchmark-warmup-stats.md): excludes warm-up runs from the median/P95/min/max sample set while retaining their execution and visible output.
 - [Stage1002 — DBLM index-cache catalog-size benchmark](stage1002-dblm-index-cache-catalog-scale.md): parameterizes `perf[47]` for 1–32 READY index definitions while updating only the indexed `state` field and preserving unchanged values in all additional indexes.
 - [Stage1003 — DBLM index-cache benchmark payload chunking](stage1003-dblm-index-cache-benchmark-payload-chunking.md): assembles fixture JSON from short runtime string fragments so 16- and 32-index generated sources stay within compiler payload and line-length limits.
+
+- [Stage1006 — DBLM indexCheck Diagnostics](1006_DBLM_INDEXCHECK_DIAGNOSTICS.md): isolate pre/post indexCheck timings and report cursor-operation counts in perf[49].

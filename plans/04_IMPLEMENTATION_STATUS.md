@@ -6823,3 +6823,8 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - No runtime or LMDB behavior changes. Actual 16/32-index Native compilation
   remains to be confirmed on the user's PC/WSL build.
 - See [Stage1003 plan](stage1003-dblm-index-cache-benchmark-payload-chunking.md).
+
+
+## Stage1006 — DBLM indexCheck Diagnostics
+
+Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT inside indexCheck; extended DBLM-PERF-DIAG output; added perf[49] wrapper and case. Runtime validation is pending user execution via `bin/run_tests 'perf[49]' --categ=perf -v -e -o`.

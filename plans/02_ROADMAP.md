@@ -3514,3 +3514,8 @@ benchmark variants remain within FlatL compiler payload and source-line limits.
 The record contents and update workload are unchanged. Benchmark-only; no DBLM
 runtime changes. See
 [Stage1003 plan](stage1003-dblm-index-cache-benchmark-payload-chunking.md).
+
+
+## Stage1006 — DBLM indexCheck Diagnostics
+
+Add opt-in MDB_GET_BOTH, MDB_SET, and MDB_NEXT counters inside indexCheck and a dedicated perf[49] run that reports pre/post indexCheck phase timings for both indexCache modes. No algorithm or persistence changes.

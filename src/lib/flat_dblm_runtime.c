@@ -100,6 +100,7 @@ typedef struct FlatDblmGlobalEnv {
     uint64_t diag_catalog_copy_bytes, diag_catalog_defs;
     uint64_t diag_indexcheck_calls, diag_indexcheck_primary_records, diag_indexcheck_postings;
     uint64_t diag_indexcheck_extracts, diag_indexcheck_elapsed_ns;
+    uint64_t diag_indexcheck_get_both, diag_indexcheck_set, diag_indexcheck_next;
     int state; /* 0 empty, 1 opening, 2 ready, 3 closing */
     int writer_active;
     int dbi_publish_active;
@@ -972,7 +973,7 @@ static void dblm_release_global_ref(int global_index) {
             "DBLM-PERF-DIAG|path=%s|rebuild_meta_calls=%llu|found=%llu|missing=%llu|rebuild_meta_ns=%llu"
             "|registry_lookups=%llu|registry_entries_in_list=%llu|registry_scan_ns=%llu"
             "|catalog_loads=%llu|catalog_cache_requests=%llu|catalog_meta_reads=%llu|catalog_defs=%llu|catalog_copy_bytes=%llu"
-            "|indexcheck_calls=%llu|indexcheck_primary_records=%llu|indexcheck_postings=%llu|indexcheck_extracts=%llu|indexcheck_ns=%llu\n",
+            "|indexcheck_calls=%llu|indexcheck_primary_records=%llu|indexcheck_postings=%llu|indexcheck_extracts=%llu|indexcheck_ns=%llu|indexcheck_get_both=%llu|indexcheck_set=%llu|indexcheck_next=%llu\n",
             g->path,
             (unsigned long long)g->diag_rebuild_meta_calls,
             (unsigned long long)g->diag_rebuild_meta_found,
@@ -990,7 +991,10 @@ static void dblm_release_global_ref(int global_index) {
             (unsigned long long)g->diag_indexcheck_primary_records,
             (unsigned long long)g->diag_indexcheck_postings,
             (unsigned long long)g->diag_indexcheck_extracts,
-            (unsigned long long)g->diag_indexcheck_elapsed_ns);
+            (unsigned long long)g->diag_indexcheck_elapsed_ns,
+            (unsigned long long)g->diag_indexcheck_get_both,
+            (unsigned long long)g->diag_indexcheck_set,
+            (unsigned long long)g->diag_indexcheck_next);
     }
     /* The decoded catalog cache is process-local and independent of LMDB DBI
      * handles. Remove this environment identity before its slot can be reused. */
@@ -5740,6 +5744,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                 out->expected_entries++;
                 ik.mv_data = extracted.keys[ei]; ik.mv_size = extracted.lens[ei];
                 if (def.unique) {
+                    if (global->perf_diag_enabled) { dblm_lock(); global->diag_indexcheck_set++; dblm_unlock(); }
                     irc = mdb_cursor_get(index, &ik, &iv, MDB_SET);
                     if (irc == 0)
                         found = iv.mv_size == pk.mv_size &&
@@ -5752,6 +5757,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                      * MDB_SET followed by a duplicate scan for every posting. */
                     iv.mv_data = pk.mv_data;
                     iv.mv_size = pk.mv_size;
+                    if (global->perf_diag_enabled) { dblm_lock(); global->diag_indexcheck_get_both++; dblm_unlock(); }
                     irc = mdb_cursor_get(index, &ik, &iv, MDB_GET_BOTH);
                     if (irc == 0) found = 1;
                     else if (irc != MDB_NOTFOUND) {
@@ -5762,6 +5768,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
             }
             dblm_index_keys_free(&extracted);
         }
+        if (global->perf_diag_enabled) { dblm_lock(); global->diag_indexcheck_next++; dblm_unlock(); }
         rc = mdb_cursor_get(primary, &pk, &pv, MDB_NEXT);
     }
     if (rc != MDB_NOTFOUND) goto fail;
@@ -5779,6 +5786,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         {
             int prc;
             MDB_val primary_key = iv;
+            if (global->perf_diag_enabled) { dblm_lock(); global->diag_indexcheck_set++; dblm_unlock(); }
             prc = mdb_cursor_get(primary, &primary_key, &primary_value, MDB_SET);
             if (prc == MDB_NOTFOUND) out->orphan_entries++;
             else if (prc != 0) { rc = prc; goto fail; }
@@ -5802,6 +5810,7 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                 dblm_index_keys_free(&expected);
             }
         }
+        if (global->perf_diag_enabled) { dblm_lock(); global->diag_indexcheck_next++; dblm_unlock(); }
         rc = mdb_cursor_get(index, &ik, &iv, MDB_NEXT);
     }
     if (rc != MDB_NOTFOUND) goto fail;

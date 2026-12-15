@@ -1,0 +1,10 @@
+suite = "perf"
+id = 49
+categ = "perf"
+desc = "Measure indexCheck phases and LMDB cursor operations with both index-cache modes"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_indexcheck_diagnostics.sh {root}"
+expect_exit = 0
+stdout_contains = "indexcheck_get_both="
+show_output = true
+outlive = true
