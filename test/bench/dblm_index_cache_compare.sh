@@ -1,8 +1,8 @@
 #!/bin/sh
-# Stage1001: exclude warm-up runs from DBLM index-cache benchmark statistics.
+# Stage1002: scale DBLM index-cache benchmark across catalog sizes.
 # Usage: FLAT_DBLM_INDEX_CACHE_ROWS=500000 FLAT_DBLM_INDEX_CACHE_UPDATES=25000 \
-#        FLAT_DBLM_INDEX_CACHE_ROUNDS=5 FLAT_DBLM_INDEX_CACHE_WARMUPS=1 \
-#        FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS=30 \
+#        FLAT_DBLM_INDEX_CACHE_INDEXES=8 FLAT_DBLM_INDEX_CACHE_ROUNDS=5 \
+#        FLAT_DBLM_INDEX_CACHE_WARMUPS=1 FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS=30 \
 #        sh test/bench/dblm_index_cache_compare.sh REPO_ROOT
 set -eu
 
@@ -13,12 +13,13 @@ ROUNDS="${FLAT_DBLM_INDEX_CACHE_ROUNDS:-5}"
 WARMUPS="${FLAT_DBLM_INDEX_CACHE_WARMUPS:-1}"
 MAP_SIZE="${FLAT_DBLM_INDEX_CACHE_MAP_SIZE:-2147483648}"
 HEARTBEAT_SECS="${FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS:-30}"
+INDEXES="${FLAT_DBLM_INDEX_CACHE_INDEXES:-1}"
 READY_ROWS=$((ROWS - UPDATES))
 BASE_TMP="${TMPDIR:-${TMP:-.}}"
 BASE_TMP=$(cd "$BASE_TMP" && pwd)
 TMP="$BASE_TMP/flatl_dblm_index_cache_$$"
 
-for pair in "ROWS:$ROWS" "UPDATES:$UPDATES" "ROUNDS:$ROUNDS" "WARMUPS:$WARMUPS" "MAP_SIZE:$MAP_SIZE" "HEARTBEAT_SECS:$HEARTBEAT_SECS"; do
+for pair in "ROWS:$ROWS" "UPDATES:$UPDATES" "ROUNDS:$ROUNDS" "WARMUPS:$WARMUPS" "MAP_SIZE:$MAP_SIZE" "HEARTBEAT_SECS:$HEARTBEAT_SECS" "INDEXES:$INDEXES"; do
   name=${pair%%:*}; value=${pair#*:}
   case "$value" in ''|*[!0-9]*) echo "invalid $name: $value" >&2; exit 2;; esac
 done
@@ -28,6 +29,7 @@ done
 [ "$WARMUPS" -ge 0 ] || { echo 'WARMUPS must be >= 0' >&2; exit 2; }
 [ "$MAP_SIZE" -ge 67108864 ] || { echo 'MAP_SIZE must be >= 64 MiB' >&2; exit 2; }
 [ "$HEARTBEAT_SECS" -ge 1 ] || { echo 'HEARTBEAT_SECS must be >= 1' >&2; exit 2; }
+[ "$INDEXES" -ge 1 ] && [ "$INDEXES" -le 32 ] || { echo 'INDEXES must be in [1, 32]' >&2; exit 2; }
 [ -x "$ROOT/bin/flc" ] && [ -x "$ROOT/bin/flvm" ] || { echo 'build bin/flc and bin/flvm first' >&2; exit 1; }
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
@@ -35,6 +37,30 @@ trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 make_source() {
   mode=$1
   src=$2
+  ready_json='{"state":"ready"'
+  updated_json='{"state":"updated"'
+  defs="$src.defs"
+  builds="$src.builds"
+  checks="$src.checks"
+  : > "$defs"
+  : > "$builds"
+  : > "$checks"
+  printf "  dblm.indexDefine(db, 'by_state', 'state')\n" >> "$defs"
+  printf "  dblm.indexBuild(db, 'by_state')\n" >> "$builds"
+  printf "  check = dblm.indexCheck(db, 'by_state')\n  check.valid == true\n  check.checkedRecords == $ROWS\n  check.missingEntries == 0\n  check.orphanEntries == 0\n" >> "$checks"
+  index_i=2
+  while [ "$index_i" -le "$INDEXES" ]; do
+    field=$(printf 'f%02d' "$index_i")
+    value=$(printf 'fixed-%02d' "$index_i")
+    ready_json="$ready_json,\"$field\":\"$value\""
+    updated_json="$updated_json,\"$field\":\"$value\""
+    printf "  dblm.indexDefine(db, 'by_%s', '%s')\n" "$field" "$field" >> "$defs"
+    printf "  dblm.indexBuild(db, 'by_%s')\n" "$field" >> "$builds"
+    printf "  check = dblm.indexCheck(db, 'by_%s')\n  check.valid == true\n  check.checkedRecords == $ROWS\n  check.missingEntries == 0\n  check.orphanEntries == 0\n" "$field" >> "$checks"
+    index_i=$((index_i + 1))
+  done
+  ready_json="$ready_json}"
+  updated_json="$updated_json}"
   cat > "$src" <<FL
 use native dblm
 use native math
@@ -68,7 +94,7 @@ use native list
 
   io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_define|status=started')
   phase_t0 = clock.now_us()
-  dblm.indexDefine(db, 'by_state', 'state')
+$(cat "$defs")
   phase_t1 = clock.now_us()
   phase_elapsed = math.calc('phase_t1 - phase_t0')
   phase_n = str.from_num(phase_elapsed, 0)
@@ -76,7 +102,7 @@ use native list
 
   io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_build|status=started')
   phase_t0 = clock.now_us()
-  dblm.indexBuild(db, 'by_state')
+$(cat "$builds")
   phase_t1 = clock.now_us()
   phase_elapsed = math.calc('phase_t1 - phase_t0')
   phase_n = str.from_num(phase_elapsed, 0)
@@ -84,9 +110,7 @@ use native list
 
   io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=pre_update_index_check|status=started')
   phase_t0 = clock.now_us()
-  before_check = dblm.indexCheck(db, 'by_state')
-  before_check.valid == true
-  before_check.checkedRecords == $ROWS
+$(cat "$checks")
   phase_t1 = clock.now_us()
   phase_elapsed = math.calc('phase_t1 - phase_t0')
   phase_n = str.from_num(phase_elapsed, 0)
@@ -121,11 +145,7 @@ use native list
 
   io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=post_update_index_check|status=started')
   phase_t0 = clock.now_us()
-  after_check = dblm.indexCheck(db, 'by_state')
-  after_check.valid == true
-  after_check.checkedRecords == $ROWS
-  after_check.missingEntries == 0
-  after_check.orphanEntries == 0
+$(cat "$checks")
   phase_t1 = clock.now_us()
   phase_elapsed = math.calc('phase_t1 - phase_t0')
   phase_n = str.from_num(phase_elapsed, 0)
@@ -145,12 +165,12 @@ use native list
 #insert
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
-  dblm.set(tx, key, '{"kind":"record","state":"ready","payload":"fixed-payload"}')
+  dblm.set(tx, key, '$ready_json')
   next
 #update
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
-  dblm.set(db, key, '{"kind":"record","state":"updated","payload":"fixed-payload"}')
+  dblm.set(db, key, '$updated_json')
   next
 FL
 }
@@ -220,7 +240,7 @@ run_one() {
 
 : > "$TMP/samples-0"
 : > "$TMP/samples-1"
-echo "DBLM-INDEX-CACHE-CONFIG|rows=$ROWS|updates=$UPDATES|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|heartbeat_secs=$HEARTBEAT_SECS|durability=lmdb-default|update_mode=individual-autocommit"
+echo "DBLM-INDEX-CACHE-CONFIG|rows=$ROWS|updates=$UPDATES|indexes=$INDEXES|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|heartbeat_secs=$HEARTBEAT_SECS|durability=lmdb-default|update_mode=individual-autocommit"
 # Warm each mode once (or requested count), not included in the statistics.
 i=1
 while [ "$i" -le "$WARMUPS" ]; do

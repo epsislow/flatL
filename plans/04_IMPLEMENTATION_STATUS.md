@@ -6770,3 +6770,13 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 - Warm-up execution, phase output, measured update timer, and DBLM behavior are
   unchanged.
 - See [Stage1001 plan](stage1001-dblm-benchmark-warmup-stats.md).
+
+## Stage1002 — DBLM Index-Cache Catalog-Size Benchmark
+
+- Added `FLAT_DBLM_INDEX_CACHE_INDEXES` (1–32, default 1) to `perf[47]`.
+- Generated fixture records contain one mutable indexed `state` field and
+  additional fixed indexed fields; only `state` changes in timed updates.
+- Builds and checks all selected indexes before and after updates.
+- Preserves individual autocommit updates, default LMDB durability, and the
+  original update timing boundaries. Benchmark-only; no runtime changes.
+- See [Stage1002 plan](stage1002-dblm-index-cache-catalog-scale.md).

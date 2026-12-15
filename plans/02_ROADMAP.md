@@ -3484,3 +3484,13 @@ not appended to measured sample files. Warm-ups remain visible and execute the
 same workload; only measured rounds contribute to summary statistics. No runtime
 or benchmark workload semantics change. See
 [Stage1001 plan](stage1001-dblm-benchmark-warmup-stats.md).
+
+## Stage1002 — DBLM Index-Cache Catalog-Size Benchmark
+
+Extend `perf[47]` with a configurable 1–32 READY-index catalog. Every record
+contains the indexed `state` field and fixed values for all additional indexed
+fields; the timed update changes only `state`. Build and validate every selected
+index outside the timed update loop, and retain separate phase timings. This
+isolates whether the catalog cache advantage grows with definition count while
+keeping the same autocommit workload. Benchmark-only; no runtime changes. See
+[Stage1002 plan](stage1002-dblm-index-cache-catalog-scale.md).

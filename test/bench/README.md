@@ -296,3 +296,16 @@ update-loop timing with unchanged timer boundaries. The fixture, update count,
 individual autocommit behavior, LMDB durability, correctness assertions, and
 summary calculations are unchanged. Heartbeats still indicate process
 liveness only.
+
+### DBLM per-handle index-catalog cache scaling (Stage1002)
+
+Case **47** compares `indexCache: 0` and `indexCache: 1` for the same individual
+autocommit update workload while varying the number of READY JSON secondary
+index definitions. Set `FLAT_DBLM_INDEX_CACHE_INDEXES` to 1, 8, 16, or 32 (the
+runtime's current maximum). Each record contains the indexed `state` field plus
+fixed values for every additional indexed field. The update changes only
+`state`; all other indexed values remain identical, exercising the unchanged
+posting fast path while increasing catalog size. The phase output separately
+reports fixture setup, definition/build/check work, and timed updates. Run each
+catalog size as a separate invocation so the resulting summaries remain easy
+to compare. This is informational and has no timing thresholds.
