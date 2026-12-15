@@ -3462,3 +3462,16 @@ both live-capture read loops. Preserve signal/exit decoding and bounded output
 capture. Extend the existing port shell-capture regression to cover successful
 live PTY completion and retained output. No CLI, Windows, or DBLM behavior
 changes. See [Stage999 plan](stage999-run-tests-pty-eio-fix.md).
+
+
+## Stage1000 — DBLM Index-Cache Benchmark Phase Timing
+
+Instrument `perf[47]` internally so every sample reports separate elapsed times
+for database open, fixture insertion, fixture commit, index definition, index build, pre-update
+index check, the existing timed update loop, each indexed lookup, post-update
+index check, and database close. Emit phase start markers so live output and
+heartbeats identify the phase currently executing. Preserve the existing
+`DBLM-INDEX-CACHE` update timing boundaries, workload, transaction boundaries,
+LMDB durability, correctness checks, and summary statistics. Benchmark-only; no
+DBLM runtime changes. See
+[Stage1000 plan](stage1000-dblm-benchmark-phase-timing.md).

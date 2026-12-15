@@ -6745,3 +6745,19 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   suites have not been run for this focused fix.
 - No CLI, Windows, DBLM, LMDB, or default non-live capture semantics changed.
 - See [Stage999 plan](stage999-run-tests-pty-eio-fix.md).
+
+
+## Stage1000 — DBLM Index-Cache Benchmark Phase Timing
+
+- Added per-phase start/finish output and `elapsed_us` measurements to
+  `perf[47]`: database open, fixture insertion, fixture commit, index definition, index build,
+  pre-update index check, timed updates, ready/updated lookups, post-update
+  index check, and database close.
+- Preserved the original update-loop `t0`/`t1` boundaries and
+  `DBLM-INDEX-CACHE|...|elapsed_us=` output consumed by the shell runner.
+- Kept fixture contents, update workload/order, individual autocommit
+  transactions, LMDB durability, correctness assertions, and summary logic
+  unchanged. No DBLM runtime or LMDB changes.
+- Validation: pending focused reduced Native `perf[47]` run and user Termux
+  validation.
+- See [Stage1000 plan](stage1000-dblm-benchmark-phase-timing.md).

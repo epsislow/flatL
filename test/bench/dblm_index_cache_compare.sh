@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage998: compare DBLM per-handle catalog cache policies on identical workloads.
+# Stage1000: compare DBLM per-handle catalog cache policies with per-phase timings.
 # Usage: FLAT_DBLM_INDEX_CACHE_ROWS=500000 FLAT_DBLM_INDEX_CACHE_UPDATES=25000 \
 #        FLAT_DBLM_INDEX_CACHE_ROUNDS=5 FLAT_DBLM_INDEX_CACHE_WARMUPS=1 \
 #        FLAT_DBLM_INDEX_CACHE_HEARTBEAT_SECS=30 \
@@ -40,35 +40,107 @@ use native dblm
 use native math
 use native list
 #main
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=db_open|status=started')
+  phase_t0 = clock.now_us()
   db = dblm.open('cache-bench.lmdb', {mapSize: $MAP_SIZE, indexCache: $mode})
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=db_open|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=fixture_insert|status=started')
+  phase_t0 = clock.now_us()
   tx = dblm.begin(db, 'write')
   for($ROWS, i, '#insert')
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=fixture_insert|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=fixture_commit|status=started')
+  phase_t0 = clock.now_us()
   dblm.commit(tx)
   dblm.count(db) == $ROWS
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=fixture_commit|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_define|status=started')
+  phase_t0 = clock.now_us()
   dblm.indexDefine(db, 'by_state', 'state')
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_define|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_build|status=started')
+  phase_t0 = clock.now_us()
   dblm.indexBuild(db, 'by_state')
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=index_build|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=pre_update_index_check|status=started')
+  phase_t0 = clock.now_us()
   before_check = dblm.indexCheck(db, 'by_state')
   before_check.valid == true
   before_check.checkedRecords == $ROWS
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=pre_update_index_check|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=updates|status=started')
   t0 = clock.now_us()
   for($UPDATES, i, '#update')
   t1 = clock.now_us()
   elapsed = math.calc('t1 - t0')
+  n = str.from_num(elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE|mode=$mode|rows=$ROWS|updates=$UPDATES|elapsed_us=', n))
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=updates|status=finished|elapsed_us=', n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=lookup_ready|status=started')
+  phase_t0 = clock.now_us()
   ready_keys = dblm.indexLookup(db, 'by_state', 'ready')
   list.len(ready_keys) == $READY_ROWS
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=lookup_ready|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=lookup_updated|status=started')
+  phase_t0 = clock.now_us()
   updated_keys = dblm.indexLookup(db, 'by_state', 'updated')
   list.len(updated_keys) == $UPDATES
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=lookup_updated|status=finished|elapsed_us=', phase_n))
+
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=post_update_index_check|status=started')
+  phase_t0 = clock.now_us()
   after_check = dblm.indexCheck(db, 'by_state')
   after_check.valid == true
   after_check.checkedRecords == $ROWS
   after_check.missingEntries == 0
   after_check.orphanEntries == 0
-  n = str.from_num(elapsed, 0)
-  io.outln(str.concat('DBLM-INDEX-CACHE|mode=$mode|rows=$ROWS|updates=$UPDATES|elapsed_us=', n))
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=post_update_index_check|status=finished|elapsed_us=', phase_n))
+
   ready_n = str.from_num($READY_ROWS, 0)
   updated_n = str.from_num($UPDATES, 0)
   io.outln(str.concat('DBLM-INDEX-CACHE-VERIFY|mode=$mode|ready=', ready_n, '|updated=', updated_n, '|index_valid=1|missing=0|orphan=0'))
+  io.outln('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=db_close|status=started')
+  phase_t0 = clock.now_us()
   dblm.close(db)
+  phase_t1 = clock.now_us()
+  phase_elapsed = math.calc('phase_t1 - phase_t0')
+  phase_n = str.from_num(phase_elapsed, 0)
+  io.outln(str.concat('DBLM-INDEX-CACHE-PHASE|mode=$mode|name=db_close|status=finished|elapsed_us=', phase_n))
   OK
 #insert
   idx = str.from_num(i, 0)

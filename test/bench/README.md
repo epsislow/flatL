@@ -280,3 +280,19 @@ Environment variables:
 
 The benchmark isolates the per-handle global catalog-cache policy introduced
 in Stage997. It does not measure explicit-transaction Stage897 cache behavior.
+
+
+### DBLM per-handle catalog-cache phase diagnostics (Stage1000)
+
+Case **047** (`perf[47]`) now emits `DBLM-INDEX-CACHE-PHASE` start/finish
+records from inside each FlatL process. The finished records include
+`elapsed_us` for database open, fixture insertion, fixture commit, index definition, and index
+build, pre-update index check, timed updates, each indexed lookup, post-update
+index check, and database close. This makes the last active phase visible
+alongside the existing child-process heartbeat.
+
+The original `DBLM-INDEX-CACHE|...|elapsed_us=` record remains the authoritative
+update-loop timing with unchanged timer boundaries. The fixture, update count,
+individual autocommit behavior, LMDB durability, correctness assertions, and
+summary calculations are unchanged. Heartbeats still indicate process
+liveness only.

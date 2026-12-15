@@ -1,7 +1,7 @@
 suite = "perf"
 id = 47
 categ = "perf"
-desc = "Compare DBLM per-handle indexCache 0 vs 1 on 500K records and individual autocommit updates; correctness and median/P95 are reported"
+desc = "Compare DBLM per-handle indexCache 0 vs 1 with per-phase timings, individual autocommit updates, correctness, and median/P95"
 kind = "exec"
 cmd = "sh {root}/test/bench/dblm_index_cache_compare.sh {root}"
 expect_exit = 0
