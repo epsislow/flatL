@@ -6731,3 +6731,17 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
   durability behavior changed.
 - Shell syntax and patch whitespace checks passed; Termux execution remains
   pending. See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).
+
+## Stage999 — POSIX Live PTY EOF Handling
+
+- Fixed both `forkpty()` read loops to treat Linux `EIO` after slave closure as
+  normal EOF; `EINTR` remains retryable and other read errors remain failures.
+- Extended the existing `port[5]` test to execute a successful live PTY capture
+  and verify that its output is retained in the capture buffer.
+- Focused native build and test passed on the Linux validation host:
+  `make -s test-port-shell-signal TEST_BIN=/tmp/flatl999-shell-test` followed
+  by execution of that binary.
+- `git apply --check` passed against archive 85. Full repository and Termux
+  suites have not been run for this focused fix.
+- No CLI, Windows, DBLM, LMDB, or default non-live capture semantics changed.
+- See [Stage999 plan](stage999-run-tests-pty-eio-fix.md).

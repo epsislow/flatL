@@ -251,7 +251,9 @@ static int shell_capture_forkpty(const char *shell_cmd, int *exit_code, char *ou
                 }
                 continue;
             }
-            if (nread == 0) {
+            /* Linux PTY masters report EIO when the slave closes after the
+             * child exits. Treat it as EOF, not as a capture failure. */
+            if (nread == 0 || (nread < 0 && errno == EIO)) {
                 break;
             }
             if (errno == EINTR) {
@@ -267,7 +269,9 @@ static int shell_capture_forkpty(const char *shell_cmd, int *exit_code, char *ou
             if (nread > 0) {
                 continue;
             }
-            if (nread == 0) {
+            /* Linux PTY masters report EIO when the slave closes after the
+             * child exits. Treat it as EOF, not as a capture failure. */
+            if (nread == 0 || (nread < 0 && errno == EIO)) {
                 break;
             }
             if (errno == EINTR) {

@@ -1,6 +1,7 @@
 #include "flat_port.h"
 
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
 #ifdef _WIN32
@@ -23,6 +24,20 @@ int main(void) {
         return 2;
     }
     puts("shell-signal-capture-ok signal=11");
+
+    /* Exercise the live PTY path. On Linux, closing the PTY slave normally
+     * makes the master read return EIO; this must be treated as EOF. */
+    code = -1;
+    if (flat_port_shell_capture("printf 'shell-live-capture-ok\\n'", &code,
+                                output, (int)sizeof output, 1) != 0) {
+        fputs("live shell capture failed\n", stderr);
+        return 3;
+    }
+    if (code != 0 || strstr(output, "shell-live-capture-ok") == NULL) {
+        fprintf(stderr, "live shell capture mismatch: exit=%d output=%s\n",
+                code, output);
+        return 4;
+    }
     return 0;
 #endif
 }

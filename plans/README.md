@@ -535,3 +535,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage998 — DBLM Per-Handle Catalog Cache Benchmark](stage998-dblm-index-cache-performance-benchmark.md): compares `indexCache: 0` and `indexCache: 1` on 500K records and 25K individual autocommit updates, with correctness checks and median/P95 reporting.
 
 - Stage998.1 — visible progress and heartbeat for the DBLM index-cache benchmark (part of [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md)).
+- [Stage999 — POSIX Live PTY EOF Handling](stage999-run-tests-pty-eio-fix.md): treats Linux PTY-master `EIO` after child exit as normal EOF and adds a focused regression for successful live capture.

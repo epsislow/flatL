@@ -3454,3 +3454,11 @@ See [Stage998 plan](stage998-dblm-index-cache-performance-benchmark.md).
 - Heartbeat indicates process liveness only; it does not claim percentage
   progress within fixture insertion or index construction.
 - See [Stage998 benchmark plan](stage998-dblm-index-cache-performance-benchmark.md).
+
+## Stage999 — POSIX Live PTY EOF Handling
+
+Treat Linux PTY-master `EIO` after the child closes its slave as normal EOF in
+both live-capture read loops. Preserve signal/exit decoding and bounded output
+capture. Extend the existing port shell-capture regression to cover successful
+live PTY completion and retained output. No CLI, Windows, or DBLM behavior
+changes. See [Stage999 plan](stage999-run-tests-pty-eio-fix.md).
