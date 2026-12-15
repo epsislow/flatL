@@ -548,5 +548,6 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage1006 — DBLM indexCheck Diagnostics](1006_DBLM_INDEXCHECK_DIAGNOSTICS.md): isolate pre/post indexCheck timings and report cursor-operation counts in perf[49].
 - [Stage1007 — DBLM Catalog Cache Diagnostics](1007_DBLM_CATALOG_CACHE_DIAGNOSTICS.md): time catalog-definition lookup sub-phases (meta, acquire, load, direct) in perf[50].
+- [Stage1008 — DBLM Catalog Cache Fast Path](1008_DBLM_CATALOG_CACHE_FAST_PATH.md): combined `catalog_version` meta read, pinned defs view without memcpy, per-env catalog lease and `try_acquire` on warm paths.
 - [Stage1009 — DBLM Rebuild Journal Fast Path](1009_DBLM_REBUILD_JOURNAL_FAST_PATH.md): skip journal probes on set/del when no online rebuild metadata is active.
 - [Stage1010 — DBLM DBI Registry Batch Open](1010_DBLM_DBI_REGISTRY_BATCH_OPEN.md): per-environment registry lists and one-lock batch DBI open on the update path.

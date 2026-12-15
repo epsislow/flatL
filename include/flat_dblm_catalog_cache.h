@@ -17,6 +17,10 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
                                     FlatDblmCatalogCacheLoader loader,
                                     void *context,
                                     FlatDblmCatalogCacheVersion **out_version);
+/* Registry hit only; does not run the loader. Returns ENOENT on miss. */
+int flat_dblm_catalog_cache_try_acquire(const char *identity,
+                                        uint64_t epoch, uint64_t generation,
+                                        FlatDblmCatalogCacheVersion **out_version);
 void flat_dblm_catalog_cache_release(FlatDblmCatalogCacheVersion *version);
 const FlatDblmIndexDef *flat_dblm_catalog_cache_defs(
     const FlatDblmCatalogCacheVersion *version, size_t *out_count);

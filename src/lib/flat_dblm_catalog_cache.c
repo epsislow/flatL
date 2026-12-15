@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef ENOENT
+#define ENOENT 2
+#endif
 #if !defined(_WIN32)
 #include <time.h>
 #endif
@@ -182,6 +185,32 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
     while (dead) { FlatDblmCatalogCacheVersion *next = dead->next; version_free(dead); dead = next; }
     *out_version = fresh;
     return 0;
+}
+
+int flat_dblm_catalog_cache_try_acquire(const char *identity,
+                                        uint64_t epoch, uint64_t generation,
+                                        FlatDblmCatalogCacheVersion **out_version) {
+    FlatDblmCatalogCacheVersion *version;
+    if (!identity || !identity[0] || !out_version || epoch == 0) return EINVAL;
+    *out_version = NULL;
+    {
+        uint64_t started = catalog_cache_diag_enabled() ? catalog_cache_now_ns() : 0;
+        (void)flat_mutex_lock(&g_catalog_cache_mutex);
+        version = version_find_locked(identity, epoch, generation);
+        if (version) {
+            version->refs++;
+            (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+            if (catalog_cache_diag_enabled()) {
+                uint64_t ended = catalog_cache_now_ns();
+                g_diag_hits++;
+                if (ended >= started) g_diag_registry_hit_ns += ended - started;
+            }
+            *out_version = version;
+            return 0;
+        }
+        (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+    }
+    return ENOENT;
 }
 
 void flat_dblm_catalog_cache_release(FlatDblmCatalogCacheVersion *version) {
