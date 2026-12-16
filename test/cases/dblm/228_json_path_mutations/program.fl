@@ -1,0 +1,60 @@
+use native dblm
+
+#main
+  db0 = dblm.open('store0')
+  db1 = dblm.open('store1', {jsonFormat: 1})
+  source = '{"testData":{},"realData":[{"user":"bob"},{"date":"2026-12-16","at":"London"}]}'
+
+  dblm.set(db0, 'record', source)
+  dblm.set(db1, 'record', source)
+
+  dblm.getPath(db0, 'record', '$.realData[1].at') == '"London"'
+  dblm.getPath(db1, 'record', '$.realData[1].at') == '"London"'
+  dblm.getPath(db0, 'record', '$.missing') == null
+  dblm.getPath(db1, 'record', '$.missing') == null
+  dblm.getPath(db0, 'record', '$') != null
+  dblm.getPath(db1, 'record', '$') != null
+
+  dblm.setPath(db0, 'record', '$.realData[1].at', '"Bucharest"')
+  dblm.setPath(db1, 'record', '$.realData[1].at', '"Bucharest"')
+  dblm.getPath(db0, 'record', '$.realData[1].at') == '"Bucharest"'
+  dblm.getPath(db1, 'record', '$.realData[1].at') == '"Bucharest"'
+
+  # setPath creates only the final object property.
+  dblm.setPath(db0, 'record', '$.realData[0].city', '"Cluj"')
+  dblm.setPath(db1, 'record', '$.realData[0].city', '"Cluj"')
+  dblm.getPath(db0, 'record', '$.realData[0].city') == '"Cluj"'
+  dblm.getPath(db1, 'record', '$.realData[0].city') == '"Cluj"'
+
+  # [<] prepends and [>] appends in setPath.
+  dblm.setPath(db0, 'record', '$.realData[<]', '{"user":"first"}')
+  dblm.setPath(db1, 'record', '$.realData[<]', '{"user":"first"}')
+  dblm.setPath(db0, 'record', '$.realData[>]', '{"user":"last"}')
+  dblm.setPath(db1, 'record', '$.realData[>]', '{"user":"last"}')
+  dblm.getPath(db0, 'record', '$.realData[0].user') == '"first"'
+  dblm.getPath(db1, 'record', '$.realData[0].user') == '"first"'
+  dblm.getPath(db0, 'record', '$.realData[3].user') == '"last"'
+  dblm.getPath(db1, 'record', '$.realData[3].user') == '"last"'
+
+  # delPath supports properties, numeric indices, and array edges.
+  dblm.delPath(db0, 'record', '$.realData[1].city')
+  dblm.delPath(db1, 'record', '$.realData[1].city')
+  dblm.delPath(db0, 'record', '$.realData[<]')
+  dblm.delPath(db1, 'record', '$.realData[<]')
+  dblm.delPath(db0, 'record', '$.realData[>]')
+  dblm.delPath(db1, 'record', '$.realData[>]')
+  dblm.delPath(db0, 'record', '$.realData[0]')
+  dblm.delPath(db1, 'record', '$.realData[0]')
+  dblm.getPath(db0, 'record', '$.realData[0].at') == '"Bucharest"'
+  dblm.getPath(db1, 'record', '$.realData[0].at') == '"Bucharest"'
+
+  # Root replacement uses '$'.
+  dblm.setPath(db0, 'record', '$', '"Bob"')
+  dblm.setPath(db1, 'record', '$', '"Bob"')
+  dblm.getPath(db0, 'record', '$') == '"Bob"'
+  dblm.getPath(db1, 'record', '$') == '"Bob"'
+
+  dblm.close(db0)
+  dblm.close(db1)
+  io.outln('dblm-json-path-mutations-ok')
+  OK

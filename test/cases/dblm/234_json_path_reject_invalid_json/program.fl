@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('path_invalid_value')
+  dblm.set(db, 'record', '{"name":"Bob"}')
+  dblm.setPath(db, 'record', '$.name', '{invalid json}')
+  OK

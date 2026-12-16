@@ -1,0 +1,37 @@
+use native dblm
+
+#main
+  db = dblm.open('path_index_format1', {jsonFormat: 1})
+  dblm.reset(db)
+  source1 = '{"profile":{"email":"a@example.test"},"tags":["blue","green"]}'
+  source2 = '{"profile":{"email":"b@example.test"},"tags":["red"]}'
+  dblm.set(db, 'user/1', source1)
+  dblm.set(db, 'user/2', source2)
+  dblm.indexDefine(db, 'stage1030_email_f1', 'profile.email', true)
+  dblm.indexDefine(db, 'stage1030_tag_f1', 'tags')
+  dblm.indexBuild(db, 'stage1030_email_f1')
+  dblm.indexBuild(db, 'stage1030_tag_f1')
+
+  dblm.setPath(db, 'user/1', '$.profile.email', '"c@example.test"')
+  dblm.setPath(db, 'user/1', '$.tags[>]', '"gold"')
+  email_after_update = dblm.indexCheck(db, 'stage1030_email_f1')
+  tag_after_update = dblm.indexCheck(db, 'stage1030_tag_f1')
+  email_after_update.valid == true
+  email_after_update.expectedEntries == 2
+  email_after_update.actualEntries == 2
+  tag_after_update.valid == true
+  tag_after_update.expectedEntries == 4
+  tag_after_update.actualEntries == 4
+  dblm.delPath(db, 'user/2', '$.profile.email')
+  dblm.delPath(db, 'user/1', '$.tags[<]')
+  email_check = dblm.indexCheck(db, 'stage1030_email_f1')
+  tag_check = dblm.indexCheck(db, 'stage1030_tag_f1')
+  email_check.valid == true
+  email_check.expectedEntries == 1
+  email_check.actualEntries == 1
+  tag_check.valid == true
+  tag_check.expectedEntries == 3
+  tag_check.actualEntries == 3
+  dblm.close(db)
+  io.outln('dblm-json-path-index-maintenance-format1-ok')
+  OK

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 228
+desc = "DBLM JSON Path get/set/delete operations are format agnostic and support array edge insertion/removal"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-json-path-mutations-ok"

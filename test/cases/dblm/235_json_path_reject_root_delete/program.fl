@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('path_root_delete')
+  dblm.set(db, 'record', '{"name":"Bob"}')
+  dblm.delPath(db, 'record', '$')
+  OK

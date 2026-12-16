@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('path_unique_format1', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.set(db, 'user/1', '{"profile":{"email":"a@example.test"}}')
+  dblm.set(db, 'user/2', '{"profile":{"email":"b@example.test"}}')
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.setPath(db, 'user/1', '$.profile.email', '"b@example.test"')
+  OK

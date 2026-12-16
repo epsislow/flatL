@@ -3591,3 +3591,12 @@ Make format-1 `dblm.set()` use strict JSON parsing, not the query parser's text-
 ## Stage1028 — FLJ1 Direct JSON Pointer Reads in DBLM
 
 Add `dblm.getPath(dbOrTransaction, key, jsonPointer)` for `jsonFormat: 1`. Validate the complete FLJ1 document, traverse RFC 6901 paths through zero-copy views, and decode only the selected subtree for compact JSON-text output. Missing keys/paths return `null`; format 0 remains unchanged and is not supported by this direct binary API. DBLM case #227 covers nested objects/arrays, escaped pointer segments, scalar/null/empty values, root selection, missing paths, and read transactions. See [Stage1028 plan](stage1028-flj1-dblm-get-path.md).
+
+
+## Stage1029 — DBLM Format-Independent JSON Path Mutations
+
+Standardize `dblm.getPath`, `dblm.setPath`, and `dblm.delPath` on one public JSON path syntax independent of `jsonFormat`. Paths begin with `$`, use `.property` and `[index]`, and reserve `[<]` / `[>]` for array-edge operations: set prepends/appends, delete removes the first/last element. `setPath` replaces the root at `$`, replaces existing array indices, and may create only the final object property; intermediate containers and array indices must exist. `delPath` cannot delete the root. Path mutations parse and validate the supplied JSON value, then use the regular DBLM write path to preserve secondary-index maintenance and transaction behavior. Case #228 covers format 0 and format 1 parity, path reads, property creation, array edge insertions/deletions, indexed deletion, and root replacement. See [Stage1029 plan](stage1029-dblm-json-path-api.md).
+
+## Stage1030 — DBLM JSON Path Regression and Integrity Tests
+
+Harden Stage1029 through transaction/snapshot, secondary-index, unique-constraint, format-parity and invalid-path tests (#229–#238). Regression coverage exposed and fixed two collection-lifetime issues in copy-on-write mutations and an unconditional NUL-byte check that incorrectly rejected binary FLJ1 documents. See [Stage1030 plan](stage1030-dblm-json-path-regression-tests.md).

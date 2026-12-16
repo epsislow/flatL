@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('path_missing_intermediate')
+  dblm.set(db, 'record', '{"profile":{}}')
+  dblm.setPath(db, 'record', '$.profile.address.city', '"Bucharest"')
+  OK

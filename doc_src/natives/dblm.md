@@ -123,7 +123,9 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | Function | Signature | Returns | Behavior |
 |---|---|---|---|
 | `dblm.get` | `dblm.get(db, key)` | STRING or `null` | Read a value; missing keys return `null`. |
-| `dblm.getPath` | `dblm.getPath(dbOrTransaction, key, jsonPointer)` | JSON text STRING or `null` | Read one JSON Pointer-selected subtree directly from FLJ1 storage (`jsonFormat:1` only); missing keys or paths return `null`. |
+| `dblm.getPath` | `dblm.getPath(dbOrTransaction, key, path)` | JSON text STRING or `null` | Read a value using the DBLM JSON path syntax; works with every internal JSON format. |
+| `dblm.setPath` | `dblm.setPath(dbOrTransaction, key, path, jsonValue)` | BOOL | Replace a value, create a final object property, or insert at an array edge using `[<]` / `[>]`. |
+| `dblm.delPath` | `dblm.delPath(dbOrTransaction, key, path)` | BOOL | Delete an object property or array element, including the first `[<]` or last `[>]` element. |
 | `dblm.set` | `dblm.set(db, key, value)` | BOOL | Insert or replace a value. |
 | `dblm.del` | `dblm.del(db, key)` | BOOL | Delete a key; returns `false` if it did not exist. |
 | `dblm.has` | `dblm.has(db, key)` | BOOL | Test key existence. |
@@ -228,7 +230,13 @@ use native dblm
 
 ## Key queries and JSON queries
 
-`dblm.getPath(dbOrTransaction, key, jsonPointer)` reads one value selected by an RFC 6901 JSON Pointer from a `jsonFormat: 1` record. The document is fully validated, then the pointer is traversed through zero-copy FLJ1 views. Only the selected subtree is decoded into the runtime value model for JSON-text serialization; unrelated siblings are not materialized. The empty pointer (`''`) selects the complete document. Object-key escaping follows RFC 6901 (`~1` for `/`, `~0` for `~`), and array segments use canonical non-negative decimal indices. Missing keys or paths return `null`; malformed pointers and corrupt FLJ1 records report an error. Format 0 is intentionally unsupported by this direct binary API and continues to use `dblm.get()` for full-value reads.
+`dblm.getPath(dbOrTransaction, key, path)` reads a JSON value using the DBLM path syntax. Paths begin with `$` (the complete document), followed by `.property` segments and `[index]` array segments. Quoted property names are accepted after a dot, for example `$."display name"`. Missing keys or paths return `null`. The same public path syntax and behavior apply to `jsonFormat: 0` and `jsonFormat: 1`; the storage-specific parsing and encoding remain internal to DBLM.
+
+`dblm.setPath(dbOrTransaction, key, path, jsonValue)` parses `jsonValue` as a complete JSON value and updates the selected document. `$` replaces the root. A final object property may be created; intermediate properties must already exist. `[index]` replaces an existing array element. `[<]` prepends an element and `[>]` appends an element to an array.
+
+`dblm.delPath(dbOrTransaction, key, path)` deletes an object property or array element. `[index]` deletes the selected array element and compacts the array; `[<]` deletes the first element and `[>]` deletes the last. Deleting `$` is rejected; use `dblm.del()` to delete the complete DBLM record.
+
+These operations do not accept JSON_QUERY expressions or wildcards. `[*]` and the JSON_QUERY array-length syntax remain specific to JSON_QUERY. All path writes use the normal DBLM write path so secondary indexes and unique constraints are maintained with the record update.
 
 `dblm.find()` and filtered `dblm.count()` accept two independent filters: `keyQuery` for the primary key and its Key Tags, and `jsonQuery` for the stored value. The outer combination is always AND:
 

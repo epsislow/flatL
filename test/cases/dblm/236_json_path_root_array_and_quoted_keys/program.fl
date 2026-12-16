@@ -1,0 +1,42 @@
+use native dblm
+
+#main
+  db0 = dblm.open('path_shapes_format0')
+  db1 = dblm.open('path_shapes_format1', {jsonFormat: 1})
+  dblm.reset(db0)
+  dblm.reset(db1)
+  root_array = '[{"user":"bob"},{"date":"2026-12-16","at":"London"}]'
+  object = '{"testData":{},"realData":[{"user":"bob"},{"date":"2026-12-16","at":"London"}],"display name":"FlatL"}'
+  dblm.set(db0, 'array', root_array)
+  dblm.set(db1, 'array', root_array)
+  dblm.set(db0, 'object', object)
+  dblm.set(db1, 'object', object)
+
+  dblm.getPath(db0, 'array', '$[1].at') == '"London"'
+  dblm.getPath(db1, 'array', '$[1].at') == '"London"'
+  dblm.setPath(db0, 'array', '$[1].at', '"Bucharest"')
+  dblm.setPath(db1, 'array', '$[1].at', '"Bucharest"')
+  dblm.getPath(db0, 'array', '$[1].at') == '"Bucharest"'
+  dblm.getPath(db1, 'array', '$[1].at') == '"Bucharest"'
+  dblm.getPath(db0, 'array', '$[0].user') == '"bob"'
+  dblm.getPath(db1, 'array', '$[0].user') == '"bob"'
+  dblm.getPath(db0, 'array', '$[1].date') == '"2026-12-16"'
+  dblm.getPath(db1, 'array', '$[1].date') == '"2026-12-16"'
+
+  dblm.getPath(db0, 'object', '$.realData[1].at') == '"London"'
+  dblm.getPath(db1, 'object', '$.realData[1].at') == '"London"'
+  dblm.getPath(db0, 'object', '$."display name"') == '"FlatL"'
+  dblm.getPath(db1, 'object', '$."display name"') == '"FlatL"'
+  dblm.setPath(db0, 'object', '$."display name"', '"DBLM"')
+  dblm.setPath(db1, 'object', '$."display name"', '"DBLM"')
+  dblm.getPath(db0, 'object', '$."display name"') == '"DBLM"'
+  dblm.getPath(db1, 'object', '$."display name"') == '"DBLM"'
+  dblm.getPath(db0, 'object', '$.realData[1].at') == '"London"'
+  dblm.getPath(db1, 'object', '$.realData[1].at') == '"London"'
+  dblm.getPath(db0, 'object', '$.testData') == '{}'
+  dblm.getPath(db1, 'object', '$.testData') == '{}'
+
+  dblm.close(db0)
+  dblm.close(db1)
+  io.outln('dblm-json-path-root-array-quoted-ok')
+  OK

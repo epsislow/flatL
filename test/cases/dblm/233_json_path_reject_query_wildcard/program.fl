@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('path_wildcard_reject')
+  dblm.set(db, 'users', '{"users":[{"name":"Bob"}]}')
+  dblm.getPath(db, 'users', '$.users[*].name')
+  OK

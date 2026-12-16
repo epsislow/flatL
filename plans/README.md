@@ -571,3 +571,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1021 — DBLM Binary JSON `set()` Storage Integration](stage1021-dblm-binary-json-set-storage.md): parses format-1 JSON once, encodes FLJ1 for primary storage, reuses the parsed tree for READY index maintenance, decodes stored values for old-key/index rebuild extraction, rejects writes in reserved format 2, and adds DBLM case #220. `get()` decoding is deferred to Stage1022.
 
 - [Stage1022 — DBLM Binary JSON Strict `set()` Validation](stage1022-dblm-binary-json-strict-set-validation.md): rejects non-JSON input for format-1 writes instead of converting it to a JSON string, and makes case #220 compare canonical JSON values independent of object-key order. Focused case #220 passed locally.
+
+- [Stage1029 — DBLM format-independent JSON Path API](stage1029-dblm-json-path-api.md): standardizes getPath/setPath/delPath across JSON storage formats, including `[<]` and `[>]` array-edge operations.
+
+- [Stage1030 — DBLM JSON Path regression tests](stage1030-dblm-json-path-regression-tests.md): hardens format-0/format-1 transaction, snapshot, index, unique-constraint and path-boundary coverage; fixes collection-lifetime corruption and FLJ1 NUL-byte handling found by regression tests.

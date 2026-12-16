@@ -9,6 +9,7 @@
 #include "flat_json_binary.h"
 
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <limits.h>
 #include <math.h>
@@ -371,109 +372,391 @@ int flat_native_dblm_get(FlatNativeCtx *ctx) {
     return 0;
 }
 
+/* DBLM JSON path operations. The path grammar is intentionally narrower than
+ * JSON_QUERY: '$', .property, [index], and the operation-specific [<]/[>]. */
+typedef struct DblmPathPart {
+    int kind; /* 1=property, 2=index, 3=first, 4=last */
+    int index;
+    char key[FLAT_OBJ_KEY_MAX + 1];
+} DblmPathPart;
+
+static int dblm_path_parse(const char *s, size_t n, DblmPathPart *parts,
+                           int cap, int *out_n) {
+    size_t i = 0;
+    int count = 0;
+    if (!s || !parts || !out_n || n == 0 || s[0] != '$') return -1;
+    i = 1;
+    while (i < n) {
+        DblmPathPart *p;
+        if (count >= cap) return -1;
+        p = &parts[count]; memset(p, 0, sizeof(*p));
+        if (s[i] == '.') {
+            size_t start, len;
+            i++; start = i;
+            if (i < n && s[i] == '"') {
+                /* Quoted property names use JSON string escaping. */
+                char tmp[FLAT_OBJ_KEY_MAX + 1]; size_t w = 0;
+                i++;
+                while (i < n && s[i] != '"') {
+                    unsigned char c = (unsigned char)s[i++];
+                    if (c == '\\') {
+                        if (i >= n) return -1;
+                        c = (unsigned char)s[i++];
+                        if (c == 'n') c='\n'; else if (c=='r') c='\r';
+                        else if (c=='t') c='\t';
+                    }
+                    if (w >= FLAT_OBJ_KEY_MAX || c == 0) return -1;
+                    tmp[w++] = (char)c;
+                }
+                if (i >= n || s[i++] != '"') return -1;
+                memcpy(p->key, tmp, w); p->key[w] = 0;
+            } else {
+                while (i < n && s[i] != '.' && s[i] != '[') i++;
+                len = i - start;
+                if (!len || len > FLAT_OBJ_KEY_MAX ||
+                    !(isalpha((unsigned char)s[start]) || s[start] == '_')) return -1;
+                { size_t k; for (k = 1; k < len; ++k)
+                    if (!(isalnum((unsigned char)s[start + k]) || s[start + k] == '_')) return -1; }
+                memcpy(p->key, s + start, len); p->key[len] = 0;
+            }
+            p->kind = 1;
+        } else if (s[i] == '[') {
+            size_t start; unsigned long v = 0;
+            i++; start = i;
+            if (i < n && (s[i] == '<' || s[i] == '>')) {
+                p->kind = s[i] == '<' ? 3 : 4; i++;
+                if (i >= n || s[i++] != ']') return -1;
+            } else {
+                if (i >= n || !isdigit((unsigned char)s[i])) return -1;
+                while (i < n && isdigit((unsigned char)s[i])) {
+                    unsigned d = (unsigned)(s[i++] - '0');
+                    if (v > ((unsigned long)INT_MAX - d) / 10u) return -1;
+                    v = v * 10u + d;
+                }
+                if (i >= n || s[i++] != ']' || (i - start > 2 && s[start] == '0')) return -1;
+                p->kind = 2; p->index = (int)v;
+            }
+        } else return -1;
+        count++;
+    }
+    *out_n = count; return 0;
+}
+
+static int dblm_path_get_value(const FlatValue *root, const DblmPathPart *p,
+                               int n, FlatStringPool *sp, FlatCollectionPool *cp,
+                               FlatValue *out) {
+    FlatValue cur = *root; int i;
+    for (i=0;i<n;i++) {
+        if (p[i].kind == 1) {
+            if (cur.tag != VAL_OBJECT || flat_obj_get(cp, cur.u.coll_id, p[i].key, &cur) != 0) return 1;
+        } else if (p[i].kind == 2) {
+            int len;
+            if (cur.tag != VAL_LIST || flat_list_len(cp, cur.u.coll_id, &len) != 0 ||
+                p[i].index >= len || flat_list_get(cp, cur.u.coll_id, p[i].index, &cur) != 0) return 1;
+        } else return -1;
+    }
+    *out = cur; (void)sp; return 0;
+}
+
+static int dblm_path_modify_rec(const FlatValue *node, const DblmPathPart *p,
+                                int n, int at, int op, const FlatValue *value,
+                                FlatStringPool *sp, FlatCollectionPool *cp,
+                                FlatValue *out) {
+    const DblmPathPart *part = &p[at];
+    int last = at == n - 1;
+    uint32_t id;
+    FlatValue child, changed;
+    if (last) {
+        if (part->kind == 1 && node->tag == VAL_OBJECT) {
+            int exists = flat_obj_get(cp, node->u.coll_id, part->key, &child) == 0;
+            if (op == 1) {
+                if (flat_obj_set_copy(cp, sp, node->u.coll_id, part->key, value, &id) != 0) return -1;
+            } else {
+                if (!exists || flat_obj_remove_copy(cp, sp, node->u.coll_id, part->key, &id) != 0) return -1;
+            }
+            return flat_value_set_object(out, id);
+        }
+        if (node->tag != VAL_LIST) return -1;
+        if (part->kind == 2) {
+            int len;
+            if (flat_list_len(cp, node->u.coll_id, &len) != 0 || part->index >= len) return -1;
+            if (op == 1) {
+                if (flat_list_set_copy(cp, sp, node->u.coll_id, part->index, value, &id) != 0) return -1;
+            } else if (flat_list_remove_at_copy(cp, sp, node->u.coll_id, part->index, &id) != 0) return -1;
+        } else if (part->kind == 3 || part->kind == 4) {
+            int len;
+            if (op == 1) {
+                if (part->kind == 3) {
+                    if (flat_list_prepend_copy(cp, sp, node->u.coll_id, value, &id) != 0) return -1;
+                } else if (flat_list_push_copy(cp, sp, node->u.coll_id, value, &id) != 0) return -1;
+            } else {
+                if (flat_list_len(cp, node->u.coll_id, &len) != 0 || len == 0) return -1;
+                if (flat_list_remove_at_copy(cp, sp, node->u.coll_id, part->kind == 3 ? 0 : len - 1, &id) != 0) return -1;
+            }
+        } else return -1;
+        return flat_value_set_list(out, id);
+    }
+    if (part->kind == 1 && node->tag == VAL_OBJECT) {
+        if (flat_obj_get(cp, node->u.coll_id, part->key, &child) != 0) return -1;
+        if (dblm_path_modify_rec(&child, p, n, at + 1, op, value, sp, cp, &changed) != 0) return -1;
+        if (flat_obj_set_copy(cp, sp, node->u.coll_id, part->key, &changed, &id) != 0) return -1;
+        return flat_value_set_object(out, id);
+    }
+    if (part->kind == 2 && node->tag == VAL_LIST) {
+        int len;
+        if (flat_list_len(cp, node->u.coll_id, &len) != 0 || part->index >= len ||
+            flat_list_get(cp, node->u.coll_id, part->index, &child) != 0) return -1;
+        if (dblm_path_modify_rec(&child, p, n, at + 1, op, value, sp, cp, &changed) != 0) return -1;
+        if (flat_list_set_copy(cp, sp, node->u.coll_id, part->index, &changed, &id) != 0) return -1;
+        return flat_value_set_list(out, id);
+    }
+    return -1;
+}
+
+static int dblm_json_text_has_value(const char *s, size_t n) {
+    size_t i;
+    if (!s || !n) return 0;
+    for (i = 0; i < n; ++i) {
+        if (s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n') return 1;
+    }
+    return 0;
+}
+
+static int dblm_path_load_root(FlatNativeCtx *ctx, uint32_t id,
+                               const void *key, size_t key_len,
+                               unsigned json_format, FlatValue *root,
+                               int *found, size_t *source_len) {
+    int code = 0;
+    const void *stored = NULL;
+    size_t stored_len = 0;
+    char *text = NULL;
+    int rc;
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
+                      ctx->out, ctx->pool, found, ctx->panic_detail,
+                      sizeof ctx->panic_detail, &code) != 0)
+        return dblm_lmdb_fail(ctx, "dblm.getPath.read", code);
+    if (!*found) return 0;
+    if (dblm_value_view(ctx, ctx->out, &stored, &stored_len) != 0 ||
+        stored_len == SIZE_MAX) return -1;
+    if (source_len) *source_len = stored_len;
+    if (json_format == 1u) {
+        /* The stored value may live in ctx->pool. Decoding allocates strings
+         * in that same pool, so keep the input bytes stable while it runs. */
+        unsigned char *binary_copy = (unsigned char *)malloc(stored_len ? stored_len : 1u);
+        if (!binary_copy) return -1;
+        if (stored_len) memcpy(binary_copy, stored, stored_len);
+        rc = flat_dblm_bjson_decode(binary_copy, stored_len, ctx->pool, ctx->coll, root);
+        free(binary_copy);
+        return rc == 0 ? 0 : -1;
+    }
+    /* Format 0 is JSON text and must not contain embedded NUL. FLJ1 is a
+     * binary envelope and necessarily contains zero bytes in its header. */
+    if (memchr(stored, 0, stored_len) != NULL ||
+        !dblm_json_text_has_value((const char *)stored, stored_len)) return -1;
+    text = (char *)malloc(stored_len + 1u);
+    if (!text) return -1;
+    memcpy(text, stored, stored_len); text[stored_len] = 0;
+    rc = flat_json_parse(text, root, ctx->pool, ctx->coll);
+    free(text);
+    return rc == 0 ? 0 : -1;
+}
+
+static int dblm_path_parse_arg(FlatNativeCtx *ctx, const char *expr,
+                               DblmPathPart *parts, int *part_count) {
+    FlatValue v; const void *bytes; size_t len;
+    if (flat_native_parse_expr(ctx, expr, &v) != 0 ||
+        dblm_value_view(ctx, &v, &bytes, &len) != 0 ||
+        (v.tag != VAL_STR_INLINE && v.tag != VAL_STR_REF) ||
+        (len && memchr(bytes, 0, len))) return -1;
+    return dblm_path_parse((const char *)bytes, len, parts, 128, part_count);
+}
+
+static int dblm_path_output_json(FlatNativeCtx *ctx, const FlatValue *value,
+                                 size_t capacity) {
+    char *text; size_t len; int rc; FlatValue result;
+    if (capacity < 128u) capacity = 128u;
+    text = (char *)malloc(capacity); if (!text) return -1;
+    rc = flat_json_stringify(value, ctx->pool, ctx->coll, text, capacity);
+    if (rc != 0) { free(text); return -1; }
+    len = strlen(text);
+    if (len <= FLAT_INLINE_STR_MAX) rc = flat_value_set_str_inline(&result, text, len);
+    else { uint32_t rid; rc = flat_pool_alloc_copy(ctx->pool, text, len, &rid); if (!rc) rc = flat_value_set_str_ref(&result, rid); }
+    free(text); if (rc != 0) return -1;
+    flat_value_release(ctx->coll, ctx->pool, ctx->out); *ctx->out = result;
+    *ctx->io_status = FLAT_IO_OK; return 0;
+}
+
 int flat_native_dblm_get_path(FlatNativeCtx *ctx) {
     char buf[8192], *args[3];
-    int count, found = 0, code = 0, path_rc;
+    int count, found = 0, pn = 0, rc, code = 0, i;
     uint32_t id;
-    FlatValue key_value, pointer_value, decoded, json_result;
-    const void *key, *pointer_bytes, *stored;
-    size_t key_len, pointer_len, stored_len, capacity, json_len;
+    FlatValue key_value, root, selected;
+    const void *key, *stored = NULL;
+    size_t key_len, stored_len = 0, source_len = 0;
     unsigned json_format = 0;
-    FlatJsonBinaryDoc doc;
-    FlatJsonBinaryValue root, selected;
-    char *json_text = NULL;
-    int stringify_rc;
+    DblmPathPart parts[128];
 
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
         !ctx->pool || !ctx->coll)
         return dblm_fail(ctx, "dblm.context");
-    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 3, &count) != 0 || count != 3)
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 3, &count) != 0 || count != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0 ||
+        dblm_path_parse_arg(ctx, args[2], parts, &pn) != 0)
         return dblm_fail(ctx, "dblm.getPath.args");
-    if (dblm_parse_id(ctx, args[0], &id) != 0 ||
-        dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0)
-        return dblm_fail(ctx, "dblm.getPath.key_args");
-    if (flat_native_parse_expr(ctx, args[2], &pointer_value) != 0)
-        return dblm_fail(ctx, "dblm.getPath.pointer_parse");
-    if (dblm_value_view(ctx, &pointer_value, &pointer_bytes, &pointer_len) != 0 ||
-        (pointer_value.tag != VAL_STR_INLINE && pointer_value.tag != VAL_STR_REF) ||
-        (pointer_len && memchr(pointer_bytes, 0, pointer_len) != NULL))
-        return dblm_fail(ctx, "dblm.getPath.pointer_type");
     if (flat_dblm_json_format(ctx->dblm, id, &json_format) != 0)
         return dblm_fail(ctx, "dblm.getPath.handle");
-    if (json_format != 1u)
-        return dblm_fail(ctx, "dblm.getPath.requires_json_format_1");
+    memset(&root, 0, sizeof root);
+    memset(&selected, 0, sizeof selected);
 
-    ctx->panic_detail[0] = 0;
-    if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
-                      ctx->out, ctx->pool, &found, ctx->panic_detail,
-                      sizeof ctx->panic_detail, &code) != 0)
-        return dblm_lmdb_fail(ctx, "dblm.getPath.failed", code);
-    if (!found) {
-        *ctx->io_status = FLAT_IO_OK;
-        return flat_value_set_null(ctx->out);
-    }
-    if (dblm_value_view(ctx, ctx->out, &stored, &stored_len) != 0 ||
-        flat_json_binary_open(&doc, stored, stored_len) != 0 ||
-        flat_json_binary_root(&doc, &root) != 0) {
-        flat_json_binary_close(&doc);
-        return dblm_fail(ctx, "dblm.getPath.binary_corrupt");
-    }
-    path_rc = flat_json_binary_pointer_get(&root, (const char *)pointer_bytes,
-                                           pointer_len, &selected);
-    if (path_rc == 1) {
-        flat_json_binary_close(&doc);
-        flat_value_release(ctx->coll, ctx->pool, ctx->out);
-        *ctx->io_status = FLAT_IO_OK;
-        return flat_value_set_null(ctx->out);
-    }
-    if (path_rc != 0) {
-        flat_json_binary_close(&doc);
-        return dblm_fail(ctx, "dblm.getPath.pointer");
-    }
-    memset(&decoded, 0, sizeof(decoded));
-    memset(&json_result, 0, sizeof(json_result));
-    if (flat_dblm_bjson_decode_view(&selected, ctx->pool, ctx->coll, &decoded) != 0) {
-        flat_json_binary_close(&doc);
-        return dblm_fail(ctx, "dblm.getPath.decode");
-    }
-    flat_json_binary_close(&doc);
-    if (stored_len > (SIZE_MAX - 64u) / 6u) {
-        flat_value_release(ctx->coll, ctx->pool, &decoded);
-        return dblm_fail(ctx, "dblm.getPath.size");
-    }
-    capacity = stored_len * 6u + 64u;
-    json_text = (char *)malloc(capacity);
-    if (!json_text) {
-        flat_value_release(ctx->coll, ctx->pool, &decoded);
-        return dblm_fail(ctx, "dblm.getPath.memory");
-    }
-    stringify_rc = flat_json_stringify(&decoded, ctx->pool, ctx->coll,
-                                       json_text, capacity);
-    flat_value_release(ctx->coll, ctx->pool, &decoded);
-    if (stringify_rc != 0) {
-        free(json_text);
-        return dblm_fail(ctx, "dblm.getPath.stringify");
-    }
-    json_len = strlen(json_text);
-    if (json_len <= FLAT_INLINE_STR_MAX) {
-        if (flat_value_set_str_inline(&json_result, json_text, json_len) != 0) {
-            free(json_text);
-            return dblm_fail(ctx, "dblm.getPath.memory");
+    if (json_format == 1u) {
+        FlatJsonBinaryDoc doc;
+        FlatJsonBinaryValue cur, next;
+        FlatJsonBinaryType type;
+        memset(&doc, 0, sizeof doc);
+        ctx->panic_detail[0] = 0;
+        if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
+                          ctx->out, ctx->pool, &found, ctx->panic_detail,
+                          sizeof ctx->panic_detail, &code) != 0)
+            return dblm_lmdb_fail(ctx, "dblm.getPath.read", code);
+        if (!found) { *ctx->io_status = FLAT_IO_OK; return flat_value_set_null(ctx->out); }
+        if (dblm_value_view(ctx, ctx->out, &stored, &stored_len) != 0 ||
+            flat_json_binary_open(&doc, stored, stored_len) != 0 ||
+            flat_json_binary_root(&doc, &cur) != 0) {
+            flat_json_binary_close(&doc);
+            return dblm_fail(ctx, "dblm.getPath.binary_corrupt");
         }
+        for (i = 0; i < pn; ++i) {
+            if (flat_json_binary_type(&cur, &type) != 0) { rc = -1; break; }
+            if (parts[i].kind == 1) {
+                if (type != FLAT_JSON_BINARY_OBJECT) rc = 1;
+                else rc = flat_json_binary_object_get(&cur, parts[i].key,
+                                                       strlen(parts[i].key), &next) == 0 ? 0 : 1;
+            } else if (parts[i].kind == 2) {
+                if (type != FLAT_JSON_BINARY_ARRAY) rc = 1;
+                else rc = flat_json_binary_array_get(&cur, (uint64_t)parts[i].index, &next) == 0 ? 0 : 1;
+            } else rc = -1;
+            if (rc != 0) break;
+            cur = next;
+        }
+        if (i != pn) {
+            flat_json_binary_close(&doc);
+            if (rc == 1) { *ctx->io_status = FLAT_IO_OK; return flat_value_set_null(ctx->out); }
+            return dblm_fail(ctx, "dblm.getPath.path");
+        }
+        if (stored_len > (SIZE_MAX - 128u) / 8u ||
+            flat_dblm_bjson_decode_view(&cur, ctx->pool, ctx->coll, &selected) != 0) {
+            flat_json_binary_close(&doc);
+            return dblm_fail(ctx, "dblm.getPath.decode");
+        }
+        flat_json_binary_close(&doc);
+        source_len = stored_len;
     } else {
-        uint32_t ref_id;
-        if (flat_pool_alloc_copy(ctx->pool, json_text, json_len, &ref_id) != 0 ||
-            flat_value_set_str_ref(&json_result, ref_id) != 0) {
-            free(json_text);
-            return dblm_fail(ctx, "dblm.getPath.memory");
-        }
+        if (dblm_path_load_root(ctx, id, key, key_len, json_format,
+                                &root, &found, &source_len) != 0)
+            return dblm_fail(ctx, "dblm.getPath.invalid_json");
+        if (!found) { *ctx->io_status = FLAT_IO_OK; return flat_value_set_null(ctx->out); }
+        rc = dblm_path_get_value(&root, parts, pn, ctx->pool, ctx->coll, &selected);
+        if (rc == 1) { *ctx->io_status = FLAT_IO_OK; return flat_value_set_null(ctx->out); }
+        if (rc != 0) return dblm_fail(ctx, "dblm.getPath.path");
     }
-    free(json_text);
-    flat_value_release(ctx->coll, ctx->pool, ctx->out);
-    *ctx->out = json_result;
-    *ctx->io_status = FLAT_IO_OK;
+    if (source_len > (SIZE_MAX - 128u) / 8u)
+        return dblm_fail(ctx, "dblm.getPath.size");
+    if (dblm_path_output_json(ctx, &selected, source_len * 8u + 128u) != 0)
+        return dblm_fail(ctx, "dblm.getPath.stringify");
     return 0;
 }
+
+int flat_native_dblm_set_path(FlatNativeCtx *ctx) {
+    char buf[8192], *args[4]; int count, found = 0, pn = 0, code = 0;
+    uint32_t id; FlatValue key_value, path_value, input_value, root, changed;
+    const void *key, *input; size_t key_len, input_len, old_len = 0, cap;
+    unsigned json_format = 0; DblmPathPart parts[128]; char *json = NULL;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool || !ctx->coll)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 4, &count) != 0 || count != 4 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0 ||
+        flat_native_parse_expr(ctx, args[2], &path_value) != 0 ||
+        dblm_value_view(ctx, &path_value, &input, &input_len) != 0 ||
+        (path_value.tag != VAL_STR_INLINE && path_value.tag != VAL_STR_REF) ||
+        (input_len && memchr(input, 0, input_len)) ||
+        dblm_path_parse((const char *)input, input_len, parts, 128, &pn) != 0 ||
+        flat_native_parse_expr(ctx, args[3], &input_value) != 0 ||
+        dblm_value_view(ctx, &input_value, &input, &input_len) != 0 ||
+        (input_value.tag != VAL_STR_INLINE && input_value.tag != VAL_STR_REF) ||
+        !dblm_json_text_has_value((const char *)input, input_len) || memchr(input, 0, input_len))
+        return dblm_fail(ctx, "dblm.setPath.args");
+    if (flat_dblm_json_format(ctx->dblm, id, &json_format) != 0)
+        return dblm_fail(ctx, "dblm.setPath.handle");
+    memset(&root, 0, sizeof root); memset(&changed, 0, sizeof changed);
+    if (dblm_path_load_root(ctx, id, key, key_len, json_format, &root, &found, &old_len) != 0 || !found)
+        return dblm_fail(ctx, "dblm.setPath.document");
+    /* Keep the parsed document alive while parsing the replacement value;
+     * parsing may allocate collections and reap unbound temporary roots. */
+    flat_value_retain(ctx->coll, ctx->pool, &root);
+    json = (char *)malloc(input_len + 1u); if (!json) { flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.memory"); }
+    memcpy(json, input, input_len); json[input_len] = 0;
+    if (flat_json_parse(json, &input_value, ctx->pool, ctx->coll) != 0) { free(json); flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.invalid_value"); }
+    free(json);
+    if (pn == 0) changed = input_value;
+    else if (dblm_path_modify_rec(&root, parts, pn, 0, 1, &input_value, ctx->pool, ctx->coll, &changed) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &root);
+        return dblm_fail(ctx, "dblm.setPath.path");
+    }
+    if (old_len > SIZE_MAX - input_len - 128u || old_len + input_len + 128u > (SIZE_MAX - 128u) / 8u) {
+        flat_value_release(ctx->coll, ctx->pool, &root);
+        return dblm_fail(ctx, "dblm.setPath.size");
+    }
+    cap = (old_len + input_len + 128u) * 8u;
+    json = (char *)malloc(cap); if (!json) { flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.memory"); }
+    if (flat_json_stringify(&changed, ctx->pool, ctx->coll, json, cap) != 0) { free(json); flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.stringify"); }
+    flat_value_release(ctx->coll, ctx->pool, &root);
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, json, strlen(json),
+                      ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) { free(json); return dblm_lmdb_fail(ctx, "dblm.setPath.failed", code); }
+    free(json); flat_value_release(ctx->coll, ctx->pool, ctx->out);
+    *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_dblm_del_path(FlatNativeCtx *ctx) {
+    char buf[8192], *args[3]; int count, found = 0, pn = 0, code = 0;
+    uint32_t id; FlatValue key_value, path_value, root, changed;
+    const void *key, *path; size_t key_len, path_len, old_len = 0, cap;
+    unsigned json_format = 0; DblmPathPart parts[128]; char *json = NULL;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool || !ctx->coll)
+        return dblm_fail(ctx, "dblm.context");
+    if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 3, &count) != 0 || count != 3 ||
+        dblm_parse_id(ctx, args[0], &id) != 0 ||
+        dblm_parse_key(ctx, args[1], &key_value, &key, &key_len) != 0 ||
+        flat_native_parse_expr(ctx, args[2], &path_value) != 0 ||
+        dblm_value_view(ctx, &path_value, &path, &path_len) != 0 ||
+        (path_value.tag != VAL_STR_INLINE && path_value.tag != VAL_STR_REF) ||
+        (path_len && memchr(path, 0, path_len)) ||
+        dblm_path_parse((const char *)path, path_len, parts, 128, &pn) != 0 || pn == 0)
+        return dblm_fail(ctx, "dblm.delPath.args");
+    if (flat_dblm_json_format(ctx->dblm, id, &json_format) != 0)
+        return dblm_fail(ctx, "dblm.delPath.handle");
+    memset(&root, 0, sizeof root); memset(&changed, 0, sizeof changed);
+    if (dblm_path_load_root(ctx, id, key, key_len, json_format, &root, &found, &old_len) != 0 || !found)
+        return dblm_fail(ctx, "dblm.delPath.document");
+    flat_value_retain(ctx->coll, ctx->pool, &root);
+    if (dblm_path_modify_rec(&root, parts, pn, 0, 2, NULL, ctx->pool, ctx->coll, &changed) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &root);
+        return dblm_fail(ctx, "dblm.delPath.path");
+    }
+    if (old_len > (SIZE_MAX - 128u) / 8u) { flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.delPath.size"); }
+    cap = old_len * 8u + 128u; json = (char *)malloc(cap);
+    if (!json) { flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.delPath.memory"); }
+    if (flat_json_stringify(&changed, ctx->pool, ctx->coll, json, cap) != 0) { free(json); flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.delPath.stringify"); }
+    flat_value_release(ctx->coll, ctx->pool, &root);
+    ctx->panic_detail[0] = 0;
+    if (flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, json, strlen(json),
+                      ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) { free(json); return dblm_lmdb_fail(ctx, "dblm.delPath.failed", code); }
+    free(json); *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
+}
+
 
 int flat_native_dblm_has(FlatNativeCtx *ctx) {
     char buf[4096], *args[2];

@@ -1,0 +1,44 @@
+use native dblm
+
+#main
+  db0 = dblm.open('path_tx_format0')
+  db1 = dblm.open('path_tx_format1', {jsonFormat: 1})
+  dblm.reset(db0)
+  dblm.reset(db1)
+  initial = '{"profile":{"city":"London"},"tags":["blue","green"]}'
+  dblm.set(db0, 'user/1', initial)
+  dblm.set(db1, 'user/1', initial)
+
+  # Mutations in a write transaction are visible through that transaction.
+  tx0 = dblm.begin(db0, 'write')
+  tx1 = dblm.begin(db1, 'write')
+  dblm.setPath(tx0, 'user/1', '$.profile.city', '"Paris"')
+  dblm.delPath(tx0, 'user/1', '$.tags[0]')
+  dblm.setPath(tx1, 'user/1', '$.profile.city', '"Paris"')
+  dblm.delPath(tx1, 'user/1', '$.tags[0]')
+  dblm.getPath(tx0, 'user/1', '$.profile.city') == '"Paris"'
+  dblm.getPath(tx1, 'user/1', '$.profile.city') == '"Paris"'
+  dblm.getPath(tx0, 'user/1', '$.tags[0]') == '"green"'
+  dblm.getPath(tx1, 'user/1', '$.tags[0]') == '"green"'
+
+  # Abort format 0 and commit format 1.
+  dblm.abort(tx0)
+  dblm.commit(tx1)
+  dblm.getPath(db0, 'user/1', '$.profile.city') == '"London"'
+  dblm.getPath(db0, 'user/1', '$.tags[0]') == '"blue"'
+  dblm.getPath(db1, 'user/1', '$.profile.city') == '"Paris"'
+  dblm.getPath(db1, 'user/1', '$.tags[0]') == '"green"'
+
+  # A read transaction retains its original snapshot while a writer commits.
+  read_tx = dblm.begin(db1, 'read')
+  write_tx = dblm.begin(db1, 'write')
+  dblm.setPath(write_tx, 'user/1', '$.profile.city', '"Bucharest"')
+  dblm.commit(write_tx)
+  dblm.getPath(read_tx, 'user/1', '$.profile.city') == '"Paris"'
+  dblm.commit(read_tx)
+  dblm.getPath(db1, 'user/1', '$.profile.city') == '"Bucharest"'
+
+  dblm.close(db0)
+  dblm.close(db1)
+  io.outln('dblm-json-path-transactions-ok')
+  OK

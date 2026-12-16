@@ -89,11 +89,8 @@ initial builds, online rebuilds, and integrity checks to the same validated
 zero-copy views. Stage1026 avoids redundant primary-value reads and JSON_QUERY
 rechecks when exact READY index postings prove the complete predicate.
 
-Stage1028 adds `dblm.getPath(dbOrTransaction, key, jsonPointer)`. It validates
-the stored document, traverses an RFC 6901 pointer through non-owning views,
-and decodes only the selected subtree for the public JSON-text result. Siblings
-outside the selected path are not reconstructed as `FlatValue` objects.
+Stage1029 standardizes DBLM `getPath`, `setPath`, and `delPath` on the public `$` / `.property` / `[index]` JSON path syntax, independent of the stored format. DBLM keeps FLJ1 parsing and encoding internal; path mutations reuse the normal DBLM write path so secondary indexes and unique constraints remain consistent.
 
 ## DBLM public value boundary
 
-For `jsonFormat: 1`, `dblm.get()` validates FLJ1, decodes the complete value, and returns compact JSON text to preserve the established public STRING API. It does not expose raw FLJ1 bytes. `dblm.getPath()` instead traverses the validated document first and decodes only the selected subtree. `find()` decodes only rows that are actually returned; count and delete paths do not materialize returned values.
+For `jsonFormat: 1`, `dblm.get()` validates FLJ1, decodes the complete value, and returns compact JSON text to preserve the established public STRING API. It does not expose raw FLJ1 bytes. `dblm.getPath()` keeps FLJ1 subtree traversal on validated zero-copy views and decodes only the selected value. `setPath()` and `delPath()` use the common Flat JSON value model to apply structural mutations, then encode through the regular DBLM write path. Their public behavior is identical across storage formats; the FLJ1 representation remains internal. `find()` decodes only rows that are actually returned; count and delete paths do not materialize returned values.

@@ -1,0 +1,37 @@
+use native dblm
+
+#main
+  # Format 0: index definitions and path mutations share one environment.
+  db0 = dblm.open('path_index_format0')
+  dblm.reset(db0)
+  source1 = '{"profile":{"email":"a@example.test"},"tags":["blue","green"]}'
+  source2 = '{"profile":{"email":"b@example.test"},"tags":["red"]}'
+  dblm.set(db0, 'user/1', source1)
+  dblm.set(db0, 'user/2', source2)
+  dblm.indexDefine(db0, 'stage1030_email_f0', 'profile.email', true)
+  dblm.indexDefine(db0, 'stage1030_tag_f0', 'tags')
+  dblm.indexBuild(db0, 'stage1030_email_f0')
+  dblm.indexBuild(db0, 'stage1030_tag_f0')
+  dblm.setPath(db0, 'user/1', '$.profile.email', '"c@example.test"')
+  dblm.setPath(db0, 'user/1', '$.tags[>]', '"gold"')
+  email_after_update0 = dblm.indexCheck(db0, 'stage1030_email_f0')
+  tag_after_update0 = dblm.indexCheck(db0, 'stage1030_tag_f0')
+  email_after_update0.valid == true
+  email_after_update0.expectedEntries == 2
+  email_after_update0.actualEntries == 2
+  tag_after_update0.valid == true
+  tag_after_update0.expectedEntries == 4
+  tag_after_update0.actualEntries == 4
+  dblm.delPath(db0, 'user/2', '$.profile.email')
+  dblm.delPath(db0, 'user/1', '$.tags[<]')
+  email_check0 = dblm.indexCheck(db0, 'stage1030_email_f0')
+  tag_check0 = dblm.indexCheck(db0, 'stage1030_tag_f0')
+  email_check0.valid == true
+  email_check0.expectedEntries == 1
+  email_check0.actualEntries == 1
+  tag_check0.valid == true
+  tag_check0.expectedEntries == 3
+  tag_check0.actualEntries == 3
+  dblm.close(db0)
+  io.outln('dblm-json-path-index-maintenance-format0-ok')
+  OK
