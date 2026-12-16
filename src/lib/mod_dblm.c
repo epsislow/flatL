@@ -5,6 +5,7 @@
 #include "flat_dblm_key_query.h"
 #include "flat_dblm_key_segments.h"
 #include "flat_dblm_key_match.h"
+#include "flat_dblm_binary_json.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -721,6 +722,7 @@ typedef struct DblmQueryState {
     FlatNativeCtx *ctx;
     const void *plan;
     int count_only;
+    unsigned json_format;
     uint64_t limit;
     uint64_t offset;
     uint64_t matched;
@@ -922,6 +924,7 @@ typedef struct DblmDeleteCollect {
     FlatNativeCtx *ctx;
     const void *query;
     const FlatDblmKeyQuery *key_query;
+    unsigned json_format;
     DblmDeleteKey *keys;
     size_t count;
     size_t capacity;
@@ -1012,7 +1015,9 @@ static int dblm_delete_stream_item(const void *key, size_t key_len,
         if (!key_match) return 0;
     }
     if (!collect->query) return 1;
-    rc = flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
+    rc = collect->json_format == 1u
+        ? flat_json_query_match_binary(collect->ctx, collect->query, value, value_len, &matched)
+        : flat_json_query_match(collect->ctx, collect->query, value, value_len, &matched);
     if (rc == -2) {
         snprintf(collect->ctx->panic_detail, sizeof(collect->ctx->panic_detail),
                  "dblm.delete.memory");
@@ -1045,6 +1050,7 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
     DblmDeleteCollect collect;
     char err[160] = {0};
     int code = 0, owned_tx = 0, rc = -1, streamed = 0;
+    unsigned json_format = 0;
     size_t i;
     memset(&collect, 0, sizeof(collect));
     collect.ctx = ctx; collect.query = query; collect.key_query = key_query;
@@ -1052,6 +1058,11 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
             err, sizeof(err), &code) != 0)
         return dblm_lmdb_fail(ctx, "dblm.delete.begin", code);
     owned_tx = 1;
+    if (flat_dblm_json_format(ctx->dblm, tx_id, &json_format) != 0) {
+        snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.delete.json_format");
+        goto done;
+    }
+    collect.json_format = json_format;
     if (query) {
         int plan_rc = key_query
             ? dblm_delete_try_keytag_plan(ctx, tx_id, selector, query, key_query, &collect)
@@ -1068,6 +1079,7 @@ static int dblm_delete_selected(FlatNativeCtx *ctx, uint32_t db_id,
         if (plan_rc == 0) {
             dblm_delete_collect_free(&collect);
             collect.ctx = ctx; collect.query = query; collect.key_query = key_query;
+            collect.json_format = json_format;
             /* If the indexed candidate program is unavailable or exceeds its
              * bounded working set, evaluate and delete directly while walking
              * the primary cursor. No unbounded key list is built. */
@@ -1248,7 +1260,9 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
         if (!key_match) return 0;
     }
     if (state->plan) {
-        int query_rc = flat_json_query_match(ctx, state->plan, value, value_len, &matched);
+        int query_rc = state->json_format == 1u
+            ? flat_json_query_match_binary(ctx, state->plan, value, value_len, &matched)
+            : flat_json_query_match(ctx, state->plan, value, value_len, &matched);
         if (query_rc == -2) {
             snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "%s",
                      state->delete_collect ? "dblm.delete.memory" : "dblm.find.memory");
@@ -1279,7 +1293,11 @@ static int dblm_query_scan_item(const void *key, size_t key_len,
         uint32_t object_id;
         char object_keys[2][FLAT_OBJ_KEY_MAX + 1] = {{0}};
         FlatValue object_values[2];
-        int parse_rc = flat_json_query_parse_value(value, value_len, ctx->pool, ctx->coll, &json_value);
+        int parse_rc = state->json_format == 1u
+            ? (flat_dblm_bjson_decode(value, value_len, ctx->pool, ctx->coll,
+                                      &json_value) == 0 ? 0 : 1)
+            : flat_json_query_parse_value(value, value_len, ctx->pool, ctx->coll,
+                                          &json_value);
         if (parse_rc < 0) {
             snprintf(ctx->panic_detail, sizeof(ctx->panic_detail), "dblm.find.json_memory");
             return -1;
@@ -2891,6 +2909,7 @@ static int dblm_delete_try_keytag_plan(FlatNativeCtx *ctx, uint32_t tx_id,
     }
     memset(&state,0,sizeof(state));
     state.ctx=ctx; state.plan=json_query; state.count_only=1; state.limit=UINT64_MAX;
+    state.json_format=collect->json_format;
     state.selector=selector; state.key_query=key_query; state.index_candidates=1;
     state.delete_collect=collect;
     for (i=0;i<chosen.count;++i) {
@@ -3119,6 +3138,7 @@ static int dblm_delete_try_linear_plan(FlatNativeCtx *ctx, uint32_t tx_id,
     state.ctx = ctx;
     state.plan = query;
     state.count_only = 1;
+    state.json_format = collect->json_format;
     state.limit = UINT64_MAX;
     state.selector = selector;
     state.delete_collect = collect;
@@ -3714,6 +3734,11 @@ static int dblm_query_run(FlatNativeCtx *ctx, int count_only) {
     state.ctx = ctx;
     state.plan = plan;
     state.count_only = count_only;
+    if (flat_dblm_json_format(ctx->dblm, id, &state.json_format) != 0) {
+        flat_json_query_free(plan);
+        dblm_key_filter_destroy(&key_filter);
+        return dblm_fail(ctx, "dblm.find.json_format");
+    }
     state.limit = limit;
     state.offset = offset;
     state.selector = &key_filter.selector;
@@ -4208,6 +4233,14 @@ int flat_native_dblm_explain_analyze(FlatNativeCtx *ctx) {
         }
     }
     state.ctx = ctx; state.plan = query; state.count_only = 1; state.selector = &selector;
+    if (flat_dblm_json_format(ctx->dblm, query_id, &state.json_format) != 0) {
+        if (owned_tx) (void)flat_dblm_abort(ctx->dblm, tx_id, dblm_task_id(ctx),
+                tx_err, sizeof(tx_err), &code);
+        dblm_linear_plan_free(&plan);
+        flat_json_query_free(query);
+        dblm_key_filter_destroy(&key_filter);
+        return dblm_fail(ctx, "dblm.explainAnalyze.json_format");
+    }
     state.key_query = key_filter.has_query ? &key_filter.query : NULL;
     if (state.key_query) {
         size_t max_candidates = 0, max_bytes = 0;

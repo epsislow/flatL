@@ -76,10 +76,13 @@ supported node types, scalar payload sizes, and the maximum nesting depth.
 The API is read-only. It does not construct `FlatValue` objects, allocate
 collections, or materialize JSON text.
 
-## Stage scope
+## DBLM integration
 
-Stage1023 introduces and tests the generic accessor layer. DBLM query,
-find,
-index build/rebuild, and index-maintenance paths are integrated in subsequent
-stages; this stage does not claim those consumers have already switched to
-direct FLJ1 navigation.
+Stage1023 introduced the generic accessor layer. Stage1024 uses it for direct
+FLJ1 JSON_QUERY evaluation in `dblm.find()`, filtered `dblm.count()`,
+`dblm.delWhere()`, and `dblm.explainAnalyze()`. Matching and path traversal
+operate on non-owning binary views; only result rows returned by `find()` are
+decoded to the existing public `{key, value}` shape.
+
+JSON secondary-index extraction/build/rebuild/check paths are separate
+consumers and are not changed by Stage1024.

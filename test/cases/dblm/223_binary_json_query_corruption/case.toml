@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 223
+desc = "FLJ1 JSON_QUERY matcher evaluates zero-copy documents and safely rejects corrupted binary records"
+kind = "exec"
+cmd = "make -s test-dblm-bjson-query TEST_BIN={tmp}/dblm_bjson_query jwt=0 && {tmp}/dblm_bjson_query"
+expect_exit = 0
+stdout_contains = "dblm-binary-json-query-corruption-ok"

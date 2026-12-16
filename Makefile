@@ -3066,6 +3066,13 @@ test-dblm-bjson-accessors: $(FLVM_TEST_COMMON_OBJ)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/221_binary_json_accessors/binary_json_accessors_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+# Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
+.PHONY: test-dblm-bjson-query
+test-dblm-bjson-query: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Isrc/lib -Iexternal/lmdb/liblmdb -o $(TEST_BIN) test/cases/dblm/223_binary_json_query_corruption/binary_json_query_corruption_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Standalone parser tests for the DBLM Key Tags expression language.
 .PHONY: test-dblm-key-query-parser
 test-dblm-key-query-parser:

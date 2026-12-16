@@ -3,6 +3,7 @@
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
 #include "flat_number.h"
+#include "flat_json_binary.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -876,6 +877,375 @@ done:
     if (coll) flat_coll_destroy(coll);
     if (pool) flat_pool_destroy(pool);
     return rc;
+}
+
+
+/* FLJ1 evaluator: query values remain non-owning views into the original
+ * binary document. Only expression literals are FlatValues. */
+typedef struct {
+    FlatJsonBinaryValue value;
+} JqBinaryCandidate;
+
+static int jq_binary_reserve(JqBinaryCandidate **items, size_t *capacity,
+                             size_t needed) {
+    return jq_reserve((void **)items, capacity, needed, sizeof(**items));
+}
+
+static int jq_binary_number(const FlatJsonBinaryValue *value, double *out) {
+    uint8_t number_class, storage;
+    uint64_t bits;
+    if (!out || flat_json_binary_number_parts(value, &number_class,
+                                               &storage, &bits) != 0)
+        return -1;
+    (void)number_class;
+    switch (storage) {
+    case FLAT_NUM_STOR_F64:
+        memcpy(out, &bits, sizeof(*out));
+        return 0;
+    case FLAT_NUM_STOR_F32: {
+        uint32_t raw = (uint32_t)bits;
+        float f;
+        memcpy(&f, &raw, sizeof(f));
+        *out = (double)f;
+        return 0;
+    }
+    case FLAT_NUM_STOR_U8: *out = (double)(uint8_t)bits; return 0;
+    case FLAT_NUM_STOR_U16: *out = (double)(uint16_t)bits; return 0;
+    case FLAT_NUM_STOR_U32: *out = (double)(uint32_t)bits; return 0;
+    case FLAT_NUM_STOR_U64: *out = (double)bits; return 0;
+    case FLAT_NUM_STOR_S8: *out = (double)(int8_t)(uint8_t)bits; return 0;
+    case FLAT_NUM_STOR_S16: *out = (double)(int16_t)(uint16_t)bits; return 0;
+    case FLAT_NUM_STOR_S32: *out = (double)(int32_t)(uint32_t)bits; return 0;
+    case FLAT_NUM_STOR_S64: *out = (double)(int64_t)bits; return 0;
+    default: return -1;
+    }
+}
+
+static int jq_binary_literal_string(const FlatValue *literal,
+                                    const FlatStringPool *pool,
+                                    const char **bytes, size_t *length) {
+    if (!literal || !bytes || !length) return -1;
+    if (literal->tag == VAL_STR_INLINE) {
+        *bytes = literal->u.ins.bytes;
+        *length = literal->u.ins.len;
+        return 0;
+    }
+    if (literal->tag == VAL_STR_REF) {
+        *bytes = (const char *)flat_pool_read(pool, literal->u.ref_id, length);
+        return *bytes || !*length ? 0 : -1;
+    }
+    return -1;
+}
+
+static int jq_binary_equal_literal(const FlatJsonBinaryValue *value,
+                                   const FlatValue *literal,
+                                   const FlatStringPool *pool) {
+    FlatJsonBinaryType type;
+    if (flat_json_binary_type(value, &type) != 0) return 0;
+    if (type == FLAT_JSON_BINARY_NULL) return literal->tag == VAL_NULL;
+    if (type == FLAT_JSON_BINARY_BOOL) {
+        int b = 0;
+        return literal->tag == VAL_BOOL &&
+               flat_json_binary_bool(value, &b) == 0 &&
+               b == !!literal->u.boolean;
+    }
+    if (type == FLAT_JSON_BINARY_NUMBER) {
+        double a, b;
+        return literal->tag == VAL_NUMBER &&
+               jq_binary_number(value, &a) == 0 &&
+               (b = flat_number_as_f64(literal), a == b);
+    }
+    if (type == FLAT_JSON_BINARY_STRING) {
+        const char *a, *b;
+        size_t an, bn;
+        return (literal->tag == VAL_STR_INLINE || literal->tag == VAL_STR_REF) &&
+               flat_json_binary_string(value, &a, &an) == 0 &&
+               jq_binary_literal_string(literal, pool, &b, &bn) == 0 &&
+               an == bn && (!an || memcmp(a, b, an) == 0);
+    }
+    return 0;
+}
+
+static int jq_binary_path_values(const FlatJsonBinaryValue *root,
+                                 const JqPath *path, const JqContext *context,
+                                 JqBinaryCandidate **out, int *out_count) {
+    JqBinaryCandidate *current = NULL, *next = NULL, *swap;
+    size_t current_capacity = 0, next_capacity = 0;
+    int current_count = 1, segment_index, i, next_count, wildcard_ordinal = 0;
+    if (!root || !path || !out || !out_count) return -1;
+    *out = NULL;
+    *out_count = 0;
+    if (jq_binary_reserve(&current, &current_capacity, 1) != 0) goto alloc_fail;
+    current[0].value = *root;
+    for (segment_index = 0; segment_index < path->n; ++segment_index) {
+        const JqSeg *segment = &path->s[segment_index];
+        next_count = 0;
+        for (i = 0; i < current_count; ++i) {
+            FlatJsonBinaryValue candidate = current[i].value, child;
+            FlatJsonBinaryType type;
+            if (flat_json_binary_type(&candidate, &type) != 0) goto invalid;
+            if (segment->k == JS_KEY && type == FLAT_JSON_BINARY_OBJECT) {
+                size_t key_len = strlen(segment->key);
+                int found = flat_json_binary_object_get(&candidate, segment->key,
+                                                         key_len, &child);
+                if (found < 0) goto invalid;
+                if (found == 0) {
+                    if (jq_binary_reserve(&next, &next_capacity,
+                                          (size_t)next_count + 1) != 0) goto alloc_fail;
+                    next[next_count++].value = child;
+                }
+            } else if (segment->k == JS_INDEX && type == FLAT_JSON_BINARY_ARRAY) {
+                uint64_t count;
+                if (flat_json_binary_array_count(&candidate, &count) != 0) goto invalid;
+                if ((uint64_t)segment->ix < count) {
+                    if (flat_json_binary_array_get(&candidate,
+                            (uint64_t)segment->ix, &child) != 0) goto invalid;
+                    if (jq_binary_reserve(&next, &next_capacity,
+                                          (size_t)next_count + 1) != 0) goto alloc_fail;
+                    next[next_count++].value = child;
+                }
+            } else if (segment->k == JS_LISTMARK && type == FLAT_JSON_BINARY_ARRAY) {
+                if (jq_binary_reserve(&next, &next_capacity,
+                                      (size_t)next_count + 1) != 0) goto alloc_fail;
+                next[next_count++].value = candidate;
+            } else if ((segment->k == JS_STAR || segment->k == JS_AT) &&
+                       type == FLAT_JSON_BINARY_ARRAY) {
+                uint64_t count, first = 0, end, index;
+                if (flat_json_binary_array_count(&candidate, &count) != 0) goto invalid;
+                end = count;
+                if (context && wildcard_ordinal < context->n) {
+                    first = (uint64_t)context->idx[wildcard_ordinal];
+                    end = first < count ? first + 1 : first;
+                }
+                for (index = first; index < end; ++index) {
+                    if (flat_json_binary_array_get(&candidate, index, &child) != 0)
+                        goto invalid;
+                    if (jq_binary_reserve(&next, &next_capacity,
+                                          (size_t)next_count + 1) != 0) goto alloc_fail;
+                    next[next_count++].value = child;
+                }
+            }
+        }
+        if (segment->k == JS_STAR || segment->k == JS_AT) wildcard_ordinal++;
+        swap = current; current = next; next = swap;
+        { size_t capacity = current_capacity;
+          current_capacity = next_capacity; next_capacity = capacity; }
+        current_count = next_count;
+        if (!current_count) break;
+    }
+    free(next);
+    if (!current_count) { free(current); return 1; }
+    *out = current;
+    *out_count = current_count;
+    return 0;
+invalid:
+    free(current); free(next); return -1;
+alloc_fail:
+    free(current); free(next); return -1;
+}
+
+static int jq_binary_string_operator(const FlatJsonBinaryValue *value,
+                                     const JqNode *node,
+                                     const FlatStringPool *pool) {
+    const char *bytes, *needle;
+    size_t length, needle_length, i;
+    if (flat_json_binary_string(value, &bytes, &length) != 0 ||
+        jq_binary_literal_string(&node->vals[0], pool, &needle,
+                                 &needle_length) != 0)
+        return 0;
+    /* The legacy FlatValue evaluator uses C-string operations for these
+     * predicates, so preserve its first-NUL boundary even though FLJ1 keeps
+     * the full byte length for equality and direct access. */
+    {
+        const char *nul = (const char *)memchr(bytes, 0, length);
+        if (nul) length = (size_t)(nul - bytes);
+    }
+    if (node->k == JN_STARTS)
+        return length >= needle_length &&
+               (!needle_length || memcmp(bytes, needle, needle_length) == 0);
+    if (node->k == JN_ENDS)
+        return length >= needle_length &&
+               (!needle_length || memcmp(bytes + length - needle_length,
+                                         needle, needle_length) == 0);
+    if (needle_length > length) return 0;
+    for (i = 0; i <= length - needle_length; ++i)
+        if (!needle_length || memcmp(bytes + i, needle, needle_length) == 0)
+            return 1;
+    return 0;
+}
+
+static int jq_binary_eval(const JqAst *ast, int id,
+                          const FlatJsonBinaryValue *root,
+                          const FlatStringPool *literal_pool,
+                          const JqContext *wildcard_context) {
+    const JqNode *node = &ast->n[id];
+    JqBinaryCandidate *values = NULL;
+    int value_count = 0, i, j, hit = 0;
+    if (node->k == JN_AND) {
+        int left = jq_binary_eval(ast, node->a, root, literal_pool, wildcard_context);
+        if (left <= 0) return left;
+        return jq_binary_eval(ast, node->b, root, literal_pool, wildcard_context);
+    }
+    if (node->k == JN_OR) {
+        int left = jq_binary_eval(ast, node->a, root, literal_pool, wildcard_context);
+        if (left < 0 || left > 0) return left;
+        return jq_binary_eval(ast, node->b, root, literal_pool, wildcard_context);
+    }
+    if (node->k == JN_NOT) {
+        int result = jq_binary_eval(ast, node->a, root, literal_pool, wildcard_context);
+        return result < 0 ? result : !result;
+    }
+    {
+        int path_rc = jq_binary_path_values(root, &node->path, wildcard_context,
+                                            &values, &value_count);
+        if (path_rc < 0) return -1;
+        if (path_rc > 0) return 0;
+    }
+    for (i = 0; i < value_count; ++i) {
+        FlatJsonBinaryValue *value = &values[i].value;
+        FlatJsonBinaryType type;
+        int ok = 0;
+        if (flat_json_binary_type(value, &type) != 0) { free(values); return -1; }
+        switch (node->k) {
+        case JN_EXISTS:
+            ok = 1;
+            break;
+        case JN_CMP:
+            if (!strcmp(node->op, "=")) {
+                ok = jq_binary_equal_literal(value, &node->vals[0], literal_pool);
+            } else if (!strcmp(node->op, "!=")) {
+                ok = !jq_binary_equal_literal(value, &node->vals[0], literal_pool);
+            } else if (type == FLAT_JSON_BINARY_NUMBER &&
+                       node->vals[0].tag == VAL_NUMBER) {
+                double left, right = flat_number_as_f64(&node->vals[0]);
+                if (jq_binary_number(value, &left) == 0) {
+                    if (!strcmp(node->op, ">")) ok = left > right;
+                    else if (!strcmp(node->op, "<")) ok = left < right;
+                    else if (!strcmp(node->op, ">=")) ok = left >= right;
+                    else if (!strcmp(node->op, "<=")) ok = left <= right;
+                }
+            }
+            break;
+        case JN_BETWEEN:
+            if (type == FLAT_JSON_BINARY_NUMBER) {
+                double number;
+                if (jq_binary_number(value, &number) == 0)
+                    ok = number >= node->x && number <= node->y;
+            }
+            break;
+        case JN_IS:
+            if (!strcmp(node->word, "null"))
+                ok = node->flag ? type != FLAT_JSON_BINARY_NULL :
+                                  type == FLAT_JSON_BINARY_NULL;
+            else if (!strcmp(node->word, "true") || !strcmp(node->word, "false")) {
+                int boolean = 0;
+                ok = type == FLAT_JSON_BINARY_BOOL &&
+                     flat_json_binary_bool(value, &boolean) == 0 &&
+                     boolean == (!strcmp(node->word, "true"));
+            }
+            break;
+        case JN_LEN: {
+            uint64_t length = 0;
+            int have_length = 0;
+            if (node->flag && type == FLAT_JSON_BINARY_ARRAY) {
+                have_length = flat_json_binary_array_count(value, &length) == 0;
+            } else if (!node->flag && type == FLAT_JSON_BINARY_STRING) {
+                const char *string_bytes; size_t string_length;
+                if (flat_json_binary_string(value, &string_bytes, &string_length) == 0) {
+                    const char *nul = (const char *)memchr(string_bytes, 0, string_length);
+                    if (nul) string_length = (size_t)(nul - string_bytes);
+                    length = (uint64_t)string_length;
+                    have_length = 1;
+                }
+            }
+            if (have_length) {
+                double expected = node->x;
+                if (!strcmp(node->op, "=")) ok = (double)length == expected;
+                else if (!strcmp(node->op, "!=")) ok = (double)length != expected;
+                else if (!strcmp(node->op, ">")) ok = (double)length > expected;
+                else if (!strcmp(node->op, "<")) ok = (double)length < expected;
+                else if (!strcmp(node->op, ">=")) ok = (double)length >= expected;
+                else if (!strcmp(node->op, "<=")) ok = (double)length <= expected;
+            }
+            break;
+        }
+        case JN_IN:
+            for (j = 0; j < node->val_n; ++j)
+                if (jq_binary_equal_literal(value, &node->vals[j], literal_pool)) {
+                    ok = 1; break;
+                }
+            break;
+        case JN_HAS:
+            if (type == FLAT_JSON_BINARY_ARRAY) {
+                uint64_t count, k;
+                int found_all = 1, found_any = 0;
+                if (flat_json_binary_array_count(value, &count) != 0) {
+                    free(values); return -1;
+                }
+                for (j = 0; j < node->val_n; ++j) {
+                    int found = 0;
+                    for (k = 0; k < count; ++k) {
+                        FlatJsonBinaryValue item;
+                        if (flat_json_binary_array_get(value, k, &item) != 0) {
+                            free(values); return -1;
+                        }
+                        if (jq_binary_equal_literal(&item, &node->vals[j], literal_pool)) {
+                            found = 1; break;
+                        }
+                    }
+                    if (found) found_any = 1;
+                    else found_all = 0;
+                }
+                ok = node->flag ? found_all : found_any;
+            }
+            break;
+        case JN_CONTAINS:
+        case JN_STARTS:
+        case JN_ENDS:
+            if (type == FLAT_JSON_BINARY_STRING)
+                ok = jq_binary_string_operator(value, node, literal_pool);
+            break;
+        case JN_TYPE:
+            if (!strcasecmp(node->word, "number")) ok = type == FLAT_JSON_BINARY_NUMBER;
+            else if (!strcasecmp(node->word, "string")) ok = type == FLAT_JSON_BINARY_STRING;
+            else if (!strcasecmp(node->word, "bool") || !strcasecmp(node->word, "boolean"))
+                ok = type == FLAT_JSON_BINARY_BOOL;
+            else if (!strcasecmp(node->word, "null")) ok = type == FLAT_JSON_BINARY_NULL;
+            else if (!strcasecmp(node->word, "list") || !strcasecmp(node->word, "array"))
+                ok = type == FLAT_JSON_BINARY_ARRAY;
+            else if (!strcasecmp(node->word, "object")) ok = type == FLAT_JSON_BINARY_OBJECT;
+            break;
+        default:
+            break;
+        }
+        if (ok) { hit = 1; break; }
+    }
+    free(values);
+    if (node->negate && (node->k == JN_IN || node->k == JN_HAS ||
+                         node->k == JN_CONTAINS || node->k == JN_STARTS ||
+                         node->k == JN_ENDS || node->k == JN_TYPE))
+        return !hit;
+    return hit;
+}
+
+int flat_json_query_match_binary(FlatNativeCtx *ctx, const void *plan,
+                                 const void *bytes, size_t length, int *out_match) {
+    FlatJsonBinaryDoc document;
+    FlatJsonBinaryValue root;
+    int matched;
+    if (!ctx || !plan || (!bytes && length) || !out_match) return -2;
+    *out_match = 0;
+    if (flat_json_binary_open(&document, bytes, length) != 0) return 0;
+    if (flat_json_binary_root(&document, &root) != 0) {
+        flat_json_binary_close(&document);
+        return 0;
+    }
+    matched = jq_binary_eval((const JqAst *)plan, ((const JqAst *)plan)->root,
+                             &root, ctx->pool, NULL);
+    flat_json_binary_close(&document);
+    if (matched < 0) return -2;
+    *out_match = matched;
+    return 0;
 }
 
 void flat_json_query_free(void *plan) {

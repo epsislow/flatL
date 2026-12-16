@@ -19,3 +19,5 @@
 - [Remote Tunnel UDP bridge](TUNNEL_UDP_BRIDGE.md) — bounded UDP_BIND/UDP_DATAGRAM forwarding, policy, datagram boundaries and backpressure.
 
 - [FLJ1 binary JSON accessors](FLJ1_BINARY_ACCESSORS.md) — generic, validated, zero-copy navigation of FLJ1 buffers.
+
+- [DBLM JSON_QUERY over FLJ1](FLJ1_JSON_QUERY.md) — direct JSON_QUERY evaluation against FLJ1 records.

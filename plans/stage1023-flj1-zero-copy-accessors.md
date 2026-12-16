@@ -28,9 +28,9 @@ trees or JSON text.
 
 ## Deliberate stage boundary
 
-This stage introduces the generic accessor layer only. It does not yet switch
-DBLM `find()` / JSON_QUERY, JSON index add/update/build/rebuild/check, or
-`delWhere()` to direct FLJ1 navigation. Those consumers are subsequent stages.
+This stage introduces the generic accessor layer only. It did not switch DBLM `find()` / JSON_QUERY, JSON index add/update/build/rebuild/check,
+or `delWhere()` to direct FLJ1 navigation. Stage1024 now integrates query
+evaluation and `delWhere()`; JSON secondary-index maintenance remains subsequent work.
 The existing `dblm.get()` public STRING return contract remains unchanged.
 `numericKeyIndex` is independent of JSON storage and is not part of this
 integration.

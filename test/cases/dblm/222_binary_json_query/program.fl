@@ -1,0 +1,74 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('store', {jsonFormat: 1})
+  dblm.set(db, 'order/1', '{"name":"Keyboard","stock":12,"active":true,"items":[{"sku":"A","price":10},{"sku":"B","price":60}],"tags":["sale","office"],"description":"wireless keyboard"}')
+  dblm.set(db, 'order/2', '{"name":"Mouse","stock":8,"active":false,"items":[{"sku":"C","price":30}],"tags":["sale"],"description":"compact mouse"}')
+  dblm.set(db, 'order/3', '{"name":"Monitor","stock":4,"active":true,"items":[{"sku":"D","price":5}],"tags":["display"],"description":"wide screen"}')
+  dblm.set(db, 'scalar/number', '123')
+  dblm.set(db, 'scalar/string', '"Keyboard"')
+  dblm.set(db, 'scalar/null', 'null')
+
+  # Scalar, equality, numeric comparison, boolean, null and type predicates.
+  dblm.count(db, 'order/*', '$.stock >= 8 AND $.active = true') == 1
+  dblm.count(db, 'order/*', '$.active is false') == 1
+  dblm.count(db, 'order/*', '$.name = "Mouse"') == 1
+  dblm.count(db, 'order/*', '$.name != "Mouse"') == 2
+  dblm.count(db, 'order/*', '$.name type string') == 3
+  dblm.count(db, '*', '$ is null') == 1
+  dblm.count(db, '*', '$ type number') == 1
+  dblm.count(db, '*', '$ = 123') == 1
+  dblm.count(db, '*', '$ = "Keyboard"') == 1
+
+  # Nested objects, wildcard arrays, ranges and logical composition.
+  dblm.count(db, 'order/*', '$.items[*].price between 25 to 65') == 2
+  dblm.count(db, 'order/*', '$.items[*].sku = "B" AND $.stock >= 10') == 1
+  dblm.count(db, 'order/*', '$.active = true OR $.stock = 8') == 3
+  dblm.count(db, 'order/*', 'NOT $.active = false') == 2
+  dblm.count(db, 'order/*', '$.tags has "sale"') == 2
+  dblm.count(db, 'order/*', '$.tags has all ["sale","office"]') == 1
+  dblm.count(db, 'order/*', '$.description contains "keyboard"') == 1
+  dblm.count(db, 'order/*', '$.description starts with "compact"') == 1
+  dblm.count(db, 'order/*', '$.description ends with "screen"') == 1
+  dblm.count(db, 'order/*', '$.items[] len >= 2') == 1
+
+  analysis = dblm.explainAnalyze(db, 'order/*', '$.stock >= 8')
+  analysis.actualCount == 2
+  analysis.execution.recordsMatched == 2
+
+  # find() still returns the established {key, value} objects. FLJ1 is
+  # decoded only for the rows that are actually returned.
+  found = dblm.find(db, 'order/*', '$.stock >= 8', 10, 0)
+  list.len(found) == 2
+  first = list.get(found, 0)
+  first.key == 'order/1'
+  first.value.name == 'Keyboard'
+  second = list.get(found, 1)
+  second.key == 'order/2'
+  second.value.name == 'Mouse'
+
+  page = dblm.find(db, 'order/*', '$.stock >= 4', 1, 1)
+  list.len(page) == 1
+  list.get(page, 0).key == 'order/2'
+  empty_page = dblm.find(db, 'order/*', '$.stock >= 4', 0, 0)
+  list.len(empty_page) == 0
+
+  # delWhere must use the same format-aware matcher in both planner and
+  # streaming fallback paths.
+  dblm.delWhere(db, '=order/3', '$.stock < 5') == 1
+  dblm.count(db, 'order/*', '*') == 2
+  dblm.close(db)
+
+  # Legacy format-0 text JSON keeps the original query path and behavior.
+  legacy = dblm.open('legacy')
+  dblm.set(legacy, 'legacy/1', '{"name":"Keyboard","stock":12}')
+  dblm.set(legacy, 'legacy/2', '{"name":"Mouse","stock":4}')
+  dblm.count(legacy, 'legacy/*', '$.stock >= 8') == 1
+  legacy_found = dblm.find(legacy, 'legacy/*', '$.name = "Keyboard"', 10, 0)
+  list.len(legacy_found) == 1
+  list.get(legacy_found, 0).value.name == 'Keyboard'
+  dblm.close(legacy)
+
+  io.outln('dblm-binary-json-query-ok')
+  OK

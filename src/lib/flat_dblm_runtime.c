@@ -968,6 +968,27 @@ int flat_dblm_query_limits(FlatDblmRuntime *rt, uint32_t id,
     return 0;
 }
 
+int flat_dblm_json_format(FlatDblmRuntime *rt, uint32_t id, unsigned *out_format) {
+    FlatDblmGlobalEnv *g = NULL;
+    int slot;
+    if (!rt || !out_format) return -1;
+    dblm_lock();
+    if (id & FLAT_DBLM_TX_HANDLE_BIT) {
+        slot = dblm_tx_slot(rt, id);
+        if (slot >= 0) g = dblm_global_at(rt->transactions[slot].global_index);
+    } else {
+        slot = dblm_local_slot(rt, id);
+        if (slot >= 0) g = dblm_global_at(rt->entries[slot].global_index);
+    }
+    if (!g) {
+        dblm_unlock();
+        return -1;
+    }
+    *out_format = g->json_format;
+    dblm_unlock();
+    return 0;
+}
+
 /* A transaction owns an extra environment reference, so closing the DB handle
  * cannot invalidate an active transaction. */
 static void dblm_release_global_ref(int global_index) {

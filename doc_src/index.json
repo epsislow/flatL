@@ -132,6 +132,11 @@
       "file": "FLJ1_BINARY_ACCESSORS.md"
     },
     {
+      "id": "flj1-json-query",
+      "label": "DBLM JSON_QUERY over FLJ1",
+      "file": "FLJ1_JSON_QUERY.md"
+    },
+    {
       "id": "math",
       "label": "Native math",
       "file": "natives/math.md"

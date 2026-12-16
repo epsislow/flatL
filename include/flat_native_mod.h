@@ -59,6 +59,8 @@ int flat_native_json_count(FlatNativeCtx *ctx);
 void *flat_json_query_compile(const char *expression);
 int flat_json_query_match(FlatNativeCtx *ctx, const void *plan,
                           const void *json, size_t json_len, int *out_match);
+int flat_json_query_match_binary(FlatNativeCtx *ctx, const void *plan,
+                                 const void *bytes, size_t length, int *out_match);
 int flat_json_query_parse_value(const void *bytes, size_t len,
                                 FlatStringPool *pool, FlatCollectionPool *coll,
                                 FlatValue *out);
