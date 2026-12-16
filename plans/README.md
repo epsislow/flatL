@@ -563,3 +563,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage1016 — DBLM Binary JSON Empty-Object Decode Fix](stage1016-dblm-binary-json-empty-object-decode-fix.md): handles zero-member objects without passing NULL arrays to `flat_obj_build()`, adds nested empty-container coverage, and removes the obsolete duplicate codec case 216.
 - [Stage1017 — DBLM Binary JSON Object Value Binding Fix](stage1017-dblm-binary-json-object-value-binding-fix.md): fixes `flat_obj_build()` binding the temporary source value instead of the copied destination value, preventing nested collection slots from being reaped/reused.
+
+- [Stage1018 — DBLM Binary JSON Decoder Child Lifetime Fix](stage1018-dblm-binary-json-decoder-child-lifetime-fix.md): retains each recursively decoded object/array child immediately so later sibling allocations cannot recycle its collection or string slot before parent construction.

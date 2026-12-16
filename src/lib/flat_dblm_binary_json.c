@@ -102,6 +102,7 @@ static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,Fla
     case BN_OBJECT:{
         uint64_t count; size_t d; uint32_t obj; int rc=-1;
         char (*keys)[FLAT_OBJ_KEY_MAX+1]=NULL; FlatValue *values=NULL;
+        size_t pinned=0;
         if(plen<8)return -1;
         count=r64(p+NODE_HEADER);
         if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY||count>SIZE_MAX/sizeof(*values)||count>SIZE_MAX/sizeof(*keys))return -1;
@@ -123,14 +124,21 @@ static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,Fla
                ko<d+(size_t)count*OBJ_ENTRY||ko+kl>end||co<d+(size_t)count*OBJ_ENTRY||co+cl>end)goto object_done;
             memcpy(keys[i],b+(size_t)ko,kl); keys[i][kl]=0;
             if(memchr(keys[i],0,kl)||node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&values[i],depth+1))goto object_done;
+            /* Keep each decoded child alive while later siblings allocate
+             * collection slots. The builder cannot pin earlier children
+             * retroactively after all recursive decodes have completed. */
+            flat_value_retain(cp,sp,&values[i]);
+            pinned++;
         }
         if(flat_obj_build(cp,sp,(const char (*)[FLAT_OBJ_KEY_MAX+1])keys,values,(int)count,&obj))goto object_done;
         rc=flat_value_set_object(out,obj);
 object_done:
+        while(pinned)flat_value_release(cp,sp,&values[--pinned]);
         free(keys); free(values); return rc;
     }
     case BN_ARRAY:{
         uint64_t count; size_t d; uint32_t list; FlatValue *items=NULL;
+        size_t pinned=0;
         if(plen<8)return -1;
         count=r64(p+NODE_HEADER);
         if(count>FLAT_LIST_MAX_ELEMS||count>(plen-8)/ARR_ENTRY||count>SIZE_MAX/sizeof(*items))return -1;
@@ -140,10 +148,19 @@ object_done:
             const uint8_t*e=b+d+(size_t)i*ARR_ENTRY;uint64_t co=r64(e),cl=r64(e+8);
             if(!range_ok(len,co,cl)||co<d+(size_t)count*ARR_ENTRY||co+cl>end||
                node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&items[i],depth+1)){
+                while(pinned)flat_value_release(cp,sp,&items[--pinned]);
                 free(items);return -1;
             }
+            /* As with objects, pin the child immediately: decoding the next
+             * sibling may allocate and recycle an unbound collection slot. */
+            flat_value_retain(cp,sp,&items[i]);
+            pinned++;
         }
-        if(flat_list_build(cp,sp,items,(int)count,&list)){free(items);return -1;}
+        if(flat_list_build(cp,sp,items,(int)count,&list)){
+            while(pinned)flat_value_release(cp,sp,&items[--pinned]);
+            free(items);return -1;
+        }
+        while(pinned)flat_value_release(cp,sp,&items[--pinned]);
         free(items);
         return flat_value_set_list(out,list);
     }

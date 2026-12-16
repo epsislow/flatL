@@ -6891,3 +6891,10 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Fixed `flat_obj_build()` to call `elem_bind()` on `ob->entries[i].val` after copying each input value, rather than on the temporary `vals[i]` source.
 - This preserves live bindings for nested collection values owned by the destination object and prevents later allocations from reaping/reusing those slots.
 - The nested round-trip regression is already exercised by DBLM codec case 218; runtime validation is pending.
+
+
+## Stage1018 — DBLM Binary JSON Decoder Child Lifetime Fix
+
+- Retain each successfully decoded object member/array element immediately, before decoding the next sibling.
+- Release temporary retains after parent construction or on error, covering nested collection and string references.
+- FLJ1 encoding, wire format, and DBLM storage integration are unchanged. Runtime test results are pending.

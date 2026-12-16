@@ -3566,3 +3566,5 @@ Handle zero-member `BN_OBJECT` nodes with `flat_obj_empty()` instead of passing 
 ## Stage1017 — DBLM Binary JSON Object Value Binding Fix
 
 Correct `flat_obj_build()` to bind each copied value in the destination object's entry, not the temporary source array. This prevents nested list/object references from remaining unbound and being reaped or reused during later allocations. Case 218's deeply nested round-trip is the regression test. No FLJ1 wire-format or DBLM runtime integration changes.
+
+- Stage1018 — DBLM Binary JSON Decoder Child Lifetime Fix: pin recursively decoded children during sibling decoding; see [Stage1018 plan](stage1018-dblm-binary-json-decoder-child-lifetime-fix.md).
