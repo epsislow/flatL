@@ -3519,3 +3519,25 @@ runtime changes. See
 ## Stage1006 — DBLM indexCheck Diagnostics
 
 Add opt-in MDB_GET_BOTH, MDB_SET, and MDB_NEXT counters inside indexCheck and a dedicated perf[49] run that reports pre/post indexCheck phase timings for both indexCache modes. No algorithm or persistence changes.
+
+## Stage1011 — DBLM Binary JSON Format Specification
+
+Specify the new `jsonFormat` environment property: `0` is the current JSON text
+format and remains the default; `1` is a recursive DBLM Binary JSON format; `2`
+is reserved for a distinct schema-driven object/table format. A database has one
+persistent format, all handles/processes must agree, and opening with a
+mismatched format fails. No implicit migration or mixed-format database is
+supported. Define format 1 as a self-contained recursive tree with an explicit
+record header, typed nodes, object property directories, array element
+directories, UTF-8 strings, and record-relative offsets. Preserve nested
+objects and arrays rather than flattening them. Keep `dblm.get()`'s public JSON
+text result and reuse the already-parsed document for index extraction when
+format 1 is integrated. This stage is specification-only; encoder/decoder,
+metadata enforcement, runtime integration, direct path access, index
+integration, and benchmarks are deferred to Stages1012–1016. See
+[Stage1011 plan](stage1011-dblm-binary-json-format-specification.md).
+
+
+## Stage1012 — DBLM Binary JSON Encoder and Decoder
+
+Implement the standalone recursive `FLJ1` encoder/decoder and round-trip/corruption tests. Keep `dblm.open()`, persistent format metadata, `dblm.set()`/`dblm.get()`, and index maintenance unchanged; those are Stage1013 and later.

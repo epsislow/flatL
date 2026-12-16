@@ -6828,3 +6828,30 @@ large-scale result is claimed. Existing READY-index cases #42/#45 pass at
 ## Stage1006 — DBLM indexCheck Diagnostics
 
 Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT inside indexCheck; extended DBLM-PERF-DIAG output; added perf[49] wrapper and case. Runtime validation is pending user execution via `bin/run_tests 'perf[49]' --categ=perf -v -e -o`.
+
+## Stage1011 — DBLM Binary JSON Format Specification
+
+- Specified `jsonFormat: 0|1|2`: current JSON text, recursive binary JSON, and a
+  separately designed schema-driven object/table format reserved for future
+  work. Format 0 remains the default.
+- Defined the environment-wide persistence rule: one format per LMDB
+  environment, identical across handles and processes; mismatches fail open;
+  no implicit migration or mixed-format storage.
+- Specified format 1's versioned record envelope, typed recursive nodes,
+  object-property and array-element directories, UTF-8 strings, and
+  record-relative offsets. Nested JSON trees remain intact.
+- Preserved the planned public `dblm.get()` JSON-text contract and reuse of the
+  parsed document for secondary-index extraction.
+- Documentation/specification only. No runtime, LMDB persistence, public API,
+  or test behavior changed. Encoder/decoder implementation and validation are
+  deferred to Stage1012.
+- See `stage1011-dblm-binary-json-format-specification.md`.
+
+
+## Stage1012 — DBLM Binary JSON Encoder and Decoder
+
+- Added standalone `FLJ1` recursive binary JSON codec over existing `FlatValue` trees.
+- Added format-1 encoder/decoder declarations and linked codec into the DBLM build.
+- Added DBLM case 216 for root values, nested object/array round-trips, numeric/string cases, and malformed-record rejection.
+- No runtime storage/API integration in this stage.
+- Local full C test link was blocked by the environment missing the configured TF-PSA Crypto archive; compile diagnostics and existing unrelated warnings were observed. Run case 216 in the normal project build environment.

@@ -1,0 +1,111 @@
+#include "flat_dblm_binary_json.h"
+#include "flat_number.h"
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BJSON_HEADER 32u
+#define NODE_HEADER 12u
+#define OBJ_ENTRY 32u
+#define ARR_ENTRY 16u
+#define BJSON_MAX_DEPTH 128u
+
+enum { BN_NULL=0, BN_BOOL=1, BN_NUMBER=2, BN_STRING=3, BN_OBJECT=4, BN_ARRAY=5 };
+
+typedef struct { uint8_t *p; size_t n, cap; } Buf;
+static int reserve(Buf *b, size_t add) {
+    size_t need, cap; uint8_t *p;
+    if (add > SIZE_MAX-b->n) return -1;
+    need=b->n+add;
+    if (need<=b->cap) return 0;
+    cap=b->cap?b->cap:128;
+    while(cap<need){ if(cap>SIZE_MAX/2){cap=need;break;} cap*=2; }
+    p=(uint8_t*)realloc(b->p,cap); if(!p)return -1; b->p=p;b->cap=cap;return 0;
+}
+static int append(Buf*b,const void*p,size_t n){if(reserve(b,n))return -1;if(n)memcpy(b->p+b->n,p,n);b->n+=n;return 0;}
+static int zeros(Buf*b,size_t n){if(reserve(b,n))return -1;memset(b->p+b->n,0,n);b->n+=n;return 0;}
+static void w16(uint8_t*p,uint16_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);}
+static void w32(uint8_t*p,uint32_t v){unsigned i;for(i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
+static void w64(uint8_t*p,uint64_t v){unsigned i;for(i=0;i<8;i++)p[i]=(uint8_t)(v>>(8*i));}
+static uint16_t r16(const uint8_t*p){return (uint16_t)(p[0]|((uint16_t)p[1]<<8));}
+static uint32_t r32(const uint8_t*p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
+static uint64_t r64(const uint8_t*p){uint64_t v=0;int i;for(i=7;i>=0;i--)v=(v<<8)|p[i];return v;}
+static int node_encode(Buf*b,const FlatValue*v,const FlatStringPool*sp,const FlatCollectionPool*cp,unsigned depth,size_t*out_off){
+    size_t start, plen_at; uint8_t type=0; int i,n;
+    if(!v||depth>BJSON_MAX_DEPTH)return -1;
+    start=b->n;*out_off=start;
+    if(zeros(b,NODE_HEADER))return -1;
+    plen_at=start+4;
+    switch(v->tag){
+    case VAL_NULL: type=BN_NULL; break;
+    case VAL_BOOL: type=BN_BOOL; {uint8_t x=(uint8_t)!!v->u.boolean;if(append(b,&x,1))return -1;} break;
+    case VAL_NUMBER: {
+        uint8_t x[10]; uint64_t bits=0; type=BN_NUMBER;
+        x[0]=v->u.number.num_class; x[1]=v->u.number.num_stor;
+        switch(v->u.number.num_stor){
+        case FLAT_NUM_STOR_F32: { uint32_t fbits=0; memcpy(&fbits,&v->u.number.payload.f32,4); w32(x+2,fbits); w32(x+6,0); break; }
+        case FLAT_NUM_STOR_F64: memcpy(&bits,&v->u.number.payload.f64,8); w64(x+2,bits); break;
+        default: memcpy(&bits,&v->u.number.payload.u64,8); w64(x+2,bits); break;
+        }
+        if(append(b,x,sizeof x))return -1;
+    } break;
+    case VAL_STR_INLINE: case VAL_STR_REF: {
+        const void*s;size_t len;type=BN_STRING;
+        if(v->tag==VAL_STR_INLINE){s=v->u.ins.bytes;len=v->u.ins.len;}else{s=flat_pool_read(sp,v->u.ref_id,&len);if(!s&&len)return -1;}
+        if(append(b,s,len))return -1;
+    } break;
+    case VAL_OBJECT: {
+        uint64_t count; size_t dir, key_at, child_at; type=BN_OBJECT;
+        if(flat_obj_len(cp,v->u.coll_id,&n)||n<0)return -1;
+        count=(uint64_t)n;
+        if(zeros(b,8+(size_t)n*OBJ_ENTRY))return -1;
+        w64(b->p+start+NODE_HEADER,count); dir=start+NODE_HEADER+8;
+        for(i=0;i<n;i++){
+            const char*k;FlatValue child;size_t child_len;
+            if(flat_obj_entry_at(cp,v->u.coll_id,i,&k,&child))return -1;
+            key_at=b->n;if(append(b,k,strlen(k)))return -1;
+            if(node_encode(b,&child,sp,cp,depth+1,&child_at))return -1;
+            child_len=b->n-child_at;
+            w64(b->p+dir+(size_t)i*OBJ_ENTRY,(uint64_t)key_at);w32(b->p+dir+(size_t)i*OBJ_ENTRY+8,(uint32_t)strlen(k));
+            w64(b->p+dir+(size_t)i*OBJ_ENTRY+16,(uint64_t)child_at);w64(b->p+dir+(size_t)i*OBJ_ENTRY+24,(uint64_t)child_len);
+        }
+    } break;
+    case VAL_LIST: {
+        uint64_t count;size_t dir,child_at;type=BN_ARRAY;
+        if(flat_list_len(cp,v->u.coll_id,&n)||n<0)return -1;
+        count=(uint64_t)n;
+        if(zeros(b,8+(size_t)n*ARR_ENTRY))return -1;
+        w64(b->p+start+NODE_HEADER,count); dir=start+NODE_HEADER+8;
+        for(i=0;i<n;i++){FlatValue child;size_t child_len;if(flat_list_get(cp,v->u.coll_id,i,&child))return -1;if(node_encode(b,&child,sp,cp,depth+1,&child_at))return -1;child_len=b->n-child_at;w64(b->p+dir+(size_t)i*ARR_ENTRY,(uint64_t)child_at);w64(b->p+dir+(size_t)i*ARR_ENTRY+8,(uint64_t)child_len);}
+    } break;
+    default:return -1;
+    }
+    b->p[start]=type;b->p[start+1]=0;w16(b->p+start+2,0);w64(b->p+plen_at,(uint64_t)(b->n-start-NODE_HEADER));return 0;
+}
+int flat_dblm_bjson_encode(const FlatValue*v,const FlatStringPool*sp,const FlatCollectionPool*cp,uint8_t**out,size_t*out_len){
+    Buf b={0};size_t root;
+    if(!v||!sp||!cp||!out||!out_len)return -1;
+    if(zeros(&b,BJSON_HEADER)||node_encode(&b,v,sp,cp,0,&root)){free(b.p);return -1;}
+    memcpy(b.p,"FLJ1",4);w16(b.p+4,1);w16(b.p+6,0);w64(b.p+8,(uint64_t)b.n);w64(b.p+16,(uint64_t)root);w64(b.p+24,0);
+    *out=b.p;*out_len=b.n;return 0;
+}
+static int range_ok(size_t len,uint64_t off,uint64_t n){return off<=len&&n<=len-(size_t)off;}
+static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,FlatStringPool*sp,FlatCollectionPool*cp,FlatValue*out,unsigned depth){
+    uint8_t type;uint64_t plen;const uint8_t*p;size_t end;uint32_t id;int i;
+    if(depth>BJSON_MAX_DEPTH||!range_ok(len,off,NODE_HEADER)||node_len<NODE_HEADER)return -1;
+    p=b+off;type=p[0];plen=r64(p+4);if(p[1]||r16(p+2)||plen!=node_len-NODE_HEADER||!range_ok(len,off+NODE_HEADER,plen))return -1;end=off+node_len;
+    switch(type){
+    case BN_NULL:if(plen)return -1;return flat_value_set_null(out);
+    case BN_BOOL:if(plen!=1||p[NODE_HEADER]>1)return -1;return flat_value_set_bool(out,p[NODE_HEADER]);
+    case BN_NUMBER:{const uint8_t*q=p+NODE_HEADER;uint8_t nc,ns;uint64_t bits;if(plen!=10)return -1;nc=q[0];ns=q[1];if(nc>1||ns>FLAT_NUM_STOR_S64)return -1;memset(out,0,sizeof(*out));out->tag=VAL_NUMBER;out->u.number.num_class=nc;out->u.number.num_stor=ns;bits=r64(q+2);memcpy(&out->u.number.payload.u64,&bits,8);if(ns==FLAT_NUM_STOR_F32){uint32_t z=r32(q+2);memcpy(&out->u.number.payload.f32,&z,4);}return 0;}
+    case BN_STRING:if(plen>SIZE_MAX)return -1;if(plen<=FLAT_INLINE_STR_MAX)return flat_value_set_str_inline(out,(const char*)p+NODE_HEADER,(size_t)plen);if(flat_pool_alloc_copy(sp,p+NODE_HEADER,(size_t)plen,&id))return -1;return flat_value_set_str_ref(out,id);
+    case BN_OBJECT:{uint64_t count;size_t d;uint32_t obj;if(plen<8)return -1;count=r64(p+NODE_HEADER);if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY)return -1;d=off+NODE_HEADER+8;if(flat_obj_empty(cp,sp,&obj))return -1;for(i=0;i<(int)count;i++){const uint8_t*e=b+d+(size_t)i*OBJ_ENTRY;uint64_t ko=r64(e),co=r64(e+16),cl=r64(e+24);uint32_t kl=r32(e+8);FlatValue child;char *key;if(r32(e+12)||!kl||kl>FLAT_OBJ_KEY_MAX||!range_ok(len,ko,kl)||!range_ok(len,co,cl)||ko<d+(size_t)count*OBJ_ENTRY||ko+kl>end||co<d+(size_t)count*OBJ_ENTRY||co+cl>end)return -1;key=(char*)malloc((size_t)kl+1);if(!key)return -1;memcpy(key,b+(size_t)ko,kl);key[kl]=0;if(memchr(key,0,kl)||node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&child,depth+1)){free(key);return -1;}if(flat_obj_set_copy(cp,sp,obj,key,&child,&id)){free(key);return -1;}free(key);obj=id;}return flat_value_set_object(out,obj);}
+    case BN_ARRAY:{uint64_t count;size_t d;uint32_t list;if(plen<8)return -1;count=r64(p+NODE_HEADER);if(count>FLAT_LIST_MAX_ELEMS||count>(plen-8)/ARR_ENTRY)return -1;d=off+NODE_HEADER+8;if(flat_list_empty(cp,sp,&list))return -1;for(i=0;i<(int)count;i++){const uint8_t*e=b+d+(size_t)i*ARR_ENTRY;uint64_t co=r64(e),cl=r64(e+8);FlatValue child;if(!range_ok(len,co,cl)||co<d+(size_t)count*ARR_ENTRY||co+cl>end||node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&child,depth+1)||flat_list_push_copy(cp,sp,list,&child,&id))return -1;list=id;}return flat_value_set_list(out,list);}
+    default:return -1;
+    }
+}
+int flat_dblm_bjson_decode(const void*bytes,size_t len,FlatStringPool*sp,FlatCollectionPool*cp,FlatValue*out){
+    const uint8_t*b=(const uint8_t*)bytes;uint64_t total,root;size_t node_len;
+    if(!b||!sp||!cp||!out||len<BJSON_HEADER||memcmp(b,"FLJ1",4)||r16(b+4)!=1||r16(b+6)||r64(b+24))return -1;
+    total=r64(b+8);root=r64(b+16);if(total!=len||root<BJSON_HEADER||!range_ok(len,root,NODE_HEADER))return -1;node_len=(size_t)(len-(size_t)root);return node_decode(b,len,(size_t)root,node_len,sp,cp,out,0);
+}
