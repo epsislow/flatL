@@ -3556,3 +3556,8 @@ Add phase-specific diagnostics to codec case 218 to identify whether the remaini
 ## Stage1015 — DBLM Binary JSON Object Decode Fix
 
 Fix recursive format-1 object decoding by decoding all members into temporary key/value arrays and constructing each object once with `flat_obj_build()`. This mirrors the safe array reconstruction strategy introduced in Stage1013. Preserve key order and existing FLJ1 wire format. Keep DBLM storage integration deferred.
+
+
+## Stage1016 — DBLM Binary JSON Empty-Object Decode Fix
+
+Handle zero-member `BN_OBJECT` nodes with `flat_obj_empty()` instead of passing NULL temporary arrays to `flat_obj_build()`. Extend case 218 with nested empty-object/empty-array combinations and remove the obsolete duplicate `216_binary_json_codec` registration while retaining `216_autocommit_catalog_cache`. No FLJ1 wire-format or DBLM runtime integration changes.

@@ -41,7 +41,8 @@ int main(void) {
         "null","true","false","0","-9223372036854775807","18446744073709551615",
         "-0.0","1.25e+12","\"hello\\n\\u20ac\"","[]","{}",
         "[null,true,false,0,-1,1.5,\"x\",[],{}]",
-        "{\"id\":12,\"address\":{\"city\":\"Bucharest\",\"geo\":{\"lat\":44.4}},\"orders\":[{\"items\":[{\"product\":\"A\",\"qty\":2},{\"product\":\"B\",\"qty\":1}]}]}"
+        "{\"id\":12,\"address\":{\"city\":\"Bucharest\",\"geo\":{\"lat\":44.4}},\"orders\":[{\"items\":[{\"product\":\"A\",\"qty\":2},{\"product\":\"B\",\"qty\":1}]}]}",
+        "{\"emptyObject\":{},\"emptyArray\":[],\"nested\":[{},[{}],{\"again\":{}}]}"
     };
     size_t i;for(i=0;i<sizeof(cases)/sizeof(cases[0]);i++)if(one(cases[i])){fprintf(stderr,"case %lu failed: %s\n",(unsigned long)i,cases[i]);return 1;}
     puts("dblm-binary-json-codec-ok");return 0;

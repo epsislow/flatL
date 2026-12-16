@@ -106,11 +106,16 @@ static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,Fla
         count=r64(p+NODE_HEADER);
         if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY||count>SIZE_MAX/sizeof(*values)||count>SIZE_MAX/sizeof(*keys))return -1;
         d=off+NODE_HEADER+8;
-        if(count){
-            keys=(char (*)[FLAT_OBJ_KEY_MAX+1])calloc((size_t)count,sizeof(*keys));
-            values=(FlatValue*)calloc((size_t)count,sizeof(*values));
-            if(!keys||!values)goto object_done;
+        /* flat_obj_build() requires non-NULL key/value arrays even when
+         * count is zero. Construct empty objects directly instead. */
+        if(count==0){
+            if(flat_obj_empty(cp,sp,&obj))goto object_done;
+            rc=flat_value_set_object(out,obj);
+            goto object_done;
         }
+        keys=(char (*)[FLAT_OBJ_KEY_MAX+1])calloc((size_t)count,sizeof(*keys));
+        values=(FlatValue*)calloc((size_t)count,sizeof(*values));
+        if(!keys||!values)goto object_done;
         for(i=0;i<(int)count;i++){
             const uint8_t*e=b+d+(size_t)i*OBJ_ENTRY;
             uint64_t ko=r64(e),co=r64(e+16),cl=r64(e+24); uint32_t kl=r32(e+8);

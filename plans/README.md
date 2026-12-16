@@ -560,3 +560,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1014 — DBLM Binary JSON Nested Decode Diagnostics](stage1014-dblm-binary-json-nested-decode-diagnostics.md): adds phase-specific diagnostics to codec case 218 to isolate the remaining deeply nested round-trip failure; codec implementation remains unchanged.
 
 - [Stage1015 — DBLM Binary JSON Object Decode Fix](stage1015-dblm-binary-json-object-decode-fix.md): reconstructs decoded objects in one `flat_obj_build()` operation so nested collection values are pinned and retained consistently.
+
+- [Stage1016 — DBLM Binary JSON Empty-Object Decode Fix](stage1016-dblm-binary-json-empty-object-decode-fix.md): handles zero-member objects without passing NULL arrays to `flat_obj_build()`, adds nested empty-container coverage, and removes the obsolete duplicate codec case 216.

@@ -6852,9 +6852,9 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 
 - Added standalone `FLJ1` recursive binary JSON codec over existing `FlatValue` trees.
 - Added format-1 encoder/decoder declarations and linked codec into the DBLM build.
-- Added DBLM case 216 for root values, nested object/array round-trips, numeric/string cases, and malformed-record rejection.
+- Added the initial DBLM binary JSON codec round-trip/corruption test (now maintained as case 218).
 - No runtime storage/API integration in this stage.
-- Local full C test link was blocked by the environment missing the configured TF-PSA Crypto archive; compile diagnostics and existing unrelated warnings were observed. Run case 216 in the normal project build environment.
+- Local full C test link was blocked by the environment missing the configured TF-PSA Crypto archive; compile diagnostics and existing unrelated warnings were observed. Run case 218 in the normal project build environment.
 
 
 ## Stage1013 — DBLM Binary JSON Array Decode Fix
@@ -6876,3 +6876,11 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Replaced incremental `flat_obj_set_copy()` reconstruction in the FLJ1 object decoder with temporary key/value arrays and a single `flat_obj_build()` call.
 - The change follows the array decoder's one-shot construction approach and ensures nested list/object values are pinned while the destination object is built.
 - Case 218 retains Stage1014's phase diagnostics; user-side focused test and full DBLM suite are required to validate the fix.
+
+
+## Stage1016 — DBLM Binary JSON Empty-Object Decode Fix
+
+- Fixed zero-member object decoding by constructing an empty FlatL object directly with `flat_obj_empty()` and `flat_value_set_object()`; non-empty objects continue through `flat_obj_build()`.
+- Added nested empty-object and empty-array combinations to codec case 218.
+- Removed obsolete `216_binary_json_codec`, eliminating its collision with `216_autocommit_catalog_cache`; case 218 remains the single codec test.
+- Runtime test results are pending user-side execution.
