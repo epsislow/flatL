@@ -313,3 +313,38 @@ to compare. This is informational and has no timing thresholds.
 Stage1003 builds the DBLM index-cache benchmark fixture JSON from short runtime
 string fragments so catalog sizes of up to 32 indexes stay within FlatL source
 and native-call payload limits.
+
+### DBLM ordinary JSON set/get format comparison (Stage1034)
+
+Case **048** (`perf[48]`) compares the normal `dblm.set()` and `dblm.get()`
+paths for `jsonFormat: 0` (JSON text) and `jsonFormat: 1` (FLJ1). Each run uses
+a fresh LMDB environment and identical keys and JSON payloads. It measures
+individual autocommit inserts, individual autocommit updates, sequential reads,
+and reverse-order reads. Fixture creation for updates and reads is not hidden
+inside a transaction: all writes use the ordinary per-call `dblm.set()` path
+and LMDB's default durability settings. No secondary indexes, `noSync`, or
+transaction batching are enabled, so the baseline isolates the primary KV and
+JSON serialization paths.
+
+The default is 2,000 records, all records updated, one separate warm-up and
+three measured rounds. Execution order alternates between formats. Each read
+checks the returned JSON against the expected value; sample counts are checked
+before median/P95/min/max summaries are emitted. Storage map/used/data-file
+sizes are reported separately from timed operations. Timings are informational
+and have no machine-dependent thresholds.
+
+Run it with:
+
+```sh
+bin/run_tests 'perf[48]' --categ=perf -v -e
+```
+
+Or invoke directly with a smaller workload:
+
+```sh
+FLAT_DBLM_JSON_SET_GET_ROWS=2000 \
+FLAT_DBLM_JSON_SET_GET_UPDATES=2000 \
+FLAT_DBLM_JSON_SET_GET_ROUNDS=3 \
+FLAT_DBLM_JSON_SET_GET_WARMUPS=0 \
+sh test/bench/dblm_json_set_get_compare.sh .
+```

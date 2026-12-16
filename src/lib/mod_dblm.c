@@ -15,6 +15,61 @@
 #include <math.h>
 #include <string.h>
 #include <time.h>
+#include <stdint.h>
+
+typedef struct DblmJsonPathProfile {
+    unsigned format;
+    uint64_t calls;
+    uint64_t load_us;
+    uint64_t parse_us;
+    uint64_t modify_us;
+    uint64_t stringify_us;
+    uint64_t store_us;
+    uint64_t total_us;
+    uint64_t source_bytes;
+    uint64_t replacement_bytes;
+} DblmJsonPathProfile;
+
+static DblmJsonPathProfile dblm_json_path_profile;
+static int dblm_json_path_profile_registered;
+
+static uint64_t dblm_json_path_now_us(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000) +
+           (uint64_t)ts.tv_nsec / UINT64_C(1000);
+}
+
+static void dblm_json_path_profile_report(void) {
+    const DblmJsonPathProfile *p = &dblm_json_path_profile;
+    if (!p->calls) return;
+    fprintf(stderr,
+        "DBLM-JSON-PATH-PROFILE|op=set_path|format=%u|calls=%llu|load_total_us=%llu|"
+        "parse_total_us=%llu|modify_total_us=%llu|stringify_total_us=%llu|"
+        "store_total_us=%llu|total_us=%llu|avg_total_us=%llu|"
+        "source_bytes=%llu|replacement_bytes=%llu\n",
+        p->format,
+        (unsigned long long)p->calls,
+        (unsigned long long)p->load_us,
+        (unsigned long long)p->parse_us,
+        (unsigned long long)p->modify_us,
+        (unsigned long long)p->stringify_us,
+        (unsigned long long)p->store_us,
+        (unsigned long long)p->total_us,
+        (unsigned long long)(p->total_us / p->calls),
+        (unsigned long long)p->source_bytes,
+        (unsigned long long)p->replacement_bytes);
+}
+
+static int dblm_json_path_profile_enabled(void) {
+    const char *value = getenv("FLAT_DBLM_JSON_PATH_PROFILE");
+    if (!value || !value[0] || value[0] == '0') return 0;
+    if (!dblm_json_path_profile_registered) {
+        if (atexit(dblm_json_path_profile_report) != 0) return 0;
+        dblm_json_path_profile_registered = 1;
+    }
+    return 1;
+}
 
 static int dblm_fail(FlatNativeCtx *ctx, const char *reason) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
@@ -673,6 +728,9 @@ int flat_native_dblm_set_path(FlatNativeCtx *ctx) {
     uint32_t id; FlatValue key_value, path_value, input_value, root, changed;
     const void *key, *input; size_t key_len, input_len, old_len = 0, cap;
     unsigned json_format = 0; DblmPathPart parts[128]; char *json = NULL;
+    int profile = 0;
+    uint64_t profile_start = 0, phase_start = 0, phase_end = 0;
+    uint64_t load_us = 0, parse_us = 0, modify_us = 0, stringify_us = 0, store_us = 0;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm || !ctx->pool || !ctx->coll)
         return dblm_fail(ctx, "dblm.context");
     if (dblm_split_args(ctx->inner, buf, sizeof buf, args, 4, &count) != 0 || count != 4 ||
@@ -691,8 +749,11 @@ int flat_native_dblm_set_path(FlatNativeCtx *ctx) {
     if (flat_dblm_json_format(ctx->dblm, id, &json_format) != 0)
         return dblm_fail(ctx, "dblm.setPath.handle");
     memset(&root, 0, sizeof root); memset(&changed, 0, sizeof changed);
+    profile = dblm_json_path_profile_enabled();
+    if (profile) profile_start = phase_start = dblm_json_path_now_us();
     if (dblm_path_load_root(ctx, id, key, key_len, json_format, &root, &found, &old_len) != 0 || !found)
         return dblm_fail(ctx, "dblm.setPath.document");
+    if (profile) { phase_end = dblm_json_path_now_us(); load_us = phase_end - phase_start; phase_start = phase_end; }
     /* Keep the parsed document alive while parsing the replacement value;
      * parsing may allocate collections and reap unbound temporary roots. */
     flat_value_retain(ctx->coll, ctx->pool, &root);
@@ -700,11 +761,13 @@ int flat_native_dblm_set_path(FlatNativeCtx *ctx) {
     memcpy(json, input, input_len); json[input_len] = 0;
     if (flat_json_parse(json, &input_value, ctx->pool, ctx->coll) != 0) { free(json); flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.invalid_value"); }
     free(json);
+    if (profile) { phase_end = dblm_json_path_now_us(); parse_us = phase_end - phase_start; phase_start = phase_end; }
     if (pn == 0) changed = input_value;
     else if (dblm_path_modify_rec(&root, parts, pn, 0, 1, &input_value, ctx->pool, ctx->coll, &changed) != 0) {
         flat_value_release(ctx->coll, ctx->pool, &root);
         return dblm_fail(ctx, "dblm.setPath.path");
     }
+    if (profile) { phase_end = dblm_json_path_now_us(); modify_us = phase_end - phase_start; phase_start = phase_end; }
     if (old_len > SIZE_MAX - input_len - 128u || old_len + input_len + 128u > (SIZE_MAX - 128u) / 8u) {
         flat_value_release(ctx->coll, ctx->pool, &root);
         return dblm_fail(ctx, "dblm.setPath.size");
@@ -712,10 +775,24 @@ int flat_native_dblm_set_path(FlatNativeCtx *ctx) {
     cap = (old_len + input_len + 128u) * 8u;
     json = (char *)malloc(cap); if (!json) { flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.memory"); }
     if (flat_json_stringify(&changed, ctx->pool, ctx->coll, json, cap) != 0) { free(json); flat_value_release(ctx->coll, ctx->pool, &root); return dblm_fail(ctx, "dblm.setPath.stringify"); }
+    if (profile) { phase_end = dblm_json_path_now_us(); stringify_us = phase_end - phase_start; phase_start = phase_end; }
     flat_value_release(ctx->coll, ctx->pool, &root);
     ctx->panic_detail[0] = 0;
     if (flat_dblm_set(ctx->dblm, id, dblm_task_id(ctx), key, key_len, json, strlen(json),
                       ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) { free(json); return dblm_lmdb_fail(ctx, "dblm.setPath.failed", code); }
+    if (profile) {
+        phase_end = dblm_json_path_now_us(); store_us = phase_end - phase_start;
+        dblm_json_path_profile.format = json_format;
+        dblm_json_path_profile.calls++;
+        dblm_json_path_profile.load_us += load_us;
+        dblm_json_path_profile.parse_us += parse_us;
+        dblm_json_path_profile.modify_us += modify_us;
+        dblm_json_path_profile.stringify_us += stringify_us;
+        dblm_json_path_profile.store_us += store_us;
+        dblm_json_path_profile.total_us += phase_end - profile_start;
+        dblm_json_path_profile.source_bytes += old_len;
+        dblm_json_path_profile.replacement_bytes += input_len;
+    }
     free(json); flat_value_release(ctx->coll, ctx->pool, ctx->out);
     *ctx->io_status = FLAT_IO_OK; return flat_value_set_bool(ctx->out, 1);
 }

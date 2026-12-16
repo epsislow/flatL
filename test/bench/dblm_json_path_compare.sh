@@ -164,6 +164,12 @@ run_one() {
   pid=$!
   waited=0
   while kill -0 "$pid" 2>/dev/null; do
+    # On Linux/Termux, kill -0 also succeeds for an exited child that is
+    # waiting to be reaped. Break on zombie state so wait below can collect it.
+    if [ -r "/proc/$pid/stat" ]; then
+      state=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f1)
+      case "$state" in Z|X) break ;; esac
+    fi
     sleep "$HEARTBEAT_SECS"
     if kill -0 "$pid" 2>/dev/null; then
       waited=$((waited + HEARTBEAT_SECS))
@@ -172,7 +178,16 @@ run_one() {
   done
   if wait "$pid"; then :; else status=$?; cat "$work/out"; cat "$work/err" >&2; return "$status"; fi
   cat "$work/out"
-  [ ! -s "$work/err" ] || { cat "$work/err" >&2; return 1; }
+  if [ -s "$work/err" ]; then
+    if [ "${FLAT_DBLM_JSON_PATH_PROFILE:-0}" != 0 ] &&
+       grep -q '^DBLM-JSON-PATH-PROFILE|' "$work/err" &&
+       [ "$(grep -vc '^DBLM-JSON-PATH-PROFILE|' "$work/err")" -eq 0 ]; then
+      cat "$work/err"
+    else
+      cat "$work/err" >&2
+      return 1
+    fi
+  fi
   grep -q "^DBLM-JSON-PATH-SAMPLE|format=$format|op=index_check_after_rebuild|" "$work/out" || { echo 'missing benchmark samples' >&2; return 1; }
   grep -q "^DBLM-JSON-PATH-SAMPLE|format=$format|op=map_grow|" "$work/out" || { echo 'missing mapGrow sample' >&2; return 1; }
   # POSIX test's != operator performs a literal string comparison here;

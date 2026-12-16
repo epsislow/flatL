@@ -1,0 +1,10 @@
+suite = "perf"
+id = 48
+categ = "perf"
+desc = "Compare ordinary DBLM set/get for JSON text and FLJ1 using individual autocommit writes, sequential/reverse reads, correctness checks, and median/P95"
+kind = "exec"
+cmd = "sh {root}/test/bench/dblm_json_set_get_compare.sh {root}"
+expect_exit = 0
+stdout_contains = "DBLM-JSON-SET-GET-DONE|correctness=PASS"
+show_output = true
+outlive = true

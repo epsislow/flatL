@@ -3608,3 +3608,7 @@ Add Native baselines for JSON text versus FLJ1 path operations, secondary-index 
 ## Stage1032 — DBLM JSON Path Benchmark Warm-up Accounting Fix and Results
 
 Fix warm-up sample exclusion in `test/bench/dblm_json_path_compare.sh` using a POSIX `case` pattern, and document the first 2,000-row Termux measurements for JSON format 0/1 and `indexCache: 0/1`. Keep all runtime behavior, durability, and autocommit semantics unchanged. See [Stage1032 plan](stage1032-dblm-json-path-benchmark-warmup-fix-and-results.md).
+
+## Stage1033 — DBLM JSON Path `setPath()` Phase Profiling
+
+Add opt-in aggregate phase timing for `setPath()` to separate record loading, replacement JSON parsing, copy-on-write mutation, stringify, and the regular DBLM store path. Keep profiling disabled by default and do not alter API semantics, durability, autocommit, or the clean benchmark workload. The initial 100-row profile shows the store path dominates; binary encoding, index maintenance, and commit remain combined and need separate measurement before optimization. See [Stage1033 plan](stage1033-dblm-json-path-setpath-profile.md).
