@@ -3581,3 +3581,8 @@ Update DBLM case #219 to derive its `mkdtemp()` path from `getenv("TMPDIR")`, fa
 ## Stage1021 — DBLM Binary JSON `set()` Storage Integration
 
 For `jsonFormat: 1`, parse the input once, encode FLJ1, and store binary primary values. Reuse the parsed tree for READY secondary-index extraction; decode previous FLJ1 values for overwrite maintenance and make primary-record index build/rebuild/check paths format-aware. Keep rebuild-journal values in JSON text, preserve format-0 behavior and autocommit/durability, and reject writes in reserved format 2. Add DBLM case #220 to inspect the raw LMDB record. `dblm.get()` remains intentionally unintegrated until Stage1022. See [Stage1021 plan](stage1021-dblm-binary-json-set-storage.md).
+
+
+## Stage1022 — DBLM Binary JSON Strict `set()` Validation
+
+Make format-1 `dblm.set()` use strict JSON parsing, not the query parser's text-to-JSON-string fallback. Reject malformed, empty, whitespace-only, and embedded-NUL inputs before writing. Fix case #220 to compare canonicalized values using separate pools rather than requiring original object-key order. Focused case #220 passed locally; full DBLM suite was attempted but did not complete in the available run window. See [Stage1022 plan](stage1022-dblm-binary-json-strict-set-validation.md).

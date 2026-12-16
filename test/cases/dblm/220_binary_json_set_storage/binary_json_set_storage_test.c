@@ -32,8 +32,8 @@ int main(void) {
     char root[512], path[768], err[256] = {0}; int n, lmdb = 0, found = 0;
     FlatDblmRuntime rt; uint32_t id = 0;
     MDB_env *env = NULL; MDB_txn *txn = NULL; MDB_dbi dbi; MDB_val key, value;
-    FlatStringPool *sp = NULL; FlatCollectionPool *cp = NULL; FlatValue decoded;
-    char rendered[4096]; int rc = 1;
+    FlatStringPool *sp = NULL, *expected_sp = NULL; FlatCollectionPool *cp = NULL, *expected_cp = NULL; FlatValue decoded, expected;
+    char rendered[4096], expected_rendered[4096]; int rc = 1;
     if (!tmpdir || !tmpdir[0]) tmpdir = "/tmp";
     n = snprintf(root, sizeof root, "%s/flat-dblm-bjson-set-XXXXXX", tmpdir);
     if (n < 0 || (size_t)n >= sizeof root || !mkdtemp(root)) { perror("mkdtemp"); return 1; }
@@ -74,15 +74,21 @@ int main(void) {
     key.mv_data = (void *)"record"; key.mv_size = 6;
     if (mdb_get(txn, dbi, &key, &value) != 0) goto done;
     sp = flat_pool_create(); cp = flat_coll_create();
-    if (!sp || !cp || flat_dblm_bjson_decode(value.mv_data, value.mv_size, sp, cp, &decoded) != 0 ||
-        flat_json_stringify(&decoded, sp, cp, rendered, sizeof rendered) != 0) {
-        fprintf(stderr, "stored FLJ1 decode failed\n"); goto done;
+    expected_sp = flat_pool_create(); expected_cp = flat_coll_create();
+    if (!sp || !cp || !expected_sp || !expected_cp ||
+        flat_dblm_bjson_decode(value.mv_data, value.mv_size, sp, cp, &decoded) != 0 ||
+        flat_json_parse(json2, &expected, expected_sp, expected_cp) != 0 ||
+        flat_json_stringify(&decoded, sp, cp, rendered, sizeof rendered) != 0 ||
+        flat_json_stringify(&expected, expected_sp, expected_cp, expected_rendered, sizeof expected_rendered) != 0) {
+        fprintf(stderr, "stored FLJ1 decode/expected parse failed\n"); goto done;
     }
-    if (strcmp(rendered, json2) != 0) {
-        fprintf(stderr, "stored value mismatch: %s\n", rendered); goto done;
+    if (strcmp(rendered, expected_rendered) != 0) {
+        fprintf(stderr, "stored value mismatch: %s (expected %s)\n", rendered, expected_rendered); goto done;
     }
     puts("dblm-bjson-set-storage-ok"); rc = 0;
 done:
+    if (expected_cp) flat_coll_destroy(expected_cp);
+    if (expected_sp) flat_pool_destroy(expected_sp);
     if (cp) flat_coll_destroy(cp);
     if (sp) flat_pool_destroy(sp);
     if (txn) mdb_txn_abort(txn);

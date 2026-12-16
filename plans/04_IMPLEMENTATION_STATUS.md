@@ -6924,3 +6924,11 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Reserved format 2 now rejects writes rather than silently persisting JSON text under a distinct format identity. Format 0 retains its existing raw JSON storage path.
 - Added DBLM case #220 to verify FLJ1 bytes in the raw primary DBI, overwrite behavior, round-trip decode of the stored bytes, and rejection of invalid JSON without persisting a record.
 - `dblm.get()` is intentionally not yet format-1 aware; Stage1022 will decode FLJ1 to the existing public JSON-text result. Runtime validation is pending the user's focused and full DBLM test runs.
+
+
+## Stage1022 — DBLM Binary JSON Strict `set()` Validation
+
+- Added a strict format-1 JSON document initializer based on `flat_json_parse()`. This prevents the permissive query parser from accepting arbitrary UTF-8 text such as `{bad` by wrapping it as a JSON string. Format-0 and query/index fallback behavior are unchanged.
+- Updated case #220 to compare canonical JSON output against an independently parsed expected value in separate pools, avoiding object-member-order assumptions and pool-local collection-ID collisions.
+- Local validation: runtime syntax check passed; vendored TF-PSA-Crypto dependency built; standalone C test passed; `bin/run_tests 'dblm[220]' -v -e -o` passed (1/1). Full DBLM suite was attempted but timed out before completion; no full-suite pass is claimed.
+- See [Stage1022 plan](stage1022-dblm-binary-json-strict-set-validation.md).

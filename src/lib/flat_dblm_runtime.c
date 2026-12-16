@@ -2286,6 +2286,7 @@ typedef struct DblmJsonDocument {
 } DblmJsonDocument;
 
 static int dblm_json_document_init(DblmJsonDocument *doc, const void *json, size_t json_len);
+static int dblm_json_document_init_strict(DblmJsonDocument *doc, const void *json, size_t json_len);
 static int dblm_json_document_init_binary(DblmJsonDocument *doc, const void *bytes, size_t len);
 static void dblm_json_document_destroy(DblmJsonDocument *doc);
 
@@ -2347,7 +2348,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (!tx_owner) { if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments); return -1; }
     }
     if (global->json_format == 1u) {
-        if (dblm_json_document_init(&new_doc, value, value_len) != 0 || !new_doc.valid) {
+        if (dblm_json_document_init_strict(&new_doc, value, value_len) != 0 || !new_doc.valid) {
             dblm_json_document_destroy(&new_doc);
             if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
             if (err && err_sz) snprintf(err, err_sz, "dblm.set.invalid_json");
@@ -4561,6 +4562,47 @@ static int dblm_json_document_init(DblmJsonDocument *doc, const void *json,
         return -1;
     }
     doc->valid = parse_rc == 0;
+    return 0;
+}
+
+/* Format-1 storage is explicitly JSON, unlike format-0's historical
+ * text/query fallback. Do not use flat_json_query_parse_value() here because
+ * it intentionally converts non-JSON UTF-8 text into a JSON string. */
+static int dblm_json_document_init_strict(DblmJsonDocument *doc, const void *json,
+                                          size_t json_len) {
+    char *text;
+    int parse_rc;
+    size_t i;
+    int only_ws = 1;
+    memset(doc, 0, sizeof(*doc));
+    if ((!json && json_len) || json_len == 0 || json_len == SIZE_MAX ||
+        memchr(json, 0, json_len) != NULL) return 0;
+    for (i = 0; i < json_len; ++i) {
+        unsigned char c = ((const unsigned char *)json)[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            only_ws = 0;
+            break;
+        }
+    }
+    if (only_ws) return 0;
+    text = (char *)malloc(json_len + 1);
+    if (!text) return -1;
+    memcpy(text, json, json_len);
+    text[json_len] = '\0';
+    doc->pool = flat_pool_create();
+    doc->coll = flat_coll_create();
+    if (!doc->pool || !doc->coll) {
+        free(text);
+        dblm_json_document_destroy(doc);
+        return -1;
+    }
+    parse_rc = flat_json_parse(text, &doc->value, doc->pool, doc->coll);
+    free(text);
+    if (parse_rc != 0) {
+        dblm_json_document_destroy(doc);
+        return 0;
+    }
+    doc->valid = 1;
     return 0;
 }
 

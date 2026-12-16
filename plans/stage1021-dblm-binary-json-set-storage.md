@@ -13,7 +13,7 @@ Integrate `jsonFormat: 1` into the primary-value write path while preserving the
 - Keep rebuild-journal payloads in their existing JSON-text representation because journal replay consumes the public input form; primary records and source snapshots retain their selected storage representation.
 - Reject writes in reserved `jsonFormat: 2` rather than silently storing format-0 text under a different persistent format identity.
 - Leave `jsonFormat: 0` storage byte-for-byte unchanged.
-- Add DBLM case #220. It writes and overwrites nested values in format 1, opens the raw LMDB primary DBI to verify the `FLJ1` envelope, decodes the stored bytes for comparison, and confirms invalid JSON is not persisted.
+- Add DBLM case #220. It writes and overwrites nested values in format 1, opens the raw LMDB primary DBI to verify the `FLJ1` envelope, decodes the stored bytes for comparison, and confirms invalid JSON is not persisted. The first test version exposed two test/validation defects corrected in Stage1022.
 
 ## Deliberate stage boundary
 
@@ -24,4 +24,6 @@ Integrate `jsonFormat: 1` into the primary-value write path while preserving the
 - Compile `flat_dblm_runtime.c` and the new case #220 with POSIX feature macros.
 - Run `bin/run_tests 'dblm[220]' -v -e -o`.
 - Run `bin/run_tests 'dblm' -v -o` to confirm format-0 behavior and existing DBLM features remain green.
-- The user-side runtime test remains the final validation; static compilation alone is not a pass claim.
+- Initial user run exposed that the query parser's text fallback accepted `{bad` as a JSON string; Stage1022 adds a strict parser for format-1 writes.
+- Initial raw-value comparison also assumed source object-key order; Stage1022 compares canonical JSON renderings generated independently.
+- After Stage1022, the focused case #220 passed in the local Native harness.
