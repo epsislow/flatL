@@ -1,0 +1,10 @@
+suite = "flc"
+id = 21
+desc = "flc --dump-ir shows @call expansion as CALL instructions"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "[CALL] call #beforeStart"
+stdout_contains = "[CALL] call #afterEnd"
+stdout_contains = "target=#beforeStart"

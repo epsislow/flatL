@@ -1,0 +1,7 @@
+#main
+  @call:post("io.outln") #bad
+  io.outln('x')
+  OK
+
+#bad
+  return

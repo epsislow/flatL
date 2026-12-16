@@ -289,6 +289,7 @@ An **empty** `#or` handler block for a guard inside the loop body means **contin
 | vs `call` | Use **`call`** when you need a **`return`** back to the caller; use **`jump`** for shared paths (e.g. `#common`) without a frame |
 | Jump budget | Default **1000** `OP_JUMP` executions per run (`FLAT_VM_DEFAULT_MAX_JUMPS`); exceed → PANIC `vm.jump_limit` (routed like other panics). Override: `flvm --max-jumps N`, or `--no-jump-limit`. **fleditor WASM:** Settings → Terminal, or `flat_wasm_set_run_limits` before run |
 | **`jump:blockMax`** | Optional **per target block** cap on **`jump #block`** entries (source directive). Exceed → PANIC **`jump.block.reached.max`**. Normative detail: [JUMP_BLOCK_MAX.md](./JUMP_BLOCK_MAX.md) |
+| **`@` block attrs** | Compile-time metadata immediately above `#block` (e.g. `@call:pre("…") #hook`, `@jump:blockMax N`). `@call:*` expands to inserted **`call #hook`** lines in FGIR. Detail: [BLOCK_ATTRS.md](./BLOCK_ATTRS.md) |
 
 Work plan: [`.cursor/plans/jump-or-handlers.plan.md`](../.cursor/plans/jump-or-handlers.plan.md).
 

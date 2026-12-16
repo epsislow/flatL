@@ -483,7 +483,7 @@ FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/com
                src/common/flat_number.c src/common/flat_lit.c \
                src/common/value_pool.c \
                src/common/value_collection.c src/common/value_live.c \
-               src/common/line_label.c src/common/flat_jump_block.c \
+               src/common/line_label.c src/common/flat_jump_block.c src/common/flat_block_attr.c \
            src/common/native_use.c src/common/flat_native_tag_validate.c \
            $(FLAT_TIME_SRC) \
            $(STR_SRC) $(NATIVE_FLC_SRC)

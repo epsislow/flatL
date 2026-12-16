@@ -10,6 +10,7 @@
 #include "flat_str.h"
 #include "flat_schema.h"
 #include "flat_jump_block.h"
+#include "flat_block_attr.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -910,12 +911,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     int pending_parent_block = -1;
     int pending_terminate_on_end = 0;
     char pending_label[FGIR_MAX_LABEL];
+    FlatBlockAttrPending block_attr_pending;
 
     if (!path || !out) {
         return -1;
     }
     flat_fgir_free(out);
     memset(out, 0, sizeof *out);
+    flat_block_attr_pending_init(&block_attr_pending);
     pending_label[0] = '\0';
     out->main_index = -1;
     flat_func_meta_init(out);
@@ -992,6 +995,20 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         }
         if (line_is_line_comment(p)) {
             continue;
+        }
+        {
+            int ar = flat_block_attr_parse_line(p, &block_attr_pending, path, line_no, err,
+                                                err_size);
+            if (ar < 0) {
+                char detail[256];
+                snprintf(detail, sizeof detail, "%s", err);
+                snprintf(err, err_size, "%s:%d: %s", path, line_no, detail);
+                fclose(f);
+                return -1;
+            }
+            if (ar > 0) {
+                continue;
+            }
         }
 
         /* Local blocks are delimited only by indentation. Terminal instructions
@@ -1188,6 +1205,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             memset(&out->blocks[cur], 0, sizeof out->blocks[cur]);
             out->blocks[cur].jump_block_max_override = -1;
             snprintf(out->blocks[cur].label, FGIR_MAX_LABEL, "%s", fn->impl_label);
+            flat_block_attr_pending_apply(&block_attr_pending, &out->blocks[cur]);
             continue;
         }
         if (*p == '#') {
@@ -1229,6 +1247,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                 }
                 out->main_index = cur;
             }
+            flat_block_attr_pending_apply(&block_attr_pending, &out->blocks[cur]);
             continue;
         }
         if (open_fn_idx >= 0 && open_fn_sugar_base >= 0 && flat_func_is_def_clause_line(p)) {
@@ -1288,6 +1307,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         }
         if (cur < 0) {
             snprintf(err, err_size, "%s:%d: instruction outside block", path, line_no);
+            fclose(f);
+            return -1;
+        }
+        if (block_attr_pending.attr_count > 0 || block_attr_pending.jump_override_set) {
+            snprintf(err, err_size,
+                     "%s:%d: @ directive must immediately precede a block header", path, line_no);
             fclose(f);
             return -1;
         }
@@ -1511,6 +1536,13 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         return -1;
     }
     if (flat_line_label_validate_unit(out, path, err, err_size) != 0) {
+        return -1;
+    }
+    if (block_attr_pending.attr_count > 0 || block_attr_pending.jump_override_set) {
+        snprintf(err, err_size, "%s: unfinished @ directive before end of file", path);
+        return -1;
+    }
+    if (flat_fgir_expand_block_attrs(out, path, err, err_size) != 0) {
         return -1;
     }
     return 0;
