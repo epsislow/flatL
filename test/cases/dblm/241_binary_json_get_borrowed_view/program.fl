@@ -1,0 +1,22 @@
+use native dblm
+
+#main
+  db = dblm.open('borrowed-view', {jsonFormat: 1})
+  source = '{"name":"borrowed","items":[1,2,3],"nested":{"ok":true}}'
+  dblm.set(db, 'record', source)
+
+  # Autocommit read: returned JSON string must own its result after LMDB read txn closes.
+  auto_text = dblm.get(db, 'record')
+  auto_text == '{"items":[1,2,3],"name":"borrowed","nested":{"ok":true}}'
+
+  # Explicit read transaction: callback borrows LMDB bytes only during get();
+  # the returned string remains valid after the transaction is committed.
+  tx = dblm.begin(db, 'read')
+  tx_text = dblm.get(tx, 'record')
+  tx_text == '{"items":[1,2,3],"name":"borrowed","nested":{"ok":true}}'
+  dblm.commit(tx)
+  tx_text == '{"items":[1,2,3],"name":"borrowed","nested":{"ok":true}}'
+
+  dblm.close(db)
+  io.outln('dblm-binary-json-get-borrowed-view-ok')
+  OK

@@ -73,6 +73,8 @@ void flat_pool_destroy(FlatStringPool *pool);
 void flat_pool_set_allocator_stats(FlatStringPool *pool, FlatMemAllocatorStats *stats);
 
 int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uint32_t *out_id);
+/* Adopt a malloc-compatible buffer on success; caller retains ownership on failure. */
+int flat_pool_alloc_take(FlatStringPool *pool, void *data, size_t len, uint32_t *out_id);
 int flat_pool_alloc_empty(FlatStringPool *pool, uint32_t *out_id);
 int flat_pool_append(FlatStringPool *pool, uint32_t id, const void *data, size_t len);
 /* Clear owned slot body (len 0); slice views unchanged. Returns -1 if slice child or inactive. */

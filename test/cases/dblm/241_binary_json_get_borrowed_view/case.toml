@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,json,list"
+id = 241
+desc = "DBLM FLJ1 get serializes borrowed LMDB value while transaction is valid and returns an owned JSON string"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-binary-json-get-borrowed-view-ok"

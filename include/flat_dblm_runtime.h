@@ -23,6 +23,12 @@ typedef enum FlatDblmSelectorKind {
     FLAT_DBLM_SELECT_RANGE = 3
 } FlatDblmSelectorKind;
 
+/* The value pointer is borrowed from LMDB and is valid only for the duration
+ * of the callback. For autocommit reads, the read transaction is closed after
+ * the callback returns. For explicit transactions, the caller-owned transaction
+ * remains active as usual. */
+typedef int (*FlatDblmValueViewCallback)(const void *value, size_t value_len,
+                                         void *user);
 typedef int (*FlatDblmScanCallback)(const void *key, size_t key_len,
                                     const void *value, size_t value_len, void *user);
 /* Return 1 to delete the current record, 0 to keep it, or -1 on failure. */
@@ -223,6 +229,10 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
 int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
                   int *out_found, char *err, size_t err_sz, int *out_lmdb_code);
+int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       const void *key, size_t key_len,
+                       FlatDblmValueViewCallback callback, void *user,
+                       int *out_found, char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_deleted,
                   char *err, size_t err_sz, int *out_lmdb_code);

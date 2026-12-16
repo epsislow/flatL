@@ -358,6 +358,72 @@ static int dblm_parse_db_key(FlatNativeCtx *ctx, char *buf, char **args,
     return 0;
 }
 
+typedef struct DblmGetViewContext {
+    FlatNativeCtx *ctx;
+    FlatValue result;
+    const char *error;
+} DblmGetViewContext;
+
+static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *user) {
+    DblmGetViewContext *state = (DblmGetViewContext *)user;
+    FlatJsonBinaryDoc doc;
+    FlatJsonBinaryValue root;
+    size_t capacity, json_len = 0;
+    char *json_text;
+    int stringify_rc;
+    if (!state || !state->ctx || (!stored && stored_len != 0)) return -1;
+    if (stored_len > (SIZE_MAX - 64u) / 6u) {
+        state->error = "dblm.get.binary_value";
+        return -1;
+    }
+    memset(&doc, 0, sizeof(doc));
+    memset(&root, 0, sizeof(root));
+    if (flat_json_binary_open(&doc, stored, stored_len) != 0 ||
+        flat_json_binary_root(&doc, &root) != 0) {
+        flat_json_binary_close(&doc);
+        state->error = "dblm.get.binary_corrupt";
+        return -1;
+    }
+    capacity = stored_len * 6u + 64u;
+    json_text = (char *)malloc(capacity);
+    if (!json_text) {
+        flat_json_binary_close(&doc);
+        state->error = "dblm.get.memory";
+        return -1;
+    }
+    stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text, capacity, &json_len);
+    flat_json_binary_close(&doc);
+    /* Preserve the established STRING boundary: old decode/stringify measured
+     * its result with strlen(), so embedded NUL terminates the public text. */
+    if (stringify_rc == 0) json_len = strlen(json_text);
+    if (stringify_rc != 0) {
+        free(json_text);
+        state->error = "dblm.get.stringify";
+        return -1;
+    }
+    if (json_len <= FLAT_INLINE_STR_MAX) {
+        if (flat_value_set_str_inline(&state->result, json_text, json_len) != 0) {
+            free(json_text);
+            state->error = "dblm.get.memory";
+            return -1;
+        }
+        free(json_text);
+    } else {
+        uint32_t ref_id;
+        if (flat_pool_alloc_take(state->ctx->pool, json_text, json_len, &ref_id) != 0) {
+            free(json_text);
+            state->error = "dblm.get.memory";
+            return -1;
+        }
+        if (flat_value_set_str_ref(&state->result, ref_id) != 0) {
+            flat_pool_release(state->ctx->pool, ref_id);
+            state->error = "dblm.get.memory";
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int flat_native_dblm_get(FlatNativeCtx *ctx) {
     char buf[4096], *args[2];
     int found = 0, code = 0;
@@ -374,62 +440,24 @@ int flat_native_dblm_get(FlatNativeCtx *ctx) {
     if (flat_dblm_json_format(ctx->dblm, id, &json_format) != 0)
         return dblm_fail(ctx, "dblm.get.handle");
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len, ctx->out, ctx->pool, &found,
-                      ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
-        return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
-    if (found && json_format == 1u) {
-        const void *stored = NULL;
-        size_t stored_len = 0, capacity, json_len = 0;
-        char *json_text = NULL;
-        FlatJsonBinaryDoc doc;
-        FlatJsonBinaryValue root;
-        FlatValue json_result;
-        int stringify_rc;
-        memset(&doc, 0, sizeof(doc));
-        memset(&root, 0, sizeof(root));
-        memset(&json_result, 0, sizeof(json_result));
-        if (dblm_value_view(ctx, ctx->out, &stored, &stored_len) != 0 ||
-            stored_len > (SIZE_MAX - 64u) / 6u) {
-            return dblm_fail(ctx, "dblm.get.binary_value");
+    if (json_format == 1u) {
+        DblmGetViewContext state;
+        memset(&state, 0, sizeof(state));
+        state.ctx = ctx;
+        if (flat_dblm_get_view(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
+                               dblm_get_view_to_json, &state, &found,
+                               ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) {
+            if (code != 0) return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
+            return dblm_fail(ctx, state.error ? state.error : "dblm.get.view_failed");
         }
-        if (flat_json_binary_open(&doc, stored, stored_len) != 0 ||
-            flat_json_binary_root(&doc, &root) != 0) {
-            flat_json_binary_close(&doc);
-            return dblm_fail(ctx, "dblm.get.binary_corrupt");
-        }
-        capacity = stored_len * 6u + 64u;
-        json_text = (char *)malloc(capacity);
-        if (!json_text) {
-            flat_json_binary_close(&doc);
-            return dblm_fail(ctx, "dblm.get.memory");
-        }
-        stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text,
-                                                       capacity, &json_len);
-        flat_json_binary_close(&doc);
-        /* Preserve the established dblm.get() STRING boundary: the previous
-         * decode/stringify path measured its result with strlen(), so an
-         * embedded NUL terminates the public JSON text at that byte. */
-        if (stringify_rc == 0) json_len = strlen(json_text);
-        if (stringify_rc != 0) {
-            free(json_text);
-            return dblm_fail(ctx, "dblm.get.stringify");
-        }
-        if (json_len <= FLAT_INLINE_STR_MAX) {
-            if (flat_value_set_str_inline(&json_result, json_text, json_len) != 0) {
-                free(json_text);
-                return dblm_fail(ctx, "dblm.get.memory");
-            }
-        } else {
-            uint32_t ref_id;
-            if (flat_pool_alloc_copy(ctx->pool, json_text, json_len, &ref_id) != 0 ||
-                flat_value_set_str_ref(&json_result, ref_id) != 0) {
-                free(json_text);
-                return dblm_fail(ctx, "dblm.get.memory");
-            }
-        }
-        free(json_text);
         flat_value_release(ctx->coll, ctx->pool, ctx->out);
-        *ctx->out = json_result;
+        if (found) *ctx->out = state.result;
+        else flat_value_set_null(ctx->out);
+    } else {
+        if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
+                          ctx->out, ctx->pool, &found,
+                          ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0)
+            return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
     }
     *ctx->io_status = FLAT_IO_OK;
     return 0;

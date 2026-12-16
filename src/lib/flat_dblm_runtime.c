@@ -2503,6 +2503,48 @@ fail:
     return -1;
 }
 
+int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       const void *key, size_t key_len,
+                       FlatDblmValueViewCallback callback, void *user,
+                       int *out_found, char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_val k, v;
+    int explicit_txn = 0, rc;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (out_found) *out_found = 0;
+    if (!callback || !out_found ||
+        dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+        return -1;
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
+        if (rc != 0) goto fail;
+    }
+    rc = mdb_get(txn, global->dbi, &k, &v);
+    if (rc == MDB_NOTFOUND) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        return 0;
+    }
+    if (rc != 0) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        goto fail;
+    }
+    /* Do not let the LMDB-backed pointer escape this callback. */
+    if (callback(v.mv_data, v.mv_size, user) != 0) {
+        if (!explicit_txn) mdb_txn_abort(txn);
+        if (err && err_sz) snprintf(err, err_sz, "dblm.get.view_callback");
+        return -1;
+    }
+    *out_found = 1;
+    if (!explicit_txn) mdb_txn_abort(txn);
+    return 0;
+fail:
+    dblm_error(err, err_sz, "get_view", rc);
+    if (out_lmdb_code) *out_lmdb_code = rc;
+    return -1;
+}
+
 int flat_dblm_del(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, int *out_deleted,
                   char *err, size_t err_sz, int *out_lmdb_code) {

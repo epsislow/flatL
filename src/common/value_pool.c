@@ -258,6 +258,25 @@ int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uin
     return 0;
 }
 
+int flat_pool_alloc_take(FlatStringPool *pool, void *data, size_t len, uint32_t *out_id) {
+    PoolSlot *slot;
+    uint32_t id;
+    if (!pool || !data || !out_id || len == 0 ||
+        len > FLAT_POOL_MAX_CHUNK || pool->total_bytes > FLAT_POOL_MAX_TOTAL - len ||
+        pool_slot_take(pool, &id) != 0) {
+        if (pool) flat_mem_allocator_fail(pool->allocator_stats);
+        return -1;
+    }
+    slot = &pool->slots[id];
+    slot->data = (uint8_t *)data;
+    slot->len = len;
+    slot->refcnt = 0;
+    pool->total_bytes += len;
+    flat_mem_allocator_alloc(pool->allocator_stats, FLAT_MEM_ALLOC_STRING, len);
+    *out_id = id;
+    return 0;
+}
+
 int flat_pool_alloc_empty(FlatStringPool *pool, uint32_t *out_id) {
     PoolSlot *s;
     uint32_t id;
