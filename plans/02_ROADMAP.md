@@ -3600,3 +3600,7 @@ Standardize `dblm.getPath`, `dblm.setPath`, and `dblm.delPath` on one public JSO
 ## Stage1030 — DBLM JSON Path Regression and Integrity Tests
 
 Harden Stage1029 through transaction/snapshot, secondary-index, unique-constraint, format-parity and invalid-path tests (#229–#238). Regression coverage exposed and fixed two collection-lifetime issues in copy-on-write mutations and an unconditional NUL-byte check that incorrectly rejected binary FLJ1 documents. See [Stage1030 plan](stage1030-dblm-json-path-regression-tests.md).
+
+## Stage1031 — DBLM JSON Format and JSON Path Performance Baseline
+
+Add Native baselines for JSON text versus FLJ1 path operations, secondary-index build/rebuild/check, map growth/storage telemetry, and `indexCache: 0/1` using the existing cache comparison benchmark. Keep timing thresholds informational, use three measured rounds with warmups excluded, preserve default LMDB durability and per-call autocommit, and do not change runtime behavior. See [Stage1031 plan](stage1031-dblm-json-path-performance-baseline.md).

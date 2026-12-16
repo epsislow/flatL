@@ -6932,3 +6932,13 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Updated case #220 to compare canonical JSON output against an independently parsed expected value in separate pools, avoiding object-member-order assumptions and pool-local collection-ID collisions.
 - Local validation: runtime syntax check passed; vendored TF-PSA-Crypto dependency built; standalone C test passed; `bin/run_tests 'dblm[220]' -v -e -o` passed (1/1). Full DBLM suite was attempted but timed out before completion; no full-suite pass is claimed.
 - See [Stage1022 plan](stage1022-dblm-binary-json-strict-set-validation.md).
+
+
+## Stage1031 — DBLM JSON Format and JSON Path Performance Baseline
+
+- Added `test/bench/dblm_json_path_compare.sh` to compare `jsonFormat: 0` and `jsonFormat: 1` for index build/check/rebuild, direct `getPath`, indexed `setPath`, unindexed `delPath`, `mapGrow`, and storage telemetry (`mapSize`, `usedBytes`, `dataFileBytes`, `freeMapBytes`).
+- Each run uses a fresh isolated LMDB environment. Fixture writes and measured mutations use individual autocommit calls; default LMDB durability is preserved. The script alternates format order, excludes warmups, reports median/P95, and asserts path results and index integrity before and after rebuild.
+- Reused the existing `test/bench/dblm_index_cache_compare.sh` for `indexCache: 0/1`, with three measured rounds.
+- Native compiler/VM and required math/list plugins built successfully. JSON Path smoke (100 rows, 3 rounds) passed for both formats, including 2x map growth; index-cache smoke (100 rows, 10 updates, 3 rounds) passed both cache modes and index integrity. Smoke timings are informational only.
+- Full-scale benchmark remains for user-side execution on the target device. No runtime behavior or durability changes were made.
+- See [Stage1031 plan](stage1031-dblm-json-path-performance-baseline.md).

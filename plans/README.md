@@ -575,3 +575,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1029 — DBLM format-independent JSON Path API](stage1029-dblm-json-path-api.md): standardizes getPath/setPath/delPath across JSON storage formats, including `[<]` and `[>]` array-edge operations.
 
 - [Stage1030 — DBLM JSON Path regression tests](stage1030-dblm-json-path-regression-tests.md): hardens format-0/format-1 transaction, snapshot, index, unique-constraint and path-boundary coverage; fixes collection-lifetime corruption and FLJ1 NUL-byte handling found by regression tests.
+- [Stage1031 — DBLM JSON format and JSON Path performance baseline](stage1031-dblm-json-path-performance-baseline.md): benchmarks format-0/format-1 path operations, index build/rebuild/check, map growth/storage telemetry, and the existing indexCache 0/1 comparison while preserving default durability and autocommit.
