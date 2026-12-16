@@ -1,0 +1,34 @@
+use native dblm
+
+#main
+  db = dblm.open('store', {jsonFormat: 1})
+  object_json = '{"name":"Keyboard","stock":12,"active":true,"items":[1,2,3],"nested":{"ok":true}}'
+  scalar_json = '123.5'
+  array_json = '[1,"two",false,null,{"x":3}]'
+  long_json = '{"payload":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}'
+  dblm.set(db, 'object', object_json)
+  dblm.set(db, 'scalar', scalar_json)
+  dblm.set(db, 'array', array_json)
+  dblm.set(db, 'long', long_json)
+
+  object_text = dblm.get(db, 'object')
+  object_text == '{"active":true,"items":[1,2,3],"name":"Keyboard","nested":{"ok":true},"stock":12}'
+
+  long_text = dblm.get(db, 'long')
+  long_text == '{"payload":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}'
+
+  array_text = dblm.get(db, 'array')
+  array_text == '[1,"two",false,null,{"x":3}]'
+
+  scalar_text = dblm.get(db, 'scalar')
+  scalar_text == '123.5'
+  dblm.get(db, 'missing') == null
+  dblm.close(db)
+
+  legacy = dblm.open('legacy')
+  legacy_text = '{"name":"legacy","value":7}'
+  dblm.set(legacy, 'legacy', legacy_text)
+  dblm.get(legacy, 'legacy') == legacy_text
+  dblm.close(legacy)
+  io.outln('dblm-binary-json-get-decode-ok')
+  OK

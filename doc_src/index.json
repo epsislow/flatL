@@ -142,6 +142,11 @@
       "file": "FLJ1_JSON_SECONDARY_INDEXES.md"
     },
     {
+      "id": "flj1-json-get",
+      "label": "DBLM get() JSON text boundary",
+      "file": "FLJ1_JSON_GET.md"
+    },
+    {
       "id": "math",
       "label": "Native math",
       "file": "natives/math.md"

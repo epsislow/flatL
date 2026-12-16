@@ -23,3 +23,4 @@
 - [DBLM JSON_QUERY over FLJ1](FLJ1_JSON_QUERY.md) — direct JSON_QUERY evaluation against FLJ1 records.
 
 - [DBLM secondary indexes over FLJ1](FLJ1_JSON_SECONDARY_INDEXES.md) — zero-copy path extraction for live index maintenance, build/rebuild, and integrity checks.
+- [DBLM get() JSON text boundary](FLJ1_JSON_GET.md) — format-1 `dblm.get()` decodes FLJ1 and preserves the public JSON-text return type.

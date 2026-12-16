@@ -86,3 +86,8 @@ decoded to the existing public `{key, value}` shape.
 
 JSON secondary-index extraction/build/rebuild/check paths are separate
 consumers and are not changed by Stage1024.
+
+
+## DBLM public value boundary
+
+For `jsonFormat: 1`, `dblm.get()` validates FLJ1, decodes it to the runtime value model, and returns compact JSON text to preserve the established public STRING API. It does not expose raw FLJ1 bytes. `find()` continues to decode only rows that are actually returned; count and delete paths do not materialize returned values.
