@@ -119,7 +119,11 @@ run_one() {
   done
   if wait "$pid"; then :; else status=$?; cat "$work/out"; cat "$work/err" >&2; return "$status"; fi
   cat "$work/out"
-  if [ -s "$work/err" ]; then cat "$work/err" >&2; return 1; fi
+  if [ -s "$work/err" ]; then
+    grep '^DBLM-GET-PROFILE|' "$work/err" >> "$TMP/profile-raw" || :
+    grep -v '^DBLM-GET-PROFILE|' "$work/err" > "$work/err-clean" || :
+    if [ -s "$work/err-clean" ]; then cat "$work/err-clean" >&2; return 1; fi
+  fi
   grep -q "^DBLM-JSON-SET-GET-VERIFY|format=$format|inserted=$ROWS|updated=$UPDATES|reads=$((ROWS * 2))|status=PASS$" "$work/out" || { echo "verification failed format=$format sample=$label" >&2; return 1; }
   for op in insert update get_seq get_reverse; do
     elapsed=$(sed -n "s/^DBLM-JSON-SET-GET-SAMPLE|format=$format|op=$op|.*|elapsed_us=//p" "$work/out" | tail -n 1)
@@ -156,4 +160,24 @@ summarize() {
   echo "DBLM-JSON-SET-GET-SUMMARY|format=$format|op=$op|samples=$count|median_us=$median|p95_us=$p95|min_us=$min|max_us=$max"
 }
 for format in 0 1; do for op in insert update get_seq get_reverse; do summarize "$format" "$op"; done; done
+if [ -s "$TMP/profile-raw" ]; then
+  awk -F'[|=]' '
+    /^DBLM-GET-PROFILE\|/ {
+      layer=$3
+      for (i=4; i<=NF; i+=2) {
+        key=$i; value=$(i+1)
+        if (key ~ /_us$/ && value ~ /^[0-9]+$/) {
+          id=layer "|" key
+          count[id]++; sum[id]+=value
+          if (!(id in min) || value<min[id]) min[id]=value
+          if (!(id in max) || value>max[id]) max[id]=value
+        }
+      }
+    }
+    END {
+      for (id in count)
+        printf "DBLM-GET-PROFILE-SUMMARY|%s|samples=%d|total_us=%0.f|avg_us=%0.f|min_us=%d|max_us=%d\n", id, count[id], sum[id], sum[id]/count[id], min[id], max[id]
+    }
+  ' "$TMP/profile-raw" | sort
+fi
 echo 'DBLM-JSON-SET-GET-DONE|correctness=PASS|timing_thresholds=none'

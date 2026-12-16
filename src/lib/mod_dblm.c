@@ -364,13 +364,26 @@ typedef struct DblmGetViewContext {
     const char *error;
 } DblmGetViewContext;
 
+static int dblm_get_profile_enabled(void) {
+    const char *value = getenv("FLAT_DBLM_GET_PROFILE");
+    return value && value[0] && value[0] != '0';
+}
+
+static uint64_t dblm_get_profile_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
 static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *user) {
     DblmGetViewContext *state = (DblmGetViewContext *)user;
     FlatJsonBinaryDoc doc;
     FlatJsonBinaryValue root;
     size_t capacity, json_len = 0;
     char *json_text;
-    int stringify_rc;
+    int stringify_rc, profile = dblm_get_profile_enabled();
+    uint64_t t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0;
+    if (profile) t0 = dblm_get_profile_now_ns();
     if (!state || !state->ctx || (!stored && stored_len != 0)) return -1;
     if (stored_len > (SIZE_MAX - 64u) / 6u) {
         state->error = "dblm.get.binary_value";
@@ -384,6 +397,7 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
         state->error = "dblm.get.binary_corrupt";
         return -1;
     }
+    if (profile) t1 = dblm_get_profile_now_ns();
     capacity = stored_len * 6u + 64u;
     json_text = (char *)malloc(capacity);
     if (!json_text) {
@@ -391,8 +405,10 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
         state->error = "dblm.get.memory";
         return -1;
     }
+    if (profile) t2 = dblm_get_profile_now_ns();
     stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text, capacity, &json_len);
     flat_json_binary_close(&doc);
+    if (profile) t3 = dblm_get_profile_now_ns();
     /* Preserve the established STRING boundary: old decode/stringify measured
      * its result with strlen(), so embedded NUL terminates the public text. */
     if (stringify_rc == 0) json_len = strlen(json_text);
@@ -420,6 +436,15 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
             state->error = "dblm.get.memory";
             return -1;
         }
+    }
+    if (profile) {
+        t4 = dblm_get_profile_now_ns();
+        fprintf(stderr, "DBLM-GET-PROFILE|layer=native|stored_bytes=%llu|json_bytes=%llu|view_us=%llu|alloc_us=%llu|serialize_us=%llu|adopt_us=%llu\n",
+            (unsigned long long)stored_len, (unsigned long long)json_len,
+            (unsigned long long)((t1 - t0) / 1000u),
+            (unsigned long long)((t2 - t1) / 1000u),
+            (unsigned long long)((t3 - t2) / 1000u),
+            (unsigned long long)((t4 - t3) / 1000u));
     }
     return 0;
 }

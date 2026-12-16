@@ -2511,17 +2511,27 @@ int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_txn *txn = NULL;
     MDB_val k, v;
     int explicit_txn = 0, rc;
+    int profile = 0;
+    const char *profile_env = getenv("FLAT_DBLM_GET_PROFILE");
+    uint64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0;
+    if (profile_env && profile_env[0] && profile_env[0] != '0') {
+        profile = 1;
+        p0 = dblm_perf_now_ns();
+    }
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (out_found) *out_found = 0;
     if (!callback || !out_found ||
         dblm_resolve(rt, id, task_id, 0, &global, &txn, &explicit_txn, err, err_sz) != 0 ||
         dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
+    if (profile) p1 = dblm_perf_now_ns();
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, MDB_RDONLY, &txn);
         if (rc != 0) goto fail;
     }
+    if (profile) p2 = dblm_perf_now_ns();
     rc = mdb_get(txn, global->dbi, &k, &v);
+    if (profile) p3 = dblm_perf_now_ns();
     if (rc == MDB_NOTFOUND) {
         if (!explicit_txn) mdb_txn_abort(txn);
         return 0;
@@ -2532,12 +2542,24 @@ int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     }
     /* Do not let the LMDB-backed pointer escape this callback. */
     if (callback(v.mv_data, v.mv_size, user) != 0) {
+        if (profile) p4 = dblm_perf_now_ns();
         if (!explicit_txn) mdb_txn_abort(txn);
         if (err && err_sz) snprintf(err, err_sz, "dblm.get.view_callback");
         return -1;
     }
+    if (profile) p4 = dblm_perf_now_ns();
     *out_found = 1;
     if (!explicit_txn) mdb_txn_abort(txn);
+    if (profile) {
+        p5 = dblm_perf_now_ns();
+        fprintf(stderr, "DBLM-GET-PROFILE|layer=runtime|explicit_txn=%d|resolve_validate_us=%llu|txn_begin_us=%llu|mdb_get_us=%llu|callback_us=%llu|txn_end_us=%llu\n",
+            explicit_txn,
+            (unsigned long long)((p1 - p0) / 1000u),
+            (unsigned long long)((p2 - p1) / 1000u),
+            (unsigned long long)((p3 - p2) / 1000u),
+            (unsigned long long)((p4 - p3) / 1000u),
+            (unsigned long long)((p5 - p4) / 1000u));
+    }
     return 0;
 fail:
     dblm_error(err, err_sz, "get_view", rc);
