@@ -6697,9 +6697,10 @@ fail_no_lmdb:
  * MDB_DUPSORT values containing primary keys, so each stream is ordered by
  * the same bytewise comparator as the primary DBI. No candidate arrays are
  * allocated; only the two LMDB cursors and one primary-value lookup are live. */
-int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
-                                  const FlatDblmIndexScan *scans, size_t scan_count,
-                                  FlatDblmIndexLookupCallback callback, void *user,
+int flat_dblm_index_intersect_many_ex(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                     const FlatDblmIndexScan *scans, size_t scan_count,
+                                     int fetch_primary_values,
+                                     FlatDblmIndexLookupCallback callback, void *user,
                                   uint64_t *out_count, uint64_t *out_cursor_reads,
                                   uint64_t *out_merge_steps, char *err, size_t err_sz,
                                   int *out_lmdb_code) {
@@ -6718,6 +6719,7 @@ int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
     if (out_merge_steps) *out_merge_steps = 0;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!scans || scan_count < 2 || scan_count > FLAT_DBLM_MAX_INDEXES ||
+        (fetch_primary_values != 0 && fetch_primary_values != 1) ||
         !callback || !out_count) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.args");
         return -1;
@@ -6804,12 +6806,23 @@ int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
         }
         if (all_equal) {
             MDB_val primary_key = values[0];
-            rc = mdb_get(txn, global->dbi, &primary_key, &primary_value);
-            if (rc == MDB_NOTFOUND) rc = 0;
-            else if (rc != 0) goto fail;
-            else {
-                int cb = callback(primary_key.mv_data, primary_key.mv_size,
+            int cb;
+            if (fetch_primary_values) {
+                rc = mdb_get(txn, global->dbi, &primary_key, &primary_value);
+                if (rc == MDB_NOTFOUND) rc = 0; /* Ignore stale postings. */
+                else if (rc != 0) goto fail;
+                else {
+                    cb = callback(primary_key.mv_data, primary_key.mv_size,
                                   primary_value.mv_data, primary_value.mv_size, user);
+                    if (cb < 0) {
+                        if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.callback");
+                        rc = -1; goto fail;
+                    }
+                    emitted++;
+                    if (cb > 0) break;
+                }
+            } else {
+                cb = callback(primary_key.mv_data, primary_key.mv_size, NULL, 0, user);
                 if (cb < 0) {
                     if (err && err_sz) snprintf(err, err_sz, "dblm.indexIntersect.callback");
                     rc = -1; goto fail;
@@ -6863,6 +6876,17 @@ fail:
 fail_no_txn:
     free(cursors); free(dbis); free(keys); free(values); free(active); free(cursor_reads);
     return -1;
+}
+
+int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                  const FlatDblmIndexScan *scans, size_t scan_count,
+                                  FlatDblmIndexLookupCallback callback, void *user,
+                                  uint64_t *out_count, uint64_t *out_cursor_reads,
+                                  uint64_t *out_merge_steps, char *err, size_t err_sz,
+                                  int *out_lmdb_code) {
+    return flat_dblm_index_intersect_many_ex(rt, id, task_id, scans, scan_count, 1,
+            callback, user, out_count, out_cursor_reads, out_merge_steps,
+            err, err_sz, out_lmdb_code);
 }
 
 /* Stage956: a positive Key Tags atom can match several canonical tag IDs.

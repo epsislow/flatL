@@ -371,6 +371,15 @@ int flat_dblm_index_intersect_many(FlatDblmRuntime *rt, uint32_t id, uint64_t ta
                                   uint64_t *out_count, uint64_t *out_cursor_reads,
                                   uint64_t *out_merge_steps, char *err, size_t err_sz,
                                   int *out_lmdb_code);
+/* Extended form: when fetch_primary_values is zero, callbacks receive only
+ * the matched primary key (value=NULL, value_len=0), avoiding an MDB_GET. */
+int flat_dblm_index_intersect_many_ex(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                                     const FlatDblmIndexScan *scans, size_t scan_count,
+                                     int fetch_primary_values,
+                                     FlatDblmIndexLookupCallback callback, void *user,
+                                     uint64_t *out_count, uint64_t *out_cursor_reads,
+                                     uint64_t *out_merge_steps, char *err, size_t err_sz,
+                                     int *out_lmdb_code);
 /* Stage956: merge all READY Key Tags posting streams matching one positive
  * typed atom, then probe each unique primary key against JSON equality indexes.
  * kind: 0=exists, 1=boolean true, 2=integer comparison/BETWEEN, 3=string equality.

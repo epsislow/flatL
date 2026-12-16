@@ -17,10 +17,10 @@ environment with another format.
 
 ## Direct query evaluation
 
-For format 1, DBLM's shared JSON_QUERY evaluator opens and validates each FLJ1
-record and evaluates its query AST against non-owning `FlatJsonBinaryValue`
-views. It does not construct a complete `FlatValue` object/list tree for
-candidate verification.
+For format 1, DBLM's shared JSON_QUERY evaluator opens and validates an FLJ1
+record when a residual predicate must be checked, then evaluates the query AST
+against non-owning `FlatJsonBinaryValue` views. It does not construct a complete
+`FlatValue` object/list tree for candidate verification.
 
 The binary evaluator preserves the existing JSON_QUERY grammar and matching
 semantics, including:
@@ -37,8 +37,15 @@ semantics, including:
 
 `dblm.find()`, filtered `dblm.count()`, `dblm.delWhere()`, and
 `dblm.explainAnalyze()` use the format-aware matcher. Key Tags and JSON
-predicates remain combined with AND and are rechecked against the primary
-record. The existing query planner and its candidate bounds are unchanged.
+predicates remain combined with AND. The planner retains its existing candidate
+bounds and correctness-preserving fallbacks. When a complete plan consists
+only of exact equality postings and represents the entire JSON_QUERY tree,
+those postings are already an exact proof of the JSON predicate: format-1
+execution skips the redundant FLJ1 recheck. Partial AND plans and any plan
+containing residual predicates still run the full binary evaluator. For
+counting and deletion, an exact plan also avoids fetching the primary value;
+`find()` still fetches and decodes returned values to preserve its public
+result shape.
 
 `dblm.find()` keeps its established public result shape: a list of objects
 containing `key` and `value`. A matching record is decoded from FLJ1 into the
@@ -52,10 +59,12 @@ A malformed or corrupted FLJ1 record is not a JSON_QUERY match. The
 
 ## Scope boundary
 
-Stage1024 did not change JSON secondary-index extraction, index build/rebuild,
-or index consistency checks. Stage1025 subsequently connects those paths to
-the zero-copy FLJ1 accessors; see `FLJ1_JSON_SECONDARY_INDEXES.md`. Neither
-stage changes the public `dblm.get()` JSON-text return contract.
+Stage1025 connects secondary-index extraction, index build/rebuild, and index
+consistency checks to the zero-copy FLJ1 accessors; see
+`FLJ1_JSON_SECONDARY_INDEXES.md`. Stage1026 adds exact-posting recognition to
+the query planner so fully covered equality predicates do not reopen the same
+FLJ1 value for a redundant recheck. Neither stage changes the public
+`dblm.get()` JSON-text return contract.
 
 ## Tests
 
@@ -64,3 +73,5 @@ stage changes the public `dblm.get()` JSON-text return contract.
   pagination, `explainAnalyze()`, `delWhere()`, and format-0 compatibility.
 - DBLM case #223 directly tests the binary matcher and verifies that corrupted
   offsets and invalid FLJ1 magic are rejected without matching.
+- DBLM case #225 verifies exact single-index and OR-union plans, residual
+  predicate rechecks, and indexed deletion without primary-value fetches.

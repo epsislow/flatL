@@ -1,0 +1,55 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('stage1026_exact_store', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.set(db, 'u/1', '{"status":"active","country":"RO","enabled":true}')
+  dblm.set(db, 'u/2', '{"status":"active","country":"US","enabled":false}')
+  dblm.set(db, 'u/3', '{"status":"idle","country":"RO","enabled":true}')
+  dblm.set(db, 'u/4', '{"status":"idle","country":"US","enabled":true}')
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  dblm.indexDefine(db, 'by_country', 'country')
+  dblm.indexBuild(db, 'by_country')
+
+  single = dblm.explainAnalyze(db, '*', '$.status = "active"')
+  single.plan == 'linear_index_plan'
+  single.execution.recordsMatched == 2
+  single.execution.recordsFetched == 0
+  dblm.count(db, '*', '$.status = "active"') == 2
+  active = dblm.find(db, '*', '$.status = "active"', 10, 0)
+  list.len(active) == 2
+  list.get(active, 0).value.status == 'active'
+  active_page = dblm.find(db, '*', '$.status = "active"', 1, 1)
+  list.len(active_page) == 1
+  list.get(active_page, 0).key == 'u/2'
+
+  either = dblm.explainAnalyze(db, '*', '($.status = "active" or $.country = "RO")')
+  either.plan == 'linear_index_plan'
+  either.execution.recordsMatched == 3
+  either.execution.recordsFetched == 0
+  dblm.count(db, '*', '($.status = "active" or $.country = "RO")') == 3
+
+  both = dblm.explainAnalyze(db, '*', '$.status = "active" and $.country = "RO"')
+  both.execution.recordsFetched == 0
+  both.execution.recordsMatched == 1
+  dblm.count(db, '*', '$.status = "active" and $.country = "RO"') == 1
+
+  residual = dblm.explainAnalyze(db, '*', '$.status = "active" and $.enabled = true')
+  residual.execution.recordsMatched == 1
+  residual.execution.recordsFetched == 2
+  dblm.count(db, '*', '$.status = "active" and $.enabled = true') == 1
+
+  dblm.delWhere(db, '*', '$.status = "active" and $.country = "RO"') == 1
+  dblm.count(db, '*', '*') == 3
+  dblm.delWhere(db, '*', '$.country = "US"') == 2
+  dblm.count(db, '*', '*') == 1
+  ro = dblm.indexLookup(db, 'by_country', 'RO')
+  list.len(ro) == 1
+  us = dblm.indexLookup(db, 'by_country', 'US')
+  list.len(us) == 0
+
+  io.outln('dblm-binary-json-exact-index-predicate-ok')
+  dblm.close(db)
+  OK

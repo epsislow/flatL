@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 225
+desc = "skip redundant FLJ1 JSON_QUERY rechecks when READY equality postings exactly cover the predicate"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-binary-json-exact-index-predicate-ok"

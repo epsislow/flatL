@@ -1344,7 +1344,8 @@ static int dblm_query_cursor_intersection_callback(const void *key, size_t key_l
                                                    const void *value, size_t value_len,
                                                    void *user) {
     DblmQueryState *state = (DblmQueryState *)user;
-    state->records_fetched++;
+    if (!(state->plan == NULL && (state->count_only || state->delete_collect)))
+        state->records_fetched++;
     return dblm_query_scan_item(key, key_len, value, value_len, state);
 }
 
@@ -1678,6 +1679,7 @@ typedef struct {
     unsigned char *index_key;
     size_t index_key_len;
     uint64_t estimated_count;
+    int exact; /* candidate set is exactly the predicate represented by ast_node */
 } DblmLinearOp;
 
 typedef struct {
@@ -1811,6 +1813,7 @@ static int dblm_linear_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
             op->left_slot = left_slot;
             op->right_slot = right_slot;
             op->ast_node = node_id;
+            op->exact = plan->ops[left_slot].exact && plan->ops[right_slot].exact;
             op->estimated_count = dblm_linear_estimate_binary(op->kind,
                 plan->ops[left_slot].estimated_count,
                 plan->ops[right_slot].estimated_count, total_records);
@@ -1847,6 +1850,7 @@ static int dblm_linear_plan_node(FlatNativeCtx *ctx, uint32_t tx_id,
             op->index_key = encoded;
             op->index_key_len = encoded_len;
             op->estimated_count = estimate;
+            op->exact = 1;
             *out_slot = (int)plan->count++;
         }
         return 1;
@@ -2943,7 +2947,8 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
     size_t def_count = 0, i;
     uint32_t tx_id = 0;
     int code = 0, owned_tx = 0, rc = 0, fallback = 0, root_slot = -1;
-    int has_composite = 0;
+    int has_composite = 0, exact_json_plan = 0;
+    const void *original_query = state->plan;
     char tx_err[128] = {0};
     uint64_t total_records = 0, ignored = 0;
     size_t query_max_candidates = 0, query_max_bytes = 0;
@@ -3003,6 +3008,13 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
         state->selector = selector; state->index_candidates = 1;
         rc = 1; goto linear_done;
     }
+    /* A complete plan made only from exact equality postings is already an
+     * exact answer to JSON_QUERY. For FLJ1, do not reopen and re-evaluate the
+     * same document after the posting cursor has proved the predicate. */
+    exact_json_plan = state->json_format == 1u &&
+        plan.ops[root_slot].ast_node == flat_json_query_root_node(query) &&
+        plan.ops[root_slot].exact;
+    if (exact_json_plan) state->plan = NULL;
     /* Stage953/954: merge pure AND index leaves directly from LMDB posting
      * cursors. The N-way executor keeps one cursor state per index and no
      * candidate arrays, independent of queryMaxCandidates. */
@@ -3028,8 +3040,9 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
                 scans[leaf].index_key_len = op->index_key_len;
             }
             state->selector = selector; state->index_candidates = 1;
-            intersect_rc = flat_dblm_index_intersect_many(ctx->dblm, tx_id,
+            intersect_rc = flat_dblm_index_intersect_many_ex(ctx->dblm, tx_id,
                     dblm_task_id(ctx), scans, leaf_count,
+                    !(exact_json_plan && (state->count_only || state->delete_collect)),
                     dblm_query_cursor_intersection_callback, state,
                     &streamed_count, cursor_reads, &merge_steps,
                     ctx->panic_detail, sizeof(ctx->panic_detail), &code);
@@ -3100,19 +3113,28 @@ static int dblm_query_try_linear_plan(FlatNativeCtx *ctx, uint32_t id,
         size_t len = 0;
         int found = 0, cb;
         const DblmQueryCandidate *candidate = &slots[root_slot].items[i];
-        if (flat_dblm_get(ctx->dblm, tx_id, dblm_task_id(ctx),
-                dblm_query_candidate_key(&slots[root_slot], candidate), candidate->key_len,
-                &value, ctx->pool, &found, ctx->panic_detail,
-                sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto linear_done; }
-        if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
-        state->records_fetched++;
-        cb = dblm_query_scan_item(dblm_query_candidate_key(&slots[root_slot], candidate),
-                                  candidate->key_len, bytes, len, state);
+        if (exact_json_plan && (state->count_only || state->delete_collect ||
+                state->limit == 0 || state->matched < state->offset)) {
+            /* Count/delete and find candidates skipped by limit/offset need
+             * only the primary key once exact postings prove the predicate. */
+            cb = dblm_query_scan_item(dblm_query_candidate_key(&slots[root_slot], candidate),
+                                      candidate->key_len, NULL, 0, state);
+        } else {
+            if (flat_dblm_get(ctx->dblm, tx_id, dblm_task_id(ctx),
+                    dblm_query_candidate_key(&slots[root_slot], candidate), candidate->key_len,
+                    &value, ctx->pool, &found, ctx->panic_detail,
+                    sizeof(ctx->panic_detail), &code) != 0) { rc = -1; goto linear_done; }
+            if (!found || dblm_value_view(ctx, &value, &bytes, &len) != 0) continue;
+            state->records_fetched++;
+            cb = dblm_query_scan_item(dblm_query_candidate_key(&slots[root_slot], candidate),
+                                      candidate->key_len, bytes, len, state);
+        }
         if (cb < 0) { rc = -1; goto linear_done; }
         if (cb > 0) break;
     }
     rc = 1;
 linear_done:
+    if (fallback) state->plan = original_query;
     if (metrics) {
         metrics->records_fetched = state->records_fetched;
         metrics->records_evaluated = state->records_evaluated;
