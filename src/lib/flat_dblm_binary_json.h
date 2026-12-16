@@ -15,4 +15,14 @@ int flat_dblm_bjson_decode_view(const FlatJsonBinaryValue *view,
                                 FlatStringPool *strings,
                                 FlatCollectionPool *collections,
                                 FlatValue *out_value);
+/* Serialize a validated FLJ1 root or subtree directly to compact JSON text.
+ * No FlatValue tree or heap allocation is created. out_capacity includes the
+ * trailing NUL byte; out_length excludes it and may include embedded NULs
+ * copied from FLJ1 strings, matching flat_json_stringify() byte semantics.
+ * The output buffer must not overlap the source document bytes. On failure,
+ * *out_length is set to zero and the output must be discarded.
+ */
+int flat_dblm_bjson_stringify_view(const FlatJsonBinaryValue *view,
+                                  char *out, size_t out_capacity,
+                                  size_t *out_length);
 #endif

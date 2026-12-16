@@ -1,5 +1,6 @@
 #include "flat_dblm_binary_json.h"
 #include "flat_number.h"
+#include "flat_locale.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -185,4 +186,194 @@ int flat_dblm_bjson_decode_view(const FlatJsonBinaryValue *view,
     return node_decode(view->doc->bytes, view->doc->length,
                        (size_t)view->offset, (size_t)view->length,
                        sp, cp, out, 0);
+}
+
+/* Direct FLJ1 -> JSON text serializer. It intentionally mirrors the buffered
+ * flat_json_stringify() rules, including its current string escaping and
+ * number formatting behavior. */
+typedef struct {
+    char *out;
+    size_t capacity;
+    size_t length;
+} BJsonTextWriter;
+
+static int text_append(BJsonTextWriter *w, const char *bytes, size_t length) {
+    if (!w || (!bytes && length) || w->length > w->capacity ||
+        length > w->capacity - w->length ||
+        w->length + length >= w->capacity)
+        return -1;
+    if (length) memcpy(w->out + w->length, bytes, length);
+    w->length += length;
+    return 0;
+}
+
+static int text_char(BJsonTextWriter *w, char c) {
+    return text_append(w, &c, 1);
+}
+
+static int text_string(BJsonTextWriter *w, const char *bytes, size_t length) {
+    size_t i;
+    if ((!bytes && length) || text_char(w, '"') != 0) return -1;
+    for (i = 0; i < length; ++i) {
+        unsigned char c = (unsigned char)bytes[i];
+        if (c == '"' || c == '\\') {
+            if (text_char(w, '\\') != 0 || text_char(w, (char)c) != 0) return -1;
+        } else if (c == '\n') {
+            if (text_append(w, "\\n", 2) != 0) return -1;
+        } else if (c == '\r') {
+            if (text_append(w, "\\r", 2) != 0) return -1;
+        } else if (c == '\t') {
+            if (text_append(w, "\\t", 2) != 0) return -1;
+        } else if (text_char(w, (char)c) != 0) {
+            return -1;
+        }
+    }
+    return text_char(w, '"');
+}
+
+static int bjson_key_compare(const char *a, size_t a_len,
+                             const char *b, size_t b_len) {
+    size_t common = a_len < b_len ? a_len : b_len;
+    int cmp = common ? memcmp(a, b, common) : 0;
+    if (cmp != 0) return cmp;
+    return a_len < b_len ? -1 : (a_len > b_len ? 1 : 0);
+}
+
+static int bjson_text_value(const FlatJsonBinaryValue *view,
+                            BJsonTextWriter *writer, unsigned depth) {
+    FlatJsonBinaryType type;
+    if (!view || !writer || depth > BJSON_MAX_DEPTH ||
+        flat_json_binary_type(view, &type) != 0)
+        return -1;
+
+    switch (type) {
+    case FLAT_JSON_BINARY_NULL:
+        return text_append(writer, "null", 4);
+    case FLAT_JSON_BINARY_BOOL: {
+        int value;
+        if (flat_json_binary_bool(view, &value) != 0) return -1;
+        return value ? text_append(writer, "true", 4)
+                     : text_append(writer, "false", 5);
+    }
+    case FLAT_JSON_BINARY_NUMBER: {
+        uint8_t number_class, number_storage;
+        uint64_t payload_bits;
+        FlatValue number;
+        char tmp[128];
+        int n;
+        if (flat_json_binary_number_parts(view, &number_class,
+                                          &number_storage, &payload_bits) != 0 ||
+            number_class > FLAT_NUM_CLASS_WHOLE ||
+            number_storage > FLAT_NUM_STOR_S64)
+            return -1;
+        memset(&number, 0, sizeof(number));
+        number.tag = VAL_NUMBER;
+        number.u.number.num_class = number_class;
+        number.u.number.num_stor = number_storage;
+        memcpy(&number.u.number.payload.u64, &payload_bits, sizeof(payload_bits));
+        if (number_storage == FLAT_NUM_STOR_F32) {
+            uint32_t f32_bits = (uint32_t)payload_bits;
+            memcpy(&number.u.number.payload.f32, &f32_bits, sizeof(f32_bits));
+        }
+        n = flat_snprintf(tmp, sizeof(tmp), "%.17g", flat_number_as_f64(&number));
+        if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
+        return text_append(writer, tmp, (size_t)n);
+    }
+    case FLAT_JSON_BINARY_STRING: {
+        const char *bytes;
+        size_t length;
+        if (flat_json_binary_string(view, &bytes, &length) != 0) return -1;
+        return text_string(writer, bytes, length);
+    }
+    case FLAT_JSON_BINARY_ARRAY: {
+        FlatJsonBinaryArrayIter iter;
+        FlatJsonBinaryValue child;
+        int rc;
+        int first = 1;
+        if (text_char(writer, '[') != 0 ||
+            flat_json_binary_array_iter_init(view, &iter) != 0)
+            return -1;
+        while ((rc = flat_json_binary_array_iter_next(&iter, &child)) > 0) {
+            if ((!first && text_char(writer, ',') != 0) ||
+                bjson_text_value(&child, writer, depth + 1) != 0)
+                return -1;
+            first = 0;
+        }
+        if (rc < 0) return -1;
+        return text_char(writer, ']');
+    }
+    case FLAT_JSON_BINARY_OBJECT: {
+        uint64_t count, emitted;
+        const char *previous_key = NULL;
+        size_t previous_length = 0;
+        uint64_t previous_index = 0;
+        int have_previous = 0;
+        if (flat_json_binary_object_count(view, &count) != 0 ||
+            text_char(writer, '{') != 0)
+            return -1;
+        for (emitted = 0; emitted < count; ++emitted) {
+            uint64_t i, best_index = 0;
+            const char *best_key = NULL;
+            size_t best_length = 0;
+            FlatJsonBinaryValue best_value;
+            int found = 0;
+            for (i = 0; i < count; ++i) {
+                const char *key;
+                size_t key_length;
+                FlatJsonBinaryValue child;
+                int order;
+                if (flat_json_binary_object_at(view, i, &key, &key_length,
+                                               &child) != 0)
+                    return -1;
+                if (have_previous) {
+                    order = bjson_key_compare(key, key_length,
+                                              previous_key, previous_length);
+                    if (order < 0 || (order == 0 && i <= previous_index))
+                        continue;
+                }
+                if (!found || bjson_key_compare(key, key_length,
+                                                best_key, best_length) < 0 ||
+                    (bjson_key_compare(key, key_length,
+                                       best_key, best_length) == 0 && i < best_index)) {
+                    best_key = key;
+                    best_length = key_length;
+                    best_index = i;
+                    best_value = child;
+                    found = 1;
+                }
+            }
+            if (!found) return -1;
+            if ((emitted && text_char(writer, ',') != 0) ||
+                text_string(writer, best_key, best_length) != 0 ||
+                text_char(writer, ':') != 0 ||
+                bjson_text_value(&best_value, writer, depth + 1) != 0)
+                return -1;
+            previous_key = best_key;
+            previous_length = best_length;
+            previous_index = best_index;
+            have_previous = 1;
+        }
+        return text_char(writer, '}');
+    }
+    default:
+        return -1;
+    }
+}
+
+int flat_dblm_bjson_stringify_view(const FlatJsonBinaryValue *view,
+                                  char *out, size_t out_capacity,
+                                  size_t *out_length) {
+    BJsonTextWriter writer;
+    if (out_length) *out_length = 0;
+    if (!view || !out || out_capacity == 0 || !out_length) return -1;
+    writer.out = out;
+    writer.capacity = out_capacity;
+    writer.length = 0;
+    out[0] = '\0';
+    if (bjson_text_value(view, &writer, 0) != 0 ||
+        writer.length >= writer.capacity)
+        return -1;
+    out[writer.length] = '\0';
+    *out_length = writer.length;
+    return 0;
 }
