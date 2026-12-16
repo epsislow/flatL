@@ -568,6 +568,7 @@ int flat_native_dbsl_finalize(FlatNativeCtx *ctx);
 int flat_native_dblm_open(FlatNativeCtx *ctx);
 int flat_native_dblm_close(FlatNativeCtx *ctx);
 int flat_native_dblm_get(FlatNativeCtx *ctx);
+int flat_native_dblm_get_path(FlatNativeCtx *ctx);
 int flat_native_dblm_set(FlatNativeCtx *ctx);
 int flat_native_dblm_del(FlatNativeCtx *ctx);
 int flat_native_dblm_has(FlatNativeCtx *ctx);

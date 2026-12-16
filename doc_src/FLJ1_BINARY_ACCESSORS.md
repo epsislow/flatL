@@ -84,10 +84,16 @@ FLJ1 JSON_QUERY evaluation in `dblm.find()`, filtered `dblm.count()`,
 operate on non-owning binary views; only result rows returned by `find()` are
 decoded to the existing public `{key, value}` shape.
 
-JSON secondary-index extraction/build/rebuild/check paths are separate
-consumers and are not changed by Stage1024.
+Stage1025 moved secondary-index value extraction for live writes/deletes,
+initial builds, online rebuilds, and integrity checks to the same validated
+zero-copy views. Stage1026 avoids redundant primary-value reads and JSON_QUERY
+rechecks when exact READY index postings prove the complete predicate.
 
+Stage1028 adds `dblm.getPath(dbOrTransaction, key, jsonPointer)`. It validates
+the stored document, traverses an RFC 6901 pointer through non-owning views,
+and decodes only the selected subtree for the public JSON-text result. Siblings
+outside the selected path are not reconstructed as `FlatValue` objects.
 
 ## DBLM public value boundary
 
-For `jsonFormat: 1`, `dblm.get()` validates FLJ1, decodes it to the runtime value model, and returns compact JSON text to preserve the established public STRING API. It does not expose raw FLJ1 bytes. `find()` continues to decode only rows that are actually returned; count and delete paths do not materialize returned values.
+For `jsonFormat: 1`, `dblm.get()` validates FLJ1, decodes the complete value, and returns compact JSON text to preserve the established public STRING API. It does not expose raw FLJ1 bytes. `dblm.getPath()` instead traverses the validated document first and decodes only the selected subtree. `find()` decodes only rows that are actually returned; count and delete paths do not materialize returned values.

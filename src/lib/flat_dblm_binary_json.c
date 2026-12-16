@@ -172,3 +172,17 @@ int flat_dblm_bjson_decode(const void*bytes,size_t len,FlatStringPool*sp,FlatCol
     if(!b||!sp||!cp||!out||len<BJSON_HEADER||memcmp(b,"FLJ1",4)||r16(b+4)!=1||r16(b+6)||r64(b+24))return -1;
     total=r64(b+8);root=r64(b+16);if(total!=len||root<BJSON_HEADER||!range_ok(len,root,NODE_HEADER))return -1;node_len=(size_t)(len-(size_t)root);return node_decode(b,len,(size_t)root,node_len,sp,cp,out,0);
 }
+
+
+int flat_dblm_bjson_decode_view(const FlatJsonBinaryValue *view,
+                                FlatStringPool *sp, FlatCollectionPool *cp,
+                                FlatValue *out) {
+    if (!view || !view->doc || !view->doc->opened || !view->doc->bytes ||
+        !sp || !cp || !out || view->offset > SIZE_MAX ||
+        view->length > SIZE_MAX ||
+        !range_ok(view->doc->length, view->offset, view->length))
+        return -1;
+    return node_decode(view->doc->bytes, view->doc->length,
+                       (size_t)view->offset, (size_t)view->length,
+                       sp, cp, out, 0);
+}

@@ -1,0 +1,28 @@
+use native dblm
+
+#main
+  db = dblm.open('store', {jsonFormat: 1})
+  source = '{"customer":{"name":"Ada","active":true},"items":[10,20,{"ok":true}],"meta":{"a/b":{"~key":"escaped"}},"empty":"","nil":null}'
+  dblm.set(db, 'record', source)
+
+  dblm.getPath(db, 'record', '/customer/name') == '"Ada"'
+  dblm.getPath(db, 'record', '/customer/active') == 'true'
+  dblm.getPath(db, 'record', '/items/1') == '20'
+  dblm.getPath(db, 'record', '/items/2/ok') == 'true'
+  dblm.getPath(db, 'record', '/meta/a~1b/~0key') == '"escaped"'
+  dblm.getPath(db, 'record', '/empty') == '""'
+  dblm.getPath(db, 'record', '/nil') == 'null'
+  dblm.getPath(db, 'record', '/not-found') == null
+  root_text = dblm.getPath(db, 'record', '')
+  full_text = dblm.get(db, 'record')
+  root_text == full_text
+
+  tx = dblm.begin(db, 'read')
+  dblm.getPath(tx, 'record', '/customer/name') == '"Ada"'
+  dblm.commit(tx)
+
+  dblm.set(db, 'scalar', '123.5')
+  dblm.getPath(db, 'scalar', '') == '123.5'
+  dblm.close(db)
+  io.outln('dblm-binary-json-get-path-ok')
+  OK

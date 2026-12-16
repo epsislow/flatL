@@ -123,6 +123,7 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | Function | Signature | Returns | Behavior |
 |---|---|---|---|
 | `dblm.get` | `dblm.get(db, key)` | STRING or `null` | Read a value; missing keys return `null`. |
+| `dblm.getPath` | `dblm.getPath(dbOrTransaction, key, jsonPointer)` | JSON text STRING or `null` | Read one JSON Pointer-selected subtree directly from FLJ1 storage (`jsonFormat:1` only); missing keys or paths return `null`. |
 | `dblm.set` | `dblm.set(db, key, value)` | BOOL | Insert or replace a value. |
 | `dblm.del` | `dblm.del(db, key)` | BOOL | Delete a key; returns `false` if it did not exist. |
 | `dblm.has` | `dblm.has(db, key)` | BOOL | Test key existence. |
@@ -226,6 +227,8 @@ use native dblm
 
 
 ## Key queries and JSON queries
+
+`dblm.getPath(dbOrTransaction, key, jsonPointer)` reads one value selected by an RFC 6901 JSON Pointer from a `jsonFormat: 1` record. The document is fully validated, then the pointer is traversed through zero-copy FLJ1 views. Only the selected subtree is decoded into the runtime value model for JSON-text serialization; unrelated siblings are not materialized. The empty pointer (`''`) selects the complete document. Object-key escaping follows RFC 6901 (`~1` for `/`, `~0` for `~`), and array segments use canonical non-negative decimal indices. Missing keys or paths return `null`; malformed pointers and corrupt FLJ1 records report an error. Format 0 is intentionally unsupported by this direct binary API and continues to use `dblm.get()` for full-value reads.
 
 `dblm.find()` and filtered `dblm.count()` accept two independent filters: `keyQuery` for the primary key and its Key Tags, and `jsonQuery` for the stored value. The outer combination is always AND:
 

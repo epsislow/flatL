@@ -3586,3 +3586,8 @@ For `jsonFormat: 1`, parse the input once, encode FLJ1, and store binary primary
 ## Stage1022 — DBLM Binary JSON Strict `set()` Validation
 
 Make format-1 `dblm.set()` use strict JSON parsing, not the query parser's text-to-JSON-string fallback. Reject malformed, empty, whitespace-only, and embedded-NUL inputs before writing. Fix case #220 to compare canonicalized values using separate pools rather than requiring original object-key order. Focused case #220 passed locally; full DBLM suite was attempted but did not complete in the available run window. See [Stage1022 plan](stage1022-dblm-binary-json-strict-set-validation.md).
+
+
+## Stage1028 — FLJ1 Direct JSON Pointer Reads in DBLM
+
+Add `dblm.getPath(dbOrTransaction, key, jsonPointer)` for `jsonFormat: 1`. Validate the complete FLJ1 document, traverse RFC 6901 paths through zero-copy views, and decode only the selected subtree for compact JSON-text output. Missing keys/paths return `null`; format 0 remains unchanged and is not supported by this direct binary API. DBLM case #227 covers nested objects/arrays, escaped pointer segments, scalar/null/empty values, root selection, missing paths, and read transactions. See [Stage1028 plan](stage1028-flj1-dblm-get-path.md).
