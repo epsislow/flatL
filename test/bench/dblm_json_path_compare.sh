@@ -175,10 +175,16 @@ run_one() {
   [ ! -s "$work/err" ] || { cat "$work/err" >&2; return 1; }
   grep -q "^DBLM-JSON-PATH-SAMPLE|format=$format|op=index_check_after_rebuild|" "$work/out" || { echo 'missing benchmark samples' >&2; return 1; }
   grep -q "^DBLM-JSON-PATH-SAMPLE|format=$format|op=map_grow|" "$work/out" || { echo 'missing mapGrow sample' >&2; return 1; }
-  if [ "$label" != warmup-* ]; then
-    grep '^DBLM-JSON-PATH-SAMPLE|' "$work/out" >> "$TMP/samples"
-    grep '^DBLM-JSON-PATH-STORAGE|' "$work/out" >> "$TMP/storage"
-  fi
+  # POSIX test's != operator performs a literal string comparison here;
+  # the unquoted warmup-* token is not a portable pattern match. Use case
+  # so warm-up runs never enter the measured sample/statistics files.
+  case "$label" in
+    warmup-*) ;;
+    *)
+      grep '^DBLM-JSON-PATH-SAMPLE|' "$work/out" >> "$TMP/samples"
+      grep '^DBLM-JSON-PATH-STORAGE|' "$work/out" >> "$TMP/storage"
+      ;;
+  esac
   echo "DBLM-JSON-PATH-PHASE|format=$format|run=$label|status=finished"
 }
 

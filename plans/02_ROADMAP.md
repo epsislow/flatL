@@ -3604,3 +3604,7 @@ Harden Stage1029 through transaction/snapshot, secondary-index, unique-constrain
 ## Stage1031 — DBLM JSON Format and JSON Path Performance Baseline
 
 Add Native baselines for JSON text versus FLJ1 path operations, secondary-index build/rebuild/check, map growth/storage telemetry, and `indexCache: 0/1` using the existing cache comparison benchmark. Keep timing thresholds informational, use three measured rounds with warmups excluded, preserve default LMDB durability and per-call autocommit, and do not change runtime behavior. See [Stage1031 plan](stage1031-dblm-json-path-performance-baseline.md).
+
+## Stage1032 — DBLM JSON Path Benchmark Warm-up Accounting Fix and Results
+
+Fix warm-up sample exclusion in `test/bench/dblm_json_path_compare.sh` using a POSIX `case` pattern, and document the first 2,000-row Termux measurements for JSON format 0/1 and `indexCache: 0/1`. Keep all runtime behavior, durability, and autocommit semantics unchanged. See [Stage1032 plan](stage1032-dblm-json-path-benchmark-warmup-fix-and-results.md).
