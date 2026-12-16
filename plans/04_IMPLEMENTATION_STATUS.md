@@ -6884,3 +6884,10 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Added nested empty-object and empty-array combinations to codec case 218.
 - Removed obsolete `216_binary_json_codec`, eliminating its collision with `216_autocommit_catalog_cache`; case 218 remains the single codec test.
 - Runtime test results are pending user-side execution.
+
+
+## Stage1017 — DBLM Binary JSON Object Value Binding Fix
+
+- Fixed `flat_obj_build()` to call `elem_bind()` on `ob->entries[i].val` after copying each input value, rather than on the temporary `vals[i]` source.
+- This preserves live bindings for nested collection values owned by the destination object and prevents later allocations from reaping/reusing those slots.
+- The nested round-trip regression is already exercised by DBLM codec case 218; runtime validation is pending.

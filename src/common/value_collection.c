@@ -1142,7 +1142,10 @@ int flat_obj_build(FlatCollectionPool *pool, FlatStringPool *str_pool,
     for (i = 0; i < count; i++) {
         snprintf(ob->entries[i].key, sizeof ob->entries[i].key, "%s", keys[i]);
         ob->entries[i].val = vals[i];
-        elem_bind(pool, str_pool, &vals[i]);
+        /* Bind the value stored in the destination object. Binding the
+         * temporary source leaves nested collections in the destination
+         * unbound, so a later allocation can reap/reuse their slots. */
+        elem_bind(pool, str_pool, &ob->entries[i].val);
         cow_unpin_ephemeral(&vals[i], pool, str_pool);
     }
     ob->len = count;

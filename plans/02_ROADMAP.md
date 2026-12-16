@@ -3561,3 +3561,8 @@ Fix recursive format-1 object decoding by decoding all members into temporary ke
 ## Stage1016 — DBLM Binary JSON Empty-Object Decode Fix
 
 Handle zero-member `BN_OBJECT` nodes with `flat_obj_empty()` instead of passing NULL temporary arrays to `flat_obj_build()`. Extend case 218 with nested empty-object/empty-array combinations and remove the obsolete duplicate `216_binary_json_codec` registration while retaining `216_autocommit_catalog_cache`. No FLJ1 wire-format or DBLM runtime integration changes.
+
+
+## Stage1017 — DBLM Binary JSON Object Value Binding Fix
+
+Correct `flat_obj_build()` to bind each copied value in the destination object's entry, not the temporary source array. This prevents nested list/object references from remaining unbound and being reaped or reused during later allocations. Case 218's deeply nested round-trip is the regression test. No FLJ1 wire-format or DBLM runtime integration changes.
