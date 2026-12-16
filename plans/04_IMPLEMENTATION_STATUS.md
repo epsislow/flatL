@@ -6855,3 +6855,10 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Added DBLM case 216 for root values, nested object/array round-trips, numeric/string cases, and malformed-record rejection.
 - No runtime storage/API integration in this stage.
 - Local full C test link was blocked by the environment missing the configured TF-PSA Crypto archive; compile diagnostics and existing unrelated warnings were observed. Run case 216 in the normal project build environment.
+
+
+## Stage1013 — DBLM Binary JSON Array Decode Fix
+
+- Fixed ARRAY decoding to decode all children into a temporary `FlatValue` array and construct the final collection with `flat_list_build()`. This avoids losing primitive array elements during repeated copy-on-write list construction.
+- Moved the codec test to DBLM case 218 because case ID 216 was already assigned to the autocommit catalog-cache test. Updated the Makefile target to use the new path.
+- Focused native build/test execution remains to be confirmed; the initial full common-object build exceeded the available execution window.

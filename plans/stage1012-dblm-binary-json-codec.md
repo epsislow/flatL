@@ -22,10 +22,10 @@ The current parser's number model is the fidelity boundary: integer and floating
 
 ## Tests
 
-`test/cases/dblm/216_binary_json_codec/` covers JSON parse → binary encode → binary decode → stringify, plus bad magic and truncation rejection. The test is registered as DBLM case 216 and can be run with:
+`test/cases/dblm/218_binary_json_codec/` covers JSON parse → binary encode → binary decode → stringify, plus bad magic and truncation rejection. The test is registered as DBLM case 218 and can be run with:
 
 ```sh
-bin/run_tests 'dblm[216]' --categ=dblm -v -e -o
+bin/run_tests 'dblm[218]' --categ=dblm -v -e -o
 ```
 
 ## Non-goals

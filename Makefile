@@ -3057,7 +3057,7 @@ test-dblm-map-grow-force-writer: $(FLVM_TEST_COMMON_OBJ)
 test-dblm-bjson-codec: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/216_binary_json_codec/binary_json_codec_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/218_binary_json_codec/binary_json_codec_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Standalone parser tests for the DBLM Key Tags expression language.
 .PHONY: test-dblm-key-query-parser

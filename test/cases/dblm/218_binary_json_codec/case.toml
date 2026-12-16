@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 218
+desc = "DBLM binary JSON format-1 codec round-trips nested JSON values and rejects corrupt records"
+kind = "exec"
+cmd = "make -s test-dblm-bjson-codec TEST_BIN={tmp}/dblm_bjson_codec && {tmp}/dblm_bjson_codec"
+expect_exit = 0
+stdout_contains = "dblm-binary-json-codec-ok"

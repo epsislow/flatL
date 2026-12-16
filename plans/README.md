@@ -554,3 +554,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1011 — DBLM Binary JSON Format Specification](stage1011-dblm-binary-json-format-specification.md): specifies `jsonFormat: 0|1|2`, persistent per-environment format identity, and the recursive offset-based binary JSON record contract for format 1; specification only, no runtime changes.
 
 - [Stage1012 — DBLM Binary JSON Encoder and Decoder](stage1012-dblm-binary-json-codec.md): adds the standalone recursive format-1 codec and corruption/round-trip tests; DBLM storage integration is deferred.
+
+- [Stage1013 — DBLM Binary JSON Array Decode Fix](stage1013-dblm-binary-json-array-decode-fix.md): fixes recursive array reconstruction by building decoded elements in one collection operation and assigns the codec test a unique DBLM case ID.

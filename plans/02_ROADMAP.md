@@ -3541,3 +3541,8 @@ integration, and benchmarks are deferred to Stages1012–1016. See
 ## Stage1012 — DBLM Binary JSON Encoder and Decoder
 
 Implement the standalone recursive `FLJ1` encoder/decoder and round-trip/corruption tests. Keep `dblm.open()`, persistent format metadata, `dblm.set()`/`dblm.get()`, and index maintenance unchanged; those are Stage1013 and later.
+
+
+## Stage1013 — DBLM Binary JSON Array Decode Fix
+
+Fix format-1 array decoding so every decoded element (including NULL, booleans, numbers, and strings) is retained in order. Decode child nodes into a temporary FlatValue array and construct the destination with `flat_list_build()`, which pins nested collection values during construction. Move the codec test from duplicate case ID 216 to unique case ID 218 and update its Makefile source path. No DBLM storage integration or format contract changes.
