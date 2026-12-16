@@ -95,10 +95,9 @@ When format 1 is integrated:
 
 - Stage1011: this specification and architecture decisions.
 - Stage1012: binary encoder/decoder and standalone round-trip/corruption tests.
-- Stage1013: `jsonFormat` open option, persistent environment-format metadata, and format-1 `set`/`get` integration.
-- Stage1014: direct nested-field/path access over binary records.
-- Stage1015: secondary-index extraction and `dblm.find()` integration.
-- Stage1016: text-vs-binary correctness, size, and performance benchmarks.
+- Stage1019: `jsonFormat` open option and persistent environment-format metadata.
+- A subsequent stage integrates format-1 `dblm.set()`/`dblm.get()` storage while preserving index extraction from the parsed JSON tree.
+- Later stages add direct nested-field/path access, secondary-index integration, and text-vs-binary benchmarks.
 
 ## Validation
 

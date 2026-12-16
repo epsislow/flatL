@@ -6898,3 +6898,19 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Retain each successfully decoded object member/array element immediately, before decoding the next sibling.
 - Release temporary retains after parent construction or on error, covering nested collection and string references.
 - FLJ1 encoding, wire format, and DBLM storage integration are unchanged. Runtime test results are pending.
+
+
+## Stage1019 — DBLM jsonFormat Persistent Environment Configuration
+
+- Added `jsonFormat: 0|1|2` parsing to `dblm.open()`; omitted option remains format 0.
+- Persisted the environment format in `__flat_dblm_meta_v1` and reject persisted or same-process handle mismatches. Legacy environments without the marker are treated as format 0.
+- Preserved the existing C open APIs with a format-0 default and added `flat_dblm_open_ex_cache_format()` for explicit selection.
+- Added DBLM case #219 for format selection, persistence, and mismatch rejection. Format 2 remains reserved; no set/get or codec integration is included.
+- Runtime test result pending execution on the user's Native build. See [Stage1019 plan](stage1019-dblm-json-format-persistent-config.md).
+
+
+## Stage1020 — DBLM jsonFormat Test TMPDIR Portability Fix
+
+- Fixed case #219's hard-coded `/tmp/flat-dblm-json-format-XXXXXX` template to use `$TMPDIR`, with `/tmp` fallback only when the environment variable is absent or empty.
+- Added bounds checks for temporary root and child path construction.
+- No runtime behavior changed. Validation is pending the user's Termux run of case #219 and the full DBLM suite.

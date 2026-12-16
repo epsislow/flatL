@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 219
+desc = "DBLM jsonFormat persists per environment and rejects mismatched handles"
+kind = "exec"
+cmd = "make -s test-dblm-json-format-config TEST_BIN={tmp}/dblm_json_format_config && {tmp}/dblm_json_format_config"
+expect_exit = 0
+stdout_contains = "dblm-json-format-config-ok"

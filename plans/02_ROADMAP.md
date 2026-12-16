@@ -3568,3 +3568,12 @@ Handle zero-member `BN_OBJECT` nodes with `flat_obj_empty()` instead of passing 
 Correct `flat_obj_build()` to bind each copied value in the destination object's entry, not the temporary source array. This prevents nested list/object references from remaining unbound and being reaped or reused during later allocations. Case 218's deeply nested round-trip is the regression test. No FLJ1 wire-format or DBLM runtime integration changes.
 
 - Stage1018 — DBLM Binary JSON Decoder Child Lifetime Fix: pin recursively decoded children during sibling decoding; see [Stage1018 plan](stage1018-dblm-binary-json-decoder-child-lifetime-fix.md).
+
+
+## Stage1019 — DBLM jsonFormat Persistent Environment Configuration
+
+Add `jsonFormat: 0|1|2` to `dblm.open()`, persist the chosen value in the environment metadata DBI, and reject mismatches across handles/processes. Existing C open APIs continue to default to format 0. Format 2 remains reserved. Add DBLM case #219. Do not change primary-value `set/get` storage or index maintenance in this stage. See [Stage1019 plan](stage1019-dblm-json-format-persistent-config.md).
+
+## Stage1020 — DBLM jsonFormat Test TMPDIR Portability Fix
+
+Update DBLM case #219 to derive its `mkdtemp()` path from `getenv("TMPDIR")`, falling back to `/tmp` only when unset. Validate path construction for truncation. No DBLM runtime or `jsonFormat` behavior changes. See [Stage1020 plan](stage1020-dblm-json-format-test-tmpdir-fix.md).

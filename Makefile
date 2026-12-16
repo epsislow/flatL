@@ -3100,3 +3100,10 @@ test-dblm-catalog-cache-registry:
 		test/cases/dblm/215_catalog_cache_registry/catalog_cache_registry_test.c \
 		src/lib/flat_dblm_catalog_cache.c external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c
 	/tmp/flatl-dblm-catalog-cache-registry-test
+
+# Persistent DBLM jsonFormat environment configuration tests.
+.PHONY: test-dblm-json-format-config
+test-dblm-json-format-config: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/219_json_format_config/json_format_config_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm

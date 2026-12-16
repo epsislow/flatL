@@ -180,6 +180,11 @@ int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
                       uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
                       unsigned key_tag_mode, unsigned numeric_key_index, uint32_t *out_id, char *err, size_t err_sz,
                       int *out_lmdb_code);
+int flat_dblm_open_ex_cache_format(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
+                            uint64_t query_max_candidates, uint64_t query_max_bytes,
+                            uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
+                            unsigned key_tag_mode, unsigned numeric_key_index, unsigned index_cache, unsigned json_format,
+                            uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
                             uint64_t query_max_candidates, uint64_t query_max_bytes,
                             uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,

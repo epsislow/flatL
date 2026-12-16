@@ -565,3 +565,6 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1017 — DBLM Binary JSON Object Value Binding Fix](stage1017-dblm-binary-json-object-value-binding-fix.md): fixes `flat_obj_build()` binding the temporary source value instead of the copied destination value, preventing nested collection slots from being reaped/reused.
 
 - [Stage1018 — DBLM Binary JSON Decoder Child Lifetime Fix](stage1018-dblm-binary-json-decoder-child-lifetime-fix.md): retains each recursively decoded object/array child immediately so later sibling allocations cannot recycle its collection or string slot before parent construction.
+
+- [Stage1019 — DBLM jsonFormat Persistent Environment Configuration](stage1019-dblm-json-format-persistent-config.md): adds the `jsonFormat: 0|1|2` open option, persists per-environment format identity, rejects mismatches, and adds DBLM case #219; `set/get` storage integration remains deferred.
+- [Stage1020 — DBLM jsonFormat Test TMPDIR Portability Fix](stage1020-dblm-json-format-test-tmpdir-fix.md): makes case #219 create its temporary LMDB environments under `$TMPDIR`, supporting Termux without changing runtime behavior.

@@ -35,6 +35,7 @@
 #define FLAT_DBLM_META_EPOCH_KEY "catalog_epoch"
 #define FLAT_DBLM_META_GENERATION_KEY "catalog_generation"
 #define FLAT_DBLM_META_VERSION_KEY "catalog_version"
+#define FLAT_DBLM_META_JSON_FORMAT_KEY "json_format"
 #define FLAT_DBLM_REBUILD_DBI_NAME "__flat_dblm_rebuild_meta_v1"
 #define FLAT_DBLM_KEYTAG_SETTINGS_DBI_NAME "__flat_dblm_keytag_settings_v1"
 #define FLAT_DBLM_KEYTAG_SETTINGS_KEY "config"
@@ -80,6 +81,7 @@ typedef struct FlatDblmGlobalEnv {
     MDB_dbi numeric_index_dbi;
     unsigned key_tag_mode;
     unsigned numeric_key_index;
+    unsigned json_format;
     unsigned numeric_index_state; /* 0 disabled, 1 build required/building, 2 ready */
     MDB_dbi index_dbis[FLAT_DBLM_MAX_INDEXES];
     char index_names[FLAT_DBLM_MAX_INDEXES][FLAT_DBLM_INDEX_NAME_MAX + 1];
@@ -1282,6 +1284,8 @@ static int dblm_rebuild_meta_key_is_reserved(const void *key, size_t key_len);
 static uint64_t dblm_u64_decode(const unsigned char *p);
 static void dblm_u64_encode(unsigned char *p, uint64_t value);
 static int dblm_catalog_meta_open_init(MDB_txn *txn, MDB_dbi meta_dbi);
+static int dblm_catalog_meta_get(MDB_txn *txn, MDB_dbi meta_dbi, const char *key_name, uint64_t *out);
+static int dblm_catalog_meta_put(MDB_txn *txn, MDB_dbi meta_dbi, const char *key_name, uint64_t value);
 static int dblm_catalog_generation_bump(MDB_txn *txn, MDB_dbi meta_dbi);
 static int dblm_catalog_epoch_advance(MDB_txn *txn, MDB_dbi meta_dbi);
 static int dblm_validate_key(MDB_env *env, const void *key, size_t key_len, MDB_val *out, char *err, size_t err_sz);
@@ -1479,10 +1483,10 @@ void flat_dblm_runtime_destroy(FlatDblmRuntime *rt) {
 
 static int dblm_is_catalog_key(const void *key, size_t key_len);
 
-int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
+int flat_dblm_open_ex_cache_format(FlatDblmRuntime *rt, const char *path, uint64_t requested_map_size,
                             uint64_t query_max_candidates, uint64_t query_max_bytes,
                             uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
-                            unsigned key_tag_mode, unsigned numeric_key_index, unsigned index_cache,
+                            unsigned key_tag_mode, unsigned numeric_key_index, unsigned index_cache, unsigned json_format,
                             uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
     char canonical[FLAT_DBLM_PATH_MAX];
     int local_slot = -1, global_index = -1, free_global, i, rc = 0, reserved = 0;
@@ -1499,10 +1503,14 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
     char keep_dbis[FLAT_DBLM_MAX_INDEXES * 4][FLAT_DBLM_INDEX_DBI_NAME_MAX + 1];
     size_t keep_dbi_count = 0;
     unsigned opened_index_count = 0, numeric_state = 0, rebuild_journal_active = 0;
+    unsigned stored_json_format = 0;
+    int data_file_existed = 0;
+    char data_file_path[FLAT_DBLM_PATH_MAX + 16];
+    struct stat data_file_stat;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (!rt || !path || !path[0] || !out_id || requested_map_size > (uint64_t)SIZE_MAX ||
         !query_max_candidates || query_max_candidates > UINT32_MAX ||
-        !query_max_bytes || query_max_bytes > (uint64_t)SIZE_MAX || key_tag_mode > 1u || numeric_key_index > 1u || index_cache > 1u || (numeric_key_index && !key_tag_mode) ||
+        !query_max_bytes || query_max_bytes > (uint64_t)SIZE_MAX || key_tag_mode > 1u || numeric_key_index > 1u || index_cache > 1u || json_format > 2u || (numeric_key_index && !key_tag_mode) ||
         strcmp(path, ":memory:") == 0 || strcmp(path, "-") == 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
@@ -1530,17 +1538,19 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
                         g->query_max_bytes != query_max_bytes ||
                         g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
                         g->rebuild_journal_max_bytes != rebuild_journal_max_bytes ||
-                        g->key_tag_mode != key_tag_mode || g->numeric_key_index != numeric_key_index) {
+                        g->key_tag_mode != key_tag_mode || g->numeric_key_index != numeric_key_index || g->json_format != json_format) {
                         int journal_mismatch =
                             g->rebuild_journal_max_entries != rebuild_journal_max_entries ||
                             g->rebuild_journal_max_bytes != rebuild_journal_max_bytes;
                         int keytag_mismatch = g->key_tag_mode != key_tag_mode;
                         int numeric_mismatch = g->numeric_key_index != numeric_key_index;
+                        int json_format_mismatch = g->json_format != json_format;
                         dblm_unlock();
                         if (err && err_sz) snprintf(err, err_sz, "%s",
-                            numeric_mismatch ? "dblm.open.numeric_key_index_busy" :
+                            json_format_mismatch ? "dblm.open.json_format_mismatch" :
+                            (numeric_mismatch ? "dblm.open.numeric_key_index_busy" :
                             (keytag_mismatch ? "dblm.open.key_tag_mode_busy" :
-                            (journal_mismatch ? "dblm.open.rebuild_journal_limits_busy" : "dblm.open.query_limits_busy")));
+                            (journal_mismatch ? "dblm.open.rebuild_journal_limits_busy" : "dblm.open.query_limits_busy"))));
                         return -1;
                     }
                     if (requested_map_size) {
@@ -1582,6 +1592,10 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
         break;
     }
 
+    if (snprintf(data_file_path, sizeof data_file_path, "%s/data.mdb", canonical) > 0 &&
+        stat(data_file_path, &data_file_stat) == 0 && data_file_stat.st_size > 0)
+        data_file_existed = 1;
+
     rc = mdb_env_create(&env);
     if (rc == 0) rc = mdb_env_set_maxreaders(env, 256);
     if (rc == 0) rc = mdb_env_set_maxdbs(env, 256);
@@ -1603,6 +1617,31 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
     if (rc == 0) rc = mdb_dbi_open(txn, NULL, 0, &dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_CATALOG_DBI_NAME, MDB_CREATE, &catalog_dbi);
     if (rc == 0) rc = mdb_dbi_open(txn, FLAT_DBLM_META_DBI_NAME, MDB_CREATE, &meta_dbi);
+    if (rc == 0) {
+        uint64_t stored = 0;
+        int frc = dblm_catalog_meta_get(txn, meta_dbi, FLAT_DBLM_META_JSON_FORMAT_KEY, &stored);
+        if (frc == 0) {
+            if (stored > 2u) { open_error = "dblm.open.json_format_corrupt"; rc = MDB_BAD_VALSIZE; }
+            else {
+                stored_json_format = (unsigned)stored;
+                if (stored_json_format != json_format) {
+                    open_error = "dblm.open.json_format_mismatch"; rc = EINVAL;
+                }
+            }
+        } else if (frc == MDB_NOTFOUND) {
+            /* An existing environment without the marker is legacy format 0.
+             * Only a genuinely new LMDB data file may choose a nonzero format. */
+            stored_json_format = 0;
+            if (data_file_existed && json_format != 0u) {
+                open_error = "dblm.open.json_format_mismatch"; rc = EINVAL;
+            } else if (!data_file_existed) {
+                stored_json_format = json_format;
+                rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_JSON_FORMAT_KEY, stored_json_format);
+            } else {
+                rc = dblm_catalog_meta_put(txn, meta_dbi, FLAT_DBLM_META_JSON_FORMAT_KEY, 0);
+            }
+        } else rc = frc;
+    }
     if (rc == 0) {
         rc = dblm_catalog_meta_open_init(txn, meta_dbi);
         if (rc != 0) { open_error = "dblm.open.catalog_meta_corrupt"; }
@@ -1833,6 +1872,7 @@ int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t requ
         g->numeric_index_dbi = numeric_index_dbi;
         g->key_tag_mode = key_tag_mode;
         g->numeric_key_index = numeric_key_index;
+        g->json_format = stored_json_format;
         g->numeric_index_state = numeric_state;
         g->index_count = opened_index_count;
         for (i = 0; i < (int)opened_index_count; ++i) {
@@ -1869,14 +1909,24 @@ opened:
     return 0;
 }
 
+int flat_dblm_open_ex_cache(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
+                            uint64_t query_max_candidates, uint64_t query_max_bytes,
+                            uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
+                            unsigned key_tag_mode, unsigned numeric_key_index, unsigned index_cache,
+                            uint32_t *out_id, char *err, size_t err_sz, int *out_lmdb_code) {
+    return flat_dblm_open_ex_cache_format(rt, path, map_size, query_max_candidates, query_max_bytes,
+        rebuild_journal_max_entries, rebuild_journal_max_bytes, key_tag_mode, numeric_key_index,
+        index_cache, 0u, out_id, err, err_sz, out_lmdb_code);
+}
+
 int flat_dblm_open_ex(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
                       uint64_t query_max_candidates, uint64_t query_max_bytes,
                       uint64_t rebuild_journal_max_entries, uint64_t rebuild_journal_max_bytes,
                       unsigned key_tag_mode, unsigned numeric_key_index, uint32_t *out_id, char *err, size_t err_sz,
                       int *out_lmdb_code) {
-    return flat_dblm_open_ex_cache(rt, path, map_size, query_max_candidates, query_max_bytes,
-                                   rebuild_journal_max_entries, rebuild_journal_max_bytes,
-                                   key_tag_mode, numeric_key_index, 1u, out_id, err, err_sz, out_lmdb_code);
+    return flat_dblm_open_ex_cache_format(rt, path, map_size, query_max_candidates, query_max_bytes,
+        rebuild_journal_max_entries, rebuild_journal_max_bytes, key_tag_mode, numeric_key_index,
+        1u, 0u, out_id, err, err_sz, out_lmdb_code);
 }
 
 int flat_dblm_open(FlatDblmRuntime *rt, const char *path, uint64_t map_size,
