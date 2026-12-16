@@ -163,11 +163,12 @@ for format in 0 1; do for op in insert update get_seq get_reverse; do summarize 
 if [ -s "$TMP/profile-raw" ]; then
   awk -F'[|=]' '
     /^DBLM-GET-PROFILE\|/ {
-      layer=$3
+      layer=$3; format="unknown"
+      for (i=4; i<=NF; i+=2) if ($i == "format") format=$(i+1)
       for (i=4; i<=NF; i+=2) {
         key=$i; value=$(i+1)
-        if (key ~ /_us$/ && value ~ /^[0-9]+$/) {
-          id=layer "|" key
+        if (key ~ /_ns$/ && value ~ /^[0-9]+$/) {
+          id=layer "|format=" format "|" key
           count[id]++; sum[id]+=value
           if (!(id in min) || value<min[id]) min[id]=value
           if (!(id in max) || value>max[id]) max[id]=value
@@ -176,7 +177,7 @@ if [ -s "$TMP/profile-raw" ]; then
     }
     END {
       for (id in count)
-        printf "DBLM-GET-PROFILE-SUMMARY|%s|samples=%d|total_us=%0.f|avg_us=%0.f|min_us=%d|max_us=%d\n", id, count[id], sum[id], sum[id]/count[id], min[id], max[id]
+        printf "DBLM-GET-PROFILE-SUMMARY|%s|samples=%d|total_us=%.3f|avg_us=%.3f|min_ns=%.0f|max_ns=%.0f\n", id, count[id], sum[id]/1000.0, sum[id]/count[id]/1000.0, min[id], max[id]
     }
   ' "$TMP/profile-raw" | sort
 fi

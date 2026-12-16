@@ -382,7 +382,7 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
     size_t capacity, json_len = 0;
     char *json_text;
     int stringify_rc, profile = dblm_get_profile_enabled();
-    uint64_t t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0;
+    uint64_t t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0;
     if (profile) t0 = dblm_get_profile_now_ns();
     if (!state || !state->ctx || (!stored && stored_len != 0)) return -1;
     if (stored_len > (SIZE_MAX - 64u) / 6u) {
@@ -412,6 +412,7 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
     /* Preserve the established STRING boundary: old decode/stringify measured
      * its result with strlen(), so embedded NUL terminates the public text. */
     if (stringify_rc == 0) json_len = strlen(json_text);
+    if (profile) t4 = dblm_get_profile_now_ns();
     if (stringify_rc != 0) {
         free(json_text);
         state->error = "dblm.get.stringify";
@@ -424,6 +425,7 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
             return -1;
         }
         free(json_text);
+        if (profile) t5 = dblm_get_profile_now_ns();
     } else {
         uint32_t ref_id;
         if (flat_pool_alloc_take(state->ctx->pool, json_text, json_len, &ref_id) != 0) {
@@ -431,20 +433,28 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
             state->error = "dblm.get.memory";
             return -1;
         }
+        if (profile) t5 = dblm_get_profile_now_ns();
         if (flat_value_set_str_ref(&state->result, ref_id) != 0) {
             flat_pool_release(state->ctx->pool, ref_id);
             state->error = "dblm.get.memory";
             return -1;
         }
+        if (profile) t6 = dblm_get_profile_now_ns();
     }
     if (profile) {
-        t4 = dblm_get_profile_now_ns();
-        fprintf(stderr, "DBLM-GET-PROFILE|layer=native|stored_bytes=%llu|json_bytes=%llu|view_us=%llu|alloc_us=%llu|serialize_us=%llu|adopt_us=%llu\n",
-            (unsigned long long)stored_len, (unsigned long long)json_len,
-            (unsigned long long)((t1 - t0) / 1000u),
-            (unsigned long long)((t2 - t1) / 1000u),
-            (unsigned long long)((t3 - t2) / 1000u),
-            (unsigned long long)((t4 - t3) / 1000u));
+        if (json_len <= FLAT_INLINE_STR_MAX) {
+            fprintf(stderr, "DBLM-GET-PROFILE|layer=native|format=1|stored_bytes=%llu|json_bytes=%llu|view_ns=%llu|malloc_ns=%llu|serialize_ns=%llu|strlen_ns=%llu|inline_result_ns=%llu|pool_adopt_ns=0|flat_value_ref_ns=0\n",
+                (unsigned long long)stored_len, (unsigned long long)json_len,
+                (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1),
+                (unsigned long long)(t3 - t2), (unsigned long long)(t4 - t3),
+                (unsigned long long)(t5 - t4));
+        } else {
+            fprintf(stderr, "DBLM-GET-PROFILE|layer=native|format=1|stored_bytes=%llu|json_bytes=%llu|view_ns=%llu|malloc_ns=%llu|serialize_ns=%llu|strlen_ns=%llu|inline_result_ns=0|pool_adopt_ns=%llu|flat_value_ref_ns=%llu\n",
+                (unsigned long long)stored_len, (unsigned long long)json_len,
+                (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1),
+                (unsigned long long)(t3 - t2), (unsigned long long)(t4 - t3),
+                (unsigned long long)(t5 - t4), (unsigned long long)(t6 - t5));
+        }
     }
     return 0;
 }
@@ -475,9 +485,19 @@ int flat_native_dblm_get(FlatNativeCtx *ctx) {
             if (code != 0) return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
             return dblm_fail(ctx, state.error ? state.error : "dblm.get.view_failed");
         }
-        flat_value_release(ctx->coll, ctx->pool, ctx->out);
-        if (found) *ctx->out = state.result;
-        else flat_value_set_null(ctx->out);
+        if (found) {
+            uint64_t install_start = dblm_get_profile_enabled() ? dblm_get_profile_now_ns() : 0;
+            flat_value_release(ctx->coll, ctx->pool, ctx->out);
+            *ctx->out = state.result;
+            if (install_start) {
+                uint64_t install_end = dblm_get_profile_now_ns();
+                fprintf(stderr, "DBLM-GET-PROFILE|layer=native|format=1|result_install_ns=%llu\n",
+                        (unsigned long long)(install_end - install_start));
+            }
+        } else {
+            flat_value_release(ctx->coll, ctx->pool, ctx->out);
+            flat_value_set_null(ctx->out);
+        }
     } else {
         if (flat_dblm_get(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
                           ctx->out, ctx->pool, &found,

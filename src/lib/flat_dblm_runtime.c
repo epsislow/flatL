@@ -2503,6 +2503,13 @@ fail:
     return -1;
 }
 
+static int dblm_get_profile_noop_callback(const void *value, size_t value_len, void *user) {
+    (void)value;
+    (void)value_len;
+    (void)user;
+    return 0;
+}
+
 int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                        const void *key, size_t key_len,
                        FlatDblmValueViewCallback callback, void *user,
@@ -2513,7 +2520,7 @@ int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     int explicit_txn = 0, rc;
     int profile = 0;
     const char *profile_env = getenv("FLAT_DBLM_GET_PROFILE");
-    uint64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0;
+    uint64_t p0 = 0, p1 = 0, p2 = 0, p3 = 0, p5 = 0, p6 = 0, p7 = 0;
     if (profile_env && profile_env[0] && profile_env[0] != '0') {
         profile = 1;
         p0 = dblm_perf_now_ns();
@@ -2540,25 +2547,32 @@ int flat_dblm_get_view(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (!explicit_txn) mdb_txn_abort(txn);
         goto fail;
     }
+    /* Diagnostic control: same indirect-call boundary, but no serialization.
+     * It runs only with profiling enabled and its time is reported separately. */
+    if (profile) {
+        volatile FlatDblmValueViewCallback control_callback = dblm_get_profile_noop_callback;
+        (void)control_callback(v.mv_data, v.mv_size, NULL);
+        p5 = dblm_perf_now_ns();
+    }
     /* Do not let the LMDB-backed pointer escape this callback. */
     if (callback(v.mv_data, v.mv_size, user) != 0) {
-        if (profile) p4 = dblm_perf_now_ns();
         if (!explicit_txn) mdb_txn_abort(txn);
         if (err && err_sz) snprintf(err, err_sz, "dblm.get.view_callback");
         return -1;
     }
-    if (profile) p4 = dblm_perf_now_ns();
+    if (profile) p6 = dblm_perf_now_ns();
     *out_found = 1;
     if (!explicit_txn) mdb_txn_abort(txn);
     if (profile) {
-        p5 = dblm_perf_now_ns();
-        fprintf(stderr, "DBLM-GET-PROFILE|layer=runtime|explicit_txn=%d|resolve_validate_us=%llu|txn_begin_us=%llu|mdb_get_us=%llu|callback_us=%llu|txn_end_us=%llu\n",
+        p7 = dblm_perf_now_ns();
+        fprintf(stderr, "DBLM-GET-PROFILE|layer=runtime|format=1|explicit_txn=%d|resolve_validate_ns=%llu|txn_begin_ns=%llu|mdb_get_ns=%llu|callback_control_ns=%llu|callback_ns=%llu|txn_end_ns=%llu\n",
             explicit_txn,
-            (unsigned long long)((p1 - p0) / 1000u),
-            (unsigned long long)((p2 - p1) / 1000u),
-            (unsigned long long)((p3 - p2) / 1000u),
-            (unsigned long long)((p4 - p3) / 1000u),
-            (unsigned long long)((p5 - p4) / 1000u));
+            (unsigned long long)(p1 - p0),
+            (unsigned long long)(p2 - p1),
+            (unsigned long long)(p3 - p2),
+            (unsigned long long)(p5 - p3),
+            (unsigned long long)(p6 - p5),
+            (unsigned long long)(p7 - p6));
     }
     return 0;
 fail:
