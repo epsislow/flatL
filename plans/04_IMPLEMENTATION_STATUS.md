@@ -6914,3 +6914,13 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Fixed case #219's hard-coded `/tmp/flat-dblm-json-format-XXXXXX` template to use `$TMPDIR`, with `/tmp` fallback only when the environment variable is absent or empty.
 - Added bounds checks for temporary root and child path construction.
 - No runtime behavior changed. Validation is pending the user's Termux run of case #219 and the full DBLM suite.
+
+
+## Stage1021 — DBLM Binary JSON `set()` Storage Integration
+
+- Added format-1 write handling: parse the JSON input once, encode the resulting FlatValue tree as FLJ1, and store the binary record in the primary LMDB DBI.
+- Reused the already-parsed new document for READY secondary-index extraction. On overwrite, decode the old FLJ1 record before extracting old index keys.
+- Updated primary-record index build/rebuild and index consistency-check extraction to decode according to the environment's persistent `jsonFormat`; rebuild-journal payloads remain JSON text.
+- Reserved format 2 now rejects writes rather than silently persisting JSON text under a distinct format identity. Format 0 retains its existing raw JSON storage path.
+- Added DBLM case #220 to verify FLJ1 bytes in the raw primary DBI, overwrite behavior, round-trip decode of the stored bytes, and rejection of invalid JSON without persisting a record.
+- `dblm.get()` is intentionally not yet format-1 aware; Stage1022 will decode FLJ1 to the existing public JSON-text result. Runtime validation is pending the user's focused and full DBLM test runs.

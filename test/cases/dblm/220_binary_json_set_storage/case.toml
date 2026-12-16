@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 220
+desc = "DBLM jsonFormat 1 stores FLJ1 binary values through set while preserving JSON parsing and atomic errors"
+kind = "exec"
+cmd = "make -s test-dblm-bjson-set-storage TEST_BIN={tmp}/dblm_bjson_set_storage && {tmp}/dblm_bjson_set_storage"
+expect_exit = 0
+stdout_contains = "dblm-bjson-set-storage-ok"

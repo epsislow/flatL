@@ -8,6 +8,7 @@
 #include "flat_dblm_key_query.h"
 #include "flat_dblm_numeric_key.h"
 #include "flat_dblm_catalog_cache.h"
+#include "flat_dblm_binary_json.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -2277,12 +2278,24 @@ static int dblm_keytag_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     return rc;
 }
 
+typedef struct DblmJsonDocument {
+    FlatStringPool *pool;
+    FlatCollectionPool *coll;
+    FlatValue value;
+    int valid;
+} DblmJsonDocument;
+
+static int dblm_json_document_init(DblmJsonDocument *doc, const void *json, size_t json_len);
+static int dblm_json_document_init_binary(DblmJsonDocument *doc, const void *bytes, size_t len);
+static void dblm_json_document_destroy(DblmJsonDocument *doc);
+
 static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                       FlatDblmTransaction *tx_owner, int use_global_cache,
                                       const void *primary_key, size_t primary_len,
                                       MDB_val *old_record, int *old_lookup_done,
                                       int *old_found,
-                                      const void *new_value, size_t new_len);
+                                      const void *new_value, size_t new_len,
+                                      const DblmJsonDocument *new_doc_input);
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                    FlatDblmTransaction *tx_owner, int use_global_cache,
                                    const void *primary_key, size_t primary_len,
@@ -2297,11 +2310,20 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     MDB_val k, v, old;
     int explicit_txn = 0, rc, have_old = 0, old_lookup_done = 0, have_key_segments = 0;
     int keytags_ready = 0;
+    DblmJsonDocument new_doc;
+    int new_doc_ready = 0;
+    uint8_t *binary_value = NULL;
+    const void *stored_value = value;
+    size_t stored_value_len = value_len;
     FlatDblmKeySegments key_segments;
     FlatDblmTransaction *tx_owner = NULL;
     if (out_lmdb_code) *out_lmdb_code = 0;
     if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0)
         return -1;
+    if (global->json_format == 2u) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.set.json_format_unsupported");
+        return -1;
+    }
     /* '*' is reserved for DBLM query/selector syntax and may never be stored
      * as part of a primary key. Keep this check write-only so legacy records
      * can still be read or deleted during a later migration if necessary. */
@@ -2313,6 +2335,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
         return -1;
     memset(&key_segments, 0, sizeof(key_segments));
+    memset(&new_doc, 0, sizeof(new_doc));
     if (global->key_tag_mode == 1u) {
         if (flat_dblm_key_segments_parse((const char *)key, key_len,
                                          &key_segments, err, err_sz) != 0)
@@ -2322,6 +2345,23 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     if (explicit_txn) {
         tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
         if (!tx_owner) { if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments); return -1; }
+    }
+    if (global->json_format == 1u) {
+        if (dblm_json_document_init(&new_doc, value, value_len) != 0 || !new_doc.valid) {
+            dblm_json_document_destroy(&new_doc);
+            if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+            if (err && err_sz) snprintf(err, err_sz, "dblm.set.invalid_json");
+            return -1;
+        }
+        new_doc_ready = 1;
+        if (flat_dblm_bjson_encode(&new_doc.value, new_doc.pool, new_doc.coll,
+                                   &binary_value, &stored_value_len) != 0) {
+            dblm_json_document_destroy(&new_doc);
+            if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+            if (err && err_sz) snprintf(err, err_sz, "dblm.set.binary_encode");
+            return -1;
+        }
+        stored_value = binary_value;
     }
     if (!explicit_txn) {
         rc = mdb_txn_begin(global->env, NULL, 0, &txn);
@@ -2344,7 +2384,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = dblm_index_update_record_ex(txn, global, tx_owner,
                                      !explicit_txn && dblm_handle_index_cache(rt, id), key, key_len,
                                      &old, &old_lookup_done, &have_old,
-                                     value, value_len);
+                                     value, value_len, new_doc_ready ? &new_doc : NULL);
     if (rc != 0) goto fail_txn;
     /* Key Tags are derived from the immutable primary key, not the JSON value.
      * Once backfill is READY, every existing key has its postings and an
@@ -2357,7 +2397,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                                          &key_segments, 0);
         if (rc != 0) goto fail_txn;
     }
-    v.mv_size = value_len; v.mv_data = (void *)value;
+    v.mv_size = stored_value_len; v.mv_data = (void *)stored_value;
     rc = mdb_put(txn, global->dbi, &k, &v, 0);
     if (rc != 0) goto fail_txn;
     if (!explicit_txn) {
@@ -2365,11 +2405,15 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
         if (rc != 0) goto fail;
     }
     if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+    free(binary_value);
+    if (new_doc_ready) dblm_json_document_destroy(&new_doc);
     return 0;
 fail_txn:
     if (!explicit_txn && txn) mdb_txn_abort(txn);
 fail:
     if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+    free(binary_value);
+    if (new_doc_ready) dblm_json_document_destroy(&new_doc);
     if (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT) { if (err && err_sz) snprintf(err, err_sz, "dblm.rebuild.journal_limit"); }
     else if (rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long"); }
     else dblm_error(err, err_sz, "set", rc);
@@ -4492,13 +4536,6 @@ static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_
     return 0;
 }
 
-typedef struct DblmJsonDocument {
-    FlatStringPool *pool;
-    FlatCollectionPool *coll;
-    FlatValue value;
-    int valid;
-} DblmJsonDocument;
-
 static void dblm_json_document_destroy(DblmJsonDocument *doc) {
     if (!doc) return;
     if (doc->coll) flat_coll_destroy(doc->coll);
@@ -4524,6 +4561,22 @@ static int dblm_json_document_init(DblmJsonDocument *doc, const void *json,
         return -1;
     }
     doc->valid = parse_rc == 0;
+    return 0;
+}
+
+static int dblm_json_document_init_binary(DblmJsonDocument *doc, const void *bytes, size_t len) {
+    memset(doc, 0, sizeof(*doc));
+    doc->pool = flat_pool_create();
+    doc->coll = flat_coll_create();
+    if (!doc->pool || !doc->coll) {
+        dblm_json_document_destroy(doc);
+        return -1;
+    }
+    if (flat_dblm_bjson_decode(bytes, len, doc->pool, doc->coll, &doc->value) != 0) {
+        dblm_json_document_destroy(doc);
+        return -1;
+    }
+    doc->valid = 1;
     return 0;
 }
 
@@ -4598,6 +4651,28 @@ static int dblm_index_extract(const FlatDblmIndexDef *def, const void *json,
                               DblmExtractedKeys *out) {
     DblmJsonDocument doc;
     int rc = dblm_json_document_init(&doc, json, json_len);
+    if (rc != 0) {
+        dblm_json_document_destroy(&doc);
+        memset(out, 0, sizeof(*out));
+        return rc;
+    }
+    rc = dblm_index_extract_document(def, &doc, max_key_size, out);
+    dblm_json_document_destroy(&doc);
+    return rc;
+}
+
+/* Primary records use the environment-selected representation. Rebuild and
+ * consistency-check paths must decode FLJ1 instead of treating it as JSON. */
+static int dblm_index_extract_storage(FlatDblmGlobalEnv *global,
+                                      const FlatDblmIndexDef *def,
+                                      const void *stored, size_t stored_len,
+                                      size_t max_key_size, DblmExtractedKeys *out) {
+    DblmJsonDocument doc;
+    int rc;
+    memset(&doc, 0, sizeof(doc));
+    rc = global && global->json_format == 1u
+        ? dblm_json_document_init_binary(&doc, stored, stored_len)
+        : dblm_json_document_init(&doc, stored, stored_len);
     if (rc != 0) {
         dblm_json_document_destroy(&doc);
         memset(out, 0, sizeof(*out));
@@ -4915,7 +4990,8 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                       const void *primary_key, size_t primary_len,
                                       MDB_val *old_record, int *old_lookup_done,
                                       int *old_found,
-                                      const void *new_value, size_t new_len) {
+                                      const void *new_value, size_t new_len,
+                                      const DblmJsonDocument *new_doc_input) {
     FlatDblmIndexDef stack_defs[FLAT_DBLM_MAX_INDEXES];
     DblmIndexDefsView index_defs;
     MDB_dbi dbis[FLAT_DBLM_MAX_INDEXES];
@@ -4942,14 +5018,21 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
         else goto done;
     }
     if (*old_found) {
-        rc = dblm_json_document_init(&old_doc, old_record->mv_data, old_record->mv_size);
+        rc = global->json_format == 1u
+            ? dblm_json_document_init_binary(&old_doc, old_record->mv_data, old_record->mv_size)
+            : dblm_json_document_init(&old_doc, old_record->mv_data, old_record->mv_size);
         if (rc != 0) goto done;
         old_doc_ready = 1;
     }
     if (new_value) {
-        rc = dblm_json_document_init(&new_doc, new_value, new_len);
-        if (rc != 0) goto done;
-        new_doc_ready = 1;
+        if (new_doc_input) {
+            new_doc = *new_doc_input;
+            new_doc_ready = 0; /* caller owns the parsed document */
+        } else {
+            rc = dblm_json_document_init(&new_doc, new_value, new_len);
+            if (rc != 0) goto done;
+            new_doc_ready = 1;
+        }
     }
     for (i = 0; i < index_defs.count; ++i) if (index_defs.defs[i].ready) {
         if (*old_found) {
@@ -5033,7 +5116,7 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     old_record.mv_size = old_len;
     return dblm_index_update_record_ex(txn, global, tx_owner, use_global_cache,
             primary_key, primary_len, &old_record, &lookup_done, &old_found,
-            new_value, new_len);
+            new_value, new_len, NULL);
 }
 
 static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
@@ -5084,8 +5167,8 @@ static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
     while (rc == 0) {
         if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
             DblmExtractedKeys extracted; size_t ei;
-            int er = dblm_index_extract(&def, v.mv_data, v.mv_size,
-                                        (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+            int er = dblm_index_extract_storage(global, &def, v.mv_data, v.mv_size,
+                                                (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
             if (er < 0) {
                 rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM;
                 dblm_index_keys_free(&extracted); break;
@@ -5410,8 +5493,8 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
             if (!dblm_is_catalog_key(k.mv_data, k.mv_size)) {
                 DblmExtractedKeys extracted; size_t ei;
                 {
-                    int er = dblm_index_extract(&def, v.mv_data, v.mv_size,
-                                                (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
+                    int er = dblm_index_extract_storage(global, &def, v.mv_data, v.mv_size,
+                                                        (size_t)mdb_env_get_maxkeysize(global->env), &extracted);
                     if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; break; }
                 }
                 for (ei = 0; ei < extracted.count; ++ei) {
@@ -5444,8 +5527,8 @@ int flat_dblm_index_rebuild_step(FlatDblmRuntime *rt, uint32_t id,
             if (old_rc == 0) {
                 DblmExtractedKeys old_keys; size_t ei;
                 {
-                    int er = dblm_index_extract(&def, old_source.mv_data, old_source.mv_size,
-                                                (size_t)mdb_env_get_maxkeysize(global->env), &old_keys);
+                    int er = dblm_index_extract_storage(global, &def, old_source.mv_data, old_source.mv_size,
+                                                        (size_t)mdb_env_get_maxkeysize(global->env), &old_keys);
                     if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; break; }
                 }
                 for (ei = 0; ei < old_keys.count; ++ei) {
@@ -6066,8 +6149,8 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                 if (global->perf_diag_enabled) {
                     dblm_lock(); global->diag_indexcheck_extracts++; global->diag_indexcheck_primary_records++; dblm_unlock();
                 }
-                int er = dblm_index_extract(&def, pv.mv_data, pv.mv_size,
-                                            max_key_size, &extracted);
+                int er = dblm_index_extract_storage(global, &def, pv.mv_data, pv.mv_size,
+                                                    max_key_size, &extracted);
                 if (er < 0) {
                     if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
                         snprintf(err, err_sz, "dblm.index.value_too_long");
@@ -6131,8 +6214,8 @@ int flat_dblm_index_check(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                     if (global->perf_diag_enabled) {
                         dblm_lock(); global->diag_indexcheck_extracts++; dblm_unlock();
                     }
-                    int er = dblm_index_extract(&def, primary_value.mv_data, primary_value.mv_size,
-                                                max_key_size, &expected);
+                    int er = dblm_index_extract_storage(global, &def, primary_value.mv_data, primary_value.mv_size,
+                                                        max_key_size, &expected);
                     if (er < 0) {
                         if (er == DBLM_ERR_INDEX_VALUE_TOO_LONG && err && err_sz)
                             snprintf(err, err_sz, "dblm.index.value_too_long");

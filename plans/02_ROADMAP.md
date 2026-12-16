@@ -3577,3 +3577,7 @@ Add `jsonFormat: 0|1|2` to `dblm.open()`, persist the chosen value in the enviro
 ## Stage1020 — DBLM jsonFormat Test TMPDIR Portability Fix
 
 Update DBLM case #219 to derive its `mkdtemp()` path from `getenv("TMPDIR")`, falling back to `/tmp` only when unset. Validate path construction for truncation. No DBLM runtime or `jsonFormat` behavior changes. See [Stage1020 plan](stage1020-dblm-json-format-test-tmpdir-fix.md).
+
+## Stage1021 — DBLM Binary JSON `set()` Storage Integration
+
+For `jsonFormat: 1`, parse the input once, encode FLJ1, and store binary primary values. Reuse the parsed tree for READY secondary-index extraction; decode previous FLJ1 values for overwrite maintenance and make primary-record index build/rebuild/check paths format-aware. Keep rebuild-journal values in JSON text, preserve format-0 behavior and autocommit/durability, and reject writes in reserved format 2. Add DBLM case #220 to inspect the raw LMDB record. `dblm.get()` remains intentionally unintegrated until Stage1022. See [Stage1021 plan](stage1021-dblm-binary-json-set-storage.md).
