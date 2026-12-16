@@ -6869,3 +6869,10 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Added named phase markers to codec case 218 and a concise failure diagnostic containing phase, input JSON, and encoded length.
 - Codec implementation and FLJ1 format remain unchanged; this stage only improves failure localization.
 - Runtime test execution is pending user-side validation.
+
+
+## Stage1015 — DBLM Binary JSON Object Decode Fix
+
+- Replaced incremental `flat_obj_set_copy()` reconstruction in the FLJ1 object decoder with temporary key/value arrays and a single `flat_obj_build()` call.
+- The change follows the array decoder's one-shot construction approach and ensures nested list/object values are pinned while the destination object is built.
+- Case 218 retains Stage1014's phase diagnostics; user-side focused test and full DBLM suite are required to validate the fix.

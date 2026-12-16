@@ -3551,3 +3551,8 @@ Fix format-1 array decoding so every decoded element (including NULL, booleans, 
 ## Stage1014 — DBLM Binary JSON Nested Decode Diagnostics
 
 Add phase-specific diagnostics to codec case 218 to identify whether the remaining deeply nested document failure occurs during parsing, encoding, decoding, stringification, or corruption validation. Do not change codec/runtime behavior until the failing phase is known.
+
+
+## Stage1015 — DBLM Binary JSON Object Decode Fix
+
+Fix recursive format-1 object decoding by decoding all members into temporary key/value arrays and constructing each object once with `flat_obj_build()`. This mirrors the safe array reconstruction strategy introduced in Stage1013. Preserve key order and existing FLJ1 wire format. Keep DBLM storage integration deferred.

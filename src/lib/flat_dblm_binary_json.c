@@ -99,7 +99,31 @@ static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,Fla
     case BN_BOOL:if(plen!=1||p[NODE_HEADER]>1)return -1;return flat_value_set_bool(out,p[NODE_HEADER]);
     case BN_NUMBER:{const uint8_t*q=p+NODE_HEADER;uint8_t nc,ns;uint64_t bits;if(plen!=10)return -1;nc=q[0];ns=q[1];if(nc>1||ns>FLAT_NUM_STOR_S64)return -1;memset(out,0,sizeof(*out));out->tag=VAL_NUMBER;out->u.number.num_class=nc;out->u.number.num_stor=ns;bits=r64(q+2);memcpy(&out->u.number.payload.u64,&bits,8);if(ns==FLAT_NUM_STOR_F32){uint32_t z=r32(q+2);memcpy(&out->u.number.payload.f32,&z,4);}return 0;}
     case BN_STRING:if(plen>SIZE_MAX)return -1;if(plen<=FLAT_INLINE_STR_MAX)return flat_value_set_str_inline(out,(const char*)p+NODE_HEADER,(size_t)plen);if(flat_pool_alloc_copy(sp,p+NODE_HEADER,(size_t)plen,&id))return -1;return flat_value_set_str_ref(out,id);
-    case BN_OBJECT:{uint64_t count;size_t d;uint32_t obj;if(plen<8)return -1;count=r64(p+NODE_HEADER);if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY)return -1;d=off+NODE_HEADER+8;if(flat_obj_empty(cp,sp,&obj))return -1;for(i=0;i<(int)count;i++){const uint8_t*e=b+d+(size_t)i*OBJ_ENTRY;uint64_t ko=r64(e),co=r64(e+16),cl=r64(e+24);uint32_t kl=r32(e+8);FlatValue child;char *key;if(r32(e+12)||!kl||kl>FLAT_OBJ_KEY_MAX||!range_ok(len,ko,kl)||!range_ok(len,co,cl)||ko<d+(size_t)count*OBJ_ENTRY||ko+kl>end||co<d+(size_t)count*OBJ_ENTRY||co+cl>end)return -1;key=(char*)malloc((size_t)kl+1);if(!key)return -1;memcpy(key,b+(size_t)ko,kl);key[kl]=0;if(memchr(key,0,kl)||node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&child,depth+1)){free(key);return -1;}if(flat_obj_set_copy(cp,sp,obj,key,&child,&id)){free(key);return -1;}free(key);obj=id;}return flat_value_set_object(out,obj);}
+    case BN_OBJECT:{
+        uint64_t count; size_t d; uint32_t obj; int rc=-1;
+        char (*keys)[FLAT_OBJ_KEY_MAX+1]=NULL; FlatValue *values=NULL;
+        if(plen<8)return -1;
+        count=r64(p+NODE_HEADER);
+        if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY||count>SIZE_MAX/sizeof(*values)||count>SIZE_MAX/sizeof(*keys))return -1;
+        d=off+NODE_HEADER+8;
+        if(count){
+            keys=(char (*)[FLAT_OBJ_KEY_MAX+1])calloc((size_t)count,sizeof(*keys));
+            values=(FlatValue*)calloc((size_t)count,sizeof(*values));
+            if(!keys||!values)goto object_done;
+        }
+        for(i=0;i<(int)count;i++){
+            const uint8_t*e=b+d+(size_t)i*OBJ_ENTRY;
+            uint64_t ko=r64(e),co=r64(e+16),cl=r64(e+24); uint32_t kl=r32(e+8);
+            if(r32(e+12)||!kl||kl>FLAT_OBJ_KEY_MAX||!range_ok(len,ko,kl)||!range_ok(len,co,cl)||
+               ko<d+(size_t)count*OBJ_ENTRY||ko+kl>end||co<d+(size_t)count*OBJ_ENTRY||co+cl>end)goto object_done;
+            memcpy(keys[i],b+(size_t)ko,kl); keys[i][kl]=0;
+            if(memchr(keys[i],0,kl)||node_decode(b,len,(size_t)co,(size_t)cl,sp,cp,&values[i],depth+1))goto object_done;
+        }
+        if(flat_obj_build(cp,sp,(const char (*)[FLAT_OBJ_KEY_MAX+1])keys,values,(int)count,&obj))goto object_done;
+        rc=flat_value_set_object(out,obj);
+object_done:
+        free(keys); free(values); return rc;
+    }
     case BN_ARRAY:{
         uint64_t count; size_t d; uint32_t list; FlatValue *items=NULL;
         if(plen<8)return -1;

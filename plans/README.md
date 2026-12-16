@@ -558,3 +558,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1013 — DBLM Binary JSON Array Decode Fix](stage1013-dblm-binary-json-array-decode-fix.md): fixes recursive array reconstruction by building decoded elements in one collection operation and assigns the codec test a unique DBLM case ID.
 
 - [Stage1014 — DBLM Binary JSON Nested Decode Diagnostics](stage1014-dblm-binary-json-nested-decode-diagnostics.md): adds phase-specific diagnostics to codec case 218 to isolate the remaining deeply nested round-trip failure; codec implementation remains unchanged.
+
+- [Stage1015 — DBLM Binary JSON Object Decode Fix](stage1015-dblm-binary-json-object-decode-fix.md): reconstructs decoded objects in one `flat_obj_build()` operation so nested collection values are pinned and retained consistently.
