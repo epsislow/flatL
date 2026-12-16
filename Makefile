@@ -3066,12 +3066,21 @@ test-dblm-bjson-accessors: $(FLVM_TEST_COMMON_OBJ)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/221_binary_json_accessors/binary_json_accessors_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+BJSON_BENCH_ITERATIONS ?= 1000
+
 # Direct FLJ1 -> JSON text serializer tests (no FlatValue tree in serializer).
 .PHONY: test-dblm-bjson-serializer
 test-dblm-bjson-serializer: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/239_binary_json_direct_serializer/binary_json_direct_serializer_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Compare direct FLJ1 serialization with the previous decode + stringify path.
+.PHONY: bench-dblm-bjson-serializer
+bench-dblm-bjson-serializer: $(FLVM_TEST_COMMON_OBJ)
+	@mkdir -p bin
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DBENCH_ITERATIONS=$(BJSON_BENCH_ITERATIONS) -o bin/dblm_flj1_serializer_compare test/bench/dblm_flj1_serializer_compare.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	bin/dblm_flj1_serializer_compare
 
 # Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
 .PHONY: test-dblm-bjson-query

@@ -379,33 +379,41 @@ int flat_native_dblm_get(FlatNativeCtx *ctx) {
         return dblm_lmdb_fail(ctx, "dblm.get.failed", code);
     if (found && json_format == 1u) {
         const void *stored = NULL;
-        size_t stored_len = 0, capacity;
+        size_t stored_len = 0, capacity, json_len = 0;
         char *json_text = NULL;
-        size_t json_len;
-        FlatValue decoded, json_result;
-        int decode_rc, stringify_rc;
-        memset(&decoded, 0, sizeof(decoded));
+        FlatJsonBinaryDoc doc;
+        FlatJsonBinaryValue root;
+        FlatValue json_result;
+        int stringify_rc;
+        memset(&doc, 0, sizeof(doc));
+        memset(&root, 0, sizeof(root));
         memset(&json_result, 0, sizeof(json_result));
         if (dblm_value_view(ctx, ctx->out, &stored, &stored_len) != 0 ||
             stored_len > (SIZE_MAX - 64u) / 6u) {
             return dblm_fail(ctx, "dblm.get.binary_value");
         }
-        decode_rc = flat_dblm_bjson_decode(stored, stored_len, ctx->pool, ctx->coll, &decoded);
-        if (decode_rc != 0) return dblm_fail(ctx, "dblm.get.binary_corrupt");
+        if (flat_json_binary_open(&doc, stored, stored_len) != 0 ||
+            flat_json_binary_root(&doc, &root) != 0) {
+            flat_json_binary_close(&doc);
+            return dblm_fail(ctx, "dblm.get.binary_corrupt");
+        }
         capacity = stored_len * 6u + 64u;
         json_text = (char *)malloc(capacity);
         if (!json_text) {
-            flat_value_release(ctx->coll, ctx->pool, &decoded);
+            flat_json_binary_close(&doc);
             return dblm_fail(ctx, "dblm.get.memory");
         }
-        stringify_rc = flat_json_stringify(&decoded, ctx->pool, ctx->coll,
-                                           json_text, capacity);
-        flat_value_release(ctx->coll, ctx->pool, &decoded);
+        stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text,
+                                                       capacity, &json_len);
+        flat_json_binary_close(&doc);
+        /* Preserve the established dblm.get() STRING boundary: the previous
+         * decode/stringify path measured its result with strlen(), so an
+         * embedded NUL terminates the public JSON text at that byte. */
+        if (stringify_rc == 0) json_len = strlen(json_text);
         if (stringify_rc != 0) {
             free(json_text);
             return dblm_fail(ctx, "dblm.get.stringify");
         }
-        json_len = strlen(json_text);
         if (json_len <= FLAT_INLINE_STR_MAX) {
             if (flat_value_set_str_inline(&json_result, json_text, json_len) != 0) {
                 free(json_text);

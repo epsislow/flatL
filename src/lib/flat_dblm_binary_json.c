@@ -239,6 +239,72 @@ static int bjson_key_compare(const char *a, size_t a_len,
     return a_len < b_len ? -1 : (a_len > b_len ? 1 : 0);
 }
 
+/* Sort object member indices without allocating or using O(n^2) selection.
+ * FLJ1 objects produced by the DBLM codec obey FLAT_OBJ_MAX_KEYS, so a small
+ * index array keeps recursive stack use bounded while heapsort is O(n log n).
+ */
+static int bjson_object_index_compare(const FlatJsonBinaryValue *view,
+                                      uint16_t a, uint16_t b, int *result) {
+    const char *ka, *kb;
+    size_t la, lb;
+    FlatJsonBinaryValue va, vb;
+    if (flat_json_binary_object_at(view, a, &ka, &la, &va) != 0 ||
+        flat_json_binary_object_at(view, b, &kb, &lb, &vb) != 0)
+        return -1;
+    *result = bjson_key_compare(ka, la, kb, lb);
+    if (*result == 0) *result = a < b ? -1 : (a > b ? 1 : 0);
+    return 0;
+}
+
+static int bjson_object_sift_down(const FlatJsonBinaryValue *view,
+                                  uint16_t *indices, uint64_t root,
+                                  uint64_t count) {
+    for (;;) {
+        uint64_t child = root * 2 + 1;
+        uint64_t swap = root;
+        int cmp;
+        if (child >= count) return 0;
+        if (bjson_object_index_compare(view, indices[swap], indices[child], &cmp) != 0)
+            return -1;
+        if (cmp < 0) swap = child;
+        if (child + 1 < count) {
+            if (bjson_object_index_compare(view, indices[swap],
+                                           indices[child + 1], &cmp) != 0)
+                return -1;
+            if (cmp < 0) swap = child + 1;
+        }
+        if (swap == root) return 0;
+        {
+            uint16_t tmp = indices[root];
+            indices[root] = indices[swap];
+            indices[swap] = tmp;
+        }
+        root = swap;
+    }
+}
+
+static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
+                                     uint64_t count, uint16_t *indices) {
+    uint64_t start, end;
+    if (count > FLAT_OBJ_MAX_KEYS) return -1;
+    for (start = 0; start < count; ++start) indices[start] = (uint16_t)start;
+    if (count < 2) return 0;
+    start = count / 2;
+    while (start > 0) {
+        --start;
+        if (bjson_object_sift_down(view, indices, start, count) != 0) return -1;
+    }
+    end = count;
+    while (end > 1) {
+        uint16_t tmp = indices[0];
+        indices[0] = indices[end - 1];
+        indices[end - 1] = tmp;
+        --end;
+        if (bjson_object_sift_down(view, indices, 0, end) != 0) return -1;
+    }
+    return 0;
+}
+
 static int bjson_text_value(const FlatJsonBinaryValue *view,
                             BJsonTextWriter *writer, unsigned depth) {
     FlatJsonBinaryType type;
@@ -303,55 +369,25 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
         return text_char(writer, ']');
     }
     case FLAT_JSON_BINARY_OBJECT: {
-        uint64_t count, emitted;
-        const char *previous_key = NULL;
-        size_t previous_length = 0;
-        uint64_t previous_index = 0;
-        int have_previous = 0;
+        uint64_t count, i;
+        uint16_t indices[FLAT_OBJ_MAX_KEYS];
         if (flat_json_binary_object_count(view, &count) != 0 ||
+            count > FLAT_OBJ_MAX_KEYS ||
+            bjson_object_sort_indices(view, count, indices) != 0 ||
             text_char(writer, '{') != 0)
             return -1;
-        for (emitted = 0; emitted < count; ++emitted) {
-            uint64_t i, best_index = 0;
-            const char *best_key = NULL;
-            size_t best_length = 0;
-            FlatJsonBinaryValue best_value;
-            int found = 0;
-            for (i = 0; i < count; ++i) {
-                const char *key;
-                size_t key_length;
-                FlatJsonBinaryValue child;
-                int order;
-                if (flat_json_binary_object_at(view, i, &key, &key_length,
-                                               &child) != 0)
-                    return -1;
-                if (have_previous) {
-                    order = bjson_key_compare(key, key_length,
-                                              previous_key, previous_length);
-                    if (order < 0 || (order == 0 && i <= previous_index))
-                        continue;
-                }
-                if (!found || bjson_key_compare(key, key_length,
-                                                best_key, best_length) < 0 ||
-                    (bjson_key_compare(key, key_length,
-                                       best_key, best_length) == 0 && i < best_index)) {
-                    best_key = key;
-                    best_length = key_length;
-                    best_index = i;
-                    best_value = child;
-                    found = 1;
-                }
-            }
-            if (!found) return -1;
-            if ((emitted && text_char(writer, ',') != 0) ||
-                text_string(writer, best_key, best_length) != 0 ||
-                text_char(writer, ':') != 0 ||
-                bjson_text_value(&best_value, writer, depth + 1) != 0)
+        for (i = 0; i < count; ++i) {
+            const char *key;
+            size_t key_length;
+            FlatJsonBinaryValue child;
+            if (flat_json_binary_object_at(view, indices[i], &key,
+                                           &key_length, &child) != 0)
                 return -1;
-            previous_key = best_key;
-            previous_length = best_length;
-            previous_index = best_index;
-            have_previous = 1;
+            if ((i && text_char(writer, ',') != 0) ||
+                text_string(writer, key, key_length) != 0 ||
+                text_char(writer, ':') != 0 ||
+                bjson_text_value(&child, writer, depth + 1) != 0)
+                return -1;
         }
         return text_char(writer, '}');
     }

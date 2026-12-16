@@ -180,6 +180,24 @@ done:
     return rc;
 }
 
+static int check_large_object(void) {
+    char json[16384];
+    size_t used = 0;
+    int i, n;
+    json[used++] = '{';
+    for (i = FLAT_OBJ_MAX_KEYS - 1; i >= 0; --i) {
+        n = snprintf(json + used, sizeof(json) - used,
+                     "%s\"key_%03d\":%d", i == FLAT_OBJ_MAX_KEYS - 1 ? "" : ",",
+                     i, i);
+        if (n < 0 || (size_t)n >= sizeof(json) - used) return 1;
+        used += (size_t)n;
+    }
+    if (used + 2 > sizeof(json)) return 1;
+    json[used++] = '}';
+    json[used] = '\0';
+    return check_one(json);
+}
+
 int main(void) {
     static const char *cases[] = {
         "null", "true", "false", "0", "-0", "-9223372036854775807",
@@ -194,7 +212,7 @@ int main(void) {
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (check_one(cases[i]) != 0) return 1;
     if (check_f32_number() != 0 || check_subtrees() != 0 ||
-        check_capacity_and_embedded_nul() != 0)
+        check_capacity_and_embedded_nul() != 0 || check_large_object() != 0)
         return 1;
     puts("dblm-binary-json-direct-serializer-ok");
     return 0;

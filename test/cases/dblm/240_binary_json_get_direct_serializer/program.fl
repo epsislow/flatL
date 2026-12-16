@@ -1,0 +1,17 @@
+use native dblm
+
+#main
+  db = dblm.open('direct-get', {jsonFormat: 1})
+  source = '{"z":"plain text","empty":[],"nil":null,"flag":false,"nested":{"b":2,"a":1}}'
+  dblm.set(db, 'complex', source)
+  actual = dblm.get(db, 'complex')
+  actual == '{"empty":[],"flag":false,"nested":{"a":1,"b":2},"nil":null,"z":"plain text"}'
+  dblm.set(db, 'empty-object', '{}')
+  dblm.get(db, 'empty-object') == '{}'
+  dblm.set(db, 'empty-array', '[]')
+  dblm.get(db, 'empty-array') == '[]'
+  dblm.set(db, 'null', 'null')
+  dblm.get(db, 'null') == 'null'
+  dblm.close(db)
+  io.outln('dblm-binary-json-get-direct-serializer-ok')
+  OK
