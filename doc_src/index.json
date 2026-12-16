@@ -137,6 +137,11 @@
       "file": "FLJ1_JSON_QUERY.md"
     },
     {
+      "id": "flj1-json-secondary-indexes",
+      "label": "DBLM secondary indexes over FLJ1",
+      "file": "FLJ1_JSON_SECONDARY_INDEXES.md"
+    },
+    {
       "id": "math",
       "label": "Native math",
       "file": "natives/math.md"

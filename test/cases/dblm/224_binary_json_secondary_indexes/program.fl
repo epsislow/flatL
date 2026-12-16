@@ -1,0 +1,139 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('stage1025_store', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.set(db, 'user/1', '{"profile":{"email":"a@example.test","status":"active"},"tags":["blue","green","blue"],"score":11,"active":true}')
+  dblm.set(db, 'user/2', '{"profile":{"email":"b@example.test","status":"active"},"tags":["green","red"],"score":17,"active":false}')
+  dblm.set(db, 'user/3', '{"profile":{"status":"pending"},"tags":[],"score":23,"active":true}')
+  dblm.set(db, 'root/number', '41')
+  dblm.set(db, 'root/array', '[3,5,7]')
+
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  dblm.indexDefine(db, 'by_score', 'score')
+  dblm.indexBuild(db, 'by_score')
+  dblm.indexDefine(db, 'by_active', 'active')
+  dblm.indexBuild(db, 'by_active')
+  dblm.indexDefine(db, 'by_root', '$')
+  dblm.indexBuild(db, 'by_root')
+
+  email_a = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(email_a) == 1
+  list.get(email_a, 0) == 'user/1'
+  blue = dblm.indexLookup(db, 'by_tag', 'blue')
+  list.len(blue) == 1
+  green = dblm.indexLookup(db, 'by_tag', 'green')
+  list.len(green) == 2
+  score_17 = dblm.indexLookup(db, 'by_score', 17)
+  list.len(score_17) == 1
+  list.get(score_17, 0) == 'user/2'
+  active_true = dblm.indexLookup(db, 'by_active', true)
+  list.len(active_true) == 2
+  active_false = dblm.indexLookup(db, 'by_active', false)
+  list.len(active_false) == 1
+  root_number = dblm.indexLookup(db, 'by_root', 41)
+  list.len(root_number) == 1
+  list.get(root_number, 0) == 'root/number'
+  root_array_item = dblm.indexLookup(db, 'by_root', 3)
+  list.len(root_array_item) == 0
+
+  email_check = dblm.indexCheck(db, 'by_email')
+  email_check.valid == true
+  email_check.checkedRecords == 5
+  email_check.expectedEntries == 2
+  email_check.actualEntries == 2
+  tag_check = dblm.indexCheck(db, 'by_tag')
+  tag_check.valid == true
+  tag_check.expectedEntries == 4
+  tag_check.actualEntries == 4
+  score_check = dblm.indexCheck(db, 'by_score')
+  score_check.valid == true
+  score_check.expectedEntries == 3
+  score_check.actualEntries == 3
+  active_check = dblm.indexCheck(db, 'by_active')
+  active_check.valid == true
+  active_check.expectedEntries == 3
+  active_check.actualEntries == 3
+  root_check = dblm.indexCheck(db, 'by_root')
+  root_check.valid == true
+  root_check.checkedRecords == 5
+  root_check.expectedEntries == 1
+  root_check.actualEntries == 1
+
+  # Update removes old postings and adds the binary-encoded new scalar/list values.
+  dblm.set(db, 'user/1', '{"profile":{"email":"c@example.test","status":"inactive"},"tags":["green","gold","gold"],"score":19,"active":false}')
+  email_old = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(email_old) == 0
+  email_new = dblm.indexLookup(db, 'by_email', 'c@example.test')
+  list.len(email_new) == 1
+  list.get(email_new, 0) == 'user/1'
+  blue_after = dblm.indexLookup(db, 'by_tag', 'blue')
+  list.len(blue_after) == 0
+  gold = dblm.indexLookup(db, 'by_tag', 'gold')
+  list.len(gold) == 1
+  score_old = dblm.indexLookup(db, 'by_score', 11)
+  list.len(score_old) == 0
+  score_new = dblm.indexLookup(db, 'by_score', 19)
+  list.len(score_new) == 1
+  active_true_after = dblm.indexLookup(db, 'by_active', true)
+  list.len(active_true_after) == 1
+  list.get(active_true_after, 0) == 'user/3'
+  active_false_after = dblm.indexLookup(db, 'by_active', false)
+  list.len(active_false_after) == 2
+
+  # A caller-owned write transaction sees the matching uncommitted postings;
+  # abort restores the prior primary value and all three index entries.
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'user/1', '{"profile":{"email":"tx@example.test"},"tags":["transaction"],"score":99,"active":true}')
+  tx_email = dblm.indexLookup(tx, 'by_email', 'tx@example.test')
+  list.len(tx_email) == 1
+  tx_tags = dblm.indexLookup(tx, 'by_tag', 'transaction')
+  list.len(tx_tags) == 1
+  tx_check = dblm.indexCheck(tx, 'by_tag')
+  tx_check.valid == true
+  tx_active = dblm.indexLookup(tx, 'by_active', true)
+  list.len(tx_active) == 2
+  dblm.abort(tx)
+  rolled_back_email = dblm.indexLookup(db, 'by_email', 'c@example.test')
+  list.len(rolled_back_email) == 1
+  rolled_back_tx = dblm.indexLookup(db, 'by_email', 'tx@example.test')
+  list.len(rolled_back_tx) == 0
+
+  # JSON_QUERY deletion uses indexed candidates and removes FLJ1 postings.
+  dblm.delWhere(db, 'user/*', '$.active = true') == 1
+  active_true_deleted = dblm.indexLookup(db, 'by_active', true)
+  list.len(active_true_deleted) == 0
+
+  # Direct and streaming-prefix deletes share the FLJ1 old-value extractor.
+  dblm.del(db, 'user/2')
+  red_after_delete = dblm.indexLookup(db, 'by_tag', 'red')
+  list.len(red_after_delete) == 0
+  dblm.delPrefixKeys(db, 'root/') == 2
+  root_after_prefix_delete = dblm.indexLookup(db, 'by_root', 41)
+  list.len(root_after_prefix_delete) == 0
+
+  # Rebuild scans stored FLJ1 records and verifies the rebuilt posting set.
+  dblm.indexRebuild(db, 'by_tag')
+  dblm.indexRebuild(db, 'by_active')
+  rebuilt_tag = dblm.indexLookup(db, 'by_tag', 'gold')
+  list.len(rebuilt_tag) == 1
+  final_email_check = dblm.indexCheck(db, 'by_email')
+  final_email_check.valid == true
+  final_tag_check = dblm.indexCheck(db, 'by_tag')
+  final_tag_check.valid == true
+  final_score_check = dblm.indexCheck(db, 'by_score')
+  final_score_check.valid == true
+  final_active_check = dblm.indexCheck(db, 'by_active')
+  final_active_check.valid == true
+  final_root_check = dblm.indexCheck(db, 'by_root')
+  final_root_check.valid == true
+  final_root_check.expectedEntries == 0
+  final_root_check.actualEntries == 0
+
+  io.outln('dblm-binary-json-secondary-indexes-ok')
+  dblm.close(db)
+  OK

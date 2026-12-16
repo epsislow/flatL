@@ -52,10 +52,10 @@ A malformed or corrupted FLJ1 record is not a JSON_QUERY match. The
 
 ## Scope boundary
 
-Stage1024 does not change JSON secondary-index extraction, index build/rebuild,
-index consistency checks, or their persisted index representation. Those
-paths remain subsequent FLJ1 integration work. It also does not change the
-public `dblm.get()` JSON-text return contract.
+Stage1024 did not change JSON secondary-index extraction, index build/rebuild,
+or index consistency checks. Stage1025 subsequently connects those paths to
+the zero-copy FLJ1 accessors; see `FLJ1_JSON_SECONDARY_INDEXES.md`. Neither
+stage changes the public `dblm.get()` JSON-text return contract.
 
 ## Tests
 

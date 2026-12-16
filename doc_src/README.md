@@ -21,3 +21,5 @@
 - [FLJ1 binary JSON accessors](FLJ1_BINARY_ACCESSORS.md) — generic, validated, zero-copy navigation of FLJ1 buffers.
 
 - [DBLM JSON_QUERY over FLJ1](FLJ1_JSON_QUERY.md) — direct JSON_QUERY evaluation against FLJ1 records.
+
+- [DBLM secondary indexes over FLJ1](FLJ1_JSON_SECONDARY_INDEXES.md) — zero-copy path extraction for live index maintenance, build/rebuild, and integrity checks.

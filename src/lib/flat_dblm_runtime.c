@@ -9,8 +9,10 @@
 #include "flat_dblm_numeric_key.h"
 #include "flat_dblm_catalog_cache.h"
 #include "flat_dblm_binary_json.h"
+#include "flat_json_binary.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2308,7 +2310,6 @@ typedef struct DblmJsonDocument {
 
 static int dblm_json_document_init(DblmJsonDocument *doc, const void *json, size_t json_len);
 static int dblm_json_document_init_strict(DblmJsonDocument *doc, const void *json, size_t json_len);
-static int dblm_json_document_init_binary(DblmJsonDocument *doc, const void *bytes, size_t len);
 static void dblm_json_document_destroy(DblmJsonDocument *doc);
 
 static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
@@ -2317,6 +2318,7 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                       MDB_val *old_record, int *old_lookup_done,
                                       int *old_found,
                                       const void *new_value, size_t new_len,
+                                      const void *new_storage_value, size_t new_storage_len,
                                       const DblmJsonDocument *new_doc_input);
 static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                    FlatDblmTransaction *tx_owner, int use_global_cache,
@@ -2406,7 +2408,10 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
     rc = dblm_index_update_record_ex(txn, global, tx_owner,
                                      !explicit_txn && dblm_handle_index_cache(rt, id), key, key_len,
                                      &old, &old_lookup_done, &have_old,
-                                     value, value_len, new_doc_ready ? &new_doc : NULL);
+                                     value, value_len,
+                                     global->json_format == 1u ? stored_value : NULL,
+                                     global->json_format == 1u ? stored_value_len : 0,
+                                     new_doc_ready && global->json_format != 1u ? &new_doc : NULL);
     if (rc != 0) goto fail_txn;
     /* Key Tags are derived from the immutable primary key, not the JSON value.
      * Once backfill is READY, every existing key has its postings and an
@@ -4558,6 +4563,154 @@ static int dblm_index_keys_add(DblmExtractedKeys *set, unsigned char *key, size_
     return 0;
 }
 
+/* FLJ1 scalar extraction keeps strings and values as non-owning views until
+ * the encoded LMDB posting key is materialized. Numeric conversion mirrors
+ * the FlatValue index encoder, including its double-based ordering bytes. */
+static int dblm_index_encode_binary_scalar(const FlatJsonBinaryValue *value,
+                                           size_t max_key_size,
+                                           unsigned char **out, size_t *out_len) {
+    FlatJsonBinaryType type;
+    unsigned char *encoded = NULL;
+    *out = NULL;
+    *out_len = 0;
+    if (flat_json_binary_type(value, &type) != 0) return -1;
+    if (type == FLAT_JSON_BINARY_STRING) {
+        const char *bytes = NULL;
+        size_t len = 0;
+        if (flat_json_binary_string(value, &bytes, &len) != 0) return -1;
+        if (len > SIZE_MAX - 1) return DBLM_ERR_INDEX_VALUE_TOO_LONG;
+        if (max_key_size == 0 || len >= max_key_size)
+            return DBLM_ERR_INDEX_VALUE_TOO_LONG;
+        encoded = (unsigned char *)malloc(len + 1);
+        if (!encoded) return -1;
+        encoded[0] = 1;
+        if (len) memcpy(encoded + 1, bytes, len);
+        *out_len = len + 1;
+    } else if (type == FLAT_JSON_BINARY_BOOL) {
+        int boolean = 0;
+        if (flat_json_binary_bool(value, &boolean) != 0) return -1;
+        encoded = (unsigned char *)malloc(2);
+        if (!encoded) return -1;
+        encoded[0] = 3;
+        encoded[1] = boolean ? 1 : 0;
+        *out_len = 2;
+    } else if (type == FLAT_JSON_BINARY_NUMBER) {
+        uint8_t number_class = 0, storage = 0;
+        uint64_t payload = 0, bits;
+        double number;
+        if (flat_json_binary_number_parts(value, &number_class, &storage, &payload) != 0)
+            return -1;
+        (void)number_class;
+        switch (storage) {
+        case FLAT_NUM_STOR_F64:
+            memcpy(&number, &payload, sizeof(number));
+            break;
+        case FLAT_NUM_STOR_F32: {
+            uint32_t raw = (uint32_t)payload;
+            float f;
+            memcpy(&f, &raw, sizeof(f));
+            number = (double)f;
+            break;
+        }
+        case FLAT_NUM_STOR_U8: number = (double)(uint8_t)payload; break;
+        case FLAT_NUM_STOR_U16: number = (double)(uint16_t)payload; break;
+        case FLAT_NUM_STOR_U32: number = (double)(uint32_t)payload; break;
+        case FLAT_NUM_STOR_U64: number = (double)payload; break;
+        case FLAT_NUM_STOR_S8: number = (double)(int8_t)(uint8_t)payload; break;
+        case FLAT_NUM_STOR_S16: number = (double)(int16_t)(uint16_t)payload; break;
+        case FLAT_NUM_STOR_S32: number = (double)(int32_t)(uint32_t)payload; break;
+        case FLAT_NUM_STOR_S64: number = (double)(int64_t)payload; break;
+        default: return -1;
+        }
+        if (isnan(number)) return 0;
+        if (number == 0.0) number = 0.0;
+        memcpy(&bits, &number, sizeof(bits));
+        encoded = (unsigned char *)malloc(9);
+        if (!encoded) return -1;
+        encoded[0] = 2;
+        {
+            int i;
+            for (i = 0; i < 8; ++i)
+                encoded[i + 1] = (unsigned char)(bits >> (56 - i * 8));
+        }
+        *out_len = 9;
+    } else {
+        /* NULL, OBJECT and ARRAY are deliberately not scalar index values. */
+        return 0;
+    }
+    *out = encoded;
+    return 1;
+}
+
+static int dblm_index_extract_binary_document(const FlatDblmIndexDef *def,
+                                              const FlatJsonBinaryDoc *binary,
+                                              size_t max_key_size,
+                                              DblmExtractedKeys *out) {
+    FlatJsonBinaryValue value;
+    char path[FLAT_DBLM_INDEX_PATH_MAX + 1];
+    char *part, *save = NULL;
+    uint64_t i, count = 0;
+    int rc = 0;
+    int root_path;
+    memset(out, 0, sizeof(*out));
+    if (!def || !binary || !binary->opened ||
+        flat_json_binary_root(binary, &value) != 0) return -1;
+    root_path = strcmp(def->path, "$") == 0;
+    if (!root_path) {
+        if (strlen(def->path) > FLAT_DBLM_INDEX_PATH_MAX) return -1;
+        memcpy(path, def->path, strlen(def->path) + 1);
+        part = strtok_r(path, ".", &save);
+        while (part) {
+            FlatJsonBinaryValue next;
+            if (flat_json_binary_object_get(&value, part, strlen(part), &next) != 0)
+                return 0; /* Missing member or non-object ancestor. */
+            value = next;
+            part = strtok_r(NULL, ".", &save);
+        }
+    }
+    {
+        FlatJsonBinaryType type;
+        if (flat_json_binary_type(&value, &type) != 0) return -1;
+        if (type == FLAT_JSON_BINARY_ARRAY && !root_path) {
+            if (flat_json_binary_array_count(&value, &count) != 0) return -1;
+            for (i = 0; i < count; ++i) {
+                FlatJsonBinaryValue item;
+                unsigned char *key = NULL;
+                size_t key_len = 0;
+                int er;
+                if (flat_json_binary_array_get(&value, i, &item) != 0) { rc = -1; break; }
+                er = dblm_index_encode_binary_scalar(&item, max_key_size, &key, &key_len);
+                if (er < 0) { rc = er; break; }
+                if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) { rc = -1; break; }
+            }
+        } else {
+            unsigned char *key = NULL;
+            size_t key_len = 0;
+            int er = dblm_index_encode_binary_scalar(&value, max_key_size, &key, &key_len);
+            if (er < 0) rc = er;
+            else if (er > 0 && dblm_index_keys_add(out, key, key_len) != 0) rc = -1;
+        }
+    }
+    if (rc < 0) dblm_index_keys_free(out);
+    return rc;
+}
+
+static int dblm_index_extract_binary_storage(const FlatDblmIndexDef *def,
+                                             const void *stored, size_t stored_len,
+                                             size_t max_key_size,
+                                             DblmExtractedKeys *out) {
+    FlatJsonBinaryDoc binary;
+    int rc;
+    memset(&binary, 0, sizeof(binary));
+    if (flat_json_binary_open(&binary, stored, stored_len) != 0) {
+        memset(out, 0, sizeof(*out));
+        return -1;
+    }
+    rc = dblm_index_extract_binary_document(def, &binary, max_key_size, out);
+    flat_json_binary_close(&binary);
+    return rc;
+}
+
 static void dblm_json_document_destroy(DblmJsonDocument *doc) {
     if (!doc) return;
     if (doc->coll) flat_coll_destroy(doc->coll);
@@ -4627,21 +4780,6 @@ static int dblm_json_document_init_strict(DblmJsonDocument *doc, const void *jso
     return 0;
 }
 
-static int dblm_json_document_init_binary(DblmJsonDocument *doc, const void *bytes, size_t len) {
-    memset(doc, 0, sizeof(*doc));
-    doc->pool = flat_pool_create();
-    doc->coll = flat_coll_create();
-    if (!doc->pool || !doc->coll) {
-        dblm_json_document_destroy(doc);
-        return -1;
-    }
-    if (flat_dblm_bjson_decode(bytes, len, doc->pool, doc->coll, &doc->value) != 0) {
-        dblm_json_document_destroy(doc);
-        return -1;
-    }
-    doc->valid = 1;
-    return 0;
-}
 
 /* Extracts from a shared parsed document. Each old/new JSON value is parsed
  * once per write, regardless of the number of READY secondary indexes. */
@@ -4733,9 +4871,10 @@ static int dblm_index_extract_storage(FlatDblmGlobalEnv *global,
     DblmJsonDocument doc;
     int rc;
     memset(&doc, 0, sizeof(doc));
-    rc = global && global->json_format == 1u
-        ? dblm_json_document_init_binary(&doc, stored, stored_len)
-        : dblm_json_document_init(&doc, stored, stored_len);
+    if (global && global->json_format == 1u)
+        return dblm_index_extract_binary_storage(def, stored, stored_len,
+                                                 max_key_size, out);
+    rc = dblm_json_document_init(&doc, stored, stored_len);
     if (rc != 0) {
         dblm_json_document_destroy(&doc);
         memset(out, 0, sizeof(*out));
@@ -5054,6 +5193,7 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
                                       MDB_val *old_record, int *old_lookup_done,
                                       int *old_found,
                                       const void *new_value, size_t new_len,
+                                      const void *new_storage_value, size_t new_storage_len,
                                       const DblmJsonDocument *new_doc_input) {
     FlatDblmIndexDef stack_defs[FLAT_DBLM_MAX_INDEXES];
     DblmIndexDefsView index_defs;
@@ -5061,7 +5201,9 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     DblmExtractedKeys old_sets[FLAT_DBLM_MAX_INDEXES] = {0};
     DblmExtractedKeys new_sets[FLAT_DBLM_MAX_INDEXES] = {0};
     DblmJsonDocument old_doc, new_doc;
-    int old_doc_ready = 0, new_doc_ready = 0, has_ready = 0;
+    FlatJsonBinaryDoc old_binary, new_binary;
+    int old_doc_ready = 0, new_doc_ready = 0, old_binary_ready = 0, new_binary_ready = 0;
+    int has_ready = 0;
     size_t i, j;
     size_t max_key_size = (size_t)mdb_env_get_maxkeysize(global->env);
     int rc = dblm_index_defs_txn(global, txn, tx_owner, use_global_cache, stack_defs, &index_defs);
@@ -5070,6 +5212,7 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     if (rc != 0) goto done;
     for (i = 0; i < index_defs.count; ++i) if (index_defs.defs[i].ready) { has_ready = 1; break; }
     memset(&old_doc, 0, sizeof(old_doc)); memset(&new_doc, 0, sizeof(new_doc));
+    memset(&old_binary, 0, sizeof(old_binary)); memset(&new_binary, 0, sizeof(new_binary));
     if (!has_ready) { rc = 0; goto done; }
     if (!*old_lookup_done) {
         MDB_val primary;
@@ -5080,14 +5223,26 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
         else if (rc == MDB_NOTFOUND) { *old_found = 0; rc = 0; }
         else goto done;
     }
-    if (*old_found) {
-        rc = global->json_format == 1u
-            ? dblm_json_document_init_binary(&old_doc, old_record->mv_data, old_record->mv_size)
-            : dblm_json_document_init(&old_doc, old_record->mv_data, old_record->mv_size);
+    if (*old_found && global->json_format == 1u) {
+        if (flat_json_binary_open(&old_binary, old_record->mv_data, old_record->mv_size) != 0) {
+            rc = ENOMEM;
+            goto done;
+        }
+        old_binary_ready = 1;
+    } else if (*old_found) {
+        rc = dblm_json_document_init(&old_doc, old_record->mv_data, old_record->mv_size);
         if (rc != 0) goto done;
         old_doc_ready = 1;
     }
-    if (new_value) {
+    if (new_value && global->json_format == 1u) {
+        if (!new_storage_value ||
+            flat_json_binary_open(&new_binary, new_storage_value, new_storage_len) != 0) {
+            rc = MDB_BAD_VALSIZE;
+            goto done;
+        }
+        new_binary_ready = 1;
+    }
+    if (new_value && global->json_format != 1u) {
         if (new_doc_input) {
             new_doc = *new_doc_input;
             new_doc_ready = 0; /* caller owns the parsed document */
@@ -5099,11 +5254,17 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     }
     for (i = 0; i < index_defs.count; ++i) if (index_defs.defs[i].ready) {
         if (*old_found) {
-            int er = dblm_index_extract_document(&index_defs.defs[i], &old_doc, max_key_size, &old_sets[i]);
+            int er = global->json_format == 1u
+                ? dblm_index_extract_binary_document(&index_defs.defs[i], &old_binary,
+                        max_key_size, &old_sets[i])
+                : dblm_index_extract_document(&index_defs.defs[i], &old_doc, max_key_size, &old_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
         }
         if (new_value) {
-            int er = dblm_index_extract_document(&index_defs.defs[i], &new_doc, max_key_size, &new_sets[i]);
+            int er = global->json_format == 1u
+                ? dblm_index_extract_binary_document(&index_defs.defs[i], &new_binary,
+                        max_key_size, &new_sets[i])
+                : dblm_index_extract_document(&index_defs.defs[i], &new_doc, max_key_size, &new_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
         }
         if (index_defs.defs[i].unique) for (j = 0; j < new_sets[i].count; ++j) {
@@ -5162,6 +5323,8 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     rc = 0;
 done:
     dblm_index_defs_view_clear(&index_defs);
+    if (old_binary_ready) flat_json_binary_close(&old_binary);
+    if (new_binary_ready) flat_json_binary_close(&new_binary);
     if (old_doc_ready) dblm_json_document_destroy(&old_doc);
     if (new_doc_ready) dblm_json_document_destroy(&new_doc);
     for (i = 0; i < FLAT_DBLM_MAX_INDEXES; ++i) { dblm_index_keys_free(&old_sets[i]); dblm_index_keys_free(&new_sets[i]); }
@@ -5179,7 +5342,7 @@ static int dblm_index_update_record(MDB_txn *txn, FlatDblmGlobalEnv *global,
     old_record.mv_size = old_len;
     return dblm_index_update_record_ex(txn, global, tx_owner, use_global_cache,
             primary_key, primary_len, &old_record, &lookup_done, &old_found,
-            new_value, new_len, NULL);
+            new_value, new_len, NULL, 0, NULL);
 }
 
 static int dblm_index_build_internal(FlatDblmRuntime *rt, uint32_t id,
