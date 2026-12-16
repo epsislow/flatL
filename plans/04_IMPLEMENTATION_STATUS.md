@@ -6862,3 +6862,10 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Fixed ARRAY decoding to decode all children into a temporary `FlatValue` array and construct the final collection with `flat_list_build()`. This avoids losing primitive array elements during repeated copy-on-write list construction.
 - Moved the codec test to DBLM case 218 because case ID 216 was already assigned to the autocommit catalog-cache test. Updated the Makefile target to use the new path.
 - Focused native build/test execution remains to be confirmed; the initial full common-object build exceeded the available execution window.
+
+
+## Stage1014 — DBLM Binary JSON Nested Decode Diagnostics
+
+- Added named phase markers to codec case 218 and a concise failure diagnostic containing phase, input JSON, and encoded length.
+- Codec implementation and FLJ1 format remain unchanged; this stage only improves failure localization.
+- Runtime test execution is pending user-side validation.

@@ -3546,3 +3546,8 @@ Implement the standalone recursive `FLJ1` encoder/decoder and round-trip/corrupt
 ## Stage1013 — DBLM Binary JSON Array Decode Fix
 
 Fix format-1 array decoding so every decoded element (including NULL, booleans, numbers, and strings) is retained in order. Decode child nodes into a temporary FlatValue array and construct the destination with `flat_list_build()`, which pins nested collection values during construction. Move the codec test from duplicate case ID 216 to unique case ID 218 and update its Makefile source path. No DBLM storage integration or format contract changes.
+
+
+## Stage1014 — DBLM Binary JSON Nested Decode Diagnostics
+
+Add phase-specific diagnostics to codec case 218 to identify whether the remaining deeply nested document failure occurs during parsing, encoding, decoding, stringification, or corruption validation. Do not change codec/runtime behavior until the failing phase is known.
