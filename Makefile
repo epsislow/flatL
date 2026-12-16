@@ -383,7 +383,7 @@ VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtim
           src/common/flat_vcx.c src/common/flat_executor.c \
           src/common/value_parse.c src/common/value_format.c src/common/value_io.c \
           src/common/flat_native_tag_common.c src/common/flat_native_tag_runtime.c \
-          src/common/value_json.c           src/common/flat_file.c src/common/flat_csv.c src/common/flat_csv_runtime.c \
+          src/common/value_json.c src/common/flat_json_binary.c src/common/flat_file.c src/common/flat_csv.c src/common/flat_csv_runtime.c \
           src/common/flat_io_ctx.c src/common/flat_memstream.c \
           $(STR_SRC) $(NATIVE_VM_SRC)
 
@@ -3058,6 +3058,13 @@ test-dblm-bjson-codec: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/218_binary_json_codec/binary_json_codec_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Standalone generic FLJ1 zero-copy accessor tests.
+.PHONY: test-dblm-bjson-accessors
+test-dblm-bjson-accessors: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -o $(TEST_BIN) test/cases/dblm/221_binary_json_accessors/binary_json_accessors_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Standalone parser tests for the DBLM Key Tags expression language.
 .PHONY: test-dblm-key-query-parser

@@ -1,0 +1,85 @@
+# FLJ1 binary JSON accessors
+
+`include/flat_json_binary.h` exposes a generic, read-only API for navigating FLJ1
+buffers. It is intentionally independent of DBLM, LMDB, `FlatValue`, and the
+FlatL runtime so any native subsystem can use the same representation.
+
+## Buffer and lifetime
+
+`flat_json_binary_open()` validates the complete document, including all nested
+node headers, directory entries, key ranges, child ranges, and nesting depth.
+It does not allocate memory and does not copy the input. The caller must keep
+the original FLJ1 buffer alive and unchanged until all document and value views
+have been discarded.
+
+A `FlatJsonBinaryValue` is a non-owning reference consisting of the document,
+node offset, and node length. Accessors return pointers into the original
+buffer for strings and object keys. Those pointers have the same lifetime as
+the input buffer.
+
+`flat_json_binary_close()` clears the document view; it does not free the
+input buffer.
+
+## Basic usage
+
+```c
+#include "flat_json_binary.h"
+
+FlatJsonBinaryDoc doc;
+FlatJsonBinaryValue root, customer, name;
+const char *bytes;
+size_t length;
+
+if (flat_json_binary_open(&doc, stored_bytes, stored_length) != 0) {
+    /* Invalid FLJ1 record. */
+}
+if (flat_json_binary_root(&doc, &root) == 0 &&
+    flat_json_binary_object_get(&root, "customer", 8, &customer) == 0 &&
+    flat_json_binary_object_get(&customer, "name", 4, &name) == 0 &&
+    flat_json_binary_string(&name, &bytes, &length) == 0) {
+    /* bytes/length point directly into stored_bytes. */
+}
+flat_json_binary_close(&doc);
+```
+
+## API groups
+
+- `open`, `close`, and `root` manage the non-owning document view.
+- `type`, `bool`, `number_parts`, and `string` read scalar values.
+- `object_count`, `object_at`, and `object_get` navigate objects.
+- `array_count` and `array_get` navigate arrays.
+- `pointer_get` follows an RFC 6901 JSON Pointer. The empty pointer selects
+  the supplied value; `/`-separated segments support `~0` and `~1` escaping.
+- Object and array iterators walk members in serialized order without
+  allocating.
+
+`flat_json_binary_number_parts()` returns the FLJ1 number class, storage tag,
+and the exact 64-bit payload bits. The payload is not converted to `double`,
+so integer precision and the encoded numeric representation are preserved.
+
+## Return values
+
+- `0`: success.
+- `1`: a requested object member or JSON Pointer path does not exist.
+- `-1`: invalid arguments, wrong value type, malformed document, or invalid
+  iterator state.
+- Iterator `next()` returns `1` for an item, `0` at end, and `-1` on error.
+
+## Validation and security
+
+Opening a document performs a complete structural validation pass. This
+prevents later accessors from following unchecked offsets in a malformed
+buffer. The validator enforces the FLJ1 version, reserved fields, node
+payload lengths, container directory sizes, child boundaries, key boundaries,
+supported node types, scalar payload sizes, and the maximum nesting depth.
+
+The API is read-only. It does not construct `FlatValue` objects, allocate
+collections, or materialize JSON text.
+
+## Stage scope
+
+Stage1023 introduces and tests the generic accessor layer. DBLM query,
+find,
+index build/rebuild, and index-maintenance paths are integrated in subsequent
+stages; this stage does not claim those consumers have already switched to
+direct FLJ1 navigation.

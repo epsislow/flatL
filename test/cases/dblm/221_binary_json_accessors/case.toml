@@ -1,0 +1,7 @@
+suite = "dblm"
+id = 221
+desc = "Standalone zero-copy FLJ1 accessors validate and navigate nested binary JSON"
+kind = "exec"
+cmd = "make -s test-dblm-bjson-accessors TEST_BIN={tmp}/dblm_bjson_accessors && {tmp}/dblm_bjson_accessors"
+expect_exit = 0
+stdout_contains = "flj1-accessor-ok"
