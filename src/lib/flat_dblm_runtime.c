@@ -2411,7 +2411,7 @@ int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                                      value, value_len,
                                      global->json_format == 1u ? stored_value : NULL,
                                      global->json_format == 1u ? stored_value_len : 0,
-                                     new_doc_ready && global->json_format != 1u ? &new_doc : NULL);
+                                     new_doc_ready ? &new_doc : NULL);
     if (rc != 0) goto fail_txn;
     /* Key Tags are derived from the immutable primary key, not the JSON value.
      * Once backfill is READY, every existing key has its postings and an
@@ -5301,6 +5301,7 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
     DblmJsonDocument old_doc, new_doc;
     FlatJsonBinaryDoc old_binary, new_binary;
     int old_doc_ready = 0, new_doc_ready = 0, old_binary_ready = 0, new_binary_ready = 0;
+    int new_extract_from_doc = 0;
     int has_ready = 0;
     size_t i, j;
     size_t max_key_size = (size_t)mdb_env_get_maxkeysize(global->env);
@@ -5322,7 +5323,8 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
         else goto done;
     }
     if (*old_found && global->json_format == 1u) {
-        if (flat_json_binary_open(&old_binary, old_record->mv_data, old_record->mv_size) != 0) {
+        if (flat_json_binary_open_fast(&old_binary, old_record->mv_data,
+                                       old_record->mv_size) != 0) {
             rc = ENOMEM;
             goto done;
         }
@@ -5333,12 +5335,18 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
         old_doc_ready = 1;
     }
     if (new_value && global->json_format == 1u) {
-        if (!new_storage_value ||
-            flat_json_binary_open(&new_binary, new_storage_value, new_storage_len) != 0) {
+        if (new_doc_input && new_doc_input->valid) {
+            new_doc = *new_doc_input;
+            new_doc_ready = 0;
+            new_extract_from_doc = 1;
+        } else if (!new_storage_value ||
+                   flat_json_binary_open_fast(&new_binary, new_storage_value,
+                                              new_storage_len) != 0) {
             rc = MDB_BAD_VALSIZE;
             goto done;
+        } else {
+            new_binary_ready = 1;
         }
-        new_binary_ready = 1;
     }
     if (new_value && global->json_format != 1u) {
         if (new_doc_input) {
@@ -5360,9 +5368,13 @@ static int dblm_index_update_record_ex(MDB_txn *txn, FlatDblmGlobalEnv *global,
         }
         if (new_value) {
             int er = global->json_format == 1u
-                ? dblm_index_extract_binary_document(&index_defs.defs[i], &new_binary,
-                        max_key_size, &new_sets[i])
-                : dblm_index_extract_document(&index_defs.defs[i], &new_doc, max_key_size, &new_sets[i]);
+                ? (new_extract_from_doc
+                    ? dblm_index_extract_document(&index_defs.defs[i], &new_doc,
+                            max_key_size, &new_sets[i])
+                    : dblm_index_extract_binary_document(&index_defs.defs[i],
+                            &new_binary, max_key_size, &new_sets[i]))
+                : dblm_index_extract_document(&index_defs.defs[i], &new_doc,
+                        max_key_size, &new_sets[i]);
             if (er < 0) { rc = er == DBLM_ERR_INDEX_VALUE_TOO_LONG ? er : ENOMEM; goto done; }
         }
         if (index_defs.defs[i].unique) for (j = 0; j < new_sets[i].count; ++j) {
