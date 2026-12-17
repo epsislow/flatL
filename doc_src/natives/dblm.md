@@ -246,6 +246,21 @@ These functions are available only when the environment was opened with `jsonFor
 
 The legacy text APIs (`dblm.set`, `dblm.get`, `dblm.setPath`, `dblm.getPath`) are unchanged. `dblm.get` on format 1 still returns canonical JSON text; `dblm.getPath` still returns `null` for missing keys or paths.
 
+#### Informational latency (indexed document, text vs `*Val`)
+
+The figures below are **medians per primary key** from local benchmark scripts (not pass/fail thresholds). Treat each value as **±10%** on the same machine and build. Workload: **500** records, index on `profile.city`, small nested JSON (`profile`, `tags`, `score`), **3** measured rounds, `json.stringify` / `json.parse` where noted. Reproduce with `test/bench/dblm_json_kv_vs_path_indexed.sh` and `test/bench/dblm_json_val_vs_stringify_indexed.sh`.
+
+| Operation | `jsonFormat: 0` | `jsonFormat: 1` (text API) | `jsonFormat: 1` (`*Val`) | `jsonFormat: 1` (app-shaped round-trip) |
+|---|---|---|---|---|
+| Read one field (`getPath` / `getPathVal`, `$.profile.city`) | ~16 µs/key | ~14 µs/key | ~14 µs/key | — |
+| Read full document to text | ~12 µs/key (`get`) | ~15 µs/key (`get`) | — | — |
+| Read full document to FlatL JSON | — | — | ~62 µs/key (`getVal` + field checks) | ~73 µs/key (`get` + `json.parse` + field checks) |
+| Write one indexed field (`setPath` / `setPathVal`, city change) | ~4.4 ms/key | ~4.4 ms/key | ~4.4 ms/key (similar order) | — |
+| Write full document (indexed city change) | ~4.3 ms/key (`set`) | ~4.3 ms/key (`set`) | ~4.3 ms/key (`setVal`) | ~4.3 ms/key (`json.stringify` + `set`) |
+| `indexCheck` after writes (single call, amortized) | ~7.5 µs/record | ~2.5 µs/record | same FLJ1 path as text | — |
+
+Reads: `*Val` path reads match text `getPath` cost; **`getVal` materializes a full `FlatValue` tree** and is slower than `get` text on a tiny document, but **`getVal` is still slightly faster than `get` + `json.parse`** when the application needs an object. Writes: **indexed** `set` / `setPath` / `setVal` / `setPathVal` are dominated by LMDB and index maintenance; skipping JSON text on the FlatL side saves only a small fraction (on the order of **±10%**), not orders of magnitude. Use `getPathVal` / `setPathVal` for hot single-field access; use `getVal` / `setVal` to avoid JSON strings in application code, not to beat raw `dblm.get` without parsing.
+
 `dblm.getPath(dbOrTransaction, key, path)` reads a JSON value using the DBLM path syntax. Paths begin with `$` (the complete document), followed by `.property` segments and `[index]` array segments. Quoted property names are accepted after a dot, for example `$."display name"`. Missing keys or paths return `null`. The same public path syntax and behavior apply to `jsonFormat: 0` and `jsonFormat: 1`; the storage-specific parsing and encoding remain internal to DBLM.
 
 `dblm.setPath(dbOrTransaction, key, path, jsonValue)` parses `jsonValue` as a complete JSON value and updates the selected document. `$` replaces the root. A final object property may be created; intermediate properties must already exist. `[index]` replaces an existing array element. `[<]` prepends an element and `[>]` appends an element to an array.

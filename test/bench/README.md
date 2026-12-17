@@ -353,10 +353,11 @@ sh test/bench/dblm_json_set_get_compare.sh .
 
 `dblm_json_kv_vs_path_indexed.sh` uses the same indexed record fixture as
 `dblm_json_path_compare.sh` (`profile.city` secondary index, small nested JSON
-object). After `indexBuild`, it times `getPath` on `$.profile.city` versus
-`get` on the full document, then `setPath` (city London→Paris) versus `set`
-(full document replace back to the original London JSON). Each measured round
-rebuilds the dataset in a fresh working directory; timings are informational.
+object). After `indexBuild`, it times text `getPath` / `get` / `setPath` / `set`
+and, on **jsonFormat 1 only**, the matching `getPathVal` / `getVal` /
+`setPathVal` / `setVal` operations on the same keys and field updates. Each
+measured round rebuilds the dataset in a fresh working directory; timings are
+informational.
 
 ```sh
 FLAT_DBLM_KV_PATH_ROWS=2000 \
@@ -368,3 +369,17 @@ sh test/bench/dblm_json_kv_vs_path_indexed.sh .
 Summaries are emitted as `DBLM-KV-PATH-SUMMARY|format=0|1|op=...|median_us=...`.
 Per-operation totals cover all `ROWS` keys in one loop (divide by `ROWS` for a
 rough per-key average).
+
+### DBLM `*Val` vs `json.parse` / `json.stringify` (format 1, indexed)
+
+`dblm_json_val_vs_stringify_indexed.sh` measures the **application-shaped** path:
+
+- `get_val`: `dblm.getVal` + field access
+- `get_text`: `dblm.get` + `json.parse` + field access
+- `set_val`: `dblm.setVal` with an OBJECT literal
+- `set_text`: `json.stringify` + `dblm.set`
+
+```sh
+FLAT_DBLM_VAL_STR_ROWS=500 FLAT_DBLM_VAL_STR_ROUNDS=3 FLAT_DBLM_VAL_STR_WARMUPS=0 \
+sh test/bench/dblm_json_val_vs_stringify_indexed.sh .
+```

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compare text KV get/set vs getPath/setPath on the same indexed JSON documents.
-# Fixture matches dblm_json_path_compare.sh: index on profile.city, same record shape.
+# Compare text KV get/set vs getPath/setPath and (format 1 only) *Val APIs on the
+# same indexed JSON documents. Fixture matches dblm_json_path_compare.sh.
 # Usage: FLAT_DBLM_KV_PATH_ROWS=2000 FLAT_DBLM_KV_PATH_ROUNDS=3 \
 #        FLAT_DBLM_KV_PATH_WARMUPS=1 sh test/bench/dblm_json_kv_vs_path_indexed.sh REPO_ROOT
 set -eu
@@ -22,16 +22,28 @@ done
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
+emit_timed_loop() {
+  _op=$1
+  _label=$2
+  cat >> "$src" <<FL
+  t0 = clock.now_us()
+  for($ROWS, i, '#$_label')
+  t1 = clock.now_us()
+  elapsed = math.calc('t1 - t0')
+  n = str.from_num(elapsed, 0)
+  io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=$_op|elapsed_us=', n))
+
+FL
+}
+
 make_source() {
   format=$1
   src="$TMP/kv-path-$format.fl"
   fb="$TMP/kv-path-$format.fb"
   if [ "$format" -eq 0 ]; then
     doc_london='{"profile":{"city":"London","temporary":true},"tags":["blue","green"],"score":42}'
-    doc_paris='{"profile":{"city":"Paris","temporary":true},"tags":["blue","green"],"score":42}'
   else
     doc_london='{"profile":{"city":"London","temporary":true},"score":42,"tags":["blue","green"]}'
-    doc_paris='{"profile":{"city":"Paris","temporary":true},"score":42,"tags":["blue","green"]}'
   fi
   cat > "$src" <<FL
 use native dblm
@@ -48,34 +60,24 @@ use native math
   n = str.from_num(elapsed, 0)
   io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=index_build|elapsed_us=', n))
 
-  t0 = clock.now_us()
-  for($ROWS, i, '#get_path')
-  t1 = clock.now_us()
-  elapsed = math.calc('t1 - t0')
-  n = str.from_num(elapsed, 0)
-  io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=get_path|elapsed_us=', n))
-
-  t0 = clock.now_us()
-  for($ROWS, i, '#get_full')
-  t1 = clock.now_us()
-  elapsed = math.calc('t1 - t0')
-  n = str.from_num(elapsed, 0)
-  io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=get_full|elapsed_us=', n))
-
-  t0 = clock.now_us()
-  for($ROWS, i, '#set_path')
-  t1 = clock.now_us()
-  elapsed = math.calc('t1 - t0')
-  n = str.from_num(elapsed, 0)
-  io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=set_path|elapsed_us=', n))
-
-  t0 = clock.now_us()
-  for($ROWS, i, '#set_full')
-  t1 = clock.now_us()
-  elapsed = math.calc('t1 - t0')
-  n = str.from_num(elapsed, 0)
-  io.outln(str.concat('DBLM-KV-PATH-SAMPLE|format=$format|op=set_full|elapsed_us=', n))
-
+FL
+  emit_timed_loop get_path get_path
+  if [ "$format" -eq 1 ]; then
+    emit_timed_loop get_path_val get_path_val
+  fi
+  emit_timed_loop get_full get_full
+  if [ "$format" -eq 1 ]; then
+    emit_timed_loop get_val get_val
+  fi
+  emit_timed_loop set_path set_path
+  if [ "$format" -eq 1 ]; then
+    emit_timed_loop set_path_val set_path_val
+  fi
+  emit_timed_loop set_full set_full
+  if [ "$format" -eq 1 ]; then
+    emit_timed_loop set_val set_val
+  fi
+  cat >> "$src" <<FL
   t0 = clock.now_us()
   check = dblm.indexCheck(db, 'by_city')
   t1 = clock.now_us()
@@ -93,6 +95,8 @@ use native math
   idx = str.from_num(i, 0)
   key = str.concat('record/', idx)
   dblm.set(db, key, doc_london)
+  next
+#index_build_stub
   next
 #get_path
   idx = str.from_num(i, 0)
@@ -115,6 +119,32 @@ use native math
   dblm.set(db, key, doc_london)
   next
 FL
+  if [ "$format" -eq 1 ]; then
+    cat >> "$src" <<'FL'
+#get_path_val
+  idx = str.from_num(i, 0)
+  key = str.concat('record/', idx)
+  dblm.getPathVal(db, key, '$.profile.city') == 'London'
+  next
+#get_val
+  idx = str.from_num(i, 0)
+  key = str.concat('record/', idx)
+  doc = dblm.getVal(db, key)
+  doc.profile.city == 'London'
+  doc.score == 42
+  next
+#set_path_val
+  idx = str.from_num(i, 0)
+  key = str.concat('record/', idx)
+  dblm.setPathVal(db, key, '$.profile.city', 'Paris')
+  next
+#set_val
+  idx = str.from_num(i, 0)
+  key = str.concat('record/', idx)
+  dblm.setVal(db, key, {profile: {city: 'London', temporary: true}, score: 42, tags: ['blue', 'green']})
+  next
+FL
+  fi
   "$ROOT/bin/flc" -o "$fb" "$src"
 }
 
@@ -139,7 +169,11 @@ run_one() {
     return 1
   fi
   grep -q "^DBLM-KV-PATH-VERIFY|format=$format|rows=$ROWS|status=PASS$" "$work/out" || { echo "verification failed format=$format sample=$label" >&2; return 1; }
-  for op in index_build get_path get_full set_path set_full index_check; do
+  ops="index_build get_path get_full set_path set_full index_check"
+  if [ "$format" -eq 1 ]; then
+    ops="index_build get_path get_path_val get_full get_val set_path set_path_val set_full set_val index_check"
+  fi
+  for op in $ops; do
     elapsed=$(sed -n "s/^DBLM-KV-PATH-SAMPLE|format=$format|op=$op|elapsed_us=//p" "$work/out" | tail -n 1)
     case "$elapsed" in ''|*[!0-9]*) echo "missing/invalid $op timing format=$format sample=$label" >&2; return 1;; esac
     case "$label" in
@@ -150,10 +184,14 @@ run_one() {
   echo "DBLM-KV-PATH-PHASE|format=$format|sample=$label|status=finished"
 }
 
-echo "DBLM-KV-PATH-CONFIG|rows=$ROWS|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|index=profile.city|fixture=path_compare_record|note=get_full_and_get_path_same_rows_indexed_set_path_vs_set_full_same_city_change"
+echo "DBLM-KV-PATH-CONFIG|rows=$ROWS|rounds=$ROUNDS|warmups=$WARMUPS|map_size=$MAP_SIZE|index=profile.city|fixture=path_compare_record|val_apis=format1_only"
 for format in 0 1; do make_source "$format"; done
 for format in 0 1; do
-  for op in index_build get_path get_full set_path set_full index_check; do : > "$TMP/samples-$format-$op"; done
+  ops="index_build get_path get_full set_path set_full index_check"
+  if [ "$format" -eq 1 ]; then
+    ops="index_build get_path get_path_val get_full get_val set_path set_path_val set_full set_val index_check"
+  fi
+  for op in $ops; do : > "$TMP/samples-$format-$op"; done
 done
 i=1
 while [ "$i" -le "$WARMUPS" ]; do run_one 0 "warmup-$i"; run_one 1 "warmup-$i"; i=$((i + 1)); done
@@ -172,5 +210,11 @@ summarize() {
   min=$(head -n 1 "$sorted"); max=$(tail -n 1 "$sorted")
   echo "DBLM-KV-PATH-SUMMARY|format=$format|op=$op|samples=$count|median_us=$median|p95_us=$p95|min_us=$min|max_us=$max"
 }
-for format in 0 1; do for op in index_build get_path get_full set_path set_full index_check; do summarize "$format" "$op"; done; done
+for format in 0 1; do
+  ops="index_build get_path get_full set_path set_full index_check"
+  if [ "$format" -eq 1 ]; then
+    ops="index_build get_path get_path_val get_full get_val set_path set_path_val set_full set_val index_check"
+  fi
+  for op in $ops; do summarize "$format" "$op"; done
+done
 echo 'DBLM-KV-PATH-DONE|correctness=PASS|timing_thresholds=none'
