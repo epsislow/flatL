@@ -3082,6 +3082,14 @@ bench-dblm-bjson-serializer: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DBENCH_ITERATIONS=$(BJSON_BENCH_ITERATIONS) -o bin/dblm_flj1_serializer_compare test/bench/dblm_flj1_serializer_compare.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	bin/dblm_flj1_serializer_compare
 
+# Isolate FLJ1 fast-open and root-view setup without measuring the serializer.
+VIEW_BENCH_ITERATIONS ?= 200000
+.PHONY: bench-dblm-bjson-view-open
+bench-dblm-bjson-view-open: $(FLVM_TEST_COMMON_OBJ)
+	@mkdir -p bin
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DVIEW_BENCH_ITERATIONS=$(VIEW_BENCH_ITERATIONS) -o bin/dblm_flj1_view_open_bench test/bench/dblm_flj1_view_open_bench.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	bin/dblm_flj1_view_open_bench
+
 # Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
 .PHONY: test-dblm-bjson-query
 test-dblm-bjson-query: $(FLVM_TEST_COMMON_OBJ)
