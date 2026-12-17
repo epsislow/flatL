@@ -3090,6 +3090,14 @@ bench-dblm-bjson-view-open: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DVIEW_BENCH_ITERATIONS=$(VIEW_BENCH_ITERATIONS) -o bin/dblm_flj1_view_open_bench test/bench/dblm_flj1_view_open_bench.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	bin/dblm_flj1_view_open_bench
 
+# Isolate the validation/initialization prefix of the FLJ1 GET callback.
+GET_PREFIX_BENCH_ITERATIONS ?= 200000
+.PHONY: bench-dblm-get-callback-prefix
+bench-dblm-get-callback-prefix: $(FLVM_TEST_COMMON_OBJ)
+	@mkdir -p bin
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DGET_PREFIX_BENCH_ITERATIONS=$(GET_PREFIX_BENCH_ITERATIONS) -o bin/dblm_get_callback_prefix_bench test/bench/dblm_get_callback_prefix_bench.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	bin/dblm_get_callback_prefix_bench
+
 # Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
 .PHONY: test-dblm-bjson-query
 test-dblm-bjson-query: $(FLVM_TEST_COMMON_OBJ)
