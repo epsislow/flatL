@@ -3625,3 +3625,12 @@ schema-based object storage reusing compiled FlatL `<schemas>` definitions via
 separate `addObjDef` / `setObj` / `getObj` / `delObj` APIs. Add repeated-key
 format-1 rebuild replay regression coverage and concurrent diagnostic-counter
 test coverage. See [Stage1043 plan](stage1043-dblm-flj1-rebuild-cache-race-fixes.md).
+
+
+## Stage1045 – FLJ1 Canonical-Order Invariant and Serializer Fast Path
+
+Remove the direct serializer's per-object order scan and heapsort fallback. The FLJ1 encoder writes object members in recursive canonical bytewise order. The initial Stage1045 implementation also checked this invariant in `flat_json_binary_open()`; that GET-time validation was removed by Stage1046 because the writer invariant is instead verified by tests. See [Stage1045 plan](stage1045-flj1-canonical-order-fast-path.md).
+
+## Stage1046 – FLJ1 Round-Trip Contract Without GET-Time Canonical Validation
+
+Add `flat_json_binary_open_fast()` for trusted internally generated FLJ1 values and route `dblm.get()` / `dblm.getPath()` through it, avoiding a recursive validation pass. Keep full validation available for untrusted/diagnostic paths; accessors enforce local bounds while traversing. The encoder guarantees canonical order. Extend DBLM case #239 to check canonical order on newly encoded values and require encode -> decode -> encode byte-for-byte equality. No wire-format, public API, durability, or autocommit changes. See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).

@@ -6964,3 +6964,23 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
   #241, and #242 passed in the runs recorded in the Stage1043 plan. Full DBLM
   suite was not run to completion.
 - See [Stage1043 plan](stage1043-dblm-flj1-rebuild-cache-race-fixes.md).
+
+
+## Stage1045 – DBLM FLJ1 Canonical-Order Invariant and Serializer Fast Path
+
+- Removed the direct serializer's per-object sortedness scan, index array, heapsort helpers, and unsorted-directory fallback. It now emits object entries directly in their encoded directory order.
+- Tightened `flat_json_binary_open()` validation: every object directory must be strictly increasing by bytewise key order. Unsorted and duplicate adjacent keys are rejected, including in nested objects. The FLJ1 encoder already emits this canonical order recursively.
+- Updated DBLM test #239 to check canonical order recursively through objects and arrays and to verify rejection of a deliberately unsorted directory.
+- This intentionally drops compatibility with unsorted FLJ1 data because FLJ1 has not been released and no deployed databases require it. Public DBLM APIs, `jsonFormat:0`, FLJ1 layout, LMDB durability, and autocommit are unchanged.
+- Syntax-only checks passed for the validator, serializer, and test source. Full native build did not finish within the available workspace window; no runtime or full-suite pass is claimed. Awaiting Termux validation.
+- See [Stage1045 plan](stage1045-flj1-canonical-order-fast-path.md).
+
+
+## Stage1046 – FLJ1 Round-Trip Contract Without GET-Time Canonical Validation
+
+- Removed canonical key-order comparison from the full validator. Added `flat_json_binary_open_fast()` for internally generated values; it checks the envelope/root header only. `dblm.get()` and `dblm.getPath()` now use fast-open and avoid a recursive validation pass. Accessors retain local directory/range checks while traversing values. Full `flat_json_binary_open()` remains for paths that require complete validation.
+- The encoder remains responsible for recursively sorting object keys before writing FLJ1. The direct serializer trusts this writer invariant and emits entries in directory order without sorting or fallback.
+- Updated DBLM case #239: recursively inspect canonical order on newly encoded documents and assert encode -> decode-view -> encode returns byte-for-byte identical FLJ1. This is the test-time set/get round-trip proof; production GET does not perform canonical-order validation.
+- No changes to public DBLM APIs, `jsonFormat:0`, FLJ1 wire layout, LMDB durability, or autocommit.
+- Runtime validation is pending Termux; no full build or DBLM pass is claimed.
+- See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).

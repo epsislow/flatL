@@ -4,6 +4,9 @@
 
 Design and implementation plan only. This stage does not change runtime behavior, public DBLM APIs, `dblm.get()`, `dblm.getPath()`, or JSON_QUERY result materialization.
 
+
+**Superseded ordering constraint (Stage1045):** FLJ1 has not been released and no stored FLJ1 data requires backward compatibility. All FLJ1 v1 object directories are now required to be strictly ordered by bytewise key comparison. `flat_json_binary_open()` rejects unsorted or duplicate adjacent keys, the encoder guarantees the invariant recursively, and the direct serializer iterates entries in place without sorting or a legacy fallback. The earlier requirement to accept unsorted FLJ1 directories is no longer applicable.
+
 ## Context and current `dblm.get()` behavior
 
 For a database opened with `jsonFormat: 1`, the current `flat_native_dblm_get()` path in `src/lib/mod_dblm.c` is:

@@ -264,101 +264,6 @@ static int text_string(BJsonTextWriter *w, const char *bytes, size_t length) {
     return text_char(w, '"');
 }
 
-static int bjson_key_compare(const char *a, size_t a_len,
-                             const char *b, size_t b_len) {
-    size_t common = a_len < b_len ? a_len : b_len;
-    int cmp = common ? memcmp(a, b, common) : 0;
-    if (cmp != 0) return cmp;
-    return a_len < b_len ? -1 : (a_len > b_len ? 1 : 0);
-}
-
-/* Sort object member indices without allocating or using O(n^2) selection.
- * FLJ1 objects produced by the DBLM codec obey FLAT_OBJ_MAX_KEYS, so a small
- * index array keeps recursive stack use bounded while heapsort is O(n log n).
- */
-static int bjson_object_index_compare(const FlatJsonBinaryValue *view,
-                                      uint16_t a, uint16_t b, int *result,
-                                      FlatDblmBJsonProfile *profile) {
-    const char *ka, *kb;
-    size_t la, lb;
-    FlatJsonBinaryValue va, vb;
-    if (flat_json_binary_object_at(view, a, &ka, &la, &va) != 0 ||
-        flat_json_binary_object_at(view, b, &kb, &lb, &vb) != 0)
-        return -1;
-    if (profile) profile->object_comparisons++;
-    *result = bjson_key_compare(ka, la, kb, lb);
-    if (*result == 0) *result = a < b ? -1 : (a > b ? 1 : 0);
-    return 0;
-}
-
-static int bjson_object_sift_down(const FlatJsonBinaryValue *view,
-                                  uint16_t *indices, uint64_t root,
-                                  uint64_t count, FlatDblmBJsonProfile *profile) {
-    for (;;) {
-        uint64_t child = root * 2 + 1;
-        uint64_t swap = root;
-        int cmp;
-        if (child >= count) return 0;
-        if (bjson_object_index_compare(view, indices[swap], indices[child], &cmp, profile) != 0)
-            return -1;
-        if (cmp < 0) swap = child;
-        if (child + 1 < count) {
-            if (bjson_object_index_compare(view, indices[swap],
-                                           indices[child + 1], &cmp, profile) != 0)
-                return -1;
-            if (cmp < 0) swap = child + 1;
-        }
-        if (swap == root) return 0;
-        {
-            uint16_t tmp = indices[root];
-            indices[root] = indices[swap];
-            indices[swap] = tmp;
-        }
-        root = swap;
-    }
-}
-
-static int bjson_object_is_sorted(const FlatJsonBinaryValue *view,
-                                  uint64_t count, int *sorted) {
-    uint64_t i;
-    const char *previous = NULL;
-    size_t previous_length = 0;
-    *sorted = 1;
-    for (i = 0; i < count; ++i) {
-        const char *key; size_t key_length; FlatJsonBinaryValue child;
-        if (flat_json_binary_object_at(view, (uint16_t)i, &key, &key_length, &child) != 0) return -1;
-        if (i && bjson_key_compare(previous, previous_length, key, key_length) > 0) {
-            *sorted = 0;
-            return 0;
-        }
-        previous = key; previous_length = key_length;
-    }
-    return 0;
-}
-
-static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
-                                     uint64_t count, uint16_t *indices,
-                                     FlatDblmBJsonProfile *profile) {
-    uint64_t start, end;
-    if (count > FLAT_OBJ_MAX_KEYS) return -1;
-    for (start = 0; start < count; ++start) indices[start] = (uint16_t)start;
-    if (count < 2) return 0;
-    start = count / 2;
-    while (start > 0) {
-        --start;
-        if (bjson_object_sift_down(view, indices, start, count, profile) != 0) return -1;
-    }
-    end = count;
-    while (end > 1) {
-        uint16_t tmp = indices[0];
-        indices[0] = indices[end - 1];
-        indices[end - 1] = tmp;
-        --end;
-        if (bjson_object_sift_down(view, indices, 0, end, profile) != 0) return -1;
-    }
-    return 0;
-}
-
 static int bjson_text_value(const FlatJsonBinaryValue *view,
                             BJsonTextWriter *writer, unsigned depth,
                             FlatDblmBJsonProfile *profile) {
@@ -439,24 +344,20 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
     }
     case FLAT_JSON_BINARY_OBJECT: {
         uint64_t count, i;
-        uint16_t indices[FLAT_OBJ_MAX_KEYS];
-        int already_sorted = 0;
         if (profile) profile->objects++;
         if (flat_json_binary_object_count(view, &count) != 0 || count > FLAT_OBJ_MAX_KEYS)
             return -1;
-        phase_start = profile ? bjson_profile_now_ns() : 0;
-        if (bjson_object_is_sorted(view, count, &already_sorted) != 0) return -1;
-        if (already_sorted) {
-            for (i = 0; i < count; ++i) indices[i] = (uint16_t)i;
-        } else if (bjson_object_sort_indices(view, count, indices, profile) != 0) return -1;
         if (text_char(writer, '{') != 0) return -1;
-        if (profile) { profile->object_sort_ns += bjson_profile_now_ns() - phase_start; profile->object_members += count; }
+        if (profile) profile->object_members += count;
         for (i = 0; i < count; ++i) {
             const char *key;
             size_t key_length;
             FlatJsonBinaryValue child;
             phase_start = profile ? bjson_profile_now_ns() : 0;
-            if (flat_json_binary_object_at(view, indices[i], &key,
+            /* The FLJ1 encoder writes object members in canonical bytewise
+             * key order. The read path trusts that writer invariant and does
+             * not rescan/sort the directory. */
+            if (flat_json_binary_object_at(view, i, &key,
                                            &key_length, &child) != 0)
                 return -1;
             if (profile) profile->object_lookup_ns += bjson_profile_now_ns() - phase_start;

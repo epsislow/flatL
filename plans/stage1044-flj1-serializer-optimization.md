@@ -7,9 +7,9 @@ Optimize the `jsonFormat:1` FLJ1-to-JSON serializer without changing the FLJ1 on
 ## Changes
 
 1. Canonicalize object-member order during FLJ1 encoding. The encoder writes each object's directory in bytewise key order, moving the ordering work to the `set()`/encode path instead of repeating it on every `get()`.
-2. The direct serializer first checks whether an object's directory is already ordered. Newly written FLJ1 values take the linear check-and-iterate path. Older FLJ1 values with unsorted directories retain the previous heapsort fallback, preserving compatibility.
+2. Stage1045 supersedes the temporary compatibility fallback from this stage: FLJ1 v1 now requires canonical bytewise object-key order, and the direct serializer iterates the directory without checking or sorting it. No released FLJ1 data exists, so unsorted legacy representations are intentionally unsupported.
 3. String serialization now copies ordinary byte spans in bulk and emits escape sequences only for quote, backslash, LF, CR, and TAB. The exact escaping behavior, including the existing embedded-NUL behavior, is preserved.
-4. Extend DBLM test #239 to simulate a legacy unsorted FLJ1 object directory and verify that serialization still produces the canonical JSON result.
+4. Stage1045 updates DBLM test #239 to reject an unsorted FLJ1 object directory instead of sorting it as a legacy compatibility path.
 
 ## Validation performed in the build workspace
 

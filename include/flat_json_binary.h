@@ -52,10 +52,13 @@ typedef struct FlatJsonBinaryArrayIter {
 
 /* Opens and fully validates a FLJ1 document. No allocation or copy occurs. */
 int flat_json_binary_open(FlatJsonBinaryDoc *doc, const void *bytes, size_t length);
+/* Opens a trusted, internally generated FLJ1 value without a recursive scan.
+ * Accessors still enforce local bounds before exposing bytes or child views. */
+int flat_json_binary_open_fast(FlatJsonBinaryDoc *doc, const void *bytes, size_t length);
 void flat_json_binary_close(FlatJsonBinaryDoc *doc);
 int flat_json_binary_root(const FlatJsonBinaryDoc *doc, FlatJsonBinaryValue *out);
 
-/* Returns the type of a validated value. */
+/* Returns the type of an opened value after checking its local header. */
 int flat_json_binary_type(const FlatJsonBinaryValue *value, FlatJsonBinaryType *out);
 
 /* Scalar accessors. Return 0 on success and -1 for a type/argument mismatch. */
