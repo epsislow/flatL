@@ -121,21 +121,87 @@ static int dbsl_split_three(char *src,char **a,char **b,char **c){
 }
 static int dbsl_parse_uint(FlatNativeCtx *ctx,const char *expr,uint32_t *out){FlatValue v;double n;if(flat_native_parse_expr(ctx,expr,&v)!=0||v.tag!=VAL_NUMBER)return -1;n=flat_number_as_f64(&v);if(n<1||n>4294967295.0||n!=(double)(uint32_t)n)return -1;*out=(uint32_t)n;return 0;}
 static int dbsl_parse_index(FlatNativeCtx *ctx,const char *expr,int min,int *out){FlatValue v;double n;if(flat_native_parse_expr(ctx,expr,&v)!=0||v.tag!=VAL_NUMBER)return -1;n=flat_number_as_f64(&v);if(n<min||n>2147483647.0||n!=(double)(int)n)return -1;*out=(int)n;return 0;}
-int flat_native_dbsl_bind(FlatNativeCtx *ctx){char buf[8192],*a,*b,*c;uint32_t stmt;int index;FlatValue value;int rc;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbsl)return dbsl_fail(ctx,"dbsl.context");snprintf(buf,sizeof buf,"%s",ctx->inner);
- if(dbsl_split_three(buf,&a,&b,&c)||dbsl_parse_uint(ctx,a,&stmt)||dbsl_parse_index(ctx,b,1,&index)||flat_native_parse_expr(ctx,c,&value)!=0)return dbsl_fail(ctx,"dbsl.bind.args");
- rc=flat_dbsl_bind(ctx->dbsl,stmt,index,&value,ctx->pool,ctx->panic_detail,sizeof ctx->panic_detail);flat_native_parse_rhs_release(ctx,&value);if(rc){dbsl_capture_sqlite_error(ctx,dbsl_db_for_statement(ctx,stmt),ctx->panic_detail);return dbsl_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbsl.bind.failed");}*ctx->io_status=FLAT_IO_OK;return flat_value_set_bool(ctx->out,1);
+int flat_native_dbsl_bind(FlatNativeCtx *ctx) {
+    char buf[8192], *a, *b, *c;
+    uint32_t stmt;
+    int index;
+    FlatValue value;
+    int rc;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (dbsl_split_three(buf, &a, &b, &c) || dbsl_parse_uint(ctx, a, &stmt) ||
+        dbsl_parse_index(ctx, b, 1, &index) ||
+        flat_native_parse_expr(ctx, c, &value) != 0)
+        return dbsl_fail(ctx, "dbsl.bind.args");
+    rc = flat_dbsl_bind(ctx->dbsl, stmt, index, &value, ctx->pool,
+                        ctx->panic_detail, sizeof ctx->panic_detail);
+    flat_native_parse_rhs_release(ctx, &value);
+    if (rc) {
+        dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt),
+                                  ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                  : "dbsl.bind.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
 }
-int flat_native_dbsl_step(FlatNativeCtx *ctx){char arg[128];uint32_t stmt;int row;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbsl)return dbsl_fail(ctx,"dbsl.context");snprintf(arg,sizeof arg,"%s",ctx->inner);if(dbsl_parse_uint(ctx,flat_native_trim(arg),&stmt))return dbsl_fail(ctx,"dbsl.step.args");
- if(flat_dbsl_step(ctx->dbsl,stmt,&row,ctx->panic_detail,sizeof ctx->panic_detail)){dbsl_capture_sqlite_error(ctx,dbsl_db_for_statement(ctx,stmt),ctx->panic_detail);return dbsl_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbsl.step.failed");}*ctx->io_status=FLAT_IO_OK;return flat_value_set_bool(ctx->out,row);
+int flat_native_dbsl_step(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    int row;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.step.args");
+    if (flat_dbsl_step(ctx->dbsl, stmt, &row, ctx->panic_detail,
+                       sizeof ctx->panic_detail)) {
+        dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt),
+                                  ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                   : "dbsl.step.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, row);
 }
-int flat_native_dbsl_column(FlatNativeCtx *ctx){char buf[256],a[128],b[128];uint32_t stmt;int index;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbsl)return dbsl_fail(ctx,"dbsl.context");snprintf(buf,sizeof buf,"%s",ctx->inner);if(dbsl_split_two(buf,a,sizeof a,b,sizeof b)!=0)return dbsl_fail(ctx,"dbsl.column.args");
- if(dbsl_parse_uint(ctx,a,&stmt)||dbsl_parse_index(ctx,b,0,&index))return dbsl_fail(ctx,"dbsl.column.args");if(flat_dbsl_column(ctx->dbsl,stmt,index,ctx->out,ctx->pool,ctx->panic_detail,sizeof ctx->panic_detail)){dbsl_capture_sqlite_error(ctx,dbsl_db_for_statement(ctx,stmt),ctx->panic_detail);return dbsl_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbsl.column.failed");}*ctx->io_status=FLAT_IO_OK;return 0;
+int flat_native_dbsl_column(FlatNativeCtx *ctx) {
+    char buf[256], a[128], b[128];
+    uint32_t stmt;
+    int index;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (dbsl_split_two(buf, a, sizeof a, b, sizeof b) != 0)
+        return dbsl_fail(ctx, "dbsl.column.args");
+    if (dbsl_parse_uint(ctx, a, &stmt) || dbsl_parse_index(ctx, b, 0, &index))
+        return dbsl_fail(ctx, "dbsl.column.args");
+    if (flat_dbsl_column(ctx->dbsl, stmt, index, ctx->out, ctx->pool,
+                         ctx->panic_detail, sizeof ctx->panic_detail)) {
+        dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt),
+                                  ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                  : "dbsl.column.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
 }
-int flat_native_dbsl_finalize(FlatNativeCtx *ctx){char arg[128];uint32_t stmt;sqlite3 *db;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbsl)return dbsl_fail(ctx,"dbsl.context");snprintf(arg,sizeof arg,"%s",ctx->inner);if(dbsl_parse_uint(ctx,flat_native_trim(arg),&stmt))return dbsl_fail(ctx,"dbsl.finalize.args");
- db=dbsl_db_for_statement(ctx,stmt);
- if(flat_dbsl_finalize(ctx->dbsl,stmt,ctx->panic_detail,sizeof ctx->panic_detail)){dbsl_capture_sqlite_error(ctx,db,ctx->panic_detail);return dbsl_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbsl.finalize.failed");}*ctx->io_status=FLAT_IO_OK;return flat_value_set_bool(ctx->out,1);
+int flat_native_dbsl_finalize(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    sqlite3 *db;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.finalize.args");
+    db = dbsl_db_for_statement(ctx, stmt);
+    if (flat_dbsl_finalize(ctx->dbsl, stmt, ctx->panic_detail,
+                           sizeof ctx->panic_detail)) {
+        dbsl_capture_sqlite_error(ctx, db, ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                  : "dbsl.finalize.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
 }

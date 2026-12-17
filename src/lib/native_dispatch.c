@@ -336,9 +336,10 @@ int flat_native_invoke(uint16_t id, FlatNativeCtx *ctx) {
      * and wait for every other DBLM native call to leave before aborting. */
     if (module[0] && strcmp(module, "dblm") == 0 && (id != FLAT_NATIVE_DBLM_MAP_GROW && id != FLAT_NATIVE_DBLM_RESIZE_STATE && id != FLAT_NATIVE_DBLM_WAIT_RESIZE)) {
         if (flat_dblm_native_enter(err, sizeof err) != 0) {
+            const char *msg = err[0] ? err : "dblm.resize.force.started";
             if (ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
-            snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s",
-                     err[0] ? err : "dblm.resize.force.started");
+            snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%.*s",
+                     (int)(sizeof ctx->panic_detail - 1u), msg);
             if (gated) (void)flat_native_module_gate_leave(module);
             return -1;
         }

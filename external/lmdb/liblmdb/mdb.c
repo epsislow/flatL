@@ -6584,6 +6584,8 @@ mdb_env_close_active(MDB_env *env, int excl)
 {
 	int i;
 
+	(void)excl;
+
 	if (!(env->me_flags & MDB_ENV_ACTIVE))
 		return;
 
