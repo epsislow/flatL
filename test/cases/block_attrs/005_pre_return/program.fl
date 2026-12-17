@@ -1,0 +1,9 @@
+@call:pre("return") #beforeReturn
+#main
+  io.outln('before')
+  return
+  io.outln('unreachable')
+
+#beforeReturn
+  io.outln('PRE-RETURN')
+  return

@@ -1,0 +1,13 @@
+@call:pre("io.outln('target')") #beforeTarget
+@call:post("io.outln('target')") #afterTarget
+#main
+  io.outln('target')
+  OK
+
+#beforeTarget
+  io.outln('PRE')
+  return
+
+#afterTarget
+  io.outln('POST')
+  return

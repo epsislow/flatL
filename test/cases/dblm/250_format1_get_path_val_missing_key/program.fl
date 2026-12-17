@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('val-missing-key', {jsonFormat: 1})
+  dblm.getPathVal(db, 'missing', '$.value')
+  OK

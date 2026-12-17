@@ -1,0 +1,19 @@
+use native math with m
+
+#main
+  i = 0
+  loop('#step')
+  io.outln('after')
+  OK
+
+#step
+  io.outln(i)
+  i == 2
+  return
+  m.calc('i + 1') -> i
+  next
+  io.outln('unreachable-tail')
+
+#or.#step.2
+  m.calc('i + 1') -> i
+  next

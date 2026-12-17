@@ -1,0 +1,46 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('val-index-maintenance', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {profile: {email: 'a@example.test'}, tags: ['blue', 'green'], score: 10})
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  dblm.indexDefine(db, 'by_score', 'score')
+  dblm.indexBuild(db, 'by_score')
+
+  old_email = dblm.indexLookup(db, 'by_email', 'a@example.test')
+  list.len(old_email) == 1
+  old_blue = dblm.indexLookup(db, 'by_tag', 'blue')
+  list.len(old_blue) == 1
+
+  # Full-value replacement must update every affected index.
+  dblm.setVal(db, 'user/1', {profile: {email: 'b@example.test'}, tags: ['green', 'gold'], score: 20})
+  list.len(dblm.indexLookup(db, 'by_email', 'a@example.test')) == 0
+  new_email = dblm.indexLookup(db, 'by_email', 'b@example.test')
+  list.len(new_email) == 1
+  list.get(new_email, 0) == 'user/1'
+  list.len(dblm.indexLookup(db, 'by_tag', 'blue')) == 0
+  list.len(dblm.indexLookup(db, 'by_tag', 'gold')) == 1
+  list.len(dblm.indexLookup(db, 'by_score', 10)) == 0
+  list.len(dblm.indexLookup(db, 'by_score', 20)) == 1
+
+  # Path-value updates must keep the same indexes synchronized.
+  dblm.setPathVal(db, 'user/1', '$.profile.email', 'c@example.test')
+  dblm.setPathVal(db, 'user/1', '$.score', 30)
+  list.len(dblm.indexLookup(db, 'by_email', 'b@example.test')) == 0
+  list.len(dblm.indexLookup(db, 'by_email', 'c@example.test')) == 1
+  list.len(dblm.indexLookup(db, 'by_score', 20)) == 0
+  list.len(dblm.indexLookup(db, 'by_score', 30)) == 1
+
+  email_check = dblm.indexCheck(db, 'by_email')
+  email_check.valid == true
+  tag_check = dblm.indexCheck(db, 'by_tag')
+  tag_check.valid == true
+  score_check = dblm.indexCheck(db, 'by_score')
+  score_check.valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-val-index-maintenance-ok')
+  OK

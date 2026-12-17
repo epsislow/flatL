@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('val-format-guard-set-path', {jsonFormat: 0})
+  dblm.set(db, 'item', '{"value":1}')
+  dblm.setPathVal(db, 'item', '$.value', 2)
+  OK

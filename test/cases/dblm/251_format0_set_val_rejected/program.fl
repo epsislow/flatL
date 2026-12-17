@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('val-format-guard-set', {jsonFormat: 0})
+  dblm.setVal(db, 'item', {value: 1})
+  OK

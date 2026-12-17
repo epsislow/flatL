@@ -1,0 +1,13 @@
+use native math with m
+
+#main
+  i = 0
+  while("i < 3", '#step')
+  io.outln('done')
+  OK
+
+#step
+  io.outln(i)
+  m.calc('i + 1') -> i
+  next
+  io.outln('unreachable-tail')

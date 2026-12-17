@@ -1,0 +1,19 @@
+use native dblm
+#main
+  db = dblm.open('val-path-types', {jsonFormat: 1})
+  dblm.setVal(db, 'doc', {nil: null, yes: true, count: 17, ratio: 2.5, text: 'București', items: [null, false, 23, 'four', {city: 'London'}], 'display name': 'FlatL'})
+  dblm.getPathVal(db, 'doc', '$') != null
+  dblm.getPathVal(db, 'doc', '$.nil') == null
+  dblm.getPathVal(db, 'doc', '$.yes') == true
+  dblm.getPathVal(db, 'doc', '$.count') == 17
+  dblm.getPathVal(db, 'doc', '$.ratio') == 2.5
+  dblm.getPathVal(db, 'doc', '$.text') == 'București'
+  dblm.getPathVal(db, 'doc', '$.items[0]') == null
+  dblm.getPathVal(db, 'doc', '$.items[1]') == false
+  dblm.getPathVal(db, 'doc', '$.items[2]') == 23
+  dblm.getPathVal(db, 'doc', '$.items[3]') == 'four'
+  dblm.getPathVal(db, 'doc', '$.items[4].city') == 'London'
+  dblm.getPathVal(db, 'doc', '$."display name"') == 'FlatL'
+  dblm.close(db)
+  io.outln('dblm-format1-get-path-val-types-ok')
+  OK

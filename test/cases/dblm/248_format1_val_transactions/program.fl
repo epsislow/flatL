@@ -1,0 +1,28 @@
+use native dblm
+#main
+  db = dblm.open('val-transactions', {jsonFormat: 1})
+  dblm.setVal(db, 'item', {profile: {city: 'London'}, count: 1})
+  tx_abort = dblm.begin(db, 'write')
+  dblm.setVal(tx_abort, 'new', {created: true})
+  dblm.setPathVal(tx_abort, 'item', '$.profile.city', 'Paris')
+  dblm.getVal(tx_abort, 'new').created == true
+  dblm.getPathVal(tx_abort, 'item', '$.profile.city') == 'Paris'
+  dblm.abort(tx_abort)
+  dblm.get(db, 'new') == null
+  dblm.getPathVal(db, 'item', '$.profile.city') == 'London'
+  tx_commit = dblm.begin(db, 'write')
+  dblm.setVal(tx_commit, 'new', {created: true})
+  dblm.setPathVal(tx_commit, 'item', '$.count', 2)
+  dblm.commit(tx_commit)
+  dblm.getVal(db, 'new').created == true
+  dblm.getPathVal(db, 'item', '$.count') == 2
+  read_tx = dblm.begin(db, 'read')
+  write_tx = dblm.begin(db, 'write')
+  dblm.setPathVal(write_tx, 'item', '$.profile.city', 'Bucharest')
+  dblm.commit(write_tx)
+  dblm.getPathVal(read_tx, 'item', '$.profile.city') == 'London'
+  dblm.commit(read_tx)
+  dblm.getPathVal(db, 'item', '$.profile.city') == 'Bucharest'
+  dblm.close(db)
+  io.outln('dblm-format1-val-transactions-ok')
+  OK

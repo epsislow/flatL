@@ -1,0 +1,28 @@
+use native math with m
+@call:post("io.outln") #hook
+
+#main
+  io.outln('outer')
+  i = 0
+  while("i < 1", '#:')
+    io.outln('while-inner')
+    m.calc('i + 1') -> i
+    next
+  j = 0
+  dowhile("j < 1", '#:')
+    io.outln('dowhile-inner')
+    m.calc('j + 1') -> j
+    next
+  k = 0
+  loop('#:')
+    io.outln('loop-inner')
+    m.calc('k + 1') -> k
+    k == 1
+    return
+    next
+  io.outln('done')
+  OK
+
+#hook
+  io.outln('HOOK')
+  return

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 245
+desc = "DBLM setVal/getVal round-trip JSON categories, nested containers, UTF-8 and scalar roots"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-val-types-ok"

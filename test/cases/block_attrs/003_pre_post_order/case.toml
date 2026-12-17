@@ -1,0 +1,7 @@
+suite = "block_attrs"
+id = 3
+desc = "@call pre and post hooks execute in order around the matching instruction"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/out.fb {case}/program.fl && out=$({root}/bin/flvm {tmp}/out.fb); expected=$(printf 'PRE\\ntarget\\nPOST'); test \"$out\" = \"$expected\""
+expect_exit = 0

@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 247
+desc = "DBLM setPathVal replaces values, creates final properties, mutates arrays and replaces root"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-set-path-val-mutations-ok"

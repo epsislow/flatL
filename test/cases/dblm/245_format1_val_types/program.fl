@@ -1,0 +1,39 @@
+use native dblm
+#main
+  db = dblm.open('val-types', {jsonFormat: 1})
+  doc = {nil: null, yes: true, no: false, integer: -42, positive: 9007199254740991, decimal: 12.5, text: 'Hello 🌍', empty: '', items: [null, false, 0, 'x', {nested: 'value'}], object: {empty: {}, array: [], flag: true}}
+  dblm.setVal(db, 'object', doc)
+  got = dblm.getVal(db, 'object')
+  got.nil == null
+  got.yes == true
+  got.no == false
+  got.integer == -42
+  got.positive == 9007199254740991
+  got.decimal == 12.5
+  got.text == 'Hello 🌍'
+  got.empty == ''
+  got.items[0] == null
+  got.items[1] == false
+  got.items[2] == 0
+  got.items[3] == 'x'
+  got.items[4].nested == 'value'
+  got.object.empty != null
+  got.object.array != null
+  got.object.flag == true
+  dblm.setVal(db, 'root-array', ['a', 7, null, {ok: true}])
+  arr = dblm.getVal(db, 'root-array')
+  arr[0] == 'a'
+  arr[1] == 7
+  arr[2] == null
+  arr[3].ok == true
+  dblm.setVal(db, 'root-number', -123.75)
+  dblm.getVal(db, 'root-number') == -123.75
+  dblm.setVal(db, 'root-string', 'root text')
+  dblm.getVal(db, 'root-string') == 'root text'
+  dblm.setVal(db, 'root-bool', false)
+  dblm.getVal(db, 'root-bool') == false
+  dblm.setVal(db, 'root-null', null)
+  dblm.getVal(db, 'root-null') == null
+  dblm.close(db)
+  io.outln('dblm-format1-val-types-ok')
+  OK

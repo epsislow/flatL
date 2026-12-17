@@ -1,0 +1,9 @@
+#main
+  i = 0
+  dowhile("i < 5", '#step')
+  io.outln('after')
+  OK
+
+#step
+  io.outln('body')
+  return

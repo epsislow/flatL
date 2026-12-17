@@ -1,0 +1,17 @@
+suite = "loop"
+id = 2
+desc = "next skips the rest of a loop body and return exits the loop"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+
+[env]
+FLAT_NATIVE_PATH = "{root}/bin"
+stdout_contains = "0"
+stdout_contains_2 = "1"
+stdout_contains_3 = "2"
+stdout_contains_4 = "after"
+stdout_must_not_contain = "unreachable-tail"

@@ -1,0 +1,5 @@
+use native dblm
+#main
+  db = dblm.open('val-format-guard-get', {jsonFormat: 0})
+  dblm.getVal(db, 'item')
+  OK

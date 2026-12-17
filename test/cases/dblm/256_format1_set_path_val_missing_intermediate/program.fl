@@ -1,0 +1,6 @@
+use native dblm
+#main
+  db = dblm.open('val-path-missing-intermediate', {jsonFormat: 1})
+  dblm.setVal(db, 'item', {present: true})
+  dblm.setPathVal(db, 'item', '$.missing.deep', 1)
+  OK
