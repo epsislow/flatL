@@ -92,6 +92,7 @@ static int flj1_validate_node(const uint8_t *bytes, size_t total,
             uint64_t child_offset = flj1_read_u64(entry + 16);
             uint64_t child_length = flj1_read_u64(entry + 24);
             uint64_t key_end, child_end;
+
             if (flj1_read_u32(entry + 12) != 0 || key_length == 0 ||
                 key_length > FLJ1_MAX_OBJECT_KEY_LENGTH ||
                 !flj1_range_ok(total, key_offset, key_length) ||
@@ -171,36 +172,6 @@ static int flj1_value_type_raw(const FlatJsonBinaryValue *value) {
     case FLJ1_NODE_ARRAY: return FLAT_JSON_BINARY_ARRAY;
     default: return -1;
     }
-}
-
-int flat_json_binary_open_fast(FlatJsonBinaryDoc *doc, const void *input, size_t length) {
-    const uint8_t *bytes = (const uint8_t *)input;
-    uint64_t total, root, node_length;
-    const uint8_t *node;
-    if (!doc) return -1;
-    memset(doc, 0, sizeof(*doc));
-    if (!bytes || length < FLJ1_HEADER_SIZE + FLJ1_NODE_HEADER_SIZE ||
-        memcmp(bytes, "FLJ1", 4) != 0 ||
-        flj1_read_u16(bytes + 4) != 1 ||
-        flj1_read_u16(bytes + 6) != 0 ||
-        flj1_read_u64(bytes + 24) != 0)
-        return -1;
-    total = flj1_read_u64(bytes + 8);
-    root = flj1_read_u64(bytes + 16);
-    if (total != (uint64_t)length || root != FLJ1_HEADER_SIZE ||
-        !flj1_range_ok(length, root, FLJ1_NODE_HEADER_SIZE))
-        return -1;
-    node_length = total - root;
-    node = bytes + (size_t)root;
-    if (node[1] != 0 || flj1_read_u16(node + 2) != 0 ||
-        flj1_read_u64(node + 4) != node_length - FLJ1_NODE_HEADER_SIZE ||
-        node[0] > FLJ1_NODE_ARRAY)
-        return -1;
-    doc->bytes = bytes;
-    doc->length = length;
-    doc->root_offset = root;
-    doc->opened = 1;
-    return 0;
 }
 
 int flat_json_binary_open(FlatJsonBinaryDoc *doc, const void *input, size_t length) {
@@ -298,14 +269,6 @@ static int flj1_container_count(const FlatJsonBinaryValue *value,
     payload = value->length - FLJ1_NODE_HEADER_SIZE;
     if (payload < 8) return -1;
     *out_count = flj1_read_u64(node + FLJ1_NODE_HEADER_SIZE);
-    if (expected_type == FLJ1_NODE_OBJECT) {
-        if (*out_count > FLJ1_MAX_OBJECT_KEYS ||
-            *out_count > (payload - 8) / FLJ1_OBJECT_ENTRY_SIZE)
-            return -1;
-    } else if (*out_count > FLJ1_MAX_ARRAY_ITEMS ||
-               *out_count > (payload - 8) / FLJ1_ARRAY_ENTRY_SIZE) {
-        return -1;
-    }
     return 0;
 }
 
@@ -323,7 +286,6 @@ int flat_json_binary_object_at(const FlatJsonBinaryValue *value, uint64_t index,
     const uint8_t *node, *entry;
     uint64_t count, key_offset, child_offset, child_length;
     uint32_t key_length;
-    uint64_t node_end, directory_end, key_end, child_end;
     if (!out_key || !out_key_length || !out_value ||
         flat_json_binary_object_count(value, &count) != 0 || index >= count)
         return -1;
@@ -334,21 +296,6 @@ int flat_json_binary_object_at(const FlatJsonBinaryValue *value, uint64_t index,
     key_length = flj1_read_u32(entry + 8);
     child_offset = flj1_read_u64(entry + 16);
     child_length = flj1_read_u64(entry + 24);
-    node_end = value->offset + value->length;
-    directory_end = value->offset + FLJ1_NODE_HEADER_SIZE + 8 +
-                    count * FLJ1_OBJECT_ENTRY_SIZE;
-    if (key_length == 0 || key_length > FLJ1_MAX_OBJECT_KEY_LENGTH ||
-        flj1_read_u32(entry + 12) != 0 ||
-        key_offset < directory_end || key_offset > UINT64_MAX - key_length ||
-        (key_end = key_offset + key_length) > node_end ||
-        child_offset < key_end || child_offset < directory_end ||
-        child_offset > UINT64_MAX - child_length ||
-        (child_end = child_offset + child_length) > node_end ||
-        child_length < FLJ1_NODE_HEADER_SIZE ||
-        !flj1_range_ok(value->doc->length, key_offset, key_length) ||
-        !flj1_range_ok(value->doc->length, child_offset, child_length) ||
-        memchr(value->doc->bytes + (size_t)key_offset, 0, key_length) != NULL)
-        return -1;
     *out_key = (const char *)(value->doc->bytes + (size_t)key_offset);
     *out_key_length = (size_t)key_length;
     out_value->doc = value->doc;
@@ -383,26 +330,16 @@ int flat_json_binary_object_get(const FlatJsonBinaryValue *value,
 int flat_json_binary_array_get(const FlatJsonBinaryValue *value, uint64_t index,
                                FlatJsonBinaryValue *out_value) {
     const uint8_t *node, *entry;
-    uint64_t count, child_offset, child_length, directory_end, node_end;
+    uint64_t count;
     if (!out_value || flat_json_binary_array_count(value, &count) != 0 ||
         index >= count)
         return -1;
     node = value->doc->bytes + (size_t)value->offset;
     entry = node + FLJ1_NODE_HEADER_SIZE + 8 +
             (size_t)index * FLJ1_ARRAY_ENTRY_SIZE;
-    child_offset = flj1_read_u64(entry);
-    child_length = flj1_read_u64(entry + 8);
-    directory_end = value->offset + FLJ1_NODE_HEADER_SIZE + 8 +
-                    count * FLJ1_ARRAY_ENTRY_SIZE;
-    node_end = value->offset + value->length;
-    if (child_offset < directory_end || child_length < FLJ1_NODE_HEADER_SIZE ||
-        child_offset > UINT64_MAX - child_length ||
-        child_offset + child_length > node_end ||
-        !flj1_range_ok(value->doc->length, child_offset, child_length))
-        return -1;
     out_value->doc = value->doc;
-    out_value->offset = child_offset;
-    out_value->length = child_length;
+    out_value->offset = flj1_read_u64(entry);
+    out_value->length = flj1_read_u64(entry + 8);
     return 0;
 }
 

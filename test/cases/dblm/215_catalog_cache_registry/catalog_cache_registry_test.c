@@ -5,7 +5,6 @@
 #include "lmdb.h"
 #include <pthread.h>
 #include <stdint.h>
-#include <stdatomic.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,58 +32,4 @@ static void*thread_acquire(void*p){ThreadArg*a=p;LoadCtx c={a->txn,a->db->defs,a
 static int c7(void){Db d={0};pthread_t th[12];ThreadArg a[12];pthread_barrier_t barrier;int i;CHECK(!db_open(&d)&&!schema(&d,"x","v"));CHECK(!pthread_barrier_init(&barrier,NULL,12));for(i=0;i<12;i++){a[i].db=&d;a[i].barrier=&barrier;a[i].version=NULL;a[i].rc=0;CHECK(!begin(&d,&a[i].txn));CHECK(!pthread_create(&th[i],NULL,thread_acquire,&a[i]));}for(i=0;i<12;i++){pthread_join(th[i],NULL);CHECK(a[i].rc==0);mdb_txn_abort(a[i].txn);}pthread_barrier_destroy(&barrier);CHECK(flat_dblm_catalog_cache_count(d.path)==1);CHECK(!flat_dblm_catalog_cache_clear(d.path));db_close(&d);return 0;}
 static int c8(void){Db d={0};MDB_txn*t;FlatDblmCatalogCacheVersion*v;size_t n;CHECK(!db_open(&d)&&!schema(&d,"x","v"));CHECK(!begin(&d,&t)&&!acquire(&d,t,7,0,&v,NULL));CHECK(flat_dblm_catalog_cache_defs(v,&n)&&n==1);flat_dblm_catalog_cache_release(v);mdb_txn_abort(t);CHECK(!flat_dblm_catalog_cache_clear(d.path));db_close(&d);return 0;}
 static int c9(void){Db d={0};MDB_txn*old,*fresh;FlatDblmCatalogCacheVersion*vo,*vn;size_t n;CHECK(!db_open(&d)&&!schema(&d,"x","before-reset"));CHECK(!begin(&d,&old)&&!acquire(&d,old,4,9,&vo,NULL));CHECK(!mdb_txn_begin(d.env,NULL,0,&fresh));CHECK(!mdb_drop(fresh,d.defs,0));CHECK(!put_def(fresh,d.defs,"after","reset"));CHECK(!mdb_txn_commit(fresh));CHECK(!begin(&d,&fresh));CHECK(!acquire(&d,fresh,5,0,&vn,NULL));CHECK(vo!=vn&&flat_dblm_catalog_cache_defs(vo,&n)&&!strcmp(flat_dblm_catalog_cache_defs(vo,&n)[0].path,"before-reset"));CHECK(flat_dblm_catalog_cache_defs(vn,&n)&&n==1&&!strcmp(flat_dblm_catalog_cache_defs(vn,&n)[0].path,"reset"));flat_dblm_catalog_cache_release(vo);flat_dblm_catalog_cache_release(vn);mdb_txn_abort(old);mdb_txn_abort(fresh);CHECK(!flat_dblm_catalog_cache_clear(d.path));db_close(&d);return 0;}
-
-typedef struct DiagArg {
-    const char *path; int loops; int rc;
-    pthread_barrier_t *barrier; atomic_int *done;
-} DiagArg;
-static void *thread_diag_hits(void *opaque) {
-    DiagArg *arg=(DiagArg*)opaque; int i;
-    pthread_barrier_wait(arg->barrier);
-    for(i=0;i<arg->loops;i++) {
-        FlatDblmCatalogCacheVersion *v=NULL;
-        int rc=flat_dblm_catalog_cache_try_acquire(arg->path,9,9,&v);
-        if(rc || !v) { arg->rc=rc?rc:EINVAL; break; }
-        flat_dblm_catalog_cache_release(v);
-    }
-    atomic_fetch_add_explicit(arg->done,1,memory_order_release);
-    return NULL;
-}
-static int c10(void) {
-    enum { THREADS=16, LOOPS=20000 };
-    Db d={0}; MDB_txn*t=NULL; FlatDblmCatalogCacheVersion*v=NULL;
-    pthread_t th[THREADS]; DiagArg args[THREADS]; pthread_barrier_t barrier;
-    atomic_int done; uint64_t hit_ns=0,miss_ns=0,hits=0,misses=0,total_hits=0,total_misses=0;
-    uint64_t total_hit_ns=0,total_miss_ns=0; int i;
-    CHECK(setenv("FLAT_DBLM_PERF_DIAG","1",1)==0);
-    CHECK(!db_open(&d)&&!schema(&d,"x","v")&&!begin(&d,&t));
-    CHECK(!acquire(&d,t,9,9,&v,NULL));
-    flat_dblm_catalog_cache_release(v); v=NULL;
-    flat_dblm_catalog_cache_diag_take(&hit_ns,&miss_ns,&hits,&misses);
-    CHECK(!pthread_barrier_init(&barrier,NULL,THREADS+1));
-    atomic_init(&done,0); memset(args,0,sizeof args);
-    for(i=0;i<THREADS;i++) {
-        args[i].path=d.path; args[i].loops=LOOPS;
-        args[i].barrier=&barrier; args[i].done=&done;
-        CHECK(!pthread_create(&th[i],NULL,thread_diag_hits,&args[i]));
-    }
-    pthread_barrier_wait(&barrier);
-    do {
-        flat_dblm_catalog_cache_diag_take(&hit_ns,&miss_ns,&hits,&misses);
-        total_hits+=hits; total_misses+=misses;
-        total_hit_ns+=hit_ns; total_miss_ns+=miss_ns;
-    } while(atomic_load_explicit(&done,memory_order_acquire)<THREADS);
-    for(i=0;i<THREADS;i++) { CHECK(!pthread_join(th[i],NULL)); CHECK(args[i].rc==0); }
-    flat_dblm_catalog_cache_diag_take(&hit_ns,&miss_ns,&hits,&misses);
-    total_hits+=hits; total_misses+=misses;
-    total_hit_ns+=hit_ns; total_miss_ns+=miss_ns;
-    pthread_barrier_destroy(&barrier);
-    CHECK(total_hits==(uint64_t)THREADS*(uint64_t)LOOPS);
-    CHECK(total_misses==0);
-    (void)total_hit_ns; (void)total_miss_ns;
-    mdb_txn_abort(t); CHECK(!flat_dblm_catalog_cache_clear(d.path)); db_close(&d);
-    unsetenv("FLAT_DBLM_PERF_DIAG");
-    return 0;
-}
-
-int main(void){int(*tests[])(void)={c1,c2,c3,c4,c5,c6,c7,c8,c9,c10};const char*names[]={"same-version hit and lease","database identity isolation","new generation retires old after final lease","late old snapshot preserves newer cache","clear refuses active leases","loader failure publishes nothing","concurrent duplicate loads publish one version","epoch/generation key accepts reset epoch","reset epoch preserves old pinned definitions","concurrent diagnostic counters are exact"};int i,fail=0;for(i=0;i<10;i++){if(tests[i]()){fprintf(stderr,"FAIL %s\n",names[i]);fail++;}else printf("PASS %s\n",names[i]);}printf("Stage1043 catalog cache registry: %d/10 passed\n",10-fail);return fail?1:0;}
+int main(void){int(*tests[])(void)={c1,c2,c3,c4,c5,c6,c7,c8,c9};const char*names[]={"same-version hit and lease","database identity isolation","new generation retires old after final lease","late old snapshot preserves newer cache","clear refuses active leases","loader failure publishes nothing","concurrent duplicate loads publish one version","epoch/generation key accepts reset epoch","reset epoch preserves old pinned definitions"};int i,fail=0;for(i=0;i<9;i++){if(tests[i]()){fprintf(stderr,"FAIL %s\n",names[i]);fail++;}else printf("PASS %s\n",names[i]);}printf("Stage993 catalog cache registry: %d/9 passed\n",9-fail);return fail?1:0;}

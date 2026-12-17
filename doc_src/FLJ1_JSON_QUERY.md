@@ -15,20 +15,6 @@ JSON are rejected by `dblm.set()` for this format. The selected format is
 persisted in the LMDB environment and cannot be changed by reopening the same
 environment with another format.
 
-`jsonFormat: 2` is currently a reserved format identifier. `dblm.open()` accepts
-and persists it so the environment has a stable format selection, but no
-format-2 value codec or object-definition storage API is implemented. In
-particular, `dblm.set()` rejects writes with
-`dblm.set.json_format_unsupported`. The intended future direction is
-schema-based object storage that reuses compiled FlatL `<schemas>` definitions
-through a separate API (`dblm.addObjDef`, `dblm.setObj`, `dblm.getObj`, and
-`dblm.delObj`); these APIs are design intent only and are not currently
-available. `dblm.addObjDef(db, definitionName, "<schema-name>")` is intended
-to resolve an already compiled schema by its `<schema-name>` reference and
-persist the definition metadata in DBLM, rather than parse a schema body. The
-intended key convention is that the first key segment identifies the registered
-DBLM object definition; this is design intent and is not enforced yet.
-
 ## Direct query evaluation
 
 For format 1, DBLM's shared JSON_QUERY evaluator opens and validates an FLJ1
