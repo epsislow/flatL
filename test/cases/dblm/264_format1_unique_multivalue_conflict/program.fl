@@ -1,0 +1,24 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-unique-multivalue-conflict', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {tags: ['shared', 'shared', 'one']})
+  dblm.setVal(db, 'user/2', {tags: ['two']})
+  dblm.indexDefine(db, 'by_unique_tag', 'tags', true)
+  dblm.indexBuild(db, 'by_unique_tag')
+
+  # Repeated values in one document are deduplicated and are valid for a
+  # unique index; the posting is still associated with exactly one record.
+  shared = dblm.indexLookup(db, 'by_unique_tag', 'shared')
+  list.len(shared) == 1
+  list.get(shared, 0) == 'user/1'
+  check = dblm.indexCheck(db, 'by_unique_tag')
+  check.valid == true
+  check.expectedEntries == 3
+  check.actualEntries == 3
+
+  # The same value cannot be introduced into another record, even when the
+  # update is an array-element mutation rather than a full setVal replacement.
+  dblm.setPathVal(db, 'user/2', '$.tags[>]', 'shared')
+  OK
