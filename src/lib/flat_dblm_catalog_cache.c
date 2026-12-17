@@ -26,6 +26,9 @@ static uint64_t catalog_cache_now_ns(void) {
 #endif
 }
 
+static FlatMutex g_catalog_cache_mutex = FLAT_MUTEX_INITIALIZER;
+static FlatDblmCatalogCacheVersion *g_catalog_cache_versions;
+
 static uint64_t g_diag_registry_hit_ns;
 static uint64_t g_diag_registry_miss_ns;
 static uint64_t g_diag_hits;
@@ -35,6 +38,7 @@ void flat_dblm_catalog_cache_diag_take(uint64_t *registry_hit_ns,
                                        uint64_t *registry_miss_ns,
                                        uint64_t *hits,
                                        uint64_t *misses) {
+    (void)flat_mutex_lock(&g_catalog_cache_mutex);
     if (registry_hit_ns) *registry_hit_ns = g_diag_registry_hit_ns;
     if (registry_miss_ns) *registry_miss_ns = g_diag_registry_miss_ns;
     if (hits) *hits = g_diag_hits;
@@ -43,6 +47,7 @@ void flat_dblm_catalog_cache_diag_take(uint64_t *registry_hit_ns,
     g_diag_registry_miss_ns = 0;
     g_diag_hits = 0;
     g_diag_misses = 0;
+    (void)flat_mutex_unlock(&g_catalog_cache_mutex);
 }
 
 struct FlatDblmCatalogCacheVersion {
@@ -55,9 +60,6 @@ struct FlatDblmCatalogCacheVersion {
     FlatDblmIndexDef *defs;
     struct FlatDblmCatalogCacheVersion *next;
 };
-
-static FlatMutex g_catalog_cache_mutex = FLAT_MUTEX_INITIALIZER;
-static FlatDblmCatalogCacheVersion *g_catalog_cache_versions;
 
 static int version_is_newer(uint64_t a_epoch, uint64_t a_generation,
                             uint64_t b_epoch, uint64_t b_generation) {
@@ -103,8 +105,10 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
             (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             if (catalog_cache_diag_enabled()) {
                 uint64_t ended = catalog_cache_now_ns();
+                (void)flat_mutex_lock(&g_catalog_cache_mutex);
                 g_diag_hits++;
                 if (ended >= started) g_diag_registry_hit_ns += ended - started;
+                (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             }
             *out_version = version;
             return 0;
@@ -112,7 +116,11 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
         (void)flat_mutex_unlock(&g_catalog_cache_mutex);
     }
 
-    if (catalog_cache_diag_enabled()) g_diag_misses++;
+    if (catalog_cache_diag_enabled()) {
+        (void)flat_mutex_lock(&g_catalog_cache_mutex);
+        g_diag_misses++;
+        (void)flat_mutex_unlock(&g_catalog_cache_mutex);
+    }
 
     /* Catalog cursor scan and decode deliberately happen outside the mutex. */
     rc = loader(context, &defs, &count);
@@ -138,8 +146,10 @@ int flat_dblm_catalog_cache_acquire(const char *identity,
             (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             if (catalog_cache_diag_enabled()) {
                 uint64_t ended = catalog_cache_now_ns();
+                (void)flat_mutex_lock(&g_catalog_cache_mutex);
                 g_diag_hits++;
                 if (ended >= started) g_diag_registry_hit_ns += ended - started;
+                (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             }
             version_free(fresh);
             *out_version = version;
@@ -202,8 +212,10 @@ int flat_dblm_catalog_cache_try_acquire(const char *identity,
             (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             if (catalog_cache_diag_enabled()) {
                 uint64_t ended = catalog_cache_now_ns();
+                (void)flat_mutex_lock(&g_catalog_cache_mutex);
                 g_diag_hits++;
                 if (ended >= started) g_diag_registry_hit_ns += ended - started;
+                (void)flat_mutex_unlock(&g_catalog_cache_mutex);
             }
             *out_version = version;
             return 0;

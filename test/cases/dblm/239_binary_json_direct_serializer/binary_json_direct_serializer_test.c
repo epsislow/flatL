@@ -11,15 +11,58 @@ static int fail(const char *where, const char *input) {
     return 1;
 }
 
+static int check_canonical_order(const FlatJsonBinaryValue *view,
+                                 unsigned depth) {
+    FlatJsonBinaryType type;
+    if (!view || depth > 128 || flat_json_binary_type(view, &type) != 0)
+        return -1;
+    if (type == FLAT_JSON_BINARY_OBJECT) {
+        uint64_t count, i;
+        const char *previous = NULL;
+        size_t previous_length = 0;
+        if (flat_json_binary_object_count(view, &count) != 0) return -1;
+        for (i = 0; i < count; ++i) {
+            const char *key;
+            size_t key_length;
+            FlatJsonBinaryValue child;
+            if (flat_json_binary_object_at(view, i, &key, &key_length,
+                                           &child) != 0)
+                return -1;
+            if (previous) {
+                size_t common = previous_length < key_length
+                    ? previous_length : key_length;
+                int cmp = common ? memcmp(previous, key, common) : 0;
+                if (cmp > 0 || (cmp == 0 && previous_length >= key_length))
+                    return -1;
+            }
+            if (check_canonical_order(&child, depth + 1) != 0) return -1;
+            previous = key;
+            previous_length = key_length;
+        }
+    } else if (type == FLAT_JSON_BINARY_ARRAY) {
+        uint64_t count, i;
+        if (flat_json_binary_array_count(view, &count) != 0) return -1;
+        for (i = 0; i < count; ++i) {
+            FlatJsonBinaryValue child;
+            if (flat_json_binary_array_get(view, i, &child) != 0 ||
+                check_canonical_order(&child, depth + 1) != 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
 static int check_one(const char *json) {
     FlatStringPool *sp = flat_pool_create();
     FlatStringPool *decoded_sp = flat_pool_create();
     FlatCollectionPool *cp = flat_coll_create();
     FlatCollectionPool *decoded_cp = flat_coll_create();
     FlatValue source, decoded;
-    uint8_t *encoded = NULL;
-    size_t encoded_length = 0, output_length = 0;
+    uint8_t *encoded = NULL, *roundtrip_encoded = NULL;
+    size_t encoded_length = 0, roundtrip_length = 0;
+    size_t output_length = 0, profiled_length = 0;
     char *expected = NULL, *actual = NULL;
+    FlatDblmBJsonProfile profile;
     FlatJsonBinaryDoc doc;
     FlatJsonBinaryValue root;
     int rc = 1;
@@ -30,10 +73,19 @@ static int check_one(const char *json) {
         goto done;
     if (flat_dblm_bjson_encode(&source, sp, cp, &encoded, &encoded_length) != 0)
         goto done;
-    if (flat_json_binary_open(&doc, encoded, encoded_length) != 0 ||
-        flat_json_binary_root(&doc, &root) != 0)
+    if (flat_json_binary_open_fast(&doc, encoded, encoded_length) != 0 ||
+        flat_json_binary_root(&doc, &root) != 0 ||
+        check_canonical_order(&root, 0) != 0)
         goto done;
     if (flat_dblm_bjson_decode_view(&root, decoded_sp, decoded_cp, &decoded) != 0)
+        goto done;
+    /* Round-trip is the compatibility contract for this pre-release format:
+     * set/encode -> get/decode -> encode must reproduce the exact canonical
+     * FLJ1 bytes. No canonical-order validation is performed by get/open. */
+    if (flat_dblm_bjson_encode(&decoded, decoded_sp, decoded_cp,
+                               &roundtrip_encoded, &roundtrip_length) != 0 ||
+        roundtrip_length != encoded_length ||
+        memcmp(roundtrip_encoded, encoded, encoded_length) != 0)
         goto done;
     expected = (char *)malloc(encoded_length * 4 + 128);
     actual = (char *)malloc(encoded_length * 4 + 128);
@@ -51,12 +103,19 @@ static int check_one(const char *json) {
                 expected, actual);
         goto done;
     }
+    memset(&profile, 0, sizeof(profile));
+    if (flat_dblm_bjson_stringify_view_profiled(&root, actual,
+            encoded_length * 4 + 128, &profiled_length, &profile) != 0 ||
+        profiled_length != output_length ||
+        memcmp(actual, expected, profiled_length + 1) != 0 ||
+        profile.values == 0) goto done;
     rc = 0;
 done:
     if (rc) fail("round-trip comparison", json);
     flat_json_binary_close(&doc);
     free(actual);
     free(expected);
+    free(roundtrip_encoded);
     free(encoded);
     if (cp) flat_coll_destroy(cp);
     if (decoded_cp) flat_coll_destroy(decoded_cp);

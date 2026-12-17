@@ -3612,3 +3612,25 @@ Fix warm-up sample exclusion in `test/bench/dblm_json_path_compare.sh` using a P
 ## Stage1033 — DBLM JSON Path `setPath()` Phase Profiling
 
 Add opt-in aggregate phase timing for `setPath()` to separate record loading, replacement JSON parsing, copy-on-write mutation, stringify, and the regular DBLM store path. Keep profiling disabled by default and do not alter API semantics, durability, autocommit, or the clean benchmark workload. The initial 100-row profile shows the store path dominates; binary encoding, index maintenance, and commit remain combined and need separate measurement before optimization. See [Stage1033 plan](stage1033-dblm-json-path-setpath-profile.md).
+
+## Stage1043 — DBLM FLJ1 Rebuild Replay and Catalog Cache Synchronization Fixes
+
+Keep rebuild-journal payloads in JSON text, but re-encode replayed values to
+FLJ1 before extracting index keys and writing the rebuild source DBI for
+`jsonFormat:1`. Protect the shared catalog-cache lease pointer/identity fields
+under `dblm_lock()` while keeping cache loading outside that lock. Synchronize
+catalog-cache diagnostic counters and their take/reset operation. Clarify that
+`jsonFormat:2` remains reserved with no value codec yet; its future direction is
+schema-based object storage reusing compiled FlatL `<schemas>` definitions via
+separate `addObjDef` / `setObj` / `getObj` / `delObj` APIs. Add repeated-key
+format-1 rebuild replay regression coverage and concurrent diagnostic-counter
+test coverage. See [Stage1043 plan](stage1043-dblm-flj1-rebuild-cache-race-fixes.md).
+
+
+## Stage1045 – FLJ1 Canonical-Order Invariant and Serializer Fast Path
+
+Remove the direct serializer's per-object order scan and heapsort fallback. The FLJ1 encoder writes object members in recursive canonical bytewise order. The initial Stage1045 implementation also checked this invariant in `flat_json_binary_open()`; that GET-time validation was removed by Stage1046 because the writer invariant is instead verified by tests. See [Stage1045 plan](stage1045-flj1-canonical-order-fast-path.md).
+
+## Stage1046 – FLJ1 Round-Trip Contract Without GET-Time Canonical Validation
+
+Add `flat_json_binary_open_fast()` for trusted internally generated FLJ1 values and route `dblm.get()` / `dblm.getPath()` through it, avoiding a recursive validation pass. Keep full validation available for untrusted/diagnostic paths; accessors enforce local bounds while traversing. The encoder guarantees canonical order. Extend DBLM case #239 to check canonical order on newly encoded values and require encode -> decode -> encode byte-for-byte equality. No wire-format, public API, durability, or autocommit changes. See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).

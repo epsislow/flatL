@@ -6942,3 +6942,45 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Native compiler/VM and required math/list plugins built successfully. JSON Path smoke (100 rows, 3 rounds) passed for both formats, including 2x map growth; index-cache smoke (100 rows, 10 updates, 3 rounds) passed both cache modes and index integrity. Smoke timings are informational only.
 - Full-scale benchmark remains for user-side execution on the target device. No runtime behavior or durability changes were made.
 - See [Stage1031 plan](stage1031-dblm-json-path-performance-baseline.md).
+
+## Stage1043 — DBLM FLJ1 Rebuild Replay and Catalog Cache Synchronization Fixes
+
+- Fixed format-1 online index-rebuild REPLAY: journal entries remain JSON text,
+  but replay strictly parses and re-encodes each new value to FLJ1 before
+  extracting index keys and updating the rebuild source DBI. This preserves a
+  consistent FLJ1 representation across SCAN and repeated REPLAY passes.
+- Protected the shared `catalog_lease_*` pointer and identity fields with
+  `dblm_lock()`. The caller's cache reference is acquired while the lease is
+  protected; catalog loading remains outside the global lock.
+- Synchronized catalog-cache diagnostic increments and take/reset with the
+  catalog-cache mutex. Added a 16-thread / 320,000-hit exact-counter test.
+- Added DBLM case #242 for repeated same-key updates across separate FLJ1
+  rebuild replay passes. Clarified the future schema-based `jsonFormat:2`
+  direction and separate Object Definition APIs in `doc_src/FLJ1_JSON_QUERY.md`;
+  those APIs are not implemented.
+- Validation: Clang Native VM build passed (one existing vendored LMDB warning);
+  GCC `-Wall -Wextra -Werror` syntax check passed; catalog-cache registry test
+  passed 10/10; focused DBLM tests #112, #213, #216, #219, #224, #225, #240,
+  #241, and #242 passed in the runs recorded in the Stage1043 plan. Full DBLM
+  suite was not run to completion.
+- See [Stage1043 plan](stage1043-dblm-flj1-rebuild-cache-race-fixes.md).
+
+
+## Stage1045 – DBLM FLJ1 Canonical-Order Invariant and Serializer Fast Path
+
+- Removed the direct serializer's per-object sortedness scan, index array, heapsort helpers, and unsorted-directory fallback. It now emits object entries directly in their encoded directory order.
+- Tightened `flat_json_binary_open()` validation: every object directory must be strictly increasing by bytewise key order. Unsorted and duplicate adjacent keys are rejected, including in nested objects. The FLJ1 encoder already emits this canonical order recursively.
+- Updated DBLM test #239 to check canonical order recursively through objects and arrays and to verify rejection of a deliberately unsorted directory.
+- This intentionally drops compatibility with unsorted FLJ1 data because FLJ1 has not been released and no deployed databases require it. Public DBLM APIs, `jsonFormat:0`, FLJ1 layout, LMDB durability, and autocommit are unchanged.
+- Syntax-only checks passed for the validator, serializer, and test source. Full native build did not finish within the available workspace window; no runtime or full-suite pass is claimed. Awaiting Termux validation.
+- See [Stage1045 plan](stage1045-flj1-canonical-order-fast-path.md).
+
+
+## Stage1046 – FLJ1 Round-Trip Contract Without GET-Time Canonical Validation
+
+- Removed canonical key-order comparison from the full validator. Added `flat_json_binary_open_fast()` for internally generated values; it checks the envelope/root header only. `dblm.get()` and `dblm.getPath()` now use fast-open and avoid a recursive validation pass. Accessors retain local directory/range checks while traversing values. Full `flat_json_binary_open()` remains for paths that require complete validation.
+- The encoder remains responsible for recursively sorting object keys before writing FLJ1. The direct serializer trusts this writer invariant and emits entries in directory order without sorting or fallback.
+- Updated DBLM case #239: recursively inspect canonical order on newly encoded documents and assert encode -> decode-view -> encode returns byte-for-byte identical FLJ1. This is the test-time set/get round-trip proof; production GET does not perform canonical-order validation.
+- No changes to public DBLM APIs, `jsonFormat:0`, FLJ1 wire layout, LMDB durability, or autocommit.
+- Runtime validation is pending Termux; no full build or DBLM pass is claimed.
+- See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).
