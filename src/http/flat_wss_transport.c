@@ -373,9 +373,15 @@ int flat_wss_connect(const char *url, long timeout_ms, FlatWssConnection **out,
     {
         unsigned char ip[16];
         int is_ip = inet_pton(AF_INET, host, ip) == 1 || inet_pton(AF_INET6, host, ip) == 1;
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+        if ((!is_ip && SSL_set_tlsext_host_name(c->ssl,host)!=1) ||
+            (is_ip ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(c->ssl),host)!=1
+                   : SSL_set1_dnsname(c->ssl,host)!=1)) {
+#else
         if ((!is_ip && SSL_set_tlsext_host_name(c->ssl,host)!=1) ||
             (is_ip ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(c->ssl),host)!=1
                    : SSL_set1_host(c->ssl,host)!=1)) {
+#endif
             wss_error(error,error_capacity,"TLS hostname verification configuration failed");goto done;
         }
     }

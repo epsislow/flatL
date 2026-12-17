@@ -3646,6 +3646,10 @@ Reuse the parsed `DblmJsonDocument` on format-1 `dblm.set()` for READY index mai
 Add `dblm.setVal`, `dblm.getVal`, `dblm.setPathVal`, and `dblm.getPathVal` for `jsonFormat: 1` only. Eliminate JSON-text round-trips on application read/write paths while keeping text `set`/`get`/`setPath`/`getPath` and format 0 unchanged. Missing keys/paths panic on `*Val` reads; JSON `null` remains a stored value. Cases #243–#244 and `doc_src/natives/dblm.md`. See [Stage1053 plan](stage1053-dblm-format1-val-api.md).
 
 
-## Stage1054 (optional) — DBLM Text `getPath` Missing-Key Semantics
+## Stage1054 — Termux LMDB and OpenSSL 4 Build Compatibility
+
+Fix the Android/Termux Clang build failure caused by the `mdb_env_close_active` macro dropping the `excl` argument, and replace deprecated OpenSSL 4 `SSL_set1_host()` use with `SSL_set1_dnsname()` while retaining IP address verification and older OpenSSL compatibility. No LMDB synchronization or TLS verification-policy changes. See [Stage1054 plan](stage1054-termux-lmdb-openssl4-build-compat.md).
+
+## Stage1055 (optional) — DBLM Text `getPath` Missing-Key Semantics
 
 Align text `dblm.getPath` with `dblm.getPathVal` by panicking on missing primary keys or paths instead of returning `null`. Breaking change for cases #227/#228; defer until callers migrate or explicit version policy allows it.

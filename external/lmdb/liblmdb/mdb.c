@@ -6584,7 +6584,11 @@ mdb_env_close_active(MDB_env *env, int excl)
 {
 	int i;
 
+	/* The POSIX-mutex/non-robust build drops this argument in the
+	 * mdb_env_close_active macro above, so do not reference it there. */
+#ifndef mdb_env_close_active
 	(void)excl;
+#endif
 
 	if (!(env->me_flags & MDB_ENV_ACTIVE))
 		return;

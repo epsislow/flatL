@@ -7005,3 +7005,13 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Added DBLM cases #243 (happy path) and #244 (missing key panic after `null` field read). Documented in `doc_src/natives/dblm.md`.
 - DBLM suite: 234/234.
 - See [Stage1053 plan](stage1053-dblm-format1-val-api.md).
+
+
+## Stage1054 — Termux LMDB and OpenSSL 4 Build Compatibility
+
+- Fixed the Android/Termux LMDB compile failure by guarding the unused `excl` reference when the POSIX-mutex/non-robust macro form removes that parameter.
+- Updated WSS and TLS DNS peer-name verification to use `SSL_set1_dnsname()` on OpenSSL 4+, retaining `SSL_set1_host()` for earlier versions and IP-address verification through `X509_VERIFY_PARAM_set1_ip_asc()`.
+- No LMDB synchronization, TLS verification-policy, DBLM, or FLJ1 behavior changes.
+- Clang Android-configured LMDB compile with `-Werror`: PASS. OpenSSL 3.5.5 TLS/WSS syntax checks with deprecated-declaration warnings as errors: PASS. OpenSSL 4 conditional branch syntax check with API declaration shim: PASS.
+- Full project build and Termux `make rebuild`: pending user validation.
+- See [Stage1054 plan](stage1054-termux-lmdb-openssl4-build-compat.md).

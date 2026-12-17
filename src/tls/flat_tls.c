@@ -153,12 +153,25 @@ FlatTlsConnection *flat_tls_connection_create(FlatTlsContext *context,
     } else {
         SSL_set_connect_state(connection->ssl);
         if (peer_hostname && *peer_hostname) {
-            if (SSL_set_tlsext_host_name(connection->ssl, peer_hostname) != 1 ||
-                (SSL_get_verify_mode(connection->ssl) != SSL_VERIFY_NONE &&
-                 SSL_set1_host(connection->ssl, peer_hostname) != 1)) {
+            if (SSL_set_tlsext_host_name(connection->ssl, peer_hostname) != 1) {
                 SSL_free(connection->ssl);
                 free(connection);
                 return NULL;
+            }
+            if (SSL_get_verify_mode(connection->ssl) != SSL_VERIFY_NONE) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+                X509_VERIFY_PARAM *verify_param = SSL_get0_param(connection->ssl);
+                int identity_ok =
+                    X509_VERIFY_PARAM_set1_ip_asc(verify_param, peer_hostname) == 1 ||
+                    SSL_set1_dnsname(connection->ssl, peer_hostname) == 1;
+#else
+                int identity_ok = SSL_set1_host(connection->ssl, peer_hostname) == 1;
+#endif
+                if (!identity_ok) {
+                    SSL_free(connection->ssl);
+                    free(connection);
+                    return NULL;
+                }
             }
         }
     }
