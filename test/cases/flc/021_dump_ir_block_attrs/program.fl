@@ -1,0 +1,14 @@
+@call:pre("io.outln('start')") #beforeStart
+@call:post("io.outln('end')") #afterEnd
+#main
+  io.outln('start')
+  io.outln('end')
+  OK
+
+#beforeStart
+  io.outln('HOOK-PRE')
+  return
+
+#afterEnd
+  io.outln('HOOK-POST')
+  return

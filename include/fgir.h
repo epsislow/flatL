@@ -99,6 +99,14 @@ typedef struct {
 } FgirNativeUnit;
 
 typedef struct {
+    uint8_t is_post;
+    char pattern[FGIR_MAX_LINE];
+    char target[FGIR_MAX_LABEL];
+} FgirBlockAttr;
+
+#define FGIR_MAX_BLOCK_ATTRS 32
+
+typedef struct {
     char label[FGIR_MAX_LABEL];
     char params[FGIR_MAX_PARAMS][64];
     int param_count;
@@ -107,6 +115,8 @@ typedef struct {
     int instr_capacity;
     int native_unit_index;
     int32_t jump_block_max_override; /* -1 inherit global; 0+ per-block limit (0 = unlimited) */
+    FgirBlockAttr attrs[FGIR_MAX_BLOCK_ATTRS];
+    int attr_count;
 } FgirBlock;
 
 typedef struct {

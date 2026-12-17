@@ -1,0 +1,9 @@
+suite = "flc"
+id = 22
+desc = "dump-ir: @call post applies only to outer block instr count"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "block #main (3 instr)"
+stdout_contains = "call #hook"

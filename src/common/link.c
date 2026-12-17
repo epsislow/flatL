@@ -609,6 +609,9 @@ static int scan_header_uses(const char *path, const FlatLinkOptions *opts, FlatU
                 fclose(f);
                 return -1;
             }
+            if (*p == '@') {
+                continue;
+            }
             snprintf(err, err_size, "%s:%d: expected use directive or block", path, line_no);
             fclose(f);
             return -1;

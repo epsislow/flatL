@@ -1,0 +1,11 @@
+@call:post("io.outln") #onOutLn
+#main
+  io.outln('main-a')
+  for(2, i, '#:')
+    io.outln('loop-inner')
+  io.outln('main-b')
+  OK
+
+#onOutLn
+  io.outln('HOOK')
+  return
