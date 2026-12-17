@@ -489,7 +489,8 @@ FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/com
            $(STR_SRC) $(NATIVE_FLC_SRC)
 FLATL_SRC = src/flatl/main.c src/common/fgir.c src/common/parse.c src/common/link.c src/common/compile.c \
            src/common/flat_func.c src/common/line_label.c src/common/flat_jump_block.c \
-            src/common/native_use.c src/common/flat_native_tag_validate.c $(FB_SRC) $(VM_SRC) $(PORT_SRC)
+           src/common/flat_block_attr.c \
+           src/common/native_use.c src/common/flat_native_tag_validate.c $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 
 MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 
