@@ -25,8 +25,12 @@ Reduce redundant work on `jsonFormat: 1` `dblm.set()` when READY secondary index
 
 - `flat_json_binary_object_get()` uses bytewise binary search on the object directory, matching the encoder's canonical key order (`flj1_key_compare`).
 
+## Bench scratch directories
+
+- `dblm_json_set_get_compare.sh`, `dblm_json_path_compare.sh`, and `dblm_index_cache_compare.sh` use `TMP="${TMPDIR:-/tmp}/flatl_…_$$"` (no fallback to `.`).
+
 ## Validation (1a + 1b + 1c)
 
-- DBLM suite (232 cases).
+- DBLM suite (234 cases).
 - `test/cases/dblm/221_binary_json_accessors` and FLJ1 accessor coverage.
 - A/B `dblm_json_path_compare.sh` (2000 rows): `get_path` / dotted index paths may improve on wide objects.

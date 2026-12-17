@@ -6984,3 +6984,24 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - No changes to public DBLM APIs, `jsonFormat:0`, FLJ1 wire layout, LMDB durability, or autocommit.
 - Runtime validation is pending Termux; no full build or DBLM pass is claimed.
 - See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).
+
+
+## Stage1052 — DBLM FLJ1 Index Write-Path and Scan Optimizations
+
+- On `jsonFormat: 1` `dblm.set()`, pass the already-parsed `DblmJsonDocument` into `dblm_index_update_record_ex()` for new-value index extraction instead of reopening the freshly encoded FLJ1 record. Use `flat_json_binary_open_fast()` for trusted old primary values during index diffs.
+- Route `indexBuild()`, online rebuild, and `indexCheck()` primary scans through `flat_json_binary_open_fast()` in `dblm_index_extract_binary_storage()`.
+- Replace linear scan in `flat_json_binary_object_get()` with bytewise binary search on the canonical object directory (`flj1_key_compare`).
+- Align `dblm_json_set_get_compare.sh`, `dblm_json_path_compare.sh`, and `dblm_index_cache_compare.sh` with the other bench drivers: scratch directories use `${TMPDIR:-/tmp}` instead of falling back to the current working directory when `TMPDIR` is unset.
+- No public API, FLJ1 wire format, `jsonFormat: 0`, durability, or autocommit changes.
+- DBLM suite: 234/234 (includes accessor coverage in case #221).
+- See [Stage1052 plan](stage1052-dblm-flj1-index-write-path-optimization.md).
+
+
+## Stage1053 — DBLM Format-1 `*Val` JSON APIs
+
+- Added `dblm.setVal`, `dblm.getVal`, `dblm.setPathVal`, and `dblm.getPathVal` for environments opened with `jsonFormat: 1`. Values are FlatL JSON values on the wire to the native layer; reads decode FLJ1 to `FlatValue` without stringify. Writes encode FLJ1 and call `flat_dblm_set_flj1()` (journal text retained for rebuild compatibility).
+- Panic reasons: `dblm.setVal.jsonFormat`, `dblm.getVal.jsonFormat`, `dblm.setPathVal.jsonFormat`, `dblm.getPathVal.jsonFormat`; `dblm.getVal.missing_key`, `dblm.getPathVal.missing_key`, `dblm.getPathVal.missing_path`. Stored JSON `null` remains a normal value on read.
+- Text APIs (`dblm.set`, `dblm.get`, `dblm.setPath`, `dblm.getPath`) and format 0 behavior are unchanged; text `getPath` still returns `null` for missing keys/paths.
+- Added DBLM cases #243 (happy path) and #244 (missing key panic after `null` field read). Documented in `doc_src/natives/dblm.md`.
+- DBLM suite: 234/234.
+- See [Stage1053 plan](stage1053-dblm-format1-val-api.md).

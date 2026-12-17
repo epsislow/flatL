@@ -348,3 +348,23 @@ FLAT_DBLM_JSON_SET_GET_ROUNDS=3 \
 FLAT_DBLM_JSON_SET_GET_WARMUPS=0 \
 sh test/bench/dblm_json_set_get_compare.sh .
 ```
+
+### DBLM indexed KV vs JSON path (get/set vs getPath/setPath)
+
+`dblm_json_kv_vs_path_indexed.sh` uses the same indexed record fixture as
+`dblm_json_path_compare.sh` (`profile.city` secondary index, small nested JSON
+object). After `indexBuild`, it times `getPath` on `$.profile.city` versus
+`get` on the full document, then `setPath` (city London→Paris) versus `set`
+(full document replace back to the original London JSON). Each measured round
+rebuilds the dataset in a fresh working directory; timings are informational.
+
+```sh
+FLAT_DBLM_KV_PATH_ROWS=2000 \
+FLAT_DBLM_KV_PATH_ROUNDS=3 \
+FLAT_DBLM_KV_PATH_WARMUPS=1 \
+sh test/bench/dblm_json_kv_vs_path_indexed.sh .
+```
+
+Summaries are emitted as `DBLM-KV-PATH-SUMMARY|format=0|1|op=...|median_us=...`.
+Per-operation totals cover all `ROWS` keys in one loop (divide by `ROWS` for a
+rough per-key average).

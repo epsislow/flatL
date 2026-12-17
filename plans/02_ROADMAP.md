@@ -3634,3 +3634,18 @@ Remove the direct serializer's per-object order scan and heapsort fallback. The 
 ## Stage1046 – FLJ1 Round-Trip Contract Without GET-Time Canonical Validation
 
 Add `flat_json_binary_open_fast()` for trusted internally generated FLJ1 values and route `dblm.get()` / `dblm.getPath()` through it, avoiding a recursive validation pass. Keep full validation available for untrusted/diagnostic paths; accessors enforce local bounds while traversing. The encoder guarantees canonical order. Extend DBLM case #239 to check canonical order on newly encoded values and require encode -> decode -> encode byte-for-byte equality. No wire-format, public API, durability, or autocommit changes. See [Stage1046 plan](stage1046-flj1-no-canonical-validation-on-get.md).
+
+
+## Stage1052 — DBLM FLJ1 Index Write-Path and Scan Optimizations
+
+Reuse the parsed `DblmJsonDocument` on format-1 `dblm.set()` for READY index maintenance instead of reopening encoded FLJ1. Use `flat_json_binary_open_fast()` for trusted primary values in index diffing and in `indexBuild()` / rebuild / `indexCheck()` scans. Add binary search to `flat_json_binary_object_get()` on canonical object directories. Fix the three DBLM JSON bench drivers that defaulted scratch output to the current directory when `TMPDIR` was unset so they match `${TMPDIR:-/tmp}` like the other bench scripts. No API or format-0 changes. See [Stage1052 plan](stage1052-dblm-flj1-index-write-path-optimization.md).
+
+
+## Stage1053 — DBLM Format-1 `*Val` JSON APIs
+
+Add `dblm.setVal`, `dblm.getVal`, `dblm.setPathVal`, and `dblm.getPathVal` for `jsonFormat: 1` only. Eliminate JSON-text round-trips on application read/write paths while keeping text `set`/`get`/`setPath`/`getPath` and format 0 unchanged. Missing keys/paths panic on `*Val` reads; JSON `null` remains a stored value. Cases #243–#244 and `doc_src/natives/dblm.md`. See [Stage1053 plan](stage1053-dblm-format1-val-api.md).
+
+
+## Stage1054 (optional) — DBLM Text `getPath` Missing-Key Semantics
+
+Align text `dblm.getPath` with `dblm.getPathVal` by panicking on missing primary keys or paths instead of returning `null`. Breaking change for cases #227/#228; defer until callers migrate or explicit version policy allows it.
