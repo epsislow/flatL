@@ -3137,6 +3137,7 @@ bench-dblm-get-callback-suite: bin/dblm_get_callback_minimal_bench bin/dblm_get_
 	bin/dblm_get_callback_view_bench
 	$(MAKE) bench-dblm-bjson-view-open
 	$(MAKE) bench-dblm-get-callback-prefix
+	$(MAKE) bench-dblm-get-callback-runtime-suite
 
 # Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
 .PHONY: test-dblm-bjson-query
@@ -3200,3 +3201,43 @@ test-dblm-bjson-set-storage: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -Iinclude -Isrc/lib -Iexternal/lmdb/liblmdb -o $(TEST_BIN) test/cases/dblm/220_binary_json_set_storage/binary_json_set_storage_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Runtime-integrated callback differential benchmarks. All strategies are
+# separate C translation units linked into one executable to avoid five costly
+# full-runtime links. Individual targets select one strategy at runtime.
+GET_RUNTIME_BENCH_ITERATIONS ?= 2000
+GET_RUNTIME_BENCH_FLAGS = $(CPPFLAGS) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc/lib -DGET_RUNTIME_ITERATIONS=$(GET_RUNTIME_BENCH_ITERATIONS)
+GET_RUNTIME_BENCH_LIBS = $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+GET_RUNTIME_BENCH_SRCS = test/bench/dblm_get_runtime_callback_bench.c test/bench/dblm_get_runtime_noop_bench.c test/bench/dblm_get_runtime_init_bench.c test/bench/dblm_get_runtime_view_bench.c test/bench/dblm_get_runtime_decode_bench.c test/bench/dblm_get_runtime_full_bench.c
+GET_RUNTIME_BENCH_COMMON = test/bench/dblm_get_runtime_callback_common.h $(FLVM_TEST_COMMON_OBJ)
+GET_RUNTIME_BENCH_CONFIG = bin/.dblm_get_runtime_bench_$(GET_RUNTIME_BENCH_ITERATIONS)
+$(GET_RUNTIME_BENCH_CONFIG):
+	@mkdir -p bin
+	@touch $@
+
+bin/dblm_get_runtime_callback_bench: $(GET_RUNTIME_BENCH_SRCS) $(GET_RUNTIME_BENCH_COMMON) $(GET_RUNTIME_BENCH_CONFIG)
+	@mkdir -p bin
+	$(CC) $(GET_RUNTIME_BENCH_FLAGS) -o $@ $(GET_RUNTIME_BENCH_SRCS) $(FLVM_TEST_COMMON_OBJ) $(GET_RUNTIME_BENCH_LIBS)
+
+.PHONY: bench-dblm-get-runtime-noop bench-dblm-get-runtime-init bench-dblm-get-runtime-view bench-dblm-get-runtime-decode bench-dblm-get-runtime-full bench-dblm-get-callback-runtime-suite
+bench-dblm-get-runtime-noop: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench noop
+bench-dblm-get-runtime-init: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench init
+bench-dblm-get-runtime-view: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench view
+bench-dblm-get-runtime-decode: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench decode
+bench-dblm-get-runtime-full: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench full
+
+bench-dblm-get-callback-runtime-suite: bin/dblm_get_runtime_callback_bench
+	bin/dblm_get_runtime_callback_bench noop
+	bin/dblm_get_runtime_callback_bench init
+	bin/dblm_get_runtime_callback_bench view
+	bin/dblm_get_runtime_callback_bench decode
+	bin/dblm_get_runtime_callback_bench full
+
+# Full callback investigation: standalone microbenchmarks plus runtime-integrated A/B variants.
+.PHONY: bench-dblm-get-callback-suite-all
+bench-dblm-get-callback-suite-all: bench-dblm-get-callback-suite
