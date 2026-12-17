@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 262
+desc = "DBLM setVal and setPathVal maintain unique indexes inside write transactions with commit and abort"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-unique-val-transactions-ok"

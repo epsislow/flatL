@@ -1,0 +1,20 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-set-path-val-unique-same-key', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {profile: {email: 'one@example.test'}, name: 'Before'})
+  dblm.setVal(db, 'user/2', {profile: {email: 'two@example.test'}})
+  dblm.indexDefine(db, 'by_email', 'profile.email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.setPathVal(db, 'user/1', '$.name', 'After')
+  one = dblm.indexLookup(db, 'by_email', 'one@example.test')
+  list.len(one) == 1
+  list.get(one, 0) == 'user/1'
+  check = dblm.indexCheck(db, 'by_email')
+  check.valid == true
+  check.expectedEntries == 2
+  check.actualEntries == 2
+  dblm.close(db)
+  io.outln('dblm-format1-set-path-val-unique-same-key-ok')
+  OK

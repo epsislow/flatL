@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 257
+desc = "DBLM setVal rejects a unique secondary-index value owned by another primary key"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stderr_contains = "dblm.index.unique"

@@ -1,0 +1,33 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-unique-value-reuse', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {email: 'one@example.test', profile: {handle: 'alpha'}})
+  dblm.setVal(db, 'user/2', {email: 'two@example.test', profile: {handle: 'beta'}})
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_handle', 'profile.handle', true)
+  dblm.indexBuild(db, 'by_handle')
+
+  dblm.setVal(db, 'user/1', {email: 'three@example.test', profile: {handle: 'gamma'}})
+  dblm.setPathVal(db, 'user/2', '$.email', 'one@example.test')
+  dblm.setPathVal(db, 'user/2', '$.profile.handle', 'alpha')
+
+  old_email = dblm.indexLookup(db, 'by_email', 'one@example.test')
+  list.len(old_email) == 1
+  list.get(old_email, 0) == 'user/2'
+  old_handle = dblm.indexLookup(db, 'by_handle', 'alpha')
+  list.len(old_handle) == 1
+  list.get(old_handle, 0) == 'user/2'
+  new_email = dblm.indexLookup(db, 'by_email', 'three@example.test')
+  list.len(new_email) == 1
+  list.get(new_email, 0) == 'user/1'
+  new_handle = dblm.indexLookup(db, 'by_handle', 'gamma')
+  list.len(new_handle) == 1
+  list.get(new_handle, 0) == 'user/1'
+  dblm.indexCheck(db, 'by_email').valid == true
+  dblm.indexCheck(db, 'by_handle').valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-unique-value-reuse-ok')
+  OK

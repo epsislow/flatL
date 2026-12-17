@@ -1,0 +1,10 @@
+use native dblm
+#main
+  db = dblm.open('format1-set-val-unique-conflict', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {email: 'one@example.test', name: 'One'})
+  dblm.setVal(db, 'user/2', {email: 'two@example.test', name: 'Two'})
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.setVal(db, 'user/1', {email: 'two@example.test', name: 'Changed'})
+  OK
