@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 242
+desc = "DBLM jsonFormat 1 online rebuild replay preserves FLJ1 source values across repeated same-key updates"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-flj1-rebuild-journal-replay-format1-ok"

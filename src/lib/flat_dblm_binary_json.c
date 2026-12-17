@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define BJSON_HEADER 32u
 #define NODE_HEADER 12u
@@ -12,6 +13,12 @@
 #define BJSON_MAX_DEPTH 128u
 
 enum { BN_NULL=0, BN_BOOL=1, BN_NUMBER=2, BN_STRING=3, BN_OBJECT=4, BN_ARRAY=5 };
+
+static uint64_t bjson_profile_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
 
 typedef struct { uint8_t *p; size_t n, cap; } Buf;
 static int reserve(Buf *b, size_t add) {
@@ -244,13 +251,15 @@ static int bjson_key_compare(const char *a, size_t a_len,
  * index array keeps recursive stack use bounded while heapsort is O(n log n).
  */
 static int bjson_object_index_compare(const FlatJsonBinaryValue *view,
-                                      uint16_t a, uint16_t b, int *result) {
+                                      uint16_t a, uint16_t b, int *result,
+                                      FlatDblmBJsonProfile *profile) {
     const char *ka, *kb;
     size_t la, lb;
     FlatJsonBinaryValue va, vb;
     if (flat_json_binary_object_at(view, a, &ka, &la, &va) != 0 ||
         flat_json_binary_object_at(view, b, &kb, &lb, &vb) != 0)
         return -1;
+    if (profile) profile->object_comparisons++;
     *result = bjson_key_compare(ka, la, kb, lb);
     if (*result == 0) *result = a < b ? -1 : (a > b ? 1 : 0);
     return 0;
@@ -258,18 +267,18 @@ static int bjson_object_index_compare(const FlatJsonBinaryValue *view,
 
 static int bjson_object_sift_down(const FlatJsonBinaryValue *view,
                                   uint16_t *indices, uint64_t root,
-                                  uint64_t count) {
+                                  uint64_t count, FlatDblmBJsonProfile *profile) {
     for (;;) {
         uint64_t child = root * 2 + 1;
         uint64_t swap = root;
         int cmp;
         if (child >= count) return 0;
-        if (bjson_object_index_compare(view, indices[swap], indices[child], &cmp) != 0)
+        if (bjson_object_index_compare(view, indices[swap], indices[child], &cmp, profile) != 0)
             return -1;
         if (cmp < 0) swap = child;
         if (child + 1 < count) {
             if (bjson_object_index_compare(view, indices[swap],
-                                           indices[child + 1], &cmp) != 0)
+                                           indices[child + 1], &cmp, profile) != 0)
                 return -1;
             if (cmp < 0) swap = child + 1;
         }
@@ -284,7 +293,8 @@ static int bjson_object_sift_down(const FlatJsonBinaryValue *view,
 }
 
 static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
-                                     uint64_t count, uint16_t *indices) {
+                                     uint64_t count, uint16_t *indices,
+                                     FlatDblmBJsonProfile *profile) {
     uint64_t start, end;
     if (count > FLAT_OBJ_MAX_KEYS) return -1;
     for (start = 0; start < count; ++start) indices[start] = (uint16_t)start;
@@ -292,7 +302,7 @@ static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
     start = count / 2;
     while (start > 0) {
         --start;
-        if (bjson_object_sift_down(view, indices, start, count) != 0) return -1;
+        if (bjson_object_sift_down(view, indices, start, count, profile) != 0) return -1;
     }
     end = count;
     while (end > 1) {
@@ -300,17 +310,20 @@ static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
         indices[0] = indices[end - 1];
         indices[end - 1] = tmp;
         --end;
-        if (bjson_object_sift_down(view, indices, 0, end) != 0) return -1;
+        if (bjson_object_sift_down(view, indices, 0, end, profile) != 0) return -1;
     }
     return 0;
 }
 
 static int bjson_text_value(const FlatJsonBinaryValue *view,
-                            BJsonTextWriter *writer, unsigned depth) {
+                            BJsonTextWriter *writer, unsigned depth,
+                            FlatDblmBJsonProfile *profile) {
     FlatJsonBinaryType type;
-    if (!view || !writer || depth > BJSON_MAX_DEPTH ||
-        flat_json_binary_type(view, &type) != 0)
-        return -1;
+    uint64_t phase_start;
+    if (!view || !writer || depth > BJSON_MAX_DEPTH) return -1;
+    phase_start = profile ? bjson_profile_now_ns() : 0;
+    if (flat_json_binary_type(view, &type) != 0) return -1;
+    if (profile) { profile->type_lookup_ns += bjson_profile_now_ns() - phase_start; profile->values++; }
 
     switch (type) {
     case FLAT_JSON_BINARY_NULL:
@@ -341,7 +354,9 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
             uint32_t f32_bits = (uint32_t)payload_bits;
             memcpy(&number.u.number.payload.f32, &f32_bits, sizeof(f32_bits));
         }
+        phase_start = profile ? bjson_profile_now_ns() : 0;
         n = flat_snprintf(tmp, sizeof(tmp), "%.17g", flat_number_as_f64(&number));
+        if (profile) { profile->number_format_ns += bjson_profile_now_ns() - phase_start; profile->numbers++; }
         if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
         return text_append(writer, tmp, (size_t)n);
     }
@@ -349,19 +364,29 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
         const char *bytes;
         size_t length;
         if (flat_json_binary_string(view, &bytes, &length) != 0) return -1;
-        return text_string(writer, bytes, length);
+        phase_start = profile ? bjson_profile_now_ns() : 0;
+        if (profile) { profile->strings++; profile->string_bytes += length; }
+        { int rc = text_string(writer, bytes, length);
+          if (profile) profile->string_escape_ns += bjson_profile_now_ns() - phase_start;
+          return rc; }
     }
     case FLAT_JSON_BINARY_ARRAY: {
         FlatJsonBinaryArrayIter iter;
         FlatJsonBinaryValue child;
         int rc;
         int first = 1;
+        if (profile) profile->arrays++;
         if (text_char(writer, '[') != 0 ||
             flat_json_binary_array_iter_init(view, &iter) != 0)
             return -1;
-        while ((rc = flat_json_binary_array_iter_next(&iter, &child)) > 0) {
+        for (;;) {
+            phase_start = profile ? bjson_profile_now_ns() : 0;
+            rc = flat_json_binary_array_iter_next(&iter, &child);
+            if (profile) profile->array_iter_ns += bjson_profile_now_ns() - phase_start;
+            if (rc <= 0) break;
+            if (profile) profile->array_items++;
             if ((!first && text_char(writer, ',') != 0) ||
-                bjson_text_value(&child, writer, depth + 1) != 0)
+                bjson_text_value(&child, writer, depth + 1, profile) != 0)
                 return -1;
             first = 0;
         }
@@ -371,22 +396,30 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
     case FLAT_JSON_BINARY_OBJECT: {
         uint64_t count, i;
         uint16_t indices[FLAT_OBJ_MAX_KEYS];
+        if (profile) profile->objects++;
         if (flat_json_binary_object_count(view, &count) != 0 ||
             count > FLAT_OBJ_MAX_KEYS ||
-            bjson_object_sort_indices(view, count, indices) != 0 ||
+            (phase_start = profile ? bjson_profile_now_ns() : 0,
+             bjson_object_sort_indices(view, count, indices, profile) != 0) ||
             text_char(writer, '{') != 0)
             return -1;
+        if (profile) { profile->object_sort_ns += bjson_profile_now_ns() - phase_start; profile->object_members += count; }
         for (i = 0; i < count; ++i) {
             const char *key;
             size_t key_length;
             FlatJsonBinaryValue child;
+            phase_start = profile ? bjson_profile_now_ns() : 0;
             if (flat_json_binary_object_at(view, indices[i], &key,
                                            &key_length, &child) != 0)
                 return -1;
-            if ((i && text_char(writer, ',') != 0) ||
-                text_string(writer, key, key_length) != 0 ||
-                text_char(writer, ':') != 0 ||
-                bjson_text_value(&child, writer, depth + 1) != 0)
+            if (profile) profile->object_lookup_ns += bjson_profile_now_ns() - phase_start;
+            if (i && text_char(writer, ',') != 0) return -1;
+            phase_start = profile ? bjson_profile_now_ns() : 0;
+            if (text_string(writer, key, key_length) != 0) return -1;
+            if (profile) { profile->strings++; profile->string_bytes += key_length;
+                           profile->string_escape_ns += bjson_profile_now_ns() - phase_start; }
+            if (text_char(writer, ':') != 0 ||
+                bjson_text_value(&child, writer, depth + 1, profile) != 0)
                 return -1;
         }
         return text_char(writer, '}');
@@ -396,20 +429,29 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
     }
 }
 
-int flat_dblm_bjson_stringify_view(const FlatJsonBinaryValue *view,
-                                  char *out, size_t out_capacity,
-                                  size_t *out_length) {
+int flat_dblm_bjson_stringify_view_profiled(const FlatJsonBinaryValue *view,
+                                           char *out, size_t out_capacity,
+                                           size_t *out_length,
+                                           FlatDblmBJsonProfile *profile) {
     BJsonTextWriter writer;
     if (out_length) *out_length = 0;
+    if (profile) memset(profile, 0, sizeof(*profile));
     if (!view || !out || out_capacity == 0 || !out_length) return -1;
     writer.out = out;
     writer.capacity = out_capacity;
     writer.length = 0;
     out[0] = '\0';
-    if (bjson_text_value(view, &writer, 0) != 0 ||
+    if (bjson_text_value(view, &writer, 0, profile) != 0 ||
         writer.length >= writer.capacity)
         return -1;
     out[writer.length] = '\0';
     *out_length = writer.length;
     return 0;
+}
+
+int flat_dblm_bjson_stringify_view(const FlatJsonBinaryValue *view,
+                                  char *out, size_t out_capacity,
+                                  size_t *out_length) {
+    return flat_dblm_bjson_stringify_view_profiled(view, out, out_capacity,
+                                                   out_length, NULL);
 }

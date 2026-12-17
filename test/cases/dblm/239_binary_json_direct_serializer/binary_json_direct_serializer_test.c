@@ -18,8 +18,9 @@ static int check_one(const char *json) {
     FlatCollectionPool *decoded_cp = flat_coll_create();
     FlatValue source, decoded;
     uint8_t *encoded = NULL;
-    size_t encoded_length = 0, output_length = 0;
+    size_t encoded_length = 0, output_length = 0, profiled_length = 0;
     char *expected = NULL, *actual = NULL;
+    FlatDblmBJsonProfile profile;
     FlatJsonBinaryDoc doc;
     FlatJsonBinaryValue root;
     int rc = 1;
@@ -51,6 +52,12 @@ static int check_one(const char *json) {
                 expected, actual);
         goto done;
     }
+    memset(&profile, 0, sizeof(profile));
+    if (flat_dblm_bjson_stringify_view_profiled(&root, actual,
+            encoded_length * 4 + 128, &profiled_length, &profile) != 0 ||
+        profiled_length != output_length ||
+        memcmp(actual, expected, profiled_length + 1) != 0 ||
+        profile.values == 0) goto done;
     rc = 0;
 done:
     if (rc) fail("round-trip comparison", json);

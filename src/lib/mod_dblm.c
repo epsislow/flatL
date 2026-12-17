@@ -382,7 +382,12 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
     size_t capacity, json_len = 0;
     char *json_text;
     int stringify_rc, profile = dblm_get_profile_enabled();
+    int profile_detail = 0;
+    FlatDblmBJsonProfile serializer_profile;
     uint64_t t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0;
+    { const char *level = getenv("FLAT_DBLM_GET_PROFILE");
+      profile_detail = level && level[0] == '2'; }
+    memset(&serializer_profile, 0, sizeof(serializer_profile));
     if (profile) t0 = dblm_get_profile_now_ns();
     if (!state || !state->ctx || (!stored && stored_len != 0)) return -1;
     if (stored_len > (SIZE_MAX - 64u) / 6u) {
@@ -406,7 +411,11 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
         return -1;
     }
     if (profile) t2 = dblm_get_profile_now_ns();
-    stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text, capacity, &json_len);
+    if (profile_detail)
+        stringify_rc = flat_dblm_bjson_stringify_view_profiled(
+            &root, json_text, capacity, &json_len, &serializer_profile);
+    else
+        stringify_rc = flat_dblm_bjson_stringify_view(&root, json_text, capacity, &json_len);
     flat_json_binary_close(&doc);
     if (profile) t3 = dblm_get_profile_now_ns();
     /* Preserve the established STRING boundary: old decode/stringify measured
@@ -455,6 +464,24 @@ static int dblm_get_view_to_json(const void *stored, size_t stored_len, void *us
                 (unsigned long long)(t3 - t2), (unsigned long long)(t4 - t3),
                 (unsigned long long)(t5 - t4), (unsigned long long)(t6 - t5));
         }
+    }
+    if (profile_detail) {
+        fprintf(stderr, "DBLM-GET-PROFILE|layer=serializer|format=1|values=%llu|objects=%llu|object_members=%llu|object_comparisons=%llu|object_sort_ns=%llu|object_lookup_ns=%llu|arrays=%llu|array_items=%llu|array_iter_ns=%llu|strings=%llu|string_bytes=%llu|string_escape_ns=%llu|numbers=%llu|number_format_ns=%llu|type_lookup_ns=%llu\n",
+            (unsigned long long)serializer_profile.values,
+            (unsigned long long)serializer_profile.objects,
+            (unsigned long long)serializer_profile.object_members,
+            (unsigned long long)serializer_profile.object_comparisons,
+            (unsigned long long)serializer_profile.object_sort_ns,
+            (unsigned long long)serializer_profile.object_lookup_ns,
+            (unsigned long long)serializer_profile.arrays,
+            (unsigned long long)serializer_profile.array_items,
+            (unsigned long long)serializer_profile.array_iter_ns,
+            (unsigned long long)serializer_profile.strings,
+            (unsigned long long)serializer_profile.string_bytes,
+            (unsigned long long)serializer_profile.string_escape_ns,
+            (unsigned long long)serializer_profile.numbers,
+            (unsigned long long)serializer_profile.number_format_ns,
+            (unsigned long long)serializer_profile.type_lookup_ns);
     }
     return 0;
 }

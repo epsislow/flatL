@@ -25,4 +25,26 @@ int flat_dblm_bjson_decode_view(const FlatJsonBinaryValue *view,
 int flat_dblm_bjson_stringify_view(const FlatJsonBinaryValue *view,
                                   char *out, size_t out_capacity,
                                   size_t *out_length);
+
+typedef struct FlatDblmBJsonProfile {
+    uint64_t values;
+    uint64_t objects;
+    uint64_t object_members;
+    uint64_t object_comparisons;
+    uint64_t object_sort_ns;
+    uint64_t object_lookup_ns;
+    uint64_t arrays;
+    uint64_t array_items;
+    uint64_t array_iter_ns;
+    uint64_t strings;
+    uint64_t string_bytes;
+    uint64_t string_escape_ns;
+    uint64_t numbers;
+    uint64_t number_format_ns;
+    uint64_t type_lookup_ns;
+} FlatDblmBJsonProfile;
+int flat_dblm_bjson_stringify_view_profiled(const FlatJsonBinaryValue *view,
+                                           char *out, size_t out_capacity,
+                                           size_t *out_length,
+                                           FlatDblmBJsonProfile *profile);
 #endif

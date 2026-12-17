@@ -6942,3 +6942,25 @@ Implemented diagnostic-only counters for MDB_GET_BOTH, MDB_SET, and MDB_NEXT ins
 - Native compiler/VM and required math/list plugins built successfully. JSON Path smoke (100 rows, 3 rounds) passed for both formats, including 2x map growth; index-cache smoke (100 rows, 10 updates, 3 rounds) passed both cache modes and index integrity. Smoke timings are informational only.
 - Full-scale benchmark remains for user-side execution on the target device. No runtime behavior or durability changes were made.
 - See [Stage1031 plan](stage1031-dblm-json-path-performance-baseline.md).
+
+## Stage1043 — DBLM FLJ1 Rebuild Replay and Catalog Cache Synchronization Fixes
+
+- Fixed format-1 online index-rebuild REPLAY: journal entries remain JSON text,
+  but replay strictly parses and re-encodes each new value to FLJ1 before
+  extracting index keys and updating the rebuild source DBI. This preserves a
+  consistent FLJ1 representation across SCAN and repeated REPLAY passes.
+- Protected the shared `catalog_lease_*` pointer and identity fields with
+  `dblm_lock()`. The caller's cache reference is acquired while the lease is
+  protected; catalog loading remains outside the global lock.
+- Synchronized catalog-cache diagnostic increments and take/reset with the
+  catalog-cache mutex. Added a 16-thread / 320,000-hit exact-counter test.
+- Added DBLM case #242 for repeated same-key updates across separate FLJ1
+  rebuild replay passes. Clarified the future schema-based `jsonFormat:2`
+  direction and separate Object Definition APIs in `doc_src/FLJ1_JSON_QUERY.md`;
+  those APIs are not implemented.
+- Validation: Clang Native VM build passed (one existing vendored LMDB warning);
+  GCC `-Wall -Wextra -Werror` syntax check passed; catalog-cache registry test
+  passed 10/10; focused DBLM tests #112, #213, #216, #219, #224, #225, #240,
+  #241, and #242 passed in the runs recorded in the Stage1043 plan. Full DBLM
+  suite was not run to completion.
+- See [Stage1043 plan](stage1043-dblm-flj1-rebuild-cache-race-fixes.md).

@@ -1,0 +1,36 @@
+use native dblm
+use native list
+
+#main
+  db = dblm.open('store', {jsonFormat: 1})
+  dblm.set(db, 'r1', '{"email":"one"}')
+  dblm.set(db, 'r2', '{"email":"two"}')
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+
+  dblm.indexRebuildStart(db, 'by_email')
+  scan = dblm.indexRebuildStep(db, 'by_email', 10)
+  scan.done == false
+
+  # First replay converts the source value to the new JSON text in the old
+  # implementation. The fixed path must instead keep the source in FLJ1.
+  dblm.set(db, 'r1', '{"email":"first-replay"}')
+  replay_one = dblm.indexRebuildStep(db, 'by_email', 1)
+
+  # A second journal entry for the same key forces REPLAY to read old_source.
+  # This catches a mixed FLJ1/JSON-text source record.
+  dblm.set(db, 'r1', '{"email":"final-value"}')
+  transition = dblm.indexRebuildStep(db, 'by_email', 1)
+  replay_two = dblm.indexRebuildStep(db, 'by_email', 1)
+  dblm.indexRebuild(db, 'by_email')
+
+  final_values = dblm.indexLookup(db, 'by_email', 'final-value')
+  list.len(final_values) == 1
+  list.get(final_values, 0) == 'r1'
+  old_values = dblm.indexLookup(db, 'by_email', 'first-replay')
+  list.len(old_values) == 0
+  check = dblm.indexCheck(db, 'by_email')
+  check.valid == true
+  io.outln('dblm-flj1-rebuild-journal-replay-format1-ok')
+  dblm.close(db)
+  OK
