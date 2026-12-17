@@ -288,7 +288,64 @@ Both filters are required STRING expressions. `*` is the no-filter expression fo
 
 A leading `=` is reserved for selectors. Invalid selector syntax is rejected and is never retried as a Key Tags expression. The selector endpoints are inclusive and retain bytewise ordering and backslash escaping. For compatibility with existing scripts, the former selector spellings `prefix*` and `[a..z]` remain accepted as aliases; new code should use the explicit `=name/*` and `=[a..z]` forms.
 
-Key Tags support Boolean presence (`field`, `field = true`, `field = false`), signed 64-bit Integer comparisons and inclusive `between`, and exact String equality/inequality. Expressions support `NOT`, `AND`, `OR`, and parentheses with the Stage940 precedence rules. For multi-valued fields, `!=` means that no tag of the requested type has the equal value; the existence of another unequal value does not make `!=` true. A primary key beginning with `#` opts out of Key Tags and contributes an empty tag set, while remaining an ordinary primary record.
+### Key Tags with `keyTagMode` / `keyTagsMode` 1
+
+Key Tags are typed metadata derived **only** from primary-key bytes. They are independent of the stored record value and of the native `json.*` JSON_QUERY APIs (there is no `$key` path in JSON_QUERY). With mode **0** (default), Key Tags expressions in `keyQuery` still work: DBLM parses each primary key and evaluates the expression during a primary scan, but no tag postings are maintained and no Key Tags index plan is available. Mode **1** additionally validates keys on write, maintains postings in the same LMDB transaction as the primary record, and—after explicit backfill reaches `READY`—may use postings to narrow candidates. The evaluator for the full Key Tags AST is always authoritative; index plans are an optimization.
+
+Runnable illustrations live under `test/cases/dblm/139_key_query_integration/`, `examples/dblm/27_key_tag_json_cross_intersection.fl`, and related DBLM cases from Stage943 onward; parser/segment unit coverage is in cases **136–138**.
+
+#### Primary-key segment syntax (definitions)
+
+The primary key is a FlatL STRING split into **segments** by `/`. Each segment is exactly one of three forms:
+
+| Segment form | Tag type | Meaning |
+|---|---|---|
+| `field` | Boolean (presence) | Field `field` is present with Boolean value `true`. |
+| `field=integer` | Integer | Signed 64-bit integer tag on `field`. |
+| `field:value` | String | UTF-8 string tag on `field`. |
+
+**Field names** are 1–255 bytes, must start with `A`–`Z`, `a`–`z`, or `_`, and may continue with letters, digits, `_`, `.`, or `-`. **Integers** use optional ASCII `-` followed by decimal digits; `+` prefixes, fractions, and exponents are rejected. Leading zeros are allowed (`count=0007` is the integer `7`). Values must fit signed int64 (`-9223372036854775808` … `9223372036854775807`). **String values** follow `:`; they must be valid UTF-8, at most **4096** bytes, and must not contain `:` or `/` (those bytes are reserved as delimiters). Integer and String are distinct types: `location=101` is not the same tag as `location:101`.
+
+Segment order is not semantically significant for indexing; the same distinct tags in different `/` order share the same posting set. Up to **256** distinct tags are stored per key after deduplication. Repeating an identical segment does not create multiple tags. Repeating the same field with **different** Integer or String values creates multiple tags on that field (query predicates match if **any** of those values satisfies the comparison).
+
+**Global key rules** (all modes, including mode 0): the key must be non-empty; it must not contain embedded NUL; it must not contain `*` anywhere (`dblm.key.wildcard_reserved`). Segments must not be empty (`stock/` and `/stock` are invalid).
+
+**Opt-out:** if the first byte is `#`, the key is a normal primary record but **no** Key Tags are parsed or indexed (`#foo/bar` is always an empty tag set). Such keys cannot satisfy a positive Key Tags predicate such as `client exists`; they can still match `field = false` when the Boolean segment is absent (see below).
+
+With **mode 1**, every `dblm.set()` key is validated with the segment parser before the write transaction starts; failures surface as `dblm.key_tag.syntax:<reason>@<byte-offset>` and abort the write. Enabling mode 1 on a non-empty database requires every existing primary key to pass the same parser; legacy keys containing `*` block a successful Key Tags backfill `READY` state. Changing only the stored **value** at an unchanged primary key does not change tags.
+
+#### Key Tags query language (`keyQuery`)
+
+When `keyQuery` does not match a selector row in the table above, it is parsed as a **Key Tags expression** (not JSON). Top-level `*` and `=*` are selector-only aliases; they are invalid inside a Key Tags expression.
+
+**Predicates** (after a field name):
+
+| Form | Applies to | Semantics |
+|---|---|---|
+| `field exists` | any tag on `field` | True if the key has any Boolean, Integer, or String tag on `field`. |
+| `field = true` / `field = false` | Boolean segment only | Equality or inequality against presence of a Boolean segment (not Integer/String tags on the same name). |
+| `field = n`, `!=`, `>`, `>=`, `<`, `<=` | Integer tags only | True if **any** Integer tag on `field` satisfies the comparison. `!= n` is true when **no** Integer tag on `field` equals `n`. |
+| `field between lo and hi` | Integer tags only | Inclusive bounds; `lo` and `hi` must satisfy `lo <= hi`. True if any Integer tag on `field` lies in the range. |
+| `field = "text"` / `field != "text"` | String tags only | Exact UTF-8 match after JSON-style string escapes (`\\`, `\"`, `\n`, `\r`, `\t`). Literal text must not contain `:` or `/`. |
+
+**Combining predicates:** `NOT`, `AND`, and `OR` are recognized case-insensitively. Parentheses group subexpressions. Precedence is `NOT` (unary) tightest, then `AND`, then `OR`—so `a AND b OR c` means `(a AND b) OR c`. Parser/evaluator depth is bounded; oversized expressions fail with a dedicated error.
+
+**Multi-valued fields:** several Integer or String tags on one field behave as a set; range and equality tests succeed if **any** member matches. For `!=` on Integer or String, another unequal value on the same field does **not** make the predicate true; only the absence of an equal tag does.
+
+**`#` opt-out keys:** contribute no tags, so `field exists` and positive String/Integer matches are false; Boolean `field = false` is true (no Boolean segment present). No-filter selectors and scans still include these records.
+
+#### How combined queries run
+
+Execution model for `find()`, filtered `count()`, and `delWhere()`:
+
+1. **Dispatch `keyQuery`:** no-filter (`*` / `=*`), `=…` selector, legacy prefix/range aliases, or Key Tags AST.
+2. **Narrow primary keys:** selector paths use exact/prefix/range LMDB seeks. Key Tags paths use a primary scan until postings are `READY`, then—when safe—posting seeks (and optionally the numeric Key Tags B-tree for integer ranges when `numericKeyIndex: 1` is `READY`). The planner may intersect Key Tags candidates with JSON secondary-index candidates under `queryMaxCandidates` / `queryMaxBytes` budgets.
+3. **Apply `jsonQuery`:** when `jsonQuery` is `*`, stored values are not parsed. Otherwise JSON_QUERY runs on each remaining candidate (after offset/limit rules for `find()`).
+4. **Result:** logical filter is always **`keyQuery AND jsonQuery`**. Each language has its own internal `AND`/`OR`/`NOT`; there is no cross-language OR.
+
+`find()` returns `{key, value}` rows in primary-key byte order after both filters; `offset` skips leading matches and `limit` caps the returned count. Filtered `count()` counts matching primary records once. Unfiltered `dblm.count(db)` is unchanged.
+
+Use `dblm.explainAnalyze(dbOrTransaction, keysSelector, jsonQuery[, keyQuery])` when inspecting mixed Key Tags / JSON plans; the optional fourth argument uses the same Key Tags grammar as `find()`. The legacy `keysSelector` argument remains the older primary-key selector form (`*`, `=prefix/*`, and so on), separate from `keyQuery`.
 
 The `jsonQuery` expression retains the existing JSON_QUERY grammar. A `jsonQuery` of `*` is an identity filter: the query does not parse record values for filtering. This makes key-only scans work with plain-text and binary values. When `jsonQuery` is not `*`, the full JSON_QUERY expression is evaluated after the key filter, so the result is `keyQuery AND jsonQuery`; there is no implicit OR between the two languages. Key Tags and JSON_QUERY retain their own internal Boolean operators and parentheses.
 
