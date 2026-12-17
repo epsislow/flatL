@@ -9,9 +9,7 @@ ROUNDS="${FLAT_DBLM_JSON_PATH_ROUNDS:-3}"
 WARMUPS="${FLAT_DBLM_JSON_PATH_WARMUPS:-1}"
 MAP_SIZE="${FLAT_DBLM_JSON_PATH_MAP_SIZE:-268435456}"
 HEARTBEAT_SECS="${FLAT_DBLM_JSON_PATH_HEARTBEAT_SECS:-30}"
-TMP_BASE="${TMPDIR:-${TMP:-.}}"
-TMP_BASE=$(cd "$TMP_BASE" && pwd)
-TMP="$TMP_BASE/flatl_dblm_json_path_$$"
+TMP="${TMPDIR:-/tmp}/flatl_dblm_json_path_$$"
 for pair in "ROWS:$ROWS" "ROUNDS:$ROUNDS" "WARMUPS:$WARMUPS" "MAP_SIZE:$MAP_SIZE" "HEARTBEAT_SECS:$HEARTBEAT_SECS"; do
   name=${pair%%:*}; value=${pair#*:}
   case "$value" in ''|*[!0-9]*) echo "invalid $name: $value" >&2; exit 2;; esac
