@@ -3098,6 +3098,46 @@ bench-dblm-get-callback-prefix: $(FLVM_TEST_COMMON_OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DGET_PREFIX_BENCH_ITERATIONS=$(GET_PREFIX_BENCH_ITERATIONS) -o bin/dblm_get_callback_prefix_bench test/bench/dblm_get_callback_prefix_bench.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	bin/dblm_get_callback_prefix_bench
 
+# Callback cost isolation suite. These diagnostic callbacks share the same
+# indirect-call boundary and input fixture; they do not call LMDB or duplicate
+# the production serializer/result-install path.
+GET_ISOLATION_ITERATIONS ?= 200000
+GET_ISOLATION_BENCH_COMMON = $(FLVM_TEST_COMMON_OBJ)
+GET_ISOLATION_BENCH_FLAGS = $(CPPFLAGS) $(CFLAGS) -Iinclude -Isrc/lib -DGET_ISOLATION_ITERATIONS=$(GET_ISOLATION_ITERATIONS)
+GET_ISOLATION_BENCH_LIBS = $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+bin/dblm_get_callback_minimal_bench: test/bench/dblm_get_callback_minimal_bench.c test/bench/dblm_get_callback_isolation_common.h $(GET_ISOLATION_BENCH_COMMON)
+	@mkdir -p bin
+	$(CC) $(GET_ISOLATION_BENCH_FLAGS) -o $@ $< $(GET_ISOLATION_BENCH_COMMON) $(GET_ISOLATION_BENCH_LIBS)
+
+bin/dblm_get_callback_init_bench: test/bench/dblm_get_callback_init_bench.c test/bench/dblm_get_callback_isolation_common.h $(GET_ISOLATION_BENCH_COMMON)
+	@mkdir -p bin
+	$(CC) $(GET_ISOLATION_BENCH_FLAGS) -o $@ $< $(GET_ISOLATION_BENCH_COMMON) $(GET_ISOLATION_BENCH_LIBS)
+
+bin/dblm_get_callback_view_bench: test/bench/dblm_get_callback_view_bench.c test/bench/dblm_get_callback_isolation_common.h $(GET_ISOLATION_BENCH_COMMON)
+	@mkdir -p bin
+	$(CC) $(GET_ISOLATION_BENCH_FLAGS) -o $@ $< $(GET_ISOLATION_BENCH_COMMON) $(GET_ISOLATION_BENCH_LIBS)
+
+.PHONY: bench-dblm-get-callback-minimal
+bench-dblm-get-callback-minimal: bin/dblm_get_callback_minimal_bench
+	bin/dblm_get_callback_minimal_bench
+
+.PHONY: bench-dblm-get-callback-init
+bench-dblm-get-callback-init: bin/dblm_get_callback_init_bench
+	bin/dblm_get_callback_init_bench
+
+.PHONY: bench-dblm-get-callback-view
+bench-dblm-get-callback-view: bin/dblm_get_callback_view_bench
+	bin/dblm_get_callback_view_bench
+
+.PHONY: bench-dblm-get-callback-suite
+bench-dblm-get-callback-suite: bin/dblm_get_callback_minimal_bench bin/dblm_get_callback_init_bench bin/dblm_get_callback_view_bench
+	bin/dblm_get_callback_minimal_bench
+	bin/dblm_get_callback_init_bench
+	bin/dblm_get_callback_view_bench
+	$(MAKE) bench-dblm-bjson-view-open
+	$(MAKE) bench-dblm-get-callback-prefix
+
 # Direct FLJ1 JSON_QUERY matcher tests, including malformed-record rejection.
 .PHONY: test-dblm-bjson-query
 test-dblm-bjson-query: $(FLVM_TEST_COMMON_OBJ)
