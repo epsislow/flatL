@@ -17,6 +17,11 @@ Reduce redundant work on `jsonFormat: 1` `dblm.set()` when READY secondary index
 - DBLM cases #220, #224, indexed `set` / overwrite paths on format 1.
 - Optional: `dblm_json_path_compare.sh` smoke before/after medians on `setPath` (indexed field).
 
-## Follow-up (stage 1052b / plan phase 1b)
+## Phase 1b — index scan `open_fast`
 
-- `dblm_index_extract_binary_storage()` and index build/rebuild/check scans: `open_fast` on trusted primary records.
+- `dblm_index_extract_binary_storage()` uses `flat_json_binary_open_fast()` for primary records scanned during `indexBuild()`, online rebuild, and `indexCheck()` (all routes through `dblm_index_extract_storage()` on format 1).
+
+## Validation (1a + 1b)
+
+- DBLM suite (232 cases) after 1b.
+- A/B `dblm_json_path_compare.sh` (2000 rows): expect larger gains on `index_build` / `index_check_*` than on `set_path` alone.

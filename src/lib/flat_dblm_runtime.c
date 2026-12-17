@@ -4792,7 +4792,9 @@ static int dblm_index_extract_binary_storage(const FlatDblmIndexDef *def,
     FlatJsonBinaryDoc binary;
     int rc;
     memset(&binary, 0, sizeof(binary));
-    if (flat_json_binary_open(&binary, stored, stored_len) != 0) {
+    /* Primary FLJ1 values read from this environment are writer-owned; local
+     * bounds in accessors suffice for build/check/rebuild scans. */
+    if (flat_json_binary_open_fast(&binary, stored, stored_len) != 0) {
         memset(out, 0, sizeof(*out));
         return -1;
     }
