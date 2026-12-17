@@ -58,6 +58,27 @@ static int check_one(const char *json) {
         profiled_length != output_length ||
         memcmp(actual, expected, profiled_length + 1) != 0 ||
         profile.values == 0) goto done;
+    /* Simulate an older FLJ1 object whose directory was not canonicalized.
+     * The serializer must retain the compatibility fallback and sort it. */
+    {
+        FlatJsonBinaryType root_type;
+        uint64_t count;
+        if (flat_json_binary_type(&root, &root_type) != 0) goto done;
+        if (root_type == FLAT_JSON_BINARY_OBJECT &&
+            flat_json_binary_object_count(&root, &count) != 0) goto done;
+        if (root_type == FLAT_JSON_BINARY_OBJECT && count > 1) {
+            uint8_t tmp[32];
+            uint8_t *directory = encoded + 32 + 12 + 8;
+            memcpy(tmp, directory, sizeof(tmp));
+            memcpy(directory, directory + (count - 1) * sizeof(tmp), sizeof(tmp));
+            memcpy(directory + (count - 1) * sizeof(tmp), tmp, sizeof(tmp));
+            if (flat_dblm_bjson_stringify_view(&root, actual,
+                    encoded_length * 4 + 128, &profiled_length) != 0 ||
+                profiled_length != output_length ||
+                memcmp(actual, expected, profiled_length + 1) != 0)
+                goto done;
+        }
+    }
     rc = 0;
 done:
     if (rc) fail("round-trip comparison", json);

@@ -63,14 +63,37 @@ static int node_encode(Buf*b,const FlatValue*v,const FlatStringPool*sp,const Fla
         if(append(b,s,len))return -1;
     } break;
     case VAL_OBJECT: {
-        uint64_t count; size_t dir, key_at, child_at; type=BN_OBJECT;
-        if(flat_obj_len(cp,v->u.coll_id,&n)||n<0)return -1;
+        uint64_t count; size_t dir, key_at, child_at;
+        uint16_t order[FLAT_OBJ_MAX_KEYS];
+        type=BN_OBJECT;
+        if(flat_obj_len(cp,v->u.coll_id,&n)||n<0||n>FLAT_OBJ_MAX_KEYS)return -1;
         count=(uint64_t)n;
+        /* Store members in JSON's canonical bytewise key order. This moves
+         * sorting from every get() to the single set()/encode operation. */
+        for(i=0;i<n;i++) order[i]=(uint16_t)i;
+        for(i=1;i<n;i++) {
+            uint16_t item=order[i]; int j=i;
+            const char *item_key; FlatValue ignored;
+            size_t item_len;
+            if(flat_obj_entry_at(cp,v->u.coll_id,item,&item_key,&ignored))return -1;
+            item_len=strlen(item_key);
+            while(j>0) {
+                const char *prev_key; size_t prev_len; int cmp;
+                if(flat_obj_entry_at(cp,v->u.coll_id,order[j-1],&prev_key,&ignored))return -1;
+                prev_len=strlen(prev_key);
+                { size_t common=prev_len<item_len?prev_len:item_len;
+                  cmp=common?memcmp(prev_key,item_key,common):0;
+                  if(!cmp) cmp=prev_len<item_len?-1:(prev_len>item_len?1:0); }
+                if(cmp<=0) break;
+                order[j]=order[j-1]; --j;
+            }
+            order[j]=item;
+        }
         if(zeros(b,8+(size_t)n*OBJ_ENTRY))return -1;
         w64(b->p+start+NODE_HEADER,count); dir=start+NODE_HEADER+8;
         for(i=0;i<n;i++){
             const char*k;FlatValue child;size_t child_len;
-            if(flat_obj_entry_at(cp,v->u.coll_id,i,&k,&child))return -1;
+            if(flat_obj_entry_at(cp,v->u.coll_id,order[i],&k,&child))return -1;
             key_at=b->n;if(append(b,k,strlen(k)))return -1;
             if(node_encode(b,&child,sp,cp,depth+1,&child_at))return -1;
             child_len=b->n-child_at;
@@ -219,22 +242,25 @@ static int text_char(BJsonTextWriter *w, char c) {
 }
 
 static int text_string(BJsonTextWriter *w, const char *bytes, size_t length) {
-    size_t i;
+    size_t i = 0, run = 0;
     if ((!bytes && length) || text_char(w, '"') != 0) return -1;
-    for (i = 0; i < length; ++i) {
+    /* Copy ordinary spans in one operation; only emit a tiny escape sequence
+     * for characters that need escaping. Output bytes match the old loop. */
+    while (i < length) {
         unsigned char c = (unsigned char)bytes[i];
-        if (c == '"' || c == '\\') {
-            if (text_char(w, '\\') != 0 || text_char(w, (char)c) != 0) return -1;
-        } else if (c == '\n') {
-            if (text_append(w, "\\n", 2) != 0) return -1;
-        } else if (c == '\r') {
-            if (text_append(w, "\\r", 2) != 0) return -1;
-        } else if (c == '\t') {
-            if (text_append(w, "\\t", 2) != 0) return -1;
-        } else if (text_char(w, (char)c) != 0) {
-            return -1;
-        }
+        const char *escape = NULL;
+        size_t escape_length = 0;
+        if (c == '"' || c == '\\') { escape = c == '"' ? "\\\"" : "\\\\"; escape_length = 2; }
+        else if (c == '\n') { escape = "\\n"; escape_length = 2; }
+        else if (c == '\r') { escape = "\\r"; escape_length = 2; }
+        else if (c == '\t') { escape = "\\t"; escape_length = 2; }
+        if (escape) {
+            if (i > run && text_append(w, bytes + run, i - run) != 0) return -1;
+            if (text_append(w, escape, escape_length) != 0) return -1;
+            ++i; run = i;
+        } else ++i;
     }
+    if (i > run && text_append(w, bytes + run, i - run) != 0) return -1;
     return text_char(w, '"');
 }
 
@@ -290,6 +316,24 @@ static int bjson_object_sift_down(const FlatJsonBinaryValue *view,
         }
         root = swap;
     }
+}
+
+static int bjson_object_is_sorted(const FlatJsonBinaryValue *view,
+                                  uint64_t count, int *sorted) {
+    uint64_t i;
+    const char *previous = NULL;
+    size_t previous_length = 0;
+    *sorted = 1;
+    for (i = 0; i < count; ++i) {
+        const char *key; size_t key_length; FlatJsonBinaryValue child;
+        if (flat_json_binary_object_at(view, (uint16_t)i, &key, &key_length, &child) != 0) return -1;
+        if (i && bjson_key_compare(previous, previous_length, key, key_length) > 0) {
+            *sorted = 0;
+            return 0;
+        }
+        previous = key; previous_length = key_length;
+    }
+    return 0;
 }
 
 static int bjson_object_sort_indices(const FlatJsonBinaryValue *view,
@@ -396,13 +440,16 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
     case FLAT_JSON_BINARY_OBJECT: {
         uint64_t count, i;
         uint16_t indices[FLAT_OBJ_MAX_KEYS];
+        int already_sorted = 0;
         if (profile) profile->objects++;
-        if (flat_json_binary_object_count(view, &count) != 0 ||
-            count > FLAT_OBJ_MAX_KEYS ||
-            (phase_start = profile ? bjson_profile_now_ns() : 0,
-             bjson_object_sort_indices(view, count, indices, profile) != 0) ||
-            text_char(writer, '{') != 0)
+        if (flat_json_binary_object_count(view, &count) != 0 || count > FLAT_OBJ_MAX_KEYS)
             return -1;
+        phase_start = profile ? bjson_profile_now_ns() : 0;
+        if (bjson_object_is_sorted(view, count, &already_sorted) != 0) return -1;
+        if (already_sorted) {
+            for (i = 0; i < count; ++i) indices[i] = (uint16_t)i;
+        } else if (bjson_object_sort_indices(view, count, indices, profile) != 0) return -1;
+        if (text_char(writer, '{') != 0) return -1;
         if (profile) { profile->object_sort_ns += bjson_profile_now_ns() - phase_start; profile->object_members += count; }
         for (i = 0; i < count; ++i) {
             const char *key;
