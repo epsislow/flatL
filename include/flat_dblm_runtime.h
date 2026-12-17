@@ -226,6 +226,14 @@ int flat_dblm_cursor_value(FlatDblmRuntime *rt, uint32_t cursor_id, uint64_t tas
 int flat_dblm_set(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, const void *value, size_t value_len,
                   char *err, size_t err_sz, int *out_lmdb_code);
+/* Format-1 only: store FLJ1 bytes; optional tree uses caller pools for index extract. */
+int flat_dblm_set_flj1(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       const void *key, size_t key_len,
+                       const void *journal_value, size_t journal_len,
+                       const void *flj1, size_t flj1_len,
+                       const FlatValue *tree_root, FlatStringPool *tree_pool,
+                       FlatCollectionPool *tree_coll,
+                       char *err, size_t err_sz, int *out_lmdb_code);
 int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
                   int *out_found, char *err, size_t err_sz, int *out_lmdb_code);

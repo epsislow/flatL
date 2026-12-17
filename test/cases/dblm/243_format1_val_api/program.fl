@@ -1,0 +1,22 @@
+use native dblm
+
+#main
+  db = dblm.open('val-api', {jsonFormat: 1})
+  doc = {name: 'Keyboard', stock: 12, tags: ['a', 'b'], meta: {ok: true}}
+  dblm.setVal(db, 'item', doc)
+  got = dblm.getVal(db, 'item')
+  json.stringify(got) == '{"meta":{"ok":true},"name":"Keyboard","stock":12,"tags":["a","b"]}'
+
+  dblm.setVal(db, 'nil', null)
+  dblm.getVal(db, 'nil') == null
+
+  dblm.setPathVal(db, 'item', '$.stock', 99)
+  n = dblm.getPathVal(db, 'item', '$.stock')
+  n == 99
+
+  dblm.setPathVal(db, 'item', '$.meta.ok', false)
+  dblm.getPathVal(db, 'item', '$.meta.ok') == false
+
+  dblm.close(db)
+  io.outln('dblm-format1-val-api-ok')
+  OK

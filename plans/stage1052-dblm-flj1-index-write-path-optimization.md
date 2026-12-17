@@ -21,7 +21,12 @@ Reduce redundant work on `jsonFormat: 1` `dblm.set()` when READY secondary index
 
 - `dblm_index_extract_binary_storage()` uses `flat_json_binary_open_fast()` for primary records scanned during `indexBuild()`, online rebuild, and `indexCheck()` (all routes through `dblm_index_extract_storage()` on format 1).
 
-## Validation (1a + 1b)
+## Phase 1c — canonical object key lookup
 
-- DBLM suite (232 cases) after 1b.
-- A/B `dblm_json_path_compare.sh` (2000 rows): expect larger gains on `index_build` / `index_check_*` than on `set_path` alone.
+- `flat_json_binary_object_get()` uses bytewise binary search on the object directory, matching the encoder's canonical key order (`flj1_key_compare`).
+
+## Validation (1a + 1b + 1c)
+
+- DBLM suite (232 cases).
+- `test/cases/dblm/221_binary_json_accessors` and FLJ1 accessor coverage.
+- A/B `dblm_json_path_compare.sh` (2000 rows): `get_path` / dotted index paths may improve on wide objects.

@@ -2449,6 +2449,105 @@ fail:
     return -1;
 }
 
+int flat_dblm_set_flj1(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
+                       const void *key, size_t key_len,
+                       const void *journal_value, size_t journal_len,
+                       const void *flj1, size_t flj1_len,
+                       const FlatValue *tree_root, FlatStringPool *tree_pool,
+                       FlatCollectionPool *tree_coll,
+                       char *err, size_t err_sz, int *out_lmdb_code) {
+    FlatDblmGlobalEnv *global = NULL;
+    MDB_txn *txn = NULL;
+    MDB_val k, v, old;
+    int explicit_txn = 0, rc, have_old = 0, old_lookup_done = 0, have_key_segments = 0;
+    int keytags_ready = 0;
+    DblmJsonDocument index_doc;
+    int index_doc_ready = 0;
+    const void *stored_value = flj1;
+    size_t stored_value_len = flj1_len;
+    FlatDblmKeySegments key_segments;
+    FlatDblmTransaction *tx_owner = NULL;
+    if (out_lmdb_code) *out_lmdb_code = 0;
+    if (dblm_resolve(rt, id, task_id, 1, &global, &txn, &explicit_txn, err, err_sz) != 0)
+        return -1;
+    if (global->json_format != 1u) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.set_flj1.json_format");
+        return -1;
+    }
+    if (key && key_len && memchr(key, '*', key_len) != NULL) {
+        if (err && err_sz) snprintf(err, err_sz, "dblm.key.wildcard_reserved");
+        return -1;
+    }
+    if ((!flj1 && flj1_len) || flj1_len == 0 ||
+        dblm_validate_key(global ? global->env : NULL, key, key_len, &k, err, err_sz) != 0)
+        return -1;
+    memset(&key_segments, 0, sizeof(key_segments));
+    memset(&index_doc, 0, sizeof(index_doc));
+    if (global->key_tag_mode == 1u) {
+        if (flat_dblm_key_segments_parse((const char *)key, key_len,
+                                         &key_segments, err, err_sz) != 0)
+            return -1;
+        have_key_segments = 1;
+    }
+    if (explicit_txn) {
+        tx_owner = dblm_transaction_for(rt, id, task_id, err, err_sz);
+        if (!tx_owner) { if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments); return -1; }
+    }
+    if (tree_root && tree_pool && tree_coll) {
+        index_doc.pool = tree_pool;
+        index_doc.coll = tree_coll;
+        index_doc.value = *tree_root;
+        index_doc.valid = 1;
+        index_doc_ready = 1;
+    }
+    if (!explicit_txn) {
+        rc = mdb_txn_begin(global->env, NULL, 0, &txn);
+        if (rc != 0) goto fail;
+    }
+    if (global->key_tag_mode == 1u) {
+        rc = mdb_get(txn, global->dbi, &k, &old);
+        old_lookup_done = 1;
+        if (rc == 0) have_old = 1;
+        else if (rc != MDB_NOTFOUND) goto fail_txn;
+    }
+    if (have_old && have_key_segments) {
+        rc = dblm_keytag_backfill_ready_txn(txn, global, &keytags_ready);
+        if (rc != 0) goto fail_txn;
+    }
+    rc = dblm_index_update_record_ex(txn, global, tx_owner,
+                                     !explicit_txn && dblm_handle_index_cache(rt, id), key, key_len,
+                                     &old, &old_lookup_done, &have_old,
+                                     journal_value, journal_len,
+                                     stored_value, stored_value_len,
+                                     index_doc_ready ? &index_doc : NULL);
+    if (rc != 0) goto fail_txn;
+    if ((!have_old || !keytags_ready ||
+         (global->numeric_key_index && global->numeric_index_state != 2u)) && have_key_segments) {
+        rc = dblm_keytag_update_segments(txn, global, key, key_len,
+                                         &key_segments, 0);
+        if (rc != 0) goto fail_txn;
+    }
+    v.mv_size = stored_value_len; v.mv_data = (void *)stored_value;
+    rc = mdb_put(txn, global->dbi, &k, &v, 0);
+    if (rc != 0) goto fail_txn;
+    if (!explicit_txn) {
+        rc = mdb_txn_commit(txn);
+        if (rc != 0) goto fail;
+    }
+    if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+    return 0;
+fail_txn:
+    if (!explicit_txn && txn) mdb_txn_abort(txn);
+fail:
+    if (have_key_segments) flat_dblm_key_segments_destroy(&key_segments);
+    if (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT) { if (err && err_sz) snprintf(err, err_sz, "dblm.rebuild.journal_limit"); }
+    else if (rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) { if (err && err_sz) snprintf(err, err_sz, "dblm.index.value_too_long"); }
+    else dblm_error(err, err_sz, "set_flj1", rc);
+    if (rc == MDB_KEYEXIST && err && err_sz) snprintf(err, err_sz, "dblm.index.unique");
+    if (out_lmdb_code) *out_lmdb_code = (rc == DBLM_ERR_REBUILD_JOURNAL_LIMIT || rc == DBLM_ERR_INDEX_VALUE_TOO_LONG) ? 0 : rc;
+    return -1;
+}
+
 int flat_dblm_get(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                   const void *key, size_t key_len, FlatValue *out, FlatStringPool *pool,
                   int *out_found, char *err, size_t err_sz, int *out_lmdb_code) {

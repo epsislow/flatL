@@ -1,0 +1,7 @@
+use native dblm
+
+#main
+  db = dblm.open('val-missing', {jsonFormat: 1})
+  dblm.setVal(db, 'item', {value: null})
+  dblm.getVal(db, 'item').value == null
+  dblm.getVal(db, 'missing')

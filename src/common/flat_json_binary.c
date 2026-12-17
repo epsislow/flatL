@@ -317,6 +317,17 @@ int flat_json_binary_array_count(const FlatJsonBinaryValue *value, uint64_t *out
     return flj1_container_count(value, FLJ1_NODE_ARRAY, out_count);
 }
 
+/* Bytewise key order matching the FLJ1 encoder's canonical object directory. */
+static int flj1_key_compare(const char *a, size_t a_len,
+                            const char *b, size_t b_len) {
+    size_t common = a_len < b_len ? a_len : b_len;
+    int cmp = common ? memcmp(a, b, common) : 0;
+    if (cmp != 0) return cmp;
+    if (a_len < b_len) return -1;
+    if (a_len > b_len) return 1;
+    return 0;
+}
+
 int flat_json_binary_object_at(const FlatJsonBinaryValue *value, uint64_t index,
                                const char **out_key, size_t *out_key_length,
                                FlatJsonBinaryValue *out_value) {
@@ -360,22 +371,28 @@ int flat_json_binary_object_at(const FlatJsonBinaryValue *value, uint64_t index,
 int flat_json_binary_object_get(const FlatJsonBinaryValue *value,
                                 const char *key, size_t key_length,
                                 FlatJsonBinaryValue *out_value) {
-    uint64_t count, i;
+    uint64_t count, lo, hi;
     if ((!key && key_length) || !out_value ||
         flat_json_binary_object_count(value, &count) != 0)
         return -1;
-    for (i = 0; i < count; ++i) {
+    lo = 0;
+    hi = count;
+    while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2u;
         const char *candidate;
         size_t candidate_length;
         FlatJsonBinaryValue child;
-        if (flat_json_binary_object_at(value, i, &candidate, &candidate_length,
+        int cmp;
+        if (flat_json_binary_object_at(value, mid, &candidate, &candidate_length,
                                        &child) != 0)
             return -1;
-        if (candidate_length == key_length &&
-            (!key_length || memcmp(candidate, key, key_length) == 0)) {
+        cmp = flj1_key_compare(candidate, candidate_length, key, key_length);
+        if (cmp == 0) {
             *out_value = child;
             return 0;
         }
+        if (cmp < 0) lo = mid + 1u;
+        else hi = mid;
     }
     return 1;
 }

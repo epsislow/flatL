@@ -123,8 +123,12 @@ Keys must be non-empty STRING/BYTES values and must fit LMDB's configured maximu
 | Function | Signature | Returns | Behavior |
 |---|---|---|---|
 | `dblm.get` | `dblm.get(db, key)` | STRING or `null` | Read a value; missing keys return `null`. |
+| `dblm.getVal` | `dblm.getVal(dbOrTransaction, key)` | JSON value | Decode a format-1 FLJ1 record to a FlatL JSON value without serializing to text; missing keys panic. |
 | `dblm.getPath` | `dblm.getPath(dbOrTransaction, key, path)` | JSON text STRING or `null` | Read a value using the DBLM JSON path syntax; works with every internal JSON format. |
+| `dblm.getPathVal` | `dblm.getPathVal(dbOrTransaction, key, path)` | JSON value | Read a path on a format-1 record as a FlatL JSON value; missing keys or paths panic (`null` JSON remains a stored value). |
 | `dblm.setPath` | `dblm.setPath(dbOrTransaction, key, path, jsonValue)` | BOOL | Replace a value, create a final object property, or insert at an array edge using `[<]` / `[>]`. |
+| `dblm.setPathVal` | `dblm.setPathVal(dbOrTransaction, key, path, value)` | BOOL | Same path semantics as `setPath`, but accepts a FlatL JSON value and stores FLJ1 (`jsonFormat: 1` only). |
+| `dblm.setVal` | `dblm.setVal(dbOrTransaction, key, value)` | BOOL | Insert or replace a format-1 record from a FlatL JSON value (encode FLJ1; no JSON text input). |
 | `dblm.delPath` | `dblm.delPath(dbOrTransaction, key, path)` | BOOL | Delete an object property or array element, including the first `[<]` or last `[>]` element. |
 | `dblm.set` | `dblm.set(db, key, value)` | BOOL | Insert or replace a value. |
 | `dblm.del` | `dblm.del(db, key)` | BOOL | Delete a key; returns `false` if it did not exist. |
@@ -229,6 +233,18 @@ use native dblm
 
 
 ## Key queries and JSON queries
+
+### Format-1 value API (`setVal` / `getVal` / `setPathVal` / `getPathVal`)
+
+These functions are available only when the environment was opened with `jsonFormat: 1`. Using them on `jsonFormat: 0` panics with `dblm.setVal.jsonFormat`, `dblm.getVal.jsonFormat`, `dblm.setPathVal.jsonFormat`, or `dblm.getPathVal.jsonFormat`. They accept the same database or explicit transaction handle as the text JSON APIs.
+
+`dblm.setVal(dbOrTransaction, key, value)` stores a FlatL JSON value as FLJ1. The value must already be JSON-shaped (`null`, booleans, numbers, strings, arrays, or objects); arbitrary strings are not coerced.
+
+`dblm.getVal(dbOrTransaction, key)` decodes the stored FLJ1 record to a FlatL JSON value and does not stringify to text. A missing primary key panics with `dblm.getVal.missing_key`. Stored JSON `null` is returned normally.
+
+`dblm.setPathVal` and `dblm.getPathVal` share the same path syntax and mutation rules as `dblm.setPath` and `dblm.getPath`, but path values are FlatL JSON values instead of JSON text. `dblm.getPathVal` panics with `dblm.getPathVal.missing_key` or `dblm.getPathVal.missing_path` when the record or selected path is absent; JSON `null` at an existing path is still a successful read.
+
+The legacy text APIs (`dblm.set`, `dblm.get`, `dblm.setPath`, `dblm.getPath`) are unchanged. `dblm.get` on format 1 still returns canonical JSON text; `dblm.getPath` still returns `null` for missing keys or paths.
 
 `dblm.getPath(dbOrTransaction, key, path)` reads a JSON value using the DBLM path syntax. Paths begin with `$` (the complete document), followed by `.property` segments and `[index]` array segments. Quoted property names are accepted after a dot, for example `$."display name"`. Missing keys or paths return `null`. The same public path syntax and behavior apply to `jsonFormat: 0` and `jsonFormat: 1`; the storage-specific parsing and encoding remain internal to DBLM.
 

@@ -43,6 +43,10 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBLM_SET_PATH) return flat_native_dblm_set_path(ctx);
     if (id == FLAT_NATIVE_DBLM_DEL_PATH) return flat_native_dblm_del_path(ctx);
     if (id == FLAT_NATIVE_DBLM_SET) return flat_native_dblm_set(ctx);
+    if (id == FLAT_NATIVE_DBLM_SET_VAL) return flat_native_dblm_set_val(ctx);
+    if (id == FLAT_NATIVE_DBLM_GET_VAL) return flat_native_dblm_get_val(ctx);
+    if (id == FLAT_NATIVE_DBLM_SET_PATH_VAL) return flat_native_dblm_set_path_val(ctx);
+    if (id == FLAT_NATIVE_DBLM_GET_PATH_VAL) return flat_native_dblm_get_path_val(ctx);
     if (id == FLAT_NATIVE_DBLM_DEL) return flat_native_dblm_del(ctx);
     if (id == FLAT_NATIVE_DBLM_HAS) return flat_native_dblm_has(ctx);
     if (id == FLAT_NATIVE_DBLM_SYNC) return flat_native_dblm_sync(ctx);
