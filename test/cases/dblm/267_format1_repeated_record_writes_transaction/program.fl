@@ -1,0 +1,38 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-repeated-record-writes-tx', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'item/1', {email: 'initial@example.test', tags: ['a', 'b'], count: 0})
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  tx = dblm.begin(db, 'write')
+  dblm.setVal(tx, 'item/1', {email: 'first@example.test', tags: ['b', 'c'], count: 1})
+  dblm.setPathVal(tx, 'item/1', '$.email', 'second@example.test')
+  dblm.set(tx, 'item/1', '{"email":"third@example.test","tags":["c","d"],"count":3}')
+  dblm.setPath(tx, 'item/1', '$.email', '"final@example.test"')
+  dblm.setPathVal(tx, 'item/1', '$.count', 4)
+  list.len(dblm.indexLookup(tx, 'by_email', 'initial@example.test')) == 0
+  list.len(dblm.indexLookup(tx, 'by_email', 'first@example.test')) == 0
+  list.len(dblm.indexLookup(tx, 'by_email', 'second@example.test')) == 0
+  list.len(dblm.indexLookup(tx, 'by_email', 'third@example.test')) == 0
+  list.len(dblm.indexLookup(tx, 'by_email', 'final@example.test')) == 1
+  list.len(dblm.indexLookup(tx, 'by_tag', 'a')) == 0
+  list.len(dblm.indexLookup(tx, 'by_tag', 'b')) == 0
+  list.len(dblm.indexLookup(tx, 'by_tag', 'c')) == 1
+  list.len(dblm.indexLookup(tx, 'by_tag', 'd')) == 1
+  dblm.commit(tx)
+  final_doc = dblm.getVal(db, 'item/1')
+  final_doc.email == 'final@example.test'
+  final_doc.count == 4
+  list.len(dblm.indexLookup(db, 'by_email', 'final@example.test')) == 1
+  list.len(dblm.indexLookup(db, 'by_tag', 'b')) == 0
+  list.len(dblm.indexLookup(db, 'by_tag', 'c')) == 1
+  list.len(dblm.indexLookup(db, 'by_tag', 'd')) == 1
+  dblm.indexCheck(db, 'by_email').valid == true
+  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-repeated-record-writes-transaction-ok')
+  OK

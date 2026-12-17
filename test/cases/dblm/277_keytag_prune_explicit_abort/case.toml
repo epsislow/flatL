@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 277
+desc = "aborting explicit Key Tags pruning restores committed orphan dictionary records for a later prune"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-keytag-prune-explicit-abort-ok"

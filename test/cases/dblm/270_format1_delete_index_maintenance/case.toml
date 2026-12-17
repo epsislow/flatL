@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 270
+desc = "format-1 direct, query and prefix deletes keep shared secondary-index postings consistent"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-delete-index-maintenance-ok"

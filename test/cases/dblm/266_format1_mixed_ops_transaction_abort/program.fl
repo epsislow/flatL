@@ -1,0 +1,40 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-mixed-ops-tx-abort', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {email: 'one@example.test', tags: ['red', 'blue'], score: 1})
+  dblm.set(db, 'user/2', '{"email":"two@example.test","tags":["blue","green"],"score":2}')
+  dblm.setVal(db, 'user/3', {email: 'three@example.test', tags: ['green'], score: 3})
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  tx = dblm.begin(db, 'write')
+  dblm.set(tx, 'user/1', '{"email":"one-changed@example.test","tags":["gold"],"score":10}')
+  dblm.setVal(tx, 'user/2', {email: 'two-changed@example.test', tags: ['gold', 'silver'], score: 20})
+  dblm.setPath(tx, 'user/1', '$.email', '"one-final@example.test"')
+  dblm.setPathVal(tx, 'user/2', '$.score', 22)
+  dblm.del(tx, 'user/3')
+  list.len(dblm.indexLookup(tx, 'by_tag', 'gold')) == 2
+  dblm.has(tx, 'user/3') == false
+  tx_email_check = dblm.indexCheck(tx, 'by_email')
+  tx_tag_check = dblm.indexCheck(tx, 'by_tag')
+  tx_email_check.valid == true
+  tx_tag_check.valid == true
+  dblm.abort(tx)
+  dblm.getVal(db, 'user/1').email == 'one@example.test'
+  dblm.getVal(db, 'user/2').email == 'two@example.test'
+  dblm.getVal(db, 'user/2').score == 2
+  dblm.has(db, 'user/3') == true
+  list.len(dblm.indexLookup(db, 'by_email', 'one@example.test')) == 1
+  list.len(dblm.indexLookup(db, 'by_email', 'one-changed@example.test')) == 0
+  list.len(dblm.indexLookup(db, 'by_email', 'one-final@example.test')) == 0
+  list.len(dblm.indexLookup(db, 'by_email', 'two-changed@example.test')) == 0
+  list.len(dblm.indexLookup(db, 'by_tag', 'gold')) == 0
+  list.len(dblm.indexLookup(db, 'by_tag', 'red')) == 1
+  dblm.indexCheck(db, 'by_email').valid == true
+  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-mixed-ops-transaction-abort-ok')
+  OK

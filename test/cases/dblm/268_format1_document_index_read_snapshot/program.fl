@@ -1,0 +1,39 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-document-index-snapshot', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {email: 'old@example.test', tags: ['old-tag'], version: 1})
+  dblm.indexDefine(db, 'by_email', 'email', true)
+  dblm.indexBuild(db, 'by_email')
+  dblm.indexDefine(db, 'by_tag', 'tags')
+  dblm.indexBuild(db, 'by_tag')
+  read_tx = dblm.begin(db, 'read')
+  write_tx = dblm.begin(db, 'write')
+  dblm.setVal(write_tx, 'user/1', {email: 'new@example.test', tags: ['new-tag'], version: 2})
+  dblm.commit(write_tx)
+  old_doc = dblm.getVal(read_tx, 'user/1')
+  old_email = dblm.indexLookup(read_tx, 'by_email', 'old@example.test')
+  new_email_old_snapshot = dblm.indexLookup(read_tx, 'by_email', 'new@example.test')
+  old_tag = dblm.indexLookup(read_tx, 'by_tag', 'old-tag')
+  new_tag_old_snapshot = dblm.indexLookup(read_tx, 'by_tag', 'new-tag')
+  old_doc.email == 'old@example.test'
+  old_doc.version == 1
+  list.len(old_email) == 1
+  list.get(old_email, 0) == 'user/1'
+  list.len(new_email_old_snapshot) == 0
+  list.len(old_tag) == 1
+  list.len(new_tag_old_snapshot) == 0
+  dblm.commit(read_tx)
+  new_doc = dblm.getVal(db, 'user/1')
+  new_doc.email == 'new@example.test'
+  new_doc.version == 2
+  list.len(dblm.indexLookup(db, 'by_email', 'old@example.test')) == 0
+  list.len(dblm.indexLookup(db, 'by_email', 'new@example.test')) == 1
+  list.len(dblm.indexLookup(db, 'by_tag', 'old-tag')) == 0
+  list.len(dblm.indexLookup(db, 'by_tag', 'new-tag')) == 1
+  dblm.indexCheck(db, 'by_email').valid == true
+  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-document-index-read-snapshot-ok')
+  OK

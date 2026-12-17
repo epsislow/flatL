@@ -1,0 +1,35 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('bulk-delete-read-snapshot', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'item/1', {status: 'drop', tags: ['shared', 'one']})
+  dblm.setVal(db, 'item/2', {status: 'keep', tags: ['shared', 'two']})
+  dblm.setVal(db, 'archive/3', {status: 'keep', tags: ['shared', 'three']})
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+
+  read_query = dblm.begin(db, 'read')
+  dblm.delWhere(db, '*', '$.status = "drop"') == 1
+  dblm.has(read_query, 'item/1') == true
+  dblm.getVal(read_query, 'item/1').status == 'drop'
+  old_drop = dblm.indexLookup(read_query, 'by_status', 'drop')
+  list.len(old_drop) == 1
+  dblm.has(db, 'item/1') == false
+  list.len(dblm.indexLookup(db, 'by_status', 'drop')) == 0
+  dblm.commit(read_query)
+
+  read_prefix = dblm.begin(db, 'read')
+  dblm.delPrefixKeys(db, 'item/') == 1
+  dblm.has(read_prefix, 'item/2') == true
+  dblm.has(db, 'item/2') == false
+  old_keep = dblm.indexLookup(read_prefix, 'by_status', 'keep')
+  list.len(old_keep) == 2
+  new_keep = dblm.indexLookup(db, 'by_status', 'keep')
+  list.len(new_keep) == 1
+  list.get(new_keep, 0) == 'archive/3'
+  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.commit(read_prefix)
+  dblm.close(db)
+  io.outln('dblm-bulk-delete-read-snapshot-ok')
+  OK

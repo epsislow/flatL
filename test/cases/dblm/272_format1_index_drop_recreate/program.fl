@@ -1,0 +1,33 @@
+use native dblm
+use native list
+#main
+  db = dblm.open('format1-index-drop-recreate', {jsonFormat: 1})
+  dblm.reset(db)
+  dblm.setVal(db, 'user/1', {status: 'active'})
+  dblm.setVal(db, 'user/2', {status: 'idle'})
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  list.len(dblm.indexLookup(db, 'by_status', 'active')) == 1
+
+  dblm.indexDrop(db, 'by_status') == true
+  list.len(dblm.indexList(db)) == 0
+
+  # Recreate the same index name from current primary records. The new DBI
+  # must not expose stale postings from the dropped generation.
+  dblm.indexDefine(db, 'by_status', 'status')
+  dblm.indexBuild(db, 'by_status')
+  active = dblm.indexLookup(db, 'by_status', 'active')
+  idle = dblm.indexLookup(db, 'by_status', 'idle')
+  list.len(active) == 1
+  list.get(active, 0) == 'user/1'
+  list.len(idle) == 1
+  list.get(idle, 0) == 'user/2'
+  dblm.indexCheck(db, 'by_status').valid == true
+
+  dblm.setPathVal(db, 'user/1', '$.status', 'archived')
+  list.len(dblm.indexLookup(db, 'by_status', 'active')) == 0
+  list.len(dblm.indexLookup(db, 'by_status', 'archived')) == 1
+  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.close(db)
+  io.outln('dblm-format1-index-drop-recreate-ok')
+  OK

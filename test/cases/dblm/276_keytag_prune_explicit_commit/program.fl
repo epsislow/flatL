@@ -1,0 +1,30 @@
+use native dblm
+#main
+  db = dblm.open('keytag-prune-explicit-commit', {keyTagMode: 1})
+  dblm.reset(db)
+  dblm.set(db, 'item/id=1/region:eu/status:active', '{}')
+  dblm.keyTagRebuildStart(db)
+  ready = dblm.keyTagRebuildStep(db, 100)
+  ready.state == 'READY'
+  dblm.del(db, 'item/id=1/region:eu/status:active')
+
+  before = dblm.keyTagStats(db)
+  before.tagsWithoutPostings > 0
+  tx = dblm.begin(db, 'write')
+  pruned = dblm.keyTagPrune(tx)
+  pruned.dictionaryRecordsRemoved > 0
+  pruned.hashEntriesRemoved > 0
+  in_tx = dblm.keyTagStats(tx)
+  in_tx.tagsWithoutPostings == 0
+  in_tx.orphanPostings == 0
+  dblm.commit(tx)
+
+  after = dblm.keyTagStats(db)
+  after.tagsWithoutPostings == 0
+  after.orphanPostings == 0
+  again = dblm.keyTagPrune(db)
+  again.dictionaryRecordsRemoved == 0
+  again.hashEntriesRemoved == 0
+  dblm.close(db)
+  io.outln('dblm-keytag-prune-explicit-commit-ok')
+  OK
