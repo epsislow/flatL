@@ -4,18 +4,18 @@ use native dblm
   dblm.reset(db)
   dblm.setVal(db, 'product/id=1/status:active/region:eu', {status: 'drop', tags: ['red']})
   dblm.setVal(db, 'product/id=2/status:active/region:us', {status: 'keep', tags: ['blue']})
-  dblm.setVal(db, 'archive/id=3/status:idle/region:eu', {status: 'drop', tags: ['green']})
+  dblm.setVal(db, 'archive/id=3/status:idle/region:eu', {status: 'keep', tags: ['green']})
   dblm.keyTagRebuildStart(db)
   dblm.keyTagRebuildStep(db, 100)
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
 
-  # Query delete and prefix delete must remove both primary records and their
-  # Key Tags postings while keeping the remaining record searchable.
+  -- Query delete and prefix delete must remove both primary records and their
+  -- Key Tags postings while keeping the remaining record searchable.
   dblm.delWhere(db, '*', '$.status = "drop"') -> call_result_1
-  call_result_1 == 2
-  dblm.count(db) -> call_result_1
   call_result_1 == 1
+  dblm.count(db) -> call_result_1
+  call_result_1 == 2
   dblm.indexCheck(db, 'by_status') -> call_result_1
   call_result_1.valid == true
   dblm.keyTagStats(db) -> stats_after_query

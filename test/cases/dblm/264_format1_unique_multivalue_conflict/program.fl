@@ -8,8 +8,8 @@ use native list
   dblm.indexDefine(db, 'by_unique_tag', 'tags', true)
   dblm.indexBuild(db, 'by_unique_tag')
 
-  # Repeated values in one document are deduplicated and are valid for a
-  # unique index; the posting is still associated with exactly one record.
+  -- Repeated values in one document are deduplicated and are valid for a
+  -- unique index; the posting is still associated with exactly one record.
   dblm.indexLookup(db, 'by_unique_tag', 'shared') -> shared
   list.len(shared) -> call_result_1
   call_result_1 == 1
@@ -20,7 +20,7 @@ use native list
   check.expectedEntries == 3
   check.actualEntries == 3
 
-  # The same value cannot be introduced into another record, even when the
-  # update is an array-element mutation rather than a full setVal replacement.
+  -- The same value cannot be introduced into another record, even when the
+  -- update is an array-element mutation rather than a full setVal replacement.
   dblm.setPathVal(db, 'user/2', '$.tags[>]', 'shared')
   OK

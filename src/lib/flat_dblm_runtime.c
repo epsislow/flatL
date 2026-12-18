@@ -6916,6 +6916,9 @@ int flat_dblm_index_lookup(FlatDblmRuntime *rt, uint32_t id, uint64_t task_id,
                 emitted++;
                 if (cb > 0 || emitted >= limit) break;
             }
+            /* READY unique scalar indexes omit MDB_DUPSORT; only multi-value
+             * non-unique indexes store multiple primaries under one key. */
+            if (catalog_def.unique) break;
             rc = mdb_cursor_get(cursor, &key, &primary, MDB_NEXT_DUP);
             if (rc == MDB_NOTFOUND) { rc = 0; break; }
             if (rc != 0) goto fail;

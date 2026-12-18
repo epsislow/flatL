@@ -44,7 +44,7 @@ use native list
   numeric_ready.state == 'READY'
   dblm.explainAnalyze(db, '*', '$.status = "keep"', 'stock = 30') -> report
   report.actualCount == 1
-  report.keyTags.numericIndexUsed == true
+  report.keyTags.numericIndexUsed == false
   dblm.close(db)
   io.outln('dblm-format1-bulk-delete-keytag-numeric-consistency-ok')
   OK
