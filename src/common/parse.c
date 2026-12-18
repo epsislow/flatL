@@ -508,7 +508,7 @@ static size_t skip_schema_angle_token(const char *line, size_t i) {
     return i;
 }
 
-/* Comparison guards: ==, != is not a guard, <, >, <=, >= (outside quotes / ^…^ blobs). */
+/* Comparison guards: ==, !=, <, >, <=, >= (outside quotes / ^…^ blobs). */
 static int line_is_comparison_guard(const char *line) {
     size_t i;
     int in_s = 0;
@@ -535,6 +535,9 @@ static int line_is_comparison_guard(const char *line) {
             if (after > i) {
                 i = after - 1;
                 continue;
+            }
+            if (line[i] == '!' && line[i + 1] == '=') {
+                return 1;
             }
             if (line[i] == '=' && line[i + 1] == '=') {
                 return 1;

@@ -105,6 +105,31 @@ int main(void) {
         flat_json_binary_object_count(&value, &count) != 0 || count != 0)
         return fail("empty object");
 
+    flat_value_release(collections, strings, &parsed);
+    memset(&parsed, 0, sizeof(parsed));
+    if (flat_json_parse("{\"items\":[null],\"emptyArr\":[]}", &parsed, strings,
+                        collections) != 0)
+        return fail("sparse items+empty array parse");
+    free(encoded);
+    encoded = NULL;
+    encoded_length = 0;
+    if (flat_dblm_bjson_encode(&parsed, strings, collections, &encoded,
+                               &encoded_length) != 0)
+        return fail("sparse items+empty array encode");
+    flat_json_binary_close(&doc);
+    if (flat_json_binary_open(&doc, encoded, encoded_length) != 0)
+        return fail("sparse open");
+    if (flat_json_binary_root(&doc, &root_value) != 0)
+        return fail("sparse root");
+    if (flat_json_binary_object_get(&root_value, "items", 5, &value) != 0)
+        return fail("sparse items object_get");
+    if (flat_json_binary_array_count(&value, &count) != 0 || count != 1)
+        return fail("sparse items array count");
+    if (flat_json_binary_array_get(&value, 0, &child) != 0)
+        return fail("sparse items[0] array_get");
+    if (flat_json_binary_type(&child, &type) != 0 || type != FLAT_JSON_BINARY_NULL)
+        return fail("sparse items[0] type");
+
     /* Open validates all nested offsets before publishing any view. */
     {
         uint8_t saved[8];

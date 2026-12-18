@@ -83,10 +83,11 @@ static char *find_single_assign_eq(char *s) {
                 depth--;
             }
         } else if (*p == '=' && depth == 0) {
-            if (p[1] != '=') {
-                return p;
+            if (p[1] == '=' || (p > s && p[-1] == '!')) {
+                p++;
+                continue;
             }
-            p++;
+            return p;
         }
     }
     return NULL;

@@ -315,8 +315,15 @@ static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *
         }
         (*p)++;
         if (flat_value_parse_at(p, &vals[count], pool, coll, vars, var_count, var_names) != 0) {
+            int j;
+            for (j = 0; j < count; j++) {
+                flat_value_release(coll, pool, &vals[j]);
+            }
             return -1;
         }
+        /* Later fields may allocate lists/objects via *_empty() which reaps
+         * bindCount==0 collections. Pin siblings until flat_obj_build binds. */
+        flat_value_retain(coll, pool, &vals[count]);
         count++;
         *p = skip_ws(*p);
         if (**p == ',') {
@@ -333,7 +340,17 @@ static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *
         return -1;
     }
     if (flat_obj_build(coll, pool, keys, vals, count, &id) != 0) {
+        int j;
+        for (j = 0; j < count; j++) {
+            flat_value_release(coll, pool, &vals[j]);
+        }
         return -1;
+    }
+    {
+        int j;
+        for (j = 0; j < count; j++) {
+            flat_value_release(coll, pool, &vals[j]);
+        }
     }
     return flat_value_set_object(out, id);
 }
@@ -919,6 +936,11 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
             }
         }
 
+        if (i + 1 < blen && c == '!' && lhs[i + 1] == '=') {
+            oppos = &lhs[i];
+            op = 5;
+            break;
+        }
         if (i + 1 < blen && c == '=' && lhs[i + 1] == '=') {
             oppos = &lhs[i];
             op = 0;
@@ -953,7 +975,7 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
     *oppos = '\0';
     {
         char *left_expr = trim(lhs);
-        char *right_expr = trim(oppos + (op <= 2 ? 2 : 1));
+        char *right_expr = trim(oppos + (op == 5 || op <= 2 ? 2 : 1));
 
         li = find_var_index(left_expr, var_count, names);
         ri = find_var_index(right_expr, var_count, names);
@@ -978,6 +1000,7 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
 
     if (lv.tag == VAL_NUMBER && rv.tag == VAL_NUMBER) {
         int cr;
+        int rel_op = op == 5 ? 0 : op;
         if (var_has_slot_type && var_slot_types && li >= 0 && ri >= 0 &&
             var_has_slot_type[li] && var_has_slot_type[ri] &&
             flat_slot_type_is_scalar(&var_slot_types[li]) &&
@@ -991,16 +1014,19 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
             result = -1;
             goto done;
         }
-        cr = flat_number_compare_rel(&lv, &rv, op, panic, panic_sz);
+        cr = flat_number_compare_rel(&lv, &rv, rel_op, panic, panic_sz);
         if (cr == -2) {
             result = -1;
             goto done;
         }
         result = cr ? 1 : 0;
+        if (op == 5) {
+            result = result ? 0 : 1;
+        }
         goto done;
     }
 
-    if (op == 0) {
+    if (op == 0 || op == 5) {
         if (var_has_slot_type && var_slot_types && li >= 0 && ri >= 0 &&
             var_has_slot_type[li] && var_has_slot_type[ri] &&
             flat_slot_type_is_scalar(&var_slot_types[li]) &&
@@ -1017,6 +1043,9 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
             result = flat_json_values_structural_equal(&lv, &rv, pool, coll) ? 1 : 0;
         } else {
             result = flat_value_equals(&lv, &rv, pool);
+        }
+        if (op == 5) {
+            result = result ? 0 : 1;
         }
     }
 
