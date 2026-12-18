@@ -482,7 +482,7 @@ Payload interpretation is **opcode-specific** (see below). The compiler replaces
 
 Block directory **block id**: `0` for `#main`; other blocks use a stable hash of the label string.
 
-If a guard fails and the `#or` handler offset is **0**, the VM exits with code **2** (unmapped logical failure). It does **not** record `panicReason` / `panicLoc` or route to `#panic.*`; stderr may log `flvm: unmapped guard at <site>` when the bytecode includes a panic-site map (PLIN), e.g. `#main.3`.
+If a guard fails and the `#or` handler offset is **0**, the VM exits with code **2** (unmapped logical failure). It does **not** record `panicReason` / `panicLoc` or route to `#panic.*`; stderr may log `flvm: unmapped guard: <expr> at <site>` when the bytecode includes a panic-site map (PLIN), e.g. `#main.3`. The `<expr>` snippet is taken from the guard payload and is capped at **64** characters (longer values end with `...`).
 
 ### 3.4 Compilation sketch
 

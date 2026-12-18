@@ -422,12 +422,52 @@ static int check_stdout_flatl(const FlatCase *c, const char *out, char *err, int
     return 0;
 }
 
-static int check_exit_want(int code, int want, const char *what, char *err, int err_size) {
+static int run_tests_append_flvm_diagnostic(char *err, size_t err_size, const char *captured) {
+    const char *scan;
+    const char *last;
+    const char *eol;
+    size_t used;
+    size_t line_len;
+
+    if (!err || err_size == 0 || !captured || !captured[0]) {
+        return 0;
+    }
+    last = NULL;
+    for (scan = captured; (scan = strstr(scan, "flvm:")) != NULL; scan += 5) {
+        if (strncmp(scan, "flvm: unhandled PANIC:", 22) == 0 ||
+            strncmp(scan, "flvm: unmapped guard", 20) == 0) {
+            last = scan;
+        }
+    }
+    if (!last) {
+        return 0;
+    }
+    eol = last;
+    while (*eol != '\0' && *eol != '\n' && *eol != '\r') {
+        eol++;
+    }
+    line_len = (size_t)(eol - last);
+    used = strlen(err);
+    if (used + 1 >= err_size) {
+        return 1;
+    }
+    snprintf(err + used, err_size - used, "\n%.*s", (int)line_len, last);
+    return 1;
+}
+
+static void run_tests_format_exit_mismatch(char *err, size_t err_size, const char *what, int code,
+                                           int want, const char *captured) {
+    snprintf(err, err_size, "%s exit %d want %d", what, code, want);
+    run_tests_append_flvm_diagnostic(err, err_size, captured);
+}
+
+static int check_exit_want(int code, int want, const char *what, const char *captured, char *err,
+                           int err_size) {
     if (want < 0) {
         return 0;
     }
     if (code != want) {
-        snprintf(err, (size_t)err_size, "%s exit %d want %d", what, code, want);
+        run_tests_format_exit_mismatch(err, (size_t)err_size, what, code, want, captured);
         return -1;
     }
     return 0;
@@ -759,14 +799,22 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         if (code != c->expect_exit) {
             size_t output_len = strlen(out);
             const char *output_tail = out;
+            int have_flvm = 0;
             if (output_len > 420) output_tail = out + output_len - 420;
             if (code < 0) {
-                snprintf(err, (size_t)err_size,
-                         "terminated by signal %d; want exit %d; output tail:\n%.420s",
-                         -code, c->expect_exit, output_tail);
+                snprintf(err, (size_t)err_size, "terminated by signal %d; want exit %d", -code,
+                         c->expect_exit);
+                have_flvm = run_tests_append_flvm_diagnostic(err, (size_t)err_size, out);
             } else {
-                snprintf(err, (size_t)err_size, "exit %d want %d; output tail:\n%.420s",
-                         code, c->expect_exit, output_tail);
+                run_tests_format_exit_mismatch(err, (size_t)err_size, "exit", code, c->expect_exit,
+                                               out);
+                have_flvm = strstr(err, "flvm:") != NULL;
+            }
+            if (!have_flvm && output_len > 0) {
+                size_t used = strlen(err);
+                if (used + 1 < (size_t)err_size) {
+                    snprintf(err + used, err_size - used, "; output tail:\n%.420s", output_tail);
+                }
             }
             if (timing && measure) {
                 timing->exec_ms = exec_ms;
@@ -854,7 +902,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 }
             }
             if (check_exit_want(code, c->flatl_expect_exit_set ? c->flatl_expect_exit : -1,
-                                "flatl crun", err, err_size) != 0) {
+                                "flatl crun", out, err, err_size) != 0) {
                 timing_finish(timing, t_case, measure);
                 return -1;
             }
@@ -922,7 +970,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 timing->have_run = 1;
             }
             if (check_exit_want(code, c->flatl_expect_exit_set ? c->flatl_expect_exit : -1,
-                                "flatl run", err, err_size) != 0) {
+                                "flatl run", out, err, err_size) != 0) {
                 timing_finish(timing, t_case, measure);
                 return -1;
             }
@@ -1024,8 +1072,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             }
         }
         if (code != c->expect_exit) {
-            snprintf(err, (size_t)err_size, "%s exit %d want %d", use_flatl ? "flatl run" : "vm",
-                     code, c->expect_exit);
+            run_tests_format_exit_mismatch(err, (size_t)err_size, use_flatl ? "flatl run" : "vm",
+                                           code, c->expect_exit, out);
             timing_finish(timing, t_case, measure);
             return -1;
         }

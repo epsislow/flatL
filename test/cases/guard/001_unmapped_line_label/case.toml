@@ -7,4 +7,4 @@ source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "{root}/bin/flvm {tmp}/out.fb"
 expect_exit = 2
-stderr_contains = "unmapped guard at #main.badCmp"
+stderr_contains = "unmapped guard: v == 0 at #main.badCmp"

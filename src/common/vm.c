@@ -420,15 +420,63 @@ static void vm_log_unhandled_panic_stderr(const VmState *st, const char *reason,
     vm_write_stderr(line);
 }
 
-static void vm_log_unmapped_guard_stderr(const FlatBytecode *bc, uint32_t fault_ip) {
-    char line[128];
+#define VM_UNMAPPED_GUARD_EXPR_MAX 64u
+
+static void vm_format_unmapped_guard_expr(const char *expr, char *out, size_t out_sz) {
+    size_t len;
+
+    if (!out || out_sz == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (!expr || !expr[0]) {
+        return;
+    }
+    len = strlen(expr);
+    if (len <= VM_UNMAPPED_GUARD_EXPR_MAX) {
+        snprintf(out, out_sz, "%s", expr);
+        return;
+    }
+    snprintf(out, out_sz, "%.61s...", expr);
+}
+
+static const char *vm_guard_expr_at_ip(const FlatBytecode *bc, uint32_t fault_ip) {
+    const uint8_t *payload;
+    uint8_t payload_size;
+
+    if (!bc || fault_ip + 2u > bc->code_size || bc->data[fault_ip] != OP_GUARD) {
+        return NULL;
+    }
+    payload_size = bc->data[fault_ip + 1];
+    if (payload_size <= 4u || (size_t)fault_ip + 2u + payload_size > bc->code_size) {
+        return NULL;
+    }
+    payload = &bc->data[fault_ip + 2];
+    return (const char *)(payload + 4);
+}
+
+static void vm_log_unmapped_guard_stderr(const FlatBytecode *bc, uint32_t fault_ip,
+                                         const char *expr) {
+    char line[320];
     char loc[FLAT_PANIC_LOC_MAX];
+    char expr_snip[VM_UNMAPPED_GUARD_EXPR_MAX + 4];
+    const char *use_expr;
 
     loc[0] = '\0';
+    expr_snip[0] = '\0';
     if (bc) {
         (void)flat_fb_panic_loc_at_ip(bc, fault_ip, loc, sizeof loc);
     }
-    if (loc[0] != '\0') {
+    use_expr = expr;
+    if (!use_expr || !use_expr[0]) {
+        use_expr = vm_guard_expr_at_ip(bc, fault_ip);
+    }
+    vm_format_unmapped_guard_expr(use_expr, expr_snip, sizeof expr_snip);
+    if (expr_snip[0] != '\0' && loc[0] != '\0') {
+        snprintf(line, sizeof line, "flvm: unmapped guard: %s at %s\n", expr_snip, loc);
+    } else if (expr_snip[0] != '\0') {
+        snprintf(line, sizeof line, "flvm: unmapped guard: %s\n", expr_snip);
+    } else if (loc[0] != '\0') {
         snprintf(line, sizeof line, "flvm: unmapped guard at %s\n", loc);
     } else {
         snprintf(line, sizeof line, "flvm: unmapped guard\n");
@@ -3008,7 +3056,7 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
                 }
                 if (!grc) {
                     if (bt == 0) {
-                        vm_log_unmapped_guard_stderr(bc, ip);
+                        vm_log_unmapped_guard_stderr(bc, ip, expr);
                         return vm_finish(&st, (char *)guard_names, guard_vals, 2, FLAT_TERM_FAIL,
                                          opts);
                     }
