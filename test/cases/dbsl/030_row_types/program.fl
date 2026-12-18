@@ -1,0 +1,23 @@
+use native dbsl
+use native list
+
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, "SELECT 42, 3.5, 'hello', NULL, X'0001FF'")
+  dbsl.row(stmt) -> cells
+  list.get(cells, 0) -> n
+  list.get(cells, 1) -> f
+  list.get(cells, 2) -> s
+  list.get(cells, 3) -> nil
+  list.get(cells, 4) -> blob
+  io.outln(n)
+  io.outln(f)
+  io.outln(s)
+  io.outln(nil)
+  io.outln(str.len(blob))
+  done = dbsl.row(stmt)
+  io.outln(done)
+  dbsl.finalize(stmt)
+  dbsl.close(db)
+  io.outln('dbsl-row-types-ok')
+  OK

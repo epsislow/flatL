@@ -1,0 +1,23 @@
+use native dbsl
+use native list
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE seq (n INTEGER)')
+  dbsl.exec(db, 'INSERT INTO seq VALUES (10), (20), (30)')
+  q = dbsl.prepare(db, 'SELECT n FROM seq ORDER BY n')
+  dbsl.row(q) -> r1
+  list.get(r1, 0) -> v1
+  dbsl.row(q) -> r2
+  list.get(r2, 0) -> v2
+  dbsl.row(q) -> r3
+  list.get(r3, 0) -> v3
+  eof = dbsl.row(q)
+  io.outln(v1)
+  io.outln(v2)
+  io.outln(v3)
+  io.outln(eof)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln('dbsl-row-iterate-ok')
+  OK

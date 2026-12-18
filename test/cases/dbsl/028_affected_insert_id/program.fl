@@ -1,0 +1,32 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, n TEXT)')
+
+  dbsl.exec(db, "INSERT INTO t (n) VALUES ('first')")
+  dbsl.affectedRows(db) -> ar1
+  dbsl.lastInsertId(db) -> id1
+  io.outln(ar1)
+  io.outln(id1)
+
+  dbsl.exec(db, 'BEGIN')
+  dbsl.exec(db, "INSERT INTO t (n) VALUES ('txn')")
+  dbsl.affectedRows(db) -> ar2
+  dbsl.lastInsertId(db) -> id2
+  dbsl.exec(db, 'COMMIT')
+  io.outln(ar2)
+  io.outln(id2)
+
+  ins = dbsl.prepare(db, 'INSERT INTO t (n) VALUES (?)')
+  dbsl.bind(ins, 1, 'prep')
+  dbsl.step(ins)
+  dbsl.affectedRows(db) -> ar3
+  dbsl.lastInsertId(db) -> id3
+  dbsl.finalize(ins)
+  io.outln(ar3)
+  io.outln(id3)
+
+  dbsl.close(db)
+  io.outln('dbsl-affected-insert-ok')
+  OK

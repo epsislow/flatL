@@ -1,0 +1,24 @@
+use native dbsl
+use native obj
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE p (id INTEGER, tag TEXT)')
+  dbsl.exec(db, "INSERT INTO p VALUES (1, 'a'), (2, 'b')")
+  q = dbsl.prepare(db, 'SELECT id, tag FROM p ORDER BY id')
+  dbsl.rowObj(q) -> o1
+  obj.get(o1, 'id') -> id1
+  obj.get(o1, 'tag') -> t1
+  dbsl.rowObj(q) -> o2
+  obj.get(o2, 'id') -> id2
+  obj.get(o2, 'tag') -> t2
+  end = dbsl.rowObj(q)
+  io.outln(id1)
+  io.outln(t1)
+  io.outln(id2)
+  io.outln(t2)
+  io.outln(end)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln('dbsl-rowobj-iterate-ok')
+  OK

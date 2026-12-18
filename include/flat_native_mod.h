@@ -564,6 +564,13 @@ int flat_native_dbsl_bind(FlatNativeCtx *ctx);
 int flat_native_dbsl_step(FlatNativeCtx *ctx);
 int flat_native_dbsl_column(FlatNativeCtx *ctx);
 int flat_native_dbsl_finalize(FlatNativeCtx *ctx);
+int flat_native_dbsl_column_count(FlatNativeCtx *ctx);
+int flat_native_dbsl_column_name(FlatNativeCtx *ctx);
+int flat_native_dbsl_column_names(FlatNativeCtx *ctx);
+int flat_native_dbsl_row(FlatNativeCtx *ctx);
+int flat_native_dbsl_row_obj(FlatNativeCtx *ctx);
+int flat_native_dbsl_affected_rows(FlatNativeCtx *ctx);
+int flat_native_dbsl_last_insert_id(FlatNativeCtx *ctx);
 
 int flat_native_dblm_open(FlatNativeCtx *ctx);
 int flat_native_dblm_close(FlatNativeCtx *ctx);

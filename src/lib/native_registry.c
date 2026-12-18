@@ -537,6 +537,13 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dbsl", "step", "dbsl.step(stmt)"),
     META_SIG("dbsl", "column", "dbsl.column(stmt, index)"),
     META_SIG("dbsl", "finalize", "dbsl.finalize(stmt)"),
+    META_SIG("dbsl", "columnCount", "dbsl.columnCount(stmt)"),
+    META_SIG("dbsl", "columnName", "dbsl.columnName(stmt, index)"),
+    META_SIG("dbsl", "columnNames", "dbsl.columnNames(stmt)"),
+    META_SIG("dbsl", "row", "dbsl.row(stmt)"),
+    META_SIG("dbsl", "rowObj", "dbsl.rowObj(stmt)"),
+    META_SIG("dbsl", "affectedRows", "dbsl.affectedRows(db)"),
+    META_SIG("dbsl", "lastInsertId", "dbsl.lastInsertId(db)"),
     META_SIG("dblm", "open", "dblm.open(path, options?)"),
     META_SIG("dblm", "close", "dblm.close(db)"),
     META_SIG("dblm", "get", "dblm.get(db, key)"),
@@ -726,7 +733,8 @@ int flat_native_is_optional_id(uint16_t id) {
          id <= (uint16_t)FLAT_NATIVE_TASK_WAIT_FOR_IDLE) ||
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
-    if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_FINALIZE) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_LAST_INSERT_ID)
+        return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_GET_PATH_VAL) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_GUARD_TRULY && id <= (uint16_t)FLAT_NATIVE_GUARD_FALSELY) return 0;

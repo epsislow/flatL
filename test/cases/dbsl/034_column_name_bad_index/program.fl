@@ -1,0 +1,9 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, 'SELECT 1')
+  dbsl.columnName(stmt, 3)
+  dbsl.finalize(stmt)
+  dbsl.close(db)
+  OK

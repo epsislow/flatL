@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 33
+desc = "rowObj walks multiple rows then returns null"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbsl-rowobj-iterate-ok"

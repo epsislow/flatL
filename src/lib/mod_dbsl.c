@@ -205,3 +205,126 @@ int flat_native_dbsl_finalize(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
+
+int flat_native_dbsl_column_count(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    int count;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.columnCount.args");
+    if (flat_dbsl_column_count(ctx->dbsl, stmt, &count, ctx->panic_detail,
+                               sizeof ctx->panic_detail))
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                    : "dbsl.columnCount.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)count);
+}
+
+int flat_native_dbsl_column_name(FlatNativeCtx *ctx) {
+    char buf[256], a[128], b[128];
+    uint32_t stmt;
+    int index;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl || !ctx->pool)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(buf, sizeof buf, "%s", ctx->inner);
+    if (dbsl_split_two(buf, a, sizeof a, b, sizeof b) != 0)
+        return dbsl_fail(ctx, "dbsl.columnName.args");
+    if (dbsl_parse_uint(ctx, a, &stmt) || dbsl_parse_index(ctx, b, 0, &index))
+        return dbsl_fail(ctx, "dbsl.columnName.args");
+    if (flat_dbsl_column_name(ctx->dbsl, stmt, index, ctx->out, ctx->pool,
+                              ctx->panic_detail, sizeof ctx->panic_detail))
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                   : "dbsl.columnName.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_dbsl_column_names(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl || !ctx->coll ||
+        !ctx->pool)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.columnNames.args");
+    if (flat_dbsl_column_names(ctx->dbsl, stmt, ctx->coll, ctx->pool, ctx->out,
+                               ctx->panic_detail, sizeof ctx->panic_detail))
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                   : "dbsl.columnNames.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_dbsl_row(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl || !ctx->coll ||
+        !ctx->pool)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.row.args");
+    if (flat_dbsl_row(ctx->dbsl, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
+                      sizeof ctx->panic_detail)) {
+        dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt), ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbsl.row.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_dbsl_row_obj(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t stmt;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl || !ctx->coll ||
+        !ctx->pool)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &stmt))
+        return dbsl_fail(ctx, "dbsl.rowObj.args");
+    if (flat_dbsl_row_obj(ctx->dbsl, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
+                          sizeof ctx->panic_detail)) {
+        dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt), ctx->panic_detail);
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbsl.rowObj.failed");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return 0;
+}
+
+int flat_native_dbsl_affected_rows(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t db_id;
+    sqlite3_int64 rows;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &db_id))
+        return dbsl_fail(ctx, "dbsl.affectedRows.args");
+    if (flat_dbsl_affected_rows(ctx->dbsl, db_id, &rows, ctx->panic_detail,
+                                sizeof ctx->panic_detail))
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                   : "dbsl.affectedRows.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_number_set_for_slot_kind(ctx->out, FLAT_SLOT_TYPE_S64, 0, (int64_t)rows, 0.0);
+}
+
+int flat_native_dbsl_last_insert_id(FlatNativeCtx *ctx) {
+    char arg[128];
+    uint32_t db_id;
+    sqlite3_int64 rowid;
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl)
+        return dbsl_fail(ctx, "dbsl.context");
+    snprintf(arg, sizeof arg, "%s", ctx->inner);
+    if (dbsl_parse_uint(ctx, flat_native_trim(arg), &db_id))
+        return dbsl_fail(ctx, "dbsl.lastInsertId.args");
+    if (flat_dbsl_last_insert_rowid(ctx->dbsl, db_id, &rowid, ctx->panic_detail,
+                                    sizeof ctx->panic_detail))
+        return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
+                                                   : "dbsl.lastInsertId.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_number_set_for_slot_kind(ctx->out, FLAT_SLOT_TYPE_S64, 0, (int64_t)rowid, 0.0);
+}

@@ -34,6 +34,13 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBSL_STEP) return flat_native_dbsl_step(ctx);
     if (id == FLAT_NATIVE_DBSL_COLUMN) return flat_native_dbsl_column(ctx);
     if (id == FLAT_NATIVE_DBSL_FINALIZE) return flat_native_dbsl_finalize(ctx);
+    if (id == FLAT_NATIVE_DBSL_COLUMN_COUNT) return flat_native_dbsl_column_count(ctx);
+    if (id == FLAT_NATIVE_DBSL_COLUMN_NAME) return flat_native_dbsl_column_name(ctx);
+    if (id == FLAT_NATIVE_DBSL_COLUMN_NAMES) return flat_native_dbsl_column_names(ctx);
+    if (id == FLAT_NATIVE_DBSL_ROW) return flat_native_dbsl_row(ctx);
+    if (id == FLAT_NATIVE_DBSL_ROW_OBJ) return flat_native_dbsl_row_obj(ctx);
+    if (id == FLAT_NATIVE_DBSL_AFFECTED_ROWS) return flat_native_dbsl_affected_rows(ctx);
+    if (id == FLAT_NATIVE_DBSL_LAST_INSERT_ID) return flat_native_dbsl_last_insert_id(ctx);
 #endif
 #if FLAT_WITH_DBLM
     if (id == FLAT_NATIVE_DBLM_OPEN) return flat_native_dblm_open(ctx);

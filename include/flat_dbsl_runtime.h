@@ -60,4 +60,19 @@ int flat_dbsl_column(FlatDbslRuntime *rt, uint32_t stmt_id, int index,
                      FlatValue *out, FlatStringPool *pool,
                      char *err, unsigned long err_sz);
 int flat_dbsl_finalize(FlatDbslRuntime *rt, uint32_t stmt_id, char *err, unsigned long err_sz);
+int flat_dbsl_column_count(FlatDbslRuntime *rt, uint32_t stmt_id, int *out_count, char *err,
+                           unsigned long err_sz);
+int flat_dbsl_column_name(FlatDbslRuntime *rt, uint32_t stmt_id, int index, FlatValue *out,
+                          FlatStringPool *pool, char *err, unsigned long err_sz);
+int flat_dbsl_column_names(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                           FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz);
+/* Performs one sqlite3_step; returns null in *out when DONE, else LIST or OBJECT. */
+int flat_dbsl_row(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                 FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz);
+int flat_dbsl_row_obj(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                    FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz);
+int flat_dbsl_affected_rows(FlatDbslRuntime *rt, uint32_t db_id, sqlite3_int64 *out_rows,
+                            char *err, unsigned long err_sz);
+int flat_dbsl_last_insert_rowid(FlatDbslRuntime *rt, uint32_t db_id, sqlite3_int64 *out_rowid,
+                                char *err, unsigned long err_sz);
 #endif

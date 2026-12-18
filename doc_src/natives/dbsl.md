@@ -20,6 +20,13 @@ use native dbsl
 | `dbsl.step` | `dbsl.step(stmt)` | BOOL | Advance a statement; `true` means a row is available, `false` means completion. |
 | `dbsl.column` | `dbsl.column(stmt, index)` | FlatL value | Read a column from the current row using a zero-based index. |
 | `dbsl.finalize` | `dbsl.finalize(stmt)` | BOOL | Release a prepared statement. |
+| `dbsl.columnCount` | `dbsl.columnCount(stmt)` | NUMBER | Result column count for a prepared statement. |
+| `dbsl.columnName` | `dbsl.columnName(stmt, index)` | STRING | One result column name; zero-based `index`. |
+| `dbsl.columnNames` | `dbsl.columnNames(stmt)` | LIST of STRING | All result column names in order. |
+| `dbsl.row` | `dbsl.row(stmt)` | LIST or `null` | Step once; return a positional row LIST, or `null` at end. |
+| `dbsl.rowObj` | `dbsl.rowObj(stmt)` | OBJECT or `null` | Step once; return an OBJECT keyed by column names, or `null` at end. |
+| `dbsl.affectedRows` | `dbsl.affectedRows(db)` | NUMBER | Rows changed by the last mutating statement on this connection. |
+| `dbsl.lastInsertId` | `dbsl.lastInsertId(db)` | NUMBER | Rowid from the last successful `INSERT` on this connection. |
 
 Connection and statement handles are numeric runtime handles, not SQLite pointers. They belong to the VM that created them and must not be passed to another VM.
 
@@ -205,6 +212,30 @@ stmt = dbsl.prepare(db, 'SELECT 1')
 dbsl.step(stmt)
 dbsl.finalize(stmt)
 ```
+
+### Result metadata (`columnCount`, `columnName`, `columnNames`)
+
+- Callable after `dbsl.prepare()`; metadata is fixed for the statement lifetime.
+- `columnName` uses a **zero-based** index; invalid index → `dbsl.column.name.index`.
+- `columnNames` returns an empty LIST when there are no result columns.
+- Names come from SQLite (aliases, table columns, expression labels). Empty names are returned as `""`.
+
+### Row helpers (`row`, `rowObj`)
+
+- Each call performs **one** internal `dbsl.step()`. On `SQLITE_DONE`, returns **`null`** (not a panic).
+- Cell types match `dbsl.column()`.
+- `row` returns a LIST with one element per column, in order.
+- `rowObj` maps column names to values. Duplicate display names (for example multiple `AS id` in one `SELECT`) use **last-wins** overwrite. Empty SQLite names use synthetic keys `$0`, `$1`, … in `rowObj` only.
+- After `row` / `rowObj`, `dbsl.column(stmt, i)` may still read the same row without another `step`.
+- Prefer either the classic `step` + `column` path or `row` / `rowObj` on a statement, not both interleaved.
+
+Use `list.get` / `obj.get` (declare `use native list` / `use native obj`) to read LIST/OBJECT results.
+
+### Write counters (`affectedRows`, `lastInsertId`)
+
+- Both use the **connection** handle.
+- Reflect the **most recent** successful `INSERT` / `UPDATE` / `DELETE` on that connection (`dbsl.exec`, or `step` / `row` / `rowObj` after a mutating prepared statement), including inside an explicit SQL transaction before `COMMIT`.
+- Not a running total for the whole transaction unless you accumulate values yourself.
 
 ## Complete examples
 

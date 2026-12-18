@@ -1,0 +1,46 @@
+use native dbsl
+use native list
+use native obj
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE users (id INTEGER, name TEXT)')
+  dbsl.exec(db, "INSERT INTO users VALUES (1, 'Ada'), (2, 'Bob')")
+
+  q = dbsl.prepare(db, 'SELECT id AS id, id AS id, name FROM users WHERE id = 2')
+  dbsl.columnCount(q) -> ncol
+  io.outln(ncol)
+  dbsl.columnName(q, 2) -> cname
+  io.outln(cname)
+
+  dbsl.columnNames(q) -> names
+  list.len(names) -> nlen
+  io.outln(nlen)
+  list.get(names, 0) -> n0
+  list.get(names, 1) -> n1
+  io.outln(n0)
+  io.outln(n1)
+
+  dbsl.row(q) -> cells
+  list.len(cells) -> clen
+  list.get(cells, 0) -> v0
+  list.get(cells, 2) -> v2
+  io.outln(clen)
+  io.outln(v0)
+  io.outln(v2)
+
+  q2 = dbsl.prepare(db, 'SELECT id AS id, id AS id, name FROM users WHERE id = 2')
+  dbsl.rowObj(q2) -> row
+  obj.get(row, 'name') -> uname
+  obj.get(row, 'id') -> last_id
+  io.outln(uname)
+  io.outln(last_id)
+
+  miss = dbsl.row(q2)
+  io.outln(miss)
+
+  dbsl.finalize(q)
+  dbsl.finalize(q2)
+  dbsl.close(db)
+  io.outln('dbsl-row-metadata-ok')
+  OK

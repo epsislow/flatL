@@ -1,0 +1,32 @@
+use native dbsl
+use native list
+
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE m (a INTEGER, b TEXT)')
+
+  sel = dbsl.prepare(db, 'SELECT a AS left, b AS right FROM m')
+  dbsl.columnCount(sel) -> sc
+  io.outln(sc)
+  dbsl.columnName(sel, 0) -> n0
+  dbsl.columnName(sel, 1) -> n1
+  io.outln(n0)
+  io.outln(n1)
+  dbsl.columnNames(sel) -> snames
+  list.len(snames) -> slen
+  list.get(snames, 1) -> sr
+  io.outln(slen)
+  io.outln(sr)
+
+  ins = dbsl.prepare(db, 'INSERT INTO m (a, b) VALUES (?, ?)')
+  dbsl.columnCount(ins) -> ic
+  dbsl.columnNames(ins) -> inames
+  list.len(inames) -> ilen
+  io.outln(ic)
+  io.outln(ilen)
+
+  dbsl.finalize(sel)
+  dbsl.finalize(ins)
+  dbsl.close(db)
+  io.outln('dbsl-column-metadata-ok')
+  OK

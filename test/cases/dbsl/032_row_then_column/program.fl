@@ -1,0 +1,17 @@
+use native dbsl
+use native list
+
+#main
+  db = dbsl.open(':memory:')
+  stmt = dbsl.prepare(db, "SELECT 77, 'z'")
+  dbsl.row(stmt) -> cells
+  list.len(cells) -> ncells
+  dbsl.column(stmt, 0) -> c0
+  dbsl.column(stmt, 1) -> c1
+  io.outln(ncells)
+  io.outln(c0)
+  io.outln(c1)
+  dbsl.finalize(stmt)
+  dbsl.close(db)
+  io.outln('dbsl-row-then-column-ok')
+  OK

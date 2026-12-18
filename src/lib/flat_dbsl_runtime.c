@@ -643,29 +643,218 @@ int flat_dbsl_step(FlatDbslRuntime *rt,uint32_t stmt_id,int *has_row,char *err,u
  FlatDbslStatementEntry *e=flat_dbsl_find_stmt(rt,stmt_id);int rc;if(!e||!has_row){if(err&&err_sz)snprintf(err,err_sz,"dbsl.step.handle");return -1;}
  rc=sqlite3_step(e->stmt);if(rc==SQLITE_ROW){*has_row=1;return 0;}if(rc==SQLITE_DONE){*has_row=0;return 0;}if(err&&err_sz)snprintf(err,err_sz,"%s",sqlite3_errmsg(sqlite3_db_handle(e->stmt)));return -1;
 }
-int flat_dbsl_column(FlatDbslRuntime *rt,uint32_t stmt_id,int index,FlatValue *out,FlatStringPool *pool,char *err,unsigned long err_sz){
- FlatDbslStatementEntry *e=flat_dbsl_find_stmt(rt,stmt_id);int type;const void *data;int n;uint32_t ref;
- if(!e||!out||index<0||index>=sqlite3_column_count(e->stmt)){if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.index");return -1;}
- type=sqlite3_column_type(e->stmt,index);
+static int flat_dbsl_stmt_column(sqlite3_stmt *stmt, int index, FlatValue *out, FlatStringPool *pool,
+                                 char *err, unsigned long err_sz) {
+ int type; const void *data; int n; uint32_t ref;
+ if (!stmt || !out || index < 0 || index >= sqlite3_column_count(stmt)) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.column.index");
+  return -1;
+ }
+ type = sqlite3_column_type(stmt, index);
  switch(type){
   case SQLITE_NULL:return flat_value_set_null(out);
-  case SQLITE_INTEGER:return flat_number_set_for_slot_kind(out,FLAT_SLOT_TYPE_S64,0,(int64_t)sqlite3_column_int64(e->stmt,index),0.0);
-  case SQLITE_FLOAT:return flat_value_set_number(out,sqlite3_column_double(e->stmt,index));
-  case SQLITE_TEXT: data=sqlite3_column_text(e->stmt,index);n=sqlite3_column_bytes(e->stmt,index);break;
-  case SQLITE_BLOB: data=sqlite3_column_blob(e->stmt,index);n=sqlite3_column_bytes(e->stmt,index);break;
-  default: if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.type");return -1;
+  case SQLITE_INTEGER:return flat_number_set_for_slot_kind(out,FLAT_SLOT_TYPE_S64,0,(int64_t)sqlite3_column_int64(stmt,index),0.0);
+  case SQLITE_FLOAT:return flat_value_set_number(out,sqlite3_column_double(stmt,index));
+  case SQLITE_TEXT: data = sqlite3_column_text(stmt, index); n = sqlite3_column_bytes(stmt, index); break;
+  case SQLITE_BLOB: data = sqlite3_column_blob(stmt, index); n = sqlite3_column_bytes(stmt, index); break;
+  default: if (err && err_sz) snprintf(err, err_sz, "dbsl.column.type"); return -1;
  }
  if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
-  int db_rc = sqlite3_errcode(sqlite3_db_handle(e->stmt));
+  int db_rc = sqlite3_errcode(sqlite3_db_handle(stmt));
   if (db_rc != SQLITE_OK && db_rc != SQLITE_ROW && db_rc != SQLITE_DONE) {
-   if (err && err_sz) snprintf(err, err_sz, "%s", sqlite3_errmsg(sqlite3_db_handle(e->stmt)));
+   if (err && err_sz) snprintf(err, err_sz, "%s", sqlite3_errmsg(sqlite3_db_handle(stmt)));
    return -1;
   }
  }
- if(n<0||(!data&&n)){if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.data");return -1;}
- if((size_t)n<=FLAT_INLINE_STR_MAX)return flat_value_set_str_inline(out,data?(const char*)data:"",(size_t)n);
- if(flat_pool_alloc_copy(pool,data,(size_t)n,&ref)!=0){if(err&&err_sz)snprintf(err,err_sz,"dbsl.column.pool");return -1;}
- if(flat_value_set_str_ref(out,ref)!=0){flat_pool_release(pool,ref);return -1;}return 0;
+ if (n < 0 || (!data && n)) { if (err && err_sz) snprintf(err, err_sz, "dbsl.column.data"); return -1; }
+ if ((size_t)n <= FLAT_INLINE_STR_MAX)
+  return flat_value_set_str_inline(out, data ? (const char *)data : "", (size_t)n);
+ if (flat_pool_alloc_copy(pool, data, (size_t)n, &ref) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.column.pool");
+  return -1;
+ }
+ if (flat_value_set_str_ref(out, ref) != 0) { flat_pool_release(pool, ref); return -1; }
+ return 0;
+}
+static int flat_dbsl_stmt_column_name_raw(sqlite3_stmt *stmt, int index, FlatValue *out,
+                                          FlatStringPool *pool, char *err, unsigned long err_sz) {
+ const char *name;
+ if (!stmt || !out || index < 0 || index >= sqlite3_column_count(stmt)) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.column.name.index");
+  return -1;
+ }
+ name = sqlite3_column_name(stmt, index);
+ if (!name) name = "";
+ if (strlen(name) <= FLAT_INLINE_STR_MAX) return flat_value_set_str_inline(out, name, strlen(name));
+ {
+  uint32_t ref;
+  size_t n = strlen(name);
+  if (flat_pool_alloc_copy(pool, name, n, &ref) != 0) {
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.column.name.pool");
+   return -1;
+  }
+  if (flat_value_set_str_ref(out, ref) != 0) { flat_pool_release(pool, ref); return -1; }
+ }
+ return 0;
+}
+static void flat_dbsl_rowobj_key(sqlite3_stmt *stmt, int index, char key[FLAT_OBJ_KEY_MAX + 1]) {
+ const char *name = sqlite3_column_name(stmt, index);
+ if (name && name[0]) {
+  size_t n = strlen(name);
+  if (n > (size_t)FLAT_OBJ_KEY_MAX) n = (size_t)FLAT_OBJ_KEY_MAX;
+  memcpy(key, name, n);
+  key[n] = 0;
+  return;
+ }
+ snprintf(key, (size_t)(FLAT_OBJ_KEY_MAX + 1), "$%d", index);
+}
+static int flat_dbsl_stmt_step_row(sqlite3_stmt *stmt, int *has_row, char *err, unsigned long err_sz) {
+ int rc;
+ if (!stmt || !has_row) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.step.handle");
+  return -1;
+ }
+ rc = sqlite3_step(stmt);
+ if (rc == SQLITE_ROW) { *has_row = 1; return 0; }
+ if (rc == SQLITE_DONE) { *has_row = 0; return 0; }
+ if (err && err_sz) snprintf(err, err_sz, "%s", sqlite3_errmsg(sqlite3_db_handle(stmt)));
+ return -1;
+}
+int flat_dbsl_column(FlatDbslRuntime *rt,uint32_t stmt_id,int index,FlatValue *out,FlatStringPool *pool,char *err,unsigned long err_sz){
+ FlatDbslStatementEntry *e=flat_dbsl_find_stmt(rt,stmt_id);
+ if (!e) { if (err && err_sz) snprintf(err, err_sz, "dbsl.column.index"); return -1; }
+ return flat_dbsl_stmt_column(e->stmt, index, out, pool, err, err_sz);
+}
+int flat_dbsl_column_count(FlatDbslRuntime *rt, uint32_t stmt_id, int *out_count, char *err,
+                           unsigned long err_sz) {
+ FlatDbslStatementEntry *e = flat_dbsl_find_stmt(rt, stmt_id);
+ if (!e || !out_count) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.columnCount.handle");
+  return -1;
+ }
+ *out_count = sqlite3_column_count(e->stmt);
+ return 0;
+}
+int flat_dbsl_column_name(FlatDbslRuntime *rt, uint32_t stmt_id, int index, FlatValue *out,
+                          FlatStringPool *pool, char *err, unsigned long err_sz) {
+ FlatDbslStatementEntry *e = flat_dbsl_find_stmt(rt, stmt_id);
+ if (!e) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.column.name.index");
+  return -1;
+ }
+ return flat_dbsl_stmt_column_name_raw(e->stmt, index, out, pool, err, err_sz);
+}
+int flat_dbsl_column_names(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                           FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz) {
+ FlatDbslStatementEntry *e = flat_dbsl_find_stmt(rt, stmt_id);
+ int n, i;
+ FlatValue items[FLAT_LIST_MAX_ELEMS];
+ uint32_t list_id;
+ if (!e || !coll || !pool || !out) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.columnNames.handle");
+  return -1;
+ }
+ n = sqlite3_column_count(e->stmt);
+ if (n > FLAT_LIST_MAX_ELEMS) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.columnNames.limit");
+  return -1;
+ }
+ for (i = 0; i < n; i++) {
+  if (flat_dbsl_stmt_column_name_raw(e->stmt, i, &items[i], pool, err, err_sz) != 0) return -1;
+ }
+ if (flat_list_build(coll, pool, items, n, &list_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.columnNames.build");
+  return -1;
+ }
+ if (flat_value_set_list(out, list_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.columnNames.build");
+  return -1;
+ }
+ return 0;
+}
+int flat_dbsl_row(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                 FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz) {
+ FlatDbslStatementEntry *e = flat_dbsl_find_stmt(rt, stmt_id);
+ int has_row, n, i, rc;
+ FlatValue items[FLAT_LIST_MAX_ELEMS];
+ uint32_t list_id;
+ if (!e || !coll || !pool || !out) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.row.handle");
+  return -1;
+ }
+ rc = flat_dbsl_stmt_step_row(e->stmt, &has_row, err, err_sz);
+ if (rc) return -1;
+ if (!has_row) return flat_value_set_null(out);
+ n = sqlite3_column_count(e->stmt);
+ if (n > FLAT_LIST_MAX_ELEMS) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.row.limit");
+  return -1;
+ }
+ for (i = 0; i < n; i++) {
+  if (flat_dbsl_stmt_column(e->stmt, i, &items[i], pool, err, err_sz) != 0) return -1;
+ }
+ if (flat_list_build(coll, pool, items, n, &list_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.row.build");
+  return -1;
+ }
+ if (flat_value_set_list(out, list_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.row.build");
+  return -1;
+ }
+ return 0;
+}
+int flat_dbsl_row_obj(FlatDbslRuntime *rt, uint32_t stmt_id, FlatCollectionPool *coll,
+                    FlatStringPool *pool, FlatValue *out, char *err, unsigned long err_sz) {
+ FlatDbslStatementEntry *e = flat_dbsl_find_stmt(rt, stmt_id);
+ int has_row, n, i, rc;
+ uint32_t obj_id;
+ char key[FLAT_OBJ_KEY_MAX + 1];
+ FlatValue cell;
+ if (!e || !coll || !pool || !out) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.rowObj.handle");
+  return -1;
+ }
+ rc = flat_dbsl_stmt_step_row(e->stmt, &has_row, err, err_sz);
+ if (rc) return -1;
+ if (!has_row) return flat_value_set_null(out);
+ n = sqlite3_column_count(e->stmt);
+ if (flat_obj_empty(coll, pool, &obj_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.rowObj.build");
+  return -1;
+ }
+ for (i = 0; i < n; i++) {
+  flat_dbsl_rowobj_key(e->stmt, i, key);
+  if (flat_dbsl_stmt_column(e->stmt, i, &cell, pool, err, err_sz) != 0) return -1;
+  if (flat_obj_set_copy(coll, pool, obj_id, key, &cell, &obj_id) != 0) {
+   if (err && err_sz) snprintf(err, err_sz, "dbsl.rowObj.build");
+   return -1;
+  }
+ }
+ if (flat_value_set_object(out, obj_id) != 0) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.rowObj.build");
+  return -1;
+ }
+ return 0;
+}
+int flat_dbsl_affected_rows(FlatDbslRuntime *rt, uint32_t db_id, sqlite3_int64 *out_rows,
+                            char *err, unsigned long err_sz) {
+ FlatDbslEntry *e = flat_dbsl_find_db(rt, db_id);
+ if (!e || !out_rows) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.affectedRows.handle");
+  return -1;
+ }
+ *out_rows = sqlite3_changes64(e->db);
+ return 0;
+}
+int flat_dbsl_last_insert_rowid(FlatDbslRuntime *rt, uint32_t db_id, sqlite3_int64 *out_rowid,
+                                char *err, unsigned long err_sz) {
+ FlatDbslEntry *e = flat_dbsl_find_db(rt, db_id);
+ if (!e || !out_rowid) {
+  if (err && err_sz) snprintf(err, err_sz, "dbsl.lastInsertId.handle");
+  return -1;
+ }
+ *out_rowid = sqlite3_last_insert_rowid(e->db);
+ return 0;
 }
 int flat_dbsl_finalize(FlatDbslRuntime *rt,uint32_t stmt_id,char *err,unsigned long err_sz){
  FlatDbslStatementEntry *e=flat_dbsl_find_stmt(rt,stmt_id);int rc;if(!e){if(err&&err_sz)snprintf(err,err_sz,"dbsl.invalid-statement");return -1;}
