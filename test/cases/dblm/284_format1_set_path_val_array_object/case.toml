@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm,list"
+id = 284
+desc = "DBLM setPathVal replaces an array element with an object"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-set-path-val-array-object-ok"

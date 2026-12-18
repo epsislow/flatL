@@ -1,0 +1,13 @@
+use native dblm
+#main
+  dblm.open('path-array-get', {jsonFormat: 1}) -> db
+  dblm.setVal(db, 'doc', {items: ['first', {name: 'middle'}, 'last']})
+  dblm.getPathVal(db, 'doc', '$.items[0]') -> value
+  value == 'first'
+  dblm.getPathVal(db, 'doc', '$.items[1].name') -> value
+  value == 'middle'
+  dblm.getPathVal(db, 'doc', '$.items[2]') -> value
+  value == 'last'
+  dblm.close(db)
+  io.outln('dblm-format1-get-path-val-array-index-ok')
+  OK
