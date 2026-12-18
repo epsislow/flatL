@@ -1,0 +1,99 @@
+{
+  "protocol": "DBMAR Remote Protocol v1",
+  "vectors": [
+    {
+      "name": "open-request",
+      "request": {
+        "version": 1,
+        "requestId": "req-open-001",
+        "op": "open",
+        "args": {
+          "dsn": "mariadb://user:password@127.0.0.1:3306/example?charset=utf8mb4"
+        }
+      },
+      "response": {
+        "version": 1,
+        "requestId": "req-open-001",
+        "ok": true,
+        "result": {
+          "dbid": "db_01JREMOTEEXAMPLE"
+        }
+      }
+    },
+    {
+      "name": "exec-success",
+      "request": {
+        "version": 1,
+        "requestId": "req-exec-002",
+        "op": "exec",
+        "dbid": "db_01JREMOTEEXAMPLE",
+        "args": {
+          "sql": "UPDATE inventory SET quantity = quantity - 1 WHERE id = 7"
+        }
+      },
+      "response": {
+        "version": 1,
+        "requestId": "req-exec-002",
+        "ok": true,
+        "result": {
+          "affectedRows": "1",
+          "lastInsertId": "0"
+        }
+      }
+    },
+    {
+      "name": "sql-error",
+      "request": {
+        "version": 1,
+        "requestId": "req-exec-003",
+        "op": "exec",
+        "dbid": "db_01JREMOTEEXAMPLE",
+        "args": {
+          "sql": "SELECT * FROM table_that_does_not_exist"
+        }
+      },
+      "response": {
+        "version": 1,
+        "requestId": "req-exec-003",
+        "ok": false,
+        "error": {
+          "code": "dbmar.sql-error",
+          "message": "Table does not exist",
+          "nativeCode": 1146,
+          "retryable": false,
+          "outcome": "not-applied"
+        }
+      }
+    },
+    {
+      "name": "large-signed-integer",
+      "encodedValue": {
+        "$type": "i64",
+        "value": "9223372036854775807"
+      }
+    },
+    {
+      "name": "unknown-commit-outcome",
+      "request": {
+        "version": 1,
+        "requestId": "req-commit-004",
+        "op": "exec",
+        "dbid": "db_01JREMOTEEXAMPLE",
+        "args": {
+          "sql": "COMMIT"
+        }
+      },
+      "response": {
+        "version": 1,
+        "requestId": "req-commit-004",
+        "ok": false,
+        "error": {
+          "code": "manager.outcome-unknown",
+          "message": "The connection was lost before the result could be confirmed",
+          "retryable": false,
+          "outcome": "unknown"
+        }
+      }
+    }
+  ]
+}
