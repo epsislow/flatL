@@ -476,7 +476,7 @@ bin/run_tests --categ=default,slow
 bin/run_tests bench --categ=bench   # suite + category
 ```
 
-**`--list`** uses the same **`--categ`** and suite filters as a normal run (footer shows `discovered` total vs listed).
+**`--list`** uses the same **`--categ`** and suite filters as a normal run. **`--listcat`** always respects **suite** filters; it lists every category present in that selection (alphabetical, columns aligned like **`--list`**). Only when you pass an explicit **`--categ=…`** on the command line does **`--listcat`** narrow the histogram to those tags (same as **`--list`**). The default runner category (**`default`**, used when **`--categ`** is omitted) does not hide **`perf`**, **`bench`**, etc. Footer shows `discovered` total and active **`categ=`** filter for a normal run.
 
 ### Options
 
@@ -494,6 +494,8 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-e` | Per suite: `#id (k/N) desc` + `.` / `F` (`id` = case id in manifest; `k`/`N` = position among selected in that suite); yellow suite header |
 | `-t` / `--time` | With **`-e`**: ` time_ms …`; footer **Total tests time:** always |
 | `--list` | List each suite, case count, id range; exit without running |
+| `--listcat` | List each category tag and case count; exit without running (suite filters; see Category docs) |
+| `--list` + `--listcat` | Same category list, with **`--list`**-style suite lines indented under each category |
 | `-w N` | Max `.` / `F` characters per line before wrapping (compact mode, no **`-e`**) |
 | `-b` | Bypass FB cache for selected tests; rebuild their FlatL bytecode |
 | `-c` | Bypass native C object/launcher cache for selected tests |

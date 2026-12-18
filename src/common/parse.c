@@ -542,6 +542,10 @@ static int line_is_comparison_guard(const char *line) {
             if (line[i] == '=' && line[i + 1] == '=') {
                 return 1;
             }
+            if (line[i] == '-' && line[i + 1] == '>') {
+                i++;
+                continue;
+            }
             if (line[i] == '>' && line[i + 1] == '=') {
                 return 1;
             }
@@ -621,6 +625,10 @@ static int split_guard_comparison(char *expr, GuardCmpSplit *out) {
                 op_len = 2;
                 break;
             }
+            if (i + 1 < blen && c == '-' && expr[i + 1] == '>') {
+                i++;
+                continue;
+            }
             if (i + 1 < blen && c == '>' && expr[i + 1] == '=') {
                 oppos = expr + i;
                 op_len = 2;
@@ -631,7 +639,8 @@ static int split_guard_comparison(char *expr, GuardCmpSplit *out) {
                 op_len = 2;
                 break;
             }
-            if (c == '>' && (i + 1 >= blen || expr[i + 1] != '=')) {
+            if (c == '>' && (i == 0 || expr[i - 1] != '-') &&
+                (i + 1 >= blen || expr[i + 1] != '=')) {
                 oppos = expr + i;
                 op_len = 1;
                 break;
@@ -670,10 +679,37 @@ static int guard_sugar_operand_ok(const char *operand) {
     return 1;
 }
 
+/* Operand must be exactly module.fn(...), not .field after the call. */
+static int guard_operand_is_whole_native_call(const char *operand) {
+    char buf[FGIR_MAX_LINE];
+    const char *rp;
+    const char *tail;
+
+    if (!operand || !flat_native_is_call_line(operand)) {
+        return 0;
+    }
+    snprintf(buf, sizeof buf, "%s", operand);
+    trim(buf);
+    rp = strrchr(buf, ')');
+    if (!rp) {
+        return 0;
+    }
+    tail = rp + 1;
+    while (*tail && flat_ascii_is_space((unsigned char)*tail)) {
+        tail++;
+    }
+    return *tail == '\0';
+}
+
 static int guard_expr_needs_native_operand_sugar(const char *line) {
     char buf[FGIR_MAX_LINE];
     GuardCmpSplit sp;
+    int left_whole;
+    int right_whole;
 
+    if (strstr(line, "->") != NULL) {
+        return 0;
+    }
     snprintf(buf, sizeof buf, "%s", line);
     if (!line_is_comparison_guard(buf)) {
         return 0;
@@ -681,7 +717,19 @@ static int guard_expr_needs_native_operand_sugar(const char *line) {
     if (split_guard_comparison(buf, &sp) != 0) {
         return 0;
     }
-    return flat_native_is_call_line(sp.left) || flat_native_is_call_line(sp.right);
+    left_whole = guard_operand_is_whole_native_call(sp.left);
+    right_whole = guard_operand_is_whole_native_call(sp.right);
+    if (!left_whole && !right_whole) {
+        return 0;
+    }
+    /*
+     * Historically classify() treated "native(...)" + trailing " == rhs" as FGIR_IO
+     * (parse_dotted_call ignores the tail). Keep that path unless both sides need sugar.
+     */
+    if (flat_native_is_call_line(buf) && !(left_whole && right_whole)) {
+        return 0;
+    }
+    return 1;
 }
 
 static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind kind,
@@ -750,8 +798,8 @@ static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMo
                  path, line_no);
         return -1;
     }
-    left_native = flat_native_is_call_line(sp.left);
-    right_native = flat_native_is_call_line(sp.right);
+    left_native = guard_operand_is_whole_native_call(sp.left);
+    right_native = guard_operand_is_whole_native_call(sp.right);
     if (!left_native && !right_native) {
         snprintf(err, err_size, "%s:%d: internal: emit guard operand sugar without native call",
                  path, line_no);

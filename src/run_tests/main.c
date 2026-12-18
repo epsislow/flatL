@@ -87,6 +87,8 @@ static void print_help(const char *prog) {
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
     printf("  --list                     list suite names and case counts (no tests run)\n");
+    printf("  --listcat                  list category tags and case counts (no tests run)\n");
+    printf("  --list --listcat           categories, then indented suite lines per category\n");
     printf("\nCases with mods= in case.toml are skipped when a required module is not in\n");
     printf("  `bin/flvm --mods` (fallback: flc / flatl). Example: mods = \"http\"\n");
     printf("\nSession footer Total tests time: is always printed on stdout after the summary.\n");
@@ -438,12 +440,15 @@ static int filter_push(FilterList *fl, const char *suite, const char *spec) {
 
 static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ, int *verbose,
                       int *each, int *help, int *progress_width, int *use_flatl, int *show_time,
-                      int *list_only, int *no_fb_cache, int *no_cc_cache, int *live_output) {
+                      int *list_only, int *listcat_only, int *no_fb_cache, int *no_cc_cache,
+                      int *live_output) {
     int i;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             *help = 1;
+        } else if (strcmp(arg, "--listcat") == 0) {
+            *listcat_only = 1;
         } else if (strcmp(arg, "--list") == 0) {
             *list_only = 1;
         } else if (strcmp(arg, "-v") == 0 || strcmp(arg, "--verbose") == 0) {
@@ -593,20 +598,52 @@ static void fail_list_free(FailEntry *items) {
     free(items);
 }
 
-static void catalog_emit_suite(const char *suite, int count, int min_id, int max_id, int *suite_count,
-                               int *case_total) {
+static void print_catalog_footer(int case_total, int group_count, const char *group_label,
+                               int ncases, const CategFilter *categ) {
+    if (case_total == 0) {
+        printf("(no cases match filters)\n");
+        return;
+    }
+    printf("\nTotal: %d cases in %d %s", case_total, group_count, group_label);
+    if (ncases != case_total) {
+        printf("  (%d discovered)", ncases);
+    }
+    if (categ != NULL && !categ->all && categ->count > 0) {
+        int ci;
+        printf("; categ");
+        for (ci = 0; ci < categ->count; ci++) {
+            printf(ci ? ",%s" : "=%s", categ->tags[ci]);
+        }
+    } else if (categ != NULL && categ->all) {
+        printf("; categ=all");
+    }
+    printf("\n");
+}
+
+static void catalog_emit_suite_indented(const char *indent, const char *suite, int count, int min_id,
+                                        int max_id, int *suite_count, int *case_total) {
     if (count <= 0) {
         return;
     }
-    (*suite_count)++;
-    *case_total += count;
-    if (count == 1) {
-        printf("%-24s  %d case   (id %d)\n", suite, count, min_id);
-    } else if (min_id == max_id) {
-        printf("%-24s  %d cases  (id %d)\n", suite, count, min_id);
-    } else {
-        printf("%-24s  %d cases  (ids %d–%d)\n", suite, count, min_id, max_id);
+    if (suite_count) {
+        (*suite_count)++;
     }
+    if (case_total) {
+        *case_total += count;
+    }
+    if (count == 1) {
+        printf("%s%-24s  %d case   (id %d)\n", indent ? indent : "", suite, count, min_id);
+    } else if (min_id == max_id) {
+        printf("%s%-24s  %d cases  (id %d)\n", indent ? indent : "", suite, count, min_id);
+    } else {
+        printf("%s%-24s  %d cases  (ids %d–%d)\n", indent ? indent : "", suite, count, min_id,
+               max_id);
+    }
+}
+
+static void catalog_emit_suite(const char *suite, int count, int min_id, int max_id, int *suite_count,
+                               int *case_total) {
+    catalog_emit_suite_indented("", suite, count, min_id, max_id, suite_count, case_total);
 }
 
 static void print_suite_catalog(const FlatCase *cases, int ncases, const FilterList *fl,
@@ -648,24 +685,145 @@ static void print_suite_catalog(const FlatCase *cases, int ncases, const FilterL
     }
     catalog_emit_suite(cur_suite, count, min_id, max_id, &suite_count, &case_total);
 
-    if (case_total == 0) {
-        printf("(no cases match filters)\n");
+    print_catalog_footer(case_total, suite_count, "suite(s)", ncases, categ);
+}
+
+typedef struct {
+    char tag[FLAT_CASE_CATEG_LEN];
+    int count;
+} CategBucket;
+
+static int cmp_categ_bucket(const void *a, const void *b) {
+    const CategBucket *ca = a;
+    const CategBucket *cb = b;
+    return strcmp(ca->tag, cb->tag);
+}
+
+static int categ_bucket_find(CategBucket *buckets, int nb, const char *tag) {
+    int i;
+    for (i = 0; i < nb; i++) {
+        if (strcmp(buckets[i].tag, tag) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int categ_catalog_collect(const FlatCase *cases, int ncases, const FilterList *fl,
+                                 const CategFilter *categ, CategBucket *buckets, int bucket_max,
+                                 int *out_nb, int *out_case_total) {
+    int nb = 0;
+    int case_total = 0;
+    int i;
+    int apply_categ_filter = (categ != NULL && categ->explicit_spec);
+
+    *out_nb = 0;
+    *out_case_total = 0;
+    for (i = 0; i < ncases; i++) {
+        const FlatCase *c = &cases[i];
+        const char *tag;
+        int bi;
+
+        if (!filter_match(fl, c)) {
+            continue;
+        }
+        if (apply_categ_filter && !categ_match(categ, c)) {
+            continue;
+        }
+        tag = c->categ[0] ? c->categ : FLAT_CASE_CATEG_DEFAULT;
+        bi = categ_bucket_find(buckets, nb, tag);
+        if (bi < 0) {
+            if (nb >= bucket_max) {
+                return -1;
+            }
+            bi = nb++;
+            snprintf(buckets[bi].tag, sizeof buckets[bi].tag, "%s", tag);
+            buckets[bi].count = 0;
+        }
+        buckets[bi].count++;
+        case_total++;
+    }
+    *out_nb = nb;
+    *out_case_total = case_total;
+    return 0;
+}
+
+static void print_suites_for_categ_tag(const FlatCase *cases, int ncases, const FilterList *fl,
+                                       const char *categ_tag, const char *indent) {
+    int i;
+    char cur_suite[FLAT_CASE_SUITE_LEN];
+    int count = 0;
+    int min_id = 0;
+    int max_id = 0;
+
+    cur_suite[0] = '\0';
+    for (i = 0; i < ncases; i++) {
+        const FlatCase *c = &cases[i];
+        const char *tag;
+
+        if (!filter_match(fl, c)) {
+            continue;
+        }
+        tag = c->categ[0] ? c->categ : FLAT_CASE_CATEG_DEFAULT;
+        if (strcmp(tag, categ_tag) != 0) {
+            continue;
+        }
+        if (strcmp(cur_suite, c->suite) != 0) {
+            catalog_emit_suite_indented(indent, cur_suite, count, min_id, max_id, NULL, NULL);
+            snprintf(cur_suite, sizeof cur_suite, "%s", c->suite);
+            count = 1;
+            min_id = c->id;
+            max_id = c->id;
+            continue;
+        }
+        if (c->id < min_id) {
+            min_id = c->id;
+        }
+        if (c->id > max_id) {
+            max_id = c->id;
+        }
+        count++;
+    }
+    catalog_emit_suite_indented(indent, cur_suite, count, min_id, max_id, NULL, NULL);
+}
+
+static void print_categ_catalog(const FlatCase *cases, int ncases, const FilterList *fl,
+                                const CategFilter *categ, int nest_suites) {
+    CategBucket buckets[64];
+    int nb = 0;
+    int case_total = 0;
+    int i;
+
+    memset(buckets, 0, sizeof buckets);
+    if (categ_catalog_collect(cases, ncases, fl, categ, buckets,
+                              (int)(sizeof buckets / sizeof buckets[0]), &nb,
+                              &case_total) != 0) {
+        fprintf(stderr, "run_tests: too many distinct categories (max %d)\n",
+                (int)(sizeof buckets / sizeof buckets[0]));
+        print_catalog_footer(0, 0, "categories", ncases, categ);
         return;
     }
-    printf("\nTotal: %d cases in %d suite(s)", case_total, suite_count);
-    if (ncases != case_total) {
-        printf("  (%d discovered)", ncases);
+
+    if (case_total == 0) {
+        print_catalog_footer(0, 0, "categories", ncases, categ);
+        return;
     }
-    if (categ != NULL && !categ->all && categ->count > 0) {
-        int ci;
-        printf("; categ");
-        for (ci = 0; ci < categ->count; ci++) {
-            printf(ci ? ",%s" : "=%s", categ->tags[ci]);
+
+    qsort(buckets, (size_t)nb, sizeof buckets[0], cmp_categ_bucket);
+    for (i = 0; i < nb; i++) {
+        if (buckets[i].count == 1) {
+            printf("%-24s  %d case\n", buckets[i].tag, buckets[i].count);
+        } else {
+            printf("%-24s  %d cases\n", buckets[i].tag, buckets[i].count);
         }
-    } else if (categ != NULL && categ->all) {
-        printf("; categ=all");
+        if (nest_suites) {
+            print_suites_for_categ_tag(cases, ncases, fl, buckets[i].tag, "  ");
+            if (i + 1 < nb) {
+                printf("\n");
+            }
+        }
     }
-    printf("\n");
+    print_catalog_footer(case_total, nb, "categories", ncases, categ);
 }
 
 int main(int argc, char **argv) {
@@ -681,6 +839,7 @@ int main(int argc, char **argv) {
     int progress_width = DEFAULT_PROGRESS_WIDTH;
     int use_flatl = 0;
     int list_only = 0;
+    int listcat_only = 0;
     int no_fb_cache = 0;
     int no_cc_cache = 0;
     int live_output = 0;
@@ -701,7 +860,8 @@ int main(int argc, char **argv) {
     categ_filter_init_default(&categ);
 
     if (parse_args(argc, argv, &filters, &categ, &verbose, &each, &help, &progress_width, &use_flatl,
-                   &show_time, &list_only, &no_fb_cache, &no_cc_cache, &live_output) != 0) {
+                   &show_time, &list_only, &listcat_only, &no_fb_cache, &no_cc_cache,
+                   &live_output) != 0) {
         return 2;
     }
     g_color_enabled = progress_detect_color();
@@ -728,6 +888,12 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (listcat_only) {
+        print_categ_catalog(cases, ncases, &filters, &categ, list_only);
+        flat_discover_free(cases);
+        filters_free(&filters);
+        return 0;
+    }
     if (list_only) {
         print_suite_catalog(cases, ncases, &filters, &categ);
         flat_discover_free(cases);
