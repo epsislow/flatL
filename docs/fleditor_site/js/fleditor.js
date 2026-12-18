@@ -200,6 +200,16 @@
 
   /** @type {ReturnType<typeof P.loadProject>} */
   let project = null;
+
+  function fleditorDatabaseAssetPaths(proj) {
+    const p = proj || project;
+    if (!p) return [];
+    return (p.sqliteDatabasePaths || []).concat(p.lmdbEnvironmentPaths || []);
+  }
+
+  function fleditorIsDatabaseAssetPath(path, proj) {
+    return fleditorDatabaseAssetPaths(proj).includes(path);
+  }
   let storageAdapter = null;
   let storagePersistQueue = Promise.resolve();
   let dirty = false;
@@ -3726,7 +3736,7 @@
           row.tabIndex = 0;
           row.appendChild(label);
           if (project.indexedDbPaths && project.indexedDbPaths.includes(node.path) &&
-              !(project.sqliteDatabasePaths && project.sqliteDatabasePaths.includes(node.path))) {
+              !fleditorIsDatabaseAssetPath(node.path)) {
             const storageMark = document.createElement('span');
             storageMark.className = 'fleditor-tree-storage-badge';
             storageMark.textContent = '◈';
@@ -3742,12 +3752,13 @@
             dirtyMark.setAttribute('aria-hidden', 'true');
             row.appendChild(dirtyMark);
           }
-          if (project.sqliteDatabasePaths && project.sqliteDatabasePaths.includes(node.path)) {
+          if (fleditorIsDatabaseAssetPath(node.path)) {
             const databaseMark = document.createElement('span');
             databaseMark.className = 'fleditor-tree-database-icon';
             databaseMark.textContent = '▤';
-            databaseMark.title = 'SQLite database';
-            databaseMark.setAttribute('aria-label', 'SQLite database');
+            const isLmdb = (project.lmdbEnvironmentPaths || []).includes(node.path);
+            databaseMark.title = isLmdb ? 'LMDB environment' : 'SQLite database';
+            databaseMark.setAttribute('aria-label', databaseMark.title);
             row.appendChild(databaseMark);
           }
           addTreeActionButton(row, 'fleditor-tree-download', 'Download file', '↓', function () {
@@ -4229,7 +4240,8 @@
       projectId: project.projectId, openPath: project.openPath,
       files: Object.assign({}, project.files), dirs: (project.dirs || []).slice(),
       indexedDbPaths: (project.indexedDbPaths || []).slice(),
-      sqliteDatabasePaths: (project.sqliteDatabasePaths || []).slice()
+      sqliteDatabasePaths: (project.sqliteDatabasePaths || []).slice(),
+      lmdbEnvironmentPaths: (project.lmdbEnvironmentPaths || []).slice()
     };
     const adapter = storageAdapter && globalThis.FleditorProjectStorage ? storageAdapter : null;
     const rollback = async function (targetProjectId, backups, createdPaths) {
@@ -4248,6 +4260,7 @@
       project.projectId = nextProjectId;
       project.indexedDbPaths = [];
       project.sqliteDatabasePaths = [];
+      project.lmdbEnvironmentPaths = [];
       project.files = {};
       project.dirs = Array.from(dirs);
       try {
@@ -4271,12 +4284,12 @@
         }
         if (!paths.length) project.files[P.DEFAULT_MAIN] = '#main\n  OK\n';
         const allPaths = Object.keys(project.files).sort();
-        const editablePaths = allPaths.filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+        const editablePaths = allPaths.filter(path => !fleditorIsDatabaseAssetPath(path));
         let preferred = editablePaths.find(path => path === P.DEFAULT_MAIN) ||
           editablePaths.find(path => /\.fl$/i.test(path)) || editablePaths[0];
         if (!preferred) {
           preferred = P.DEFAULT_MAIN;
-          if ((project.sqliteDatabasePaths || []).includes(preferred)) preferred = 'project-main.fl';
+          if (fleditorIsDatabaseAssetPath(preferred)) preferred = 'project-main.fl';
           while (Object.prototype.hasOwnProperty.call(project.files, preferred)) preferred = 'project-' + preferred;
           project.files[preferred] = P.DEFAULT_SOURCE;
         }
@@ -4294,6 +4307,7 @@
         project.dirs = previous.dirs;
         project.indexedDbPaths = previous.indexedDbPaths;
         project.sqliteDatabasePaths = previous.sqliteDatabasePaths;
+        project.lmdbEnvironmentPaths = previous.lmdbEnvironmentPaths;
         try { await persistProject(); } catch (_e) { /* preserve original failure */ }
         throw error;
       }
@@ -4339,16 +4353,16 @@
         dirs.forEach(d => existingDirs.add(d));
         project.dirs = Array.from(existingDirs).filter(Boolean);
         const allPaths = Object.keys(project.files).sort();
-        const editablePaths = allPaths.filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+        const editablePaths = allPaths.filter(path => !fleditorIsDatabaseAssetPath(path));
         if (!editablePaths.length) {
           let mainPath = P.DEFAULT_MAIN;
-          if ((project.sqliteDatabasePaths || []).includes(mainPath)) mainPath = 'project-main.fl';
+          if (fleditorIsDatabaseAssetPath(mainPath)) mainPath = 'project-main.fl';
           while (Object.prototype.hasOwnProperty.call(project.files, mainPath)) mainPath = 'project-' + mainPath;
           project.files[mainPath] = P.DEFAULT_SOURCE;
           if (adapter) await adapter.registerProjectFile(targetProjectId, mainPath);
           editablePaths.push(mainPath);
         }
-        if (!project.files[project.openPath] || (project.sqliteDatabasePaths || []).includes(project.openPath)) {
+        if (!project.files[project.openPath] || fleditorIsDatabaseAssetPath(project.openPath)) {
           project.openPath = editablePaths.find(path => path === P.DEFAULT_MAIN) ||
             editablePaths.find(path => /\.fl$/i.test(path)) || editablePaths[0];
         }
@@ -4420,6 +4434,40 @@
       setStatus('files imported');
     } catch (error) {
       showAlert(error && error.message ? error.message : String(error), 'Import files');
+    }
+  }
+
+  async function handleCreateLmdbEnvironment() {
+    if (running) { await showAlert('Stop the runtime before adding an LMDB environment.', 'New LMDB environment'); return; }
+    try {
+      if (!storageAdapter || !globalThis.FleditorProjectStorage) {
+        throw new Error('LMDB project assets require IndexedDB support in this browser.');
+      }
+      if (!globalThis.FleditorDblmStorage || typeof globalThis.FleditorDblmStorage.emptyBundleBytes !== 'function') {
+        throw new Error('LMDB storage bridge is unavailable; reload FLEditor.');
+      }
+      const rawPath = await showPrompt({
+        title: 'New LMDB environment',
+        message: 'Project path (directory name, e.g. data/products.lmdb):',
+        defaultValue: 'data/demo.lmdb'
+      });
+      if (rawPath == null) return;
+      const path = PA.safePath(rawPath);
+      if (!path) throw new Error('Invalid project path.');
+      const service = globalThis.FleditorProjectStorage;
+      const existing = await service.getFileMetadata(project, storageAdapter, path);
+      if (existing) throw new Error('Project file already exists: ' + path);
+      const ok = await askProjectConfirm('New LMDB environment',
+        'Create persistent LMDB environment at ' + path + '?', 'Create environment');
+      if (!ok) return;
+      if (running) { await showAlert('Stop the runtime before adding an LMDB environment.', 'New LMDB environment'); return; }
+      const bytes = globalThis.FleditorDblmStorage.emptyBundleBytes();
+      await service.createLmdbEnvironmentFile(project, storageAdapter, path, bytes);
+      renderFileTree();
+      updateProjectExportCount();
+      setStatus('LMDB environment created');
+    } catch (error) {
+      await showAlert(error && error.message ? error.message : String(error), 'New LMDB environment');
     }
   }
 
@@ -4634,6 +4682,13 @@
       sqliteInput.value = '';
       sqliteInput.click();
     });
+    const newLmdbBtn = document.getElementById('projectNewLmdbBtn');
+    if (newLmdbBtn) {
+      newLmdbBtn.addEventListener('click', function () {
+        projectManageDialog.close();
+        handleCreateLmdbEnvironment();
+      });
+    }
     document.getElementById('projectImportFolderBtn').addEventListener('click', function () {
       projectManageDialog.close();
       folderInput.value = '';
@@ -4656,6 +4711,7 @@
       project.projectId = P.createProjectId();
       project.indexedDbPaths = [];
       project.sqliteDatabasePaths = [];
+      project.lmdbEnvironmentPaths = [];
       project.files = { [P.DEFAULT_MAIN]: '#main\n  OK\n' };
       project.dirs = [];
       project.openPath = P.DEFAULT_MAIN;
@@ -5222,6 +5278,12 @@
             console.info('[storage] recovered pending SQLite project commits:', recovered.recovered);
           }
         }
+        if (globalThis.FleditorDblmStorage && typeof globalThis.FleditorDblmStorage.recoverProject === 'function') {
+          const lmdbRecovered = await globalThis.FleditorDblmStorage.recoverProject(project, storageAdapter);
+          if (lmdbRecovered.recovered) {
+            console.info('[storage] recovered pending LMDB project commits:', lmdbRecovered.recovered);
+          }
+        }
         await globalThis.FleditorProjectStorage.persistProject(project, storageAdapter);
       }
     } catch (storageError) {
@@ -5236,13 +5298,13 @@
       tabSize: 2,
     });
     let open = currentOpenPath();
-    if (open && (project.sqliteDatabasePaths || []).includes(open)) {
-      const editable = P.listFilePaths(project).filter(path => !(project.sqliteDatabasePaths || []).includes(path));
+    if (open && fleditorIsDatabaseAssetPath(open)) {
+      const editable = P.listFilePaths(project).filter(path => !fleditorIsDatabaseAssetPath(path));
       if (editable.length) {
         open = editable.find(path => path === P.DEFAULT_MAIN) || editable.find(path => /\.fl$/i.test(path)) || editable[0];
       } else {
         open = P.DEFAULT_MAIN;
-        if ((project.sqliteDatabasePaths || []).includes(open)) open = 'project-main.fl';
+        if (fleditorIsDatabaseAssetPath(open)) open = 'project-main.fl';
         while (Object.prototype.hasOwnProperty.call(project.files, open)) open = 'project-' + open;
         project.files[open] = P.DEFAULT_SOURCE;
       }
@@ -7033,6 +7095,7 @@
       panicDetail: '',
     };
     let sqliteSession = null;
+    let lmdbSession = null;
     let namedMemorySession = null;
     try {
       await implicitSaveForRun();
@@ -7045,6 +7108,9 @@
         sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
         const dbslPrefs = FleditorSettings && FleditorSettings.getDbslPrefs ? FleditorSettings.getDbslPrefs() : { persistentMemory: false };
         namedMemorySession = await globalThis.FleditorDbslStorage.prepareNamedMemory(wasmModule, storageAdapter, dbslPrefs.persistentMemory === true);
+      }
+      if (storageAdapter && globalThis.FleditorDblmStorage) {
+        lmdbSession = await globalThis.FleditorDblmStorage.prepare(wasmModule, project, storageAdapter);
       }
       const memfsBeforeRun = P.snapshotMemfsBytes(wasmModule);
       try {
@@ -7072,6 +7138,19 @@
             sqliteSession = null;
           }
         }
+        if (lmdbSession) {
+          try {
+            const lmdbReport = await globalThis.FleditorDblmStorage.persist(wasmModule, project, storageAdapter);
+            if (lmdbReport.saved || lmdbReport.removed) {
+              renderFileTree();
+              if (lmdbReport.saved) term.write('\r\n[dblm] saved LMDB project environments: ' + lmdbReport.paths.join(', ') + '\r\n');
+              if (lmdbReport.removed) term.write('\r\n[dblm] removed LMDB project environments: ' + lmdbReport.removedPaths.join(', ') + '\r\n');
+            }
+          } finally {
+            globalThis.FleditorDblmStorage.clearPathPrefix(wasmModule);
+            lmdbSession = null;
+          }
+        }
       }
       const importReport = storageAdapter && globalThis.FleditorProjectStorage
         ? await globalThis.FleditorProjectStorage.syncMemfsChangesToStorage(wasmModule, project, storageAdapter, memfsBeforeRun)
@@ -7090,6 +7169,9 @@
     } catch (e) {
       if (sqliteSession && globalThis.FleditorDbslStorage) {
         try { globalThis.FleditorDbslStorage.clearPathPrefix(wasmModule); } catch (_sqlitePrefixError) {}
+      }
+      if (lmdbSession && globalThis.FleditorDblmStorage) {
+        try { globalThis.FleditorDblmStorage.clearPathPrefix(wasmModule); } catch (_lmdbPrefixError) {}
       }
       term.write('\r\n[error] ' + e.message + '\r\n');
       runOutcome = {

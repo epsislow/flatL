@@ -10,11 +10,13 @@ runs a nested AND/OR query, writes the complete `EXPLAIN ANALYZE` result to
 `query-analysis.jsonl`, and demonstrates `delWhere`, `delPrefixKeys`, `clear`,
 and `reset`.
 
-**WASM storage note:** DBLM uses the same LMDB implementation in WASM, but
-FLEditor does not currently persist/export LMDB environment directories as
-IndexedDB project assets. Treat this example's LMDB environment as runtime
-filesystem data, not as a durable project database. The JSONL input and report
-file are ordinary project MEMFS files.
+**WASM storage note:** With a current FLEditor build, LMDB environment
+directories can be registered as IndexedDB project assets (`kind: lmdb`, bundle
+format `FLM1`). After Run, FLEditor persists environments under
+`/__flatl_lmdb__` the same way SQLite uses `/__flatl_sqlite__`. Create or
+import an environment path in the project explorer, then open it from FlatL with
+a relative path (for example `products-demo.lmdb`). Ordinary JSONL and report
+files remain regular MEMFS project files.
 
 # DBLM query budget options
 

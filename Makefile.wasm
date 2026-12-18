@@ -152,11 +152,13 @@ $(error dblm_trace must be 0 or 1)
 endif
 ifeq ($(dblm),0)
 WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=0
+WASM_DBLM_EXPORT =
 DBLM_SRC =
 else ifeq ($(dblm),1)
 WASM_DBLM_CFLAGS = -DFLAT_WITH_DBLM=1 -Iexternal/lmdb/liblmdb -Wno-sign-compare -Wno-unused-parameter $(WASM_DBLM_TRACE_CFLAGS)
+WASM_DBLM_EXPORT = ,_flat_dblm_set_path_prefix,_flat_dblm_clear_project_paths,_flat_dblm_register_project_path
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
-    src/lib/flat_dblm_runtime.c src/lib/flat_dblm_catalog_cache.c src/lib/flat_dblm_binary_json.c \
+    src/lib/flat_dblm_runtime.c src/lib/flat_dblm_wasm_paths.c src/lib/flat_dblm_catalog_cache.c src/lib/flat_dblm_binary_json.c \
     src/lib/flat_dblm_key_query.c src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c \
     src/lib/mod_dblm.c
 else
@@ -198,7 +200,7 @@ WASM_LDFLAGS = \
   -s ASYNCIFY=1 \
   -s ASYNCIFY_STACK_SIZE=1048576 \
   -s 'ASYNCIFY_IMPORTS=[emscripten_sleep,flat_http_fetch_sync_js]' \
-  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_uiweb_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_request_shutdown,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_memory_stats_json,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_http_stats_json,_flat_wasm_websocket_stats_json,_flat_wasm_mq_stats_json,_flat_wasm_channel_stats_json,_flat_wasm_runtime_stats_json,_flat_wasm_subscription_stats_json,_flat_wasm_topic_stats_json,_flat_wasm_monitoring_set_enabled,_flat_wasm_task_history_json,_flat_wasm_task_history_reset,_flat_wasm_task_history_set_enabled,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_tunnel_udp_routing_configure,_flat_wasm_tunnel_udp_routing_clear,_flat_wasm_tunnel_udp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset$(WASM_DBSL_EXPORT),_flat_wasm_free,_malloc,_free]' \
+  -s 'EXPORTED_FUNCTIONS=[_flat_wasm_ws_event,_flat_wasm_uiweb_event,_flat_wasm_compile,_flat_wasm_compile_entry,_flat_wasm_disassemble_entry,_flat_wasm_run,_flat_wasm_run_source,_flat_wasm_run_entry,_flat_wasm_request_cancel,_flat_wasm_request_shutdown,_flat_wasm_get_last_termination,_flat_wasm_get_last_panic,_flat_wasm_toolchain_version,_flat_wasm_mods,_flat_wasm_memory_stats_json,_flat_wasm_set_run_limits,_flat_wasm_virtual_net_configure,_flat_wasm_virtual_net_stats_json,_flat_wasm_http_stats_json,_flat_wasm_websocket_stats_json,_flat_wasm_mq_stats_json,_flat_wasm_channel_stats_json,_flat_wasm_runtime_stats_json,_flat_wasm_subscription_stats_json,_flat_wasm_topic_stats_json,_flat_wasm_monitoring_set_enabled,_flat_wasm_task_history_json,_flat_wasm_task_history_reset,_flat_wasm_task_history_set_enabled,_flat_wasm_tunnel_connect,_flat_wasm_tunnel_poll,_flat_wasm_tunnel_disconnect,_flat_wasm_tunnel_status_json,_flat_wasm_tunnel_tcp_routing_configure,_flat_wasm_tunnel_tcp_routing_clear,_flat_wasm_tunnel_tcp_routing_add,_flat_wasm_tunnel_udp_routing_configure,_flat_wasm_tunnel_udp_routing_clear,_flat_wasm_tunnel_udp_routing_add,_flat_wasm_env_clear,_flat_wasm_env_set,_flat_wasm_env_args_clear,_flat_wasm_env_args_push,_flat_wasm_path_sep_set,_flat_wasm_path_sep_reset$(WASM_DBSL_EXPORT)$(WASM_DBLM_EXPORT),_flat_wasm_free,_malloc,_free]' \
   -s 'EXPORTED_RUNTIME_METHODS=[ccall,cwrap,UTF8ToString,getValue,setValue,HEAPU8,Asyncify,FS]' \
   -lm
 

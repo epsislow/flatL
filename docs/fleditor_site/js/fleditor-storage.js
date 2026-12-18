@@ -8,10 +8,11 @@
   'use strict';
 
   const DB_NAME = 'flatl-fleditor-storage';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   const META_STORE = 'fileMetadata';
   const PAYLOAD_STORE = 'filePayloads';
   const SQLITE_COMMIT_STORE = 'sqliteProjectCommits';
+  const LMDB_COMMIT_STORE = 'lmdbProjectCommits';
   const NAMED_MEMORY_STORE = 'namedMemoryDatabases';
 
   function normalizePath(raw) {
@@ -74,10 +75,10 @@
     if (value.storage === 'indexeddb') {
       result.storageId = value.storageId;
       // The payload kind is explicit metadata. Never infer SQLite from a path suffix.
-      if (value.kind !== undefined && value.kind !== 'sqlite') {
+      if (value.kind !== undefined && value.kind !== 'sqlite' && value.kind !== 'lmdb') {
         throw new Error('Unsupported IndexedDB payload kind: ' + value.kind);
       }
-      if (value.kind === 'sqlite') result.kind = 'sqlite';
+      if (value.kind === 'sqlite' || value.kind === 'lmdb') result.kind = value.kind;
     } else if (value.kind !== undefined) {
       throw new Error('Project-backed files cannot declare an IndexedDB payload kind.');
     }
@@ -106,6 +107,11 @@
       if (bytes[i] !== signature.charCodeAt(i)) return false;
     }
     return true;
+  }
+
+  function isLmdbBundleBytes(bytes) {
+    if (!bytes || bytes.length < 8) return false;
+    return bytes[0] === 0x46 && bytes[1] === 0x4c && bytes[2] === 0x4d && bytes[3] === 0x31;
   }
 
   class IndexedDbFileStorage {
@@ -140,6 +146,10 @@
           }
           if (!db.objectStoreNames.contains(SQLITE_COMMIT_STORE)) {
             const store = db.createObjectStore(SQLITE_COMMIT_STORE, { keyPath: 'id' });
+            store.createIndex('byProject', 'projectId', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(LMDB_COMMIT_STORE)) {
+            const store = db.createObjectStore(LMDB_COMMIT_STORE, { keyPath: 'id' });
             store.createIndex('byProject', 'projectId', { unique: false });
           }
           if (!db.objectStoreNames.contains(NAMED_MEMORY_STORE)) {
@@ -182,7 +192,7 @@
       if (!result) return null;
       return { projectId: result.projectId, path: result.path, storage: result.storage,
         ...(result.storage === 'indexeddb' ? { storageId: result.storageId } : {}),
-        ...(result.kind === 'sqlite' ? { kind: 'sqlite' } : {}) };
+        ...(result.kind === 'sqlite' || result.kind === 'lmdb' ? { kind: result.kind } : {}) };
     }
 
     async setMetadata(projectId, path, value) {
@@ -454,6 +464,9 @@
       if (meta.kind === 'sqlite' && payload.length && !isSqliteDatabaseBytes(payload)) {
         throw new Error('SQLite database payload has an invalid file header.');
       }
+      if (meta.kind === 'lmdb' && payload.length && !isLmdbBundleBytes(payload)) {
+        throw new Error('LMDB environment bundle has an invalid header.');
+      }
       const db = this._requireOpen();
       const tx = db.transaction([META_STORE, PAYLOAD_STORE], 'readwrite');
       const metaStore = tx.objectStore(META_STORE);
@@ -468,7 +481,7 @@
       metaStore.put({ ...meta, id: key });
       tx.objectStore(PAYLOAD_STORE).put({
         id: payloadKey(pid, storageId), projectId: pid, storageId,
-        path: p, ...(meta.kind === 'sqlite' ? { kind: 'sqlite' } : {}), bytes: payload
+        path: p, ...((meta.kind === 'sqlite' || meta.kind === 'lmdb') ? { kind: meta.kind } : {}), bytes: payload
       });
       await done;
       return meta;
@@ -480,6 +493,14 @@
         throw new Error('SQLite database payload has an invalid file header.');
       }
       return this.createIndexedDbFile(projectId, path, payload, { kind: 'sqlite' });
+    }
+
+    async createLmdbEnvironmentFile(projectId, path, bytes) {
+      const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+      if (payload.length && !isLmdbBundleBytes(payload)) {
+        throw new Error('LMDB environment bundle has an invalid header.');
+      }
+      return this.createIndexedDbFile(projectId, path, payload, { kind: 'lmdb' });
     }
 
     async listSqliteDatabaseFiles(projectId) {
@@ -503,6 +524,31 @@
       const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
       if (payload.length && !isSqliteDatabaseBytes(payload)) {
         throw new Error('SQLite database payload has an invalid file header.');
+      }
+      return this.writeFile(projectId, path, payload);
+    }
+
+    async listLmdbEnvironmentFiles(projectId) {
+      const records = await this.listMetadata(projectId);
+      return records.filter(record => record.storage === 'indexeddb' && record.kind === 'lmdb');
+    }
+
+    async readLmdbEnvironmentFile(projectId, path) {
+      const meta = await this.getMetadata(projectId, path);
+      if (!meta || meta.storage !== 'indexeddb' || meta.kind !== 'lmdb') {
+        throw new Error('LMDB environment metadata not found for path: ' + path);
+      }
+      return this.readFile(projectId, path);
+    }
+
+    async writeLmdbEnvironmentFile(projectId, path, bytes) {
+      const meta = await this.getMetadata(projectId, path);
+      if (!meta || meta.storage !== 'indexeddb' || meta.kind !== 'lmdb') {
+        throw new Error('LMDB environment metadata not found for path: ' + path);
+      }
+      const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+      if (payload.length && !isLmdbBundleBytes(payload)) {
+        throw new Error('LMDB environment bundle has an invalid header.');
       }
       return this.writeFile(projectId, path, payload);
     }
@@ -646,6 +692,145 @@
       }
     }
 
+    async commitLmdbEnvironmentFiles(projectId, writes, deletes) {
+      const pid = requireProjectId(projectId);
+      const writeRecords = (Array.isArray(writes) ? writes : []).map(item => {
+        const path = normalizePath(item && item.path);
+        if (!path) throw new Error('A non-empty LMDB project path is required.');
+        const bytes = item.bytes instanceof Uint8Array ? new Uint8Array(item.bytes) : new Uint8Array(item.bytes || 0);
+        if (bytes.length && !isLmdbBundleBytes(bytes)) {
+          throw new Error('LMDB environment bundle has an invalid header: ' + path);
+        }
+        return { path, bytes };
+      });
+      const deletePaths = Array.from(new Set((Array.isArray(deletes) ? deletes : []).map(normalizePath).filter(Boolean)));
+      const writePaths = new Set();
+      for (const item of writeRecords) {
+        if (writePaths.has(item.path)) throw new Error('Duplicate LMDB write path: ' + item.path);
+        writePaths.add(item.path);
+      }
+      for (const path of deletePaths) {
+        if (writePaths.has(path)) throw new Error('LMDB path cannot be written and deleted in the same commit: ' + path);
+      }
+      if (!writeRecords.length && !deletePaths.length) return { saved: [], removed: [], commitId: null };
+
+      const db = this._requireOpen();
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE, LMDB_COMMIT_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const payloadStore = tx.objectStore(PAYLOAD_STORE);
+      const commitStore = tx.objectStore(LMDB_COMMIT_STORE);
+      const done = transactionDone(tx);
+      try {
+        const paths = [...writeRecords.map(item => item.path), ...deletePaths];
+        const existingRecords = await Promise.all(paths.map(path =>
+          requestResult(metaStore.get(metadataKey(pid, path)))));
+        const existingByPath = new Map(paths.map((path, index) => [path, existingRecords[index] || null]));
+        const payloadChecks = [];
+        for (const item of writeRecords) {
+          const existing = existingByPath.get(item.path);
+          if (existing && (existing.projectId !== pid || existing.storage !== 'indexeddb' || existing.kind !== 'lmdb' ||
+              typeof existing.storageId !== 'string' || !existing.storageId)) {
+            throw new Error('LMDB path collides with non-LMDB project metadata: ' + item.path);
+          }
+          if (existing) payloadChecks.push({ path: item.path, meta: existing,
+            promise: requestResult(payloadStore.get(payloadKey(pid, existing.storageId))) });
+        }
+        for (const path of deletePaths) {
+          const existing = existingByPath.get(path);
+          if (existing && (existing.projectId !== pid || existing.storage !== 'indexeddb' || existing.kind !== 'lmdb')) {
+            throw new Error('Refusing to delete non-LMDB project metadata: ' + path);
+          }
+        }
+        const payloads = await Promise.all(payloadChecks.map(item => item.promise));
+        for (let i = 0; i < payloadChecks.length; i++) {
+          const check = payloadChecks[i];
+          const payload = payloads[i];
+          if (!payload || payload.id !== payloadKey(pid, check.meta.storageId) || payload.storageId !== check.meta.storageId) {
+            throw new Error('LMDB payload is missing or invalid for path: ' + check.path);
+          }
+        }
+
+        const saved = [];
+        for (const item of writeRecords) {
+          let meta = existingByPath.get(item.path);
+          if (!meta) {
+            const storageId = makeStorageId(this.crypto);
+            meta = { projectId: pid, path: item.path, storage: 'indexeddb', storageId, kind: 'lmdb' };
+          }
+          const key = metadataKey(pid, item.path);
+          metaStore.put({ ...meta, id: key });
+          payloadStore.put({ id: payloadKey(pid, meta.storageId), projectId: pid,
+            storageId: meta.storageId, path: item.path, kind: 'lmdb', bytes: item.bytes });
+          saved.push(item.path);
+        }
+        const removed = [];
+        for (const path of deletePaths) {
+          const meta = existingByPath.get(path);
+          if (!meta) continue;
+          metaStore.delete(metadataKey(pid, path));
+          payloadStore.delete(payloadKey(pid, meta.storageId));
+          removed.push(path);
+        }
+        const commitId = makeStorageId(this.crypto);
+        commitStore.put({
+          id: pid + '\u0000' + commitId,
+          projectId: pid,
+          commitId,
+          createdAt: Date.now(),
+          savedPaths: saved.slice(),
+          removedPaths: removed.slice()
+        });
+        await done;
+        return { saved, removed, commitId };
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may already have completed */ }
+        try { await done; } catch (_e) { /* preserve original failure */ }
+        throw error;
+      }
+    }
+
+    async listPendingLmdbEnvironmentCommits(projectId) {
+      const pid = requireProjectId(projectId);
+      const db = this._requireOpen();
+      const tx = db.transaction(LMDB_COMMIT_STORE, 'readonly');
+      const records = await requestResult(tx.objectStore(LMDB_COMMIT_STORE).index('byProject').getAll(pid));
+      await transactionDone(tx);
+      return records.filter(record => record && record.projectId === pid && typeof record.commitId === 'string')
+        .map(record => ({
+          commitId: record.commitId,
+          createdAt: record.createdAt,
+          savedPaths: Array.isArray(record.savedPaths) ? record.savedPaths.slice() : [],
+          removedPaths: Array.isArray(record.removedPaths) ? record.removedPaths.slice() : []
+        })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    }
+
+    async acknowledgeLmdbEnvironmentCommits(projectId, commitIds) {
+      const pid = requireProjectId(projectId);
+      const ids = Array.from(new Set((Array.isArray(commitIds) ? commitIds : []).filter(id => typeof id === 'string' && id)));
+      if (!ids.length) return 0;
+      const db = this._requireOpen();
+      const tx = db.transaction(LMDB_COMMIT_STORE, 'readwrite');
+      const store = tx.objectStore(LMDB_COMMIT_STORE);
+      const done = transactionDone(tx);
+      let removed = 0;
+      try {
+        const records = await Promise.all(ids.map(id => requestResult(store.get(pid + '\u0000' + id))));
+        for (let i = 0; i < records.length; i++) {
+          const record = records[i];
+          if (record && record.projectId === pid && record.commitId === ids[i]) {
+            store.delete(record.id);
+            removed++;
+          }
+        }
+        await done;
+        return removed;
+      } catch (error) {
+        try { tx.abort(); } catch (_e) { /* transaction may have completed */ }
+        try { await done; } catch (_e) { /* preserve original error */ }
+        throw error;
+      }
+    }
+
     async readFile(projectId, path) {
       const meta = await this.getMetadata(projectId, path);
       if (!meta) throw new Error('Storage metadata not found for file: ' + path);
@@ -670,13 +855,16 @@
       if (meta.kind === 'sqlite' && payload.length && !isSqliteDatabaseBytes(payload)) {
         throw new Error('SQLite database payload has an invalid file header.');
       }
+      if (meta.kind === 'lmdb' && payload.length && !isLmdbBundleBytes(payload)) {
+        throw new Error('LMDB environment bundle has an invalid header.');
+      }
       const db = this._requireOpen();
       const tx = db.transaction(PAYLOAD_STORE, 'readwrite');
       const payloadStore = tx.objectStore(PAYLOAD_STORE);
       const key = payloadKey(meta.projectId, meta.storageId);
       payloadStore.put({
         id: key, projectId: meta.projectId, storageId: meta.storageId,
-        path: meta.path, ...(meta.kind === 'sqlite' ? { kind: 'sqlite' } : {}), bytes: payload
+        path: meta.path, ...((meta.kind === 'sqlite' || meta.kind === 'lmdb') ? { kind: meta.kind } : {}), bytes: payload
       });
       await transactionDone(tx);
       return meta;
@@ -1057,18 +1245,25 @@
     async deleteProject(projectId) {
       const pid = requireProjectId(projectId);
       const db = this._requireOpen();
-      const tx = db.transaction([META_STORE, PAYLOAD_STORE, SQLITE_COMMIT_STORE], 'readwrite');
+      const tx = db.transaction([META_STORE, PAYLOAD_STORE, SQLITE_COMMIT_STORE, LMDB_COMMIT_STORE], 'readwrite');
       const metaStore = tx.objectStore(META_STORE);
       const payloadStore = tx.objectStore(PAYLOAD_STORE);
       const commitStore = tx.objectStore(SQLITE_COMMIT_STORE);
+      const lmdbCommitStore = tx.objectStore(LMDB_COMMIT_STORE);
       const metaRecords = await requestResult(metaStore.index('byProject').getAll(pid));
       const payloadRecords = await requestResult(payloadStore.index('byProject').getAll(pid));
       const commitRecords = await requestResult(commitStore.index('byProject').getAll(pid));
+      const lmdbCommitRecords = await requestResult(lmdbCommitStore.index('byProject').getAll(pid));
       for (const record of metaRecords) metaStore.delete(record.id);
       for (const record of payloadRecords) payloadStore.delete(record.id);
       for (const record of commitRecords) commitStore.delete(record.id);
+      for (const record of lmdbCommitRecords) lmdbCommitStore.delete(record.id);
       await transactionDone(tx);
-      return { metadata: metaRecords.length, payloads: payloadRecords.length, pendingCommits: commitRecords.length };
+      return {
+        metadata: metaRecords.length,
+        payloads: payloadRecords.length,
+        pendingCommits: commitRecords.length + lmdbCommitRecords.length
+      };
     }
   }
 
@@ -1077,6 +1272,7 @@
     DB_VERSION,
     normalizePath,
     normalizeMetadata,
+    isLmdbBundleBytes,
     IndexedDbFileStorage
   };
 })(typeof window !== 'undefined' ? window : globalThis);

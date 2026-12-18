@@ -1542,10 +1542,30 @@ int flat_dblm_open_ex_cache_format(FlatDblmRuntime *rt, const char *path, uint64
     for (i = 0; i < FLAT_DBLM_MAX_HANDLES; ++i)
         if (!rt->entries[i].id) { local_slot = i; break; }
     if (local_slot < 0) { if (err && err_sz) snprintf(err, err_sz, "dblm.open.capacity"); return -1; }
+#if defined(__EMSCRIPTEN__)
+    {
+        char resolved_path[FLAT_DBLM_PATH_MAX];
+        const char *open_path = path;
+        if (flat_dblm_resolve_open_path(path, resolved_path, sizeof resolved_path) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
+            return -1;
+        }
+        open_path = resolved_path;
+        if (flat_dblm_wasm_register_relative_open_path(path) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.project-path.limit");
+            return -1;
+        }
+        if (dblm_ensure_directory(open_path) != 0 || dblm_canonical_path(open_path, canonical, sizeof canonical) != 0) {
+            if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
+            return -1;
+        }
+    }
+#else
     if (dblm_ensure_directory(path) != 0 || dblm_canonical_path(path, canonical, sizeof canonical) != 0) {
         if (err && err_sz) snprintf(err, err_sz, "dblm.open.path");
         return -1;
     }
+#endif
 
     /* Reserve one registry slot under the mutex, but never perform LMDB I/O
      * while holding it. Waiters for this path reuse the published environment. */

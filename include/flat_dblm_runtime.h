@@ -7,6 +7,13 @@
 
 #define FLAT_DBLM_MAX_HANDLES 32
 #define FLAT_DBLM_PATH_MAX 1024
+/* WASM host hook: prefix relative project LMDB environment paths. */
+int flat_dblm_set_path_prefix(const char *prefix);
+int flat_dblm_clear_project_paths(void);
+int flat_dblm_register_project_path(const char *path);
+int flat_dblm_resolve_project_path(const char *path, char *out, size_t out_sz);
+int flat_dblm_resolve_open_path(const char *path, char *out, size_t out_sz);
+int flat_dblm_wasm_register_relative_open_path(const char *path);
 #define FLAT_DBLM_MAX_TRANSACTIONS 32
 #define FLAT_DBLM_MAX_CURSORS 64
 #define FLAT_DBLM_MAX_INDEXES 32

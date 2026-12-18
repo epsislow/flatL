@@ -138,6 +138,10 @@
     return meta;
   }
 
+  function isBinaryIndexedDbKind(kind) {
+    return kind === 'sqlite' || kind === 'lmdb';
+  }
+
   async function createSqliteDatabaseFile(project, storage, path, bytes) {
     requireProject(project);
     requireStorage(storage);
@@ -160,6 +164,28 @@
     return meta;
   }
 
+  async function createLmdbEnvironmentFile(project, storage, path, bytes) {
+    requireProject(project);
+    requireStorage(storage);
+    if (typeof storage.createLmdbEnvironmentFile !== 'function') {
+      throw new Error('Storage adapter cannot create LMDB project assets.');
+    }
+    const p = normalize(path);
+    ensureProjectId(project);
+    await storage.open();
+    if (await storage.getMetadata(project.projectId, p) || Object.prototype.hasOwnProperty.call(project.files, p)) {
+      throw new Error('Project file already exists: ' + p);
+    }
+    const payload = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes || 0);
+    const meta = await storage.createLmdbEnvironmentFile(project.projectId, p, payload);
+    project.files[p] = global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0));
+    project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(p)));
+    project.lmdbEnvironmentPaths = Array.from(new Set((project.lmdbEnvironmentPaths || []).concat(p)));
+    global.FleditorProject.ensureParentDirs(project, p);
+    await persistProject(project, storage);
+    return meta;
+  }
+
   async function renameFile(project, storage, oldPath, newPath) {
     const from = normalize(oldPath);
     const to = normalize(newPath);
@@ -172,7 +198,7 @@
       throw new Error('Project-backed file payload is missing: ' + from);
     }
     if (meta.storage === 'indexeddb' && !Object.prototype.hasOwnProperty.call(project.files, from)) {
-      project.files[from] = meta.kind === 'sqlite'
+      project.files[from] = isBinaryIndexedDbKind(meta.kind)
         ? global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0))
         : global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
     }
@@ -189,6 +215,9 @@
       project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => path !== from).concat(to);
       if (meta.kind === 'sqlite') {
         project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => path !== from).concat(to);
+      }
+      if (meta.kind === 'lmdb') {
+        project.lmdbEnvironmentPaths = (project.lmdbEnvironmentPaths || []).filter(path => path !== from).concat(to);
       }
     }
     global.FleditorProject.ensureParentDirs(project, to);
@@ -213,7 +242,7 @@
       result = await storage.registerProjectFile(project.projectId, to);
     } else {
       if (!Object.prototype.hasOwnProperty.call(project.files, from)) {
-        project.files[from] = meta.kind === 'sqlite'
+        project.files[from] = isBinaryIndexedDbKind(meta.kind)
           ? global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0))
           : global.FleditorProject.bytesToProjectValue(await storage.readFile(project.projectId, from), from);
       }
@@ -224,6 +253,9 @@
       project.indexedDbPaths = Array.from(new Set((project.indexedDbPaths || []).concat(to)));
       if (meta.kind === 'sqlite') {
         project.sqliteDatabasePaths = Array.from(new Set((project.sqliteDatabasePaths || []).concat(to)));
+      }
+      if (meta.kind === 'lmdb') {
+        project.lmdbEnvironmentPaths = Array.from(new Set((project.lmdbEnvironmentPaths || []).concat(to)));
       }
     }
     global.FleditorProject.ensureParentDirs(project, to);
@@ -240,6 +272,7 @@
     payloadCache(project).delete(p);
     project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => path !== p);
     project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => path !== p);
+    project.lmdbEnvironmentPaths = (project.lmdbEnvironmentPaths || []).filter(path => path !== p);
     await persistProject(project, storage);
     return removed;
   }
@@ -298,8 +331,8 @@
     const indexedRecords = records.filter(record => record.storage === 'indexeddb');
     const hydratedFiles = {};
     for (const record of indexedRecords) {
-      if (record.kind === 'sqlite') {
-        // Keep only a lightweight project-tree stub; SQLite bytes stay in IndexedDB.
+      if (isBinaryIndexedDbKind(record.kind)) {
+        // Keep only a lightweight project-tree stub; database bytes stay in IndexedDB.
         hydratedFiles[record.path] = global.FleditorProject.bytesToProjectValueBinary(new Uint8Array(0));
       } else {
         const bytes = await storage.readFile(project.projectId, record.path);
@@ -309,6 +342,7 @@
     Object.assign(project.files, hydratedFiles);
     project.indexedDbPaths = indexedRecords.map(record => record.path);
     project.sqliteDatabasePaths = indexedRecords.filter(record => record.kind === 'sqlite').map(record => record.path);
+    project.lmdbEnvironmentPaths = indexedRecords.filter(record => record.kind === 'lmdb').map(record => record.path);
     const cache = payloadCache(project);
     cache.clear();
     for (const path of project.indexedDbPaths) cache.set(path, project.files[path]);
@@ -340,8 +374,8 @@
       if (!meta && storage) meta = await storage.registerProjectFile(project.projectId, path);
       if (meta && meta.storage === 'indexeddb') {
         indexedDbPaths.add(path);
-        if (meta.kind === 'sqlite') {
-          // SQLite payloads are committed only by the runtime-boundary bridge.
+        if (isBinaryIndexedDbKind(meta.kind)) {
+          // SQLite/LMDB payloads are committed only by the runtime-boundary bridge.
           payloadCache(project).delete(path);
           continue;
         }
@@ -391,6 +425,7 @@
     const deleted = new Set(normalized);
     project.indexedDbPaths = (project.indexedDbPaths || []).filter(path => !deleted.has(path));
     project.sqliteDatabasePaths = (project.sqliteDatabasePaths || []).filter(path => !deleted.has(path));
+    project.lmdbEnvironmentPaths = (project.lmdbEnvironmentPaths || []).filter(path => !deleted.has(path));
     await persistProject(project, storage);
     return removed;
   }
@@ -671,7 +706,7 @@
   }
 
   global.FleditorProjectStorage = {
-    readFile, writeFile, createFile, createSqliteDatabaseFile, renameFile, copyFile, deleteFile, deleteFiles, listFiles, getFileMetadata,
+    readFile, writeFile, createFile, createSqliteDatabaseFile, createLmdbEnvironmentFile, renameFile, copyFile, deleteFile, deleteFiles, listFiles, getFileMetadata,
     hydrateIndexedDbFiles, persistProject, readArchiveBytes, auditProject, createRecoveryPlan, applyRecoveryPlan,
     listOrphanPayloads, inspectOrphanPayload, restoreOrphanPayload, deleteOrphanPayload,
     syncToMemfs, syncMemfsChangesToStorage
