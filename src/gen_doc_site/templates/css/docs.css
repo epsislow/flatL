@@ -132,7 +132,9 @@ body {
   overflow-x: auto;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  word-wrap: break-word;
+}
+
+.docs-content :where(p, li, blockquote, h1, h2, h3, h4) {
   overflow-wrap: break-word;
 }
 
@@ -196,6 +198,43 @@ body {
   font-size: 0.92rem;
 }
 
+.docs-table-wrap th,
+.docs-table-wrap td {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: manual;
+  vertical-align: top;
+}
+
+.docs-table-wrap--api table {
+  width: max-content;
+  min-width: max-content;
+}
+
+.docs-table-wrap--api .docs-td-nowrap {
+  white-space: nowrap;
+}
+
+.docs-table-wrap--api .docs-td-wrap {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 10rem;
+  max-width: 28rem;
+}
+
+.docs-table-wrap--api .docs-td-nowrap code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.docs-table-wrap--api .docs-td-wrap code {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
 .docs-content table {
   border-collapse: collapse;
   width: 100%;
@@ -247,7 +286,7 @@ body {
   .docs-layout {
     flex-direction: column;
     min-height: auto;
-    overflow-x: auto;
+    overflow-x: hidden;
   }
 
   .docs-toc {
@@ -275,9 +314,31 @@ body {
     max-width: 100%;
     padding: 1rem max(1rem, env(safe-area-inset-right, 0px)) 2.5rem
       max(1rem, env(safe-area-inset-left, 0px));
-    overflow-x: auto;
+    overflow-x: hidden;
+  }
+
+  .docs-content :where(p, li, blockquote) {
     overflow-wrap: anywhere;
     word-break: break-word;
+  }
+
+  .docs-table-wrap--api {
+    max-width: 100%;
+    box-shadow: inset -10px 0 12px -12px rgba(0, 0, 0, 0.45);
+  }
+
+  .docs-table-wrap--api table {
+    min-width: max-content;
+  }
+
+  .docs-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .docs-table-wrap--api .docs-td-wrap {
+    min-width: 12rem;
+    max-width: none;
   }
 
   .docs-content h1 {

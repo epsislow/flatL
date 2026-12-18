@@ -107,6 +107,41 @@
     return s;
   }
 
+  function normalizeTableHeader(text) {
+    return String(text || '')
+      .replace(/`/g, '')
+      .trim()
+      .toLowerCase();
+  }
+
+  function isApiSignatureTable(headers) {
+    var j;
+    if (!headers || headers.length < 3) {
+      return false;
+    }
+    if (normalizeTableHeader(headers[0]) !== 'call') {
+      return false;
+    }
+    for (j = 1; j < headers.length; j++) {
+      var h = normalizeTableHeader(headers[j]);
+      if (h === 'returns' || h === 'args' || h.indexOf('panic') === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function apiTableCellClass(headers, colIndex) {
+    var h = normalizeTableHeader(headers[colIndex]);
+    if (h === 'call' || h === 'returns' || h === 'args') {
+      return ' docs-td-nowrap';
+    }
+    if (h.indexOf('panic') === 0 || h === 'when') {
+      return ' docs-td-wrap';
+    }
+    return '';
+  }
+
   function mdToHtml(md) {
     var lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
     var html = [];
@@ -196,11 +231,17 @@
           rows.push(parseRow(lines[i]));
           i++;
         }
-        html.push('<div class="docs-table-wrap"><table><thead><tr>');
+        var apiTable = isApiSignatureTable(headers);
+        html.push(
+          '<div class="docs-table-wrap' +
+            (apiTable ? ' docs-table-wrap--api' : '') +
+            '"><table><thead><tr>'
+        );
         html.push(
           headers
-            .map(function (h) {
-              return '<th>' + inlineFormat(h) + '</th>';
+            .map(function (h, colIndex) {
+              var cls = apiTable ? apiTableCellClass(headers, colIndex).trim() : '';
+              return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + inlineFormat(h) + '</th>';
             })
             .join('')
         );
@@ -209,8 +250,15 @@
           html.push(
             '<tr>' +
               r
-                .map(function (c) {
-                  return '<td>' + inlineFormat(c) + '</td>';
+                .map(function (c, colIndex) {
+                  var cls = apiTable ? apiTableCellClass(headers, colIndex).trim() : '';
+                  return (
+                    '<td' +
+                    (cls ? ' class="' + cls + '"' : '') +
+                    '>' +
+                    inlineFormat(c) +
+                    '</td>'
+                  );
                 })
                 .join('') +
               '</tr>'
