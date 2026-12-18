@@ -102,3 +102,26 @@ This is positive evidence for concurrent independent contexts in the bundled Lex
 ## Archive 298 implementation update
 
 The fallback mechanism described above is now implemented: `dom` has an effective `SERIALIZED` policy while its audit status remains `PENDING_THREAD_SAFETY_VALIDATION`; DOM native dispatch and `flat_dom_runtime_destroy()` use the same process-wide per-module gate. This does not decide DOM's final worker capability. Complete-VM concurrent DOM validation remains pending until the scheduler and VM lifetime protocol support safe multi-worker execution.
+
+
+## 10. DBMAR / MariaDB Connector/C
+
+**Bundled version (default `dbmar_compile=1`):** MariaDB Connector/C **3.4.x** vendored under `external/mariadb-connector-c/`, static `libmariadbclient.a` from CMake build dir `build-flatl/`. **License:** LGPL-2.1 (connector); FlatL links it only when `dbmar=1`. System variant (`dbmar_compile=0`) uses `pkg-config libmariadb` / `mariadb` and must be validated per deployment.
+
+**FlatL API surface:** native module `dbmar` only (no WASM). One numeric connection handle per `dbmar.open(dsn)` maps to one `MYSQL *` in `flat_dbmar_runtime.c`. Prepared statements use connector prepared-statement APIs; bind indices are **one-based** (`?` placeholders). Handles are **not** shared across VM contexts or threads.
+
+**Process lifecycle (init / end):**
+
+- `mysql_library_init()` runs behind a **process-wide once** gate (lazy on first `dbmar.open` or explicit prepare hook if added later).
+- **`dbmar.close(db)`** finalizes that connection's statements, calls `mysql_close` for **that** `MYSQL *` only. It **must not** call `mysql_library_end()` while other connections may exist.
+- Optional full-process `mysql_library_end()` remains an embedder concern after **all** connections are closed and no thread will call `dbmar.*` (not wired from individual `close` in v1).
+
+**Concurrency:**
+
+- Upstream Connector/C documents that after library initialization, distinct `MYSQL *` connections used from **one thread each** (or with external serialization per connection) are the supported model; sharing one `MYSQL *` across threads is not safe.
+- FlatL does not share connection or statement handles between VMs. Worker-mode certification is **`PENDING_THREAD_SAFETY_VALIDATION`**: require `flat_dbmar_prepare()` (or equivalent) before any worker invokes `dbmar.*`, plus concurrent complete-VM tests and TSAN/ASAN runs when the scheduler allows.
+- Until then, treat `dbmar` like other pending natives: prefer **one thread per connection** or **SERIALIZED** dispatch per connection id if worker pools share a process.
+
+**Error provider:** extended panics use source label **`mariadb`** (Connector/C diagnostics), distinct from SQL dialect (MariaDB vs MySQL 8 server).
+
+**Assessment:** per-connection `MYSQL *` ownership matches the connector's documented model for independent connections. FlatL is **not** certified for unconstrained multi-worker `dbmar` until the worker matrix and sanitizers complete. Default `dbmar=0` keeps the dependency out of ordinary `make rebuild` builds.

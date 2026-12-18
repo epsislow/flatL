@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implemented (v1 core).** Optional native module **`dbmar`** — 15-function API, Makefile `dbmar=0` default, vendored Connector/C 3.4.3 under `external/mariadb-connector-c/` (CMake `build-flatl/`). Integration tests need Docker + `FLAT_DBMAR_DSN`; audit doc § DBMAR still TODO.
+**Implemented (v1 core).** Optional native module **`dbmar`** — 15-function API, Makefile `dbmar=0` default, vendored Connector/C 3.4.3 under `external/mariadb-connector-c/` (CMake `build-flatl/`). Integration tests need Docker + `FLAT_DBMAR_DSN`; **`make test-dbmar-mariadb`** / **`test-dbmar-mysql`**; audit **`08_EXTERNAL_DEPENDENCY_AUDIT.md` §10 DBMAR**; FLEditor **`docs/fleditor_site/examples/dbmar/`**.
 
 **Prerequisite on `dbsl`:** [Stage 1064](stage1064-dbsl-result-row-metadata-api.md) and [Stage 1066](stage1066-dbsl-affected-rows-last-insert-id.md) are **implemented** in the tree. DBMAR must ship **full parity** with the current `dbsl` SQL client surface (15 functions below), not only the original eight core APIs.
 

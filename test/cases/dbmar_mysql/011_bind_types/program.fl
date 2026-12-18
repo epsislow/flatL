@@ -1,0 +1,44 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_bind_types')
+  dbmar.exec(db, 'CREATE TABLE dbmar_bind_types (i INT, r DOUBLE, yes INT, no INT, txt VARCHAR(64), empty VARCHAR(8), n VARCHAR(8))')
+
+  s = dbmar.prepare(db, 'INSERT INTO dbmar_bind_types VALUES (?, ?, ?, ?, ?, ?, ?)')
+  dbmar.bind(s, 1, 42)
+  dbmar.bind(s, 2, 12.75)
+  dbmar.bind(s, 3, true)
+  dbmar.bind(s, 4, false)
+  dbmar.bind(s, 5, "O'Brien")
+  dbmar.bind(s, 6, '')
+  dbmar.bind(s, 7, null)
+  row = dbmar.step(s)
+  dbmar.finalize(s)
+
+  q = dbmar.prepare(db, 'SELECT i, r, yes, no, txt, length(empty), n IS NULL FROM dbmar_bind_types')
+  row = dbmar.step(q)
+  i = dbmar.column(q, 0)
+  r = dbmar.column(q, 1)
+  yes = dbmar.column(q, 2)
+  no = dbmar.column(q, 3)
+  txt = dbmar.column(q, 4)
+  empty_len = dbmar.column(q, 5)
+  is_null = dbmar.column(q, 6)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_bind_types')
+  dbmar.close(db)
+
+  io.outln(i)
+  io.outln(r)
+  io.outln(yes)
+  io.outln(no)
+  io.outln(txt)
+  io.outln(empty_len)
+  io.outln(is_null)
+  io.outln('dbmar-bind-types-ok')
+  OK

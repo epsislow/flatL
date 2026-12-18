@@ -631,6 +631,8 @@ help:
 	@echo "  make fleditor-remote-tunnel-setup-smoke local relay/echo fixture validation (Node)"
 	@echo "  make test-remote-tunnel             run_tests remote_tunnel integ_nat suite (native relay + Node 22+)"
 	@echo "  make test-remote-tunnel-wasm       run_tests remote_tunnel_wasm integ_nat suite (WASM + Node 22+, relay binary)"
+	@echo "  make test-dbmar-mariadb            Docker MariaDB 3307 + run_tests dbmar_mariadb (needs flvm dbmar=1)"
+	@echo "  make test-dbmar-mysql              Docker MySQL 3308 + run_tests dbmar_mysql (needs flvm dbmar=1)"
 	@echo ""
 	@echo "Note: if sources unchanged, make skips that compile step (no line)."
 	@echo "      Failed steps print FAIL (or the compiler error) — use V=1 for full cmds."
@@ -783,6 +785,18 @@ endif
 UIWEB_BUILD_CONFIG_STAMP = $(BINDIR)/.uiweb-build-config
 $(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW_ROOT=$(WEBVIEW_ROOT)' 'WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE)' > "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(UIWEB_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp" "$(UIWEB_BUILD_CONFIG_STAMP)"; else rm -f "$(UIWEB_BUILD_CONFIG_STAMP).tmp"; fi)
 
+# Optional native modules (dbmar, dbsl, …) change CPPFLAGS/LDFLAGS; stamp forces flvm/flc relink
+# when toggling dbmar=0/1 without touching sources (same idea as UIWEB_BUILD_CONFIG_STAMP).
+NATIVE_MODULE_CONFIG_STAMP = $(BINDIR)/.native-module-config
+$(shell mkdir -p "$(BINDIR)"; printf '%s\n' \
+	'dbmar=$(dbmar)' 'dbmar_compile=$(dbmar_compile)' \
+	'dbsl=$(dbsl)' 'dbsl_compile=$(dbsl_compile)' 'dblm=$(dblm)' \
+	'http=$(http)' 'dom=$(dom)' 're=$(re)' 're_compile=$(re_compile)' \
+	> "$(NATIVE_MODULE_CONFIG_STAMP).tmp"; \
+	_new=$$(cat "$(NATIVE_MODULE_CONFIG_STAMP).tmp" 2>/dev/null); \
+	_old=$$(cat "$(NATIVE_MODULE_CONFIG_STAMP)" 2>/dev/null); \
+	if [ "$$_new" != "$$_old" ]; then mv -f "$(NATIVE_MODULE_CONFIG_STAMP).tmp" "$(NATIVE_MODULE_CONFIG_STAMP)"; else rm -f "$(NATIVE_MODULE_CONFIG_STAMP).tmp"; fi)
+
 ifeq ($(jwt),1)
 # Prefer explicit CMAKE=, then PATH, then MSYS2 UCRT64/MINGW prefix.
 CMAKE ?= $(shell command -v cmake 2>/dev/null || \
@@ -813,7 +827,7 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 tf-psa-crypto-native: $(TF_PSA_CRYPTO_LIB)
 endif
 
-$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
+$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(NATIVE_MODULE_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
@@ -853,7 +867,7 @@ $(BINDIR)/libflat_csv.so: $(PLUGIN_CSV_SRCS) | $(BINDIR)
 	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(PLUGIN_CSV_SRCS) $(LDFLAGS) -lm
 	@$(call step_end)
 
-$(BINDIR)/flc$(EXEEXT): src/flc/main.c $(FGIR_SRC) $(FB_SRC) $(DISASM_SRC) $(PORT_SRC) | $(BINDIR)
+$(BINDIR)/flc$(EXEEXT): src/flc/main.c $(FGIR_SRC) $(FB_SRC) $(DISASM_SRC) $(PORT_SRC) $(NATIVE_MODULE_CONFIG_STAMP) | $(BINDIR)
 	@$(call step_begin,flc)
 	$(CC) $(CFLAGS) -o $@ src/flc/main.c $(FGIR_SRC) $(FB_SRC) $(DISASM_SRC) $(PORT_SRC) $(LDFLAGS) $(FLC_LDFLAGS) -lm
 	@if [ -d "$(TEST_FB_DIR)" ]; then find "$(TEST_FB_DIR)" -type f -name '*.fb' -exec rm -f {} +; fi
@@ -941,6 +955,31 @@ test-remote-tunnel-wasm: all fleditor-wasm
 	@$(call announce,test-remote-tunnel-wasm: suite=remote_tunnel_wasm categ=integ_nat)
 	./$(BINDIR)/run_tests$(EXEEXT) remote_tunnel_wasm --categ=integ_nat -v -e
 	@$(call done_msg,test-remote-tunnel-wasm)
+
+.PHONY: test-dbmar-mariadb test-dbmar-mysql
+
+DBMAR_MARIADB_DSN ?= mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4
+DBMAR_MYSQL_DSN ?= mysql://flatl:flatl@127.0.0.1:3308/flatl_test?charset=utf8mb4
+
+test-dbmar-mariadb: $(BINDIR)/run_tests$(EXEEXT)
+	@$(MAKE) flvm dbmar=1 flc dbmar=1
+	@$(call announce,test-dbmar-mariadb: compose up + suite=dbmar_mariadb)
+	docker compose -f test/dbmar/docker-compose-mariadb.yml up -d
+	FLAT_DBMAR_DSN='$(DBMAR_MARIADB_DSN)' ./$(BINDIR)/run_tests$(EXEEXT) dbmar_mariadb -e -v
+	@$(call done_msg,test-dbmar-mariadb)
+
+test-dbmar-mysql: $(BINDIR)/run_tests$(EXEEXT)
+	@$(MAKE) flvm dbmar=1 flc dbmar=1
+	@$(call announce,test-dbmar-mysql: compose up + suite=dbmar_mysql)
+	docker compose -f test/dbmar/docker-compose-mysql.yml up -d
+	@echo 'Waiting for MySQL on 127.0.0.1:3308 (up to ~60s)...'
+	@i=0; while [ $$i -lt 30 ]; do \
+	  docker compose -f test/dbmar/docker-compose-mysql.yml exec -T mysql \
+	    mysqladmin ping -h 127.0.0.1 -uflatl -pflatl --silent 2>/dev/null && break; \
+	  i=$$((i + 1)); sleep 2; \
+	done
+	FLAT_DBMAR_DSN='$(DBMAR_MYSQL_DSN)' ./$(BINDIR)/run_tests$(EXEEXT) dbmar_mysql -e -v
+	@$(call done_msg,test-dbmar-mysql)
 
 # Run every standalone FLEditor .mjs regression test in one command.
 # Helper runners under remote_tunnel*/ are invoked by the C integration harness,

@@ -1,0 +1,30 @@
+use native dbmar
+
+# Native flvm only — see dbmar/README.md and test/dbmar/README.md for Docker fixtures.
+
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_notes')
+  dbmar.exec(db, 'CREATE TABLE fleditor_dbmar_notes (id INT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(128) NOT NULL, done INT NOT NULL DEFAULT 0)')
+
+  ins = dbmar.prepare(db, 'INSERT INTO fleditor_dbmar_notes (title, done) VALUES (?, ?)')
+  dbmar.bind(ins, 1, 'First from bind')
+  dbmar.bind(ins, 2, 1)
+  dbmar.step(ins)
+  dbmar.finalize(ins)
+
+  q = dbmar.prepare(db, 'SELECT title, done FROM fleditor_dbmar_notes WHERE done = ?')
+  dbmar.bind(q, 1, 1)
+  row = dbmar.step(q)
+  title = dbmar.column(q, 0)
+  done = dbmar.column(q, 1)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_notes')
+  dbmar.close(db)
+
+  io.outln(title)
+  io.outln(done)
+  io.outln('fleditor-dbmar-crud-ok')
+  OK

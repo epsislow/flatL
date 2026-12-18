@@ -11,7 +11,16 @@ make flvm dbmar=1 flc dbmar=1
 bin/run_tests dbmar_mariadb
 ```
 
-Suite **`dbmar_mariadb`** / **`dbmar_mysql`** (10 cases each): connect, CRUD, counters, row metadata, UNIQUE constraint/index, datetime + `INTERVAL`, `JOIN`, invalid DSN.
+Suite **`dbmar_mariadb`** / **`dbmar_mysql`** (11 cases each): connect, CRUD, bind types, counters, row metadata, UNIQUE constraint/index, datetime + `INTERVAL`, `JOIN`, invalid DSN.
+
+Convenience (builds `flvm`/`flc` with `dbmar=1`, starts compose, runs suite):
+
+```bash
+make test-dbmar-mariadb
+make test-dbmar-mysql
+```
+
+Override DSN: `make test-dbmar-mariadb DBMAR_MARIADB_DSN='mariadb://…'`.
 
 ## MySQL 8 (port 3308)
 

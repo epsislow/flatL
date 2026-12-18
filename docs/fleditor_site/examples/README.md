@@ -42,6 +42,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `tcp_server_client/main.fl` + `server.fl` + `client.fl` | paired TCP server and client modules; `main.fl` orchestrates both over the FLEditor in-memory virtual network, with request send ordered after synchronous virtual connect |
 | `virtual_udp_request_reply.fl` | in-memory UDP request/reply using `sockets.udp*` and Channel; works in FLEditor WASM without a gateway |
 | `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |
+| `dbmar/connect_crud.fl` | MariaDB/MySQL via `dbmar.*` + `bind`; **native `flvm` only** (see `dbmar/README.md`); unlike `dbsl/`, not available in WASM |
 
 **Reset project** reloads `main.fl` plus all files listed in `manifest.json`.
 
@@ -87,6 +88,10 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 ### SQLite / DBSl examples
 
 The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl` creates a transient `:memory:` database. `project_database.fl` opens the relative project path `fleditor-demo.sqlite`; FLEditor classifies the new database explicitly and persists its SQLite bytes in IndexedDB after each successful Run. The database is not inferred from its filename extension and is not an ordinary editable text file.
+
+### DBMAR (native only)
+
+The `dbmar/` samples are teaching copies with literal DSN strings. They require **`make flvm dbmar=1`** and a reachable MariaDB/MySQL server (local Docker fixtures in `test/dbmar/`). They are **not** compiled into FLEditor WASM; for SQL in the browser use **`dbsl`** or an HTTP API.
 
 ### DBLM / LMDB example
 
