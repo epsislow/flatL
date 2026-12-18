@@ -1,0 +1,11 @@
+suite = "guard_sugar"
+id = 5
+desc = "guard sugar native panic on expanded assign shares line-label panicLoc and #panic handler"
+kind = "pipeline"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "#main.calcSugarPanic"
+stdout_contains_2 = "math.calc.divzero"

@@ -1,0 +1,8 @@
+suite = "guard_sugar"
+id = 4
+desc = "guard sugar rejects ? line modifier like plain guards"
+kind = "compile_fail"
+
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+stderr_contains = "line modifier (? or ~) requires a native call on this line"

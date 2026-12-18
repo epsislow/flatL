@@ -91,6 +91,9 @@ typedef struct {
     char func_call_tag_expr[FGIR_MAX_LINE];
     int func_resolved_index;
     uint8_t func_call_dynamic_tag;
+    /* When non-zero, PLIN / #panic handler lookup uses this 1-based instr index in the
+     * same block (guard-native comparison sugar assigns point at the final guard). */
+    int sugar_panic_share_index;
 } FgirInstr;
 
 typedef struct {

@@ -428,11 +428,20 @@ static int panic_site_push(CompilePanicSites *ps, uint32_t ip, const char *loc) 
     return 0;
 }
 
+static const FgirInstr *fgir_panic_site_instr(const FgirBlock *b, const FgirInstr *ins) {
+    if (b && ins && ins->sugar_panic_share_index > 0 &&
+        ins->sugar_panic_share_index <= b->instr_count) {
+        return &b->instr[ins->sugar_panic_share_index - 1];
+    }
+    return ins;
+}
+
 static void flat_panic_loc_fmt(const FgirBlock *b, const FgirInstr *ins, char *out, size_t out_sz) {
     if (!b || !ins || !out || out_sz == 0) {
         return;
     }
     out[0] = '\0';
+    ins = fgir_panic_site_instr(b, ins);
     if (ins->line_label[0]) {
         snprintf(out, out_sz, "%s.%s", b->label, ins->line_label);
     } else if (ins->index > 0) {
@@ -508,6 +517,7 @@ static int find_panic_handler(const FgirProgram *prog, const FgirBlock *b, const
     char lab[FLAT_HANDLER_LABEL_BUF];
     int idx;
 
+    ins = fgir_panic_site_instr(b, ins);
     snprintf(lab, sizeof lab, "#panic.%s.%d", b->label, ins->index);
     idx = find_block_idx(prog, lab);
     if (idx >= 0) {

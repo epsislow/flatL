@@ -1,0 +1,10 @@
+use native math with m
+
+#main
+  guard m.calc("1+1") == m.calc("9")   #.badCmp
+  io.outln('unreachable')
+  OK
+
+#or.#main.badCmp
+  io.outln('or-handler-ok')
+  OK

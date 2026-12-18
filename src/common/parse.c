@@ -559,6 +559,252 @@ static int line_is_comparison_guard(const char *line) {
     return 0;
 }
 
+typedef struct {
+    char left[FGIR_MAX_LINE];
+    char right[FGIR_MAX_LINE];
+    char op[4];
+} GuardCmpSplit;
+
+static int split_guard_comparison(char *expr, GuardCmpSplit *out) {
+    size_t i;
+    size_t blen;
+    char *oppos = NULL;
+    int op_len = 0;
+    int in_s = 0;
+    int in_d = 0;
+    int in_blob = 0;
+
+    if (!expr || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof *out);
+    trim(expr);
+    blen = strlen(expr);
+    for (i = 0; i < blen; i++) {
+        char c = expr[i];
+
+        if (in_blob) {
+            if (c == '^') {
+                in_blob = 0;
+            }
+            continue;
+        }
+        if (!in_s && !in_d && c == '^') {
+            in_blob = 1;
+            continue;
+        }
+        if (in_s || in_d) {
+            if (c == '\'' && !in_d) {
+                in_s = !in_s;
+            } else if (c == '"' && !in_s) {
+                in_d = !in_d;
+            }
+            continue;
+        }
+        if (c == '\'' && !in_d) {
+            in_s = !in_s;
+        } else if (c == '"' && !in_s) {
+            in_d = !in_d;
+        } else if (!in_s && !in_d) {
+            size_t after = skip_schema_angle_token(expr, i);
+            if (after > i) {
+                i = after - 1;
+                continue;
+            }
+            if (i + 1 < blen && c == '!' && expr[i + 1] == '=') {
+                oppos = expr + i;
+                op_len = 2;
+                break;
+            }
+            if (i + 1 < blen && c == '=' && expr[i + 1] == '=') {
+                oppos = expr + i;
+                op_len = 2;
+                break;
+            }
+            if (i + 1 < blen && c == '>' && expr[i + 1] == '=') {
+                oppos = expr + i;
+                op_len = 2;
+                break;
+            }
+            if (i + 1 < blen && c == '<' && expr[i + 1] == '=') {
+                oppos = expr + i;
+                op_len = 2;
+                break;
+            }
+            if (c == '>' && (i + 1 >= blen || expr[i + 1] != '=')) {
+                oppos = expr + i;
+                op_len = 1;
+                break;
+            }
+            if (c == '<' && (i + 1 >= blen || expr[i + 1] != '=')) {
+                oppos = expr + i;
+                op_len = 1;
+                break;
+            }
+        }
+    }
+    if (!oppos) {
+        return -1;
+    }
+    if (op_len <= 0 || op_len >= (int)sizeof out->op) {
+        return -1;
+    }
+    memcpy(out->op, oppos, (size_t)op_len);
+    out->op[op_len] = '\0';
+    *oppos = '\0';
+    snprintf(out->left, sizeof out->left, "%s", trim(expr));
+    snprintf(out->right, sizeof out->right, "%s", trim(oppos + op_len));
+    if (out->left[0] == '\0' || out->right[0] == '\0') {
+        return -1;
+    }
+    return 0;
+}
+
+static int is_guard_sugar_keyword_line(const char *line) {
+    const char *p = line;
+
+    if (!p) {
+        return 0;
+    }
+    while (*p && flat_ascii_is_space((unsigned char)*p)) {
+        p++;
+    }
+    if (strncmp(p, "guard", 5) != 0) {
+        return 0;
+    }
+    if (p[5] != '\0' && !flat_ascii_is_space((unsigned char)p[5])) {
+        return 0;
+    }
+    return 1;
+}
+
+static int guard_sugar_strip_keyword(char *line) {
+    char *p = trim(line);
+    char *rest;
+
+    if (!is_guard_sugar_keyword_line(p)) {
+        return -1;
+    }
+    rest = p + 5;
+    while (*rest && flat_ascii_is_space((unsigned char)*rest)) {
+        rest++;
+    }
+    memmove(line, rest, strlen(rest) + 1);
+    return 0;
+}
+
+static int guard_sugar_operand_ok(const char *operand) {
+    if (!operand || operand[0] == '\0') {
+        return 0;
+    }
+    if (strstr(operand, "->") != NULL) {
+        return 0;
+    }
+    return 1;
+}
+
+static int guard_expr_both_native_calls(const char *line) {
+    char buf[FGIR_MAX_LINE];
+    GuardCmpSplit sp;
+
+    snprintf(buf, sizeof buf, "%s", line);
+    if (!line_is_comparison_guard(buf)) {
+        return 0;
+    }
+    if (split_guard_comparison(buf, &sp) != 0) {
+        return 0;
+    }
+    return flat_native_is_call_line(sp.left) && flat_native_is_call_line(sp.right);
+}
+
+static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind kind,
+                                 FgirLineMod mod, const char *line_label, int share_panic_index,
+                                 FgirInstr **out_ins) {
+    FgirInstr *ins;
+
+    if (b->instr_count >= FGIR_MAX_INSTR) {
+        return -1;
+    }
+    if (flat_fgir_reserve_instr(b, (size_t)b->instr_count + 1u) != 0) {
+        return -1;
+    }
+    ins = &b->instr[b->instr_count];
+    memset(ins, 0, sizeof *ins);
+    ins->kind = kind;
+    ins->line_mod = mod;
+    snprintf(ins->text, sizeof ins->text, "%s", text);
+    if (line_label && line_label[0]) {
+        snprintf(ins->line_label, sizeof ins->line_label, "%s", line_label);
+    }
+    ins->index = b->instr_count + 1;
+    ins->sugar_panic_share_index = share_panic_index;
+    b->instr_count++;
+    if (out_ins) {
+        *out_ins = ins;
+    }
+    return 0;
+}
+
+static int emit_guard_sugar(FgirBlock *b, char *inner, FgirLineMod mod, const char *line_label,
+                            int *guard_sugar_serial, const char *path, int line_no, char *err,
+                            size_t err_size, FgirInstr **out_guard) {
+    GuardCmpSplit sp;
+    char lvar[64];
+    char rvar[64];
+    char assign_l[FGIR_MAX_LINE];
+    char assign_r[FGIR_MAX_LINE];
+    char guard_line[FGIR_MAX_LINE];
+    int serial;
+    int guard_idx;
+    FgirInstr *gins;
+
+    if (mod != FGIR_LINE_MOD_NONE) {
+        snprintf(err, err_size,
+                 "%s:%d: line modifier (? or ~) requires a native call on this line", path, line_no);
+        return -1;
+    }
+    if (guard_sugar_strip_keyword(inner) != 0) {
+        return -1;
+    }
+    trim(inner);
+    if (split_guard_comparison(inner, &sp) != 0) {
+        snprintf(err, err_size,
+                 "%s:%d: guard sugar requires a comparison (==, !=, <, >, <=, >=)", path, line_no);
+        return -1;
+    }
+    if (!guard_sugar_operand_ok(sp.left) || !guard_sugar_operand_ok(sp.right)) {
+        snprintf(err, err_size, "%s:%d: invalid guard sugar operand (use guard or assign to "
+                               "variables first)", path, line_no);
+        return -1;
+    }
+    serial = ++(*guard_sugar_serial);
+    snprintf(lvar, sizeof lvar, "__guardL%d", serial);
+    snprintf(rvar, sizeof rvar, "__guardR%d", serial);
+    snprintf(assign_l, sizeof assign_l, "%s = %s", lvar, sp.left);
+    snprintf(assign_r, sizeof assign_r, "%s = %s", rvar, sp.right);
+    snprintf(guard_line, sizeof guard_line, "%s %s %s", lvar, sp.op, rvar);
+    guard_idx = b->instr_count + 3;
+    if (fgir_block_push_instr(b, assign_l, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
+                              NULL) != 0) {
+        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+        return -1;
+    }
+    if (fgir_block_push_instr(b, assign_r, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
+                              NULL) != 0) {
+        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+        return -1;
+    }
+    if (fgir_block_push_instr(b, guard_line, FGIR_GUARD, FGIR_LINE_MOD_NONE, line_label, 0,
+                              &gins) != 0) {
+        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+        return -1;
+    }
+    if (out_guard) {
+        *out_guard = gins;
+    }
+    return 0;
+}
+
 static FgirInstrKind classify(const char *line) {
     if (strcmp(line, "OK") == 0) {
         return FGIR_OK;
@@ -911,6 +1157,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     LocalBlockFrame local_frames[64];
     int local_depth = 0;
     int local_serial = 0;
+    int guard_sugar_serial = 0;
     int pending_local = 0;
     int pending_required = 0;
     int pending_owner_indent = 0;
@@ -1324,48 +1571,95 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         }
         {
             FgirBlock *b = &out->blocks[cur];
-            FgirInstr *ins;
-            if (b->instr_count >= FGIR_MAX_INSTR) {
-                snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
-                fclose(f);
-                return -1;
-            }
-            if (flat_fgir_reserve_instr(b, (size_t)b->instr_count + 1u) != 0) {
-                snprintf(err, err_size, "%s:%d: out of memory while growing FGIR instructions", path, line_no);
-                fclose(f);
-                return -1;
-            }
-            ins = &b->instr[b->instr_count];
-            memset(ins, 0, sizeof *ins);
             {
                 char work[FGIR_MAX_LINE + 8];
+                char line_label[64];
+                FgirLineMod line_mod = FGIR_LINE_MOD_NONE;
+                FgirInstr *ins = NULL;
+
+                line_label[0] = '\0';
                 snprintf(work, sizeof work, "%s", p);
-                if (parse_line_modifier(work, &ins->line_mod, path, line_no, err, err_size) < 0) {
+                if (parse_line_modifier(work, &line_mod, path, line_no, err, err_size) < 0) {
                     fclose(f);
                     return -1;
                 }
-                if (flat_line_label_strip_eol(work, ins->line_label, sizeof ins->line_label,
-                                                path, line_no, err, err_size) < 0) {
+                if (flat_line_label_strip_eol(work, line_label, sizeof line_label, path, line_no,
+                                              err, err_size) < 0) {
                     fclose(f);
                     return -1;
                 }
-                if (strlen(work) >= sizeof ins->text) {
-                    snprintf(err, err_size, "%s:%d: line too long", path, line_no);
+                if (is_guard_sugar_keyword_line(work)) {
+                    char sugar_inner[FGIR_MAX_LINE];
+                    FgirInstr *guard_ins = NULL;
+
+                    snprintf(sugar_inner, sizeof sugar_inner, "%s", work);
+                    if (emit_guard_sugar(b, sugar_inner, line_mod, line_label, &guard_sugar_serial,
+                                         path, line_no, err, err_size, &guard_ins) != 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    ins = guard_ins;
+                } else {
+                    if (line_mod != FGIR_LINE_MOD_NONE &&
+                        (line_is_comparison_guard(work) || is_guard_sugar_keyword_line(work))) {
+                        snprintf(err, err_size,
+                                 "%s:%d: line modifier (? or ~) requires a native call on this "
+                                 "line",
+                                 path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    if (guard_expr_both_native_calls(work)) {
+                        snprintf(err, err_size,
+                                 "%s:%d: native-call comparison requires guard sugar or assign "
+                                 "operands to variables first",
+                                 path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    if (b->instr_count >= FGIR_MAX_INSTR) {
+                        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    if (flat_fgir_reserve_instr(b, (size_t)b->instr_count + 1u) != 0) {
+                        snprintf(err, err_size, "%s:%d: out of memory while growing FGIR "
+                                               "instructions",
+                                 path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    ins = &b->instr[b->instr_count];
+                    memset(ins, 0, sizeof *ins);
+                    if (strlen(work) >= sizeof ins->text) {
+                        snprintf(err, err_size, "%s:%d: line too long", path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    memcpy(ins->text, work, strlen(work) + 1);
+                    ins->line_mod = line_mod;
+                    if (line_label[0]) {
+                        snprintf(ins->line_label, sizeof ins->line_label, "%s", line_label);
+                    }
+                    ins->kind = classify(ins->text);
+                    (void)flat_func_try_classify_call(ins->text, out, ins);
+                    if (ins->line_mod != FGIR_LINE_MOD_NONE &&
+                        !line_mod_allowed(ins->kind, ins->text)) {
+                        snprintf(err, err_size,
+                                 "%s:%d: line modifier (? or ~) requires a native call on this "
+                                 "line",
+                                 path, line_no);
+                        fclose(f);
+                        return -1;
+                    }
+                    ins->index = b->instr_count + 1;
+                    b->instr_count++;
+                }
+                if (!ins) {
+                    snprintf(err, err_size, "%s:%d: internal parse error", path, line_no);
                     fclose(f);
                     return -1;
                 }
-                memcpy(ins->text, work, strlen(work) + 1);
-            }
-            ins->kind = classify(ins->text);
-            (void)flat_func_try_classify_call(ins->text, out, ins);
-            if (ins->line_mod != FGIR_LINE_MOD_NONE && !line_mod_allowed(ins->kind, ins->text)) {
-                snprintf(err, err_size,
-                         "%s:%d: line modifier (? or ~) requires a native call on this line", path,
-                         line_no);
-                fclose(f);
-                return -1;
-            }
-            ins->index = b->instr_count + 1;
             if (ins->kind == FGIR_CALL_BLOCK) {
                 parse_call_block_extras(ins);
                 if (ins->call_target[0] == '\0') {
@@ -1393,7 +1687,6 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             if (ins->kind == FGIR_IO) {
                 parse_io_bind(ins);
             }
-            b->instr_count++;
 
             /* A literal #: binds the immediately following indented source block.
              * Guard instructions also accept an indented local #or handler. */
@@ -1506,6 +1799,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     pending_parent_block = cur;
                     snprintf(pending_label, sizeof pending_label, "%s", target);
                 }
+            }
             }
         }
     }
