@@ -1,0 +1,10 @@
+suite = "dbmar_mysql"
+id = 7
+desc = "DATETIME range filter with bind and DATE_ADD INTERVAL"
+kind = "pipeline"
+mods = "dbmar"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbmar-datetime-interval-ok"

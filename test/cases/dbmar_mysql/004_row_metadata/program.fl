@@ -44,7 +44,6 @@ use native obj
   miss = dbmar.row(q2)
   io.outln(miss)
 
-  dbmar.finalize(q)
   dbmar.finalize(q2)
   dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_meta004')
   dbmar.close(db)

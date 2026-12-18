@@ -1,0 +1,44 @@
+use native dbmar
+
+# Native flvm only — start Docker fixture from test/dbmar/README.md, then:
+#   make flvm dbmar=1 flc dbmar=1
+#   bin/flvm examples/native/dbmar/02_crud_literal_dsn.fl
+
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS example_notes')
+  dbmar.exec(db, 'CREATE TABLE example_notes (id INT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(128) NOT NULL, done INT NOT NULL DEFAULT 0)')
+
+  dbmar.exec(db, "INSERT INTO example_notes (title, done) VALUES ('Write FlatL', 1)")
+  dbmar.exec(db, "INSERT INTO example_notes (title) VALUES ('Ship dbmar example')")
+
+  ins = dbmar.prepare(db, 'INSERT INTO example_notes (title, done) VALUES (?, ?)')
+  dbmar.bind(ins, 1, 'Parameterized row')
+  dbmar.bind(ins, 2, 0)
+  dbmar.step(ins)
+  dbmar.finalize(ins)
+
+  q = dbmar.prepare(db, 'SELECT id, title, done FROM example_notes WHERE done = ? ORDER BY id')
+  dbmar.bind(q, 1, 0)
+  row = dbmar.step(q)
+  open_id = dbmar.column(q, 0)
+  open_title = dbmar.column(q, 1)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, "UPDATE example_notes SET done = 1 WHERE title = 'Ship dbmar example'")
+  dbmar.exec(db, "DELETE FROM example_notes WHERE title = 'Write FlatL'")
+
+  cnt = dbmar.prepare(db, 'SELECT COUNT(*) FROM example_notes')
+  row = dbmar.step(cnt)
+  remaining = dbmar.column(cnt, 0)
+  dbmar.finalize(cnt)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS example_notes')
+  dbmar.close(db)
+
+  io.outln(open_id)
+  io.outln(open_title)
+  io.outln(remaining)
+  io.outln('dbmar-crud-example-ok')
+  OK

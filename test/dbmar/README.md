@@ -11,15 +11,45 @@ make flvm dbmar=1 flc dbmar=1
 bin/run_tests dbmar_mariadb
 ```
 
-Suite **`dbmar_mariadb`** / **`dbmar_mysql`**: connect/ping, CRUD, `affectedRows`/`lastInsertId`, row metadata (`row`/`rowObj`), UNIQUE error, invalid DSN (`dbmar.open.dsn`).
+Suite **`dbmar_mariadb`** / **`dbmar_mysql`** (10 cases each): connect, CRUD, counters, row metadata, UNIQUE constraint/index, datetime + `INTERVAL`, `JOIN`, invalid DSN.
 
 ## MySQL 8 (port 3308)
 
+MariaDB (3307) and MySQL (3308) can run **at the same time** — different compose files, different ports.
+
 ```bash
 docker compose -f test/dbmar/docker-compose-mysql.yml up -d
+# First start can take 30–60s until mysqld accepts connections.
+until mysqladmin ping -h 127.0.0.1 -P 3308 -uflatl -pflatl --silent 2>/dev/null; do sleep 2; done
+# (use -h 127.0.0.1 — without it, mysqladmin prefers a Unix socket)
+
 export FLAT_DBMAR_DSN='mysql://flatl:flatl@127.0.0.1:3308/flatl_test?charset=utf8mb4'
 make flvm dbmar=1 flc dbmar=1
-bin/run_tests dbmar_mysql
+bin/run_tests dbmar_mysql -e
+```
+
+Use the **`mysql://`** scheme (not `mariadb://`) when running suite **`dbmar_mysql`**. Same username/password/database as MariaDB; only the port and URI scheme change.
+
+If `mysqladmin` is not installed on the host, wait ~30s after `up -d` or run a one-off client inside the container:
+
+```bash
+docker compose -f test/dbmar/docker-compose-mysql.yml exec mysql mysqladmin ping -h 127.0.0.1 -uflatl -pflatl
+```
+
+Or watch init until **ready for connections** appears:
+
+```bash
+docker compose -f test/dbmar/docker-compose-mysql.yml logs -f mysql
+```
+
+From the **host** (TCP via published port 3308):
+
+```bash
+docker compose -f test/dbmar/docker-compose-mysql.yml exec mysql mysql -h 127.0.0.1 -uflatl -pflatl -e 'SELECT 1' flatl_test
 ```
 
 Credentials are for local fixtures only (`flatl` / `flatl`, database `flatl_test`).
+
+**Auth:** current `make flvm dbmar_compile=1` links **`caching_sha2_password`** into the static client (MySQL 8 default). After changing Connector/C plugin flags, wipe `external/mariadb-connector-c/build-flatl/` and rebuild `flvm`.
+
+Optional `mysql-init-native-auth.sql` (mounted in compose) forces `mysql_native_password` for older clients; you can remove that volume mount if you only use a current FlatL build.

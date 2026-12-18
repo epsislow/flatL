@@ -1,0 +1,38 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_dt007')
+  dbmar.exec(db, 'CREATE TABLE dbmar_dt007 (id INT PRIMARY KEY, label VARCHAR(32), at_dt DATETIME NOT NULL)')
+
+  dbmar.exec(db, "INSERT INTO dbmar_dt007 VALUES (1, 'before', '2024-12-01 10:00:00')")
+  dbmar.exec(db, "INSERT INTO dbmar_dt007 VALUES (2, 'inside', '2025-01-15 12:30:00')")
+  dbmar.exec(db, "INSERT INTO dbmar_dt007 VALUES (3, 'after', '2025-03-01 08:00:00')")
+
+  q = dbmar.prepare(db, "SELECT label, at_dt FROM dbmar_dt007 WHERE at_dt >= ? AND at_dt < DATE_ADD(?, INTERVAL 2 MONTH) ORDER BY id")
+  dbmar.bind(q, 1, '2025-01-01 00:00:00')
+  dbmar.bind(q, 2, '2025-01-01 00:00:00')
+
+  row = dbmar.step(q)
+  lbl1 = dbmar.column(q, 0)
+  dt1 = dbmar.column(q, 1)
+  row2 = dbmar.step(q)
+  dbmar.finalize(q)
+
+  cnt = dbmar.prepare(db, "SELECT COUNT(*) FROM dbmar_dt007 WHERE at_dt >= '2025-01-01' AND at_dt < DATE_ADD('2025-01-01', INTERVAL 1 MONTH)")
+  row = dbmar.step(cnt)
+  in_jan = dbmar.column(cnt, 0)
+  dbmar.finalize(cnt)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_dt007')
+  dbmar.close(db)
+
+  io.outln(lbl1)
+  io.outln(dt1)
+  io.outln(in_jan)
+  io.outln(row2)
+  io.outln('dbmar-datetime-interval-ok')
+  OK

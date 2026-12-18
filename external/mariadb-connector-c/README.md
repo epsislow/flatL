@@ -7,7 +7,9 @@ FlatL builds the static client with CMake into `build-flatl/` (gitignored):
 
 ```bash
 cmake -S . -B build-flatl -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_SHARED_LIBS=OFF -DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF
+  -DBUILD_SHARED_LIBS=OFF -DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF \
+  -DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC \
+  -DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC
 cmake --build build-flatl --target mariadbclient
 ```
 

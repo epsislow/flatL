@@ -1,0 +1,42 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_join009_o')
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_join009_u')
+  dbmar.exec(db, 'CREATE TABLE dbmar_join009_u (id INT PRIMARY KEY, name VARCHAR(32) NOT NULL)')
+  dbmar.exec(db, 'CREATE TABLE dbmar_join009_o (id INT PRIMARY KEY, user_id INT NOT NULL, amount INT NOT NULL)')
+
+  dbmar.exec(db, "INSERT INTO dbmar_join009_u VALUES (1, 'Ada'), (2, 'Lin')")
+  dbmar.exec(db, "INSERT INTO dbmar_join009_o VALUES (10, 1, 100), (11, 1, 50), (12, 2, 200)")
+
+  q = dbmar.prepare(db, 'SELECT u.name, o.amount FROM dbmar_join009_u u INNER JOIN dbmar_join009_o o ON o.user_id = u.id WHERE u.id = ? ORDER BY o.id')
+  dbmar.bind(q, 1, 1)
+  row = dbmar.step(q)
+  n1 = dbmar.column(q, 0)
+  a1 = dbmar.column(q, 1)
+  row = dbmar.step(q)
+  n2 = dbmar.column(q, 0)
+  a2 = dbmar.column(q, 1)
+  done = dbmar.step(q)
+  dbmar.finalize(q)
+
+  sumq = dbmar.prepare(db, 'SELECT SUM(o.amount) FROM dbmar_join009_u u INNER JOIN dbmar_join009_o o ON o.user_id = u.id WHERE u.name = ?')
+  dbmar.bind(sumq, 1, 'Lin')
+  row = dbmar.step(sumq)
+  lin_sum = dbmar.column(sumq, 0)
+  dbmar.finalize(sumq)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_join009_o')
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_join009_u')
+  dbmar.close(db)
+
+  io.outln(n1)
+  io.outln(a1)
+  io.outln(a2)
+  io.outln(lin_sum)
+  io.outln('dbmar-join-ok')
+  OK

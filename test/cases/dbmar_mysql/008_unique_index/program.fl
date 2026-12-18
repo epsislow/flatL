@@ -1,0 +1,39 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_uid008')
+  dbmar.exec(db, 'CREATE TABLE dbmar_uid008 (tenant INT NOT NULL, sku VARCHAR(16) NOT NULL, qty INT NOT NULL)')
+  dbmar.exec(db, 'CREATE UNIQUE INDEX dbmar_uid008_tenant_sku ON dbmar_uid008 (tenant, sku)')
+
+  dbmar.exec(db, "INSERT INTO dbmar_uid008 VALUES (1, 'A', 10)")
+  dbmar.exec(db, "INSERT INTO dbmar_uid008 VALUES (1, 'B', 20)")
+  dbmar.exec(db, "INSERT INTO dbmar_uid008 VALUES (2, 'A', 5)")
+
+  q = dbmar.prepare(db, 'SELECT COUNT(*) FROM dbmar_uid008')
+  row = dbmar.step(q)
+  total = dbmar.column(q, 0)
+  dbmar.finalize(q)
+
+  ins = dbmar.prepare(db, 'INSERT INTO dbmar_uid008 VALUES (?, ?, ?)')
+  dbmar.bind(ins, 1, 1)
+  dbmar.bind(ins, 2, 'C')
+  dbmar.bind(ins, 3, 3)
+  ok = dbmar.step(ins)
+  dbmar.finalize(ins)
+
+  q2 = dbmar.prepare(db, 'SELECT COUNT(*) FROM dbmar_uid008 WHERE tenant = 1')
+  row = dbmar.step(q2)
+  t1 = dbmar.column(q2, 0)
+  dbmar.finalize(q2)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_uid008')
+  dbmar.close(db)
+
+  io.outln(total)
+  io.outln(t1)
+  io.outln('dbmar-unique-index-ok')
+  OK

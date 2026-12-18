@@ -770,7 +770,9 @@ $(DBMAR_CLIENT_A):
 		echo "cmake is required to build vendored MariaDB Connector/C (dbmar_compile=1)" >&2; exit 1; fi
 	@$(CMAKE) -S "$(DBMAR_VENDOR_DIR)" -B "$(DBMAR_BUILD_DIR)" \
 		-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-		-DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF
+		-DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF \
+		-DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC \
+		-DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC
 	@$(CMAKE) --build "$(DBMAR_BUILD_DIR)" --target mariadbclient -j $$(nproc 2>/dev/null || echo 4)
 endif
 endif

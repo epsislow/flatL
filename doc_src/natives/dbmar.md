@@ -65,6 +65,21 @@ Server failures set `panicExt*` with source **`mariadb`**. FlatL argument/handle
 
 See [External errors — `panicExt*`](../PANIC_EXTERNAL_ERRORS.md).
 
+## Authentication (MySQL 8)
+
+MySQL 8 defaults to **`caching_sha2_password`**. When `dbmar_compile=1`, FlatL’s vendored Connector/C build links that auth plugin **statically** (same for **`sha256_password`**), so `flvm` does not need `caching_sha2_password.so` at runtime.
+
+With **`dbmar_compile=0`** (system `libmariadb` via pkg-config), auth support follows your distro packages.
+
+## Examples (native `flvm`)
+
+| File | Topic |
+|------|--------|
+| `examples/native/dbmar/01_connect_literal_dsn.fl` | open + `SELECT 1` |
+| `examples/native/dbmar/02_crud_literal_dsn.fl` | CREATE / INSERT / prepare+bind / UPDATE / DELETE |
+
+Literal DSNs match `test/dbmar/README.md` Docker fixtures.
+
 ## Local tests
 
 `test/dbmar/README.md` — Docker compose and `FLAT_DBMAR_DSN`.

@@ -9,3 +9,5 @@ services:
     ports:
       - "3308:3306"
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    volumes:
+      - ./mysql-init-native-auth.sql:/docker-entrypoint-initdb.d/99-native-auth.sql:ro

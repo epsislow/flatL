@@ -1,5 +1,4 @@
 use native dbmar
-use native io
 
 # Teaching example — literal DSN (match test/dbmar/README.md fixtures).
 db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
