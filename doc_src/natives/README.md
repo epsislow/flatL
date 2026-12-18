@@ -93,6 +93,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `csv` | [csv.md](./csv.md) |
 | `bytes` | [bytes.md](./bytes.md) — binary buffer read/write/slice |
 | `dbsl` | [dbsl.md](./dbsl.md) — SQLite connections, SQL execution, prepared statements and row access |
+| `dbmar` | [dbmar.md](./dbmar.md) — MariaDB/MySQL over DSN; Native only (see matrix) |
 | `dblm` | [dblm.md](./dblm.md) — LMDB ordered key/value environments |
 | `task` | [task.md](./task.md) — cooperative task spawn/wait/sleep/state and event handlers |
 | `channel` | [channel.md](./channel.md) — runtime-owned shared data and transactions |
@@ -130,6 +131,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `hash` | ✅ | ✅ | same C in `external/hash/` — [hash.md](./hash.md) |
 | `bytes` | ✅ | ✅ | [bytes.md](./bytes.md) |
 | `dbsl` | ✅ | partial | SQLite bundled in WASM; FLEditor persists explicitly tagged project databases through IndexedDB at runtime boundaries — [dbsl.md](./dbsl.md) |
+| `dbmar` | ✅ | ❌ | Native MariaDB Connector/C; optional `make flvm dbmar=1` — [dbmar.md](./dbmar.md) |
 | `dblm` | ✅ | build integrated; browser persistence/export pending | same LMDB engine compiled in WASM; environment directories are not yet integrated with FLEditor IndexedDB — [dblm.md](./dblm.md) |
 | `math` / `math.trig` / `math.stats` / `math.mdim` | ✅ | ✅ | Linux plugins `.so`; embedded in WASM — [math.md](./math.md) |
 | `list` / `obj` | ✅ | ✅ | |

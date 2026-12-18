@@ -1,0 +1,11 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: flatl_test
+      MYSQL_USER: flatl
+      MYSQL_PASSWORD: flatl
+    ports:
+      - "3308:3306"
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]

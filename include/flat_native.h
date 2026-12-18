@@ -602,6 +602,21 @@ typedef enum {
     FLAT_NATIVE_PANIC_EXT_ERR_SOURCE,
     FLAT_NATIVE_GUARD_TRULY,
     FLAT_NATIVE_GUARD_FALSELY,
+    FLAT_NATIVE_DBMAR_OPEN,
+    FLAT_NATIVE_DBMAR_CLOSE,
+    FLAT_NATIVE_DBMAR_EXEC,
+    FLAT_NATIVE_DBMAR_PREPARE,
+    FLAT_NATIVE_DBMAR_BIND,
+    FLAT_NATIVE_DBMAR_STEP,
+    FLAT_NATIVE_DBMAR_COLUMN,
+    FLAT_NATIVE_DBMAR_FINALIZE,
+    FLAT_NATIVE_DBMAR_COLUMN_COUNT,
+    FLAT_NATIVE_DBMAR_COLUMN_NAME,
+    FLAT_NATIVE_DBMAR_COLUMN_NAMES,
+    FLAT_NATIVE_DBMAR_ROW,
+    FLAT_NATIVE_DBMAR_ROW_OBJ,
+    FLAT_NATIVE_DBMAR_AFFECTED_ROWS,
+    FLAT_NATIVE_DBMAR_LAST_INSERT_ID,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -626,6 +641,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_TLS "tls"
 #define FLAT_NATIVE_MODULE_WSS "wss"
 #define FLAT_NATIVE_MODULE_DBSL "dbsl"
+#define FLAT_NATIVE_MODULE_DBMAR "dbmar"
 #define FLAT_NATIVE_MODULE_DBLM "dblm"
 
 #define FLAT_NATIVE_CORE_COUNT ((int)FLAT_NATIVE_MATH_TRIG_SIN)
@@ -652,6 +668,7 @@ struct FlatEnvContext;
 struct FlatPathContext;
 struct FlatTaskNativeBridge;
 struct FlatDblmRuntime;
+struct FlatDbmarRuntime;
 
 typedef struct FlatExternalError {
     char *message;
@@ -708,6 +725,7 @@ typedef struct {
     FlatNativeRuntimeContext *native_runtime; /* per-VM optional-native authorization */
     struct FlatTaskNativeBridge *task_bridge; /* present only for runtime-owned task VMs */
     struct FlatDbslRuntime *dbsl; /* per-VM SQLite connection registry */
+    struct FlatDbmarRuntime *dbmar; /* per-VM MariaDB/MySQL connection registry */
     struct FlatDblmRuntime *dblm; /* per-VM LMDB handle registry */
     FlatExternalError *external_error; /* per-VM/task external dependency error */
 } FlatNativeCtx;

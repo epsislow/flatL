@@ -612,6 +612,21 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("panic", "extErrSource", "panic.extErrSource()"),
     META_SIG("guard", "truly", "guard.truly(expression)"),
     META_SIG("guard", "falsely", "guard.falsely(expression)"),
+    META_SIG("dbmar", "open", "dbmar.open(dsn)"),
+    META_SIG("dbmar", "close", "dbmar.close(db)"),
+    META_SIG("dbmar", "exec", "dbmar.exec(db, sql)"),
+    META_SIG("dbmar", "prepare", "dbmar.prepare(db, sql)"),
+    META_SIG("dbmar", "bind", "dbmar.bind(stmt, index, value)"),
+    META_SIG("dbmar", "step", "dbmar.step(stmt)"),
+    META_SIG("dbmar", "column", "dbmar.column(stmt, index)"),
+    META_SIG("dbmar", "finalize", "dbmar.finalize(stmt)"),
+    META_SIG("dbmar", "columnCount", "dbmar.columnCount(stmt)"),
+    META_SIG("dbmar", "columnName", "dbmar.columnName(stmt, index)"),
+    META_SIG("dbmar", "columnNames", "dbmar.columnNames(stmt)"),
+    META_SIG("dbmar", "row", "dbmar.row(stmt)"),
+    META_SIG("dbmar", "rowObj", "dbmar.rowObj(stmt)"),
+    META_SIG("dbmar", "affectedRows", "dbmar.affectedRows(db)"),
+    META_SIG("dbmar", "lastInsertId", "dbmar.lastInsertId(db)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -656,6 +671,9 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_CSV,
 #if FLAT_WITH_DBSL
         FLAT_NATIVE_MODULE_DBSL,
+#endif
+#if FLAT_WITH_DBMAR
+        FLAT_NATIVE_MODULE_DBMAR,
 #endif
 #if FLAT_WITH_DBLM
         FLAT_NATIVE_MODULE_DBLM,
@@ -734,6 +752,8 @@ int flat_native_is_optional_id(uint16_t id) {
         (id >= (uint16_t)FLAT_NATIVE_SYNC_MX_CREATE && id <= (uint16_t)FLAT_NATIVE_SYNC_BR_CLOSE) ||
         (id >= (uint16_t)FLAT_NATIVE_MQ_CREATE && id <= (uint16_t)FLAT_NATIVE_UIWEB_TITLE)) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBSL_OPEN && id <= (uint16_t)FLAT_NATIVE_DBSL_LAST_INSERT_ID)
+        return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_DBMAR_OPEN && id <= (uint16_t)FLAT_NATIVE_DBMAR_LAST_INSERT_ID)
         return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_GET_PATH_VAL) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;

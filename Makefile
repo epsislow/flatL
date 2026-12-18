@@ -150,6 +150,39 @@ $(error dbsl_compile must be 0 or 1)
 endif
 endif
 
+# Optional native MariaDB/MySQL client (MariaDB Connector/C). Native-only; default off.
+dbmar ?= 0
+dbmar_compile ?= 1
+DBMAR_VENDOR_DIR := external/mariadb-connector-c
+DBMAR_BUILD_DIR := $(DBMAR_VENDOR_DIR)/build-flatl
+DBMAR_CLIENT_A := $(DBMAR_BUILD_DIR)/libmariadb/libmariadbclient.a
+ifeq ($(dbmar),0)
+CFLAGS += -DFLAT_WITH_DBMAR=0
+DBMAR_SRC =
+DBMAR_CFLAGS =
+DBMAR_LIBS =
+else
+CFLAGS += -DFLAT_WITH_DBMAR=1
+ifeq ($(dbmar_compile),1)
+DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/mod_dbmar.c
+DBMAR_CFLAGS = -I$(DBMAR_VENDOR_DIR)/include -I$(DBMAR_BUILD_DIR)/include
+DBMAR_LIBS = $(DBMAR_CLIENT_A) $(TLS_LIBS) -ldl
+else ifeq ($(dbmar_compile),0)
+DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/mod_dbmar.c
+DBMAR_CFLAGS = $(shell pkg-config --cflags libmariadb 2>/dev/null)
+DBMAR_LIBS = $(shell pkg-config --libs libmariadb 2>/dev/null)
+ifeq ($(strip $(DBMAR_LIBS)),)
+DBMAR_CFLAGS := $(shell pkg-config --cflags mariadb 2>/dev/null)
+DBMAR_LIBS := $(shell pkg-config --libs mariadb 2>/dev/null)
+endif
+ifeq ($(strip $(DBMAR_LIBS)),)
+$(error dbmar_compile=0 requires MariaDB Connector/C development package (pkg-config libmariadb or mariadb))
+endif
+else
+$(error dbmar_compile must be 0 or 1)
+endif
+endif
+
 # Optional LMDB ordered key/value store. The vendored upstream source is
 # compiled directly; dbsl (SQLite) remains a separate module and dependency.
 dblm ?= 1
@@ -197,14 +230,15 @@ _mod_re := $(if $(filter 1,$(re)),$(if $(filter 1,$(re_compile)),re+,re*))
 _mod_hash := $(if $(filter 1,$(hash)),hash+)
 _mod_bytes := $(if $(filter 1,$(bytes)),bytes)
 _mod_dbsl := $(if $(filter 1,$(dbsl)),$(if $(filter 1,$(dbsl_compile)),dbsl+,dbsl*))
+_mod_dbmar := $(if $(filter 1,$(dbmar)),$(if $(filter 1,$(dbmar_compile)),dbmar+,dbmar*))
 _mod_dblm := $(if $(filter 1,$(dblm)),dblm+)
-RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl) $(_mod_dblm))
+RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl) $(_mod_dbmar) $(_mod_dblm))
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
 MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dblm=$(dblm)
+	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm)
 
 ifeq ($(V),1)
 step_begin = :
@@ -374,7 +408,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -418,6 +452,10 @@ ifeq ($(dbsl),1)
 CPPFLAGS += $(DBSL_CFLAGS)
 VM_EXTRA_LIBS += $(DBSL_LIBS)
 endif
+ifeq ($(dbmar),1)
+CPPFLAGS += $(DBMAR_CFLAGS)
+VM_EXTRA_LIBS += $(DBMAR_LIBS)
+endif
 ifeq ($(dblm),1)
 CPPFLAGS += $(DBLM_CFLAGS)
 endif
@@ -426,10 +464,10 @@ endif
 # Each harness still compiles and links its own test source; only the identical
 # FB/VM/platform translation units are shared. The config stamp invalidates the
 # cache when compiler or feature flags change (including sanitizer builds).
-FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS) $(DBLM_CFLAGS)
+FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS) $(DBMAR_CFLAGS) $(DBLM_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dbmar),$(dbmar_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -514,6 +552,9 @@ help:
 	@echo "  dbsl=1            enable bundled native SQLite dependency (default)"
 	@echo "  dbsl_compile=0    link system SQLite via pkg-config instead of bundled source"
 	@echo "  dbsl=0            disable SQLite dependency"
+	@echo "  dbmar=0           disable MariaDB/MySQL native client (default)"
+	@echo "  dbmar=1           enable dbmar; dbmar_compile=1 bundles Connector/C (needs cmake)"
+	@echo "  dbmar_compile=0   link system libmariadb via pkg-config"
 	@echo "  make flvm         rebuild VM only (same bin/flvm[.exe] in both modes)"
 	@echo "  make UIWEB=1 flvm enable native Windows WebView2 in that same flvm executable"
 	@echo "  make UIWEB=0 flvm build the standard C-only flvm executable (default)"
@@ -716,6 +757,24 @@ ensure-libz-1:
 		echo OK; \
 	fi
 
+CMAKE ?= $(shell command -v cmake 2>/dev/null || \
+	(test -x "$(MINGW_PREFIX)/bin/cmake.exe" && echo "$(MINGW_PREFIX)/bin/cmake.exe") || \
+	(test -x /ucrt64/bin/cmake.exe && echo /ucrt64/bin/cmake.exe) || \
+	(test -x /mingw64/bin/cmake.exe && echo /mingw64/bin/cmake.exe) || true)
+
+ifeq ($(dbmar),1)
+ifeq ($(dbmar_compile),1)
+$(DBMAR_CLIENT_A):
+	@test -f "$(DBMAR_VENDOR_DIR)/CMakeLists.txt" || { echo "missing $(DBMAR_VENDOR_DIR); see README.md there" >&2; exit 1; }
+	@if [ -z "$(CMAKE)" ] || ! command -v "$(CMAKE)" >/dev/null 2>&1 && [ ! -x "$(CMAKE)" ]; then \
+		echo "cmake is required to build vendored MariaDB Connector/C (dbmar_compile=1)" >&2; exit 1; fi
+	@$(CMAKE) -S "$(DBMAR_VENDOR_DIR)" -B "$(DBMAR_BUILD_DIR)" \
+		-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+		-DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF
+	@$(CMAKE) --build "$(DBMAR_BUILD_DIR)" --target mariadbclient -j $$(nproc 2>/dev/null || echo 4)
+endif
+endif
+
 # Keep one output path for both modes. Update the stamp at Makefile-parse time
 # only when the selected backend changes, so switching UIWEB relinks the same
 # executable without forcing a relink on every ordinary `make flvm` invocation.
@@ -752,7 +811,7 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 tf-psa-crypto-native: $(TF_PSA_CRYPTO_LIB)
 endif
 
-$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) | $(BINDIR) $(ENSURE_LIBZ_1)
+$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)

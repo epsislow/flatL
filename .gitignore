@@ -1,3 +1,4 @@
+external/mariadb-connector-c/build-flatl/
 bin/
 a.out
 .flatl_run_tmp/

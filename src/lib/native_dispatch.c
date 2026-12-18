@@ -42,6 +42,23 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBSL_AFFECTED_ROWS) return flat_native_dbsl_affected_rows(ctx);
     if (id == FLAT_NATIVE_DBSL_LAST_INSERT_ID) return flat_native_dbsl_last_insert_id(ctx);
 #endif
+#if FLAT_WITH_DBMAR
+    if (id == FLAT_NATIVE_DBMAR_OPEN) return flat_native_dbmar_open(ctx);
+    if (id == FLAT_NATIVE_DBMAR_CLOSE) return flat_native_dbmar_close(ctx);
+    if (id == FLAT_NATIVE_DBMAR_EXEC) return flat_native_dbmar_exec(ctx);
+    if (id == FLAT_NATIVE_DBMAR_PREPARE) return flat_native_dbmar_prepare(ctx);
+    if (id == FLAT_NATIVE_DBMAR_BIND) return flat_native_dbmar_bind(ctx);
+    if (id == FLAT_NATIVE_DBMAR_STEP) return flat_native_dbmar_step(ctx);
+    if (id == FLAT_NATIVE_DBMAR_COLUMN) return flat_native_dbmar_column(ctx);
+    if (id == FLAT_NATIVE_DBMAR_FINALIZE) return flat_native_dbmar_finalize(ctx);
+    if (id == FLAT_NATIVE_DBMAR_COLUMN_COUNT) return flat_native_dbmar_column_count(ctx);
+    if (id == FLAT_NATIVE_DBMAR_COLUMN_NAME) return flat_native_dbmar_column_name(ctx);
+    if (id == FLAT_NATIVE_DBMAR_COLUMN_NAMES) return flat_native_dbmar_column_names(ctx);
+    if (id == FLAT_NATIVE_DBMAR_ROW) return flat_native_dbmar_row(ctx);
+    if (id == FLAT_NATIVE_DBMAR_ROW_OBJ) return flat_native_dbmar_row_obj(ctx);
+    if (id == FLAT_NATIVE_DBMAR_AFFECTED_ROWS) return flat_native_dbmar_affected_rows(ctx);
+    if (id == FLAT_NATIVE_DBMAR_LAST_INSERT_ID) return flat_native_dbmar_last_insert_id(ctx);
+#endif
 #if FLAT_WITH_DBLM
     if (id == FLAT_NATIVE_DBLM_OPEN) return flat_native_dblm_open(ctx);
     if (id == FLAT_NATIVE_DBLM_CLOSE) return flat_native_dblm_close(ctx);

@@ -572,6 +572,22 @@ int flat_native_dbsl_row_obj(FlatNativeCtx *ctx);
 int flat_native_dbsl_affected_rows(FlatNativeCtx *ctx);
 int flat_native_dbsl_last_insert_id(FlatNativeCtx *ctx);
 
+int flat_native_dbmar_open(FlatNativeCtx *ctx);
+int flat_native_dbmar_close(FlatNativeCtx *ctx);
+int flat_native_dbmar_exec(FlatNativeCtx *ctx);
+int flat_native_dbmar_prepare(FlatNativeCtx *ctx);
+int flat_native_dbmar_bind(FlatNativeCtx *ctx);
+int flat_native_dbmar_step(FlatNativeCtx *ctx);
+int flat_native_dbmar_column(FlatNativeCtx *ctx);
+int flat_native_dbmar_finalize(FlatNativeCtx *ctx);
+int flat_native_dbmar_column_count(FlatNativeCtx *ctx);
+int flat_native_dbmar_column_name(FlatNativeCtx *ctx);
+int flat_native_dbmar_column_names(FlatNativeCtx *ctx);
+int flat_native_dbmar_row(FlatNativeCtx *ctx);
+int flat_native_dbmar_row_obj(FlatNativeCtx *ctx);
+int flat_native_dbmar_affected_rows(FlatNativeCtx *ctx);
+int flat_native_dbmar_last_insert_id(FlatNativeCtx *ctx);
+
 int flat_native_dblm_open(FlatNativeCtx *ctx);
 int flat_native_dblm_close(FlatNativeCtx *ctx);
 int flat_native_dblm_get(FlatNativeCtx *ctx);

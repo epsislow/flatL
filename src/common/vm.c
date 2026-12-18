@@ -24,6 +24,9 @@
 #if FLAT_WITH_DBSL
 #include "flat_dbsl_runtime.h"
 #endif
+#if FLAT_WITH_DBMAR
+#include "flat_dbmar_runtime.h"
+#endif
 #if FLAT_WITH_DBLM
 #include "flat_dblm_runtime.h"
 #endif
@@ -137,6 +140,9 @@ typedef struct {
     FlatCsvRuntime *csv;
 #if FLAT_WITH_DBSL
     FlatDbslRuntime dbsl;
+#endif
+#if FLAT_WITH_DBMAR
+    FlatDbmarRuntime dbmar;
 #endif
 #if FLAT_WITH_DBLM
     FlatDblmRuntime dblm;
@@ -1384,6 +1390,11 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
 #else
             ctx.dbsl = NULL;
 #endif
+#if FLAT_WITH_DBMAR
+            ctx.dbmar = &st->dbmar;
+#else
+            ctx.dbmar = NULL;
+#endif
 #if FLAT_WITH_DBLM
             ctx.dblm = &st->dblm;
 #else
@@ -1912,6 +1923,9 @@ static void vm_teardown(VmState *st, int rc) {
     }
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_destroy(&st->dbsl);
+#endif
+#if FLAT_WITH_DBMAR
+    flat_dbmar_runtime_destroy(&st->dbmar);
 #endif
 #if FLAT_WITH_DBLM
     flat_dblm_runtime_destroy(&st->dblm);
@@ -2605,6 +2619,11 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
     ctx.dbsl = &st->dbsl;
 #else
     ctx.dbsl = NULL;
+#endif
+#if FLAT_WITH_DBMAR
+    ctx.dbmar = &st->dbmar;
+#else
+    ctx.dbmar = NULL;
 #endif
 #if FLAT_WITH_DBLM
     ctx.dblm = &st->dblm;
@@ -3317,6 +3336,9 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
     if (!st) return NULL;
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_init(&st->dbsl);
+#endif
+#if FLAT_WITH_DBMAR
+    flat_dbmar_runtime_init(&st->dbmar);
 #endif
 #if FLAT_WITH_DBLM
     flat_dblm_runtime_init(&st->dblm);
