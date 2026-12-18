@@ -5,6 +5,9 @@
 
 typedef struct {
     int verbose;
+    /* When set, verbose link diagnostics use "<prefix>: <entry>: verbose: …". */
+    const char *verbose_prefix;
+    const char *verbose_entry;
 } FlatLinkOptions;
 
 typedef struct {

@@ -286,7 +286,8 @@ bin/flc --version
 bin/flc --dump-ir program.fl      # FGIR after link (includes use modules)
 bin/flc --dump-bc program.fl      # compile + disassemble bytecode to stdout
 bin/flc -o out.fb program.fl      # compile to bytecode
-bin/flc --check program.fl        # validate compile; silent on success (no .fb)
+bin/flc --check program.fl          # validate compile; silent on success (no .fb)
+bin/flc --check a.fl b.fl c.fl      # multiple entries (fail-fast); requires --check
 bin/flc -o out.fb --dump-bc program.fl   # write .fb and print disassembly
 ```
 
@@ -294,7 +295,7 @@ Parse/compile errors print to stderr and exit **1**. With **`--check`**, success
 
 | Flag | Effect |
 |------|--------|
-| `--check` | Link + bytecode emit (same validation as **`-o`**); discard output. **`-o`** ignored. With **`--verbose`**, prints **`flc: check OK`** on stderr after success. Incompatible with **`--dump-ir`** / **`--dump-bc`**. |
+| `--check` | Link + bytecode emit (same validation as **`-o`**); discard output. **`-o`** ignored. Multiple **`program.fl`** arguments allowed (fail-fast). Extra inputs without **`--check`** → exit **2**. With **`-v`**, prints **`flc: check OK`** (or **`flc: path.fl: check OK`** in a multi-file batch). **`--time`** uses the same entry prefix when checking multiple files. Incompatible with **`--dump-ir`** / **`--dump-bc`**. |
 | `--dump-ir` | Human-readable FGIR after link; no `.fb` write |
 | `--dump-bc` | After successful compile, print `.fb` disassembly to **stdout** (same output as **`fbdump`** on the result). Without **`-o`**, only disassembly is emitted. With **`-o path.fb`**, writes the file **and** prints disassembly. Shares implementation with **`fbdump`** (`flat_disasm`). |
 | `--time` | One line on **stderr**: `flc: time_ms link=… compile=… total=… units=N fmod=M` (durations &lt; 60 s as integer ms; ≥ 60 s as `M:SS,mmm`) |

@@ -26,6 +26,21 @@
 #define FLAT_LINK_MAX_MODULES 128
 #define FLAT_LINK_MAX_USE_PER_FILE 32
 
+static void link_verbose_tried_path(const FlatLinkOptions *opts, const char *try_path) {
+    const char *tag;
+
+    if (!opts || !opts->verbose || !try_path) {
+        return;
+    }
+    tag = (opts->verbose_prefix && opts->verbose_prefix[0]) ? opts->verbose_prefix : "flc";
+    if (opts->verbose_entry && opts->verbose_entry[0]) {
+        fprintf(stderr, "%s: %s: verbose: tried absolute path %s\n", tag, opts->verbose_entry,
+                try_path);
+    } else {
+        fprintf(stderr, "%s: verbose: tried absolute path %s\n", tag, try_path);
+    }
+}
+
 typedef struct {
     char quoted[FLAT_PORT_PATH_MAX];
     char prefix[FGIR_MAX_LABEL];
@@ -386,9 +401,7 @@ static int scan_header_fmod_uses(const char *path, const FlatLinkOptions *opts, 
             char e2[256];
             if (resolve_use_path(path, uses[i].quoted, canon_i, try_i, sizeof try_i, e2, sizeof e2) != 0) {
                 snprintf(err, err_size, "%s:%d: use fmod: %s", path, uses[i].line_no, e2);
-                if (opts && opts->verbose) {
-                    fprintf(stderr, "flc: verbose: tried absolute path %s\n", try_i);
-                }
+                link_verbose_tried_path(opts, try_i);
                 return -1;
             }
             for (j = i + 1; j < n; j++) {
@@ -632,9 +645,7 @@ static int scan_header_uses(const char *path, const FlatLinkOptions *opts, FlatU
             char e2[256];
             if (resolve_use_path(path, uses[i].quoted, canon_i, try_i, sizeof try_i, e2, sizeof e2) != 0) {
                 snprintf(err, err_size, "%s:%d: use: %s", path, uses[i].line_no, e2);
-                if (opts && opts->verbose) {
-                    fprintf(stderr, "flc: verbose: tried absolute path %s\n", try_i);
-                }
+                link_verbose_tried_path(opts, try_i);
                 return -1;
             }
             for (j = i + 1; j < n; j++) {
@@ -702,9 +713,7 @@ static int discover_modules(const char *entry_path, const FlatLinkOptions *opts,
 
             if (resolve_use_path(path, uses[i].quoted, canonical, try_rel, sizeof try_rel, e2, sizeof e2) != 0) {
                 snprintf(err, err_size, "%s:%d: use: %s", path, uses[i].line_no, e2);
-                if (opts && opts->verbose) {
-                    fprintf(stderr, "flc: verbose: tried absolute path %s\n", try_rel);
-                }
+                link_verbose_tried_path(opts, try_rel);
                 goto cleanup;
             }
             mi = find_mod(mods, count, canonical);

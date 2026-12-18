@@ -1,0 +1,7 @@
+suite = "flc"
+id = 28
+desc = "flc --check accepts multiple .fl files (silent OK)"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/../023_check_ok/program.fl {case}/../024_check_ignores_o/program.fl {case}/../023_check_ok/program.fl"
+expect_exit = 0

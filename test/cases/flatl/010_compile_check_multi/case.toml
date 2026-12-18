@@ -1,0 +1,8 @@
+suite = "flatl"
+id = 10
+desc = "flatl compile --check multiple files"
+kind = "exec"
+
+cmd = "{root}/bin/flatl compile -v --check {case}/../007_compile_check/program.fl {case}/../007_compile_check/program.fl"
+expect_exit = 0
+stderr_contains = "007_compile_check/program.fl: check OK"

@@ -1,0 +1,8 @@
+suite = "flc"
+id = 29
+desc = "flc --check -v prefixes check OK with each file"
+kind = "exec"
+
+cmd = "{root}/bin/flc -v --check {case}/../023_check_ok/program.fl {case}/../024_check_ignores_o/program.fl"
+expect_exit = 0
+stderr_contains = "023_check_ok/program.fl: check OK"

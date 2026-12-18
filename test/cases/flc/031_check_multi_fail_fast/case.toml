@@ -1,0 +1,8 @@
+suite = "flc"
+id = 31
+desc = "flc --check fail-fast on second file"
+kind = "exec"
+
+cmd = "{root}/bin/flc -v --check {case}/../023_check_ok/program.fl {case}/../025_check_compile_error/program.fl {case}/../023_check_ok/program.fl"
+expect_exit = 1
+stderr_contains = "025_check_compile_error/program.fl:"

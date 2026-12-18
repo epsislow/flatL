@@ -16,6 +16,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#define FLATL_COMPILE_MAX_INPUTS 8192
+#define FLATL_COMPILE_LOG_PREFIX "flatl compile"
+
 static void print_version(void) {
     printf("flatl %s (flatL driver)\n", FLAT_TOOLCHAIN_VERSION);
 }
@@ -24,7 +27,7 @@ static int top_usage(const char *prog) {
     fprintf(stderr, "Usage: %s --version\n", prog);
     fprintf(stderr, "       %s --mods\n", prog);
     fprintf(stderr,
-            "       %s compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl\n", prog);
+            "       %s compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl ...\n", prog);
     fprintf(stderr,
             "       %s run [--trace] [--trace-vars] [--time] [--env KEY=VAL]... program.fb [-- arg...]\n",
             prog);
@@ -60,9 +63,45 @@ static void flatl_print_time_line(const char *body) {
     flat_time_fprintf_time_ms("flatl", body);
 }
 
+static void flatl_compile_print_time(const char *entry, int batch, const char *body) {
+    char prefix[FLAT_PORT_PATH_MAX + 32];
+
+    if (batch && entry && entry[0]) {
+        snprintf(prefix, sizeof prefix, "%s: %s", FLATL_COMPILE_LOG_PREFIX, entry);
+        flat_time_fprintf_time_ms(prefix, body);
+    } else {
+        flatl_print_time_line(body);
+    }
+}
+
+static void flatl_compile_emit(const char *entry, int batch, const char *msg) {
+    if (batch && entry && entry[0]) {
+        fprintf(stderr, "%s: %s: %s\n", FLATL_COMPILE_LOG_PREFIX, entry, msg);
+    } else {
+        fprintf(stderr, "%s: %s\n", FLATL_COMPILE_LOG_PREFIX, msg);
+    }
+}
+
+static void flatl_compile_report_time(const char *entry, int batch, int report_time, double link_ms,
+                                      double compile_ms, const FlatLinkReport *report) {
+    char body[512];
+
+    if (!report_time) {
+        return;
+    }
+    flat_time_line_begin(body, sizeof body);
+    flat_time_append_field(body, sizeof body, "link", link_ms);
+    flat_time_append_field(body, sizeof body, "compile", compile_ms);
+    flat_time_append_field(body, sizeof body, "total", link_ms + compile_ms);
+    flat_time_append_int_field(body, sizeof body, "units", report->units);
+    flat_time_append_int_field(body, sizeof body, "fmod", report->fmod);
+    flatl_compile_print_time(entry, batch, body);
+}
+
 static int compile_fl_to_fb(const char *in_path, const char *out_path, int verbose,
-                            int report_time, double *compile_ms_out, double *link_ms_out,
-                            FlatLinkReport *report_out, char *err, size_t err_size) {
+                            const char *verbose_entry, int report_time, double *compile_ms_out,
+                            double *link_ms_out, FlatLinkReport *report_out, char *err,
+                            size_t err_size) {
     FgirProgram *prog;
     FlatLinkOptions link_opts = {0};
     FlatLinkReport link_report = {0};
@@ -71,6 +110,8 @@ static int compile_fl_to_fb(const char *in_path, const char *out_path, int verbo
     double t_link = 0.0;
 
     link_opts.verbose = verbose;
+    link_opts.verbose_prefix = FLATL_COMPILE_LOG_PREFIX;
+    link_opts.verbose_entry = verbose_entry;
     prog = calloc(1, sizeof(FgirProgram));
     if (!prog) {
         snprintf(err, err_size, "out of memory");
@@ -260,17 +301,50 @@ static int parse_run_flags(int *argc, char ***argv, FlatVmOptions *opts, int *re
     return 0;
 }
 
+static int flatl_check_one(const char *entry, int batch, int verbose, int report_time) {
+    char err[512];
+    char tmp_fb[FLAT_PORT_PATH_MAX];
+    const char *verbose_entry = NULL;
+    double link_ms = 0.0;
+    double compile_ms = 0.0;
+    FlatLinkReport report = {0};
+
+    if (!path_has_suffix(entry, ".fl")) {
+        snprintf(err, sizeof err, "expected a .fl source file");
+        flatl_compile_emit(entry, batch, err);
+        return 1;
+    }
+    if (flat_port_make_temp_fb_path(tmp_fb, sizeof tmp_fb, NULL) != 0) {
+        flatl_compile_emit(entry, batch, "cannot create temp .fb path");
+        return 1;
+    }
+    if (batch && entry[0]) {
+        verbose_entry = entry;
+    }
+    if (compile_fl_to_fb(entry, tmp_fb, verbose, verbose_entry, report_time, &compile_ms, &link_ms,
+                         &report, err, sizeof err) != 0) {
+        unlink(tmp_fb);
+        flatl_compile_emit(entry, batch, err);
+        flatl_compile_report_time(entry, batch, report_time, link_ms, compile_ms, &report);
+        return 1;
+    }
+    unlink(tmp_fb);
+    if (verbose) {
+        flatl_compile_emit(entry, batch, "check OK");
+    }
+    flatl_compile_report_time(entry, batch, report_time, link_ms, compile_ms, &report);
+    return 0;
+}
+
 static int cmd_compile(int argc, char **argv) {
+    const char *inputs[FLATL_COMPILE_MAX_INPUTS];
+    int ninputs = 0;
     const char *in_path = NULL;
     const char *out_path = NULL;
     char err[512];
-    char body[512];
-    char tmp_fb[FLAT_PORT_PATH_MAX];
-    const char *emit_path;
     int verbose = 0;
     int report_time = 0;
     int check_mode = 0;
-    int need_unlink = 0;
     int i;
     double link_ms = 0.0;
     double compile_ms = 0.0;
@@ -298,58 +372,43 @@ static int cmd_compile(int argc, char **argv) {
             fprintf(stderr, "flatl compile: unknown option: %s\n", argv[i]);
             return 2;
         }
-        in_path = argv[i];
+        if (ninputs >= FLATL_COMPILE_MAX_INPUTS) {
+            fprintf(stderr, "flatl compile: too many input files\n");
+            return 2;
+        }
+        inputs[ninputs++] = argv[i];
     }
-    if (!in_path || (!check_mode && !out_path)) {
-        fprintf(stderr, "Usage: flatl compile [--check] [-o out.fb] program.fl\n");
+    if (ninputs == 0 || (!check_mode && !out_path)) {
+        fprintf(stderr, "Usage: flatl compile [--check] [-o out.fb] program.fl ...\n");
         return 2;
     }
+    if (ninputs > 1 && !check_mode) {
+        fprintf(stderr, "flatl compile: multiple input files require --check\n");
+        return 2;
+    }
+
+    if (check_mode) {
+        int batch = ninputs > 1;
+        for (i = 0; i < ninputs; i++) {
+            if (flatl_check_one(inputs[i], batch, verbose, report_time) != 0) {
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    in_path = inputs[0];
     if (!path_has_suffix(in_path, ".fl")) {
         fprintf(stderr, "flatl compile: expected a .fl source file\n");
         return 2;
     }
-    if (check_mode) {
-        if (flat_port_make_temp_fb_path(tmp_fb, sizeof tmp_fb, NULL) != 0) {
-            fprintf(stderr, "flatl compile: cannot create temp .fb path\n");
-            return 1;
-        }
-        emit_path = tmp_fb;
-        need_unlink = 1;
-    } else {
-        emit_path = out_path;
-    }
-    if (compile_fl_to_fb(in_path, emit_path, verbose, report_time, &compile_ms, &link_ms, &report,
-                         err, sizeof err) != 0) {
-        if (need_unlink) {
-            unlink(emit_path);
-        }
+    if (compile_fl_to_fb(in_path, out_path, verbose, NULL, report_time, &compile_ms, &link_ms,
+                         &report, err, sizeof err) != 0) {
         fprintf(stderr, "flatl compile: %s\n", err);
-        if (report_time) {
-            flat_time_line_begin(body, sizeof body);
-            flat_time_append_field(body, sizeof body, "link", link_ms);
-            flat_time_append_field(body, sizeof body, "compile", compile_ms);
-            flat_time_append_field(body, sizeof body, "total", link_ms + compile_ms);
-            flat_time_append_int_field(body, sizeof body, "units", report.units);
-            flat_time_append_int_field(body, sizeof body, "fmod", report.fmod);
-            flatl_print_time_line(body);
-        }
+        flatl_compile_report_time(NULL, 0, report_time, link_ms, compile_ms, &report);
         return 1;
     }
-    if (need_unlink) {
-        unlink(emit_path);
-    }
-    if (check_mode && verbose) {
-        fprintf(stderr, "flatl compile: check OK\n");
-    }
-    if (report_time) {
-        flat_time_line_begin(body, sizeof body);
-        flat_time_append_field(body, sizeof body, "link", link_ms);
-        flat_time_append_field(body, sizeof body, "compile", compile_ms);
-        flat_time_append_field(body, sizeof body, "total", link_ms + compile_ms);
-        flat_time_append_int_field(body, sizeof body, "units", report.units);
-        flat_time_append_int_field(body, sizeof body, "fmod", report.fmod);
-        flatl_print_time_line(body);
-    }
+    flatl_compile_report_time(NULL, 0, report_time, link_ms, compile_ms, &report);
     return 0;
 }
 
@@ -434,7 +493,8 @@ static int cmd_crun(int argc, char **argv) {
         crun_t0 = flat_time_monotonic_ms();
     }
 
-    if (compile_fl_to_fb(in_path, out_path, 0, report_time, &compile_ms, &link_ms, &report, err,
+    if (compile_fl_to_fb(in_path, out_path, 0, NULL, report_time, &compile_ms, &link_ms, &report,
+                         err,
                          sizeof err) != 0) {
         fprintf(stderr, "flatl crun: %s\n", err);
         if (report_time) {
