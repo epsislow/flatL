@@ -247,9 +247,9 @@ step_skip = :
 announce = :
 done_msg = :
 else
-step_begin = printf '  %-20s ' "$(1)"
+step_begin = printf '  %-20s\n' "$(1)"
 step_end = echo OK
-step_skip = printf '  %-20s ' "$(1)"; echo SKIP
+step_skip = printf '  %-20s\n' "$(1)"; echo SKIP
 announce = echo "$(1)"
 done_msg = echo "done: $(1)"
 endif
@@ -897,6 +897,7 @@ $(BINDIR)/gen_doc_site$(EXEEXT): $(GEN_DOC_SITE_SRCS) include/gen_doc_index.h | 
 
 docs gen_doc_site: $(BINDIR)/gen_doc_site$(EXEEXT)
 	@$(call step_begin,docs)
+	$(FLEDITOR_TEST_NODE) tools/doc_enrich_index.mjs
 	chmod +x $(BINDIR)/gen_doc_site$(EXEEXT)
 	$(BINDIR)/gen_doc_site$(EXEEXT)
 	@$(call step_end)

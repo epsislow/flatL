@@ -85,6 +85,15 @@ static int parse_section_object(const char *obj, GenDocSection *sec) {
     if (find_key_string(p, "file", sec->file, sizeof sec->file) == NULL) {
         return -1;
     }
+    if (find_key_string(p, "group", sec->group, sizeof sec->group) == NULL) {
+        sec->group[0] = '\0';
+    }
+    if (find_key_string(p, "searchPrimary", sec->search_primary, sizeof sec->search_primary) == NULL) {
+        sec->search_primary[0] = '\0';
+    }
+    if (find_key_string(p, "searchExtra", sec->search_extra, sizeof sec->search_extra) == NULL) {
+        sec->search_extra[0] = '\0';
+    }
     return 0;
 }
 
@@ -207,7 +216,7 @@ int gen_doc_index_load(const char *docs_dir, const char *index_path, GenDocIndex
         GenDocSection sec;
         const char *obj_start;
         const char *obj_end;
-        char obj_buf[4096];
+        char obj_buf[8192];
         size_t obj_len;
 
         p = skip_ws(p);

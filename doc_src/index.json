@@ -4,468 +4,687 @@
     {
       "id": "specification",
       "label": "Specification",
-      "file": "SPECIFICATION.md"
+      "file": "SPECIFICATION.md",
+      "group": "Language & specification",
+      "searchExtra": "Specification specification SPECIFICATION Language & specification"
     },
     {
       "id": "local-blocks",
       "label": "Local blocks",
-      "file": "LOCAL_BLOCKS.md"
+      "file": "LOCAL_BLOCKS.md",
+      "group": "Language & specification",
+      "searchExtra": "Local blocks local blocks LOCAL_BLOCKS Language & specification"
     },
     {
       "id": "panic-external-errors",
       "label": "External errors (panicExt*)",
-      "file": "PANIC_EXTERNAL_ERRORS.md"
+      "file": "PANIC_EXTERNAL_ERRORS.md",
+      "group": "Language & specification",
+      "searchExtra": "External errors (panicExt*) panic external errors PANIC_EXTERNAL_ERRORS Language & specification"
     },
     {
       "id": "jump-block-max",
       "label": "Jump entry limits",
-      "file": "JUMP_BLOCK_MAX.md"
+      "file": "JUMP_BLOCK_MAX.md",
+      "group": "Language & specification",
+      "searchExtra": "Jump entry limits jump block max JUMP_BLOCK_MAX Language & specification"
     },
     {
       "id": "language-types",
       "label": "Language types",
-      "file": "LANGUAGE_TYPES.md"
+      "file": "LANGUAGE_TYPES.md",
+      "group": "Language & specification",
+      "searchExtra": "Language types language types LANGUAGE_TYPES Language & specification"
     },
     {
       "id": "strict-types",
       "label": "Strict types & schemas",
-      "file": "STRICT_TYPES.md"
+      "file": "STRICT_TYPES.md",
+      "group": "Language & specification",
+      "searchExtra": "Strict types & schemas strict types STRICT_TYPES Language & specification"
     },
     {
       "id": "typed-bind",
       "label": "Typed bind (normative draft)",
-      "file": "TYPED_BIND.md"
+      "file": "TYPED_BIND.md",
+      "group": "Language & specification",
+      "searchExtra": "Typed bind (normative draft) typed bind TYPED_BIND Language & specification"
     },
     {
       "id": "type-tags",
       "label": "Call tags (;)",
-      "file": "TYPE_TAGS.md"
+      "file": "TYPE_TAGS.md",
+      "group": "Language & specification",
+      "searchExtra": "Call tags (;) type tags TYPE_TAGS Language & specification"
     },
     {
       "id": "toolchain",
       "label": "Toolchain",
-      "file": "TOOLCHAIN.md"
+      "file": "TOOLCHAIN.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "Toolchain toolchain TOOLCHAIN Toolchain & editor"
     },
     {
       "id": "runtime-logging",
       "label": "Runtime logging",
-      "file": "RUNTIME_LOGGING.md"
+      "file": "RUNTIME_LOGGING.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "Runtime logging runtime logging RUNTIME_LOGGING Toolchain & editor"
     },
     {
       "id": "task-runtime-audit",
       "label": "Task runtime — initial audit",
-      "file": "TASK_RUNTIME_AUDIT.md"
+      "file": "TASK_RUNTIME_AUDIT.md",
+      "group": "Concurrency & tasks",
+      "searchExtra": "Task runtime — initial audit task runtime audit TASK_RUNTIME_AUDIT Concurrency & tasks"
     },
     {
       "id": "task-runtime-model",
       "label": "Task Runtime — persistent VM model",
-      "file": "TASK_RUNTIME_MODEL.md"
+      "file": "TASK_RUNTIME_MODEL.md",
+      "group": "Concurrency & tasks",
+      "searchExtra": "Task Runtime — persistent VM model task runtime model TASK_RUNTIME_MODEL Concurrency & tasks"
     },
     {
       "id": "native-thread-capabilities",
       "label": "Native module thread capabilities",
-      "file": "NATIVE_THREAD_CAPABILITIES.md"
+      "file": "NATIVE_THREAD_CAPABILITIES.md",
+      "group": "Concurrency & tasks",
+      "searchExtra": "Native module thread capabilities native thread capabilities NATIVE_THREAD_CAPABILITIES Concurrency & tasks"
     },
     {
       "id": "user-functions",
       "label": "User functions",
-      "file": "USER_FUNCTIONS.md"
+      "file": "USER_FUNCTIONS.md",
+      "group": "Language & specification",
+      "searchExtra": "User functions user functions USER_FUNCTIONS Language & specification"
     },
     {
       "id": "fmod-modules",
       "label": "Modules (.fmod)",
-      "file": "FMOD_MODULES.md"
+      "file": "FMOD_MODULES.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "Modules (.fmod) fmod modules FMOD_MODULES Toolchain & editor"
     },
     {
       "id": "fleditor",
       "label": "Browser editor (fleditor)",
-      "file": "FLEDITOR.md"
+      "file": "FLEDITOR.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "Browser editor (fleditor) fleditor FLEDITOR Toolchain & editor"
     },
     {
       "id": "portability",
       "label": "Portability",
-      "file": "PORTABILITY.md"
+      "file": "PORTABILITY.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "Portability portability PORTABILITY Toolchain & editor"
     },
     {
       "id": "io",
       "label": "I/O",
-      "file": "IO.md"
+      "file": "IO.md",
+      "group": "I/O & data model",
+      "searchExtra": "I/O io IO I/O & data model"
     },
     {
       "id": "io-contexts",
       "label": "I/O contexts",
-      "file": "IO_CONTEXTS.md"
+      "file": "IO_CONTEXTS.md",
+      "group": "I/O & data model",
+      "searchExtra": "I/O contexts io contexts IO_CONTEXTS I/O & data model"
     },
     {
       "id": "io-collections",
       "label": "I/O collections",
-      "file": "IO_COLLECTIONS.md"
+      "file": "IO_COLLECTIONS.md",
+      "group": "I/O & data model",
+      "searchExtra": "I/O collections io collections IO_COLLECTIONS I/O & data model"
     },
     {
       "id": "list-object",
       "label": "LIST / OBJECT guide",
-      "file": "LIST_OBJECT.md"
+      "file": "LIST_OBJECT.md",
+      "group": "I/O & data model",
+      "searchExtra": "LIST / OBJECT guide list object LIST_OBJECT I/O & data model"
     },
     {
       "id": "natives",
       "label": "Optional natives",
-      "file": "natives/README.md"
+      "file": "natives/README.md",
+      "group": "Optional natives",
+      "searchPrimary": "natives",
+      "searchExtra": "Optional natives natives natives README Optional natives"
     },
     {
       "id": "io-native",
       "label": "Native io",
-      "file": "natives/io.md"
+      "file": "natives/io.md",
+      "group": "Core natives",
+      "searchPrimary": "io",
+      "searchExtra": "Native io io native natives io Core natives"
     },
     {
       "id": "json-native",
       "label": "Native json",
-      "file": "natives/json.md"
+      "file": "natives/json.md",
+      "group": "Core natives",
+      "searchPrimary": "json",
+      "searchExtra": "Native json json native natives json Core natives"
     },
     {
       "id": "json-query",
       "label": "JSON Query / Find / Check / Count",
-      "file": "JSON_QUERY.md"
+      "file": "JSON_QUERY.md",
+      "group": "I/O & data model",
+      "searchExtra": "JSON Query / Find / Check / Count json query JSON_QUERY I/O & data model"
     },
     {
       "id": "flj1-binary-accessors",
       "label": "FLJ1 binary JSON accessors",
-      "file": "FLJ1_BINARY_ACCESSORS.md"
+      "file": "FLJ1_BINARY_ACCESSORS.md",
+      "group": "FLJ1 & DBLM JSON",
+      "searchExtra": "FLJ1 binary JSON accessors flj1 binary accessors FLJ1_BINARY_ACCESSORS FLJ1 & DBLM JSON"
     },
     {
       "id": "flj1-json-query",
       "label": "DBLM JSON_QUERY over FLJ1",
-      "file": "FLJ1_JSON_QUERY.md"
+      "file": "FLJ1_JSON_QUERY.md",
+      "group": "FLJ1 & DBLM JSON",
+      "searchExtra": "DBLM JSON_QUERY over FLJ1 flj1 json query FLJ1_JSON_QUERY FLJ1 & DBLM JSON"
     },
     {
       "id": "flj1-json-secondary-indexes",
       "label": "DBLM secondary indexes over FLJ1",
-      "file": "FLJ1_JSON_SECONDARY_INDEXES.md"
+      "file": "FLJ1_JSON_SECONDARY_INDEXES.md",
+      "group": "FLJ1 & DBLM JSON",
+      "searchExtra": "DBLM secondary indexes over FLJ1 flj1 json secondary indexes FLJ1_JSON_SECONDARY_INDEXES FLJ1 & DBLM JSON"
     },
     {
       "id": "flj1-json-get",
       "label": "DBLM get() JSON text boundary",
-      "file": "FLJ1_JSON_GET.md"
+      "file": "FLJ1_JSON_GET.md",
+      "group": "FLJ1 & DBLM JSON",
+      "searchExtra": "DBLM get() JSON text boundary flj1 json get FLJ1_JSON_GET FLJ1 & DBLM JSON"
     },
     {
       "id": "math",
       "label": "Native math",
-      "file": "natives/math.md"
+      "file": "natives/math.md",
+      "group": "Math natives",
+      "searchPrimary": "math",
+      "searchExtra": "Native math math natives math Math natives"
     },
     {
       "id": "math-trig",
       "label": "Native math.trig",
-      "file": "natives/math.trig.md"
+      "file": "natives/math.trig.md",
+      "group": "Math natives",
+      "searchPrimary": "math.trig",
+      "searchExtra": "Native math.trig math trig natives math.trig Math natives"
     },
     {
       "id": "math-stats",
       "label": "Native math.stats",
-      "file": "natives/math.stats.md"
+      "file": "natives/math.stats.md",
+      "group": "Math natives",
+      "searchPrimary": "math.stats",
+      "searchExtra": "Native math.stats math stats natives math.stats Math natives"
     },
     {
       "id": "math-mdim",
       "label": "Native math.mdim",
-      "file": "natives/math_mdim.md"
+      "file": "natives/math_mdim.md",
+      "group": "Math natives",
+      "searchPrimary": "math.mdim",
+      "searchExtra": "Native math.mdim math mdim natives math_mdim Math natives"
     },
     {
       "id": "list-native",
       "label": "Native list",
-      "file": "natives/list.md"
+      "file": "natives/list.md",
+      "group": "Core natives",
+      "searchPrimary": "list",
+      "searchExtra": "Native list list native natives list Core natives"
     },
     {
       "id": "str-native",
       "label": "Native str",
-      "file": "natives/str.md"
+      "file": "natives/str.md",
+      "group": "Core natives",
+      "searchPrimary": "str",
+      "searchExtra": "Native str str native natives str Core natives"
     },
     {
       "id": "date-native",
       "label": "Native date",
-      "file": "natives/date.md"
+      "file": "natives/date.md",
+      "group": "Core natives",
+      "searchPrimary": "date",
+      "searchExtra": "Native date date native natives date Core natives"
     },
     {
       "id": "clock-native",
       "label": "Native clock",
-      "file": "natives/clock.md"
+      "file": "natives/clock.md",
+      "group": "Core natives",
+      "searchPrimary": "clock",
+      "searchExtra": "Native clock clock native natives clock Core natives"
     },
     {
       "id": "obj-native",
       "label": "Native obj",
-      "file": "natives/obj.md"
+      "file": "natives/obj.md",
+      "group": "Core natives",
+      "searchPrimary": "obj",
+      "searchExtra": "Native obj obj native natives obj Core natives"
     },
     {
       "id": "socket-event-adapter",
       "label": "Socket event adapter",
-      "file": "SOCKET_EVENT_ADAPTER.md"
+      "file": "SOCKET_EVENT_ADAPTER.md",
+      "group": "Networking",
+      "searchExtra": "Socket event adapter socket event adapter SOCKET_EVENT_ADAPTER Networking"
     },
     {
       "id": "websocket-transport",
       "label": "Native WebSocket transport",
-      "file": "WEBSOCKET_TRANSPORT.md"
+      "file": "WEBSOCKET_TRANSPORT.md",
+      "group": "Networking",
+      "searchExtra": "Native WebSocket transport websocket transport WEBSOCKET_TRANSPORT Networking"
     },
     {
       "id": "io-service",
       "label": "Native I/O service",
-      "file": "IO_SERVICE.md"
+      "file": "IO_SERVICE.md",
+      "group": "Networking",
+      "searchExtra": "Native I/O service io service IO_SERVICE Networking"
     },
     {
       "id": "task-native",
       "label": "Native task",
-      "file": "natives/task.md"
+      "file": "natives/task.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "task",
+      "searchExtra": "Native task task native natives task Concurrency & tasks"
     },
     {
       "id": "channel-native",
       "label": "Native channel",
-      "file": "natives/channel.md"
+      "file": "natives/channel.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "channel",
+      "searchExtra": "Native channel channel native natives channel Concurrency & tasks"
     },
     {
       "id": "sync-native",
       "label": "Native sync",
-      "file": "natives/sync.md"
+      "file": "natives/sync.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "sync",
+      "searchExtra": "Native sync sync native natives sync Concurrency & tasks"
     },
     {
       "id": "mq-native",
       "label": "Native mq",
-      "file": "natives/mq.md"
+      "file": "natives/mq.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "mq",
+      "searchExtra": "Native mq mq native natives mq Concurrency & tasks"
     },
     {
       "id": "vcx-native",
       "label": "Native vcx",
-      "file": "natives/vcx.md"
+      "file": "natives/vcx.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "vcx",
+      "searchExtra": "Native vcx vcx native natives vcx Concurrency & tasks"
     },
     {
       "id": "executor-native",
       "label": "Native executor",
-      "file": "natives/executor.md"
+      "file": "natives/executor.md",
+      "group": "Concurrency & tasks",
+      "searchPrimary": "executor",
+      "searchExtra": "Native executor executor native natives executor Concurrency & tasks"
     },
     {
       "id": "mem-native",
       "label": "Native mem",
-      "file": "natives/mem.md"
+      "file": "natives/mem.md",
+      "group": "Core natives",
+      "searchPrimary": "mem",
+      "searchExtra": "Native mem mem native natives mem Core natives"
     },
     {
       "id": "file-native",
       "label": "Native file",
-      "file": "natives/file.md"
+      "file": "natives/file.md",
+      "group": "Core natives",
+      "searchPrimary": "file",
+      "searchExtra": "Native file file native natives file Core natives"
     },
     {
       "id": "csv-native",
       "label": "Native csv",
-      "file": "natives/csv.md"
+      "file": "natives/csv.md",
+      "group": "Core natives",
+      "searchPrimary": "csv",
+      "searchExtra": "Native csv csv native natives csv Core natives"
     },
     {
       "id": "http-native",
       "label": "Native http",
-      "file": "natives/http.md"
+      "file": "natives/http.md",
+      "group": "Networking",
+      "searchPrimary": "http",
+      "searchExtra": "Native http http native natives http Networking"
     },
     {
       "id": "raw-socket-transports",
       "label": "Raw TCP/UDP transports",
-      "file": "RAW_SOCKET_TRANSPORTS.md"
+      "file": "RAW_SOCKET_TRANSPORTS.md",
+      "group": "Networking",
+      "searchExtra": "Raw TCP/UDP transports raw socket transports RAW_SOCKET_TRANSPORTS Networking"
     },
     {
       "id": "virtual-network",
       "label": "Virtual network (WASM simulator)",
-      "file": "VIRTUAL_NETWORK.md"
+      "file": "VIRTUAL_NETWORK.md",
+      "group": "Networking",
+      "searchExtra": "Virtual network (WASM simulator) virtual network VIRTUAL_NETWORK Networking"
     },
     {
       "id": "tunnel-gateway-protocol",
       "label": "Tunnel Gateway protocol",
-      "file": "TUNNEL_GATEWAY_PROTOCOL.md"
+      "file": "TUNNEL_GATEWAY_PROTOCOL.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Tunnel Gateway protocol tunnel gateway protocol TUNNEL_GATEWAY_PROTOCOL Remote tunnel"
     },
     {
       "id": "remote-tunnel-operations",
       "label": "Remote tunnel operations",
-      "file": "REMOTE_TUNNEL_OPERATIONS.md"
+      "file": "REMOTE_TUNNEL_OPERATIONS.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote tunnel operations remote tunnel operations REMOTE_TUNNEL_OPERATIONS Remote tunnel"
     },
     {
       "id": "sockets-native",
       "label": "Native sockets",
-      "file": "natives/sockets.md"
+      "file": "natives/sockets.md",
+      "group": "Sockets & WebSocket",
+      "searchPrimary": "sockets",
+      "searchExtra": "Native sockets sockets native natives sockets Sockets & WebSocket"
     },
     {
       "id": "env-native",
       "label": "Native env",
-      "file": "natives/env.md"
+      "file": "natives/env.md",
+      "group": "Core natives",
+      "searchPrimary": "env",
+      "searchExtra": "Native env env native natives env Core natives"
     },
     {
       "id": "path-native",
       "label": "Native path",
-      "file": "natives/path.md"
+      "file": "natives/path.md",
+      "group": "Core natives",
+      "searchPrimary": "path",
+      "searchExtra": "Native path path native natives path Core natives"
     },
     {
       "id": "fs-native",
       "label": "Native fs",
-      "file": "natives/fs.md"
+      "file": "natives/fs.md",
+      "group": "Core natives",
+      "searchPrimary": "fs",
+      "searchExtra": "Native fs fs native natives fs Core natives"
     },
     {
       "id": "enc-native",
       "label": "Native enc",
-      "file": "natives/enc.md"
+      "file": "natives/enc.md",
+      "group": "Security & encoding",
+      "searchPrimary": "enc",
+      "searchExtra": "Native enc enc native natives enc Security & encoding"
     },
     {
       "id": "re-native",
       "label": "Native re",
-      "file": "natives/re.md"
+      "file": "natives/re.md",
+      "group": "Security & encoding",
+      "searchPrimary": "re",
+      "searchExtra": "Native re re native natives re Security & encoding"
     },
     {
       "id": "hash-native",
       "label": "Native hash",
-      "file": "natives/hash.md"
+      "file": "natives/hash.md",
+      "group": "Security & encoding",
+      "searchPrimary": "hash",
+      "searchExtra": "Native hash hash native natives hash Security & encoding"
     },
     {
       "id": "jwt-native",
       "label": "Native jwt",
-      "file": "natives/jwt.md"
+      "file": "natives/jwt.md",
+      "group": "Security & encoding",
+      "searchPrimary": "jwt",
+      "searchExtra": "Native jwt jwt native natives jwt Security & encoding"
     },
     {
       "id": "bytes-native",
       "label": "Native bytes",
-      "file": "natives/bytes.md"
+      "file": "natives/bytes.md",
+      "group": "Core natives",
+      "searchPrimary": "bytes",
+      "searchExtra": "Native bytes bytes native natives bytes Core natives"
     },
     {
       "id": "dbsl-native",
       "label": "Native dbsl",
-      "file": "natives/dbsl.md"
+      "file": "natives/dbsl.md",
+      "group": "Databases",
+      "searchPrimary": "dbsl",
+      "searchExtra": "Native dbsl dbsl native natives dbsl Databases"
     },
     {
       "id": "dblm-native",
       "label": "Native dblm",
-      "file": "natives/dblm.md"
+      "file": "natives/dblm.md",
+      "group": "Databases",
+      "searchPrimary": "dblm",
+      "searchExtra": "Native dblm dblm native natives dblm Databases"
     },
     {
       "id": "dom-native",
       "label": "Native dom",
-      "file": "natives/dom.md"
+      "file": "natives/dom.md",
+      "group": "DOM & browser",
+      "searchPrimary": "dom",
+      "searchExtra": "Native dom dom native natives dom DOM & browser"
     },
     {
       "id": "runtime-channels",
       "label": "Runtime Channels",
-      "file": "CHANNELS.md"
+      "file": "CHANNELS.md",
+      "group": "Concurrency & tasks",
+      "searchExtra": "Runtime Channels runtime channels CHANNELS Concurrency & tasks"
     },
     {
-      "title": "Remote Tunnel Operation Messages",
-      "file": "TUNNEL_OPERATION_MESSAGES.md",
       "id": "remote-tunnel-operation-messages",
-      "label": "Remote Tunnel operation messages"
+      "label": "Remote Tunnel operation messages",
+      "file": "TUNNEL_OPERATION_MESSAGES.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel operation messages remote tunnel operation messages TUNNEL_OPERATION_MESSAGES Remote tunnel"
     },
     {
       "id": "tunnel-websocket-adapter",
       "label": "Tunnel WebSocket adapter",
-      "file": "TUNNEL_WEBSOCKET_ADAPTER.md"
+      "file": "TUNNEL_WEBSOCKET_ADAPTER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Tunnel WebSocket adapter tunnel websocket adapter TUNNEL_WEBSOCKET_ADAPTER Remote tunnel"
     },
     {
       "id": "tunnel-websocket-gateway",
       "label": "Tunnel WebSocket gateway",
-      "file": "TUNNEL_WEBSOCKET_GATEWAY.md"
+      "file": "TUNNEL_WEBSOCKET_GATEWAY.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Tunnel WebSocket gateway tunnel websocket gateway TUNNEL_WEBSOCKET_GATEWAY Remote tunnel"
     },
     {
       "id": "tunnel-websocket-native",
       "label": "Native tunnel WebSocket binding",
-      "file": "TUNNEL_WEBSOCKET_NATIVE.md"
+      "file": "TUNNEL_WEBSOCKET_NATIVE.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Native tunnel WebSocket binding tunnel websocket native TUNNEL_WEBSOCKET_NATIVE Remote tunnel"
     },
     {
       "id": "tunnel-websocket-relay",
       "label": "Native tunnel relay peer manager",
-      "file": "TUNNEL_WEBSOCKET_RELAY.md"
+      "file": "TUNNEL_WEBSOCKET_RELAY.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Native tunnel relay peer manager tunnel websocket relay TUNNEL_WEBSOCKET_RELAY Remote tunnel"
     },
     {
       "id": "tunnel-websocket-browser",
       "label": "Browser tunnel WebSocket binding",
-      "file": "TUNNEL_WEBSOCKET_BROWSER.md"
+      "file": "TUNNEL_WEBSOCKET_BROWSER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Browser tunnel WebSocket binding tunnel websocket browser TUNNEL_WEBSOCKET_BROWSER Remote tunnel"
     },
     {
       "id": "tunnel-destination-policy",
       "label": "Remote Tunnel destination authorization",
-      "file": "TUNNEL_DESTINATION_POLICY.md"
+      "file": "TUNNEL_DESTINATION_POLICY.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel destination authorization tunnel destination policy TUNNEL_DESTINATION_POLICY Remote tunnel"
     },
     {
       "id": "tunnel-dns-resolver",
       "label": "Remote Tunnel asynchronous DNS resolver",
-      "file": "TUNNEL_DNS_RESOLVER.md"
+      "file": "TUNNEL_DNS_RESOLVER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel asynchronous DNS resolver tunnel dns resolver TUNNEL_DNS_RESOLVER Remote tunnel"
     },
     {
       "id": "tunnel-pinned-connector",
       "label": "Remote Tunnel pinned TCP connector",
-      "file": "TUNNEL_PINNED_CONNECTOR.md"
+      "file": "TUNNEL_PINNED_CONNECTOR.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel pinned TCP connector tunnel pinned connector TUNNEL_PINNED_CONNECTOR Remote tunnel"
     },
     {
       "id": "fleditor-execution-stop",
       "label": "FLEditor execution Stop",
-      "file": "FLEDITOR_EXECUTION_STOP.md"
+      "file": "FLEDITOR_EXECUTION_STOP.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "FLEditor execution Stop fleditor execution stop FLEDITOR_EXECUTION_STOP Toolchain & editor"
     },
     {
       "id": "tunnel-tcp-open-manager",
       "label": "Remote Tunnel TCP_OPEN orchestration",
-      "file": "TUNNEL_TCP_OPEN_MANAGER.md"
+      "file": "TUNNEL_TCP_OPEN_MANAGER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel TCP_OPEN orchestration tunnel tcp open manager TUNNEL_TCP_OPEN_MANAGER Remote tunnel"
     },
     {
       "id": "tunnel-tcp-forwarder",
       "label": "Remote Tunnel TCP forwarder",
-      "file": "TUNNEL_TCP_FORWARDER.md"
+      "file": "TUNNEL_TCP_FORWARDER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel TCP forwarder tunnel tcp forwarder TUNNEL_TCP_FORWARDER Remote tunnel"
     },
     {
       "id": "tunnel-tcp-bridge",
       "label": "Remote Tunnel TCP bridge",
-      "file": "TUNNEL_TCP_BRIDGE.md"
+      "file": "TUNNEL_TCP_BRIDGE.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel TCP bridge tunnel tcp bridge TUNNEL_TCP_BRIDGE Remote tunnel"
     },
     {
       "id": "tunnel-websocket-relay-bridge",
       "label": "Remote Tunnel WebSocket relay TCP bridge integration",
-      "file": "TUNNEL_WEBSOCKET_RELAY.md"
+      "file": "TUNNEL_WEBSOCKET_RELAY.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel WebSocket relay TCP bridge integration tunnel websocket relay bridge TUNNEL_WEBSOCKET_RELAY Remote tunnel"
     },
     {
       "id": "tunnel-relay-control-reservation",
       "label": "Remote Tunnel relay control queue reservation",
-      "file": "TUNNEL_RELAY_CONTROL_RESERVATION.md"
+      "file": "TUNNEL_RELAY_CONTROL_RESERVATION.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel relay control queue reservation tunnel relay control reservation TUNNEL_RELAY_CONTROL_RESERVATION Remote tunnel"
     },
     {
       "id": "tunnel-relay-inbound-backpressure",
       "label": "Remote Tunnel relay inbound backpressure",
-      "file": "TUNNEL_RELAY_INBOUND_BACKPRESSURE.md"
+      "file": "TUNNEL_RELAY_INBOUND_BACKPRESSURE.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel relay inbound backpressure tunnel relay inbound backpressure TUNNEL_RELAY_INBOUND_BACKPRESSURE Remote tunnel"
     },
     {
       "id": "tunnel-tcp-listener",
       "label": "Remote Tunnel TCP listener and accepted channels",
-      "file": "TUNNEL_TCP_LISTENER.md"
+      "file": "TUNNEL_TCP_LISTENER.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel TCP listener and accepted channels tunnel tcp listener TUNNEL_TCP_LISTENER Remote tunnel"
     },
     {
       "id": "tunnel-udp-bridge",
       "label": "Remote Tunnel UDP bridge",
-      "file": "TUNNEL_UDP_BRIDGE.md"
+      "file": "TUNNEL_UDP_BRIDGE.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel UDP bridge tunnel udp bridge TUNNEL_UDP_BRIDGE Remote tunnel"
     },
     {
       "id": "tunnel-udp-dns",
       "label": "Remote Tunnel UDP DNS resolution and destination pinning",
-      "file": "TUNNEL_UDP_DNS.md"
+      "file": "TUNNEL_UDP_DNS.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel UDP DNS resolution and destination pinning tunnel udp dns TUNNEL_UDP_DNS Remote tunnel"
     },
     {
       "id": "remote-tunnel-relay-service",
       "label": "Standalone Remote Tunnel relay service",
-      "file": "REMOTE_TUNNEL_RELAY_SERVICE.md"
+      "file": "REMOTE_TUNNEL_RELAY_SERVICE.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Standalone Remote Tunnel relay service remote tunnel relay service REMOTE_TUNNEL_RELAY_SERVICE Remote tunnel"
     },
     {
       "id": "tunnel-tenant-isolation",
       "label": "Remote Tunnel tenant authentication and isolation",
-      "file": "TUNNEL_TENANT_ISOLATION.md"
+      "file": "TUNNEL_TENANT_ISOLATION.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel tenant authentication and isolation tunnel tenant isolation TUNNEL_TENANT_ISOLATION Remote tunnel"
     },
     {
       "id": "tunnel-runtime-security-management",
       "label": "Remote Tunnel runtime security management",
-      "file": "TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md"
+      "file": "TUNNEL_RUNTIME_SECURITY_MANAGEMENT.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel runtime security management tunnel runtime security management TUNNEL_RUNTIME_SECURITY_MANAGEMENT Remote tunnel"
     },
     {
       "id": "fleditor-remote-tcp-routing",
       "label": "FLEditor Remote TCP routing rules",
-      "file": "FLEDITOR_REMOTE_TCP_ROUTING.md"
+      "file": "FLEDITOR_REMOTE_TCP_ROUTING.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "FLEditor Remote TCP routing rules fleditor remote tcp routing FLEDITOR_REMOTE_TCP_ROUTING Toolchain & editor"
     },
     {
       "id": "fleditor-remote-tcp-runtime",
       "label": "FLEditor Remote TCP runtime peers",
-      "file": "REMOTE_TUNNEL_FLEDITOR_TCP_ROUTING.md"
+      "file": "REMOTE_TUNNEL_FLEDITOR_TCP_ROUTING.md",
+      "group": "Toolchain & editor",
+      "searchExtra": "FLEditor Remote TCP runtime peers fleditor remote tcp runtime REMOTE_TUNNEL_FLEDITOR_TCP_ROUTING Toolchain & editor"
     },
     {
       "id": "remote-tunnel-relay-operations",
       "label": "Remote Tunnel relay health, metrics and operations",
-      "file": "REMOTE_TUNNEL_RELAY_OPERATIONS.md"
+      "file": "REMOTE_TUNNEL_RELAY_OPERATIONS.md",
+      "group": "Remote tunnel",
+      "searchExtra": "Remote Tunnel relay health, metrics and operations remote tunnel relay operations REMOTE_TUNNEL_RELAY_OPERATIONS Remote tunnel"
     }
   ]
 }

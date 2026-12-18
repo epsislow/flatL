@@ -42,6 +42,54 @@ static int fprint_json_string(FILE *f, const char *s) {
     return fputc('"', f) == EOF ? -1 : 0;
 }
 
+static const char *section_group_title(const GenDocSection *sec) {
+    if (sec && sec->group[0]) {
+        return sec->group;
+    }
+    return "Reference";
+}
+
+static int emit_navigation(FILE *f, const GenDocIndex *idx) {
+    int i;
+    int in_group = 0;
+    char current_group[GEN_DOC_GROUP_MAX];
+
+    current_group[0] = '\0';
+    fputs(",\n    \"navigation\": [\n", f);
+    for (i = 0; i < idx->section_count; i++) {
+        const GenDocSection *sec = &idx->sections[i];
+        const char *group = section_group_title(sec);
+        if (!in_group || strcmp(group, current_group) != 0) {
+            if (in_group) {
+                fputs("\n        ]\n      }", f);
+                if (i < idx->section_count) {
+                    fputs(",", f);
+                }
+                fputs("\n", f);
+            }
+            fputs("      {\n        \"title\": ", f);
+            if (fprint_json_string(f, group) != 0) {
+                return -1;
+            }
+            fputs(",\n        \"items\": [\n", f);
+            strncpy(current_group, group, sizeof current_group);
+            current_group[sizeof current_group - 1] = '\0';
+            in_group = 1;
+        } else {
+            fputs(",\n", f);
+        }
+        fputs("          ", f);
+        if (fprint_json_string(f, sec->id) != 0) {
+            return -1;
+        }
+    }
+    if (in_group) {
+        fputs("\n        ]\n      }\n", f);
+    }
+    fputs("    ]", f);
+    return 0;
+}
+
 int gen_doc_emit_js(const char *out_path, const GenDocIndex *idx, char *err, size_t err_size) {
     FILE *f;
     time_t now;
@@ -117,6 +165,30 @@ int gen_doc_emit_js(const char *out_path, const GenDocIndex *idx, char *err, siz
             return -1;
         }
         fputs(",\n", f);
+        if (sec->group[0]) {
+            fprintf(f, "        \"group\": ");
+            if (fprint_json_string(f, sec->group) != 0) {
+                fclose(f);
+                return -1;
+            }
+            fputs(",\n", f);
+        }
+        if (sec->search_primary[0]) {
+            fprintf(f, "        \"searchPrimary\": ");
+            if (fprint_json_string(f, sec->search_primary) != 0) {
+                fclose(f);
+                return -1;
+            }
+            fputs(",\n", f);
+        }
+        if (sec->search_extra[0]) {
+            fprintf(f, "        \"searchExtra\": ");
+            if (fprint_json_string(f, sec->search_extra) != 0) {
+                fclose(f);
+                return -1;
+            }
+            fputs(",\n", f);
+        }
         fprintf(f, "        \"markdown\": ");
         if (fprint_json_string(f, sec->markdown ? sec->markdown : "") != 0) {
             fclose(f);
@@ -125,7 +197,12 @@ int gen_doc_emit_js(const char *out_path, const GenDocIndex *idx, char *err, siz
         fputs(i + 1 < idx->section_count ? "\n      },\n" : "\n      }\n", f);
     }
 
-    fputs("    ]\n  };\n", f);
+    fputs("    ]", f);
+    if (emit_navigation(f, idx) != 0) {
+        fclose(f);
+        return -1;
+    }
+    fputs("\n  };\n", f);
     fputs("})(typeof globalThis !== 'undefined' ? globalThis : this);\n", f);
 
     if (fclose(f) != 0) {

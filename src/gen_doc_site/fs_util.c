@@ -157,6 +157,7 @@ int gen_doc_copy_templates(const char *templates_dir, const char *out_dir, char 
     static const char *const files[] = {
         "index.html",
         "css/docs.css",
+        "js/doc-search.js",
         "js/doc-viewer.js",
     };
     size_t i;
