@@ -679,6 +679,51 @@ static int guard_sugar_operand_ok(const char *operand) {
     return 1;
 }
 
+static int fgir_copy_line_checked(const char *src, char *dst, size_t dst_sz, const char *path,
+                                  int line_no, char *err, size_t err_size) {
+    size_t n;
+
+    if (!src) {
+        snprintf(err, err_size, "%s:%d: internal: missing line text", path, line_no);
+        return -1;
+    }
+    n = strlen(src);
+    if (n >= dst_sz) {
+        snprintf(err, err_size, "%s:%d: line too long", path, line_no);
+        return -1;
+    }
+    memcpy(dst, src, n + 1);
+    return 0;
+}
+
+static int fgir_format_assign_line(char *dst, size_t dst_sz, const char *var, const char *rhs,
+                                   const char *path, int line_no, char *err, size_t err_size) {
+    size_t vn = strlen(var);
+    size_t rn = strlen(rhs);
+
+    if (vn + 3u + rn >= dst_sz) {
+        snprintf(err, err_size, "%s:%d: line too long", path, line_no);
+        return -1;
+    }
+    snprintf(dst, dst_sz, "%.*s = %.*s", (int)vn, var, (int)rn, rhs);
+    return 0;
+}
+
+static int fgir_format_guard_cmp_line(char *dst, size_t dst_sz, const char *left, const char *op,
+                                      const char *right, const char *path, int line_no, char *err,
+                                      size_t err_size) {
+    size_t ln = strlen(left);
+    size_t on = strlen(op);
+    size_t rn = strlen(right);
+
+    if (ln + 1u + on + 1u + rn >= dst_sz) {
+        snprintf(err, err_size, "%s:%d: guard expression too long", path, line_no);
+        return -1;
+    }
+    snprintf(dst, dst_sz, "%.*s %.*s %.*s", (int)ln, left, (int)on, op, (int)rn, right);
+    return 0;
+}
+
 /* Operand must be exactly module.fn(...), not .field after the call. */
 static int guard_operand_is_whole_native_call(const char *operand) {
     char buf[FGIR_MAX_LINE];
@@ -811,28 +856,45 @@ static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMo
     steps = 1 + (left_native ? 1 : 0) + (right_native ? 1 : 0);
     guard_idx = b->instr_count + steps;
     if (left_native) {
-        snprintf(assign_l, sizeof assign_l, "%s = %s", lvar, sp.left);
+        if (fgir_format_assign_line(assign_l, sizeof assign_l, lvar, sp.left, path, line_no, err,
+                                    err_size) != 0) {
+            return -1;
+        }
         if (fgir_block_push_instr(b, assign_l, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
                                   NULL) != 0) {
             snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
             return -1;
         }
-        snprintf(guard_left, sizeof guard_left, "%s", lvar);
-    } else {
-        snprintf(guard_left, sizeof guard_left, "%s", sp.left);
+        if (fgir_copy_line_checked(lvar, guard_left, sizeof guard_left, path, line_no, err,
+                                   err_size) != 0) {
+            return -1;
+        }
+    } else if (fgir_copy_line_checked(sp.left, guard_left, sizeof guard_left, path, line_no, err,
+                                      err_size) != 0) {
+        return -1;
     }
     if (right_native) {
-        snprintf(assign_r, sizeof assign_r, "%s = %s", rvar, sp.right);
+        if (fgir_format_assign_line(assign_r, sizeof assign_r, rvar, sp.right, path, line_no, err,
+                                    err_size) != 0) {
+            return -1;
+        }
         if (fgir_block_push_instr(b, assign_r, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
                                   NULL) != 0) {
             snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
             return -1;
         }
-        snprintf(guard_right, sizeof guard_right, "%s", rvar);
-    } else {
-        snprintf(guard_right, sizeof guard_right, "%s", sp.right);
+        if (fgir_copy_line_checked(rvar, guard_right, sizeof guard_right, path, line_no, err,
+                                   err_size) != 0) {
+            return -1;
+        }
+    } else if (fgir_copy_line_checked(sp.right, guard_right, sizeof guard_right, path, line_no,
+                                      err, err_size) != 0) {
+        return -1;
     }
-    snprintf(guard_line, sizeof guard_line, "%s %s %s", guard_left, sp.op, guard_right);
+    if (fgir_format_guard_cmp_line(guard_line, sizeof guard_line, guard_left, sp.op, guard_right,
+                                   path, line_no, err, err_size) != 0) {
+        return -1;
+    }
     if (fgir_block_push_instr(b, guard_line, FGIR_GUARD, FGIR_LINE_MOD_NONE, line_label, 0,
                               &gins) != 0) {
         snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
@@ -1631,7 +1693,11 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     char sugar_inner[FGIR_MAX_LINE];
                     FgirInstr *guard_ins = NULL;
 
-                    snprintf(sugar_inner, sizeof sugar_inner, "%s", work);
+                    if (fgir_copy_line_checked(work, sugar_inner, sizeof sugar_inner, path, line_no,
+                                               err, err_size) != 0) {
+                        fclose(f);
+                        return -1;
+                    }
                     if (emit_guard_native_operand_sugar(
                             b, sugar_inner, line_mod, line_label, &guard_sugar_serial, path,
                             line_no, err, err_size, &guard_ins) != 0) {

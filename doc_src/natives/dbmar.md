@@ -42,7 +42,7 @@ Local fixture (unchanged):
 
 ## API
 
-Same 15 functions as [dbsl](dbsl.md): `open`, `close`, `exec`, `prepare`, `bind`, `step`, `column`, `finalize`, `columnCount`, `columnName`, `columnNames`, `row`, `rowObj`, `affectedRows`, `lastInsertId`.
+Same surface as [dbsl](dbsl.md), including `binds(stmt, values)` for bulk parameter binding, plus the 15 core functions: `open`, `close`, `exec`, `prepare`, `bind`, `step`, `column`, `finalize`, `columnCount`, `columnName`, `columnNames`, `row`, `rowObj`, `affectedRows`, `lastInsertId`.
 
 - `bind` indices are **one-based**; `column` / `columnName` are **zero-based**.
 - `row` / `rowObj` perform an internal `step`; **`null` at EOF**.

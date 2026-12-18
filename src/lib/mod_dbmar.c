@@ -3,6 +3,7 @@
 #include "flat_native_util.h"
 #include "flat_number.h"
 #include "flat_dbmar_runtime.h"
+#include "flat_value.h"
 #include <stdio.h>
 #include <string.h>
 static int dbmar_fail(FlatNativeCtx *ctx,const char *reason) { if(ctx&&ctx->io_status)*ctx->io_status=FLAT_IO_ERR; if(ctx&&reason)snprintf(ctx->panic_detail,sizeof(ctx->panic_detail),"%s",reason); return -1; }
@@ -108,6 +109,64 @@ int flat_native_dbmar_bind(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
+
+static int dbmar_parse_stmt_list(FlatNativeCtx *ctx, uint32_t *stmt, FlatValue *list_out) {
+    char a[128];
+    char b[FGIR_MAX_LINE];
+
+    if (dbmar_split_two(ctx->inner, a, sizeof a, b, sizeof b) != 0) {
+        return -1;
+    }
+    if (dbmar_parse_uint(ctx, a, stmt) != 0) {
+        return -1;
+    }
+    if (flat_native_parse_expr(ctx, b, list_out) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int flat_native_dbmar_binds(FlatNativeCtx *ctx) {
+    uint32_t stmt;
+    FlatValue list_v;
+    int len;
+    int i;
+    int rc;
+
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->coll) {
+        return dbmar_fail(ctx, "dbmar.context");
+    }
+    if (dbmar_parse_stmt_list(ctx, &stmt, &list_v) != 0) {
+        return dbmar_fail(ctx, "dbmar.binds.args");
+    }
+    if (list_v.tag != VAL_LIST) {
+        flat_native_parse_rhs_release(ctx, &list_v);
+        return dbmar_fail(ctx, "dbmar.binds.type");
+    }
+    if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) != 0) {
+        flat_native_parse_rhs_release(ctx, &list_v);
+        return dbmar_fail(ctx, "dbmar.binds.list");
+    }
+    for (i = 0; i < len; i++) {
+        FlatValue elem;
+
+        if (flat_list_get(ctx->coll, list_v.u.coll_id, i, &elem) != 0) {
+            flat_native_parse_rhs_release(ctx, &list_v);
+            return dbmar_fail(ctx, "dbmar.binds.list");
+        }
+        rc = flat_dbmar_bind(ctx->dbmar, stmt, i + 1, &elem, ctx->pool, ctx->panic_detail,
+                             sizeof ctx->panic_detail);
+        if (rc) {
+            flat_native_parse_rhs_release(ctx, &list_v);
+            dbmar_capture_runtime_error(ctx);
+            return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbmar.binds.failed");
+        }
+    }
+    flat_native_parse_rhs_release(ctx, &list_v);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_dbmar_step(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;

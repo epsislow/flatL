@@ -3,6 +3,7 @@
 #include "flat_native_util.h"
 #include "flat_number.h"
 #include "flat_dbsl_runtime.h"
+#include "flat_value.h"
 #include <stdio.h>
 #include <string.h>
 static int dbsl_fail(FlatNativeCtx *ctx,const char *reason) { if(ctx&&ctx->io_status)*ctx->io_status=FLAT_IO_ERR; if(ctx&&reason)snprintf(ctx->panic_detail,sizeof(ctx->panic_detail),"%s",reason); return -1; }
@@ -146,6 +147,64 @@ int flat_native_dbsl_bind(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
+
+static int dbsl_parse_stmt_list(FlatNativeCtx *ctx, uint32_t *stmt, FlatValue *list_out) {
+    char a[128];
+    char b[FGIR_MAX_LINE];
+
+    if (dbsl_split_two(ctx->inner, a, sizeof a, b, sizeof b) != 0) {
+        return -1;
+    }
+    if (dbsl_parse_uint(ctx, a, stmt) != 0) {
+        return -1;
+    }
+    if (flat_native_parse_expr(ctx, b, list_out) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int flat_native_dbsl_binds(FlatNativeCtx *ctx) {
+    uint32_t stmt;
+    FlatValue list_v;
+    int len;
+    int i;
+    int rc;
+
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbsl || !ctx->coll) {
+        return dbsl_fail(ctx, "dbsl.context");
+    }
+    if (dbsl_parse_stmt_list(ctx, &stmt, &list_v) != 0) {
+        return dbsl_fail(ctx, "dbsl.binds.args");
+    }
+    if (list_v.tag != VAL_LIST) {
+        flat_native_parse_rhs_release(ctx, &list_v);
+        return dbsl_fail(ctx, "dbsl.binds.type");
+    }
+    if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) != 0) {
+        flat_native_parse_rhs_release(ctx, &list_v);
+        return dbsl_fail(ctx, "dbsl.binds.list");
+    }
+    for (i = 0; i < len; i++) {
+        FlatValue elem;
+
+        if (flat_list_get(ctx->coll, list_v.u.coll_id, i, &elem) != 0) {
+            flat_native_parse_rhs_release(ctx, &list_v);
+            return dbsl_fail(ctx, "dbsl.binds.list");
+        }
+        rc = flat_dbsl_bind(ctx->dbsl, stmt, i + 1, &elem, ctx->pool, ctx->panic_detail,
+                            sizeof ctx->panic_detail);
+        if (rc) {
+            flat_native_parse_rhs_release(ctx, &list_v);
+            dbsl_capture_sqlite_error(ctx, dbsl_db_for_statement(ctx, stmt), ctx->panic_detail);
+            return dbsl_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbsl.binds.failed");
+        }
+    }
+    flat_native_parse_rhs_release(ctx, &list_v);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_dbsl_step(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;

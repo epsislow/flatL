@@ -633,6 +633,7 @@ help:
 	@echo "  make test-remote-tunnel-wasm       run_tests remote_tunnel_wasm integ_nat suite (WASM + Node 22+, relay binary)"
 	@echo "  make test-dbmar-mariadb            Docker MariaDB 3307 + run_tests dbmar_mariadb (needs flvm dbmar=1)"
 	@echo "  make test-dbmar-mysql              Docker MySQL 3308 + run_tests dbmar_mysql (needs flvm dbmar=1)"
+	@echo "    DBMAR_SKIP_BUILD=1 / DBMAR_SKIP_COMPOSE=1 — skip rebuild or docker compose step"
 	@echo ""
 	@echo "Note: if sources unchanged, make skips that compile step (no line)."
 	@echo "      Failed steps print FAIL (or the compiler error) — use V=1 for full cmds."
@@ -960,24 +961,48 @@ test-remote-tunnel-wasm: all fleditor-wasm
 
 DBMAR_MARIADB_DSN ?= mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4
 DBMAR_MYSQL_DSN ?= mysql://flatl:flatl@127.0.0.1:3308/flatl_test?charset=utf8mb4
+# DBMAR_SKIP_COMPOSE=1 — fixtures already running (e.g. compose started via sudo).
+# DBMAR_SKIP_BUILD=1 — flvm/flc already built with dbmar=1 (faster re-runs).
+DBMAR_SKIP_COMPOSE ?= 0
+DBMAR_SKIP_BUILD ?= 0
 
 test-dbmar-mariadb: $(BINDIR)/run_tests$(EXEEXT)
-	@$(MAKE) flvm dbmar=1 flc dbmar=1
+	@if [ "$(DBMAR_SKIP_BUILD)" != "1" ]; then $(MAKE) flvm dbmar=1 flc dbmar=1; fi
 	@$(call announce,test-dbmar-mariadb: compose up + suite=dbmar_mariadb)
-	docker compose -f test/dbmar/docker-compose-mariadb.yml up -d
+	@if [ "$(DBMAR_SKIP_COMPOSE)" != "1" ]; then \
+		command -v docker >/dev/null 2>&1 || { echo 'dbmar tests: docker not found in PATH' >&2; exit 127; }; \
+		docker info >/dev/null 2>&1 || { \
+			echo 'dbmar tests: cannot access Docker (often Permission denied on /var/run/docker.sock).' >&2; \
+			echo '  Fix: sudo usermod -aG docker $$USER  then log out/in (or: newgrp docker)' >&2; \
+			echo '  Or start fixtures yourself, then: make test-dbmar-mariadb DBMAR_SKIP_COMPOSE=1' >&2; \
+			echo '  See test/dbmar/README.md' >&2; \
+			exit 1; \
+		}; \
+		docker compose -f test/dbmar/docker-compose-mariadb.yml up -d; \
+	fi
 	FLAT_DBMAR_DSN='$(DBMAR_MARIADB_DSN)' ./$(BINDIR)/run_tests$(EXEEXT) dbmar_mariadb -e -v
 	@$(call done_msg,test-dbmar-mariadb)
 
 test-dbmar-mysql: $(BINDIR)/run_tests$(EXEEXT)
-	@$(MAKE) flvm dbmar=1 flc dbmar=1
+	@if [ "$(DBMAR_SKIP_BUILD)" != "1" ]; then $(MAKE) flvm dbmar=1 flc dbmar=1; fi
 	@$(call announce,test-dbmar-mysql: compose up + suite=dbmar_mysql)
-	docker compose -f test/dbmar/docker-compose-mysql.yml up -d
-	@echo 'Waiting for MySQL on 127.0.0.1:3308 (up to ~60s)...'
-	@i=0; while [ $$i -lt 30 ]; do \
-	  docker compose -f test/dbmar/docker-compose-mysql.yml exec -T mysql \
-	    mysqladmin ping -h 127.0.0.1 -uflatl -pflatl --silent 2>/dev/null && break; \
-	  i=$$((i + 1)); sleep 2; \
-	done
+	@if [ "$(DBMAR_SKIP_COMPOSE)" != "1" ]; then \
+		command -v docker >/dev/null 2>&1 || { echo 'dbmar tests: docker not found in PATH' >&2; exit 127; }; \
+		docker info >/dev/null 2>&1 || { \
+			echo 'dbmar tests: cannot access Docker (often Permission denied on /var/run/docker.sock).' >&2; \
+			echo '  Fix: sudo usermod -aG docker $$USER  then log out/in (or: newgrp docker)' >&2; \
+			echo '  Or start fixtures yourself, then: make test-dbmar-mysql DBMAR_SKIP_COMPOSE=1' >&2; \
+			echo '  See test/dbmar/README.md' >&2; \
+			exit 1; \
+		}; \
+		docker compose -f test/dbmar/docker-compose-mysql.yml up -d; \
+		echo 'Waiting for MySQL on 127.0.0.1:3308 (up to ~60s)...'; \
+		i=0; while [ $$i -lt 30 ]; do \
+		  docker compose -f test/dbmar/docker-compose-mysql.yml exec -T mysql \
+		    mysqladmin ping -h 127.0.0.1 -uflatl -pflatl --silent 2>/dev/null && break; \
+		  i=$$((i + 1)); sleep 2; \
+		done; \
+	fi
 	FLAT_DBMAR_DSN='$(DBMAR_MYSQL_DSN)' ./$(BINDIR)/run_tests$(EXEEXT) dbmar_mysql -e -v
 	@$(call done_msg,test-dbmar-mysql)
 

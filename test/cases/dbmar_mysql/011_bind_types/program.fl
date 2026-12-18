@@ -6,7 +6,7 @@ use native dbmar
   dbmar.open(dsn) -> db
 
   dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_bind_types')
-  dbmar.exec(db, 'CREATE TABLE dbmar_bind_types (i INT, r DOUBLE, yes INT, no INT, txt VARCHAR(64), empty VARCHAR(8), n VARCHAR(8))')
+  dbmar.exec(db, 'CREATE TABLE dbmar_bind_types (i INT, r DOUBLE, flag_yes INT, flag_no INT, txt VARCHAR(64), empty_txt VARCHAR(8), n VARCHAR(8))')
 
   s = dbmar.prepare(db, 'INSERT INTO dbmar_bind_types VALUES (?, ?, ?, ?, ?, ?, ?)')
   dbmar.bind(s, 1, 42)
@@ -19,7 +19,7 @@ use native dbmar
   row = dbmar.step(s)
   dbmar.finalize(s)
 
-  q = dbmar.prepare(db, 'SELECT i, r, yes, no, txt, length(empty), n IS NULL FROM dbmar_bind_types')
+  q = dbmar.prepare(db, 'SELECT i, r, flag_yes, flag_no, txt, length(empty_txt), n IS NULL FROM dbmar_bind_types')
   row = dbmar.step(q)
   i = dbmar.column(q, 0)
   r = dbmar.column(q, 1)

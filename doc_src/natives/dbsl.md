@@ -17,6 +17,7 @@ use native dbsl
 | `dbsl.exec` | `dbsl.exec(db, sql)` | BOOL | Execute SQL without returning rows; accepts multiple statements. |
 | `dbsl.prepare` | `dbsl.prepare(db, sql)` | NUMBER (statement handle) | Compile one SQL statement for binding and/or row iteration. |
 | `dbsl.bind` | `dbsl.bind(stmt, index, value)` | BOOL | Bind a FlatL value to a one-based SQL parameter index. |
+| `dbsl.binds` | `dbsl.binds(stmt, values)` | BOOL | Bind each LIST element to parameters `1..n` (same rules as repeated `bind`). |
 | `dbsl.step` | `dbsl.step(stmt)` | BOOL | Advance a statement; `true` means a row is available, `false` means completion. |
 | `dbsl.column` | `dbsl.column(stmt, index)` | FlatL value | Read a column from the current row using a zero-based index. |
 | `dbsl.finalize` | `dbsl.finalize(stmt)` | BOOL | Release a prepared statement. |
@@ -153,6 +154,17 @@ dbsl.bind(stmt, 2, true)
 dbsl.step(stmt)
 dbsl.finalize(stmt)
 dbsl.close(db)
+```
+
+### `dbsl.binds(stmt, values)`
+
+Binds every element of a LIST to consecutive one-based parameter indexes (`1` → first element, `2` → second, and so on). Returns `true` on success. Each element follows the same type rules as `dbsl.bind`. If binding stops halfway through the list because of a type or index error, earlier parameters on that statement remain bound until you re-`prepare` or execute the statement.
+
+Errors: `dbsl.binds.args`, `dbsl.binds.type` (second argument is not a LIST), `dbsl.binds.list`, `dbsl.binds.failed` (same underlying causes as `dbsl.bind`).
+
+```flatl
+params = [42, 12.75, true, false, "O'Brien", '', null]
+dbsl.binds(stmt, params)
 ```
 
 ### `dbsl.step(stmt)`

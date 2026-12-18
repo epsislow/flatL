@@ -22,6 +22,21 @@ make test-dbmar-mysql
 
 Override DSN: `make test-dbmar-mariadb DBMAR_MARIADB_DSN='mariadb://…'`.
 
+Skip steps when iterating:
+
+```bash
+make test-dbmar-mysql DBMAR_SKIP_BUILD=1 DBMAR_SKIP_COMPOSE=1
+```
+
+(`DBMAR_SKIP_BUILD=1` assumes `bin/flvm` / `bin/flc` were already built with `dbmar=1`.)
+
+**Docker permission denied:** your user must read `/var/run/docker.sock` (Linux/WSL: `sudo usermod -aG docker $USER`, then a new login shell). If you start compose with `sudo`, skip the Make step that calls Docker:
+
+```bash
+sudo docker compose -f test/dbmar/docker-compose-mariadb.yml up -d
+make test-dbmar-mariadb DBMAR_SKIP_COMPOSE=1
+```
+
 ## MySQL 8 (port 3308)
 
 MariaDB (3307) and MySQL (3308) can run **at the same time** — different compose files, different ports.
