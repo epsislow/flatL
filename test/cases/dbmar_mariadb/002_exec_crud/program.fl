@@ -1,0 +1,38 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_crud002')
+  dbmar.exec(db, 'CREATE TABLE dbmar_crud002 (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(64) NOT NULL, email VARCHAR(128) UNIQUE, age INT DEFAULT 18)')
+
+  dbmar.exec(db, "INSERT INTO dbmar_crud002 (name, email, age) VALUES ('Ada', 'ada-crud002@test', 36)")
+  dbmar.exec(db, "INSERT INTO dbmar_crud002 (name, email) VALUES ('Lin', 'lin-crud002@test')")
+
+  q = dbmar.prepare(db, 'SELECT COUNT(*) FROM dbmar_crud002')
+  row = dbmar.step(q)
+  count = dbmar.column(q, 0)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, "UPDATE dbmar_crud002 SET age = 37 WHERE name = 'Ada'")
+  q = dbmar.prepare(db, "SELECT age FROM dbmar_crud002 WHERE name = 'Ada'")
+  row = dbmar.step(q)
+  age = dbmar.column(q, 0)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, "DELETE FROM dbmar_crud002 WHERE name = 'Lin'")
+  q = dbmar.prepare(db, 'SELECT COUNT(*) FROM dbmar_crud002')
+  row = dbmar.step(q)
+  remaining = dbmar.column(q, 0)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_crud002')
+  dbmar.close(db)
+
+  io.outln(count)
+  io.outln(age)
+  io.outln(remaining)
+  io.outln('dbmar-exec-crud-ok')
+  OK

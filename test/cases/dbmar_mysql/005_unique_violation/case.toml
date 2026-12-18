@@ -1,0 +1,10 @@
+suite = "dbmar_mysql"
+id = 5
+desc = "UNIQUE violation surfaces as unhandled SQL panic"
+kind = "pipeline"
+mods = "dbmar"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stdout_contains = "unhandled PANIC"

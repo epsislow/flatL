@@ -1,0 +1,11 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_uniq005')
+  dbmar.exec(db, 'CREATE TABLE dbmar_uniq005 (value VARCHAR(32) UNIQUE NOT NULL)')
+  dbmar.exec(db, "INSERT INTO dbmar_uniq005 VALUES ('same')")
+  dbmar.exec(db, "INSERT INTO dbmar_uniq005 VALUES ('same')")
+  OK

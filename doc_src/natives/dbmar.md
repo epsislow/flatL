@@ -21,7 +21,24 @@ Build: `make flvm dbmar=1` (default `dbmar=0`; bundled connector with `dbmar_com
 
 Filesystem paths, `:memory:`, and project paths are rejected (`dbmar.open.dsn`).
 
-Docker fixtures on `127.0.0.1` use **plain TCP** (no TLS on the server). `dbmar.open` turns off TLS enforcement by default so Connector/C does not require SSL when the listener is plaintext.
+Without TLS query parameters, `dbmar.open` does **not** require SSL (suitable for local Docker on plain TCP). For production servers that require encryption, add query parameters:
+
+| Parameter | Example | Effect |
+|-----------|---------|--------|
+| `ssl` or `tls` | `ssl=true` | `MYSQL_OPT_SSL_ENFORCE` — connection must use TLS (`true` / `1` / `yes` / `on`; `false` forces plaintext). |
+| `ssl-verify` | `ssl-verify=true` | Verify server certificate (needs a trusted `ssl-ca` when enabled). |
+| `ssl-ca` | `ssl-ca=/etc/ssl/certs/ca.pem` | PEM trust anchor for the server cert. |
+| `ssl-cert` | `ssl-cert=/path/client.pem` | Client certificate (optional mTLS). |
+| `ssl-key` | `ssl-key=/path/client-key.pem` | Client private key. |
+| `charset` | `charset=utf8mb4` | `MYSQL_SET_CHARSET_NAME` (default `utf8mb4`). |
+
+Example (TLS required, custom CA):
+
+`mariadb://app:secret@db.example.com:3306/app?ssl=true&ssl-ca=/etc/ssl/mariadb-ca.pem`
+
+Local fixture (unchanged):
+
+`mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4`
 
 ## API
 

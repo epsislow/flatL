@@ -1,0 +1,7 @@
+use native env
+use native dbmar
+
+#main
+  ~ dbmar.open('/not/a/uri') -> db
+    io.outln('dbmar-open-invalid-dsn-ok')
+  OK

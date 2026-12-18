@@ -1,0 +1,52 @@
+use native env
+use native dbmar
+use native list
+use native obj
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_meta004')
+  dbmar.exec(db, 'CREATE TABLE dbmar_meta004 (id INT, name VARCHAR(64))')
+  dbmar.exec(db, "INSERT INTO dbmar_meta004 VALUES (1, 'Ada'), (2, 'Bob')")
+
+  q = dbmar.prepare(db, 'SELECT id AS id, id AS id, name FROM dbmar_meta004 WHERE id = 2')
+  dbmar.columnCount(q) -> ncol
+  io.outln(ncol)
+  dbmar.columnName(q, 2) -> cname
+  io.outln(cname)
+
+  dbmar.columnNames(q) -> names
+  list.len(names) -> nlen
+  io.outln(nlen)
+  list.get(names, 0) -> n0
+  list.get(names, 1) -> n1
+  io.outln(n0)
+  io.outln(n1)
+
+  dbmar.row(q) -> cells
+  list.len(cells) -> clen
+  list.get(cells, 0) -> v0
+  list.get(cells, 2) -> v2
+  io.outln(clen)
+  io.outln(v0)
+  io.outln(v2)
+  dbmar.finalize(q)
+
+  q2 = dbmar.prepare(db, 'SELECT id AS id, id AS id, name FROM dbmar_meta004 WHERE id = 2')
+  dbmar.rowObj(q2) -> row
+  obj.get(row, 'name') -> uname
+  obj.get(row, 'id') -> last_id
+  io.outln(uname)
+  io.outln(last_id)
+
+  miss = dbmar.row(q2)
+  io.outln(miss)
+
+  dbmar.finalize(q)
+  dbmar.finalize(q2)
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_meta004')
+  dbmar.close(db)
+  io.outln('dbmar-row-metadata-ok')
+  OK

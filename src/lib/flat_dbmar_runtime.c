@@ -149,7 +149,124 @@ typedef struct FlatDbmarDsnParts {
     char passwd[128];
     char db[128];
     unsigned int port;
+    char charset[32];
+    my_bool ssl_enforce;
+    my_bool ssl_verify;
+    char ssl_ca[512];
+    char ssl_cert[512];
+    char ssl_key[512];
 } FlatDbmarDsnParts;
+
+static int flat_dbmar_char_ieq(char a, char b) {
+    if (a >= 'A' && a <= 'Z') {
+        a = (char)(a + ('a' - 'A'));
+    }
+    if (b >= 'A' && b <= 'Z') {
+        b = (char)(b + ('a' - 'A'));
+    }
+    return a == b;
+}
+
+static int flat_dbmar_key_match(const char *key, size_t key_len, const char *name) {
+    size_t n = strlen(name);
+    if (key_len != n) {
+        return 0;
+    }
+    while (n--) {
+        char k = key[n];
+        char c = name[n];
+        if (k == '_') {
+            k = '-';
+        }
+        if (!flat_dbmar_char_ieq(k, c)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int flat_dbmar_truthy(const char *v, size_t n) {
+    if (n == 4 && flat_dbmar_key_match(v, 4, "true")) {
+        return 1;
+    }
+    if (n == 3 && flat_dbmar_key_match(v, 3, "yes")) {
+        return 1;
+    }
+    if (n == 2 && flat_dbmar_key_match(v, 2, "on")) {
+        return 1;
+    }
+    return n == 1 && v[0] == '1';
+}
+
+static const char *flat_dbmar_dsn_query(const char *dsn) {
+    const char *p;
+    if (strncmp(dsn, "mariadb://", 10) == 0) {
+        p = dsn + 10;
+    } else if (strncmp(dsn, "mysql://", 8) == 0) {
+        p = dsn + 8;
+    } else {
+        return NULL;
+    }
+    p = strchr(p, '?');
+    return p ? p + 1 : NULL;
+}
+
+static void flat_dbmar_parse_dsn_query(const char *dsn, FlatDbmarDsnParts *out) {
+    const char *query;
+    const char *seg;
+    const char *amp;
+    if (!dsn || !out) {
+        return;
+    }
+    snprintf(out->charset, sizeof(out->charset), "utf8mb4");
+    query = flat_dbmar_dsn_query(dsn);
+    if (!query || !query[0]) {
+        return;
+    }
+    seg = query;
+    while (seg && seg[0]) {
+        const char *eq = strchr(seg, '=');
+        amp = strchr(seg, '&');
+        if (eq && (!amp || eq < amp)) {
+            const char *key = seg;
+            size_t key_len = (size_t)(eq - key);
+            const char *val = eq + 1;
+            size_t val_len = amp ? (size_t)(amp - val) : strlen(val);
+            if (flat_dbmar_key_match(key, key_len, "ssl") || flat_dbmar_key_match(key, key_len, "tls")) {
+                if (flat_dbmar_truthy(val, val_len)) {
+                    out->ssl_enforce = 1;
+                } else {
+                    out->ssl_enforce = 0;
+                }
+            } else if (flat_dbmar_key_match(key, key_len, "ssl-verify")) {
+                out->ssl_verify = flat_dbmar_truthy(val, val_len) ? 1 : 0;
+            } else if (flat_dbmar_key_match(key, key_len, "ssl-ca")) {
+                if (val_len > 0 && val_len < sizeof(out->ssl_ca)) {
+                    memcpy(out->ssl_ca, val, val_len);
+                    out->ssl_ca[val_len] = 0;
+                }
+            } else if (flat_dbmar_key_match(key, key_len, "ssl-cert")) {
+                if (val_len > 0 && val_len < sizeof(out->ssl_cert)) {
+                    memcpy(out->ssl_cert, val, val_len);
+                    out->ssl_cert[val_len] = 0;
+                }
+            } else if (flat_dbmar_key_match(key, key_len, "ssl-key")) {
+                if (val_len > 0 && val_len < sizeof(out->ssl_key)) {
+                    memcpy(out->ssl_key, val, val_len);
+                    out->ssl_key[val_len] = 0;
+                }
+            } else if (flat_dbmar_key_match(key, key_len, "charset")) {
+                if (val_len > 0 && val_len < sizeof(out->charset)) {
+                    memcpy(out->charset, val, val_len);
+                    out->charset[val_len] = 0;
+                }
+            }
+            seg = amp ? amp + 1 : NULL;
+        } else {
+            seg = amp ? amp + 1 : NULL;
+        }
+    }
+}
 
 static int flat_dbmar_parse_dsn(const char *dsn, FlatDbmarDsnParts *out) {
     const char *p;
@@ -253,6 +370,7 @@ static int flat_dbmar_parse_dsn(const char *dsn, FlatDbmarDsnParts *out) {
     }
     memcpy(out->db, p, n);
     out->db[n] = 0;
+    flat_dbmar_parse_dsn_query(dsn, out);
     return 0;
 }
 
@@ -323,12 +441,20 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
         return -1;
     }
     {
-        my_bool ssl_enforce = 0;
-        my_bool ssl_verify = 0;
-        mysql_options(mysql, MYSQL_SET_CHARSET_NAME, "utf8mb4");
-        /* Bundled Connector/C + OpenSSL may default to requiring TLS; local Docker MariaDB uses plain TCP. */
-        mysql_options(mysql, MYSQL_OPT_SSL_ENFORCE, &ssl_enforce);
-        mysql_options(mysql, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &ssl_verify);
+        /* Default: no TLS enforcement (Docker/local plaintext). DSN ?ssl=true enforces TLS. */
+        mysql_options(mysql, MYSQL_SET_CHARSET_NAME,
+                      parts.charset[0] ? parts.charset : "utf8mb4");
+        mysql_options(mysql, MYSQL_OPT_SSL_ENFORCE, &parts.ssl_enforce);
+        mysql_options(mysql, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &parts.ssl_verify);
+        if (parts.ssl_ca[0]) {
+            mysql_options(mysql, MYSQL_OPT_SSL_CA, parts.ssl_ca);
+        }
+        if (parts.ssl_cert[0]) {
+            mysql_options(mysql, MYSQL_OPT_SSL_CERT, parts.ssl_cert);
+        }
+        if (parts.ssl_key[0]) {
+            mysql_options(mysql, MYSQL_OPT_SSL_KEY, parts.ssl_key);
+        }
     }
     if (!mysql_real_connect(mysql, parts.host, parts.user[0] ? parts.user : NULL,
                             parts.passwd[0] ? parts.passwd : NULL, parts.db, parts.port, NULL, 0)) {

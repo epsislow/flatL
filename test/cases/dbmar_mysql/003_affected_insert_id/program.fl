@@ -1,0 +1,37 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_ai003')
+  dbmar.exec(db, 'CREATE TABLE dbmar_ai003 (id INT PRIMARY KEY AUTO_INCREMENT, n VARCHAR(32))')
+
+  dbmar.exec(db, "INSERT INTO dbmar_ai003 (n) VALUES ('first')")
+  dbmar.affectedRows(db) -> ar1
+  dbmar.lastInsertId(db) -> id1
+  io.outln(ar1)
+  io.outln(id1)
+
+  dbmar.exec(db, 'START TRANSACTION')
+  dbmar.exec(db, "INSERT INTO dbmar_ai003 (n) VALUES ('txn')")
+  dbmar.affectedRows(db) -> ar2
+  dbmar.lastInsertId(db) -> id2
+  dbmar.exec(db, 'COMMIT')
+  io.outln(ar2)
+  io.outln(id2)
+
+  ins = dbmar.prepare(db, 'INSERT INTO dbmar_ai003 (n) VALUES (?)')
+  dbmar.bind(ins, 1, 'prep')
+  done = dbmar.step(ins)
+  dbmar.affectedRows(db) -> ar3
+  dbmar.lastInsertId(db) -> id3
+  dbmar.finalize(ins)
+  io.outln(ar3)
+  io.outln(id3)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS dbmar_ai003')
+  dbmar.close(db)
+  io.outln('dbmar-affected-insert-ok')
+  OK

@@ -11,6 +11,8 @@ make flvm dbmar=1 flc dbmar=1
 bin/run_tests dbmar_mariadb
 ```
 
+Suite **`dbmar_mariadb`** / **`dbmar_mysql`**: connect/ping, CRUD, `affectedRows`/`lastInsertId`, row metadata (`row`/`rowObj`), UNIQUE error, invalid DSN (`dbmar.open.dsn`).
+
 ## MySQL 8 (port 3308)
 
 ```bash
