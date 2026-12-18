@@ -1,0 +1,17 @@
+use native math with m
+
+-- Dynamic guard text for while: build a STRING condition, then re-evaluate each next.
+#main
+  i = 0
+  limit = 3
+  prefix = 'i < '
+  suffix = str.from_num(limit, 0)
+  cond = str.concat(prefix, suffix)
+  while(cond, '#step')
+  io.outln('guard-while-dynamic-ok')
+  OK
+
+#step
+  io.outln(i)
+  m.calc('i + 1') -> i
+  next

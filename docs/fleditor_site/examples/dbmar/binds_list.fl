@@ -1,0 +1,26 @@
+use native dbmar
+
+-- Native flvm only — dbmar.binds(stmt, LIST) for parameters 1..n (MariaDB :3307).
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_binds_list')
+  dbmar.exec(db, 'CREATE TABLE fleditor_dbmar_binds_list (i INT, title VARCHAR(64))')
+
+  s = dbmar.prepare(db, 'INSERT INTO fleditor_dbmar_binds_list VALUES (?, ?)')
+  dbmar.binds(s, [7, 'from binds'])
+  dbmar.step(s)
+  dbmar.finalize(s)
+
+  q = dbmar.prepare(db, 'SELECT title FROM fleditor_dbmar_binds_list WHERE i = ?')
+  dbmar.binds(q, [7])
+  row = dbmar.step(q)
+  title = dbmar.column(q, 0)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_binds_list')
+  dbmar.close(db)
+
+  io.outln(title)
+  io.outln('fleditor-dbmar-binds-ok')
+  OK

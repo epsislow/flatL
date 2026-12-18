@@ -1,0 +1,41 @@
+use native dbmar
+use native list
+use native obj
+
+-- Native flvm only — columnCount/names, row LIST, rowObj last-wins on duplicate AS.
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_meta')
+  dbmar.exec(db, 'CREATE TABLE fleditor_dbmar_meta (id INT, name VARCHAR(64))')
+  dbmar.exec(db, "INSERT INTO fleditor_dbmar_meta VALUES (1, 'Ada'), (2, 'Bob')")
+
+  q = dbmar.prepare(db, 'SELECT id AS id, id AS id, name FROM fleditor_dbmar_meta WHERE id = 2')
+  dbmar.columnCount(q) -> ncol
+  io.outln(ncol)
+  dbmar.columnName(q, 2) -> cname
+  io.outln(cname)
+
+  dbmar.columnNames(q) -> names
+  list.get(names, 1) -> dup_name
+  io.outln(dup_name)
+
+  dbmar.row(q) -> cells
+  list.get(cells, 2) -> nm
+  io.outln(nm)
+  dbmar.finalize(q)
+
+  q2 = dbmar.prepare(db, 'SELECT id AS id, id AS id, name FROM fleditor_dbmar_meta WHERE id = 2')
+  dbmar.rowObj(q2) -> row
+  obj.get(row, 'name') -> uname
+  obj.get(row, 'id') -> last_id
+  io.outln(uname)
+  io.outln(last_id)
+  miss = dbmar.row(q2)
+  io.outln(miss)
+  dbmar.finalize(q2)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_meta')
+  dbmar.close(db)
+  io.outln('fleditor-dbmar-row-metadata-ok')
+  OK

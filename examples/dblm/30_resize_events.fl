@@ -33,7 +33,8 @@ use native dblm
   OK
 
 #onResize(event)
-  io.outln('event: ', event.status, ' id=', event.resizeId,
-           ' mode=', event.mode, ' old=', event.oldMapSize,
-           ' new=', event.newMapSize, ' error=', event.errMsg)
+  io.outln(event.status)
+  io.outln(event.resizeId)
+  io.outln(event.oldMapSize)
+  io.outln(event.newMapSize)
   OK

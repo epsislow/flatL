@@ -1,0 +1,15 @@
+use native re
+use native list
+
+-- re.find captures digit runs; list index 0 is full match, 1 is first group.
+#main
+  re.find('(\d+)', 'SKU-42-qty-7') -> hit
+  list.len(hit) -> parts
+  list.get(hit, 0) -> full
+  list.get(hit, 1) -> first_num
+  io.outln(parts)
+  io.outln(full)
+  io.outln(first_num)
+  re.test('^SKU-', 'SKU-42-qty-7') == true
+  io.outln('re-find-fields-ok')
+  OK

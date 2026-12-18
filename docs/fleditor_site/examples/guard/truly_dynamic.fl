@@ -1,0 +1,13 @@
+-- guard.truly evaluates comparison text against current slots (no #or branch).
+#main
+  code = '42'
+  probe = '99'
+  expr = str.concat('code == "', probe, '"')
+  guard.truly(expr) -> nope
+  probe = '42'
+  expr = str.concat('code == "', probe, '"')
+  guard.truly(expr) -> yep
+  io.outln(nope)
+  io.outln(yep)
+  io.outln('guard-truly-dynamic-ok')
+  OK

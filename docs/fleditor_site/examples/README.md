@@ -10,6 +10,10 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `io_inln.fl` | `io.inln` prompt (modal stdin) |
 | `use/main.fl` + `use/lib/helper.fl` | Multi-file `use "…" as #Prefix` |
 | `native_list.fl` | `use native list` (static-linked in WASM) |
+| `guard/while_dynamic.fl` | `while` with a runtime-built guard text STRING |
+| `guard/truly_dynamic.fl` | `guard.truly` on concatenated comparison text |
+| `enc/base64_roundtrip.fl` | `use native enc` — base64 encode/decode |
+| `re/find_fields.fl` | `use native re` — `re.find` capture groups as LIST |
 | `dbsl/memory_crud.fl` | SQLite in-memory database in browser WASM; prepared insert/query and explicit statement cleanup |
 | `dbsl/project_database.fl` | File-backed SQLite database stored as an explicit FLEditor project asset in IndexedDB and preserved between Runs |
 | `dbsl/bind_while_tasks.fl` | `binds` insert + `bind` on SELECT; `rowObj` + `while` print open tasks (`:memory:`) |
@@ -99,6 +103,7 @@ The `dbmar/` samples are teaching copies with literal DSN strings. They require 
 ### DBLM / LMDB example
 
 | `dblm/21_practical_workflow.fl` + `dblm/products.jsonl` | End-to-end DBLM workflow: import JSONL, build READY indexes, execute a nested AND/OR query, save `EXPLAIN ANALYZE`, and demonstrate bulk delete, clear and reset |
+| `dblm/22_map_size_options.fl` … `dblm/31_wait_resize.fl` | map size, query budgets, rebuild journal, `storageStats`, `mapGrow`, resize events (see `dblm/README.MD`) |
 | `dblm/26_storage_stats.fl` | Compare online rebuild journal bytes with LMDB map capacity, file length, page extent, and the new `usedPercent` / `freePercent` capacity indicators |
 | `dblm/27_map_grow.fl` | Safely grow a process-local shared LMDB map with `dblm.mapGrow()` and verify persistence after a successful write/reopen |
 | `dblm/28_map_grow_modes.fl` | Use `dblm.mapGrow()` with immediate `noActivity` and bounded `wait` policies |

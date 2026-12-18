@@ -1,0 +1,12 @@
+use native enc
+
+-- encode/decode base64 on a short string (same codecs as test enc/002).
+#main
+  plain = 'flatL'
+  enc.encode('base64', plain) -> b64
+  enc.decode('b64', b64) -> back
+  io.outln(b64)
+  io.outln(back)
+  back == plain
+  io.outln('enc-b64-roundtrip-ok')
+  OK

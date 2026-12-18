@@ -11,6 +11,8 @@ These samples are listed in the FLEditor examples tree for learning and copy-pas
 | `crud_literal_dsn.fl` | full CRUD + parameterized insert |
 | `bind_types.fl` | BOOL / NULL / TEXT bind round-trip |
 | `rowobj_while.fl` | `bind` + `while` seed; `rowObj` + `while` scan |
+| `binds_list.fl` | `dbmar.binds(stmt, LIST)` insert + query |
+| `row_metadata.fl` | `columnCount` / `columnNames`, `row`, `rowObj` last-wins |
 | `mysql_dsn.fl` | same smoke test on MySQL Docker :3308 |
 
 ## Run locally
