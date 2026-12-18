@@ -1,0 +1,39 @@
+use native dbmar
+
+-- Native flvm only — bind round-trip for INT/REAL/BOOL/NULL/TEXT (MariaDB :3307).
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_bind_types')
+  dbmar.exec(db, 'CREATE TABLE fleditor_dbmar_bind_types (i INT, r DOUBLE, flag_yes INT, flag_no INT, txt VARCHAR(64), empty_txt VARCHAR(8), n VARCHAR(8))')
+
+  s = dbmar.prepare(db, 'INSERT INTO fleditor_dbmar_bind_types VALUES (?, ?, ?, ?, ?, ?, ?)')
+  dbmar.bind(s, 1, 42)
+  dbmar.bind(s, 2, 12.75)
+  dbmar.bind(s, 3, true)
+  dbmar.bind(s, 4, false)
+  dbmar.bind(s, 5, "O'Brien")
+  dbmar.bind(s, 6, '')
+  dbmar.bind(s, 7, null)
+  row = dbmar.step(s)
+  dbmar.finalize(s)
+
+  q = dbmar.prepare(db, 'SELECT i, r, flag_yes, flag_no, txt, length(empty_txt), n IS NULL FROM fleditor_dbmar_bind_types')
+  row = dbmar.step(q)
+  i = dbmar.column(q, 0)
+  r = dbmar.column(q, 1)
+  yes = dbmar.column(q, 2)
+  no = dbmar.column(q, 3)
+  txt = dbmar.column(q, 4)
+  empty_len = dbmar.column(q, 5)
+  is_null = dbmar.column(q, 6)
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_bind_types')
+  dbmar.close(db)
+
+  io.outln(i)
+  io.outln(txt)
+  io.outln(is_null)
+  io.outln('fleditor-dbmar-bind-types-ok')
+  OK

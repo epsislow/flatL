@@ -1,0 +1,33 @@
+use native dbsl
+
+-- Single-row insert via dbsl.binds LIST + read back with classic step/column.
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE values_test (i INTEGER, r REAL, yes INTEGER, no INTEGER, txt TEXT, empty TEXT, n TEXT)')
+  s = dbsl.prepare(db, 'INSERT INTO values_test VALUES (?, ?, ?, ?, ?, ?, ?)')
+  params = [42, 12.75, true, false, "O'Brien", '', null]
+  dbsl.binds(s, params)
+  dbsl.step(s)
+  dbsl.finalize(s)
+
+  q = dbsl.prepare(db, 'SELECT i, r, yes, no, txt, length(empty), n IS NULL FROM values_test')
+  row = dbsl.step(q)
+  i = dbsl.column(q, 0)
+  r = dbsl.column(q, 1)
+  yes = dbsl.column(q, 2)
+  no = dbsl.column(q, 3)
+  txt = dbsl.column(q, 4)
+  empty_len = dbsl.column(q, 5)
+  is_null = dbsl.column(q, 6)
+  dbsl.finalize(q)
+  dbsl.close(db)
+
+  io.outln(i)
+  io.outln(r)
+  io.outln(yes)
+  io.outln(no)
+  io.outln(txt)
+  io.outln(empty_len)
+  io.outln(is_null)
+  io.outln('dbsl-binds-bulk-ok')
+  OK

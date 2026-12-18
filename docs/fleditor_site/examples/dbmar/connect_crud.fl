@@ -1,6 +1,6 @@
 use native dbmar
 
-# Native flvm only — see dbmar/README.md and test/dbmar/README.md for Docker fixtures.
+-- Native flvm only — see dbmar/README.md and test/dbmar/README.md for Docker fixtures.
 
 #main
   db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')

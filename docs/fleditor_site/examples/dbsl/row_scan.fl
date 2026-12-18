@@ -1,0 +1,39 @@
+use native dbsl
+use native list
+use native obj
+
+-- Compare dbsl.row (LIST) and dbsl.rowObj on the same result set; drain with while.
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE seq (n INTEGER, tag TEXT)')
+  dbsl.exec(db, "INSERT INTO seq VALUES (10, 'a'), (20, 'b'), (30, 'c')")
+
+  q = dbsl.prepare(db, 'SELECT n, tag FROM seq ORDER BY n')
+  first = dbsl.row(q)
+  list.get(first, 0) -> n0
+  list.get(first, 1) -> tag0
+  rec = dbsl.rowObj(q)
+  obj.get(rec, 'n') -> n1
+  obj.get(rec, 'tag') -> tag1
+  io.outln(n0)
+  io.outln(tag0)
+  io.outln(n1)
+  io.outln(tag1)
+
+  total = 0
+  hasRow = true
+  while('hasRow == truly', '#sum_tail')
+  io.outln(total)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln('dbsl-row-scan-ok')
+  OK
+
+#sum_tail
+  pair = dbsl.row(q)
+  hasRow = pair != null
+  pair != null #or #sum_tail_next
+  list.get(pair, 0) -> v
+  total = total + v
+#sum_tail_next
+  next

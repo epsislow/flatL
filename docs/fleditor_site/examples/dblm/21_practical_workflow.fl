@@ -1,7 +1,7 @@
 use native dblm
 
-# DBLM end-to-end workflow (FLEditor). Assets live beside this file.
-# Index builds need map headroom; omit mapSize only if the env was already created larger.
+-- DBLM end-to-end workflow (FLEditor). Assets live beside this file.
+-- Index builds need map headroom; omit mapSize only if the env was already created larger.
 #main
   db = dblm.open('products-demo.lmdb', {mapSize: 16777216})
   dblm.reset(db)
@@ -13,7 +13,7 @@ use native dblm
   foreach(rows, line, '#import_product')
   dblm.set(db, 'archive/old-001', '{"name":"Legacy item","status":"archived"}')
 
-  # Define and build READY indexes for the query fields.
+  -- Define and build READY indexes for the query fields.
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
   dblm.indexDefine(db, 'by_category', 'category')
@@ -26,7 +26,7 @@ use native dblm
   matches = dblm.find(db, 'product/*', query, 50, 0)
   io.outln(matches)
 
-  # EXPLAIN ANALYZE executes the query once; persist the report and operations.
+  -- EXPLAIN ANALYZE executes the query once; persist the report and operations.
   analysis = dblm.explainAnalyze(db, 'product/*', query)
   report = file.createCtx('query-analysis.jsonl')
   io.ctxout(report)
@@ -36,13 +36,13 @@ use native dblm
   io.outln('--- EXPLAIN ANALYZE ---')
   io.outln(analysis)
 
-  # Bulk deletion uses the selector and full JSON_QUERY predicate.
+  -- Bulk deletion uses the selector and full JSON_QUERY predicate.
   removed = dblm.delWhere(db, 'product/*', '$.status = "discontinued"')
   io.outln(removed)
   removed = dblm.delPrefixKeys(db, 'archive/')
   io.outln(removed)
 
-  # clear() keeps index definitions READY; reset() removes them.
+  -- clear() keeps index definitions READY; reset() removes them.
   cleared = dblm.clear(db)
   io.outln(cleared)
   io.outln(dblm.indexList(db))

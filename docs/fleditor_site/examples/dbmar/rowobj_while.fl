@@ -1,0 +1,31 @@
+use native dbmar
+use native obj
+
+-- Native flvm only — seed with exec; scan open rows with bound SELECT + rowObj + while.
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_tasks')
+  dbmar.exec(db, 'CREATE TABLE fleditor_dbmar_tasks (id INT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(64) NOT NULL, done INT NOT NULL)')
+  dbmar.exec(db, "INSERT INTO fleditor_dbmar_tasks (title, done) VALUES ('task-0', 0), ('task-1', 0), ('task-2', 0)")
+  dbmar.exec(db, "UPDATE fleditor_dbmar_tasks SET done = 1 WHERE title = 'task-1'")
+
+  q = dbmar.prepare(db, 'SELECT id, title, done FROM fleditor_dbmar_tasks WHERE done = ? ORDER BY id')
+  dbmar.bind(q, 1, 0)
+
+  hasRow = true
+  while('hasRow == truly', '#emit')
+  dbmar.finalize(q)
+
+  dbmar.exec(db, 'DROP TABLE IF EXISTS fleditor_dbmar_tasks')
+  dbmar.close(db)
+  io.outln('fleditor-dbmar-rowobj-while-ok')
+  OK
+
+#emit
+  rec = dbmar.rowObj(q)
+  hasRow = rec != null
+  rec != null #or #emit_next
+  io.outln(obj.get(rec, 'title'))
+#emit_next
+  next

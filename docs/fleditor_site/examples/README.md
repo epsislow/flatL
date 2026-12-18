@@ -12,6 +12,9 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `native_list.fl` | `use native list` (static-linked in WASM) |
 | `dbsl/memory_crud.fl` | SQLite in-memory database in browser WASM; prepared insert/query and explicit statement cleanup |
 | `dbsl/project_database.fl` | File-backed SQLite database stored as an explicit FLEditor project asset in IndexedDB and preserved between Runs |
+| `dbsl/bind_while_tasks.fl` | `binds` insert + `bind` on SELECT; `rowObj` + `while` print open tasks (`:memory:`) |
+| `dbsl/row_scan.fl` | `dbsl.row` vs `rowObj`, then `while` + `row` to sum remaining values |
+| `dbsl/binds_bulk_types.fl` | `dbsl.binds` with a LIST of typed parameters and read-back via `column` |
 | `order_flow.fl` + `blocks/executor.fl` | User `def`, FlatL executor blocks, `math`/`str`, guards + `#or` (v0.4) |
 | `native_executor_nested.fl` + `blocks/native-exec.fl` | Native executor, nested unique `def` calls and return propagation |
 | `json_query_report.fl` | Parses JSON, filters product objects with JSON Query and serializes the result |
@@ -42,7 +45,7 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `tcp_server_client/main.fl` + `server.fl` + `client.fl` | paired TCP server and client modules; `main.fl` orchestrates both over the FLEditor in-memory virtual network, with request send ordered after synchronous virtual connect |
 | `virtual_udp_request_reply.fl` | in-memory UDP request/reply using `sockets.udp*` and Channel; works in FLEditor WASM without a gateway |
 | `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |
-| `dbmar/connect_crud.fl` | MariaDB/MySQL via `dbmar.*` + `bind`; **native `flvm` only** (see `dbmar/README.md`); unlike `dbsl/`, not available in WASM |
+| `dbmar/*.fl` | MariaDB/MySQL teaching copies (`connect`, CRUD, binds, `rowObj`+`while`, MySQL DSN); **native `flvm` only** — see `dbmar/README.md`; not in WASM |
 
 **Reset project** reloads `main.fl` plus all files listed in `manifest.json`.
 
@@ -87,7 +90,7 @@ The TCP sample uses `call #srv_start(state)`, `call #cli_start(state)` and the c
 
 ### SQLite / DBSl examples
 
-The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl` creates a transient `:memory:` database. `project_database.fl` opens the relative project path `fleditor-demo.sqlite`; FLEditor classifies the new database explicitly and persists its SQLite bytes in IndexedDB after each successful Run. The database is not inferred from its filename extension and is not an ordinary editable text file.
+The `dbsl/` samples require a FLEditor WASM build with `dbsl=1`. `memory_crud.fl` creates a transient `:memory:` database. `project_database.fl` opens the relative project path `fleditor-demo.sqlite`; FLEditor classifies the new database explicitly and persists its SQLite bytes in IndexedDB after each successful Run. The database is not inferred from its filename extension and is not an ordinary editable text file. `bind_while_tasks.fl`, `row_scan.fl`, and `binds_bulk_types.fl` add `while` loops, `bind` / `binds`, and `row` / `rowObj` patterns on `:memory:` SQLite.
 
 ### DBMAR (native only)
 

@@ -1,0 +1,34 @@
+use native dbsl
+use native obj
+
+-- Prepared INSERT via binds(); filter with bind + drain matching rows using rowObj + while.
+#main
+  db = dbsl.open(':memory:')
+  dbsl.exec(db, 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)')
+  dbsl.exec(db, "INSERT INTO tasks (id, title, done) VALUES (1, 'task-0', 0), (2, 'task-1', 0), (3, 'task-2', 0)")
+
+  ins = dbsl.prepare(db, 'INSERT INTO tasks (id, title, done) VALUES (?, ?, ?)')
+  dbsl.binds(ins, [4, 'task-3', 0])
+  dbsl.step(ins)
+  dbsl.finalize(ins)
+
+  dbsl.exec(db, 'UPDATE tasks SET done = 1 WHERE id = 2')
+
+  q = dbsl.prepare(db, 'SELECT id, title, done FROM tasks WHERE done = ? ORDER BY id')
+  dbsl.bind(q, 1, 0)
+
+  hasRow = true
+  while('hasRow == truly', '#print_open')
+  dbsl.finalize(q)
+  dbsl.close(db)
+  io.outln('dbsl-bind-while-rowobj-ok')
+  OK
+
+#print_open
+  rec = dbsl.rowObj(q)
+  hasRow = rec != null
+  rec != null #or #print_open_next
+  io.outln(obj.get(rec, 'id'))
+  io.outln(obj.get(rec, 'title'))
+#print_open_next
+  next

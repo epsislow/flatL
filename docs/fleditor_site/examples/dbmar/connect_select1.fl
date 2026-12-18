@@ -1,0 +1,9 @@
+use native dbmar
+
+-- Native flvm only — Docker fixture test/dbmar/README.md (MariaDB :3307).
+#main
+  db = dbmar.open('mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4')
+  dbmar.exec(db, 'SELECT 1')
+  dbmar.close(db)
+  io.outln('fleditor-dbmar-select1-ok')
+  OK
