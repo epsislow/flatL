@@ -16,6 +16,20 @@
       "searchExtra": "Local blocks local blocks LOCAL_BLOCKS Language & specification"
     },
     {
+      "id": "block-attrs",
+      "label": "Block attributes (@ directives)",
+      "file": "BLOCK_ATTRS.md",
+      "group": "Language & specification",
+      "searchExtra": "Block attributes (@ directives) block attrs BLOCK_ATTRS Language & specification"
+    },
+    {
+      "id": "call-block",
+      "label": "Call block (dynamic)",
+      "file": "CALL_BLOCK.md",
+      "group": "Language & specification",
+      "searchExtra": "Call block (dynamic) call block CALL_BLOCK Language & specification"
+    },
+    {
       "id": "panic-external-errors",
       "label": "External errors (panicExt*)",
       "file": "PANIC_EXTERNAL_ERRORS.md",
@@ -49,6 +63,13 @@
       "file": "TYPED_BIND.md",
       "group": "Language & specification",
       "searchExtra": "Typed bind (normative draft) typed bind TYPED_BIND Language & specification"
+    },
+    {
+      "id": "list-literals",
+      "label": "List literals & axes",
+      "file": "LIST_LITERALS.md",
+      "group": "Language & specification",
+      "searchExtra": "List literals & axes list literals LIST_LITERALS Language & specification"
     },
     {
       "id": "type-tags",
@@ -100,11 +121,26 @@
       "searchExtra": "User functions user functions USER_FUNCTIONS Language & specification"
     },
     {
+      "id": "runtime-architecture",
+      "label": "Runtime architecture",
+      "file": "RUNTIME_ARCHITECTURE.md",
+      "group": "Language & specification",
+      "searchExtra": "Runtime architecture runtime architecture RUNTIME_ARCHITECTURE Language & specification"
+    },
+    {
       "id": "fmod-modules",
       "label": "Modules (.fmod)",
       "file": "FMOD_MODULES.md",
       "group": "Toolchain & editor",
       "searchExtra": "Modules (.fmod) fmod modules FMOD_MODULES Toolchain & editor"
+    },
+    {
+      "id": "uiweb-native",
+      "label": "Native uiweb",
+      "file": "natives/uiweb.md",
+      "group": "Toolchain & editor",
+      "searchPrimary": "uiweb",
+      "searchExtra": "Native uiweb uiweb native natives uiweb Toolchain & editor"
     },
     {
       "id": "fleditor",
@@ -287,6 +323,20 @@
       "searchExtra": "Socket event adapter socket event adapter SOCKET_EVENT_ADAPTER Networking"
     },
     {
+      "id": "websocket-server",
+      "label": "WebSocket server",
+      "file": "WEBSOCKET_SERVER.md",
+      "group": "Sockets & WebSocket",
+      "searchExtra": "WebSocket server websocket server WEBSOCKET_SERVER Sockets & WebSocket"
+    },
+    {
+      "id": "runtime-websocket-registry",
+      "label": "Runtime WebSocket registry",
+      "file": "RUNTIME_WEBSOCKET_REGISTRY.md",
+      "group": "Networking",
+      "searchExtra": "Runtime WebSocket registry runtime websocket registry RUNTIME_WEBSOCKET_REGISTRY Networking"
+    },
+    {
       "id": "websocket-transport",
       "label": "Native WebSocket transport",
       "file": "WEBSOCKET_TRANSPORT.md",
@@ -355,6 +405,14 @@
       "group": "Core natives",
       "searchPrimary": "mem",
       "searchExtra": "Native mem mem native natives mem Core natives"
+    },
+    {
+      "id": "guard-native",
+      "label": "Native guard",
+      "file": "natives/guard.md",
+      "group": "Core natives",
+      "searchPrimary": "guard",
+      "searchExtra": "Native guard guard native natives guard Core natives"
     },
     {
       "id": "file-native",
@@ -473,6 +531,14 @@
       "searchExtra": "Native jwt jwt native natives jwt Security & encoding"
     },
     {
+      "id": "tls-native",
+      "label": "Native tls",
+      "file": "natives/tls.md",
+      "group": "Security & encoding",
+      "searchPrimary": "tls",
+      "searchExtra": "Native tls tls native natives tls Security & encoding"
+    },
+    {
       "id": "bytes-native",
       "label": "Native bytes",
       "file": "natives/bytes.md",
@@ -495,6 +561,14 @@
       "group": "Databases",
       "searchPrimary": "dblm",
       "searchExtra": "Native dblm dblm native natives dblm Databases"
+    },
+    {
+      "id": "dbmar-native",
+      "label": "Native dbmar",
+      "file": "natives/dbmar.md",
+      "group": "Databases",
+      "searchPrimary": "dbmar",
+      "searchExtra": "Native dbmar dbmar native natives dbmar MariaDB MySQL Databases"
     },
     {
       "id": "dom-native",

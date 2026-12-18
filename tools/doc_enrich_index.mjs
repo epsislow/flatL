@@ -17,7 +17,8 @@ function inferGroup(sec) {
 
   if ([
     'specification', 'local-blocks', 'panic-external-errors', 'jump-block-max',
-    'language-types', 'strict-types', 'typed-bind', 'type-tags', 'user-functions'
+    'language-types', 'strict-types', 'typed-bind', 'type-tags', 'user-functions',
+    'block-attrs', 'call-block', 'list-literals', 'runtime-architecture'
   ].includes(id)) {
     return 'Language & specification';
   }
@@ -53,13 +54,16 @@ function inferGroup(sec) {
   }
   if ([
     'http-native', 'virtual-network', 'io-service', 'raw-socket-transports',
-    'tunnel-gateway-protocol', 'websocket-transport', 'socket-event-adapter'
+    'tunnel-gateway-protocol', 'websocket-transport', 'socket-event-adapter',
+    'runtime-websocket-registry'
   ].includes(id)) {
     return 'Networking';
   }
   if (id === 'sockets-native' || f.includes('SOCKET')) return 'Sockets & WebSocket';
   if (['enc-native', 're-native', 'hash-native', 'jwt-native'].includes(id)) return 'Security & encoding';
   if (id === 'dom-native') return 'DOM & browser';
+  if (id === 'uiweb-native') return 'Toolchain & editor';
+  if (id === 'tls-native' || f === 'natives/tls.md') return 'Security & encoding';
   if (f.startsWith('natives/')) return 'Core natives';
   return 'Reference';
 }

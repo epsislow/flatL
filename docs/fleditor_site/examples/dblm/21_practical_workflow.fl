@@ -1,9 +1,9 @@
 use native dblm
 
-# DBLM end-to-end workflow. Run from the repository root.
-# This demo resets its dedicated environment so every run starts clean.
+# DBLM end-to-end workflow (FLEditor). Assets live beside this file.
+# Index builds need map headroom; omit mapSize only if the env was already created larger.
 #main
-  db = dblm.open('examples/dblm/products-demo.lmdb')
+  db = dblm.open('products-demo.lmdb', {mapSize: 16777216})
   dblm.reset(db)
 
   input = file.readCtx('examples/dblm/products.jsonl')
@@ -28,7 +28,7 @@ use native dblm
 
   # EXPLAIN ANALYZE executes the query once; persist the report and operations.
   analysis = dblm.explainAnalyze(db, 'product/*', query)
-  report = file.createCtx('examples/dblm/query-analysis.jsonl')
+  report = file.createCtx('query-analysis.jsonl')
   io.ctxout(report)
   io.outln(analysis)
   io.ctxout(tout)
@@ -60,4 +60,3 @@ use native dblm
   key = str.concat('product/', product.id)
   dblm.set(db, key, line)
   next
-

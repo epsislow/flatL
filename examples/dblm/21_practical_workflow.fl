@@ -2,8 +2,9 @@ use native dblm
 
 # DBLM end-to-end workflow. Run from the repository root.
 # This demo resets its dedicated environment so every run starts clean.
+# Index builds need LMDB map headroom (especially WASM/FLEditor); default 1 MiB can hit MDB_MAP_FULL.
 #main
-  db = dblm.open('examples/dblm/products-demo.lmdb')
+  db = dblm.open('examples/dblm/products-demo.lmdb', {mapSize: 16777216})
   dblm.reset(db)
 
   input = file.readCtx('examples/dblm/products.jsonl')

@@ -4,6 +4,10 @@ Open `21_practical_workflow.fl` in FLEditor and Run it with a WASM build that
 includes DBLM (`make -f Makefile.wasm dblm=1`). The project must also contain
 `products.jsonl` beside the program, as it does in this example folder.
 
+The program opens the demo LMDB with a 16 MiB map (`mapSize`) so index builds do
+not hit `MDB_MAP_FULL` on WASM’s default 1 MiB capacity. If an old environment
+still panics, remove the `products-demo.lmdb` folder from the project and Run again.
+
 The program resets its dedicated demo environment so every run is repeatable.
 It imports the JSONL fixture, creates and builds `by_status` and `by_category`,
 runs a nested AND/OR query, writes the complete `EXPLAIN ANALYZE` result to
