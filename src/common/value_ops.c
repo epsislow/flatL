@@ -632,6 +632,258 @@ static int flat_value_parse_at(const char **p, FlatValue *out, FlatStringPool *p
     return -1;
 }
 
+static int str_dot_value_bytes(const FlatValue *v, FlatStringPool *pool, const uint8_t **bp,
+                               size_t *len) {
+    if (!v || !bp || !len) {
+        return -1;
+    }
+    if (v->tag == VAL_STR_INLINE) {
+        *bp = (const uint8_t *)v->u.ins.bytes;
+        *len = v->u.ins.len;
+        return 0;
+    }
+    if (v->tag == VAL_STR_REF) {
+        *bp = flat_pool_read(pool, v->u.ref_id, len);
+        return *bp ? 0 : -1;
+    }
+    return -1;
+}
+
+static int flat_rhs_has_spaced_str_dot(const char *rhs) {
+    int depth = 0;
+    int quote = 0;
+    int in_blob = 0;
+    size_t i;
+
+    if (!rhs) {
+        return 0;
+    }
+    for (i = 0; rhs[i]; i++) {
+        char c = rhs[i];
+        if (quote) {
+            if (c == '\\' && rhs[i + 1]) {
+                i++;
+                continue;
+            }
+            if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (in_blob) {
+            if (c == '^') {
+                in_blob = 0;
+            }
+            continue;
+        }
+        if (c == '^') {
+            in_blob = 1;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = (int)c;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (depth > 0) {
+                depth--;
+            }
+            continue;
+        }
+        if (c == '.' && depth == 0 && i > 0 && isspace((unsigned char)rhs[i - 1]) &&
+            isspace((unsigned char)rhs[i + 1])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int flat_rhs_split_spaced_str_dot(char *rhs, char *parts[], int max_parts, int *out_count) {
+    char *seg;
+    int depth = 0;
+    int quote = 0;
+    int in_blob = 0;
+    int count = 0;
+    size_t i;
+
+    if (!rhs || !parts || !out_count || max_parts < 1) {
+        return -1;
+    }
+    *out_count = 0;
+    seg = rhs;
+    for (i = 0; rhs[i]; i++) {
+        char c = rhs[i];
+        if (quote) {
+            if (c == '\\' && rhs[i + 1]) {
+                i++;
+                continue;
+            }
+            if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (in_blob) {
+            if (c == '^') {
+                in_blob = 0;
+            }
+            continue;
+        }
+        if (c == '^') {
+            in_blob = 1;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = (int)c;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (depth > 0) {
+                depth--;
+            }
+            continue;
+        }
+        if (c == '.' && depth == 0 && i > 0 && isspace((unsigned char)rhs[i - 1]) &&
+            isspace((unsigned char)rhs[i + 1])) {
+            size_t j;
+            rhs[i] = '\0';
+            if (count >= max_parts) {
+                return -1;
+            }
+            parts[count++] = trim(seg);
+            j = i + 1;
+            while (rhs[j] && isspace((unsigned char)rhs[j])) {
+                j++;
+            }
+            if (!rhs[j]) {
+                return -1;
+            }
+            seg = rhs + j;
+            i = j - 1;
+        }
+    }
+    if (count >= max_parts) {
+        return -1;
+    }
+    parts[count++] = trim(seg);
+    if (count < 2) {
+        return -1;
+    }
+    {
+        int k;
+        for (k = 0; k < count; k++) {
+            if (!parts[k] || parts[k][0] == '\0') {
+                return -1;
+            }
+        }
+    }
+    *out_count = count;
+    return 0;
+}
+
+static int flat_value_concat_string_parts(FlatValue *out, FlatValue *parts, int count,
+                                          FlatStringPool *pool, char *panic, size_t panic_sz) {
+    size_t total = 0;
+    size_t off;
+    char *buf;
+    int i;
+    const uint8_t *bp;
+    size_t plen;
+
+    for (i = 0; i < count; i++) {
+        if (str_dot_value_bytes(&parts[i], pool, &bp, &plen) != 0) {
+            if (panic && panic_sz > 0) {
+                snprintf(panic, panic_sz, "str.concat.type");
+            }
+            return -1;
+        }
+        total += plen;
+        if (total > FLAT_POOL_MAX_CHUNK) {
+            if (panic && panic_sz > 0) {
+                snprintf(panic, panic_sz, "str.concat.size");
+            }
+            return -1;
+        }
+    }
+    buf = malloc(total ? total : 1u);
+    if (!buf) {
+        if (panic && panic_sz > 0) {
+            snprintf(panic, panic_sz, "str.concat.memory");
+        }
+        return -1;
+    }
+    off = 0;
+    for (i = 0; i < count; i++) {
+        if (str_dot_value_bytes(&parts[i], pool, &bp, &plen) != 0) {
+            free(buf);
+            if (panic && panic_sz > 0) {
+                snprintf(panic, panic_sz, "str.concat.type");
+            }
+            return -1;
+        }
+        if (plen) {
+            memcpy(buf + off, bp, plen);
+            off += plen;
+        }
+    }
+    if (total > FLAT_INLINE_STR_MAX) {
+        uint32_t id;
+        if (!pool || flat_pool_alloc_copy(pool, buf, total, &id) != 0) {
+            free(buf);
+            if (panic && panic_sz > 0) {
+                snprintf(panic, panic_sz, "pool.full");
+            }
+            return -1;
+        }
+        free(buf);
+        return flat_value_set_str_ref(out, id);
+    }
+    {
+        int ok = flat_value_set_str_inline(out, buf, total);
+        free(buf);
+        return ok;
+    }
+}
+
+static int flat_value_parse_str_dot_rhs(char *rhs, FlatValue *out, FlatStringPool *pool,
+                                        FlatCollectionPool *coll, FlatValue *vars, int var_count,
+                                        const char (*var_names)[64],
+                                        const FlatSchemaCatalog *schemas,
+                                        FlatSlotType *literal_type_out, int *has_literal_type_out,
+                                        char *panic, size_t panic_sz) {
+    char *parts[32];
+    FlatValue vals[32];
+    int count = 0;
+    int i;
+    int rc = -1;
+
+    memset(vals, 0, sizeof vals);
+    if (flat_rhs_split_spaced_str_dot(rhs, parts, 32, &count) != 0 || count < 2) {
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        if (flat_value_parse_assign_rhs_typed(parts[i], &vals[i], pool, coll, vars, var_count,
+                                            var_names, schemas, literal_type_out,
+                                            has_literal_type_out, panic, panic_sz) != 0) {
+            goto done;
+        }
+    }
+    if (flat_value_concat_string_parts(out, vals, count, pool, panic, panic_sz) != 0) {
+        goto done;
+    }
+    rc = 0;
+done:
+    return rc;
+}
+
 static const char *list_rhs_type_suffix(const char *rhs) {
     const char *p = skip_ws(rhs);
     int depth = 0;
@@ -680,6 +932,17 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
     }
     snprintf(rhs, sizeof rhs, "%s", rhs_in);
     trim(rhs);
+    if (flat_rhs_has_spaced_str_dot(rhs)) {
+        if (flat_value_parse_str_dot_rhs(rhs, out, pool, coll, vars, var_count, var_names, schemas,
+                                         literal_type_out, has_literal_type_out, panic,
+                                         panic_sz) != 0) {
+            if (panic && panic_sz > 0 && panic[0] == '\0') {
+                snprintf(panic, panic_sz, "str.concat.type");
+            }
+            return -1;
+        }
+        return 0;
+    }
     colon = list_rhs_type_suffix(rhs);
 
     if (strncmp(rhs, "__ref__(", 8) == 0) {

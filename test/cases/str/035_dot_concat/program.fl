@@ -1,0 +1,16 @@
+#main
+  left = 'Hello '
+  who = 'World'
+  msg = left . who . '!'
+  io.outln(msg)
+
+  io.outln('a' . 'b' . 'c')
+
+  same = str.concat('x', 'y')
+  chk = 'x' . 'y'
+  io.outln(chk)
+  same == chk
+  io.outln('dot-eq-ok')
+
+  io.outln('str-dot-concat-ok')
+  OK

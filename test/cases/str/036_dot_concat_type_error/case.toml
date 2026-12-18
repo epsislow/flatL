@@ -1,0 +1,9 @@
+suite = "str"
+id = 36
+desc = "spaced dot concat rejects non-STRING operand"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stdout_contains = "unhandled PANIC"

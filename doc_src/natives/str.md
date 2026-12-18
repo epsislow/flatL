@@ -121,6 +121,16 @@ Single token after trim, ASCII case-insensitive:
 | Call | Args | Returns | Panic (no modifier) |
 |------|------|---------|---------------------|
 | `concat(s1, s2, …)` | 1–32 STRINGs | STRING | **`str.concat.type`** / **`.args`** / **`.size`** / **`pool.full`** |
+
+**Sugar — spaced `.` (STRING only):** in assignment / `->` RHS and native argument expressions, a dot **surrounded by whitespace** concatenates STRINGs (same rules and errors as **`str.concat`**, up to 32 parts):
+
+```text
+msg = 'Hello ' . name . '!'
+io.outln('a' . 'b')
+```
+
+`obj.field` (no spaces around `.`) remains **object field access**, not concatenation. Use **`str.concat`** when you prefer an explicit call.
+
 | `slice(s, start, end)` | STRING, int, int | STRING | **`str.slice.type`** / **`.args`** / **`.range`** |
 
 **`str.slice`** replaces the removed VM helper **`__slice__(s, start, len)`**. Migration:
