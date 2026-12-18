@@ -23,9 +23,10 @@ static int usage(const char *prog) {
     fprintf(stderr, "       %s --dump-ir program.fl\n", prog);
     fprintf(stderr, "       %s --dump-bc [options] program.fl\n", prog);
     fprintf(stderr,
-            "       %s [-v|--verbose] [--time] [--check] [-o out.fb] [--dump-bc] program.fl ...\n",
+            "       %s [-v|--verbose] [--time] [--check] [--each] [-o out.fb] [--dump-bc] program.fl ...\n",
             prog);
     fprintf(stderr, "\n  --check       full compile validation; no .fb output (-o ignored); multiple .fl OK\n");
+    fprintf(stderr, "  --each        with --check: verify every file (default: fail-fast)\n");
     fprintf(stderr, "  --dump-bc     bytecode disassembly to stdout (fbdump options allowed)\n");
     fprintf(stderr, "  --mods        list native modules built into this binary (one per line)\n");
     fprintf(stderr, "  --time        print phase timings on stderr (flc: time_ms …)\n");
@@ -175,6 +176,7 @@ int main(int argc, char **argv) {
     int dump_ir = 0;
     int dump_bc = 0;
     int check_mode = 0;
+    int check_each = 0;
     int report_time = 0;
     int disasm_arg_start = 0;
     FlatDisasmOpts disasm_opts;
@@ -227,6 +229,10 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[i], "--check") == 0) {
             check_mode = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--each") == 0) {
+            check_each = 1;
             continue;
         }
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
@@ -310,17 +316,33 @@ int main(int argc, char **argv) {
         rc = 2;
         goto done;
     }
+    if (check_each && !check_mode) {
+        fprintf(stderr, "flc: --each requires --check\n");
+        rc = 2;
+        goto done;
+    }
 
     if (check_mode) {
         int batch = ninputs > 1;
+        int failed = 0;
 
         for (i = 0; i < ninputs; i++) {
             if (flc_check_one(prog, inputs[i], batch, &link_opts, report_time, err, sizeof err) != 0) {
-                rc = 1;
-                goto done;
+                failed++;
+                if (!check_each) {
+                    rc = 1;
+                    goto done;
+                }
             }
         }
-        rc = 0;
+        if (failed > 0) {
+            rc = 1;
+            if (check_each && link_opts.verbose) {
+                fprintf(stderr, "flc: check failed %d of %d\n", failed, ninputs);
+            }
+        } else {
+            rc = 0;
+        }
         goto done;
     }
 

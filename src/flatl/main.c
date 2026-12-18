@@ -27,7 +27,8 @@ static int top_usage(const char *prog) {
     fprintf(stderr, "Usage: %s --version\n", prog);
     fprintf(stderr, "       %s --mods\n", prog);
     fprintf(stderr,
-            "       %s compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl ...\n", prog);
+            "       %s compile [-v|--verbose] [--time] [--check] [--each] [-o out.fb] program.fl ...\n",
+            prog);
     fprintf(stderr,
             "       %s run [--trace] [--trace-vars] [--time] [--env KEY=VAL]... program.fb [-- arg...]\n",
             prog);
@@ -345,6 +346,7 @@ static int cmd_compile(int argc, char **argv) {
     int verbose = 0;
     int report_time = 0;
     int check_mode = 0;
+    int check_each = 0;
     int i;
     double link_ms = 0.0;
     double compile_ms = 0.0;
@@ -368,6 +370,10 @@ static int cmd_compile(int argc, char **argv) {
             check_mode = 1;
             continue;
         }
+        if (strcmp(argv[i], "--each") == 0) {
+            check_each = 1;
+            continue;
+        }
         if (argv[i][0] == '-') {
             fprintf(stderr, "flatl compile: unknown option: %s\n", argv[i]);
             return 2;
@@ -386,13 +392,29 @@ static int cmd_compile(int argc, char **argv) {
         fprintf(stderr, "flatl compile: multiple input files require --check\n");
         return 2;
     }
+    if (check_each && !check_mode) {
+        fprintf(stderr, "flatl compile: --each requires --check\n");
+        return 2;
+    }
 
     if (check_mode) {
         int batch = ninputs > 1;
+        int failed = 0;
+
         for (i = 0; i < ninputs; i++) {
             if (flatl_check_one(inputs[i], batch, verbose, report_time) != 0) {
-                return 1;
+                failed++;
+                if (!check_each) {
+                    return 1;
+                }
             }
+        }
+        if (failed > 0) {
+            if (check_each && verbose) {
+                fprintf(stderr, "%s: check failed %d of %d\n", FLATL_COMPILE_LOG_PREFIX, failed,
+                        ninputs);
+            }
+            return 1;
         }
         return 0;
     }

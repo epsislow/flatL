@@ -1,0 +1,8 @@
+suite = "flc"
+id = 33
+desc = "flc --each without --check is rejected"
+kind = "exec"
+
+cmd = "{root}/bin/flc --each {case}/../023_check_ok/program.fl"
+expect_exit = 2
+stderr_contains = "--each requires --check"

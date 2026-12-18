@@ -140,14 +140,14 @@ Tests: `test/cases/use/` (suite `use`). Normative rules: [SPECIFICATION.md §1.2
 `flc` and `flvm` remain the low-level tools. **`flatl`** wraps the same library code in-process (no extra shell for these subcommands).
 
 ```bash
-flatl compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl
+flatl compile [-v|--verbose] [--time] [--check] [--each] [-o out.fb] program.fl ...
 flatl run [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] program.fb
 flatl crun [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] [-o out.fb] program.fl
 ```
 
 | Subcommand | Input | Behavior |
 |------------|--------|----------|
-| **compile** | `.fl` | Same as `flc -o out.fb program.fl`; **`--check`** matches `flc --check` (silent on success; **`--verbose`** → **`flatl compile: check OK`**; **`-o` ignored**). |
+| **compile** | `.fl` | Same as `flc -o out.fb program.fl`; **`--check`** and **`--each`** behave like **`flc`** (**`--each`** requires **`--check`**; **`-o`** ignored with **`--check`**). |
 | **run** | **`.fb` only** | Same as `flvm`. Passing a `.fl` file exits **2** with a hint to use **crun**. |
 | **crun** | **`.fl` only** | Compile to `.fb`, then run. The `.fb` file is **kept** after exit (not deleted). |
 
@@ -295,7 +295,8 @@ Parse/compile errors print to stderr and exit **1**. With **`--check`**, success
 
 | Flag | Effect |
 |------|--------|
-| `--check` | Link + bytecode emit (same validation as **`-o`**); discard output. **`-o`** ignored. Multiple **`program.fl`** arguments allowed (fail-fast). Extra inputs without **`--check`** → exit **2**. With **`-v`**, prints **`flc: check OK`** (or **`flc: path.fl: check OK`** in a multi-file batch). **`--time`** uses the same entry prefix when checking multiple files. Incompatible with **`--dump-ir`** / **`--dump-bc`**. |
+| `--check` | Link + bytecode emit (same validation as **`-o`**); discard output. **`-o`** ignored. Multiple **`program.fl`** arguments allowed (fail-fast by default). Extra inputs without **`--check`** → exit **2**. With **`-v`**, prints **`flc: check OK`** (or **`flc: path.fl: check OK`** in a multi-file batch). **`--time`** uses the same entry prefix when checking multiple files. Incompatible with **`--dump-ir`** / **`--dump-bc`**. |
+| `--each` | With **`--check`** only: verify **every** listed file; exit **1** if any failed. Without **`--check`** → exit **2**. With **`-v`**, a final **`flc: check failed N of M`** line when **N &gt; 0**. |
 | `--dump-ir` | Human-readable FGIR after link; no `.fb` write |
 | `--dump-bc` | After successful compile, print `.fb` disassembly to **stdout** (same output as **`fbdump`** on the result). Without **`-o`**, only disassembly is emitted. With **`-o path.fb`**, writes the file **and** prints disassembly. Shares implementation with **`fbdump`** (`flat_disasm`). |
 | `--time` | One line on **stderr**: `flc: time_ms link=… compile=… total=… units=N fmod=M` (durations &lt; 60 s as integer ms; ≥ 60 s as `M:SS,mmm`) |

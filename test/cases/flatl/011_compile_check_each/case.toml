@@ -1,0 +1,8 @@
+suite = "flatl"
+id = 11
+desc = "flatl compile --check --each continues after failure"
+kind = "exec"
+
+cmd = "{root}/bin/flatl compile -v --check --each {case}/../007_compile_check/program.fl {case}/../008_compile_check_error/program.fl {case}/../007_compile_check/program.fl"
+expect_exit = 1
+stderr_contains = "008_compile_check_error/program.fl:"
