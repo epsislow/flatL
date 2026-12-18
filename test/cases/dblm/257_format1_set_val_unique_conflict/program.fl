@@ -1,6 +1,6 @@
 use native dblm
 #main
-  db = dblm.open('format1-set-val-unique-conflict', {jsonFormat: 1})
+  dblm.open('format1-set-val-unique-conflict', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {email: 'one@example.test', name: 'One'})
   dblm.setVal(db, 'user/2', {email: 'two@example.test', name: 'Two'})

@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-unique-val-transactions', {jsonFormat: 1})
+  dblm.open('format1-unique-val-transactions', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {email: 'one@example.test', profile: {handle: 'alpha'}})
   dblm.setVal(db, 'user/2', {email: 'two@example.test', profile: {handle: 'beta'}})
@@ -10,27 +10,42 @@ use native list
   dblm.indexDefine(db, 'by_handle', 'profile.handle', true)
   dblm.indexBuild(db, 'by_handle')
 
-  tx_abort = dblm.begin(db, 'write')
+  dblm.begin(db, 'write') -> tx_abort
   dblm.setVal(tx_abort, 'user/1', {email: 'tx@example.test', profile: {handle: 'tx-handle'}})
-  tx_email = dblm.indexLookup(tx_abort, 'by_email', 'tx@example.test')
-  list.len(tx_email) == 1
-  tx_handle = dblm.indexLookup(tx_abort, 'by_handle', 'tx-handle')
-  list.len(tx_handle) == 1
+  dblm.indexLookup(tx_abort, 'by_email', 'tx@example.test') -> tx_email
+  list.len(tx_email) -> call_result_1
+  call_result_1 == 1
+  dblm.indexLookup(tx_abort, 'by_handle', 'tx-handle') -> tx_handle
+  list.len(tx_handle) -> call_result_1
+  call_result_1 == 1
   dblm.abort(tx_abort)
-  list.len(dblm.indexLookup(db, 'by_email', 'tx@example.test')) == 0
-  list.len(dblm.indexLookup(db, 'by_email', 'one@example.test')) == 1
+  dblm.indexLookup(db, 'by_email', 'tx@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_email', 'one@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
 
-  tx_commit = dblm.begin(db, 'write')
+  dblm.begin(db, 'write') -> tx_commit
   dblm.setPathVal(tx_commit, 'user/1', '$.profile.handle', 'committed-handle')
   dblm.setPathVal(tx_commit, 'user/1', '$.email', 'committed@example.test')
-  tx_committed = dblm.indexLookup(tx_commit, 'by_email', 'committed@example.test')
-  list.len(tx_committed) == 1
+  dblm.indexLookup(tx_commit, 'by_email', 'committed@example.test') -> tx_committed
+  list.len(tx_committed) -> call_result_1
+  call_result_1 == 1
   dblm.commit(tx_commit)
-  list.len(dblm.indexLookup(db, 'by_email', 'committed@example.test')) == 1
-  list.len(dblm.indexLookup(db, 'by_email', 'one@example.test')) == 0
-  list.len(dblm.indexLookup(db, 'by_handle', 'committed-handle')) == 1
-  dblm.indexCheck(db, 'by_email').valid == true
-  dblm.indexCheck(db, 'by_handle').valid == true
+  dblm.indexLookup(db, 'by_email', 'committed@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_email', 'one@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_handle', 'committed-handle') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_email') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_handle') -> call_result_1
+  call_result_1.valid == true
   dblm.close(db)
   io.outln('dblm-format1-unique-val-transactions-ok')
   OK

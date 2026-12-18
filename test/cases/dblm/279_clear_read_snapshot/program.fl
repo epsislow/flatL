@@ -1,30 +1,43 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('clear-read-snapshot', {jsonFormat: 1, keyTagMode: 1})
+  dblm.open('clear-read-snapshot', {jsonFormat: 1, keyTagMode: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/id=1/region:eu', {status: 'active'})
   dblm.setVal(db, 'user/id=2/region:us', {status: 'idle'})
   dblm.keyTagRebuildStart(db)
-  key_status = dblm.keyTagRebuildStep(db, 100)
+  dblm.keyTagRebuildStep(db, 100) -> key_status
   key_status.state == 'READY'
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
 
-  snapshot = dblm.begin(db, 'read')
-  dblm.clear(db) == 2
-  dblm.count(snapshot) == 2
-  list.len(dblm.indexLookup(snapshot, 'by_status', 'active')) == 1
-  dblm.count(db) == 0
-  list.len(dblm.indexList(db)) == 1
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_status').expectedEntries == 0
-  dblm.keyTagStats(db).orphanPostings == 0
+  dblm.begin(db, 'read') -> snapshot
+  dblm.clear(db) -> call_result_1
+  call_result_1 == 2
+  dblm.count(snapshot) -> call_result_1
+  call_result_1 == 2
+  dblm.indexLookup(snapshot, 'by_status', 'active') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.count(db) -> call_result_1
+  call_result_1 == 0
+  dblm.indexList(db) -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.expectedEntries == 0
+  dblm.keyTagStats(db) -> call_result_1
+  call_result_1.orphanPostings == 0
   dblm.commit(snapshot)
 
   dblm.setVal(db, 'after/clear', {status: 'fresh'})
-  list.len(dblm.indexLookup(db, 'by_status', 'fresh')) == 1
-  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.indexLookup(db, 'by_status', 'fresh') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
   dblm.close(db)
   io.outln('dblm-clear-read-snapshot-ok')
   OK

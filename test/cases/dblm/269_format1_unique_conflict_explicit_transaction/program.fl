@@ -1,12 +1,12 @@
 use native dblm
 #main
-  db = dblm.open('format1-unique-conflict-explicit-tx', {jsonFormat: 1})
+  dblm.open('format1-unique-conflict-explicit-tx', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {email: 'one@example.test'})
   dblm.setVal(db, 'user/2', {email: 'two@example.test'})
   dblm.indexDefine(db, 'by_email', 'email', true)
   dblm.indexBuild(db, 'by_email')
-  tx = dblm.begin(db, 'write')
+  dblm.begin(db, 'write') -> tx
   dblm.setVal(tx, 'user/1', {email: 'two@example.test'})
   dblm.commit(tx)
   OK

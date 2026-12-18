@@ -1,30 +1,30 @@
 use native dblm
 #main
-  db = dblm.open('keytag-prune-explicit-abort', {keyTagMode: 1})
+  dblm.open('keytag-prune-explicit-abort', {keyTagMode: 1}) -> db
   dblm.reset(db)
   dblm.set(db, 'item/id=1/region:eu/status:active', '{}')
   dblm.keyTagRebuildStart(db)
-  ready = dblm.keyTagRebuildStep(db, 100)
+  dblm.keyTagRebuildStep(db, 100) -> ready
   ready.state == 'READY'
   dblm.del(db, 'item/id=1/region:eu/status:active')
 
-  before = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> before
   before.tagsWithoutPostings > 0
-  tx = dblm.begin(db, 'write')
-  pruned = dblm.keyTagPrune(tx)
+  dblm.begin(db, 'write') -> tx
+  dblm.keyTagPrune(tx) -> pruned
   pruned.dictionaryRecordsRemoved > 0
-  in_tx = dblm.keyTagStats(tx)
+  dblm.keyTagStats(tx) -> in_tx
   in_tx.tagsWithoutPostings == 0
   dblm.abort(tx)
 
-  after_abort = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> after_abort
   after_abort.tagsWithoutPostings == before.tagsWithoutPostings
   after_abort.tagRecords == before.tagRecords
   after_abort.hashEntries == before.hashEntries
   after_abort.orphanPostings == 0
-  committed_prune = dblm.keyTagPrune(db)
+  dblm.keyTagPrune(db) -> committed_prune
   committed_prune.dictionaryRecordsRemoved > 0
-  after_commit = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> after_commit
   after_commit.tagsWithoutPostings == 0
   after_commit.orphanPostings == 0
   dblm.close(db)

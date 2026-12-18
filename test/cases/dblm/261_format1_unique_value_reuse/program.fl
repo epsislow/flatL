@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-unique-value-reuse', {jsonFormat: 1})
+  dblm.open('format1-unique-value-reuse', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {email: 'one@example.test', profile: {handle: 'alpha'}})
   dblm.setVal(db, 'user/2', {email: 'two@example.test', profile: {handle: 'beta'}})
@@ -14,20 +14,30 @@ use native list
   dblm.setPathVal(db, 'user/2', '$.email', 'one@example.test')
   dblm.setPathVal(db, 'user/2', '$.profile.handle', 'alpha')
 
-  old_email = dblm.indexLookup(db, 'by_email', 'one@example.test')
-  list.len(old_email) == 1
-  list.get(old_email, 0) == 'user/2'
-  old_handle = dblm.indexLookup(db, 'by_handle', 'alpha')
-  list.len(old_handle) == 1
-  list.get(old_handle, 0) == 'user/2'
-  new_email = dblm.indexLookup(db, 'by_email', 'three@example.test')
-  list.len(new_email) == 1
-  list.get(new_email, 0) == 'user/1'
-  new_handle = dblm.indexLookup(db, 'by_handle', 'gamma')
-  list.len(new_handle) == 1
-  list.get(new_handle, 0) == 'user/1'
-  dblm.indexCheck(db, 'by_email').valid == true
-  dblm.indexCheck(db, 'by_handle').valid == true
+  dblm.indexLookup(db, 'by_email', 'one@example.test') -> old_email
+  list.len(old_email) -> call_result_1
+  call_result_1 == 1
+  list.get(old_email, 0) -> call_result_1
+  call_result_1 == 'user/2'
+  dblm.indexLookup(db, 'by_handle', 'alpha') -> old_handle
+  list.len(old_handle) -> call_result_1
+  call_result_1 == 1
+  list.get(old_handle, 0) -> call_result_1
+  call_result_1 == 'user/2'
+  dblm.indexLookup(db, 'by_email', 'three@example.test') -> new_email
+  list.len(new_email) -> call_result_1
+  call_result_1 == 1
+  list.get(new_email, 0) -> call_result_1
+  call_result_1 == 'user/1'
+  dblm.indexLookup(db, 'by_handle', 'gamma') -> new_handle
+  list.len(new_handle) -> call_result_1
+  call_result_1 == 1
+  list.get(new_handle, 0) -> call_result_1
+  call_result_1 == 'user/1'
+  dblm.indexCheck(db, 'by_email') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_handle') -> call_result_1
+  call_result_1.valid == true
   dblm.close(db)
   io.outln('dblm-format1-unique-value-reuse-ok')
   OK

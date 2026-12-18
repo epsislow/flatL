@@ -1,6 +1,6 @@
 use native dblm
 #main
-  db = dblm.open('val-missing-path', {jsonFormat: 1})
+  dblm.open('val-missing-path', {jsonFormat: 1}) -> db
   dblm.setVal(db, 'item', {present: 1, nil: null})
   dblm.getPathVal(db, 'item', '$.absent')
   OK

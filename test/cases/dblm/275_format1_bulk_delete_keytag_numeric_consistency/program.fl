@@ -1,37 +1,48 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-bulk-delete-keytag-numeric', {jsonFormat: 1, keyTagMode: 1, numericKeyIndex: 1})
+  dblm.open('format1-bulk-delete-keytag-numeric', {jsonFormat: 1, keyTagMode: 1, numericKeyIndex: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'item/id=1/stock=10/region:eu', {status: 'drop', tags: ['shared', 'drop-only']})
   dblm.setVal(db, 'item/id=2/stock=20/region:us', {status: 'keep', tags: ['shared', 'item-only']})
   dblm.setVal(db, 'archive/id=3/stock=30/region:eu', {status: 'keep', tags: ['shared', 'archive-only']})
 
   dblm.keyTagRebuildStart(db)
-  key_status = dblm.keyTagRebuildStep(db, 100)
+  dblm.keyTagRebuildStep(db, 100) -> key_status
   key_status.state == 'READY'
   dblm.numericIndexBuild(db)
-  numeric_status = dblm.numericIndexBuildStep(db, 100)
+  dblm.numericIndexBuildStep(db, 100) -> numeric_status
   numeric_status.state == 'READY'
   dblm.indexDefine(db, 'by_status', 'status')
   dblm.indexBuild(db, 'by_status')
 
-  dblm.delWhere(db, '*', '$.status = "drop"') == 1
-  dblm.has(db, 'item/id=1/stock=10/region:eu') == false
-  list.len(dblm.indexLookup(db, 'by_status', 'drop')) == 0
-  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.delWhere(db, '*', '$.status = "drop"') -> call_result_1
+  call_result_1 == 1
+  dblm.has(db, 'item/id=1/stock=10/region:eu') -> call_result_1
+  call_result_1 == false
+  dblm.indexLookup(db, 'by_status', 'drop') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
 
-  dblm.delPrefixKeys(db, 'item/') == 1
-  dblm.count(db) == 1
-  dblm.has(db, 'archive/id=3/stock=30/region:eu') == true
-  list.len(dblm.indexLookup(db, 'by_status', 'keep')) == 1
-  dblm.indexCheck(db, 'by_status').valid == true
+  dblm.delPrefixKeys(db, 'item/') -> call_result_1
+  call_result_1 == 1
+  dblm.count(db) -> call_result_1
+  call_result_1 == 1
+  dblm.has(db, 'archive/id=3/stock=30/region:eu') -> call_result_1
+  call_result_1 == true
+  dblm.indexLookup(db, 'by_status', 'keep') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
 
-  key_stats = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> key_stats
   key_stats.orphanPostings == 0
-  numeric_ready = dblm.numericIndexBuildStatus(db)
+  dblm.numericIndexBuildStatus(db) -> numeric_ready
   numeric_ready.state == 'READY'
-  report = dblm.explainAnalyze(db, '*', '$.status = "keep"', 'stock = 30')
+  dblm.explainAnalyze(db, '*', '$.status = "keep"', 'stock = 30') -> report
   report.actualCount == 1
   report.keyTags.numericIndexUsed == true
   dblm.close(db)

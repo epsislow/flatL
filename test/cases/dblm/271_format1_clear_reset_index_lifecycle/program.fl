@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-clear-reset-index-lifecycle', {jsonFormat: 1})
+  dblm.open('format1-clear-reset-index-lifecycle', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {status: 'active', tags: ['red', 'blue']})
   dblm.setVal(db, 'user/2', {status: 'idle', tags: ['blue', 'green']})
@@ -10,27 +10,45 @@ use native list
   dblm.indexDefine(db, 'by_tag', 'tags')
   dblm.indexBuild(db, 'by_tag')
 
-  dblm.clear(db) == 2
-  dblm.count(db) == 0
-  defs_after_clear = dblm.indexList(db)
-  list.len(defs_after_clear) == 2
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_status').expectedEntries == 0
-  dblm.indexCheck(db, 'by_tag').valid == true
-  dblm.indexCheck(db, 'by_tag').expectedEntries == 0
+  dblm.clear(db) -> call_result_1
+  call_result_1 == 2
+  dblm.count(db) -> call_result_1
+  call_result_1 == 0
+  dblm.indexList(db) -> defs_after_clear
+  list.len(defs_after_clear) -> call_result_1
+  call_result_1 == 2
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.expectedEntries == 0
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.expectedEntries == 0
 
   # The preserved READY definitions must index new writes after clear.
   dblm.setVal(db, 'after/clear', {status: 'fresh', tags: ['fresh-tag']})
-  list.len(dblm.indexLookup(db, 'by_status', 'fresh')) == 1
-  list.len(dblm.indexLookup(db, 'by_tag', 'fresh-tag')) == 1
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.indexLookup(db, 'by_status', 'fresh') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'fresh-tag') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
 
-  dblm.reset(db) == true
-  dblm.count(db) == 0
-  list.len(dblm.indexList(db)) == 0
+  dblm.reset(db) -> call_result_1
+  call_result_1 == true
+  dblm.count(db) -> call_result_1
+  call_result_1 == 0
+  dblm.indexList(db) -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
   dblm.setVal(db, 'after/reset', {status: 'no-index', tags: ['plain']})
-  dblm.count(db) == 1
+  dblm.count(db) -> call_result_1
+  call_result_1 == 1
   dblm.close(db)
   io.outln('dblm-format1-clear-reset-index-lifecycle-ok')
   OK

@@ -1,6 +1,6 @@
 use native dblm
 #main
-  db = dblm.open('format1-keytag-delete-prune', {jsonFormat: 1, keyTagMode: 1})
+  dblm.open('format1-keytag-delete-prune', {jsonFormat: 1, keyTagMode: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'product/id=1/status:active/region:eu', {status: 'drop', tags: ['red']})
   dblm.setVal(db, 'product/id=2/status:active/region:us', {status: 'keep', tags: ['blue']})
@@ -12,33 +12,41 @@ use native dblm
 
   # Query delete and prefix delete must remove both primary records and their
   # Key Tags postings while keeping the remaining record searchable.
-  dblm.delWhere(db, '*', '$.status = "drop"') == 2
-  dblm.count(db) == 1
-  dblm.indexCheck(db, 'by_status').valid == true
-  stats_after_query = dblm.keyTagStats(db)
+  dblm.delWhere(db, '*', '$.status = "drop"') -> call_result_1
+  call_result_1 == 2
+  dblm.count(db) -> call_result_1
+  call_result_1 == 1
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.keyTagStats(db) -> stats_after_query
   stats_after_query.orphanPostings == 0
   dblm.keyTagPrune(db)
-  stats_after_query_pruned = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> stats_after_query_pruned
   stats_after_query_pruned.orphanPostings == 0
   stats_after_query_pruned.tagsWithoutPostings == 0
 
   dblm.setVal(db, 'product/id=4/status:keep/region:us', {status: 'keep', tags: ['yellow']})
-  dblm.delPrefixKeys(db, 'product/') == 2
-  dblm.count(db) == 1
-  stats_after_prefix = dblm.keyTagStats(db)
+  dblm.delPrefixKeys(db, 'product/') -> call_result_1
+  call_result_1 == 2
+  dblm.count(db) -> call_result_1
+  call_result_1 == 1
+  dblm.keyTagStats(db) -> stats_after_prefix
   stats_after_prefix.orphanPostings == 0
   dblm.keyTagPrune(db)
-  stats_after_prefix_pruned = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> stats_after_prefix_pruned
   stats_after_prefix_pruned.orphanPostings == 0
   stats_after_prefix_pruned.tagsWithoutPostings == 0
 
-  dblm.clear(db) == 1
-  dblm.count(db) == 0
-  dblm.indexCheck(db, 'by_status').valid == true
-  stats_after_clear = dblm.keyTagStats(db)
+  dblm.clear(db) -> call_result_1
+  call_result_1 == 1
+  dblm.count(db) -> call_result_1
+  call_result_1 == 0
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.keyTagStats(db) -> stats_after_clear
   stats_after_clear.orphanPostings == 0
   dblm.keyTagPrune(db)
-  stats_final = dblm.keyTagStats(db)
+  dblm.keyTagStats(db) -> stats_final
   stats_final.orphanPostings == 0
   stats_final.tagsWithoutPostings == 0
   dblm.close(db)

@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-multivalue-index-updates', {jsonFormat: 1})
+  dblm.open('format1-multivalue-index-updates', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {tags: ['red', 'blue', 'blue', null, 7, true, {ignored: 'object'}, ['nested']]})
   dblm.setVal(db, 'user/2', {tags: ['blue', 'green']})
@@ -11,11 +11,13 @@ use native list
 
   # Only distinct scalar values are indexed. Null, objects and nested arrays
   # are ignored; duplicate values in one record produce one posting.
-  blue_initial = dblm.indexLookup(db, 'by_tag', 'blue')
-  list.len(blue_initial) == 2
-  red_initial = dblm.indexLookup(db, 'by_tag', 'red')
-  list.len(red_initial) == 1
-  initial_check = dblm.indexCheck(db, 'by_tag')
+  dblm.indexLookup(db, 'by_tag', 'blue') -> blue_initial
+  list.len(blue_initial) -> call_result_1
+  call_result_1 == 2
+  dblm.indexLookup(db, 'by_tag', 'red') -> red_initial
+  list.len(red_initial) -> call_result_1
+  call_result_1 == 1
+  dblm.indexCheck(db, 'by_tag') -> initial_check
   initial_check.valid == true
   initial_check.expectedEntries == 6
   initial_check.actualEntries == 6
@@ -27,15 +29,24 @@ use native list
   dblm.setPathVal(db, 'user/1', '$.tags[2]', 'yellow')
   dblm.setPathVal(db, 'user/1', '$.tags[3]', 'orange')
 
-  blue_after_replace = dblm.indexLookup(db, 'by_tag', 'blue')
-  list.len(blue_after_replace) == 1
-  list.get(blue_after_replace, 0) == 'user/2'
-  list.len(dblm.indexLookup(db, 'by_tag', 'yellow')) == 1
-  list.len(dblm.indexLookup(db, 'by_tag', 'orange')) == 1
-  green_after_append = dblm.indexLookup(db, 'by_tag', 'green')
-  list.len(green_after_append) == 2
-  list.len(dblm.indexLookup(db, 'by_tag', 'gold')) == 1
-  edit_check = dblm.indexCheck(db, 'by_tag')
+  dblm.indexLookup(db, 'by_tag', 'blue') -> blue_after_replace
+  list.len(blue_after_replace) -> call_result_1
+  call_result_1 == 1
+  list.get(blue_after_replace, 0) -> call_result_1
+  call_result_1 == 'user/2'
+  dblm.indexLookup(db, 'by_tag', 'yellow') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'orange') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'green') -> green_after_append
+  list.len(green_after_append) -> call_result_1
+  call_result_1 == 2
+  dblm.indexLookup(db, 'by_tag', 'gold') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_tag') -> edit_check
   edit_check.valid == true
   edit_check.expectedEntries == 9
   edit_check.actualEntries == 9
@@ -43,14 +54,25 @@ use native list
   # Replacing the complete indexed array removes only user/1's old postings;
   # the shared green posting owned by user/2 must remain.
   dblm.setPathVal(db, 'user/1', '$.tags', ['green', 'silver', 'silver', null, {ignored: 'again'}, ['nested']])
-  list.len(dblm.indexLookup(db, 'by_tag', 'gold')) == 0
-  list.len(dblm.indexLookup(db, 'by_tag', 'yellow')) == 0
-  list.len(dblm.indexLookup(db, 'by_tag', 'orange')) == 0
-  list.len(dblm.indexLookup(db, 'by_tag', 'blue')) == 1
-  green_after_array_replace = dblm.indexLookup(db, 'by_tag', 'green')
-  list.len(green_after_array_replace) == 2
-  list.len(dblm.indexLookup(db, 'by_tag', 'silver')) == 1
-  path_check = dblm.indexCheck(db, 'by_tag')
+  dblm.indexLookup(db, 'by_tag', 'gold') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'yellow') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'orange') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'blue') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'green') -> green_after_array_replace
+  list.len(green_after_array_replace) -> call_result_1
+  call_result_1 == 2
+  dblm.indexLookup(db, 'by_tag', 'silver') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexCheck(db, 'by_tag') -> path_check
   path_check.valid == true
   path_check.expectedEntries == 4
   path_check.actualEntries == 4
@@ -58,11 +80,16 @@ use native list
   # Full document replacement must also remove the prior array postings
   # without deleting a value still used by another primary record.
   dblm.setVal(db, 'user/1', {tags: ['violet', 'violet', 'green']})
-  list.len(dblm.indexLookup(db, 'by_tag', 'silver')) == 0
-  list.len(dblm.indexLookup(db, 'by_tag', 'violet')) == 1
-  green_after_set = dblm.indexLookup(db, 'by_tag', 'green')
-  list.len(green_after_set) == 2
-  final_check = dblm.indexCheck(db, 'by_tag')
+  dblm.indexLookup(db, 'by_tag', 'silver') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'violet') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'green') -> green_after_set
+  list.len(green_after_set) -> call_result_1
+  call_result_1 == 2
+  dblm.indexCheck(db, 'by_tag') -> final_check
   final_check.valid == true
   final_check.expectedEntries == 4
   final_check.actualEntries == 4

@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-mixed-ops-tx-commit', {jsonFormat: 1})
+  dblm.open('format1-mixed-ops-tx-commit', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'user/1', {email: 'one@example.test', tags: ['red', 'blue'], score: 1})
   dblm.setVal(db, 'user/2', {email: 'two@example.test', tags: ['blue', 'green'], score: 2})
@@ -9,34 +9,52 @@ use native list
   dblm.indexBuild(db, 'by_email')
   dblm.indexDefine(db, 'by_tag', 'tags')
   dblm.indexBuild(db, 'by_tag')
-  tx = dblm.begin(db, 'write')
+  dblm.begin(db, 'write') -> tx
   dblm.set(tx, 'user/1', '{"email":"one-tx@example.test","tags":["blue","gold"],"score":10}')
   dblm.setVal(tx, 'user/2', {email: 'two-tx@example.test', tags: ['green', 'gold'], score: 20})
   dblm.setPath(tx, 'user/1', '$.email', '"one-final@example.test"')
   dblm.setPathVal(tx, 'user/2', '$.email', 'two-final@example.test')
-  one_tx = dblm.indexLookup(tx, 'by_email', 'one-final@example.test')
-  two_tx = dblm.indexLookup(tx, 'by_email', 'two-final@example.test')
-  old_tx = dblm.indexLookup(tx, 'by_email', 'one@example.test')
-  gold_tx = dblm.indexLookup(tx, 'by_tag', 'gold')
-  list.len(one_tx) == 1
-  list.get(one_tx, 0) == 'user/1'
-  list.len(two_tx) == 1
-  list.get(two_tx, 0) == 'user/2'
-  list.len(old_tx) == 0
-  list.len(gold_tx) == 2
-  tx_email_check = dblm.indexCheck(tx, 'by_email')
-  tx_tag_check = dblm.indexCheck(tx, 'by_tag')
+  dblm.indexLookup(tx, 'by_email', 'one-final@example.test') -> one_tx
+  dblm.indexLookup(tx, 'by_email', 'two-final@example.test') -> two_tx
+  dblm.indexLookup(tx, 'by_email', 'one@example.test') -> old_tx
+  dblm.indexLookup(tx, 'by_tag', 'gold') -> gold_tx
+  list.len(one_tx) -> call_result_1
+  call_result_1 == 1
+  list.get(one_tx, 0) -> call_result_1
+  call_result_1 == 'user/1'
+  list.len(two_tx) -> call_result_1
+  call_result_1 == 1
+  list.get(two_tx, 0) -> call_result_1
+  call_result_1 == 'user/2'
+  list.len(old_tx) -> call_result_1
+  call_result_1 == 0
+  list.len(gold_tx) -> call_result_1
+  call_result_1 == 2
+  dblm.indexCheck(tx, 'by_email') -> tx_email_check
+  dblm.indexCheck(tx, 'by_tag') -> tx_tag_check
   tx_email_check.valid == true
   tx_tag_check.valid == true
   dblm.commit(tx)
-  dblm.getVal(db, 'user/1').email == 'one-final@example.test'
-  dblm.getVal(db, 'user/2').email == 'two-final@example.test'
-  list.len(dblm.indexLookup(db, 'by_email', 'one@example.test')) == 0
-  list.len(dblm.indexLookup(db, 'by_email', 'one-final@example.test')) == 1
-  list.len(dblm.indexLookup(db, 'by_email', 'two-final@example.test')) == 1
-  list.len(dblm.indexLookup(db, 'by_tag', 'gold')) == 2
-  dblm.indexCheck(db, 'by_email').valid == true
-  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.getVal(db, 'user/1') -> call_result_1
+  call_result_1.email == 'one-final@example.test'
+  dblm.getVal(db, 'user/2') -> call_result_1
+  call_result_1.email == 'two-final@example.test'
+  dblm.indexLookup(db, 'by_email', 'one@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_email', 'one-final@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_email', 'two-final@example.test') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 1
+  dblm.indexLookup(db, 'by_tag', 'gold') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 2
+  dblm.indexCheck(db, 'by_email') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
   dblm.close(db)
   io.outln('dblm-format1-mixed-ops-transaction-commit-ok')
   OK

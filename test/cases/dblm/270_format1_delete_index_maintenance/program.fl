@@ -1,7 +1,7 @@
 use native dblm
 use native list
 #main
-  db = dblm.open('format1-delete-index-maintenance', {jsonFormat: 1})
+  dblm.open('format1-delete-index-maintenance', {jsonFormat: 1}) -> db
   dblm.reset(db)
   dblm.setVal(db, 'item/1', {status: 'active', tags: ['shared', 'direct-only']})
   dblm.setVal(db, 'item/2', {status: 'active', tags: ['shared', 'query-only']})
@@ -15,30 +15,50 @@ use native list
   # Direct delete removes only the target record's postings. Shared values
   # remain indexed for the other primary keys.
   dblm.del(db, 'item/1')
-  list.len(dblm.indexLookup(db, 'by_tag', 'direct-only')) == 0
-  shared_after_direct = dblm.indexLookup(db, 'by_tag', 'shared')
-  list.len(shared_after_direct) == 2
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.indexLookup(db, 'by_tag', 'direct-only') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'shared') -> shared_after_direct
+  list.len(shared_after_direct) -> call_result_1
+  call_result_1 == 2
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
 
   # Query delete removes the matching record and leaves the other active
   # records, including the same tag values, intact.
-  dblm.delWhere(db, 'item/*', '$.status = "idle"') == 1
-  list.len(dblm.indexLookup(db, 'by_tag', 'prefix-only')) == 0
-  list.len(dblm.indexLookup(db, 'by_status', 'idle')) == 0
-  shared_after_query = dblm.indexLookup(db, 'by_tag', 'shared')
-  list.len(shared_after_query) == 2
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.delWhere(db, 'item/*', '$.status = "idle"') -> call_result_1
+  call_result_1 == 1
+  dblm.indexLookup(db, 'by_tag', 'prefix-only') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_status', 'idle') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'shared') -> shared_after_query
+  list.len(shared_after_query) -> call_result_1
+  call_result_1 == 2
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
 
   # Prefix delete removes only item/2; archive/1 retains its shared posting.
-  dblm.delPrefixKeys(db, 'item/') == 1
-  list.len(dblm.indexLookup(db, 'by_tag', 'query-only')) == 0
-  shared_after_prefix = dblm.indexLookup(db, 'by_tag', 'shared')
-  list.len(shared_after_prefix) == 1
-  list.get(shared_after_prefix, 0) == 'archive/1'
-  dblm.indexCheck(db, 'by_status').valid == true
-  dblm.indexCheck(db, 'by_tag').valid == true
+  dblm.delPrefixKeys(db, 'item/') -> call_result_1
+  call_result_1 == 1
+  dblm.indexLookup(db, 'by_tag', 'query-only') -> call_result_1
+  list.len(call_result_1) -> call_result_2
+  call_result_2 == 0
+  dblm.indexLookup(db, 'by_tag', 'shared') -> shared_after_prefix
+  list.len(shared_after_prefix) -> call_result_1
+  call_result_1 == 1
+  list.get(shared_after_prefix, 0) -> call_result_1
+  call_result_1 == 'archive/1'
+  dblm.indexCheck(db, 'by_status') -> call_result_1
+  call_result_1.valid == true
+  dblm.indexCheck(db, 'by_tag') -> call_result_1
+  call_result_1.valid == true
   dblm.close(db)
   io.outln('dblm-format1-delete-index-maintenance-ok')
   OK

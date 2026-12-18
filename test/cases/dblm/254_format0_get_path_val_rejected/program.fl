@@ -1,6 +1,6 @@
 use native dblm
 #main
-  db = dblm.open('val-format-guard-get-path', {jsonFormat: 0})
+  dblm.open('val-format-guard-get-path', {jsonFormat: 0}) -> db
   dblm.set(db, 'item', '{"value":1}')
   dblm.getPathVal(db, 'item', '$.value')
   OK
