@@ -1,8 +1,0 @@
-suite = "guard_sugar"
-id = 2
-desc = "native-call comparison without guard sugar is a compile error"
-kind = "compile_fail"
-
-source = "program.fl"
-compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
-stderr_contains = "native-call comparison requires guard sugar"

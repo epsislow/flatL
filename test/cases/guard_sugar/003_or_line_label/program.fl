@@ -1,7 +1,7 @@
 use native math with m
 
 #main
-  guard m.calc("1+1") == m.calc("9")   #.badCmp
+  m.calc("1+1") == m.calc("9")   #.badCmp
   io.outln('unreachable')
   OK
 

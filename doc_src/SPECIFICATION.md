@@ -206,33 +206,29 @@ Example:
   FAIL
 ```
 
-#### 1.2.3 Guard comparison sugar (`guard` keyword)
+#### 1.2.3 Guard comparisons with native operands (compile-time sugar)
 
-The **`guard`** keyword on a source line (distinct from the core native module **`guard.truly` / `guard.falsely`**) lowers a **single** comparison whose operands may include **native calls** into three compile-time instructions: two assignments into compiler temporaries (`__guardL*` / `__guardR*`, no `#` prefix) and one ordinary **guard** comparing those variables.
+A **single** source comparison whose **left and/or right** operand is a **native call** cannot be evaluated inside the VM guard interpreter (same model as §1.1 — natives run on assign/IO lines). The compiler **desugars** it at compile time into assigns plus a classic guard line. This is unrelated to evaluating guard **text** via the core native module **`guard.truly` / `guard.falsely`** (see [natives/guard.md](./natives/guard.md)).
 
-```text
-guard m.calc("1+2") == m.calc("3")   #.cmpFail
-```
+| Source line (one line) | Generated steps (conceptual) |
+|------------------------|------------------------------|
+| `3 == 3` | One **guard** only (no temporaries) |
+| `3 == m.calc("3")` | `__guardR* = m.calc("3")`, then `3 == __guardR*` |
+| `m.calc("1+2") == 3` | `__guardL* = m.calc("1+2")`, then `__guardL* == 3` |
+| `m.calc("1+2") == m.calc("3")` | Two assigns to `__guardL*` / `__guardR*`, then guard on those variables |
 
-is equivalent in behavior to:
-
-```text
-__guardL1 = m.calc("1+2")
-__guardR1 = m.calc("3")
-__guardL1 == __guardR1   #.cmpFail
-```
+Temporaries use prefix `__guardL` / `__guardR` plus a serial (compiler-generated names; no `#`).
 
 | Topic | Rule |
 |-------|------|
 | Operators | `==`, `!=`, `<`, `>`, `<=`, `>=` (same as guard lines) |
-| Operands | One native call and/or one assign-RHS value per side; no `->` on the sugar line |
+| Operands | One native call and/or one assign-RHS value per side; no `->` on the comparison line |
 | **`?` / `~`** | **Compile error** (same message as on a plain guard line) |
-| Bare `native() == native()` | **Compile error** — use **`guard`** or assign operands to variables first |
 | Logical failure (false compare) | **`#or`** / **`#.<lineLabel>`** on the **final** guard instruction (same as §1.2) |
-| Native **PANIC** on expanded assigns | **`panicLoc`** and **`#panic.#block.<lineLabel>`** use the **user sugar line** site for **both** temporaries; the handler cannot tell left vs right (sugar limitation) |
-| Indented block under sugar | **`#or`** handler for false compare only (not infrastructure panic) |
+| Native **PANIC** on expanded assigns | **`panicLoc`** and **`#panic.#block.<lineLabel>`** use the **user line** for every panic on that desugaring; left vs right is not distinguished (sugar limitation) |
+| Indented block under the line | **`#or`** handler for false compare only (not infrastructure panic) |
 
-See also [natives/guard.md](./natives/guard.md) (native `guard.*` vs keyword sugar). Regression tests: suite **`guard_sugar`**.
+Regression tests: suite **`guard_sugar`**.
 
 ### 1.3 Panic addressing
 

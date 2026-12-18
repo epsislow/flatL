@@ -660,39 +660,6 @@ static int split_guard_comparison(char *expr, GuardCmpSplit *out) {
     return 0;
 }
 
-static int is_guard_sugar_keyword_line(const char *line) {
-    const char *p = line;
-
-    if (!p) {
-        return 0;
-    }
-    while (*p && flat_ascii_is_space((unsigned char)*p)) {
-        p++;
-    }
-    if (strncmp(p, "guard", 5) != 0) {
-        return 0;
-    }
-    if (p[5] != '\0' && !flat_ascii_is_space((unsigned char)p[5])) {
-        return 0;
-    }
-    return 1;
-}
-
-static int guard_sugar_strip_keyword(char *line) {
-    char *p = trim(line);
-    char *rest;
-
-    if (!is_guard_sugar_keyword_line(p)) {
-        return -1;
-    }
-    rest = p + 5;
-    while (*rest && flat_ascii_is_space((unsigned char)*rest)) {
-        rest++;
-    }
-    memmove(line, rest, strlen(rest) + 1);
-    return 0;
-}
-
 static int guard_sugar_operand_ok(const char *operand) {
     if (!operand || operand[0] == '\0') {
         return 0;
@@ -703,7 +670,7 @@ static int guard_sugar_operand_ok(const char *operand) {
     return 1;
 }
 
-static int guard_expr_both_native_calls(const char *line) {
+static int guard_expr_needs_native_operand_sugar(const char *line) {
     char buf[FGIR_MAX_LINE];
     GuardCmpSplit sp;
 
@@ -714,7 +681,7 @@ static int guard_expr_both_native_calls(const char *line) {
     if (split_guard_comparison(buf, &sp) != 0) {
         return 0;
     }
-    return flat_native_is_call_line(sp.left) && flat_native_is_call_line(sp.right);
+    return flat_native_is_call_line(sp.left) || flat_native_is_call_line(sp.right);
 }
 
 static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind kind,
@@ -745,17 +712,23 @@ static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind k
     return 0;
 }
 
-static int emit_guard_sugar(FgirBlock *b, char *inner, FgirLineMod mod, const char *line_label,
-                            int *guard_sugar_serial, const char *path, int line_no, char *err,
-                            size_t err_size, FgirInstr **out_guard) {
+static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMod mod,
+                                           const char *line_label, int *guard_sugar_serial,
+                                           const char *path, int line_no, char *err,
+                                           size_t err_size, FgirInstr **out_guard) {
     GuardCmpSplit sp;
     char lvar[64];
     char rvar[64];
     char assign_l[FGIR_MAX_LINE];
     char assign_r[FGIR_MAX_LINE];
     char guard_line[FGIR_MAX_LINE];
+    char guard_left[FGIR_MAX_LINE];
+    char guard_right[FGIR_MAX_LINE];
     int serial;
     int guard_idx;
+    int left_native;
+    int right_native;
+    int steps;
     FgirInstr *gins;
 
     if (mod != FGIR_LINE_MOD_NONE) {
@@ -763,37 +736,55 @@ static int emit_guard_sugar(FgirBlock *b, char *inner, FgirLineMod mod, const ch
                  "%s:%d: line modifier (? or ~) requires a native call on this line", path, line_no);
         return -1;
     }
-    if (guard_sugar_strip_keyword(inner) != 0) {
-        return -1;
-    }
     trim(inner);
     if (split_guard_comparison(inner, &sp) != 0) {
         snprintf(err, err_size,
-                 "%s:%d: guard sugar requires a comparison (==, !=, <, >, <=, >=)", path, line_no);
+                 "%s:%d: native operand guard requires a comparison (==, !=, <, >, <=, >=)", path,
+                 line_no);
         return -1;
     }
     if (!guard_sugar_operand_ok(sp.left) || !guard_sugar_operand_ok(sp.right)) {
-        snprintf(err, err_size, "%s:%d: invalid guard sugar operand (use guard or assign to "
-                               "variables first)", path, line_no);
+        snprintf(err, err_size,
+                 "%s:%d: invalid guard comparison operand (assign native results to variables "
+                 "first)",
+                 path, line_no);
+        return -1;
+    }
+    left_native = flat_native_is_call_line(sp.left);
+    right_native = flat_native_is_call_line(sp.right);
+    if (!left_native && !right_native) {
+        snprintf(err, err_size, "%s:%d: internal: emit guard operand sugar without native call",
+                 path, line_no);
         return -1;
     }
     serial = ++(*guard_sugar_serial);
     snprintf(lvar, sizeof lvar, "__guardL%d", serial);
     snprintf(rvar, sizeof rvar, "__guardR%d", serial);
-    snprintf(assign_l, sizeof assign_l, "%s = %s", lvar, sp.left);
-    snprintf(assign_r, sizeof assign_r, "%s = %s", rvar, sp.right);
-    snprintf(guard_line, sizeof guard_line, "%s %s %s", lvar, sp.op, rvar);
-    guard_idx = b->instr_count + 3;
-    if (fgir_block_push_instr(b, assign_l, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
-                              NULL) != 0) {
-        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
-        return -1;
+    steps = 1 + (left_native ? 1 : 0) + (right_native ? 1 : 0);
+    guard_idx = b->instr_count + steps;
+    if (left_native) {
+        snprintf(assign_l, sizeof assign_l, "%s = %s", lvar, sp.left);
+        if (fgir_block_push_instr(b, assign_l, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
+                                  NULL) != 0) {
+            snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+            return -1;
+        }
+        snprintf(guard_left, sizeof guard_left, "%s", lvar);
+    } else {
+        snprintf(guard_left, sizeof guard_left, "%s", sp.left);
     }
-    if (fgir_block_push_instr(b, assign_r, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
-                              NULL) != 0) {
-        snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
-        return -1;
+    if (right_native) {
+        snprintf(assign_r, sizeof assign_r, "%s = %s", rvar, sp.right);
+        if (fgir_block_push_instr(b, assign_r, FGIR_ASSIGN, FGIR_LINE_MOD_NONE, NULL, guard_idx,
+                                  NULL) != 0) {
+            snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
+            return -1;
+        }
+        snprintf(guard_right, sizeof guard_right, "%s", rvar);
+    } else {
+        snprintf(guard_right, sizeof guard_right, "%s", sp.right);
     }
+    snprintf(guard_line, sizeof guard_line, "%s %s %s", guard_left, sp.op, guard_right);
     if (fgir_block_push_instr(b, guard_line, FGIR_GUARD, FGIR_LINE_MOD_NONE, line_label, 0,
                               &gins) != 0) {
         snprintf(err, err_size, "%s:%d: too many instructions", path, line_no);
@@ -1588,31 +1579,23 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     fclose(f);
                     return -1;
                 }
-                if (is_guard_sugar_keyword_line(work)) {
+                if (guard_expr_needs_native_operand_sugar(work)) {
                     char sugar_inner[FGIR_MAX_LINE];
                     FgirInstr *guard_ins = NULL;
 
                     snprintf(sugar_inner, sizeof sugar_inner, "%s", work);
-                    if (emit_guard_sugar(b, sugar_inner, line_mod, line_label, &guard_sugar_serial,
-                                         path, line_no, err, err_size, &guard_ins) != 0) {
+                    if (emit_guard_native_operand_sugar(
+                            b, sugar_inner, line_mod, line_label, &guard_sugar_serial, path,
+                            line_no, err, err_size, &guard_ins) != 0) {
                         fclose(f);
                         return -1;
                     }
                     ins = guard_ins;
                 } else {
-                    if (line_mod != FGIR_LINE_MOD_NONE &&
-                        (line_is_comparison_guard(work) || is_guard_sugar_keyword_line(work))) {
+                    if (line_mod != FGIR_LINE_MOD_NONE && line_is_comparison_guard(work)) {
                         snprintf(err, err_size,
                                  "%s:%d: line modifier (? or ~) requires a native call on this "
                                  "line",
-                                 path, line_no);
-                        fclose(f);
-                        return -1;
-                    }
-                    if (guard_expr_both_native_calls(work)) {
-                        snprintf(err, err_size,
-                                 "%s:%d: native-call comparison requires guard sugar or assign "
-                                 "operands to variables first",
                                  path, line_no);
                         fclose(f);
                         return -1;

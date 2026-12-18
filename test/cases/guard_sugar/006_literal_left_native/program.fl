@@ -1,0 +1,6 @@
+use native math with m
+
+#main
+  m.calc("1+2") == 3
+  io.outln('guard-native-sugar-literal-left')
+  OK

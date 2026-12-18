@@ -1,5 +1,5 @@
 use native math with m
 
 #main
-  ? guard m.calc("1") == m.calc("2")
+  ? m.calc("1") == m.calc("2")
   OK

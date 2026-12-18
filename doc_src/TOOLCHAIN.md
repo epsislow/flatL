@@ -439,7 +439,7 @@ bin/run_tests mq -v -e       # Message Queue regressions
 bin/run_tests task -v -e     # task lifecycle/API regressions
 bin/run_tests schedule -v -e # scheduler regressions
 bin/run_tests sync -v -e     # synchronization primitives
-bin/run_tests guard_sugar guard_or mod_guard -v -e  # guard keyword sugar, #or infra, guard.truly
+bin/run_tests guard_sugar guard_or mod_guard -v -e  # native-operand guard sugar, #or infra, guard.truly
 bin/run_tests e2e[1-7] flc -v -e
 bin/run_tests -w 20          # wrap progress dots (default: 40 per line)
 bin/run_tests perf[47] -o      # stream child output while the selected case runs

@@ -1,6 +1,6 @@
 use native math with m
 
 #main
-  guard m.calc("1+2") == m.calc("3")
+  m.calc("1+2") == m.calc("3")
   io.outln('guard-native-sugar-ok')
   OK

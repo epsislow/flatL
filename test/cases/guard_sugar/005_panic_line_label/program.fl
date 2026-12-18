@@ -1,7 +1,7 @@
 use native math with m
 
 #main
-  guard m.calc("1/0") == m.calc("3")   #.calcSugarPanic
+  m.calc("1/0") == m.calc("3")   #.calcSugarPanic
   OK
 
 #panic.#main.calcSugarPanic
