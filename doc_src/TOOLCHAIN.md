@@ -496,6 +496,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `--list` | List each suite, case count, id range; exit without running |
 | `--listcat` | List each category tag and case count; exit without running (suite filters; see Category docs) |
 | `--list` + `--listcat` | Same category list, with **`--list`**-style suite lines indented under each category |
+| `--listcases` | Under each suite line, list `#id` and `desc` (implies **`--list`** when used alone; composes with **`--listcat`**) |
 | `-w N` | Max `.` / `F` characters per line before wrapping (compact mode, no **`-e`**) |
 | `-b` | Bypass FB cache for selected tests; rebuild their FlatL bytecode |
 | `-c` | Bypass native C object/launcher cache for selected tests |
