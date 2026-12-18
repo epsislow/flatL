@@ -17,7 +17,6 @@ typedef struct FlatDbmarStmtBindState {
     unsigned long str_len[FLAT_DBMAR_MAX_PARAMS];
 } FlatDbmarStmtBindState;
 
-static FlatDbmarStmtBindState g_stmt_bind[FLAT_DBMAR_MAX_STATEMENTS];
 
 static void flat_dbmar_lib_init_fn(void) {
     (void)mysql_library_init(0, NULL, NULL);
@@ -55,7 +54,9 @@ static void flat_dbmar_clear_stmt_entry(FlatDbmarRuntime *rt, int idx) {
         return;
     }
     e = &rt->statements[idx];
-    flat_dbmar_bind_state_clear(&g_stmt_bind[idx]);
+    flat_dbmar_bind_state_clear((FlatDbmarStmtBindState *)e->bind_state);
+    free(e->bind_state);
+    e->bind_state = NULL;
     if (e->meta) {
         mysql_free_result(e->meta);
     }
@@ -76,7 +77,6 @@ void flat_dbmar_runtime_init(FlatDbmarRuntime *rt) {
     rt->next_statement_id = 1;
     for (i = 0; i < FLAT_DBMAR_MAX_STATEMENTS; ++i) {
         rt->statements[i].slot_index = i;
-        flat_dbmar_bind_state_clear(&g_stmt_bind[i]);
     }
 }
 
@@ -97,6 +97,73 @@ void flat_dbmar_runtime_destroy(FlatDbmarRuntime *rt) {
             rt->entries[i].id = 0;
         }
     }
+}
+
+/*
+ * Runtime handles are monotonically allocated, but wrap-around must never
+ * make a still-live handle refer to a different object.  The bounded scan is
+ * cheap because each runtime has a small, fixed number of slots.
+ */
+static uint32_t flat_dbmar_alloc_db_id(FlatDbmarRuntime *rt) {
+    uint32_t candidate;
+    int attempt;
+    if (!rt) {
+        return 0;
+    }
+    candidate = rt->next_id ? rt->next_id : 1;
+    for (attempt = 0; attempt <= FLAT_DBMAR_MAX_CONNECTIONS; ++attempt) {
+        int i;
+        int used = 0;
+        for (i = 0; i < FLAT_DBMAR_MAX_CONNECTIONS; ++i) {
+            if (rt->entries[i].mysql && rt->entries[i].id == candidate) {
+                used = 1;
+                break;
+            }
+        }
+        if (!used) {
+            rt->next_id = candidate + 1;
+            if (!rt->next_id) {
+                rt->next_id = 1;
+            }
+            return candidate;
+        }
+        ++candidate;
+        if (!candidate) {
+            candidate = 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t flat_dbmar_alloc_statement_id(FlatDbmarRuntime *rt) {
+    uint32_t candidate;
+    int attempt;
+    if (!rt) {
+        return 0;
+    }
+    candidate = rt->next_statement_id ? rt->next_statement_id : 1;
+    for (attempt = 0; attempt <= FLAT_DBMAR_MAX_STATEMENTS; ++attempt) {
+        int i;
+        int used = 0;
+        for (i = 0; i < FLAT_DBMAR_MAX_STATEMENTS; ++i) {
+            if (rt->statements[i].stmt && rt->statements[i].id == candidate) {
+                used = 1;
+                break;
+            }
+        }
+        if (!used) {
+            rt->next_statement_id = candidate + 1;
+            if (!rt->next_statement_id) {
+                rt->next_statement_id = 1;
+            }
+            return candidate;
+        }
+        ++candidate;
+        if (!candidate) {
+            candidate = 1;
+        }
+    }
+    return 0;
 }
 
 static FlatDbmarEntry *flat_dbmar_find_db(FlatDbmarRuntime *rt, uint32_t id) {
@@ -465,9 +532,13 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
         mysql_close(mysql);
         return -1;
     }
-    id = rt->next_id++;
+    id = flat_dbmar_alloc_db_id(rt);
     if (!id) {
-        id = rt->next_id++;
+        mysql_close(mysql);
+        if (err && err_sz) {
+            snprintf(err, err_sz, "dbmar.connections.id-exhausted");
+        }
+        return -1;
     }
     rt->entries[i].id = id;
     rt->entries[i].mysql = mysql;
@@ -636,15 +707,26 @@ int flat_dbmar_prepare(FlatDbmarRuntime *rt, uint32_t db_id, const char *sql, ui
     if (slot->field_count > 0) {
         slot->meta = mysql_stmt_result_metadata(stmt);
     }
-    id = rt->next_statement_id++;
+    id = flat_dbmar_alloc_statement_id(rt);
     if (!id) {
-        id = rt->next_statement_id++;
+        flat_dbmar_clear_stmt_entry(rt, i);
+        if (err && err_sz) {
+            snprintf(err, err_sz, "dbmar.statements.id-exhausted");
+        }
+        return -1;
     }
     slot->id = id;
+    slot->bind_state = calloc(1, sizeof(FlatDbmarStmtBindState));
+    if (!slot->bind_state) {
+        flat_dbmar_clear_stmt_entry(rt, i);
+        if (err && err_sz) {
+            snprintf(err, err_sz, "dbmar.memory");
+        }
+        return -1;
+    }
     {
-        FlatDbmarStmtBindState *bs = &g_stmt_bind[i];
+        FlatDbmarStmtBindState *bs = (FlatDbmarStmtBindState *)slot->bind_state;
         unsigned int p;
-        flat_dbmar_bind_state_clear(bs);
         for (p = 0; p < slot->param_count && p < FLAT_DBMAR_MAX_PARAMS; ++p) {
             bs->binds[p].buffer_type = MYSQL_TYPE_NULL;
             bs->is_null[p] = 1;
@@ -662,7 +744,11 @@ static int flat_dbmar_stmt_apply_params(FlatDbmarRuntime *rt, FlatDbmarStatement
     if (!e || e->slot_index < 0 || e->slot_index >= FLAT_DBMAR_MAX_STATEMENTS) {
         return -1;
     }
-    bs = &g_stmt_bind[e->slot_index];
+    bs = (FlatDbmarStmtBindState *)e->bind_state;
+    if (!bs) {
+        if (err && err_sz) { snprintf(err, err_sz, "dbmar.statement.state"); }
+        return -1;
+    }
     mysql = flat_dbmar_mysql_for_stmt(rt, e);
     if (e->param_count > 0) {
         if (mysql_stmt_bind_param(e->stmt, bs->binds) != 0) {
@@ -721,7 +807,11 @@ int flat_dbmar_bind(FlatDbmarRuntime *rt, uint32_t stmt_id, int index, const Fla
         }
         return -1;
     }
-    bs = &g_stmt_bind[e->slot_index];
+    bs = (FlatDbmarStmtBindState *)e->bind_state;
+    if (!bs) {
+        if (err && err_sz) { snprintf(err, err_sz, "dbmar.statement.state"); }
+        return -1;
+    }
     pi = index - 1;
     b = &bs->binds[pi];
     memset(b, 0, sizeof(*b));

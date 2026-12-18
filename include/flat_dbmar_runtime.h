@@ -36,6 +36,8 @@ typedef struct FlatDbmarStatementEntry {
     int eof;
     int has_row;
     int slot_index;
+    /* Private, statement-owned parameter binding storage. */
+    void *bind_state;
 } FlatDbmarStatementEntry;
 
 typedef struct FlatDbmarRuntime {
