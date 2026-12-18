@@ -7,7 +7,7 @@ Requires Docker and `docker compose`. FlatL tests use **`FLAT_DBMAR_DSN`** (not 
 ```bash
 docker compose -f test/dbmar/docker-compose-mariadb.yml up -d
 export FLAT_DBMAR_DSN='mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4'
-make flvm dbmar=1
+make flvm dbmar=1 flc dbmar=1
 bin/run_tests dbmar_mariadb
 ```
 
@@ -16,7 +16,7 @@ bin/run_tests dbmar_mariadb
 ```bash
 docker compose -f test/dbmar/docker-compose-mysql.yml up -d
 export FLAT_DBMAR_DSN='mysql://flatl:flatl@127.0.0.1:3308/flatl_test?charset=utf8mb4'
-make flvm dbmar=1
+make flvm dbmar=1 flc dbmar=1
 bin/run_tests dbmar_mysql
 ```
 

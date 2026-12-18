@@ -57,6 +57,9 @@ static const char *const KNOWN_OPTIONAL_MODULES[] = {
 #if FLAT_WITH_DBSL
     FLAT_NATIVE_MODULE_DBSL,
 #endif
+#if FLAT_WITH_DBMAR
+    FLAT_NATIVE_MODULE_DBMAR,
+#endif
 #if FLAT_WITH_DBLM
     FLAT_NATIVE_MODULE_DBLM,
 #endif

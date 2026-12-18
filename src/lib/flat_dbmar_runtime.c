@@ -143,6 +143,119 @@ static void flat_dbmar_store_conn_error(FlatDbmarRuntime *rt, MYSQL *mysql) {
     snprintf(rt->last_error_message, sizeof(rt->last_error_message), "%s", mysql_error(mysql));
 }
 
+typedef struct FlatDbmarDsnParts {
+    char host[256];
+    char user[128];
+    char passwd[128];
+    char db[128];
+    unsigned int port;
+} FlatDbmarDsnParts;
+
+static int flat_dbmar_parse_dsn(const char *dsn, FlatDbmarDsnParts *out) {
+    const char *p;
+    const char *slash;
+    const char *qmark;
+    const char *at;
+    const char *q;
+    const char *host_start;
+    const char *host_end;
+    const char *colon;
+    size_t n;
+    if (!dsn || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    out->port = 3306;
+    if (strncmp(dsn, "mariadb://", 10) == 0) {
+        p = dsn + 10;
+    } else if (strncmp(dsn, "mysql://", 8) == 0) {
+        p = dsn + 8;
+    } else {
+        return -1;
+    }
+    slash = strchr(p, '/');
+    at = NULL;
+    for (q = p; slash && q < slash; ++q) {
+        if (*q == '@') {
+            at = q;
+        }
+    }
+    if (at) {
+        const char *colon = strchr(p, ':');
+        if (!colon || colon > at) {
+            n = (size_t)(at - p);
+            if (n == 0 || n >= sizeof(out->user)) {
+                return -1;
+            }
+            memcpy(out->user, p, n);
+            out->user[n] = 0;
+            out->passwd[0] = 0;
+        } else {
+            n = (size_t)(colon - p);
+            if (n == 0 || n >= sizeof(out->user)) {
+                return -1;
+            }
+            memcpy(out->user, p, n);
+            out->user[n] = 0;
+            n = (size_t)(at - (colon + 1));
+            if (n >= sizeof(out->passwd)) {
+                return -1;
+            }
+            memcpy(out->passwd, colon + 1, n);
+            out->passwd[n] = 0;
+        }
+        host_start = at + 1;
+    } else {
+        host_start = p;
+    }
+    if (!slash || slash == host_start) {
+        return -1;
+    }
+    host_end = slash;
+    qmark = strchr(host_start, '?');
+    if (qmark && qmark < host_end) {
+        host_end = qmark;
+    }
+    colon = strchr(host_start, ':');
+    if (colon && colon < host_end) {
+        n = (size_t)(colon - host_start);
+        if (n == 0 || n >= sizeof(out->host)) {
+            return -1;
+        }
+        memcpy(out->host, host_start, n);
+        out->host[n] = 0;
+        {
+            char portbuf[16];
+            n = (size_t)(host_end - (colon + 1));
+            if (n == 0 || n >= sizeof(portbuf)) {
+                return -1;
+            }
+            memcpy(portbuf, colon + 1, n);
+            portbuf[n] = 0;
+            out->port = (unsigned int)strtoul(portbuf, NULL, 10);
+            if (out->port == 0) {
+                return -1;
+            }
+        }
+    } else {
+        n = (size_t)(host_end - host_start);
+        if (n == 0 || n >= sizeof(out->host)) {
+            return -1;
+        }
+        memcpy(out->host, host_start, n);
+        out->host[n] = 0;
+    }
+    p = slash + 1;
+    qmark = strchr(p, '?');
+    n = qmark ? (size_t)(qmark - p) : strlen(p);
+    if (n == 0 || n >= sizeof(out->db)) {
+        return -1;
+    }
+    memcpy(out->db, p, n);
+    out->db[n] = 0;
+    return 0;
+}
+
 static void flat_dbmar_store_stmt_error(FlatDbmarRuntime *rt, MYSQL_STMT *stmt, MYSQL *mysql) {
     const char *msg;
     unsigned int code;
@@ -195,6 +308,13 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
         }
         return -1;
     }
+    FlatDbmarDsnParts parts;
+    if (flat_dbmar_parse_dsn(dsn, &parts) != 0) {
+        if (err && err_sz) {
+            snprintf(err, err_sz, "dbmar.open.dsn");
+        }
+        return -1;
+    }
     mysql = mysql_init(NULL);
     if (!mysql) {
         if (err && err_sz) {
@@ -202,7 +322,16 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
         }
         return -1;
     }
-    if (!mysql_real_connect(mysql, dsn, NULL, NULL, NULL, 0, NULL, 0)) {
+    {
+        my_bool ssl_enforce = 0;
+        my_bool ssl_verify = 0;
+        mysql_options(mysql, MYSQL_SET_CHARSET_NAME, "utf8mb4");
+        /* Bundled Connector/C + OpenSSL may default to requiring TLS; local Docker MariaDB uses plain TCP. */
+        mysql_options(mysql, MYSQL_OPT_SSL_ENFORCE, &ssl_enforce);
+        mysql_options(mysql, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &ssl_verify);
+    }
+    if (!mysql_real_connect(mysql, parts.host, parts.user[0] ? parts.user : NULL,
+                            parts.passwd[0] ? parts.passwd : NULL, parts.db, parts.port, NULL, 0)) {
         flat_dbmar_store_conn_error(rt, mysql);
         if (err && err_sz) {
             snprintf(err, err_sz, "%s", rt->last_error_message);

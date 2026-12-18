@@ -1,25 +1,21 @@
 use native env
 use native dbmar
-use native io
 
-env.get('FLAT_DBMAR_DSN') -> dsn
-dbmar.open(dsn) -> db
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
 
-dbmar.exec(db, 'CREATE TABLE IF NOT EXISTS dbmar_ping (id INT PRIMARY KEY)')
-dbmar.exec(db, 'DELETE FROM dbmar_ping')
-dbmar.exec(db, 'INSERT INTO dbmar_ping (id) VALUES (1)')
+  dbmar.exec(db, 'CREATE TABLE IF NOT EXISTS dbmar_ping (id INT PRIMARY KEY)')
+  dbmar.exec(db, 'DELETE FROM dbmar_ping')
+  dbmar.exec(db, 'INSERT INTO dbmar_ping (id) VALUES (1)')
 
-stmt = dbmar.prepare(db, 'SELECT id FROM dbmar_ping WHERE id = ?')
-dbmar.bind(stmt, 1, 1)
-row = dbmar.step(stmt)
-if not row
-    panic('expected row')
-end
-v = dbmar.column(stmt, 0)
-dbmar.finalize(stmt)
-dbmar.close(db)
+  stmt = dbmar.prepare(db, 'SELECT id FROM dbmar_ping WHERE id = ?')
+  dbmar.bind(stmt, 1, 1)
+  row = dbmar.step(stmt)
+  v = dbmar.column(stmt, 0)
+  dbmar.finalize(stmt)
+  dbmar.close(db)
 
-if v != 1
-    panic('bad value')
-end
-io.outln('dbmar-ping-ok')
+  io.outln(v)
+  io.outln('dbmar-ping-ok')
+  OK

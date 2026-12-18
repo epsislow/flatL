@@ -21,6 +21,8 @@ Build: `make flvm dbmar=1` (default `dbmar=0`; bundled connector with `dbmar_com
 
 Filesystem paths, `:memory:`, and project paths are rejected (`dbmar.open.dsn`).
 
+Docker fixtures on `127.0.0.1` use **plain TCP** (no TLS on the server). `dbmar.open` turns off TLS enforcement by default so Connector/C does not require SSL when the listener is plaintext.
+
 ## API
 
 Same 15 functions as [dbsl](dbsl.md): `open`, `close`, `exec`, `prepare`, `bind`, `step`, `column`, `finalize`, `columnCount`, `columnName`, `columnNames`, `row`, `rowObj`, `affectedRows`, `lastInsertId`.
