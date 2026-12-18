@@ -219,6 +219,10 @@ step_skip = printf '  %-20s ' "$(1)"; echo SKIP
 announce = echo "$(1)"
 done_msg = echo "done: $(1)"
 endif
+ifneq ($(TEST_MJS_ORCHESTRATE),)
+step_begin = :
+step_end = :
+endif
 
 # MinGW default stack (~1MB) is too small for current flvm/flatl on Windows:
 # STATUS_STACK_OVERFLOW (0xC00000FD) is reported by MSYS2 as exit 127.
@@ -880,12 +884,23 @@ test-remote-tunnel-wasm: all fleditor-wasm
 # Run every standalone FLEditor .mjs regression test in one command.
 # Helper runners under remote_tunnel*/ are invoked by the C integration harness,
 # not standalone tests. WASM suites build the Emscripten module as prerequisites.
-test-mjs: all fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-settings-smoke fleditor-monitoring-performance-smoke fleditor-telemetry-audit-smoke fleditor-task-inspector-smoke fleditor-task-dependency-graph-smoke fleditor-task-monitoring-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-theme-smoke \
+TEST_MJS_TARGETS := \
+	fleditor-layout-smoke \
+	fleditor-monitoring-smoke fleditor-monitoring-settings-smoke \
+	fleditor-monitoring-performance-smoke fleditor-telemetry-audit-smoke \
+	fleditor-task-inspector-smoke fleditor-task-dependency-graph-smoke \
+	fleditor-task-monitoring-smoke fleditor-task-lifecycle-diagnostics-smoke \
+	fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-theme-smoke \
 	fleditor-networking-smoke fleditor-remote-tunnel-setup-smoke \
 	fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \
-	fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-uiweb-smoke fleditor-wasm-test \
+	fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke \
+	fleditor-block-map-smoke fleditor-uiweb-smoke fleditor-wasm-test \
 	fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e
+
+test-mjs: all
+	@$(call announce,test-mjs)
+	@sh "$(CURDIR)/scripts/run_test_mjs.sh" $(TEST_MJS_TARGETS)
 	@$(call announce,test-mjs: all standalone FLEditor .mjs tests passed)
 	@$(call done_msg,test-mjs)
 

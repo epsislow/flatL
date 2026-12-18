@@ -822,6 +822,9 @@ static void parse_while_extras(FgirInstr *ins) {
     }
     snprintf(inner, sizeof inner, "%.*s", (int)(rp - lp - 1), lp + 1);
     if (flat_str_split_two(inner, &a, &b) != 0) {
+        /* while(cond) with an indented local body omits the explicit body ref. */
+        parse_loop_cond_token(trim(inner), ins->loop_cond, sizeof ins->loop_cond,
+                              &ins->loop_cond_is_var);
         return;
     }
     parse_loop_cond_token(trim(a), ins->loop_cond, sizeof ins->loop_cond, &ins->loop_cond_is_var);
@@ -1404,11 +1407,16 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     kind = "for"; wants_local = required = 1;
                 } else if (ins->kind == FGIR_FOREACH && strcmp(ins->foreach_block, "#:") == 0) {
                     kind = "foreach"; wants_local = required = 1;
-                } else if (ins->kind == FGIR_WHILE && strcmp(ins->foreach_block, "#:") == 0) {
+                } else if (ins->kind == FGIR_WHILE &&
+                           (strcmp(ins->foreach_block, "#:") == 0 || ins->foreach_block[0] == '\0')) {
+                    /* Single-arg while(cond) uses an indented local body; do not treat it as
+                     * an infrastructure-panic handler. */
                     kind = "while"; wants_local = required = 1;
-                } else if (ins->kind == FGIR_DOWHILE && strcmp(ins->foreach_block, "#:") == 0) {
+                } else if (ins->kind == FGIR_DOWHILE &&
+                           (strcmp(ins->foreach_block, "#:") == 0 || ins->foreach_block[0] == '\0')) {
                     kind = "dowhile"; wants_local = required = 1;
-                } else if (ins->kind == FGIR_LOOP && strcmp(ins->foreach_block, "#:") == 0) {
+                } else if (ins->kind == FGIR_LOOP &&
+                           (strcmp(ins->foreach_block, "#:") == 0 || ins->foreach_block[0] == '\0')) {
                     kind = "loop"; wants_local = required = 1;
                 } else if ((ins->kind == FGIR_CALL || ins->kind == FGIR_JUMP) &&
                            strcmp(ins->call_target, "#:") == 0) {

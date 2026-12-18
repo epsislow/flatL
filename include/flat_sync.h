@@ -114,7 +114,7 @@ static inline int flat_thread_join(FlatThread *thread) {
     return 0;
 }
 
-#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+#elif (defined(__EMSCRIPTEN__) || defined(FLAT_WASM_BUILD)) && !defined(__EMSCRIPTEN_PTHREADS__)
 
 typedef struct { int unused; } FlatMutex;
 typedef struct { int unused; } FlatCond;

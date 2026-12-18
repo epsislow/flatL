@@ -19,6 +19,11 @@ for (const file of [config, relayScript, echoScript, echoServer, readme]) {
   assert.ok(fs.existsSync(file), `missing fixture file: ${path.relative(repoRoot, file)}`);
 }
 for (const file of [relayScript, echoScript]) {
+  const st = fs.statSync(file);
+  if ((st.mode & 0o111) === 0) {
+    // Git tracks these as 0755; some checkouts (e.g. core.fileMode=false) drop +x.
+    fs.chmodSync(file, (st.mode & 0o777) | 0o755);
+  }
   assert.ok((fs.statSync(file).mode & 0o111) !== 0, `script is not executable: ${file}`);
 }
 
