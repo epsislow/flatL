@@ -2,6 +2,8 @@
 
 Core module — no `use native` declaration required.
 
+> **Not the `guard` keyword:** A source line starting with **`guard m.calc(...) == …`** is **compile-time sugar** for two assigns plus a guard (see [SPECIFICATION.md §1.2.3](../SPECIFICATION.md#123-guard-comparison-sugar-guard-keyword)). It does **not** call `guard.truly` at runtime. Tests: suite **`guard_sugar`**. Unmapped / `#or` routing for ordinary guard lines: suite **`guard_or`**.
+
 Evaluates a **guard comparison expression** (same syntax as a guard line: `==`, `<`, `<=`, `>`, `>=`, dotted paths on the left) against the **current VM variable slots** and returns a **BOOL**. This does **not** branch to `#or`; it only produces a value.
 
 ## API
@@ -11,7 +13,7 @@ Evaluates a **guard comparison expression** (same syntax as a guard line: `==`, 
 | `guard.truly` | `guard.truly(expression)` | `true` when the expression would pass as a guard, else `false` |
 | `guard.falsely` | `guard.falsely(expression)` | `false` when the expression would pass, else `true` |
 
-The argument must be a **STRING value** at call time: a string literal or a variable (or other assign-RHS expression such as a path) that already holds the guard text. It must **not** be a nested native call on the same line — build the text on prior lines (e.g. with `str.concat`) and pass the variable. The string is then interpreted as **guard comparison text** (same rules as a `==` / `<` guard line).
+The argument must be a **STRING value** at call time: a string literal or a variable (or other assign-RHS expression such as a path) that already holds the guard text. It must **not** be a nested native call on the same line — build the text on prior lines (e.g. with `str.concat`), pass the variable, or use **`guard`** sugar when both sides are native calls (§1.2.3). The string is then interpreted as **guard comparison text** (same rules as a `==` / `<` guard line).
 
 ```text
 guard.truly("status == 'ready'") -> isReady

@@ -136,11 +136,12 @@ line modifier (? or ~) requires a native call on this line
 
 Suggested suite: `flc` compile tests + `flvm` run tests under `test/cases/guard/` (e.g. `017_guard_native_sugar_*`).
 
-## Documentation updates (when implemented)
+## Documentation
 
-- [SPECIFICATION.md](../doc_src/SPECIFICATION.md): guard sugar syntax, panic/or anchoring, modifier rejection.
-- [natives/guard.md](../doc_src/natives/guard.md): cross-link; clarify native-in-operand requires `guard` sugar or manual assigns.
-- Optional FLEditor note: single-line site for errors.
+- [SPECIFICATION.md](../doc_src/SPECIFICATION.md) §1.2.3 — syntax, `#or` / `#panic` anchoring, modifier rejection.
+- [natives/guard.md](../doc_src/natives/guard.md) — native `guard.*` vs keyword sugar; test suite names.
+- [TOOLCHAIN.md](../doc_src/TOOLCHAIN.md) — `run_tests guard_sugar` example.
+- Regenerate site docs with `make docs` when publishing (updates `docs/doc_site/js/doc-data.js`).
 
 ## Open points (minor)
 

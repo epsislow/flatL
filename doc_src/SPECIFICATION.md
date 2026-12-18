@@ -206,6 +206,34 @@ Example:
   FAIL
 ```
 
+#### 1.2.3 Guard comparison sugar (`guard` keyword)
+
+The **`guard`** keyword on a source line (distinct from the core native module **`guard.truly` / `guard.falsely`**) lowers a **single** comparison whose operands may include **native calls** into three compile-time instructions: two assignments into compiler temporaries (`__guardL*` / `__guardR*`, no `#` prefix) and one ordinary **guard** comparing those variables.
+
+```text
+guard m.calc("1+2") == m.calc("3")   #.cmpFail
+```
+
+is equivalent in behavior to:
+
+```text
+__guardL1 = m.calc("1+2")
+__guardR1 = m.calc("3")
+__guardL1 == __guardR1   #.cmpFail
+```
+
+| Topic | Rule |
+|-------|------|
+| Operators | `==`, `!=`, `<`, `>`, `<=`, `>=` (same as guard lines) |
+| Operands | One native call and/or one assign-RHS value per side; no `->` on the sugar line |
+| **`?` / `~`** | **Compile error** (same message as on a plain guard line) |
+| Bare `native() == native()` | **Compile error** — use **`guard`** or assign operands to variables first |
+| Logical failure (false compare) | **`#or`** / **`#.<lineLabel>`** on the **final** guard instruction (same as §1.2) |
+| Native **PANIC** on expanded assigns | **`panicLoc`** and **`#panic.#block.<lineLabel>`** use the **user sugar line** site for **both** temporaries; the handler cannot tell left vs right (sugar limitation) |
+| Indented block under sugar | **`#or`** handler for false compare only (not infrastructure panic) |
+
+See also [natives/guard.md](./natives/guard.md) (native `guard.*` vs keyword sugar). Regression tests: suite **`guard_sugar`**.
+
 ### 1.3 Panic addressing
 
 On an **infrastructure** fault at index *n* in block `#target`, the runtime routes to:
