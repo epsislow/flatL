@@ -1062,6 +1062,7 @@ int flat_native_dblm_set_path_val(FlatNativeCtx *ctx) {
     size_t encoded_len = 0;
     char *journal = NULL;
     size_t journal_cap, journal_len = 0;
+    int rc;
     if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dblm ||
         !ctx->pool || !ctx->coll)
         return dblm_fail(ctx, "dblm.context");
@@ -1075,47 +1076,66 @@ int flat_native_dblm_set_path_val(FlatNativeCtx *ctx) {
         return -1;
     if (!dblm_flat_value_is_json(&input_value))
         return dblm_fail(ctx, "dblm.setPathVal.value");
+
+    /* The replacement expression is a temporary value. Loading the stored
+     * document parses another object graph into the same collection pool and
+     * may reclaim unretained temporary roots. Keep the replacement alive
+     * before doing any work that can allocate or parse collections. */
+    flat_value_retain(ctx->coll, ctx->pool, &input_value);
     memset(&root, 0, sizeof(root));
     memset(&changed, 0, sizeof(changed));
     if (dblm_path_load_root(ctx, id, key, key_len, 1u, &root, &found, &old_len) != 0 ||
-        !found)
+        !found) {
+        flat_value_release(ctx->coll, ctx->pool, &input_value);
         return dblm_fail(ctx, "dblm.setPathVal.document");
+    }
     flat_value_retain(ctx->coll, ctx->pool, &root);
     if (pn == 0) changed = input_value;
     else if (dblm_path_modify_rec(&root, parts, pn, 0, 1, &input_value,
                                   ctx->pool, ctx->coll, &changed) != 0) {
         flat_value_release(ctx->coll, ctx->pool, &root);
+        flat_value_release(ctx->coll, ctx->pool, &input_value);
         return dblm_fail(ctx, "dblm.setPathVal.path");
     }
+    /* Keep the completed graph alive independently of the source root and
+     * replacement value while encoding and journaling it. */
+    flat_value_retain(ctx->coll, ctx->pool, &changed);
     if (flat_dblm_bjson_encode(&changed, ctx->pool, ctx->coll,
                                &encoded, &encoded_len) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &changed);
         flat_value_release(ctx->coll, ctx->pool, &root);
+        flat_value_release(ctx->coll, ctx->pool, &input_value);
         return dblm_fail(ctx, "dblm.setPathVal.encode");
     }
     journal_cap = encoded_len * 8u + 128u;
     if (journal_cap < 128u) journal_cap = 128u;
     journal = (char *)malloc(journal_cap);
     if (!journal) {
+        flat_value_release(ctx->coll, ctx->pool, &changed);
         flat_value_release(ctx->coll, ctx->pool, &root);
+        flat_value_release(ctx->coll, ctx->pool, &input_value);
         free(encoded);
         return dblm_fail(ctx, "dblm.setPathVal.memory");
     }
     if (flat_json_stringify(&changed, ctx->pool, ctx->coll, journal, journal_cap) != 0) {
+        flat_value_release(ctx->coll, ctx->pool, &changed);
         flat_value_release(ctx->coll, ctx->pool, &root);
+        flat_value_release(ctx->coll, ctx->pool, &input_value);
         free(encoded); free(journal);
         return dblm_fail(ctx, "dblm.setPathVal.stringify");
     }
     journal_len = strlen(journal);
     flat_value_release(ctx->coll, ctx->pool, &root);
+    flat_value_release(ctx->coll, ctx->pool, &input_value);
     ctx->panic_detail[0] = 0;
-    if (flat_dblm_set_flj1(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
-                           journal, journal_len, encoded, encoded_len,
-                           &changed, ctx->pool, ctx->coll,
-                           ctx->panic_detail, sizeof ctx->panic_detail, &code) != 0) {
-        free(encoded); free(journal);
-        return dblm_lmdb_fail(ctx, "dblm.setPathVal.failed", code);
-    }
+    rc = flat_dblm_set_flj1(ctx->dblm, id, dblm_task_id(ctx), key, key_len,
+                            journal, journal_len, encoded, encoded_len,
+                            &changed, ctx->pool, ctx->coll,
+                            ctx->panic_detail, sizeof ctx->panic_detail, &code);
+    flat_value_release(ctx->coll, ctx->pool, &changed);
     free(encoded); free(journal);
+    if (rc != 0)
+        return dblm_lmdb_fail(ctx, "dblm.setPathVal.failed", code);
     flat_value_release(ctx->coll, ctx->pool, ctx->out);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
