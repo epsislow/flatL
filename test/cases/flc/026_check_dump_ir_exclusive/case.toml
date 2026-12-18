@@ -1,0 +1,8 @@
+suite = "flc"
+id = 26
+desc = "flc --check and --dump-ir are mutually exclusive"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check --dump-ir {case}/../023_check_ok/program.fl"
+expect_exit = 2
+stderr_contains = "mutually exclusive"

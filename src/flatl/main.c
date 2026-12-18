@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void print_version(void) {
     printf("flatl %s (flatL driver)\n", FLAT_TOOLCHAIN_VERSION);
@@ -22,7 +23,8 @@ static void print_version(void) {
 static int top_usage(const char *prog) {
     fprintf(stderr, "Usage: %s --version\n", prog);
     fprintf(stderr, "       %s --mods\n", prog);
-    fprintf(stderr, "       %s compile [--verbose] [--time] -o out.fb program.fl\n", prog);
+    fprintf(stderr,
+            "       %s compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl\n", prog);
     fprintf(stderr,
             "       %s run [--trace] [--trace-vars] [--time] [--env KEY=VAL]... program.fb [-- arg...]\n",
             prog);
@@ -263,8 +265,12 @@ static int cmd_compile(int argc, char **argv) {
     const char *out_path = NULL;
     char err[512];
     char body[512];
+    char tmp_fb[FLAT_PORT_PATH_MAX];
+    const char *emit_path;
     int verbose = 0;
     int report_time = 0;
+    int check_mode = 0;
+    int need_unlink = 0;
     int i;
     double link_ms = 0.0;
     double compile_ms = 0.0;
@@ -276,12 +282,16 @@ static int cmd_compile(int argc, char **argv) {
             out_path = argv[++i];
             continue;
         }
-        if (strcmp(argv[i], "--verbose") == 0) {
+        if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             verbose = 1;
             continue;
         }
         if (strcmp(argv[i], "--time") == 0) {
             report_time = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--check") == 0) {
+            check_mode = 1;
             continue;
         }
         if (argv[i][0] == '-') {
@@ -290,16 +300,29 @@ static int cmd_compile(int argc, char **argv) {
         }
         in_path = argv[i];
     }
-    if (!in_path || !out_path) {
-        fprintf(stderr, "Usage: flatl compile -o out.fb program.fl\n");
+    if (!in_path || (!check_mode && !out_path)) {
+        fprintf(stderr, "Usage: flatl compile [--check] [-o out.fb] program.fl\n");
         return 2;
     }
     if (!path_has_suffix(in_path, ".fl")) {
         fprintf(stderr, "flatl compile: expected a .fl source file\n");
         return 2;
     }
-    if (compile_fl_to_fb(in_path, out_path, verbose, report_time, &compile_ms, &link_ms, &report,
+    if (check_mode) {
+        if (flat_port_make_temp_fb_path(tmp_fb, sizeof tmp_fb, NULL) != 0) {
+            fprintf(stderr, "flatl compile: cannot create temp .fb path\n");
+            return 1;
+        }
+        emit_path = tmp_fb;
+        need_unlink = 1;
+    } else {
+        emit_path = out_path;
+    }
+    if (compile_fl_to_fb(in_path, emit_path, verbose, report_time, &compile_ms, &link_ms, &report,
                          err, sizeof err) != 0) {
+        if (need_unlink) {
+            unlink(emit_path);
+        }
         fprintf(stderr, "flatl compile: %s\n", err);
         if (report_time) {
             flat_time_line_begin(body, sizeof body);
@@ -311,6 +334,12 @@ static int cmd_compile(int argc, char **argv) {
             flatl_print_time_line(body);
         }
         return 1;
+    }
+    if (need_unlink) {
+        unlink(emit_path);
+    }
+    if (check_mode && verbose) {
+        fprintf(stderr, "flatl compile: check OK\n");
     }
     if (report_time) {
         flat_time_line_begin(body, sizeof body);

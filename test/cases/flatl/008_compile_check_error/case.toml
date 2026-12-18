@@ -1,0 +1,8 @@
+suite = "flatl"
+id = 8
+desc = "flatl compile --check reports compile errors"
+kind = "exec"
+
+cmd = "{root}/bin/flatl compile --check {case}/program.fl"
+expect_exit = 1
+stderr_contains = "undeclared"

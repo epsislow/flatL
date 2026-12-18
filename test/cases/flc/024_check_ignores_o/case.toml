@@ -1,0 +1,7 @@
+suite = "flc"
+id = 24
+desc = "flc --check ignores -o path"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check -o {case}/would_write.fb {case}/program.fl"
+expect_exit = 0

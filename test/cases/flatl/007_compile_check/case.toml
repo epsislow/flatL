@@ -1,0 +1,7 @@
+suite = "flatl"
+id = 7
+desc = "flatl compile --check succeeds with no output"
+kind = "exec"
+
+cmd = "{root}/bin/flatl compile --check {case}/program.fl"
+expect_exit = 0

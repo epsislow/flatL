@@ -1,0 +1,8 @@
+suite = "flc"
+id = 27
+desc = "flc --check --verbose prints check OK on stderr"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check --verbose {case}/../023_check_ok/program.fl"
+expect_exit = 0
+stderr_contains = "check OK"

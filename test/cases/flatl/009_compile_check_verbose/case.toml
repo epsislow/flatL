@@ -1,0 +1,8 @@
+suite = "flatl"
+id = 9
+desc = "flatl compile --check --verbose prints check OK"
+kind = "exec"
+
+cmd = "{root}/bin/flatl compile --check --verbose {case}/../007_compile_check/program.fl"
+expect_exit = 0
+stderr_contains = "check OK"

@@ -127,8 +127,10 @@ mods = "http"
 
 ```bash
 flc -o out.fb examples/use_demo/program.fl
-flc --verbose -o out.fb examples/use_demo/program.fl   # link errors: extra absolute path on stderr
+flc --check examples/use_demo/program.fl
+flc -v -o out.fb examples/use_demo/program.fl          # or --verbose; link errors: extra path on stderr
 flatl compile -o out.fb examples/use_demo/program.fl
+flatl compile --check examples/use_demo/program.fl
 ```
 
 Tests: `test/cases/use/` (suite `use`). Normative rules: [SPECIFICATION.md §1.2](./SPECIFICATION.md#12-source-units-use).
@@ -138,14 +140,14 @@ Tests: `test/cases/use/` (suite `use`). Normative rules: [SPECIFICATION.md §1.2
 `flc` and `flvm` remain the low-level tools. **`flatl`** wraps the same library code in-process (no extra shell for these subcommands).
 
 ```bash
-flatl compile [--verbose] [--time] -o out.fb program.fl
+flatl compile [-v|--verbose] [--time] [--check] [-o out.fb] program.fl
 flatl run [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] program.fb
 flatl crun [-r|--runtime] [-t|--threads N] [--trace] [--trace-vars] [--time] [-o out.fb] program.fl
 ```
 
 | Subcommand | Input | Behavior |
 |------------|--------|----------|
-| **compile** | `.fl` | Same as `flc -o out.fb program.fl`. |
+| **compile** | `.fl` | Same as `flc -o out.fb program.fl`; **`--check`** matches `flc --check` (silent on success; **`--verbose`** → **`flatl compile: check OK`**; **`-o` ignored**). |
 | **run** | **`.fb` only** | Same as `flvm`. Passing a `.fl` file exits **2** with a hint to use **crun**. |
 | **crun** | **`.fl` only** | Compile to `.fb`, then run. The `.fb` file is **kept** after exit (not deleted). |
 
@@ -284,13 +286,15 @@ bin/flc --version
 bin/flc --dump-ir program.fl      # FGIR after link (includes use modules)
 bin/flc --dump-bc program.fl      # compile + disassemble bytecode to stdout
 bin/flc -o out.fb program.fl      # compile to bytecode
+bin/flc --check program.fl        # validate compile; silent on success (no .fb)
 bin/flc -o out.fb --dump-bc program.fl   # write .fb and print disassembly
 ```
 
-Parse/compile errors print to stderr and exit **1**.
+Parse/compile errors print to stderr and exit **1**. With **`--check`**, success is silent unless **`--time`** / `FLAT_TIME=1` or **`--verbose`** (then **`flc: check OK`** on stderr). **`-o`** is ignored when **`--check`** is set.
 
 | Flag | Effect |
 |------|--------|
+| `--check` | Link + bytecode emit (same validation as **`-o`**); discard output. **`-o`** ignored. With **`--verbose`**, prints **`flc: check OK`** on stderr after success. Incompatible with **`--dump-ir`** / **`--dump-bc`**. |
 | `--dump-ir` | Human-readable FGIR after link; no `.fb` write |
 | `--dump-bc` | After successful compile, print `.fb` disassembly to **stdout** (same output as **`fbdump`** on the result). Without **`-o`**, only disassembly is emitted. With **`-o path.fb`**, writes the file **and** prints disassembly. Shares implementation with **`fbdump`** (`flat_disasm`). |
 | `--time` | One line on **stderr**: `flc: time_ms link=… compile=… total=… units=N fmod=M` (durations &lt; 60 s as integer ms; ≥ 60 s as `M:SS,mmm`) |

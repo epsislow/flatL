@@ -1,0 +1,7 @@
+suite = "flc"
+id = 23
+desc = "flc --check succeeds with no output"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/program.fl"
+expect_exit = 0

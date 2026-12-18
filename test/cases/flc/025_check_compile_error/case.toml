@@ -1,0 +1,8 @@
+suite = "flc"
+id = 25
+desc = "flc --check reports compile errors like -o"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/program.fl"
+expect_exit = 1
+stderr_contains = "undeclared"

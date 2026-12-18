@@ -20,8 +20,10 @@ static int usage(const char *prog) {
     fprintf(stderr, "       %s --mods\n", prog);
     fprintf(stderr, "       %s --dump-ir program.fl\n", prog);
     fprintf(stderr, "       %s --dump-bc [options] program.fl\n", prog);
-    fprintf(stderr, "       %s [--verbose] [--time] [-o out.fb] [--dump-bc] program.fl\n", prog);
-    fprintf(stderr, "\n  --dump-bc     bytecode disassembly to stdout (fbdump options allowed)\n");
+    fprintf(stderr, "       %s [-v|--verbose] [--time] [--check] [-o out.fb] [--dump-bc] program.fl\n",
+            prog);
+    fprintf(stderr, "\n  --check       full compile validation; no .fb output (-o ignored)\n");
+    fprintf(stderr, "  --dump-bc     bytecode disassembly to stdout (fbdump options allowed)\n");
     fprintf(stderr, "  --mods        list native modules built into this binary (one per line)\n");
     fprintf(stderr, "  --time        print phase timings on stderr (flc: time_ms …)\n");
     fprintf(stderr, "  FLAT_TIME=1   same as --time when flag omitted\n");
@@ -47,6 +49,7 @@ int main(int argc, char **argv) {
     const char *out_path = NULL;
     int dump_ir = 0;
     int dump_bc = 0;
+    int check_mode = 0;
     int report_time = 0;
     int disasm_arg_start = 0;
     FlatDisasmOpts disasm_opts;
@@ -89,12 +92,16 @@ int main(int argc, char **argv) {
             disasm_arg_start = i + 1;
             continue;
         }
-        if (strcmp(argv[i], "--verbose") == 0) {
+        if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             link_opts.verbose = 1;
             continue;
         }
         if (strcmp(argv[i], "--time") == 0) {
             report_time = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--check") == 0) {
+            check_mode = 1;
             continue;
         }
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
@@ -150,6 +157,16 @@ int main(int argc, char **argv) {
         rc = 2;
         goto done;
     }
+    if (check_mode && dump_ir) {
+        fprintf(stderr, "flc: --check and --dump-ir are mutually exclusive\n");
+        rc = 2;
+        goto done;
+    }
+    if (check_mode && dump_bc) {
+        fprintf(stderr, "flc: --check and --dump-bc are mutually exclusive\n");
+        rc = 2;
+        goto done;
+    }
 
     if (report_time) {
         t0 = flat_time_monotonic_ms();
@@ -178,7 +195,7 @@ int main(int argc, char **argv) {
         goto done;
     }
 
-    if (!dump_bc && !out_path) {
+    if (!dump_bc && !out_path && !check_mode) {
         fprintf(stderr, "flc: missing -o out.fb\n");
         rc = 1;
         if (report_time) {
@@ -193,7 +210,15 @@ int main(int argc, char **argv) {
         const char *emit_path = out_path;
         int need_unlink = 0;
 
-        if (dump_bc && !emit_path) {
+        if (check_mode) {
+            if (flat_port_make_temp_fb_path(tmp_fb, sizeof tmp_fb, NULL) != 0) {
+                fprintf(stderr, "flc: cannot create temp .fb path\n");
+                rc = 1;
+                goto done;
+            }
+            emit_path = tmp_fb;
+            need_unlink = 1;
+        } else if (dump_bc && !emit_path) {
             if (flat_port_make_temp_fb_path(tmp_fb, sizeof tmp_fb, NULL) != 0) {
                 fprintf(stderr, "flc: cannot create temp .fb path\n");
                 rc = 1;
@@ -206,6 +231,9 @@ int main(int argc, char **argv) {
         if (flat_compile_fgir(prog, emit_path, err, sizeof err) != 0) {
             fprintf(stderr, "flc: compile error: %s\n", err);
             rc = 1;
+            if (need_unlink) {
+                unlink(emit_path);
+            }
             if (report_time) {
                 t_end = flat_time_monotonic_ms();
                 flc_print_time(t_link - t0, t_end - t_link, link_report.units, link_report.fmod,
@@ -224,6 +252,10 @@ int main(int argc, char **argv) {
 
         if (need_unlink) {
             unlink(emit_path);
+        }
+
+        if (check_mode && link_opts.verbose) {
+            fprintf(stderr, "flc: check OK\n");
         }
     }
 
