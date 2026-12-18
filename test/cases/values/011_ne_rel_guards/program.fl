@@ -1,0 +1,26 @@
+#main
+  a = 5
+  b = 10
+  zero = 0
+  label = 'ok'
+  a != b
+  b != a
+  a != 6
+  zero != null
+  label != 'bad'
+  OK
+
+#or.#main.5
+  FAIL
+
+#or.#main.6
+  FAIL
+
+#or.#main.7
+  FAIL
+
+#or.#main.8
+  FAIL
+
+#or.#main.9
+  FAIL

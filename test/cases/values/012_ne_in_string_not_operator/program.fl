@@ -1,0 +1,10 @@
+#main
+  "a!=b" == "a!=b"
+  "x!=y" == "x!=y"
+  OK
+
+#or.#main.1
+  FAIL
+
+#or.#main.2
+  FAIL

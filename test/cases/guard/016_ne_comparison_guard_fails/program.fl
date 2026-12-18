@@ -1,0 +1,7 @@
+#main
+  x = 1
+  guard.truly("x != 1") -> v
+  v == false
+  guard.falsely("x != 1") -> w
+  w == true
+  OK

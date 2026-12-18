@@ -1,0 +1,12 @@
+#main
+  doc = {items: [null, false, 7], emptyArr: []}
+  doc.items[0] == null
+  doc.items[1] == false
+  doc.items[2] == 7
+  v0 = doc.items[0]
+  v0 == null
+  nested = {meta: {emptyObj: {}, flag: true}, tags: []}
+  nested.meta.flag == true
+  nested.meta.emptyObj != null
+  io.outln('object-literal-empty-sibling-ok')
+  OK

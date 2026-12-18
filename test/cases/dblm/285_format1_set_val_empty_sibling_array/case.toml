@@ -1,0 +1,10 @@
+suite = "dblm"
+mods = "dblm"
+id = 285
+desc = "setVal object literal with trailing [] does not corrupt sibling list in FLJ1"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dblm-format1-empty-sibling-ok"

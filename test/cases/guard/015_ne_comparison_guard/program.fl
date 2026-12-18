@@ -1,0 +1,16 @@
+#main
+  nonempty = 42
+  meta = {blank: ''}
+  empty = null
+  guard.truly("nonempty != null") -> okNum
+  okNum == true
+  guard.truly("meta.blank != null") -> okStr
+  okStr == true
+  guard.falsely("nonempty != null") -> notRejected
+  notRejected == false
+  guard.truly("empty != null") -> emptyPass
+  emptyPass == false
+  guard.falsely("empty != null") -> emptyNeg
+  emptyNeg == true
+  io.outln('ne-guard-ok')
+  OK
