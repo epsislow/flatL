@@ -679,6 +679,7 @@
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="env">Env</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="path">Path</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="dbsl">DBSL</button>
+        <button type="button" class="fleditor-settings-nav-btn" data-settings-section="dbmar">DBMAR</button>
         <button type="button" class="fleditor-settings-nav-btn" data-settings-section="about">About</button>
       </nav>
       <div class="fleditor-settings-main">
@@ -1075,6 +1076,32 @@
               <span>Databases created with <code>:mem:name:</code> appear here after a Run while Persistent memory is enabled.</span>
             </div>
           </div>
+          <div id="settingsSectionDbmar" class="fleditor-settings-section" data-settings-section="dbmar" hidden>
+            <p class="fleditor-settings-hint">Read-only DBMAR Bridge administration. The admin token is kept in memory for this page session and is never saved in browser storage.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsDbmarUrl">Bridge URL</label>
+              <input type="text" id="settingsDbmarUrl" value="http://127.0.0.1:8765" spellcheck="false" autocomplete="url">
+            </div>
+            <div class="fleditor-settings-field">
+              <label for="settingsDbmarToken">Admin token</label>
+              <input type="password" id="settingsDbmarToken" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="fleditor-settings-actions">
+              <button type="button" id="settingsDbmarConnect" class="fleditor-io-btn fleditor-io-btn--primary">Connect / Refresh</button>
+              <button type="button" id="settingsDbmarClearToken" class="fleditor-io-btn">Clear token</button>
+            </div>
+            <p id="settingsDbmarStatus" class="fleditor-settings-hint" role="status" aria-live="polite">Not connected.</p>
+            <div class="fleditor-settings-dbmar-stats" aria-live="polite">
+              <div><strong id="settingsDbmarSessions">—</strong><span>Sessions</span></div>
+              <div><strong id="settingsDbmarConnections">—</strong><span>Connections</span></div>
+              <div><strong id="settingsDbmarStatements">—</strong><span>Statements</span></div>
+            </div>
+            <h3 class="fleditor-settings-subtitle">Connections</h3>
+            <div id="settingsDbmarConnectionList" class="fleditor-settings-dbmar-list" role="table" aria-label="DBMAR connections">
+              <p class="fleditor-settings-hint">Connect to the bridge to load connections.</p>
+            </div>
+            <p class="fleditor-settings-hint">This first UI version is read-only. Connection closing and the SQL console will be added after browser-to-bridge access is secured and tested.</p>
+          </div>
           <div id="settingsSectionAbout" class="fleditor-settings-section" data-settings-section="about" hidden>
             <p class="fleditor-settings-hint">flatL browser playground — edit, compile, and run FlatL via WebAssembly.</p>
             <dl class="fleditor-settings-about-dl">
@@ -1124,7 +1151,7 @@
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
-  <script src="js/fleditor-settings.js?v=dbsl-memory-1"></script>
+  <script src="js/fleditor-settings.js?v=dbmar-admin-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>

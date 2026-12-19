@@ -750,3 +750,32 @@
 .fleditor-settings-section[data-settings-section="dbsl"] .fleditor-env-table-row {
   grid-template-columns: minmax(8rem, 1fr) minmax(4rem, 0.6fr) 5rem;
 }
+
+
+.fleditor-settings-dbmar-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.8rem 0 1rem;
+}
+.fleditor-settings-dbmar-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.65rem;
+  border: 1px solid var(--fl-border);
+  border-radius: 5px;
+  background: var(--fl-bg);
+}
+.fleditor-settings-dbmar-stats strong { font-size: 1.25rem; }
+.fleditor-settings-dbmar-stats span { color: var(--fl-text-muted); font-size: 0.75rem; }
+.fleditor-settings-subtitle { margin: 1rem 0 0.5rem; font-size: 0.9rem; }
+.fleditor-settings-dbmar-list { overflow-x: auto; }
+.fleditor-settings-dbmar-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.fleditor-settings-dbmar-table th,
+.fleditor-settings-dbmar-table td { padding: 0.5rem; border-bottom: 1px solid var(--fl-border); text-align: left; }
+.fleditor-settings-dbmar-table th { color: var(--fl-text-muted); font-weight: 600; }
+@media (max-width: 620px) {
+  .fleditor-settings-dbmar-stats { gap: 0.35rem; }
+  .fleditor-settings-dbmar-stats > div { padding: 0.45rem; }
+}

@@ -47,6 +47,8 @@
   let getStorageAdapter = null;
   let isRuntimeRunning = null;
   let networkingStatsTimer = null;
+  let dbmarAdminToken = '';
+  let dbmarAdminBusy = false;
   let remoteTunnelPollTimer = null;
 
   let dialog = null;
@@ -354,6 +356,7 @@
         env: 'Env',
         path: 'Path',
         dbsl: 'DBSL',
+        dbmar: 'DBMAR',
         about: 'About',
         monitoring: 'Monitoring',
       };
@@ -379,6 +382,9 @@
     }
     if (sectionId === 'dbsl') {
       refreshDbslPanel();
+    }
+    if (sectionId === 'dbmar' && dbmarAdminToken) {
+      refreshDbmarAdmin();
     }
   }
 
@@ -1300,6 +1306,132 @@
     }
   }
 
+  function dbmarAdminBaseUrl() {
+    const input = document.getElementById('settingsDbmarUrl');
+    return String(input && input.value || 'http://127.0.0.1:8765').trim().replace(/\/+$/, '');
+  }
+
+  async function dbmarAdminRequest(path) {
+    if (!dbmarAdminToken) throw new Error('Enter the DBMAR admin token first.');
+    const response = await fetch(dbmarAdminBaseUrl() + path, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + dbmarAdminToken },
+      cache: 'no-store',
+    });
+    let data;
+    try { data = await response.json(); } catch (_e) { data = null; }
+    if (!response.ok || !data || data.ok !== true) {
+      const message = data && data.error ? data.error : ('HTTP ' + response.status);
+      throw new Error(message);
+    }
+    return data;
+  }
+
+  function renderDbmarConnections(connections) {
+    const root = document.getElementById('settingsDbmarConnectionList');
+    if (!root) return;
+    root.replaceChildren();
+    if (!Array.isArray(connections) || !connections.length) {
+      const empty = document.createElement('p');
+      empty.className = 'fleditor-settings-hint';
+      empty.textContent = 'No active DBMAR connections.';
+      root.appendChild(empty);
+      return;
+    }
+    const table = document.createElement('table');
+    table.className = 'fleditor-settings-dbmar-table';
+    const head = document.createElement('thead');
+    const hr = document.createElement('tr');
+    ['DBID', 'Statements', 'Idle'].forEach(function (label) {
+      const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; hr.appendChild(th);
+    });
+    head.appendChild(hr); table.appendChild(head);
+    const body = document.createElement('tbody');
+    connections.forEach(function (connection) {
+      const tr = document.createElement('tr');
+      [String(connection.dbid), String(connection.activeStatements), formatDbmarIdle(connection.idleForMs)].forEach(function (value) {
+        const td = document.createElement('td'); td.textContent = value; tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body); root.appendChild(table);
+  }
+
+  function formatDbmarIdle(value) {
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0) return '—';
+    if (ms < 1000) return Math.round(ms) + ' ms';
+    if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+    return (ms / 60000).toFixed(1) + ' min';
+  }
+
+  async function refreshDbmarAdmin() {
+    const status = document.getElementById('settingsDbmarStatus');
+    const connect = document.getElementById('settingsDbmarConnect');
+    if (dbmarAdminBusy) return;
+    if (!dbmarAdminToken) {
+      if (status) status.textContent = 'Enter the admin token and choose Connect / Refresh.';
+      return;
+    }
+    dbmarAdminBusy = true;
+    if (connect) connect.disabled = true;
+    if (status) status.textContent = 'Connecting to DBMAR Bridge…';
+    try {
+      const results = await Promise.all([
+        dbmarAdminRequest('/admin/status'),
+        dbmarAdminRequest('/admin/connections'),
+        dbmarAdminRequest('/admin/stats'),
+      ]);
+      const bridge = results[0];
+      const list = results[1];
+      const stats = results[2];
+      const sessions = document.getElementById('settingsDbmarSessions');
+      const connections = document.getElementById('settingsDbmarConnections');
+      const statements = document.getElementById('settingsDbmarStatements');
+      if (sessions) sessions.textContent = String(bridge.activeSessions);
+      if (connections) connections.textContent = String(bridge.activeConnections);
+      if (statements) statements.textContent = String(bridge.activeStatements);
+      renderDbmarConnections(list.connections || []);
+      if (status) status.textContent = 'Connected — bridge ready. Stats: ' + stats.sessions + ' sessions, ' + stats.connections + ' connections, ' + stats.statements + ' statements.';
+    } catch (error) {
+      if (status) status.textContent = 'DBMAR admin connection failed: ' + error.message + '. Check the URL, token, bridge CORS policy, and browser local-network permission.';
+      renderDbmarConnections([]);
+    } finally {
+      dbmarAdminBusy = false;
+      if (connect) connect.disabled = false;
+    }
+  }
+
+  function initDbmarAdminPanel() {
+    const url = document.getElementById('settingsDbmarUrl');
+    const token = document.getElementById('settingsDbmarToken');
+    const connect = document.getElementById('settingsDbmarConnect');
+    const clear = document.getElementById('settingsDbmarClearToken');
+    if (url) {
+      try { url.value = global.localStorage.getItem('flatl-fleditor-dbmar-bridge-url') || url.value; } catch (_e) { /* storage disabled */ }
+      url.addEventListener('change', function () {
+        try { global.localStorage.setItem('flatl-fleditor-dbmar-bridge-url', dbmarAdminBaseUrl()); } catch (_e) { /* storage disabled */ }
+      });
+    }
+    if (connect) connect.addEventListener('click', function () {
+      if (token && token.value) dbmarAdminToken = token.value;
+      refreshDbmarAdmin();
+    });
+    if (clear) clear.addEventListener('click', function () {
+      dbmarAdminToken = '';
+      if (token) token.value = '';
+      const status = document.getElementById('settingsDbmarStatus');
+      if (status) status.textContent = 'Admin token cleared from memory.';
+      renderDbmarConnections([]);
+      ['settingsDbmarSessions', 'settingsDbmarConnections', 'settingsDbmarStatements'].forEach(function (id) {
+        const el = document.getElementById(id); if (el) el.textContent = '—';
+      });
+    });
+    if (token) token.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && connect) connect.click();
+    });
+  }
+
   function initSettingsModal() {
     dialog = document.getElementById('settingsModal');
     themeSelect = document.getElementById('settingsThemeSelect');
@@ -1792,6 +1924,7 @@
       T.applyTheme(appEl, T.effectiveTokens(themeState));
     }
 
+    initDbmarAdminPanel();
     initSettingsModal();
     if (!networkingStatsTimer && typeof global.setInterval === 'function') {
       networkingStatsTimer = global.setInterval(function () {

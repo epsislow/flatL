@@ -320,3 +320,23 @@ The value is an elapsed duration, not a wall-clock timestamp, and is intended
 for display/sorting in the admin UI. This stage does not expire or close idle
 connections automatically. Failed requests and administrative inspection do
 not refresh activity.
+
+### FLEditor Settings → DBMAR (Stage1081)
+
+FLEditor now includes an initial read-only DBMAR administration panel under
+Settings → DBMAR. Enter the bridge URL and the separate admin bearer token,
+then choose **Connect / Refresh**. The panel displays bridge session,
+connection, and statement counts plus each active connection's ID, statement
+count, and idle duration. The URL preference may be saved locally; the admin
+token is kept only in the page's JavaScript memory and is not written to
+localStorage or sessionStorage. Use **Clear token** to discard it.
+
+The panel calls `GET /admin/status`, `GET /admin/connections`, and
+`GET /admin/stats`. It is read-only in this stage: it does not close
+connections or execute SQL. Cross-origin browser access requires an
+appropriately configured bridge CORS policy and may also be subject to browser
+local-network access restrictions. The bridge's current HTTP server does not
+yet provide an Origin allowlist/CORS preflight support; therefore the panel
+may be blocked when FLEditor and the bridge have different origins. This is
+intentional to avoid opening the admin API to arbitrary web origins. Same-origin
+proxying or a narrowly scoped Origin allowlist is a follow-up requirement.
