@@ -24,9 +24,9 @@ BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ADMIN_
 [ "$BODY" = 200 ] || { echo "expected admin token status 200, got $BODY"; exit 1; }
 HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS "http://127.0.0.1:$PORT/admin/status" \
   -H "Origin: $ADMIN_ORIGIN" -H 'Access-Control-Request-Method: GET' \
-  -H 'Access-Control-Request-Headers: authorization')
+  -H 'Access-Control-Request-Headers: authorization, x-dbmar-confirm')
 printf '%s' "$HEADERS" | grep -qi "Access-Control-Allow-Origin: $ADMIN_ORIGIN" || { echo 'allowed CORS origin missing from preflight'; exit 1; }
-printf '%s' "$HEADERS" | grep -qi 'Access-Control-Allow-Headers: Authorization, Content-Type' || { echo 'CORS allowed headers missing'; exit 1; }
+printf '%s' "$HEADERS" | grep -qi 'Access-Control-Allow-Headers: Authorization, Content-Type, X-DBMAR-Confirm' || { echo 'CORS allowed headers missing'; exit 1; }
 BODY=$(curl -sS -o /dev/null -w '%{http_code}' -X OPTIONS "http://127.0.0.1:$PORT/admin/status" \
   -H "Origin: $ADMIN_ORIGIN" -H 'Access-Control-Request-Method: GET' \
   -H 'Access-Control-Request-Headers: x-untrusted-header')

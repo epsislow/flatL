@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <stdlib.h>
+#include <inttypes.h>
 
 static void manager_error(char *err, unsigned long err_sz, const char *message) {
     if (err && err_sz) {
@@ -247,6 +249,88 @@ static void manager_retire_statement(FlatDbmarManagerStatementSlot *slot) {
     slot->connection_id = 0;
     if (slot->generation == FLAT_DBMAR_MANAGER_GENERATION_MAX) slot->retired = 1;
     else slot->generation++;
+}
+
+
+static int query_append(char *out, size_t cap, size_t *used, const char *p, size_t n) {
+    if (*used > cap || n > cap - *used - 1) return -1;
+    memcpy(out + *used, p, n); *used += n; out[*used] = '\0'; return 0;
+}
+static int query_json_string(char *out, size_t cap, size_t *used, const char *p, size_t n) {
+    size_t i; if (query_append(out, cap, used, "\"", 1) != 0) return -1;
+    for (i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)p[i]; char esc[7]; size_t en = 0;
+        if (c == '"' || c == '\\') { esc[0] = '\\'; esc[1] = (char)c; en = 2; }
+        else if (c == '\n') { esc[0] = '\\'; esc[1] = 'n'; en = 2; }
+        else if (c == '\r') { esc[0] = '\\'; esc[1] = 'r'; en = 2; }
+        else if (c == '\t') { esc[0] = '\\'; esc[1] = 't'; en = 2; }
+        else if (c < 0x20) { int k = snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)c); en = k > 0 ? (size_t)k : 0; }
+        else { esc[0] = (char)c; en = 1; }
+        if (!en || query_append(out, cap, used, esc, en) != 0) return -1;
+    }
+    return query_append(out, cap, used, "\"", 1);
+}
+
+int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const char *sql,
+                                  unsigned int max_rows, char *out, size_t out_sz,
+                                  char *err, unsigned long err_sz) {
+#if defined(FLAT_WITH_DBMAR) && FLAT_WITH_DBMAR
+    unsigned int slot; size_t used = 0; int first_result = 1, next_rc = 0; MYSQL *mysql; unsigned int ri;
+    if (!manager || !manager->initialized || !sql || !*sql || !out || out_sz < 128 || max_rows < 1 || max_rows > 1000) {
+        manager_error(err, err_sz, "dbmar.query.invalid-argument"); return -1;
+    }
+    if (pthread_mutex_lock(&manager->mutex) != 0) { manager_error(err, err_sz, "dbmar.manager-lock"); return -1; }
+    if (manager_find_slot(manager, id, &slot) != 0) { manager_error(err, err_sz, "dbmar.invalid-handle"); pthread_mutex_unlock(&manager->mutex); return -1; }
+    mysql = NULL;
+    for (ri = 0; ri < FLAT_DBMAR_MAX_CONNECTIONS; ++ri) if (manager->runtime.entries[ri].id == manager->slots[slot].runtime_id) { mysql = manager->runtime.entries[ri].mysql; break; }
+    if (!mysql) { manager_error(err, err_sz, "dbmar.invalid-handle"); pthread_mutex_unlock(&manager->mutex); return -1; }
+    out[0] = '\0';
+    if (mysql_real_query(mysql, sql, (unsigned long)strlen(sql)) != 0) {
+        manager_error(err, err_sz, mysql_error(mysql)); pthread_mutex_unlock(&manager->mutex); return -1;
+    }
+    if (query_append(out, out_sz, &used, "{\"ok\":true,\"results\":[", strlen("{\"ok\":true,\"results\":[")) != 0) goto too_large;
+    do {
+        MYSQL_RES *res = mysql_use_result(mysql);
+        if (!first_result && query_append(out, out_sz, &used, ",", 1) != 0) { if (res) mysql_free_result(res); goto too_large; }
+        first_result = 0;
+        if (res) {
+            MYSQL_FIELD *fields = mysql_fetch_fields(res); unsigned int nf = mysql_num_fields(res), i, rows = 0; uint64_t total = 0;
+            if (query_append(out, out_sz, &used, "{\"columns\":[", 12) != 0) { mysql_free_result(res); goto too_large; }
+            for (i = 0; i < nf; ++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
+                if (query_json_string(out,out_sz,&used,fields[i].name,fields[i].name_length)!=0) { mysql_free_result(res); goto too_large; } }
+            if (query_append(out,out_sz,&used,"],\"rows\":[",strlen("],\"rows\":["))!=0) { mysql_free_result(res); goto too_large; }
+            for (;;) { MYSQL_ROW row = mysql_fetch_row(res); unsigned long *lens; if (!row) break; ++total; if (rows >= max_rows) continue;
+                lens = mysql_fetch_lengths(res); if (rows && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
+                if (query_append(out,out_sz,&used,"[",1)!=0) { mysql_free_result(res); goto too_large; }
+                for (i=0;i<nf;++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
+                    if (!row[i]) { if (query_append(out,out_sz,&used,"null",4)!=0) { mysql_free_result(res); goto too_large; } }
+                    else if (query_json_string(out,out_sz,&used,row[i],lens[i])!=0) { mysql_free_result(res); goto too_large; } }
+                if (query_append(out,out_sz,&used,"]",1)!=0) { mysql_free_result(res); goto too_large; } ++rows;
+            }
+            if (mysql_errno(mysql) != 0) { manager_error(err, err_sz, mysql_error(mysql)); mysql_free_result(res); pthread_mutex_unlock(&manager->mutex); return -1; }
+            { char tail[160]; int n = snprintf(tail,sizeof(tail),"],\"rowCount\":%" PRIu64 ",\"truncated\":%s}",total,total>rows?"true":"false");
+              if (n<0 || query_append(out,out_sz,&used,tail,(size_t)n)!=0) { mysql_free_result(res); goto too_large; } }
+            mysql_free_result(res);
+        } else {
+            char item[192]; int n;
+            if (mysql_field_count(mysql) != 0) {
+                manager_error(err, err_sz, mysql_error(mysql));
+                pthread_mutex_unlock(&manager->mutex);
+                return -1;
+            }
+            n = snprintf(item,sizeof(item),"{\"columns\":[],\"rows\":[],\"rowCount\":0,\"affectedRows\":%" PRIu64 ",\"lastInsertId\":%" PRIu64 "}", (uint64_t)mysql_affected_rows(mysql),(uint64_t)mysql_insert_id(mysql));
+            if (n<0 || query_append(out,out_sz,&used,item,(size_t)n)!=0) goto too_large;
+        }
+        next_rc = mysql_next_result(mysql);
+        if (next_rc > 0) { manager_error(err,err_sz,mysql_error(mysql)); pthread_mutex_unlock(&manager->mutex); return -1; }
+    } while (next_rc == 0);
+    if (query_append(out,out_sz,&used,"]}",2)!=0) goto too_large;
+    pthread_mutex_unlock(&manager->mutex); return 0;
+too_large:
+    manager_error(err,err_sz,"dbmar.query.response-too-large"); pthread_mutex_unlock(&manager->mutex); return -1;
+#else
+    (void)manager;(void)id;(void)sql;(void)max_rows;(void)out;(void)out_sz; manager_error(err,err_sz,"dbmar.disabled"); return -1;
+#endif
 }
 
 int flat_dbmar_manager_prepare(FlatDbmarManager *manager, uint64_t connection_id,

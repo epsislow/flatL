@@ -186,7 +186,7 @@ static int allowed_cors_headers(const char *value) {
     for (part = strtok_r(copy, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
         while (*part == ' ' || *part == '\t') ++part;
         { size_t n = strlen(part); while (n && (part[n - 1] == ' ' || part[n - 1] == '\t')) part[--n] = '\0'; }
-        if (strcasecmp(part, "authorization") != 0 && strcasecmp(part, "content-type") != 0) return 0;
+        if (strcasecmp(part, "authorization") != 0 && strcasecmp(part, "content-type") != 0 && strcasecmp(part, "x-dbmar-confirm") != 0) return 0;
     }
     return 1;
 }
@@ -453,6 +453,42 @@ static void admin_close_connection(int fd, const char *path) {
     reply(fd, 200, "OK", "{\"ok\":true,\"closed\":true}");
 }
 
+
+static void admin_query(int fd, const char *path, const char *headers, int header_end_pos,
+                        size_t header_used) {
+    const char prefix[] = "/admin/connections/", suffix[] = "/query";
+    const char *p = path + sizeof(prefix) - 1; size_t pn = strlen(p), content_len = 0, body_len = 0;
+    char number[32], body[BRIDGE_MAX_BODY + 1], sql[BRIDGE_MAX_BODY + 1], err[1024] = {0};
+    char *cl = strstr(headers, "\r\nContent-Length:"); char *response;
+    uint64_t id; char *endp; unsigned long long parsed; int max_rows = 100;
+    const size_t response_cap = 1024u * 1024u;
+    if (pn <= sizeof(suffix)-1 || strcmp(p + pn - (sizeof(suffix)-1), suffix) != 0) {
+        reply(fd,404,"Not Found","{\"ok\":false,\"error\":\"not-found\"}"); return;
+    }
+    pn -= sizeof(suffix)-1;
+    if (!pn || pn >= sizeof(number)) { reply(fd,400,"Bad Request","{\"ok\":false,\"error\":\"invalid-dbid\"}"); return; }
+    memcpy(number,p,pn); number[pn]='\0'; errno=0; parsed=strtoull(number,&endp,10);
+    if (errno || endp==number || *endp || !parsed) { reply(fd,400,"Bad Request","{\"ok\":false,\"error\":\"invalid-dbid\"}"); return; }
+    id=(uint64_t)parsed;
+    if (!cl) { reply(fd,411,"Length Required","{\"ok\":false,\"error\":\"content-length-required\"}"); return; }
+    cl += 17; while (*cl==' ' || *cl=='\t') ++cl;
+    { char *ep; unsigned long v=strtoul(cl,&ep,10); if(ep==cl || v>BRIDGE_MAX_BODY) { reply(fd,413,"Payload Too Large","{\"ok\":false,\"error\":\"body-too-large\"}"); return; } content_len=(size_t)v; }
+    { size_t already=header_used-(size_t)header_end_pos; if(already>content_len) already=content_len;
+      if (already) memcpy(body, headers + header_end_pos, already);
+      body_len = already;
+      while(body_len<content_len) { ssize_t n=recv(fd,body+body_len,content_len-body_len,0); if(n<0){if(errno==EINTR)continue;return;} if(!n)return; body_len+=(size_t)n; }
+      body[body_len]='\0'; }
+    if (json_string(body,"sql",sql,sizeof(sql))!=0 || !sql[0]) { reply(fd,400,"Bad Request","{\"ok\":false,\"error\":\"missing-sql\"}"); return; }
+    if (strstr(body,"\"maxRows\"") && json_int(body,"maxRows",&max_rows)!=0) { reply(fd,400,"Bad Request","{\"ok\":false,\"error\":\"invalid-maxRows\"}"); return; }
+    response=(char*)malloc(response_cap);
+    if(!response) { reply(fd,503,"Service Unavailable","{\"ok\":false,\"error\":\"out-of-memory\"}"); return; }
+    if(flat_dbmar_manager_query_json(&g_manager,id,sql,(unsigned int)max_rows,response,response_cap,err,sizeof(err))!=0) {
+        free(response); reply_error_detail(fd,400,"Bad Request","dbmar-query-failed",err); return;
+    }
+    owner_touch(g_owned_connections,BRIDGE_MAX_OWNED_CONNECTIONS,id);
+    reply(fd,200,"OK",response); free(response);
+}
+
 static int admin_confirmation_matches(const char *headers) {
     const char *p = headers;
     while ((p = strstr(p, "\r\n")) != NULL) {
@@ -521,7 +557,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
                 (hh > 0 && !allowed_cors_headers(requested_headers))) {
                 reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"preflight-not-allowed\"}"); return;
             }
-            { char response[768]; int rn = snprintf(response, sizeof(response), "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Max-Age: 600\r\nVary: Origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", origin);
+            { char response[768]; int rn = snprintf(response, sizeof(response), "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-DBMAR-Confirm\r\nAccess-Control-Max-Age: 600\r\nVary: Origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", origin);
               if (rn > 0 && (size_t)rn < sizeof(response)) {
                   (void)send_all(fd, response, (size_t)rn);
               }
@@ -546,6 +582,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
     if (strcmp(method, "GET") == 0 && strncmp(path, "/admin/connections/", 19) == 0) { admin_connection_detail(fd, path); return; }
+    if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0 && strstr(path, "/query") != NULL) { admin_query(fd, path, headers, end, used); return; }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/admin/connections/close-all") == 0) { admin_close_all(fd, headers); return; }
     if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0) {
         admin_close_connection(fd, path); return;

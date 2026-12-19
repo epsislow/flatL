@@ -524,7 +524,7 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
         }
     }
     if (!mysql_real_connect(mysql, parts.host, parts.user[0] ? parts.user : NULL,
-                            parts.passwd[0] ? parts.passwd : NULL, parts.db, parts.port, NULL, 0)) {
+                            parts.passwd[0] ? parts.passwd : NULL, parts.db, parts.port, NULL, CLIENT_MULTI_STATEMENTS)) {
         flat_dbmar_store_conn_error(rt, mysql);
         if (err && err_sz) {
             snprintf(err, err_sz, "%s", rt->last_error_message);

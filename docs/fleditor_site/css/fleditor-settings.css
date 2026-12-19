@@ -105,7 +105,8 @@
 
 .fleditor-settings-field select,
 .fleditor-settings-field input[type='number'],
-.fleditor-settings-field input[type='text'] {
+.fleditor-settings-field input[type='text'],
+.fleditor-settings-field textarea {
   background: var(--fl-bg);
   border: 1px solid var(--fl-border);
   border-radius: 4px;
@@ -775,7 +776,15 @@
 .fleditor-settings-dbmar-table th,
 .fleditor-settings-dbmar-table td { padding: 0.5rem; border-bottom: 1px solid var(--fl-border); text-align: left; }
 .fleditor-settings-dbmar-table th { color: var(--fl-text-muted); font-weight: 600; }
+.fleditor-settings-dbmar-table td:last-child { white-space: nowrap; }
+.fleditor-settings-dbmar-table td:last-child .fleditor-io-btn { margin: 0.1rem 0.25rem 0.1rem 0; }
+#settingsDbmarDetail { overflow-wrap: anywhere; }
 @media (max-width: 620px) {
   .fleditor-settings-dbmar-stats { gap: 0.35rem; }
   .fleditor-settings-dbmar-stats > div { padding: 0.45rem; }
 }
+
+#settingsDbmarSql { width: 100%; min-height: 9rem; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+#settingsDbmarSqlResults { overflow-x: auto; }
+#settingsDbmarSqlResults section { margin: 0.75rem 0 1rem; }
+#settingsDbmarSqlResults h4 { margin: 0.5rem 0; }

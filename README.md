@@ -297,3 +297,14 @@ Bearer-authenticated `hello` operation. Every subsequent protocol request must
 include `session`; `dbid` and `stmtid` are scoped to that session. Cross-session
 use or close attempts are rejected with HTTP 403. `logout` releases a session
 only after its resources have been closed. See `test/dbmar/README.md`.
+
+
+### DBMAR FLEditor SQL Console (Stage1085)
+
+The Settings → DBMAR panel includes a SQL Console for a selected active DBID.
+It executes on that exact persistent connection, supports multi-statement
+batches and multiple result sets, and allows all SQL operations permitted by
+the connected MariaDB/MySQL account. Transaction commands such as COMMIT and
+ROLLBACK intentionally affect the owning program's live connection. No
+automatic transaction completion or retry is performed. See
+`test/dbmar/README.md` for protocol details and validation commands.

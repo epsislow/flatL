@@ -129,6 +129,21 @@ UNKNOWN_DETAIL=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bear
 [ "$UNKNOWN_DETAIL" = 404 ] || { echo "unknown admin connection detail returned HTTP $UNKNOWN_DETAIL" >&2; exit 1; }
 ADMIN_STATS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/stats")
 printf '%s' "$ADMIN_STATS" | grep -q '"connections":1'
+# Stage1085: the admin SQL console executes on the selected existing DBID.
+ADMIN_QUERY=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT 1 AS first_value; SELECT 2 AS second_value","maxRows":10}')
+printf '%s' "$ADMIN_QUERY" | grep -q '"ok":true'
+printf '%s' "$ADMIN_QUERY" | grep -q '"first_value"'
+printf '%s' "$ADMIN_QUERY" | grep -q '"second_value"'
+ADMIN_TX=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"START TRANSACTION; SET @admin_console_probe = 73; SELECT @admin_console_probe AS probe; COMMIT;"}')
+printf '%s' "$ADMIN_TX" | grep -q '"probe"'
+printf '%s' "$ADMIN_TX" | grep -q '"73"'
+ADMIN_QUERY_BAD=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/18446744073709551614/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"sql":"SELECT 1"}')
+[ "$ADMIN_QUERY_BAD" = 400 ] || { echo "query on unknown DBID returned HTTP $ADMIN_QUERY_BAD" >&2; exit 1; }
 # Logout must not invalidate a session that still owns a live connection.
 BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
 printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'

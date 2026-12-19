@@ -367,3 +367,46 @@ firewall rules and keep both bearer tokens strong. The bind address is not a
 substitute for authentication. An address such as `0.0.0.0` is a server bind
 setting, not a URL that should be entered in FLEditor; use the machine's
 reachable LAN IP or hostname in the FLEditor Bridge URL.
+
+
+### FLEditor DBMAR admin actions (Stage1084)
+
+The Settings → DBMAR panel can inspect one connection with `GET
+/admin/connections/{dbid}`, close one connection with `POST
+/admin/connections/{dbid}/close`, or close all connections with `POST
+/admin/connections/close-all` and `X-DBMAR-Confirm: CLOSE-ALL`. The UI asks
+for confirmation before either destructive action. Closing a connection also
+invalidate its prepared statements; close-all affects every active client
+session. The browser preflight allowlist includes the `X-DBMAR-Confirm` header
+when an exact admin Origin is configured.
+
+
+### Stage1085 – FLEditor SQL Console
+
+Settings → DBMAR now includes an SQL Console. Select **SQL Console** beside
+an active DBID, enter one or more SQL statements, choose a per-result row cap
+(1–256), and execute. The request is sent to the authenticated admin endpoint
+`POST /admin/connections/{dbid}/query` with JSON `{ "sql": "...",
+"maxRows": 100 }`. The endpoint executes on the selected existing manager
+connection, under the manager mutex; it does not open a second connection.
+
+The bridge enables Connector/C multi-statements on DBMAR connections so the
+console can execute batches and return multiple result sets. Result-set
+columns and rows are returned, with SQL NULL represented as JSON `null` and
+other values represented as strings. Non-result statements report
+`affectedRows` and `lastInsertId`. Rows beyond the configured cap are drained
+from the client result and marked `truncated`; this does not limit the SQL
+operation itself. The response is bounded to 1 MiB. SQL errors are returned as
+admin query errors rather than being silently retried.
+
+The console intentionally permits transaction-control and data/schema-changing
+SQL. `COMMIT`, `ROLLBACK`, `START TRANSACTION`, DDL, DML, and multi-statement
+batches operate on the selected live connection and therefore affect the
+program that owns it. No transaction is committed or rolled back automatically.
+The MariaDB/MySQL account's own privileges remain authoritative. This is a
+privileged admin operation; the UI displays a shared-connection warning.
+
+The SQL Console does not yet create dedicated admin connections; that remains
+future work. Live MariaDB integration coverage is included in
+`test_bridge_live.sh`: multi-result SELECT, transaction-control batch, and
+unknown-DBID handling.

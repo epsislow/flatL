@@ -1077,7 +1077,7 @@
             </div>
           </div>
           <div id="settingsSectionDbmar" class="fleditor-settings-section" data-settings-section="dbmar" hidden>
-            <p class="fleditor-settings-hint">Read-only DBMAR Bridge administration. The admin token is kept in memory for this page session and is never saved in browser storage.</p>
+            <p class="fleditor-settings-hint">DBMAR Bridge administration and SQL Console. The admin token is kept in memory for this page session and is never saved in browser storage.</p>
             <div class="fleditor-settings-field">
               <label for="settingsDbmarUrl">Bridge URL</label>
               <input type="text" id="settingsDbmarUrl" value="http://127.0.0.1:8765" spellcheck="false" autocomplete="url">
@@ -1088,6 +1088,7 @@
             </div>
             <div class="fleditor-settings-actions">
               <button type="button" id="settingsDbmarConnect" class="fleditor-io-btn fleditor-io-btn--primary">Connect / Refresh</button>
+              <button type="button" id="settingsDbmarCloseAll" class="fleditor-io-btn fleditor-io-btn--danger">Close all connections</button>
               <button type="button" id="settingsDbmarClearToken" class="fleditor-io-btn">Clear token</button>
             </div>
             <p id="settingsDbmarStatus" class="fleditor-settings-hint" role="status" aria-live="polite">Not connected.</p>
@@ -1100,7 +1101,22 @@
             <div id="settingsDbmarConnectionList" class="fleditor-settings-dbmar-list" role="table" aria-label="DBMAR connections">
               <p class="fleditor-settings-hint">Connect to the bridge to load connections.</p>
             </div>
-            <p class="fleditor-settings-hint">This first UI version is read-only. Connection closing and the SQL console will be added after browser-to-bridge access is secured and tested.</p>
+            <p id="settingsDbmarDetail" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
+            <h3 class="fleditor-settings-subtitle">SQL Console</h3>
+            <p class="fleditor-settings-hint">Select a DBID from the connection list, then execute SQL on that exact live connection. Commands can change data and transaction state used by its owning program. COMMIT and ROLLBACK are allowed.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsDbmarSql">SQL statement(s)</label>
+              <textarea id="settingsDbmarSql" rows="7" spellcheck="false" placeholder="SELECT VERSION();"></textarea>
+            </div>
+            <div class="fleditor-settings-actions">
+              <label for="settingsDbmarMaxRows">Max rows per result</label>
+              <input type="number" id="settingsDbmarMaxRows" min="1" max="256" value="100">
+              <button type="button" id="settingsDbmarExecute" class="fleditor-io-btn fleditor-io-btn--primary" disabled>Execute SQL</button>
+              <span id="settingsDbmarSelectedDbid" class="fleditor-settings-hint">No DBID selected.</span>
+            </div>
+            <p id="settingsDbmarSqlStatus" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
+            <div id="settingsDbmarSqlResults" class="fleditor-settings-dbmar-list" aria-live="polite"></div>
+            <p class="fleditor-settings-hint">Closing a connection invalidates its active prepared statements. Close all affects every active client session.</p>
           </div>
           <div id="settingsSectionAbout" class="fleditor-settings-section" data-settings-section="about" hidden>
             <p class="fleditor-settings-hint">flatL browser playground — edit, compile, and run FlatL via WebAssembly.</p>
@@ -1151,7 +1167,7 @@
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
-  <script src="js/fleditor-settings.js?v=dbmar-admin-1"></script>
+  <script src="js/fleditor-settings.js?v=dbmar-sql-console-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>

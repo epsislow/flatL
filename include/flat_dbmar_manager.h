@@ -51,6 +51,9 @@ int flat_dbmar_manager_close_all(FlatDbmarManager *manager, unsigned int *out_cl
                                  char *err, unsigned long err_sz);
 int flat_dbmar_manager_exec(FlatDbmarManager *manager, uint64_t id, const char *sql,
                             char *err, unsigned long err_sz);
+int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const char *sql,
+                                  unsigned int max_rows, char *out, size_t out_sz,
+                                  char *err, unsigned long err_sz);
 int flat_dbmar_manager_prepare(FlatDbmarManager *manager, uint64_t connection_id,
                                const char *sql, uint64_t *out_statement_id,
                                char *err, unsigned long err_sz);

@@ -49,6 +49,8 @@
   let networkingStatsTimer = null;
   let dbmarAdminToken = '';
   let dbmarAdminBusy = false;
+  let dbmarSelectedDbid = '';
+  let dbmarSqlBusy = false;
   let remoteTunnelPollTimer = null;
 
   let dialog = null;
@@ -1311,11 +1313,13 @@
     return String(input && input.value || 'http://127.0.0.1:8765').trim().replace(/\/+$/, '');
   }
 
-  async function dbmarAdminRequest(path) {
+  async function dbmarAdminRequest(path, method, extraHeaders, body) {
     if (!dbmarAdminToken) throw new Error('Enter the DBMAR admin token first.');
+    const headers = Object.assign({ Authorization: 'Bearer ' + dbmarAdminToken }, extraHeaders || {});
     const response = await fetch(dbmarAdminBaseUrl() + path, {
-      method: 'GET',
-      headers: { Authorization: 'Bearer ' + dbmarAdminToken },
+      method: method || 'GET',
+      headers: headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
     });
     let data;
@@ -1342,7 +1346,7 @@
     table.className = 'fleditor-settings-dbmar-table';
     const head = document.createElement('thead');
     const hr = document.createElement('tr');
-    ['DBID', 'Statements', 'Idle'].forEach(function (label) {
+    ['DBID', 'Statements', 'Idle', 'Actions'].forEach(function (label) {
       const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; hr.appendChild(th);
     });
     head.appendChild(hr); table.appendChild(head);
@@ -1352,9 +1356,116 @@
       [String(connection.dbid), String(connection.activeStatements), formatDbmarIdle(connection.idleForMs)].forEach(function (value) {
         const td = document.createElement('td'); td.textContent = value; tr.appendChild(td);
       });
+      const actions = document.createElement('td');
+      const detail = document.createElement('button');
+      detail.type = 'button'; detail.className = 'fleditor-io-btn'; detail.textContent = 'Details';
+      detail.addEventListener('click', function () { showDbmarConnectionDetail(connection.dbid); });
+      const close = document.createElement('button');
+      close.type = 'button'; close.className = 'fleditor-io-btn fleditor-io-btn--danger'; close.textContent = 'Close';
+      close.addEventListener('click', function () { closeDbmarConnection(connection.dbid); });
+      const consoleButton = document.createElement('button');
+      consoleButton.type = 'button'; consoleButton.className = 'fleditor-io-btn'; consoleButton.textContent = 'SQL Console';
+      consoleButton.addEventListener('click', function () { selectDbmarConsoleConnection(connection.dbid); });
+      actions.appendChild(detail); actions.appendChild(consoleButton); actions.appendChild(close); tr.appendChild(actions);
       body.appendChild(tr);
     });
     table.appendChild(body); root.appendChild(table);
+  }
+
+  function selectDbmarConsoleConnection(dbid) {
+    dbmarSelectedDbid = String(dbid);
+    const label = document.getElementById('settingsDbmarSelectedDbid');
+    const execute = document.getElementById('settingsDbmarExecute');
+    const status = document.getElementById('settingsDbmarSqlStatus');
+    if (label) label.textContent = 'Selected DBID: ' + dbmarSelectedDbid;
+    if (execute) execute.disabled = false;
+    if (status) status.textContent = 'SQL will execute on this live shared connection.';
+  }
+
+  function renderDbmarSqlResults(results) {
+    const root = document.getElementById('settingsDbmarSqlResults');
+    if (!root) return;
+    root.replaceChildren();
+    (Array.isArray(results) ? results : []).forEach(function (result, index) {
+      const section = document.createElement('section');
+      const heading = document.createElement('h4');
+      heading.textContent = 'Result ' + (index + 1) + ' · ' + (result.rowCount || 0) + ' rows' + (result.truncated ? ' (display limit reached)' : '');
+      section.appendChild(heading);
+      if (result.affectedRows !== undefined) {
+        const meta = document.createElement('p');
+        meta.textContent = 'Affected rows: ' + result.affectedRows + ' · Last insert ID: ' + (result.lastInsertId || '0');
+        section.appendChild(meta);
+      }
+      if (Array.isArray(result.columns) && result.columns.length) {
+        const table = document.createElement('table'); table.className = 'fleditor-settings-dbmar-table';
+        const thead = document.createElement('thead'); const trh = document.createElement('tr');
+        result.columns.forEach(function (name) { const th = document.createElement('th'); th.scope = 'col'; th.textContent = String(name); trh.appendChild(th); });
+        thead.appendChild(trh); table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        (result.rows || []).forEach(function (row) { const tr = document.createElement('tr'); row.forEach(function (value) { const td = document.createElement('td'); td.textContent = value === null ? 'NULL' : String(value); tr.appendChild(td); }); tbody.appendChild(tr); });
+        table.appendChild(tbody); section.appendChild(table);
+      }
+      root.appendChild(section);
+    });
+  }
+
+  async function executeDbmarSql() {
+    const sql = document.getElementById('settingsDbmarSql');
+    const maxRowsInput = document.getElementById('settingsDbmarMaxRows');
+    const button = document.getElementById('settingsDbmarExecute');
+    const status = document.getElementById('settingsDbmarSqlStatus');
+    if (dbmarSqlBusy || !dbmarSelectedDbid || !sql || !String(sql.value).trim()) return;
+    const maxRows = Math.max(1, Math.min(256, Number(maxRowsInput && maxRowsInput.value) || 100));
+    dbmarSqlBusy = true; if (button) button.disabled = true;
+    if (status) status.textContent = 'Executing on DBID ' + dbmarSelectedDbid + '…';
+    try {
+      const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(dbmarSelectedDbid) + '/query', 'POST', { 'Content-Type': 'application/json' }, { sql: sql.value, maxRows: maxRows });
+      renderDbmarSqlResults(data.results || []);
+      if (status) status.textContent = 'SQL completed on DBID ' + dbmarSelectedDbid + '. The program shares this connection and sees the resulting session/transaction state.';
+      await refreshDbmarAdmin();
+    } catch (error) {
+      if (status) status.textContent = 'SQL execution failed: ' + error.message;
+    } finally {
+      dbmarSqlBusy = false; if (button) button.disabled = !dbmarSelectedDbid;
+    }
+  }
+
+  async function showDbmarConnectionDetail(dbid) {
+    const root = document.getElementById('settingsDbmarDetail');
+    if (!root) return;
+    root.textContent = 'Loading connection details…';
+    try {
+      const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(String(dbid)));
+      const c = data.connection || {};
+      root.textContent = 'DBID ' + c.dbid + ' · State: ' + c.state + ' · Owner session active: ' + (c.ownerSessionActive ? 'yes' : 'no') + ' · Active statements: ' + c.activeStatements + ' · Idle: ' + formatDbmarIdle(c.idleForMs);
+    } catch (error) {
+      root.textContent = 'Unable to load connection details: ' + error.message;
+    }
+  }
+
+  async function closeDbmarConnection(dbid) {
+    if (!global.confirm('Close DBMAR connection ' + dbid + '? Active statements on this connection will also be invalidated.')) return;
+    const status = document.getElementById('settingsDbmarStatus');
+    try {
+      await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(String(dbid)) + '/close', 'POST');
+      if (status) status.textContent = 'Connection ' + dbid + ' closed.';
+      await refreshDbmarAdmin();
+    } catch (error) {
+      if (status) status.textContent = 'Unable to close connection: ' + error.message;
+    }
+  }
+
+  async function closeAllDbmarConnections() {
+    if (!global.confirm('Close ALL DBMAR connections? This affects every active client session.')) return;
+    const status = document.getElementById('settingsDbmarStatus');
+    try {
+      await dbmarAdminRequest('/admin/connections/close-all', 'POST', { 'X-DBMAR-Confirm': 'CLOSE-ALL' });
+      if (status) status.textContent = 'All DBMAR connections closed.';
+      const detail = document.getElementById('settingsDbmarDetail'); if (detail) detail.textContent = '';
+      await refreshDbmarAdmin();
+    } catch (error) {
+      if (status) status.textContent = 'Unable to close all connections: ' + error.message;
+    }
   }
 
   function formatDbmarIdle(value) {
@@ -1407,6 +1518,9 @@
     const token = document.getElementById('settingsDbmarToken');
     const connect = document.getElementById('settingsDbmarConnect');
     const clear = document.getElementById('settingsDbmarClearToken');
+    const closeAll = document.getElementById('settingsDbmarCloseAll');
+    const executeSql = document.getElementById('settingsDbmarExecute');
+    if (executeSql) executeSql.addEventListener('click', executeDbmarSql);
     if (url) {
       try { url.value = global.localStorage.getItem('flatl-fleditor-dbmar-bridge-url') || url.value; } catch (_e) { /* storage disabled */ }
       url.addEventListener('change', function () {
@@ -1417,12 +1531,14 @@
       if (token && token.value) dbmarAdminToken = token.value;
       refreshDbmarAdmin();
     });
+    if (closeAll) closeAll.addEventListener('click', closeAllDbmarConnections);
     if (clear) clear.addEventListener('click', function () {
       dbmarAdminToken = '';
       if (token) token.value = '';
       const status = document.getElementById('settingsDbmarStatus');
       if (status) status.textContent = 'Admin token cleared from memory.';
       renderDbmarConnections([]);
+      const detail = document.getElementById('settingsDbmarDetail'); if (detail) detail.textContent = '';
       ['settingsDbmarSessions', 'settingsDbmarConnections', 'settingsDbmarStatements'].forEach(function (id) {
         const el = document.getElementById(id); if (el) el.textContent = '—';
       });
