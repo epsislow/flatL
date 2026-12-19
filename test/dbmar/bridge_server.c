@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <inttypes.h>
 #include <fcntl.h>
+#include <time.h>
 #include "flat_dbmar_manager.h"
 
 #define BRIDGE_MAX_HEADER 8192u
@@ -30,7 +31,7 @@ static unsigned g_active_clients;
 #define BRIDGE_MAX_OWNED_CONNECTIONS 64u
 #define BRIDGE_MAX_OWNED_STATEMENTS 128u
 typedef struct BridgeSession { char id[33]; int active; } BridgeSession;
-typedef struct BridgeOwnedId { uint64_t id; uint64_t parent_id; unsigned session_slot; int active; } BridgeOwnedId;
+typedef struct BridgeOwnedId { uint64_t id; uint64_t parent_id; uint64_t last_activity_ms; unsigned session_slot; int active; } BridgeOwnedId;
 static BridgeSession g_sessions[BRIDGE_MAX_SESSIONS];
 static BridgeOwnedId g_owned_connections[BRIDGE_MAX_OWNED_CONNECTIONS];
 static BridgeOwnedId g_owned_statements[BRIDGE_MAX_OWNED_STATEMENTS];
@@ -109,6 +110,23 @@ static int create_session(char out[33]) {
     }
     pthread_mutex_unlock(&g_ownership_mutex); return -1;
 }
+static uint64_t bridge_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000) + (uint64_t)ts.tv_nsec / UINT64_C(1000000);
+}
+static void owner_touch(BridgeOwnedId *items, size_t count, uint64_t id) {
+    size_t i; uint64_t now = bridge_monotonic_ms();
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < count; ++i) if (items[i].active && items[i].id == id) { items[i].last_activity_ms = now; break; }
+    pthread_mutex_unlock(&g_ownership_mutex);
+}
+static uint64_t owner_parent(BridgeOwnedId *items, size_t count, uint64_t id) {
+    size_t i; uint64_t parent = 0;
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < count; ++i) if (items[i].active && items[i].id == id) { parent = items[i].parent_id; break; }
+    pthread_mutex_unlock(&g_ownership_mutex); return parent;
+}
 static int owner_add(BridgeOwnedId *items, size_t count, uint64_t id, uint64_t parent_id,
                      unsigned owner, const char *owner_id) {
     size_t i;
@@ -125,7 +143,7 @@ static int owner_add(BridgeOwnedId *items, size_t count, uint64_t id, uint64_t p
             secure_equal(g_sessions[owner].id, owner_id, 32);
     if (!valid) { pthread_mutex_unlock(&g_ownership_mutex); return -1; }
     for (i = 0; i < count; ++i) if (!items[i].active) {
-        items[i].id = id; items[i].parent_id = parent_id; items[i].session_slot = owner; items[i].active = 1;
+        items[i].id = id; items[i].parent_id = parent_id; items[i].last_activity_ms = bridge_monotonic_ms(); items[i].session_slot = owner; items[i].active = 1;
         pthread_mutex_unlock(&g_ownership_mutex); return 0;
     }
     pthread_mutex_unlock(&g_ownership_mutex); return -1;
@@ -289,7 +307,7 @@ static void admin_counts(unsigned *sessions, unsigned *connections, unsigned *st
 }
 
 static void admin_connections(int fd) {
-    char response[16384]; size_t used = 0; unsigned i, j; int first = 1;
+    char response[16384]; size_t used = 0; unsigned i, j; int first = 1; uint64_t now = bridge_monotonic_ms();
     used += (size_t)snprintf(response + used, sizeof(response) - used, "{\"ok\":true,\"connections\":[");
     pthread_mutex_lock(&g_ownership_mutex);
     for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
@@ -299,13 +317,60 @@ static void admin_connections(int fd) {
             if (g_owned_statements[j].active && g_owned_statements[j].parent_id == g_owned_connections[i].id) ++stmt_count;
         if (used + 160 >= sizeof(response)) break;
         used += (size_t)snprintf(response + used, sizeof(response) - used,
-            "%s{\"dbid\":\"%" PRIu64 "\",\"activeStatements\":%u}",
-            first ? "" : ",", g_owned_connections[i].id, stmt_count);
+            "%s{\"dbid\":\"%" PRIu64 "\",\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}",
+            first ? "" : ",", g_owned_connections[i].id, stmt_count,
+            g_owned_connections[i].last_activity_ms && now >= g_owned_connections[i].last_activity_ms ? now - g_owned_connections[i].last_activity_ms : 0);
         first = 0;
     }
     pthread_mutex_unlock(&g_ownership_mutex);
     if (used + 3 >= sizeof(response)) { reply(fd, 500, "Internal Server Error", "{\"ok\":false,\"error\":\"admin-response-too-large\"}"); return; }
     response[used++] = ']'; response[used++] = '}'; response[used] = '\0';
+    reply(fd, 200, "OK", response);
+}
+
+static void admin_connection_detail(int fd, const char *path) {
+    const char prefix[] = "/admin/connections/";
+    const char *p = path + sizeof(prefix) - 1;
+    char number[32], response[256];
+    size_t n = strlen(p), i, j;
+    char *end = NULL;
+    unsigned long long parsed;
+    unsigned stmt_count = 0;
+    uint64_t idle_for_ms = 0;
+    int found = 0, owner_active = 0;
+    unsigned owner_slot = 0;
+
+    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0 || n == 0 || strchr(p, '/') != NULL || n >= sizeof(number)) {
+        reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"not-found\"}"); return;
+    }
+    memcpy(number, p, n); number[n] = '\0';
+    errno = 0; parsed = strtoull(number, &end, 10);
+    if (errno || end == number || *end || parsed == 0) {
+        reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-dbid\"}"); return;
+    }
+
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
+        if (g_owned_connections[i].active && g_owned_connections[i].id == (uint64_t)parsed) {
+            found = 1;
+            owner_slot = g_owned_connections[i].session_slot;
+            owner_active = owner_slot < BRIDGE_MAX_SESSIONS && g_sessions[owner_slot].active;
+            if (g_owned_connections[i].last_activity_ms) { uint64_t now = bridge_monotonic_ms(); if (now >= g_owned_connections[i].last_activity_ms) idle_for_ms = now - g_owned_connections[i].last_activity_ms; }
+            break;
+        }
+    }
+    if (found) {
+        for (j = 0; j < BRIDGE_MAX_OWNED_STATEMENTS; ++j)
+            if (g_owned_statements[j].active && g_owned_statements[j].parent_id == (uint64_t)parsed) ++stmt_count;
+    }
+    pthread_mutex_unlock(&g_ownership_mutex);
+
+    if (!found) {
+        reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"connection-not-found\"}"); return;
+    }
+    snprintf(response, sizeof(response),
+        "{\"ok\":true,\"connection\":{\"dbid\":\"%" PRIu64 "\",\"state\":\"active\",\"ownerSessionActive\":%s,\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}}",
+        (uint64_t)parsed, owner_active ? "true" : "false", stmt_count, idle_for_ms);
     reply(fd, 200, "OK", response);
 }
 
@@ -424,6 +489,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         reply(fd, 200, "OK", status); return;
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
+    if (strcmp(method, "GET") == 0 && strncmp(path, "/admin/connections/", 19) == 0) { admin_connection_detail(fd, path); return; }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/admin/connections/close-all") == 0) { admin_close_all(fd, headers); return; }
     if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0) {
         admin_close_connection(fd, path); return;
@@ -503,6 +569,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             if (!(owner_status(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, owner) == 1)) { reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
             rc = flat_dbmar_manager_exec(&g_manager, id, value, err, sizeof(err));
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-exec-failed", err); return; }
+            owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id);
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         if (strcmp(op, "prepare") == 0) {
@@ -511,6 +578,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             if (!(owner_status(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, owner) == 1)) { reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
             rc = flat_dbmar_manager_prepare(&g_manager, id, value, &sid, err, sizeof(err));
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-prepare-failed", err); return; }
+            owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id);
             if (owner_add(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, id, owner, session) != 0) {
                 (void)flat_dbmar_manager_finalize(&g_manager, sid, err, sizeof(err));
                 reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"statement-owner-capacity\"}"); return;
@@ -518,7 +586,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             snprintf(out, sizeof(out), "{\"ok\":true,\"stmtid\":\"%" PRIu64 "\"}", sid); reply(fd, 200, "OK", out); return;
         }
         if (strcmp(op, "bind") == 0) {
-            uint64_t sid; int index; char raw[BRIDGE_MAX_BODY + 1];
+            uint64_t sid, parent_id; int index; char raw[BRIDGE_MAX_BODY + 1];
             FlatStringPool *pool = flat_pool_create(); FlatCollectionPool *coll = flat_coll_create(); FlatValue v;
             if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 || json_int(body, "index", &index) != 0 || json_raw_value(body, "value", raw, sizeof(raw)) != 0 || flat_json_parse(raw, &v, pool, coll) != 0) {
                 if (pool) flat_pool_destroy(pool);
@@ -526,16 +594,19 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
                 reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-bind-request\"}"); return;
             }
             if (owner_status(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, owner) == 0) { flat_pool_destroy(pool); flat_coll_destroy(coll); reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
+            parent_id = owner_parent(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid);
             rc = flat_dbmar_manager_bind(&g_manager, sid, index, &v, pool, err, sizeof(err));
             flat_pool_destroy(pool); flat_coll_destroy(coll);
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-bind-failed", err); return; }
+            if (parent_id) owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, parent_id);
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         if (strcmp(op, "step") == 0) {
-            uint64_t sid; int has_row = 0, count = 0, i; size_t used_out = 0;
+            uint64_t sid, parent_id; int has_row = 0, count = 0, i; size_t used_out = 0;
             char response[BRIDGE_MAX_BODY + 1]; FlatStringPool *pool = flat_pool_create();
             if (!pool || json_u64(body, "stmtid", &sid) != 0) { if (pool) flat_pool_destroy(pool); reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-stmtid\"}"); return; }
             if (owner_status(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, owner) == 0) { flat_pool_destroy(pool); reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
+            parent_id = owner_parent(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid);
             rc = flat_dbmar_manager_step(&g_manager, sid, &has_row, err, sizeof(err));
             if (rc == 0 && has_row) rc = flat_dbmar_manager_column_count(&g_manager, sid, &count, err, sizeof(err));
             if (rc != 0) { flat_pool_destroy(pool); reply_error_detail(fd, 400, "Bad Request", "dbmar-step-failed", err); return; }
@@ -548,15 +619,18 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             }
             flat_pool_destroy(pool);
             if (rc != 0 || used_out + 3 >= sizeof(response)) { reply(fd, 500, "Internal Server Error", "{\"ok\":false,\"error\":\"row-serialization-failed\"}"); return; }
+            if (parent_id) owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, parent_id);
             response[used_out++] = ']'; response[used_out++] = '}'; response[used_out] = '\0'; reply(fd, 200, "OK", response); return;
         }
         if (strcmp(op, "finalize") == 0) {
-            uint64_t sid;
+            uint64_t sid, parent_id;
             if (json_u64(body, "stmtid", &sid) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-stmtid\"}"); return; }
             if (owner_status(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, owner) == 0) { reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
+            parent_id = owner_parent(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid);
             rc = flat_dbmar_manager_finalize(&g_manager, sid, err, sizeof(err));
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-finalize-failed", err); return; }
             owner_remove(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid);
+            if (parent_id) owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, parent_id);
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"unknown-operation\"}");

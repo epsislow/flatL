@@ -307,3 +307,16 @@ sweep. The bridge also serializes connection registration against close-all,
 preventing a just-opened connection from escaping the administrative sweep or
 being left without an ownership record. This is a destructive operation:
 active transactions may be rolled back by MariaDB when their connections close.
+
+
+### Stage1080 – connection activity tracking
+
+The admin connection list and detail endpoint expose `idleForMs`, the elapsed
+monotonic time since the last successful DBMAR operation associated with the
+connection. The timer starts when the connection is registered and is refreshed
+after successful `exec`, `prepare`, `bind`, `step`, and `finalize` operations.
+Statement operations refresh the activity time of their parent connection.
+The value is an elapsed duration, not a wall-clock timestamp, and is intended
+for display/sorting in the admin UI. This stage does not expire or close idle
+connections automatically. Failed requests and administrative inspection do
+not refresh activity.

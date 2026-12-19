@@ -118,6 +118,15 @@ printf '%s' "$ADMIN_STATUS" | grep -q '"activeSessions":2'
 ADMIN_CONNECTIONS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections")
 printf '%s' "$ADMIN_CONNECTIONS" | grep -q "\"dbid\":\"$DB_B\""
 printf '%s' "$ADMIN_CONNECTIONS" | grep -q '"activeStatements":0'
+printf '%s' "$ADMIN_CONNECTIONS" | grep -Eq '"idleForMs":[0-9]+'
+ADMIN_DETAIL=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$DB_B")
+printf '%s' "$ADMIN_DETAIL" | grep -q "\"dbid\":\"$DB_B\""
+printf '%s' "$ADMIN_DETAIL" | grep -q '\"state\":\"active\"'
+printf '%s' "$ADMIN_DETAIL" | grep -q '\"ownerSessionActive\":true'
+printf '%s' "$ADMIN_DETAIL" | grep -q '\"activeStatements\":0'
+printf '%s' "$ADMIN_DETAIL" | grep -Eq '\"idleForMs\":[0-9]+'
+UNKNOWN_DETAIL=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/18446744073709551614")
+[ "$UNKNOWN_DETAIL" = 404 ] || { echo "unknown admin connection detail returned HTTP $UNKNOWN_DETAIL" >&2; exit 1; }
 ADMIN_STATS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/stats")
 printf '%s' "$ADMIN_STATS" | grep -q '"connections":1'
 # Logout must not invalidate a session that still owns a live connection.
