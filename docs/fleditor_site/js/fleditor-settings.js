@@ -50,6 +50,7 @@
   let dbmarAdminToken = '';
   let dbmarAdminBusy = false;
   let dbmarSelectedDbid = '';
+  let dbmarSelectedType = 'shared';
   let dbmarSqlBusy = false;
   let remoteTunnelPollTimer = null;
 
@@ -1346,14 +1347,14 @@
     table.className = 'fleditor-settings-dbmar-table';
     const head = document.createElement('thead');
     const hr = document.createElement('tr');
-    ['DBID', 'Statements', 'Idle', 'Actions'].forEach(function (label) {
+    ['DBID', 'Type', 'Statements', 'Idle', 'Actions'].forEach(function (label) {
       const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; hr.appendChild(th);
     });
     head.appendChild(hr); table.appendChild(head);
     const body = document.createElement('tbody');
     connections.forEach(function (connection) {
       const tr = document.createElement('tr');
-      [String(connection.dbid), String(connection.activeStatements), formatDbmarIdle(connection.idleForMs)].forEach(function (value) {
+      [String(connection.dbid), connection.type === 'admin' ? 'Dedicated admin' : 'Shared', String(connection.activeStatements), formatDbmarIdle(connection.idleForMs)].forEach(function (value) {
         const td = document.createElement('td'); td.textContent = value; tr.appendChild(td);
       });
       const actions = document.createElement('td');
@@ -1362,24 +1363,25 @@
       detail.addEventListener('click', function () { showDbmarConnectionDetail(connection.dbid); });
       const close = document.createElement('button');
       close.type = 'button'; close.className = 'fleditor-io-btn fleditor-io-btn--danger'; close.textContent = 'Close';
-      close.addEventListener('click', function () { closeDbmarConnection(connection.dbid); });
+      close.addEventListener('click', function () { closeDbmarConnection(connection.dbid, connection.type); });
       const consoleButton = document.createElement('button');
       consoleButton.type = 'button'; consoleButton.className = 'fleditor-io-btn'; consoleButton.textContent = 'SQL Console';
-      consoleButton.addEventListener('click', function () { selectDbmarConsoleConnection(connection.dbid); });
+      consoleButton.addEventListener('click', function () { selectDbmarConsoleConnection(connection.dbid, connection.type); });
       actions.appendChild(detail); actions.appendChild(consoleButton); actions.appendChild(close); tr.appendChild(actions);
       body.appendChild(tr);
     });
     table.appendChild(body); root.appendChild(table);
   }
 
-  function selectDbmarConsoleConnection(dbid) {
+  function selectDbmarConsoleConnection(dbid, type) {
     dbmarSelectedDbid = String(dbid);
+    dbmarSelectedType = type === 'admin' ? 'admin' : 'shared';
     const label = document.getElementById('settingsDbmarSelectedDbid');
     const execute = document.getElementById('settingsDbmarExecute');
     const status = document.getElementById('settingsDbmarSqlStatus');
     if (label) label.textContent = 'Selected DBID: ' + dbmarSelectedDbid;
     if (execute) execute.disabled = false;
-    if (status) status.textContent = 'SQL will execute on this live shared connection.';
+    if (status) status.textContent = 'SQL will execute on this live ' + (dbmarSelectedType === 'admin' ? 'dedicated admin connection.' : 'shared connection; its owning program sees session and transaction changes.');
   }
 
   function renderDbmarSqlResults(results) {
@@ -1421,7 +1423,7 @@
     try {
       const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(dbmarSelectedDbid) + '/query', 'POST', { 'Content-Type': 'application/json' }, { sql: sql.value, maxRows: maxRows });
       renderDbmarSqlResults(data.results || []);
-      if (status) status.textContent = 'SQL completed on DBID ' + dbmarSelectedDbid + '. The program shares this connection and sees the resulting session/transaction state.';
+      if (status) status.textContent = 'SQL completed on DBID ' + dbmarSelectedDbid + (dbmarSelectedType === 'admin' ? '. This dedicated admin connection has independent session and transaction state.' : '. The owning program shares this connection and sees the resulting session/transaction state.');
       await refreshDbmarAdmin();
     } catch (error) {
       if (status) status.textContent = 'SQL execution failed: ' + error.message;
@@ -1437,17 +1439,24 @@
     try {
       const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(String(dbid)));
       const c = data.connection || {};
-      root.textContent = 'DBID ' + c.dbid + ' · State: ' + c.state + ' · Owner session active: ' + (c.ownerSessionActive ? 'yes' : 'no') + ' · Active statements: ' + c.activeStatements + ' · Idle: ' + formatDbmarIdle(c.idleForMs);
+      root.textContent = 'DBID ' + c.dbid + ' · Type: ' + (c.type === 'admin' ? 'Dedicated admin' : 'Shared') + ' · State: ' + c.state + ' · Owner session active: ' + (c.ownerSessionActive ? 'yes' : 'no') + ' · Active statements: ' + c.activeStatements + ' · Idle: ' + formatDbmarIdle(c.idleForMs);
     } catch (error) {
       root.textContent = 'Unable to load connection details: ' + error.message;
     }
   }
 
-  async function closeDbmarConnection(dbid) {
-    if (!global.confirm('Close DBMAR connection ' + dbid + '? Active statements on this connection will also be invalidated.')) return;
+  async function closeDbmarConnection(dbid, type) {
+    const isAdmin = type === 'admin';
+    const warning = isAdmin ? 'Close dedicated admin connection ' + dbid + '? This will not affect a FlatL program.' : 'Close shared DBMAR connection ' + dbid + '? This affects its owning FlatL program and invalidates active statements.';
+    if (!global.confirm(warning)) return;
     const status = document.getElementById('settingsDbmarStatus');
     try {
       await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(String(dbid)) + '/close', 'POST');
+      if (dbmarSelectedDbid === String(dbid)) {
+        dbmarSelectedDbid = ''; dbmarSelectedType = 'shared';
+        const selected = document.getElementById('settingsDbmarSelectedDbid'); if (selected) selected.textContent = 'No DBID selected.';
+        const execute = document.getElementById('settingsDbmarExecute'); if (execute) execute.disabled = true;
+      }
       if (status) status.textContent = 'Connection ' + dbid + ' closed.';
       await refreshDbmarAdmin();
     } catch (error) {
@@ -1456,15 +1465,39 @@
   }
 
   async function closeAllDbmarConnections() {
-    if (!global.confirm('Close ALL DBMAR connections? This affects every active client session.')) return;
+    if (!global.confirm('Close ALL shared and dedicated admin DBMAR connections? Active client sessions will lose their DB connections, and dedicated admin sessions will be closed.')) return;
     const status = document.getElementById('settingsDbmarStatus');
     try {
       await dbmarAdminRequest('/admin/connections/close-all', 'POST', { 'X-DBMAR-Confirm': 'CLOSE-ALL' });
       if (status) status.textContent = 'All DBMAR connections closed.';
+      dbmarSelectedDbid = ''; dbmarSelectedType = 'shared';
+      const selected = document.getElementById('settingsDbmarSelectedDbid'); if (selected) selected.textContent = 'No DBID selected.';
+      const execute = document.getElementById('settingsDbmarExecute'); if (execute) execute.disabled = true;
       const detail = document.getElementById('settingsDbmarDetail'); if (detail) detail.textContent = '';
       await refreshDbmarAdmin();
     } catch (error) {
       if (status) status.textContent = 'Unable to close all connections: ' + error.message;
+    }
+  }
+
+  async function createDbmarAdminConnection() {
+    const input = document.getElementById('settingsDbmarAdminDsn');
+    const button = document.getElementById('settingsDbmarCreateAdmin');
+    const status = document.getElementById('settingsDbmarStatus');
+    const dsn = input ? String(input.value || '').trim() : '';
+    if (!dsn) { if (status) status.textContent = 'Enter a MariaDB/MySQL DSN for the dedicated admin connection.'; return; }
+    if (button) button.disabled = true;
+    if (status) status.textContent = 'Opening dedicated admin connection…';
+    try {
+      const data = await dbmarAdminRequest('/admin/connections/admin', 'POST', { 'Content-Type': 'application/json' }, { dsn: dsn });
+      if (input) input.value = '';
+      if (status) status.textContent = 'Dedicated admin connection opened as DBID ' + data.dbid + '.';
+      await refreshDbmarAdmin();
+      selectDbmarConsoleConnection(data.dbid, 'admin');
+    } catch (error) {
+      if (status) status.textContent = 'Unable to open dedicated admin connection: ' + error.message;
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
@@ -1520,6 +1553,8 @@
     const clear = document.getElementById('settingsDbmarClearToken');
     const closeAll = document.getElementById('settingsDbmarCloseAll');
     const executeSql = document.getElementById('settingsDbmarExecute');
+    const createAdmin = document.getElementById('settingsDbmarCreateAdmin');
+    if (createAdmin) createAdmin.addEventListener('click', createDbmarAdminConnection);
     if (executeSql) executeSql.addEventListener('click', executeDbmarSql);
     if (url) {
       try { url.value = global.localStorage.getItem('flatl-fleditor-dbmar-bridge-url') || url.value; } catch (_e) { /* storage disabled */ }

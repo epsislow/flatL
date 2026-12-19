@@ -410,3 +410,15 @@ The SQL Console does not yet create dedicated admin connections; that remains
 future work. Live MariaDB integration coverage is included in
 `test_bridge_live.sh`: multi-result SELECT, transaction-control batch, and
 unknown-DBID handling.
+
+
+### Dedicated administrative connections and SQL Console (Stage1085)
+
+The admin API can open an independent persistent DBID with
+`POST /admin/connections/admin` and JSON `{ "dsn": "mysql://..." }`. These
+connections are owned by the admin console rather than a `/v1` client session.
+They use the same full SQL Console endpoint as shared connections, but their
+session variables and transaction state are independent of every FlatL program.
+The DSN is accepted only on create and is not returned by list/detail responses.
+The admin panel labels connection types as `shared` and `admin`; close-all
+closes both types.

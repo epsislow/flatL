@@ -252,6 +252,26 @@ static void manager_retire_statement(FlatDbmarManagerStatementSlot *slot) {
 }
 
 
+#if defined(FLAT_WITH_DBMAR) && FLAT_WITH_DBMAR
+/* mysql_use_result() is streaming: after abandoning a result, consume it and
+ * every later result set before allowing another command on this connection. */
+static void query_drain_remaining_results(MYSQL *mysql) {
+    int next_rc;
+    if (!mysql) return;
+    while ((next_rc = mysql_next_result(mysql)) == 0) {
+        MYSQL_RES *res = mysql_use_result(mysql);
+        if (res) {
+            while (mysql_fetch_row(res) != NULL) { /* drain */ }
+            mysql_free_result(res);
+        } else if (mysql_field_count(mysql) != 0) {
+            /* Connector/C reported a result-set retrieval error. There is no
+             * safe further result to consume in this state. */
+            break;
+        }
+    }
+}
+#endif
+
 static int query_append(char *out, size_t cap, size_t *used, const char *p, size_t n) {
     if (*used > cap || n > cap - *used - 1) return -1;
     memcpy(out + *used, p, n); *used += n; out[*used] = '\0'; return 0;
@@ -307,7 +327,7 @@ int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const 
                     else if (query_json_string(out,out_sz,&used,row[i],lens[i])!=0) { mysql_free_result(res); goto too_large; } }
                 if (query_append(out,out_sz,&used,"]",1)!=0) { mysql_free_result(res); goto too_large; } ++rows;
             }
-            if (mysql_errno(mysql) != 0) { manager_error(err, err_sz, mysql_error(mysql)); mysql_free_result(res); pthread_mutex_unlock(&manager->mutex); return -1; }
+            if (mysql_errno(mysql) != 0) { manager_error(err, err_sz, mysql_error(mysql)); mysql_free_result(res); query_drain_remaining_results(mysql); pthread_mutex_unlock(&manager->mutex); return -1; }
             { char tail[160]; int n = snprintf(tail,sizeof(tail),"],\"rowCount\":%" PRIu64 ",\"truncated\":%s}",total,total>rows?"true":"false");
               if (n<0 || query_append(out,out_sz,&used,tail,(size_t)n)!=0) { mysql_free_result(res); goto too_large; } }
             mysql_free_result(res);
@@ -315,6 +335,7 @@ int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const 
             char item[192]; int n;
             if (mysql_field_count(mysql) != 0) {
                 manager_error(err, err_sz, mysql_error(mysql));
+                query_drain_remaining_results(mysql);
                 pthread_mutex_unlock(&manager->mutex);
                 return -1;
             }
@@ -327,6 +348,9 @@ int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const 
     if (query_append(out,out_sz,&used,"]}",2)!=0) goto too_large;
     pthread_mutex_unlock(&manager->mutex); return 0;
 too_large:
+    /* The current MYSQL_RES (if any) was freed at each failure site. Drain
+     * later statements too, otherwise the next query sees unread protocol data. */
+    query_drain_remaining_results(mysql);
     manager_error(err,err_sz,"dbmar.query.response-too-large"); pthread_mutex_unlock(&manager->mutex); return -1;
 #else
     (void)manager;(void)id;(void)sql;(void)max_rows;(void)out;(void)out_sz; manager_error(err,err_sz,"dbmar.disabled"); return -1;

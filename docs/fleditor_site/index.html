@@ -1097,13 +1097,22 @@
               <div><strong id="settingsDbmarConnections">—</strong><span>Connections</span></div>
               <div><strong id="settingsDbmarStatements">—</strong><span>Statements</span></div>
             </div>
+            <h3 class="fleditor-settings-subtitle">Dedicated admin connection</h3>
+            <p class="fleditor-settings-hint">Create an independent MariaDB/MySQL connection owned by the admin console, not by a FlatL program session. Its session variables and transactions are isolated from shared program connections.</p>
+            <div class="fleditor-settings-field">
+              <label for="settingsDbmarAdminDsn">MariaDB/MySQL DSN</label>
+              <input type="password" id="settingsDbmarAdminDsn" autocomplete="off" spellcheck="false" placeholder="mysql://user:password@host:3306/database">
+            </div>
+            <div class="fleditor-settings-actions">
+              <button type="button" id="settingsDbmarCreateAdmin" class="fleditor-io-btn fleditor-io-btn--primary">Create dedicated connection</button>
+            </div>
             <h3 class="fleditor-settings-subtitle">Connections</h3>
             <div id="settingsDbmarConnectionList" class="fleditor-settings-dbmar-list" role="table" aria-label="DBMAR connections">
               <p class="fleditor-settings-hint">Connect to the bridge to load connections.</p>
             </div>
             <p id="settingsDbmarDetail" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
             <h3 class="fleditor-settings-subtitle">SQL Console</h3>
-            <p class="fleditor-settings-hint">Select a DBID from the connection list, then execute SQL on that exact live connection. Commands can change data and transaction state used by its owning program. COMMIT and ROLLBACK are allowed.</p>
+            <p class="fleditor-settings-hint">Select a DBID from the connection list, then execute SQL on that exact live connection. Shared connections affect the owning program's data and transaction state; dedicated admin connections have independent session and transaction state. COMMIT and ROLLBACK are allowed.</p>
             <div class="fleditor-settings-field">
               <label for="settingsDbmarSql">SQL statement(s)</label>
               <textarea id="settingsDbmarSql" rows="7" spellcheck="false" placeholder="SELECT VERSION();"></textarea>
@@ -1116,7 +1125,7 @@
             </div>
             <p id="settingsDbmarSqlStatus" class="fleditor-settings-hint" role="status" aria-live="polite"></p>
             <div id="settingsDbmarSqlResults" class="fleditor-settings-dbmar-list" aria-live="polite"></div>
-            <p class="fleditor-settings-hint">Closing a connection invalidates its active prepared statements. Close all affects every active client session.</p>
+            <p class="fleditor-settings-hint">Closing a shared connection invalidates its active prepared statements and affects its owning client session. Closing a dedicated admin connection does not affect any FlatL program. Close all closes both types.</p>
           </div>
           <div id="settingsSectionAbout" class="fleditor-settings-section" data-settings-section="about" hidden>
             <p class="fleditor-settings-hint">flatL browser playground — edit, compile, and run FlatL via WebAssembly.</p>

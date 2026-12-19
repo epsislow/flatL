@@ -22,6 +22,10 @@ BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN"
 [ "$BODY" = 401 ] || { echo "expected client token to be rejected by admin API (401), got $BODY"; exit 1; }
 BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
 [ "$BODY" = 200 ] || { echo "expected admin token status 200, got $BODY"; exit 1; }
+BODY=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/admin" -H 'Content-Type: application/json' --data '{"dsn":"mysql://user:pass@127.0.0.1/db"}')
+[ "$BODY" = 401 ] || { echo "expected dedicated admin open to require admin auth (401), got $BODY"; exit 1; }
+BODY=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/admin" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"dsn":""}')
+[ "$BODY" = 400 ] || { echo "expected empty dedicated admin DSN to be rejected (400), got $BODY"; exit 1; }
 HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS "http://127.0.0.1:$PORT/admin/status" \
   -H "Origin: $ADMIN_ORIGIN" -H 'Access-Control-Request-Method: GET' \
   -H 'Access-Control-Request-Headers: authorization, x-dbmar-confirm')

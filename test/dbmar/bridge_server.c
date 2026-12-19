@@ -35,6 +35,8 @@ typedef struct BridgeSession { char id[33]; int active; } BridgeSession;
 typedef struct BridgeOwnedId { uint64_t id; uint64_t parent_id; uint64_t last_activity_ms; unsigned session_slot; int active; } BridgeOwnedId;
 static BridgeSession g_sessions[BRIDGE_MAX_SESSIONS];
 static BridgeOwnedId g_owned_connections[BRIDGE_MAX_OWNED_CONNECTIONS];
+/* Dedicated administrative connections are not attached to a client session. */
+static BridgeOwnedId g_admin_connections[BRIDGE_MAX_OWNED_CONNECTIONS];
 static BridgeOwnedId g_owned_statements[BRIDGE_MAX_OWNED_STATEMENTS];
 static pthread_mutex_t g_ownership_mutex = PTHREAD_MUTEX_INITIALIZER;
 /* Serializes connection registration with administrative close-all. */
@@ -335,13 +337,13 @@ static void admin_counts(unsigned *sessions, unsigned *connections, unsigned *st
     *sessions = *connections = *statements = 0;
     pthread_mutex_lock(&g_ownership_mutex);
     for (i = 0; i < BRIDGE_MAX_SESSIONS; ++i) if (g_sessions[i].active) ++*sessions;
-    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) if (g_owned_connections[i].active) ++*connections;
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) { if (g_owned_connections[i].active) ++*connections; if (g_admin_connections[i].active) ++*connections; }
     for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i) if (g_owned_statements[i].active) ++*statements;
     pthread_mutex_unlock(&g_ownership_mutex);
 }
 
 static void admin_connections(int fd) {
-    char response[16384]; size_t used = 0; unsigned i, j; int first = 1; uint64_t now = bridge_monotonic_ms();
+    char response[32768]; size_t used = 0; unsigned i, j; int first = 1; uint64_t now = bridge_monotonic_ms();
     used += (size_t)snprintf(response + used, sizeof(response) - used, "{\"ok\":true,\"connections\":[");
     pthread_mutex_lock(&g_ownership_mutex);
     for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
@@ -349,11 +351,20 @@ static void admin_connections(int fd) {
         if (!g_owned_connections[i].active) continue;
         for (j = 0; j < BRIDGE_MAX_OWNED_STATEMENTS; ++j)
             if (g_owned_statements[j].active && g_owned_statements[j].parent_id == g_owned_connections[i].id) ++stmt_count;
-        if (used + 160 >= sizeof(response)) break;
+        if (used + 192 >= sizeof(response)) break;
         used += (size_t)snprintf(response + used, sizeof(response) - used,
-            "%s{\"dbid\":\"%" PRIu64 "\",\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}",
+            "%s{\"dbid\":\"%" PRIu64 "\",\"type\":\"shared\",\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}",
             first ? "" : ",", g_owned_connections[i].id, stmt_count,
             g_owned_connections[i].last_activity_ms && now >= g_owned_connections[i].last_activity_ms ? now - g_owned_connections[i].last_activity_ms : 0);
+        first = 0;
+    }
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
+        if (!g_admin_connections[i].active) continue;
+        if (used + 192 >= sizeof(response)) break;
+        used += (size_t)snprintf(response + used, sizeof(response) - used,
+            "%s{\"dbid\":\"%" PRIu64 "\",\"type\":\"admin\",\"activeStatements\":0,\"idleForMs\":%" PRIu64 "}",
+            first ? "" : ",", g_admin_connections[i].id,
+            g_admin_connections[i].last_activity_ms && now >= g_admin_connections[i].last_activity_ms ? now - g_admin_connections[i].last_activity_ms : 0);
         first = 0;
     }
     pthread_mutex_unlock(&g_ownership_mutex);
@@ -371,7 +382,7 @@ static void admin_connection_detail(int fd, const char *path) {
     unsigned long long parsed;
     unsigned stmt_count = 0;
     uint64_t idle_for_ms = 0;
-    int found = 0, owner_active = 0;
+    int found = 0, owner_active = 0, is_admin = 0;
     unsigned owner_slot = 0;
 
     if (strncmp(path, prefix, sizeof(prefix) - 1) != 0 || n == 0 || strchr(p, '/') != NULL || n >= sizeof(number)) {
@@ -393,6 +404,15 @@ static void admin_connection_detail(int fd, const char *path) {
             break;
         }
     }
+    if (!found) {
+        for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
+            if (g_admin_connections[i].active && g_admin_connections[i].id == (uint64_t)parsed) {
+                found = 1; owner_active = 0; is_admin = 1;
+                if (g_admin_connections[i].last_activity_ms) { uint64_t now = bridge_monotonic_ms(); if (now >= g_admin_connections[i].last_activity_ms) idle_for_ms = now - g_admin_connections[i].last_activity_ms; }
+                break;
+            }
+        }
+    }
     if (found) {
         for (j = 0; j < BRIDGE_MAX_OWNED_STATEMENTS; ++j)
             if (g_owned_statements[j].active && g_owned_statements[j].parent_id == (uint64_t)parsed) ++stmt_count;
@@ -403,8 +423,8 @@ static void admin_connection_detail(int fd, const char *path) {
         reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"connection-not-found\"}"); return;
     }
     snprintf(response, sizeof(response),
-        "{\"ok\":true,\"connection\":{\"dbid\":\"%" PRIu64 "\",\"state\":\"active\",\"ownerSessionActive\":%s,\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}}",
-        (uint64_t)parsed, owner_active ? "true" : "false", stmt_count, idle_for_ms);
+        "{\"ok\":true,\"connection\":{\"dbid\":\"%" PRIu64 "\",\"type\":\"%s\",\"state\":\"active\",\"ownerSessionActive\":%s,\"activeStatements\":%u,\"idleForMs\":%" PRIu64 "}}",
+        (uint64_t)parsed, is_admin ? "admin" : "shared", owner_active ? "true" : "false", stmt_count, idle_for_ms);
     reply(fd, 200, "OK", response);
 }
 
@@ -416,6 +436,8 @@ static void admin_remove_connection(uint64_t id) {
             g_owned_connections[i].active = 0;
             break;
         }
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i)
+        if (g_admin_connections[i].active && g_admin_connections[i].id == id) g_admin_connections[i].active = 0;
     for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i)
         if (g_owned_statements[i].active && g_owned_statements[i].parent_id == id)
             g_owned_statements[i].active = 0;
@@ -446,13 +468,45 @@ static void admin_close_connection(int fd, const char *path) {
     if (errno || end == number || *end || parsed == 0) {
         reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-dbid\"}"); return;
     }
+    pthread_mutex_lock(&g_admin_bulk_mutex);
     if (flat_dbmar_manager_close(&g_manager, (uint64_t)parsed, err, sizeof(err)) != 0) {
+        pthread_mutex_unlock(&g_admin_bulk_mutex);
         reply_error_detail(fd, 404, "Not Found", "admin-close-failed", err); return;
     }
     admin_remove_connection((uint64_t)parsed);
+    pthread_mutex_unlock(&g_admin_bulk_mutex);
     reply(fd, 200, "OK", "{\"ok\":true,\"closed\":true}");
 }
 
+
+static void admin_create_connection(int fd, const char *headers, int header_end_pos, size_t header_used) {
+    char body[BRIDGE_MAX_BODY + 1], dsn[BRIDGE_MAX_BODY + 1], err[1024] = {0}, response[160];
+    char *cl = strstr(headers, "\r\nContent-Length:");
+    size_t content_len = 0, body_len = 0; uint64_t id = 0; unsigned i; int rc;
+    if (!cl) { reply(fd, 411, "Length Required", "{\"ok\":false,\"error\":\"content-length-required\"}"); return; }
+    cl += 17; while (*cl == ' ' || *cl == '\t') ++cl;
+    { char *ep; unsigned long v = strtoul(cl, &ep, 10); if (ep == cl || v > BRIDGE_MAX_BODY) { reply(fd, 413, "Payload Too Large", "{\"ok\":false,\"error\":\"body-too-large\"}"); return; } content_len = (size_t)v; }
+    { size_t already = header_used - (size_t)header_end_pos; if (already > content_len) already = content_len;
+      if (already) memcpy(body, headers + header_end_pos, already);
+      body_len = already;
+      while (body_len < content_len) { ssize_t n = recv(fd, body + body_len, content_len - body_len, 0); if (n < 0) { if (errno == EINTR) continue; return; } if (!n) return; body_len += (size_t)n; }
+      body[body_len] = '\0'; }
+    if (json_string(body, "dsn", dsn, sizeof(dsn)) != 0 || !dsn[0]) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dsn\"}"); return; }
+    pthread_mutex_lock(&g_admin_bulk_mutex);
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS && g_admin_connections[i].active; ++i) { }
+    pthread_mutex_unlock(&g_ownership_mutex);
+    if (i == BRIDGE_MAX_OWNED_CONNECTIONS) { pthread_mutex_unlock(&g_admin_bulk_mutex); reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"admin-connection-capacity\"}"); return; }
+    rc = flat_dbmar_manager_open(&g_manager, dsn, &id, err, sizeof(err));
+    if (rc != 0) { pthread_mutex_unlock(&g_admin_bulk_mutex); reply_error_detail(fd, 400, "Bad Request", "admin-open-failed", err); return; }
+    pthread_mutex_lock(&g_ownership_mutex);
+    g_admin_connections[i].id = id; g_admin_connections[i].parent_id = 0;
+    g_admin_connections[i].last_activity_ms = bridge_monotonic_ms(); g_admin_connections[i].session_slot = 0; g_admin_connections[i].active = 1;
+    pthread_mutex_unlock(&g_ownership_mutex);
+    pthread_mutex_unlock(&g_admin_bulk_mutex);
+    snprintf(response, sizeof(response), "{\"ok\":true,\"dbid\":\"%" PRIu64 "\",\"type\":\"admin\"}", id);
+    reply(fd, 200, "OK", response);
+}
 
 static void admin_query(int fd, const char *path, const char *headers, int header_end_pos,
                         size_t header_used) {
@@ -486,6 +540,7 @@ static void admin_query(int fd, const char *path, const char *headers, int heade
         free(response); reply_error_detail(fd,400,"Bad Request","dbmar-query-failed",err); return;
     }
     owner_touch(g_owned_connections,BRIDGE_MAX_OWNED_CONNECTIONS,id);
+    owner_touch(g_admin_connections,BRIDGE_MAX_OWNED_CONNECTIONS,id);
     reply(fd,200,"OK",response); free(response);
 }
 
@@ -518,7 +573,7 @@ static void admin_close_all(int fd, const char *headers) {
     pthread_mutex_lock(&g_ownership_mutex);
     {
         unsigned int i;
-        for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) g_owned_connections[i].active = 0;
+        for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) { g_owned_connections[i].active = 0; g_admin_connections[i].active = 0; }
         for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i) g_owned_statements[i].active = 0;
     }
     pthread_mutex_unlock(&g_ownership_mutex);
@@ -580,6 +635,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         snprintf(status, sizeof(status), "{\"ok\":true,\"state\":\"ready\",\"activeSessions\":%u,\"activeConnections\":%u,\"activeStatements\":%u}", sessions, connections, statements);
         reply(fd, 200, "OK", status); return;
     }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/admin/connections/admin") == 0) { admin_create_connection(fd, headers, end, used); return; }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
     if (strcmp(method, "GET") == 0 && strncmp(path, "/admin/connections/", 19) == 0) { admin_connection_detail(fd, path); return; }
     if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0 && strstr(path, "/query") != NULL) { admin_query(fd, path, headers, end, used); return; }

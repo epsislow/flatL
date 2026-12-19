@@ -141,9 +141,47 @@ ADMIN_TX=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/que
   --data '{"sql":"START TRANSACTION; SET @admin_console_probe = 73; SELECT @admin_console_probe AS probe; COMMIT;"}')
 printf '%s' "$ADMIN_TX" | grep -q '"probe"'
 printf '%s' "$ADMIN_TX" | grep -q '"73"'
+# If the JSON response limit is hit, the bridge must drain remaining result sets
+# before accepting another statement on the same persistent connection.
+OVERSIZE_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT REPEAT(\"x\",1100000) AS huge_value; SELECT 2 AS after_huge"}')
+[ "$OVERSIZE_CODE" = 400 ] || { echo "oversized SQL result returned HTTP $OVERSIZE_CODE" >&2; exit 1; }
+AFTER_DRAIN=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"sql":"SELECT 4 AS after_drain"}')
+printf '%s' "$AFTER_DRAIN" | grep -q '"after_drain"'
+printf '%s' "$AFTER_DRAIN" | grep -q '"4"'
 ADMIN_QUERY_BAD=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/18446744073709551614/query" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"sql":"SELECT 1"}')
 [ "$ADMIN_QUERY_BAD" = 400 ] || { echo "query on unknown DBID returned HTTP $ADMIN_QUERY_BAD" >&2; exit 1; }
+# Stage1085: dedicated admin connections are independent of program-owned shared connections.
+ADMIN_OPEN=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/admin" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data "$(printf '{\"dsn\":\"%s\"}' "$FLAT_DBMAR_DSN")")
+ADMIN_DB=$(printf '%s' "$ADMIN_OPEN" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$ADMIN_DB" ] || { echo "dedicated admin connection failed: $ADMIN_OPEN" >&2; exit 1; }
+printf '%s' "$ADMIN_OPEN" | grep -q '"type":"admin"'
+ADMIN_LIST=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections")
+printf '%s' "$ADMIN_LIST" | grep -q "\"dbid\":\"$ADMIN_DB\",\"type\":\"admin\""
+ADMIN_DEDICATED_DETAIL=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$ADMIN_DB")
+printf '%s' "$ADMIN_DEDICATED_DETAIL" | grep -q '"type":"admin"'
+printf '%s' "$ADMIN_DEDICATED_DETAIL" | grep -q '"ownerSessionActive":false'
+ADMIN_DB_CLIENT_DENIED=$(request "{\"op\":\"exec\",\"session\":\"$SESSION\",\"dbid\":$ADMIN_DB,\"sql\":\"SELECT 1\"}" 403)
+printf '%s' "$ADMIN_DB_CLIENT_DENIED" | grep -q 'not-owner'
+ADMIN_DEDICATED_QUERY=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$ADMIN_DB/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"SET @dedicated_probe = 991; SELECT @dedicated_probe AS dedicated_value"}')
+printf '%s' "$ADMIN_DEDICATED_QUERY" | grep -q '"dedicated_value"'
+printf '%s' "$ADMIN_DEDICATED_QUERY" | grep -q '"991"'
+SHARED_ISOLATION=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT @dedicated_probe AS should_be_null"}')
+printf '%s' "$SHARED_ISOLATION" | grep -q '"should_be_null"'
+printf '%s' "$SHARED_ISOLATION" | grep -q '\[null\]'
+ADMIN_COUNT_WITH_DEDICATED=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$ADMIN_COUNT_WITH_DEDICATED" | grep -q '"activeConnections":2'
+ADMIN_DEDICATED_CLOSE=$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$ADMIN_DB/close")
+printf '%s' "$ADMIN_DEDICATED_CLOSE" | grep -q '"closed":true'
 # Logout must not invalidate a session that still owns a live connection.
 BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
 printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'
@@ -162,13 +200,15 @@ SESSION=$SESSION_C
 # Stage1078: close-all requires explicit confirmation and invalidates every DB resource.
 ALL_A_JSON=$(post "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
 ALL_A=$(printf '%s' "$ALL_A_JSON" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
+ALL_ADMIN_JSON=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/admin" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data "$(printf '{\"dsn\":\"%s\"}' "$FLAT_DBMAR_DSN")")
+ALL_ADMIN=$(printf '%s' "$ALL_ADMIN_JSON" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
 ALL_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$ALL_A,\"sql\":\"SELECT 7\"}")
 ALL_STMT=$(printf '%s' "$ALL_STMT_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$ALL_A" ] && [ -n "$ALL_STMT" ] || { echo 'close-all setup failed' >&2; exit 1; }
 NO_CONFIRM=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/close-all" -H "Authorization: Bearer $ADMIN_TOKEN")
 [ "$NO_CONFIRM" = 400 ] || { echo "close-all without confirmation returned HTTP $NO_CONFIRM" >&2; exit 1; }
 ALL_CLOSED=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/close-all" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'X-DBMAR-Confirm: CLOSE-ALL')
-printf '%s' "$ALL_CLOSED" | grep -q '\"closed\":1'
+printf '%s' "$ALL_CLOSED" | grep -q '\"closed\":2'
 ALL_STATUS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
 printf '%s' "$ALL_STATUS" | grep -q '\"activeConnections\":0'
 printf '%s' "$ALL_STATUS" | grep -q '\"activeStatements\":0'
