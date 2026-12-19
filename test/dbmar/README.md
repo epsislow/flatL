@@ -95,3 +95,17 @@ collection discards unrelated runtime entry points that are not needed by this
 smoke test. This is a lifecycle/synchronization smoke test, not a substitute for
 end-to-end MariaDB query tests.
 
+
+## Live native connection-manager integration test
+
+With a MariaDB/MySQL test server already running and `FLAT_DBMAR_DSN` set:
+
+```sh
+make test-dbmar-manager-live dbmar=1 dbmar_compile=0
+```
+
+This opens two persistent connections through one manager, sets connection-local
+session variables, prepares and steps a query on each connection, checks that
+IDs from one manager are rejected by another manager, and verifies statement
+invalidation after finalize/connection close. It uses the real Connector/C
+runtime and must only be pointed at a disposable test database.

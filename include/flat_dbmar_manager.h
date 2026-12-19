@@ -7,7 +7,9 @@
 
 #define FLAT_DBMAR_MANAGER_ID_SLOT_BITS 8u
 #define FLAT_DBMAR_MANAGER_ID_SLOT_MASK UINT64_C(0xff)
-#define FLAT_DBMAR_MANAGER_GENERATION_MAX (UINT64_MAX >> FLAT_DBMAR_MANAGER_ID_SLOT_BITS)
+#define FLAT_DBMAR_MANAGER_TOKEN_BITS 24u
+#define FLAT_DBMAR_MANAGER_GENERATION_BITS 32u
+#define FLAT_DBMAR_MANAGER_GENERATION_MAX UINT32_MAX
 
 typedef struct FlatDbmarManagerSlot {
     uint64_t generation;
@@ -29,6 +31,7 @@ typedef struct FlatDbmarManager {
     FlatDbmarRuntime runtime;
     FlatDbmarManagerSlot slots[FLAT_DBMAR_MAX_CONNECTIONS];
     FlatDbmarManagerStatementSlot statement_slots[FLAT_DBMAR_MAX_STATEMENTS];
+    uint32_t manager_token;
     int initialized;
 } FlatDbmarManager;
 

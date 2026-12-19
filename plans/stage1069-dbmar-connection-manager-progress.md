@@ -46,3 +46,21 @@ The public DBMAR module API and runtime implementation are unchanged. The manage
 - Ținta compilează și linkează implementările reale `flat_dbmar_manager.c` și `flat_dbmar_runtime.c`, apoi execută testul.
 - Testul nu necesită server MariaDB; verifică două instanțe de manager, apeluri cu handle-uri invalide și apeluri concurente din thread-uri.
 - Acesta este un smoke test pentru lifecycle/sincronizare, nu o validare completă a operațiilor pe conexiuni reale.
+
+### Revizia 8 — ID-uri izolate între instanțe și test live
+
+- ID-urile externe de conexiune și statement includ acum un token unic al
+  instanței managerului, pe lângă slot și generație. Un ID emis de un manager
+  diferit este respins chiar dacă ambele instanțe au alocat același slot.
+- Tokenurile sunt alocate atomic în proces; câmpul token are 24 de biți, iar
+  generația slotului 32 de biți. Generațiile nu se reutilizează prin overflow:
+  slotul este retras la epuizare.
+- Adăugat `test/dbmar/manager_live.c` și ținta
+  `make test-dbmar-manager-live`, care verifică două conexiuni persistente,
+  variabile de sesiune independente, prepared statements, izolare între
+  manageri și invalidarea ID-urilor după finalize/close.
+- Testul live cere `FLAT_DBMAR_DSN` și un server de test activ; nu a fost rulat
+  în mediul de construire al acestei revizii. Nu pretindem validare live până
+  când este executat în Termux/WSL.
+- Testul lifecycle existent și compilarea strictă C11 pentru ambele teste au
+  fost verificate local cu Connector/C.

@@ -1,5 +1,6 @@
 #include "flat_dbmar_manager.h"
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 
 static void manager_error(char *err, unsigned long err_sz, const char *message) {
@@ -8,14 +9,22 @@ static void manager_error(char *err, unsigned long err_sz, const char *message) 
     }
 }
 
-static uint64_t manager_make_id(unsigned int slot, uint64_t generation) {
-    return (generation << FLAT_DBMAR_MANAGER_ID_SLOT_BITS) | (uint64_t)(slot + 1u);
+static atomic_uint_fast32_t g_manager_token = ATOMIC_VAR_INIT(1);
+
+static uint64_t manager_make_id(const FlatDbmarManager *manager, unsigned int slot,
+                                uint64_t generation) {
+    return ((uint64_t)manager->manager_token << 40) |
+           ((generation & UINT64_C(0xffffffff)) << FLAT_DBMAR_MANAGER_ID_SLOT_BITS) |
+           (uint64_t)(slot + 1u);
 }
 
-static int manager_decode_id(uint64_t id, unsigned int *slot, uint64_t *generation) {
+static int manager_decode_id(const FlatDbmarManager *manager, uint64_t id,
+                             unsigned int *slot, uint64_t *generation) {
     uint64_t low = id & FLAT_DBMAR_MANAGER_ID_SLOT_MASK;
-    uint64_t gen = id >> FLAT_DBMAR_MANAGER_ID_SLOT_BITS;
-    if (!id || low == 0 || low > FLAT_DBMAR_MAX_CONNECTIONS || gen == 0) {
+    uint64_t token = id >> 40;
+    uint64_t gen = (id >> FLAT_DBMAR_MANAGER_ID_SLOT_BITS) & UINT64_C(0xffffffff);
+    if (!id || token != manager->manager_token || low == 0 ||
+        low > 255u || gen == 0) {
         return -1;
     }
     *slot = (unsigned int)(low - 1u);
@@ -29,8 +38,8 @@ static int manager_find_slot(FlatDbmarManager *manager, uint64_t id,
                              unsigned int *slot_out) {
     unsigned int slot;
     uint64_t generation;
-    if (manager_decode_id(id, &slot, &generation) != 0 ||
-        !manager->slots[slot].active ||
+    if (manager_decode_id(manager, id, &slot, &generation) != 0 ||
+        slot >= FLAT_DBMAR_MAX_CONNECTIONS || !manager->slots[slot].active ||
         manager->slots[slot].generation != generation) {
         return -1;
     }
@@ -48,6 +57,14 @@ int flat_dbmar_manager_init(FlatDbmarManager *manager) {
     rc = pthread_mutex_init(&manager->mutex, NULL);
     if (rc != 0) {
         return -1;
+    }
+    {
+        uint_fast32_t token = atomic_fetch_add_explicit(&g_manager_token, 1, memory_order_relaxed);
+        if (token == 0 || token > UINT32_C(0x00ffffff)) {
+            (void)pthread_mutex_destroy(&manager->mutex);
+            return -1;
+        }
+        manager->manager_token = (uint32_t)token;
     }
     flat_dbmar_runtime_init(&manager->runtime);
     for (i = 0; i < FLAT_DBMAR_MAX_CONNECTIONS; ++i) manager->slots[i].generation = 1;
@@ -98,7 +115,7 @@ int flat_dbmar_manager_open(FlatDbmarManager *manager, const char *dsn,
     }
     manager->slots[i].runtime_id = runtime_id;
     manager->slots[i].active = 1;
-    *out_id = manager_make_id(i, manager->slots[i].generation);
+    *out_id = manager_make_id(manager, i, manager->slots[i].generation);
     (void)pthread_mutex_unlock(&manager->mutex);
     return 0;
 }
@@ -165,18 +182,17 @@ int flat_dbmar_manager_exec(FlatDbmarManager *manager, uint64_t id, const char *
     return rc;
 }
 
-static uint64_t manager_make_statement_id(unsigned int slot, uint64_t generation) {
-    return (generation << FLAT_DBMAR_MANAGER_ID_SLOT_BITS) | (uint64_t)(slot + 1u);
+static uint64_t manager_make_statement_id(const FlatDbmarManager *manager,
+                                          unsigned int slot, uint64_t generation) {
+    return manager_make_id(manager, slot, generation);
 }
 
 static int manager_find_statement(FlatDbmarManager *manager, uint64_t id,
                                   unsigned int *slot_out) {
     unsigned int slot;
     uint64_t generation;
-    uint64_t low = id & FLAT_DBMAR_MANAGER_ID_SLOT_MASK;
-    generation = id >> FLAT_DBMAR_MANAGER_ID_SLOT_BITS;
-    if (!id || low == 0 || low > FLAT_DBMAR_MAX_STATEMENTS || generation == 0) return -1;
-    slot = (unsigned int)(low - 1u);
+    if (manager_decode_id(manager, id, &slot, &generation) != 0 ||
+        slot >= FLAT_DBMAR_MAX_STATEMENTS) return -1;
     if (!manager->statement_slots[slot].active ||
         manager->statement_slots[slot].generation != generation) return -1;
     *slot_out = slot;
@@ -220,7 +236,7 @@ int flat_dbmar_manager_prepare(FlatDbmarManager *manager, uint64_t connection_id
         slot->runtime_id = runtime_statement_id;
         slot->connection_id = connection_id;
         slot->active = 1;
-        *out_statement_id = manager_make_statement_id(i, slot->generation);
+        *out_statement_id = manager_make_statement_id(manager, i, slot->generation);
     }
     (void)pthread_mutex_unlock(&manager->mutex);
     return rc;
