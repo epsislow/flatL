@@ -1,27 +1,25 @@
-# Stage1069 — DBMAR Native Connection Manager Progress
+# Stage1069 – DBMAR Native Connection Manager Progress
 
-## Increment 4 — statement ownership and serialized access
+## Increment 5 – Collection and row helpers
 
-The manager now exposes generation-checked 64-bit statement handles in addition to connection handles. Each manager statement slot records the owning external connection ID and the underlying runtime statement ID.
+Added manager-owned, mutex-protected wrappers for the remaining result helpers:
 
-Implemented manager operations:
+- `flat_dbmar_manager_column_names()`
+- `flat_dbmar_manager_row()`
+- `flat_dbmar_manager_row_obj()`
 
-- `prepare`, `bind`, `step`, `column`, `column_count`, `column_name`, and `finalize`;
-- `affected_rows` and `last_insert_id` through the same manager lock;
-- validation of statement IDs before dispatch;
-- invalidation of all manager statement handles owned by a connection after successful `close`;
-- generation advancement on finalize/connection close, with permanent retirement rather than generation wrap.
+Each wrapper validates the external generation-safe statement ID while holding the manager mutex, delegates to the existing runtime helper using the internal statement ID, and releases the mutex only after the helper completes. This is important for `row()` and `row_obj()`, because they fetch and materialize the current result row as one stateful operation.
 
-All exposed operations currently use the manager-wide mutex. This is intentionally conservative and serializes independent connections as well. Direct access to `manager.runtime` remains prohibited while the manager is active.
+The public DBMAR module API and runtime implementation are unchanged. The manager remains a separate native boundary intended for the upcoming bridge; callers must not access `manager.runtime` directly while it is active.
 
-## Remaining work
+## Validation for increment 5
 
-- Add manager wrappers for `column_names`, `row`, and `row_obj` so the full runtime statement surface is covered.
-- Add executable tests for stale connection/statement IDs, cross-connection statement ownership, two independent managers, and close/finalize lifecycle.
-- Evaluate finer per-connection synchronization only after correctness tests; do not weaken the current serialization boundary prematurely.
-- Integrate transactions and test rollback/commit semantics before HTTP bridge work.
+- C11 syntax check with `FLAT_WITH_DBMAR=1`, bundled Connector/C headers, and `-Wall -Wextra -Werror` for `flat_dbmar_runtime.c` and `flat_dbmar_manager.c`: passed.
+- Full native build and DBMAR integration tests: not run in this increment.
+- Concurrency behavior remains serialized by the manager-wide mutex; per-connection parallelism is intentionally deferred.
 
-## Validation in this increment
+## Remaining Stage1069 work
 
-- C11 syntax check with `-Wall -Wextra -Werror` against the system MariaDB Connector/C headers: passed for `flat_dbmar_manager.c` and `flat_dbmar_runtime.c`.
-- Full build and DBMAR integration tests: not yet run in this increment.
+- Add executable tests for two managers, multiple connections/statements, stale IDs, and close/finalize lifecycle.
+- Validate manager operations against a live MariaDB/MySQL server.
+- Revisit shutdown contract: manager destruction must only occur after callers have stopped entering manager APIs. The internal mutex cannot make destruction safe against new calls after the object lifetime ends.

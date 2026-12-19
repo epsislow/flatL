@@ -293,6 +293,81 @@ DBMAR_MANAGER_STMT_CALL(flat_dbmar_manager_column_name,
     (void)pthread_mutex_unlock(&manager->mutex); return rc;
 }
 
+int flat_dbmar_manager_column_names(FlatDbmarManager *manager, uint64_t statement_id,
+                                    FlatCollectionPool *coll, FlatStringPool *pool,
+                                    FlatValue *out, char *err, unsigned long err_sz) {
+    unsigned int slot;
+    int rc;
+    if (!manager || !manager->initialized || !coll || !pool || !out) {
+        manager_error(err, err_sz, "dbmar.invalid-argument");
+        return -1;
+    }
+    if (pthread_mutex_lock(&manager->mutex) != 0) {
+        manager_error(err, err_sz, "dbmar.manager-lock");
+        return -1;
+    }
+    if (manager_find_statement(manager, statement_id, &slot) != 0) {
+        manager_error(err, err_sz, "dbmar.invalid-statement");
+        (void)pthread_mutex_unlock(&manager->mutex);
+        return -1;
+    }
+    rc = flat_dbmar_column_names(&manager->runtime,
+                                 manager->statement_slots[slot].runtime_id,
+                                 coll, pool, out, err, err_sz);
+    (void)pthread_mutex_unlock(&manager->mutex);
+    return rc;
+}
+
+int flat_dbmar_manager_row(FlatDbmarManager *manager, uint64_t statement_id,
+                           FlatCollectionPool *coll, FlatStringPool *pool,
+                           FlatValue *out, char *err, unsigned long err_sz) {
+    unsigned int slot;
+    int rc;
+    if (!manager || !manager->initialized || !coll || !pool || !out) {
+        manager_error(err, err_sz, "dbmar.invalid-argument");
+        return -1;
+    }
+    if (pthread_mutex_lock(&manager->mutex) != 0) {
+        manager_error(err, err_sz, "dbmar.manager-lock");
+        return -1;
+    }
+    if (manager_find_statement(manager, statement_id, &slot) != 0) {
+        manager_error(err, err_sz, "dbmar.invalid-statement");
+        (void)pthread_mutex_unlock(&manager->mutex);
+        return -1;
+    }
+    rc = flat_dbmar_row(&manager->runtime,
+                        manager->statement_slots[slot].runtime_id,
+                        coll, pool, out, err, err_sz);
+    (void)pthread_mutex_unlock(&manager->mutex);
+    return rc;
+}
+
+int flat_dbmar_manager_row_obj(FlatDbmarManager *manager, uint64_t statement_id,
+                               FlatCollectionPool *coll, FlatStringPool *pool,
+                               FlatValue *out, char *err, unsigned long err_sz) {
+    unsigned int slot;
+    int rc;
+    if (!manager || !manager->initialized || !coll || !pool || !out) {
+        manager_error(err, err_sz, "dbmar.invalid-argument");
+        return -1;
+    }
+    if (pthread_mutex_lock(&manager->mutex) != 0) {
+        manager_error(err, err_sz, "dbmar.manager-lock");
+        return -1;
+    }
+    if (manager_find_statement(manager, statement_id, &slot) != 0) {
+        manager_error(err, err_sz, "dbmar.invalid-statement");
+        (void)pthread_mutex_unlock(&manager->mutex);
+        return -1;
+    }
+    rc = flat_dbmar_row_obj(&manager->runtime,
+                            manager->statement_slots[slot].runtime_id,
+                            coll, pool, out, err, err_sz);
+    (void)pthread_mutex_unlock(&manager->mutex);
+    return rc;
+}
+
 static int manager_connection_call(FlatDbmarManager *manager, uint64_t connection_id,
                                    unsigned long long *out, int last_insert,
                                    char *err, unsigned long err_sz) {

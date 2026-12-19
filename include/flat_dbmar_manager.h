@@ -64,6 +64,15 @@ int flat_dbmar_manager_column_count(FlatDbmarManager *manager, uint64_t statemen
 int flat_dbmar_manager_column_name(FlatDbmarManager *manager, uint64_t statement_id, int index,
                                    FlatValue *out, FlatStringPool *pool,
                                    char *err, unsigned long err_sz);
+int flat_dbmar_manager_column_names(FlatDbmarManager *manager, uint64_t statement_id,
+                                    FlatCollectionPool *coll, FlatStringPool *pool,
+                                    FlatValue *out, char *err, unsigned long err_sz);
+int flat_dbmar_manager_row(FlatDbmarManager *manager, uint64_t statement_id,
+                           FlatCollectionPool *coll, FlatStringPool *pool,
+                           FlatValue *out, char *err, unsigned long err_sz);
+int flat_dbmar_manager_row_obj(FlatDbmarManager *manager, uint64_t statement_id,
+                               FlatCollectionPool *coll, FlatStringPool *pool,
+                               FlatValue *out, char *err, unsigned long err_sz);
 int flat_dbmar_manager_affected_rows(FlatDbmarManager *manager, uint64_t connection_id,
                                      unsigned long long *out_rows,
                                      char *err, unsigned long err_sz);
