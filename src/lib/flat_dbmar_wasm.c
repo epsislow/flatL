@@ -357,8 +357,8 @@ static int statement_call(FlatDbmarWasm *c,uint32_t id,const char *op,int index,
 }
 int flat_dbmar_wasm_step(FlatDbmarWasm *c,uint32_t id,char **r,FlatDbmarWasmError *e){return statement_call(c,id,"step",0,0,r,e);}
 int flat_dbmar_wasm_metadata(FlatDbmarWasm *c,uint32_t id,const char *op,int index,char **r,FlatDbmarWasmError *e) {
-    if(!op || (strcmp(op,"columnCount")&&strcmp(op,"columnName")&&strcmp(op,"columnNames")&&strcmp(op,"row")&&strcmp(op,"rowObj"))){set_error(e,0,"unsupported DBMAR metadata operation");return -1;}
-    return statement_call(c,id,op,index,strcmp(op,"columnName")==0,r,e);
+    if(!op || (strcmp(op,"columnCount")&&strcmp(op,"column")&&strcmp(op,"columnName")&&strcmp(op,"columnNames")&&strcmp(op,"row")&&strcmp(op,"rowObj"))){set_error(e,0,"unsupported DBMAR metadata operation");return -1;}
+    return statement_call(c,id,op,index,strcmp(op,"column")==0 || strcmp(op,"columnName")==0,r,e);
 }
 int flat_dbmar_wasm_finalize(FlatDbmarWasm *c,uint32_t id,FlatDbmarWasmError *e){char *r=NULL;int rc=statement_call(c,id,"finalize",0,0,&r,e);free(r);if(rc==0)rc=flat_dbmar_wasm_handle_remove(c,id,FLAT_DBMAR_WASM_HANDLE_STATEMENT,e);return rc;}
 int flat_dbmar_wasm_counter(FlatDbmarWasm *c,uint32_t id,const char *op,char **r,FlatDbmarWasmError *e){FlatDbmarWasmHandle h;char body[160];if(!op||(strcmp(op,"affectedRows")&&strcmp(op,"lastInsertId"))){set_error(e,0,"unsupported DBMAR counter operation");return -1;}if(flat_dbmar_wasm_handle_get(c,id,FLAT_DBMAR_WASM_HANDLE_CONNECTION,&h,e)!=0)return -1;snprintf(body,sizeof body,"{\"op\":\"%s\",\"dbid\":%s}",op,h.remote_id);return flat_dbmar_wasm_call(c,body,r,e);}

@@ -778,13 +778,14 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         /* Stage1093: expose the remaining DBMAR metadata/counter operations.
          * Values are serialized with FlatL's JSON codec so the WASM client
          * receives the same scalar/array representation as Native DBMAR. */
-        if (strcmp(op, "columnCount") == 0 || strcmp(op, "columnName") == 0 ||
-            strcmp(op, "columnNames") == 0 || strcmp(op, "row") == 0 ||
-            strcmp(op, "rowObj") == 0) {
+        if (strcmp(op, "columnCount") == 0 || strcmp(op, "column") == 0 ||
+            strcmp(op, "columnName") == 0 || strcmp(op, "columnNames") == 0 ||
+            strcmp(op, "row") == 0 || strcmp(op, "rowObj") == 0) {
             uint64_t sid; int index = 0, count = 0; FlatStringPool *pool = flat_pool_create();
             FlatCollectionPool *coll = flat_coll_create(); FlatValue result; char json[BRIDGE_MAX_BODY + 1];
             if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 ||
-                (strcmp(op, "columnName") == 0 && json_int(body, "index", &index) != 0)) {
+                ((strcmp(op, "column") == 0 || strcmp(op, "columnName") == 0) &&
+                 json_int(body, "index", &index) != 0)) {
                 if (pool) flat_pool_destroy(pool);
                 if (coll) flat_coll_destroy(coll);
                 reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-statement-request\"}"); return;
@@ -794,6 +795,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
                 reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return;
             }
             if (strcmp(op, "columnCount") == 0) rc = flat_dbmar_manager_column_count(&g_manager, sid, &count, err, sizeof(err));
+            else if (strcmp(op, "column") == 0) rc = flat_dbmar_manager_column(&g_manager, sid, index, &result, pool, err, sizeof(err));
             else if (strcmp(op, "columnName") == 0) rc = flat_dbmar_manager_column_name(&g_manager, sid, index, &result, pool, err, sizeof(err));
             else if (strcmp(op, "columnNames") == 0) rc = flat_dbmar_manager_column_names(&g_manager, sid, coll, pool, &result, err, sizeof(err));
             else if (strcmp(op, "row") == 0) rc = flat_dbmar_manager_row(&g_manager, sid, coll, pool, &result, err, sizeof(err));

@@ -57,6 +57,7 @@ ROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
 printf '%s' "$ROW" | grep -q '"hasRow":true' 
 printf '%s' "$ROW" | grep -q '"columns":\[42\]' 
 post "{\"op\":\"columnCount\",\"stmtid\":$STMTID}" | grep -q '"value":1'
+post "{\"op\":\"column\",\"stmtid\":$STMTID,\"index\":0}" | grep -q '"value":42'
 post "{\"op\":\"columnNames\",\"stmtid\":$STMTID}" | grep -q '"value":\['
 post "{\"op\":\"row\",\"stmtid\":$STMTID}" | grep -q '"value":\[42\]'
 post "{\"op\":\"rowObj\",\"stmtid\":$STMTID}" | grep -q '"value":{'

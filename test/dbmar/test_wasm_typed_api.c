@@ -13,6 +13,7 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     else if (strstr(last_body, "\"op\":\"prepare\"")) reply = "{\"ok\":true,\"stmtid\":\"9223372036854775809\"}";
     else if (strstr(last_body, "\"op\":\"step\"")) reply = "{\"ok\":true,\"hasRow\":true,\"columns\":[7]}";
     else if (strstr(last_body, "\"op\":\"columnCount\"")) reply = "{\"ok\":true,\"value\":1}";
+    else if (strstr(last_body, "\"op\":\"column\"")) reply = "{\"ok\":true,\"value\":42}";
     memset(out, 0, sizeof *out); out->status = 200; out->body = (char *)malloc(strlen(reply)+1);
     assert(out->body); strcpy(out->body, reply); out->body_len = strlen(reply); return 0;
 }
@@ -28,6 +29,7 @@ int main(void) {
     assert(flat_dbmar_wasm_bind_json(c, st, 1, "42", &e) == 0);
     assert(flat_dbmar_wasm_step(c, st, &r, &e) == 0 && strstr(r, "hasRow")); flat_dbmar_wasm_free(r);
     assert(flat_dbmar_wasm_metadata(c, st, "columnCount", 0, &r, &e) == 0 && strstr(r, "1")); flat_dbmar_wasm_free(r);
+    assert(flat_dbmar_wasm_metadata(c, st, "column", 0, &r, &e) == 0 && strstr(r, "42")); flat_dbmar_wasm_free(r);
     assert(flat_dbmar_wasm_finalize(c, st, &e) == 0);
     assert(flat_dbmar_wasm_close(c, db, &e) == 0);
     flat_dbmar_wasm_destroy(c);
