@@ -47,6 +47,8 @@ int flat_dbmar_manager_open(FlatDbmarManager *manager, const char *dsn,
                             uint64_t *out_id, char *err, unsigned long err_sz);
 int flat_dbmar_manager_close(FlatDbmarManager *manager, uint64_t id,
                              char *err, unsigned long err_sz);
+int flat_dbmar_manager_close_all(FlatDbmarManager *manager, unsigned int *out_closed,
+                                 char *err, unsigned long err_sz);
 int flat_dbmar_manager_exec(FlatDbmarManager *manager, uint64_t id, const char *sql,
                             char *err, unsigned long err_sz);
 int flat_dbmar_manager_prepare(FlatDbmarManager *manager, uint64_t connection_id,

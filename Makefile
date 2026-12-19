@@ -3429,6 +3429,6 @@ test-dbmar-bridge-transport: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 
 test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@if [ -z "$(FLAT_DBMAR_DSN)" ]; then echo 'set FLAT_DBMAR_DSN to a test database DSN' >&2; exit 2; fi
-	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + session ownership)
+	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + session ownership + admin close-all)
 	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call done_msg,test-dbmar-bridge-live)

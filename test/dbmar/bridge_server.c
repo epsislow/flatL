@@ -35,6 +35,8 @@ static BridgeSession g_sessions[BRIDGE_MAX_SESSIONS];
 static BridgeOwnedId g_owned_connections[BRIDGE_MAX_OWNED_CONNECTIONS];
 static BridgeOwnedId g_owned_statements[BRIDGE_MAX_OWNED_STATEMENTS];
 static pthread_mutex_t g_ownership_mutex = PTHREAD_MUTEX_INITIALIZER;
+/* Serializes connection registration with administrative close-all. */
+static pthread_mutex_t g_admin_bulk_mutex = PTHREAD_MUTEX_INITIALIZER;
 typedef struct BridgeClient { int fd; const char *token; const char *admin_token; } BridgeClient;
 static void on_signal(int sig) { (void)sig; g_stop = 1; if (g_server_fd >= 0) close(g_server_fd); }
 
@@ -352,6 +354,44 @@ static void admin_close_connection(int fd, const char *path) {
     reply(fd, 200, "OK", "{\"ok\":true,\"closed\":true}");
 }
 
+static int admin_confirmation_matches(const char *headers) {
+    const char *p = headers;
+    while ((p = strstr(p, "\r\n")) != NULL) {
+        p += 2;
+        if (strncasecmp(p, "X-DBMAR-Confirm:", 16) == 0) {
+            const char *v = p + 16;
+            while (*v == ' ' || *v == '\t') ++v;
+            return strncmp(v, "CLOSE-ALL", 9) == 0 && (v[9] == '\r' || v[9] == '\0');
+        }
+    }
+    return 0;
+}
+
+static void admin_close_all(int fd, const char *headers) {
+    unsigned int closed = 0;
+    char err[512] = {0}, response[160];
+    if (!admin_confirmation_matches(headers)) {
+        reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"confirmation-required\",\"required\":\"CLOSE-ALL\"}");
+        return;
+    }
+    pthread_mutex_lock(&g_admin_bulk_mutex);
+    if (flat_dbmar_manager_close_all(&g_manager, &closed, err, sizeof(err)) != 0) {
+        pthread_mutex_unlock(&g_admin_bulk_mutex);
+        reply_error_detail(fd, 500, "Internal Server Error", "admin-close-all-failed", err);
+        return;
+    }
+    pthread_mutex_lock(&g_ownership_mutex);
+    {
+        unsigned int i;
+        for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) g_owned_connections[i].active = 0;
+        for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i) g_owned_statements[i].active = 0;
+    }
+    pthread_mutex_unlock(&g_ownership_mutex);
+    pthread_mutex_unlock(&g_admin_bulk_mutex);
+    snprintf(response, sizeof(response), "{\"ok\":true,\"closed\":%u}", closed);
+    reply(fd, 200, "OK", response);
+}
+
 static void handle_client(int fd, const char *token, const char *admin_token) {
     char headers[BRIDGE_MAX_HEADER + 1], body[BRIDGE_MAX_BODY + 1];
     size_t used = 0, body_len = 0; int end = 0; char method[8] = {0}, path[128] = {0};
@@ -384,6 +424,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         reply(fd, 200, "OK", status); return;
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/admin/connections/close-all") == 0) { admin_close_all(fd, headers); return; }
     if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0) {
         admin_close_connection(fd, path); return;
     }
@@ -437,12 +478,15 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         }
         if (strcmp(op, "open") == 0) {
             if (json_string(body, "dsn", value, sizeof(value)) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dsn\"}"); return; }
+            pthread_mutex_lock(&g_admin_bulk_mutex);
             rc = flat_dbmar_manager_open(&g_manager, value, &id, err, sizeof(err));
-            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-open-failed", err); return; }
+            if (rc != 0) { pthread_mutex_unlock(&g_admin_bulk_mutex); reply_error_detail(fd, 400, "Bad Request", "dbmar-open-failed", err); return; }
             if (owner_add(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, 0, owner, session) != 0) {
                 (void)flat_dbmar_manager_close(&g_manager, id, err, sizeof(err));
+                pthread_mutex_unlock(&g_admin_bulk_mutex);
                 reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"connection-owner-capacity\"}"); return;
             }
+            pthread_mutex_unlock(&g_admin_bulk_mutex);
             snprintf(out, sizeof(out), "{\"ok\":true,\"dbid\":\"%" PRIu64 "\"}", id); reply_json(fd, 200, "OK", out); return;
         }
         if (strcmp(op, "close") == 0) {

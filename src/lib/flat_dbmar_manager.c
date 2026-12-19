@@ -159,6 +159,48 @@ int flat_dbmar_manager_close(FlatDbmarManager *manager, uint64_t id,
     return rc;
 }
 
+int flat_dbmar_manager_close_all(FlatDbmarManager *manager, unsigned int *out_closed,
+                                 char *err, unsigned long err_sz) {
+    unsigned int i, closed = 0;
+    int failed = 0;
+    if (!manager || !manager->initialized || !out_closed) {
+        manager_error(err, err_sz, "dbmar.invalid-argument");
+        return -1;
+    }
+    *out_closed = 0;
+    if (pthread_mutex_lock(&manager->mutex) != 0) {
+        manager_error(err, err_sz, "dbmar.manager-lock");
+        return -1;
+    }
+    /* Hold the manager mutex for the whole sweep: no open or statement call
+       can interleave and survive the administrative close-all operation. */
+    for (i = 0; i < FLAT_DBMAR_MAX_CONNECTIONS; ++i) {
+        FlatDbmarManagerSlot *slot = &manager->slots[i];
+        uint64_t id;
+        unsigned int j;
+        char local_err[256] = {0};
+        if (!slot->active) continue;
+        id = manager_make_id(manager, i, slot->generation);
+        if (flat_dbmar_close(&manager->runtime, slot->runtime_id, local_err, sizeof(local_err)) != 0) {
+            failed = 1;
+            if (err && err_sz && !*err) manager_error(err, err_sz, local_err[0] ? local_err : "dbmar.close-failed");
+            continue;
+        }
+        for (j = 0; j < FLAT_DBMAR_MAX_STATEMENTS; ++j) {
+            if (manager->statement_slots[j].active && manager->statement_slots[j].connection_id == id)
+                manager_retire_statement(&manager->statement_slots[j]);
+        }
+        slot->active = 0;
+        slot->runtime_id = 0;
+        if (slot->generation == FLAT_DBMAR_MANAGER_GENERATION_MAX) slot->retired = 1;
+        else slot->generation++;
+        ++closed;
+    }
+    *out_closed = closed;
+    (void)pthread_mutex_unlock(&manager->mutex);
+    return failed ? -1 : 0;
+}
+
 int flat_dbmar_manager_exec(FlatDbmarManager *manager, uint64_t id, const char *sql,
                             char *err, unsigned long err_sz) {
     unsigned int slot;

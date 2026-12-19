@@ -290,3 +290,20 @@ ownership records. The owning session remains active and can log out once its
 other resources have been released. The operation returns `404` when the
 manager no longer recognizes the connection ID. It does not accept a DSN,
 SQL statement, or client session capability.
+
+
+### Stage1078 – administrative close-all with explicit confirmation
+
+The admin API supports `POST /admin/connections/close-all`. The request must
+include `X-DBMAR-Confirm: CLOSE-ALL`; otherwise the bridge returns HTTP 400
+with `confirmation-required` and leaves all connections untouched. The response
+reports the number of connections closed. This operation closes every active
+manager connection and invalidates all associated prepared statements, while
+leaving the HTTP bridge and client sessions running. It does not stop MariaDB.
+
+The manager performs the close sweep while holding its manager mutex, so a
+concurrent manager open or statement operation cannot interleave with the
+sweep. The bridge also serializes connection registration against close-all,
+preventing a just-opened connection from escaping the administrative sweep or
+being left without an ownership record. This is a destructive operation:
+active transactions may be rolled back by MariaDB when their connections close.

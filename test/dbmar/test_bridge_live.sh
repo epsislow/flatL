@@ -134,6 +134,22 @@ SESSION_C=$(printf '%s' "$HELLO_C" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\
 [ "${#SESSION_C}" -eq 32 ] || { echo "third hello failed: $HELLO_C" >&2; exit 1; }
 STALE=$(request "{\"op\":\"logout\",\"session\":\"$SESSION\"}" 403)
 printf '%s' "$STALE" | grep -q 'invalid-session'
+SESSION=$SESSION_C
+# Stage1078: close-all requires explicit confirmation and invalidates every DB resource.
+ALL_A_JSON=$(post "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
+ALL_A=$(printf '%s' "$ALL_A_JSON" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
+ALL_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$ALL_A,\"sql\":\"SELECT 7\"}")
+ALL_STMT=$(printf '%s' "$ALL_STMT_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$ALL_A" ] && [ -n "$ALL_STMT" ] || { echo 'close-all setup failed' >&2; exit 1; }
+NO_CONFIRM=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/admin/connections/close-all" -H "Authorization: Bearer $ADMIN_TOKEN")
+[ "$NO_CONFIRM" = 400 ] || { echo "close-all without confirmation returned HTTP $NO_CONFIRM" >&2; exit 1; }
+ALL_CLOSED=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/close-all" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'X-DBMAR-Confirm: CLOSE-ALL')
+printf '%s' "$ALL_CLOSED" | grep -q '\"closed\":1'
+ALL_STATUS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$ALL_STATUS" | grep -q '\"activeConnections\":0'
+printf '%s' "$ALL_STATUS" | grep -q '\"activeStatements\":0'
+ALL_STALE=$(post "{\"op\":\"step\",\"stmtid\":$ALL_STMT}" 400)
+printf '%s' "$ALL_STALE" | grep -q 'dbmar-step-failed'
 request "{\"op\":\"logout\",\"session\":\"$SESSION_B\"}" | grep -q '\"ok\":true'
 request "{\"op\":\"logout\",\"session\":\"$SESSION_C\"}" | grep -q '\"ok\":true'
 echo 'dbmar bridge live protocol: OK'
