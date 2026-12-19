@@ -38,11 +38,3 @@ The public DBMAR module API and runtime implementation are unchanged. The manage
   calls nu este suportată în acest increment.
 - Mutex-ul unic continuă să serializeze toate operațiile managerului, inclusiv
   între conexiuni diferite. Aceasta este intenționat conservatoare.
-
-
-### Revizia 7 — test executabil separat
-
-- A fost adăugată ținta `make test-dbmar-manager-lifecycle` pentru testul C11 existent.
-- Ținta compilează și linkează implementările reale `flat_dbmar_manager.c` și `flat_dbmar_runtime.c`, apoi execută testul.
-- Testul nu necesită server MariaDB; verifică două instanțe de manager, apeluri cu handle-uri invalide și apeluri concurente din thread-uri.
-- Acesta este un smoke test pentru lifecycle/sincronizare, nu o validare completă a operațiilor pe conexiuni reale.

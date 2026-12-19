@@ -77,21 +77,3 @@ Credentials are for local fixtures only (`flatl` / `flatl`, database `flatl_test
 **Auth:** current `make flvm dbmar_compile=1` links **`caching_sha2_password`** into the static client (MySQL 8 default). After changing Connector/C plugin flags, wipe `external/mariadb-connector-c/build-flatl/` and rebuild `flvm`.
 
 Optional `mysql-init-native-auth.sql` (mounted in compose) forces `mysql_native_password` for older clients; you can remove that volume mount if you only use a current FlatL build.
-
-## Native connection manager lifecycle smoke test
-
-The manager has a standalone C11 smoke test that exercises two independent
-manager instances and concurrent calls against invalid/stale connection IDs.
-It does not require a running MariaDB server. Build and run it with the same
-Connector/C configuration used by the VM:
-
-```sh
-make test-dbmar-manager-lifecycle dbmar=1 dbmar_compile=0
-```
-
-For the bundled Connector/C build, use `dbmar_compile=1`. The test links the
-real `flat_dbmar_manager.c` and `flat_dbmar_runtime.c`; function-section garbage
-collection discards unrelated runtime entry points that are not needed by this
-smoke test. This is a lifecycle/synchronization smoke test, not a substitute for
-end-to-end MariaDB query tests.
-
