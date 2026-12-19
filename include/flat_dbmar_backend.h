@@ -42,9 +42,12 @@ typedef struct FlatDbmarBackend {
 
 int flat_dbmar_backend_valid(const FlatDbmarBackend *backend);
 
-#ifdef FLAT_WITH_DBMAR
+#if defined(FLAT_WITH_DBMAR) && FLAT_WITH_DBMAR
 struct FlatDbmarRuntime;
 void flat_dbmar_backend_native_init(FlatDbmarBackend *backend, struct FlatDbmarRuntime *runtime);
+#endif
+#if defined(FLAT_WITH_DBMAR_WASM) && FLAT_WITH_DBMAR_WASM
+int flat_dbmar_backend_wasm_init(FlatDbmarBackend *backend, const char *bridge_url, const char *token, char *err, unsigned long err_sz);
 #endif
 
 #ifdef __cplusplus

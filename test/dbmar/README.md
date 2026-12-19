@@ -446,4 +446,4 @@ ownership checks are the same as for the existing protocol operations.
 
 ### Stage1097 – typed WASM connector API tests
 
-`test_wasm_typed_api.c` exercises the typed C API against a stub HTTP transport. It checks DSN JSON escaping, open/prepare remote-ID mapping, bind/step/metadata, finalize and close. This is a unit test of request construction and handle lifecycle; it is not a live Bridge/MariaDB or browser-WASM test.
+`test_wasm_typed_api.c` exercises the typed C API and the backend adapter against a stub HTTP transport. It checks DSN JSON escaping, open/prepare remote-ID mapping, bind/step/metadata, finalize and close, plus backend init/validation/open/exec/close and missing-environment failure. This is a host unit test of request construction and handle lifecycle; it is not a live Bridge/MariaDB or browser-WASM test.

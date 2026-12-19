@@ -43,7 +43,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBSL_LAST_INSERT_ID) return flat_native_dbsl_last_insert_id(ctx);
     if (id == FLAT_NATIVE_DBSL_BINDS) return flat_native_dbsl_binds(ctx);
 #endif
-#if FLAT_WITH_DBMAR
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
     if (id == FLAT_NATIVE_DBMAR_OPEN) return flat_native_dbmar_open(ctx);
     if (id == FLAT_NATIVE_DBMAR_CLOSE) return flat_native_dbmar_close(ctx);
     if (id == FLAT_NATIVE_DBMAR_EXEC) return flat_native_dbmar_exec(ctx);

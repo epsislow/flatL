@@ -35,10 +35,12 @@ $(error WASM DOM requires dom_compile=1; use bundled Lexbor)
 endif
 endif
 ifeq ($(http),0)
-WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=0
+WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=0 -DFLAT_WITH_DBMAR=0 -DFLAT_WITH_DBMAR_WASM=0
+DBMAR_WASM_SRC =
 HTTP_SRC =
 else
-WASM_HTTP_CFLAGS = -DFLAT_WITH_WEBSOCKET=1 -DFLAT_WASM_BROWSER_WEBSOCKET=1
+WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=1 -DFLAT_WITH_DBMAR=0 -DFLAT_WITH_DBMAR_WASM=1 -DFLAT_WITH_WEBSOCKET=1 -DFLAT_WASM_BROWSER_WEBSOCKET=1
+DBMAR_WASM_SRC = src/lib/flat_dbmar_backend_wasm.c src/lib/mod_dbmar.c
 HTTP_SRC = src/lib/flat_dbmar_backend.c src/lib/flat_dbmar_wasm.c src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_fetch.c src/fleditor_wasm/flat_ws_event_client_browser.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_browser.c src/tunnel/flat_tunnel_runtime_tcp_client.c src/tunnel/flat_tunnel_runtime_udp_client.c
 endif
 env ?= 1
@@ -221,7 +223,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c \
-                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(DBLM_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
+                src/lib/mod_file.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(DBSL_SRC) $(DBMAR_WASM_SRC) $(DBLM_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) src/lib/native_mods.c \
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \

@@ -24,9 +24,11 @@
 #if FLAT_WITH_DBSL
 #include "flat_dbsl_runtime.h"
 #endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
+#include "flat_dbmar_backend.h"
+#endif
 #if FLAT_WITH_DBMAR
 #include "flat_dbmar_runtime.h"
-#include "flat_dbmar_backend.h"
 #endif
 #if FLAT_WITH_DBLM
 #include "flat_dblm_runtime.h"
@@ -144,6 +146,8 @@ typedef struct {
 #endif
 #if FLAT_WITH_DBMAR
     FlatDbmarRuntime dbmar;
+#endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
     FlatDbmarBackend dbmar_backend;
 #endif
 #if FLAT_WITH_DBLM
@@ -1394,9 +1398,12 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
 #endif
 #if FLAT_WITH_DBMAR
             ctx.dbmar = &st->dbmar;
-            ctx.dbmar_backend = &st->dbmar_backend;
 #else
             ctx.dbmar = NULL;
+#endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
+            ctx.dbmar_backend = &st->dbmar_backend;
+#else
             ctx.dbmar_backend = NULL;
 #endif
 #if FLAT_WITH_DBLM
@@ -1927,6 +1934,10 @@ static void vm_teardown(VmState *st, int rc) {
     }
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_destroy(&st->dbsl);
+#endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
+    if (st->dbmar_backend.ops && st->dbmar_backend.ops->destroy)
+        st->dbmar_backend.ops->destroy(st->dbmar_backend.state);
 #endif
 #if FLAT_WITH_DBMAR
     flat_dbmar_runtime_destroy(&st->dbmar);
@@ -2626,9 +2637,12 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
 #endif
 #if FLAT_WITH_DBMAR
     ctx.dbmar = &st->dbmar;
-    ctx.dbmar_backend = &st->dbmar_backend;
 #else
     ctx.dbmar = NULL;
+#endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
+    ctx.dbmar_backend = &st->dbmar_backend;
+#else
     ctx.dbmar_backend = NULL;
 #endif
 #if FLAT_WITH_DBLM
@@ -3343,10 +3357,6 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
 #if FLAT_WITH_DBSL
     flat_dbsl_runtime_init(&st->dbsl);
 #endif
-#if FLAT_WITH_DBMAR
-    flat_dbmar_runtime_init(&st->dbmar);
-    flat_dbmar_backend_native_init(&st->dbmar_backend, &st->dbmar);
-#endif
 #if FLAT_WITH_DBLM
     flat_dblm_runtime_init(&st->dblm);
 #endif
@@ -3354,6 +3364,24 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
         free(st);
         return NULL;
     }
+#if FLAT_WITH_DBMAR
+    /* vm_state_initialize() clears VmState; initialize DBMAR only afterwards. */
+    flat_dbmar_runtime_init(&st->dbmar);
+    flat_dbmar_backend_native_init(&st->dbmar_backend, &st->dbmar);
+#elif FLAT_WITH_DBMAR_WASM
+    {
+        char bridge_url[2048] = {0}, token[2048] = {0};
+        int found_url = 0, found_token = 0;
+        (void)flat_env_context_lookup(&st->env, "DBMAR_BRIDGE_URL", bridge_url, sizeof bridge_url, &found_url);
+        (void)flat_env_context_lookup(&st->env, "DBMAR_ADMIN_TOKEN", token, sizeof token, &found_token);
+        if (flat_dbmar_backend_wasm_init(&st->dbmar_backend,
+                found_url ? bridge_url : NULL, found_token ? token : NULL,
+                NULL, 0) != 0) {
+            free(st);
+            return NULL;
+        }
+    }
+#endif
     return st;
 }
 
