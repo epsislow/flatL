@@ -958,7 +958,21 @@ test-remote-tunnel-wasm: all fleditor-wasm
 	./$(BINDIR)/run_tests$(EXEEXT) remote_tunnel_wasm --categ=integ_nat -v -e
 	@$(call done_msg,test-remote-tunnel-wasm)
 
-.PHONY: test-dbmar-mariadb test-dbmar-mysql
+.PHONY: test-dbmar-manager-lifecycle test-dbmar-mariadb test-dbmar-mysql
+
+# Standalone manager synchronization/lifecycle smoke test.  Function-section
+# garbage collection keeps this small test independent of the FlatL VM while
+# still linking the real DBMAR manager/runtime implementation.
+$(BINDIR)/dbmar_manager_lifecycle$(EXEEXT): test/dbmar/manager_lifecycle.c src/lib/flat_dbmar_manager.c src/lib/flat_dbmar_runtime.c | $(BINDIR)
+	@if [ "$(dbmar)" != "1" ]; then echo 'dbmar manager test requires dbmar=1' >&2; exit 2; fi
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DBMAR_CFLAGS) -Iinclude -O0 -ffunction-sections -fdata-sections \
+		test/dbmar/manager_lifecycle.c src/lib/flat_dbmar_manager.c src/lib/flat_dbmar_runtime.c \
+		-Wl,--gc-sections $(LDFLAGS) -pthread $(DBMAR_LIBS) -o $@
+
+test-dbmar-manager-lifecycle: $(BINDIR)/dbmar_manager_lifecycle$(EXEEXT)
+	@$(call announce,test-dbmar-manager-lifecycle: standalone manager lifecycle/concurrency smoke)
+	./$(BINDIR)/dbmar_manager_lifecycle$(EXEEXT)
+	@$(call done_msg,test-dbmar-manager-lifecycle)
 
 DBMAR_MARIADB_DSN ?= mariadb://flatl:flatl@127.0.0.1:3307/flatl_test?charset=utf8mb4
 DBMAR_MYSQL_DSN ?= mysql://flatl:flatl@127.0.0.1:3308/flatl_test?charset=utf8mb4
