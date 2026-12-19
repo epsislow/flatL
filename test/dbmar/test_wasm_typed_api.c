@@ -1,0 +1,35 @@
+#include "flat_dbmar_wasm.h"
+#include "flat_http_transport.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+static char last_body[8192];
+int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
+    const char *reply = "{\"ok\":true}";
+    if (req->body_len >= sizeof last_body) return -1;
+    memcpy(last_body, req->body, req->body_len); last_body[req->body_len] = 0;
+    if (strstr(last_body, "\"op\":\"hello\"")) reply = "{\"ok\":true,\"session\":\"0123456789abcdef0123456789abcdef\"}";
+    else if (strstr(last_body, "\"op\":\"open\"")) reply = "{\"ok\":true,\"dbid\":\"18446744073709551615\"}";
+    else if (strstr(last_body, "\"op\":\"prepare\"")) reply = "{\"ok\":true,\"stmtid\":\"9223372036854775809\"}";
+    else if (strstr(last_body, "\"op\":\"step\"")) reply = "{\"ok\":true,\"hasRow\":true,\"columns\":[7]}";
+    else if (strstr(last_body, "\"op\":\"columnCount\"")) reply = "{\"ok\":true,\"value\":1}";
+    memset(out, 0, sizeof *out); out->status = 200; out->body = (char *)malloc(strlen(reply)+1);
+    assert(out->body); strcpy(out->body, reply); out->body_len = strlen(reply); return 0;
+}
+void flat_http_response_free(FlatHttpResponse *out) { if (out) { free(out->body); memset(out,0,sizeof *out); } }
+int main(void) {
+    FlatDbmarWasmError e = {0}; FlatDbmarWasm *c;
+    uint32_t db = 0, st = 0; char *r = NULL;
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db\n", &db, &e) == 0 && db);
+    assert(strstr(last_body, "\\n"));
+    assert(flat_dbmar_wasm_exec(c, db, "CREATE TABLE t(x INT)", &e) == 0);
+    assert(flat_dbmar_wasm_prepare(c, db, "SELECT ?", &st, &e) == 0 && st);
+    assert(flat_dbmar_wasm_bind_json(c, st, 1, "42", &e) == 0);
+    assert(flat_dbmar_wasm_step(c, st, &r, &e) == 0 && strstr(r, "hasRow")); flat_dbmar_wasm_free(r);
+    assert(flat_dbmar_wasm_metadata(c, st, "columnCount", 0, &r, &e) == 0 && strstr(r, "1")); flat_dbmar_wasm_free(r);
+    assert(flat_dbmar_wasm_finalize(c, st, &e) == 0);
+    assert(flat_dbmar_wasm_close(c, db, &e) == 0);
+    flat_dbmar_wasm_destroy(c);
+    return 0;
+}

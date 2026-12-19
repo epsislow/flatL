@@ -582,3 +582,22 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage1064 — DBSL result metadata and row fetch helpers](stage1064-dbsl-result-row-metadata-api.md): adds `columnCount`, `columnName`, `columnNames`, `row`, and `rowObj` on prepared statements; `row`/`rowObj` step once and return `null` at EOF; `rowObj` last-wins on duplicate result column names. Not implemented.
 - [Stage1066 — DBSL `affectedRows` and `lastInsertId`](stage1066-dbsl-affected-rows-last-insert-id.md): connection-scoped `dbsl.affectedRows(db)` and `dbsl.lastInsertId(db)` immediately after Stage1064; no change to LIST/OBJECT VM caps. Not implemented.
 - [Stage1065 — DBMAR MariaDB/MySQL client module](stage1065-dbmar-mariadb-mysql-client-module.md): optional Native `dbmar` (`dbmar=0` default; `dbmar_compile=1` when enabled); **15-function** `dbsl` parity; suites `test/cases/dbmar_mariadb` and `dbmar_mysql`; `FLAT_DBMAR_DSN` (fail if unset); external source `mariadb`; type map DECIMAL/DATETIME/JSON→STRING. Not implemented.
+
+- [Stage 1093 — DBMAR Bridge Protocol Parity](stage1093-dbmar-bridge-protocol-parity.md): extends authenticated `/v1` with Native DBMAR metadata (`columnCount`, `columnName`, `columnNames`, `row`, `rowObj`) and connection counters (`affectedRows`, `lastInsertId`) for the upcoming C-only WASM connector.
+
+- **Stage 1094 – DBMAR WASM HTTP transport/session:** `stage1094-dbmar-wasm-http-session-transport.md`. Introduces a separate C connector using browser Fetch via `flat_http_perform()`, authenticated Bridge `hello`, session injection for operations, and best-effort logout. Native DBMAR remains unchanged; module registration and full API mapping follow in Stages 1095–1096.
+
+# DBMAR WASM connector – current checkpoint
+
+- [Stage 1092 – DBMAR WASM connector design](stage1092-dbmar-wasm-connector-design.md): records the separate WASM connector decision and Bridge architecture.
+- [Stage 1093 – Bridge protocol parity](stage1093-dbmar-bridge-protocol-parity.md): records the Bridge operations needed by the WASM API.
+- [Stage 1094 – WASM HTTP transport and session](stage1094-dbmar-wasm-http-session-transport.md): adds the standalone HTTP/session client.
+- [Stage 1095 – WASM runtime adapter boundary](stage1095-dbmar-wasm-runtime-adapter-boundary.md): documents the critical coupling between the existing native wrappers and `FlatDbmarRuntime`, and defines the backend-neutral refactor required before enabling WASM module registration.
+
+**Current decision:** do not set `FLAT_WITH_DBMAR=1` in the WASM build. That macro selects the native Connector/C runtime. The WASM connector must use a separate compile-time backend and must not advertise `use native dbmar` until the complete API dispatch and VM lifecycle are connected.
+
+## DBMAR WASM connector
+
+- [Stage 1096 – DBMAR WASM remote handle registry](stage1096-dbmar-wasm-remote-handle-registry.md)
+
+- [Stage 1097 – DBMAR WASM typed Bridge operations](stage1097-dbmar-wasm-typed-operations.md): adds C APIs for open/close/exec/prepare/bind/step/metadata/finalize/counters on top of the HTTP session and remote-handle registry; Native wrappers and WASM module registration remain deferred.

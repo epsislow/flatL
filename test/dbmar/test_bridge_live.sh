@@ -47,6 +47,8 @@ DBID=$(printf '%s' "$OPEN" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$DBID" ] || { echo "open failed: $OPEN"; exit 1; }
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"CREATE TEMPORARY TABLE bridge_stage1071 (v INT NOT NULL)\"}" | grep -q '"ok":true'
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) VALUES (7)\"}" | grep -q '"ok":true'
+post "{\"op\":\"affectedRows\",\"dbid\":$DBID}" | grep -q '"value":"1"'
+post "{\"op\":\"lastInsertId\",\"dbid\":$DBID}" | grep -q '"value":"0"'
 PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
 STMTID=$(printf '%s' "$PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$STMTID" ] || { echo "prepare failed: $PREP"; exit 1; }
@@ -54,6 +56,10 @@ post "{\"op\":\"bind\",\"stmtid\":$STMTID,\"index\":1,\"value\":42}" | grep -q '
 ROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
 printf '%s' "$ROW" | grep -q '"hasRow":true' 
 printf '%s' "$ROW" | grep -q '"columns":\[42\]' 
+post "{\"op\":\"columnCount\",\"stmtid\":$STMTID}" | grep -q '"value":1'
+post "{\"op\":\"columnNames\",\"stmtid\":$STMTID}" | grep -q '"value":\['
+post "{\"op\":\"row\",\"stmtid\":$STMTID}" | grep -q '"value":\[42\]'
+post "{\"op\":\"rowObj\",\"stmtid\":$STMTID}" | grep -q '"value":{'
 EOFROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
 printf '%s' "$EOFROW" | grep -q '"hasRow":false' 
 post "{\"op\":\"finalize\",\"stmtid\":$STMTID}" | grep -q '"ok":true' 

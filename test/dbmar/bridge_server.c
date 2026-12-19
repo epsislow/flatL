@@ -775,6 +775,59 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             if (parent_id) owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, parent_id);
             response[used_out++] = ']'; response[used_out++] = '}'; response[used_out] = '\0'; reply(fd, 200, "OK", response); return;
         }
+        /* Stage1093: expose the remaining DBMAR metadata/counter operations.
+         * Values are serialized with FlatL's JSON codec so the WASM client
+         * receives the same scalar/array representation as Native DBMAR. */
+        if (strcmp(op, "columnCount") == 0 || strcmp(op, "columnName") == 0 ||
+            strcmp(op, "columnNames") == 0 || strcmp(op, "row") == 0 ||
+            strcmp(op, "rowObj") == 0) {
+            uint64_t sid; int index = 0, count = 0; FlatStringPool *pool = flat_pool_create();
+            FlatCollectionPool *coll = flat_coll_create(); FlatValue result; char json[BRIDGE_MAX_BODY + 1];
+            if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 ||
+                (strcmp(op, "columnName") == 0 && json_int(body, "index", &index) != 0)) {
+                if (pool) flat_pool_destroy(pool);
+                if (coll) flat_coll_destroy(coll);
+                reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-statement-request\"}"); return;
+            }
+            if (owner_status(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, owner) == 0) {
+                flat_pool_destroy(pool); flat_coll_destroy(coll);
+                reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return;
+            }
+            if (strcmp(op, "columnCount") == 0) rc = flat_dbmar_manager_column_count(&g_manager, sid, &count, err, sizeof(err));
+            else if (strcmp(op, "columnName") == 0) rc = flat_dbmar_manager_column_name(&g_manager, sid, index, &result, pool, err, sizeof(err));
+            else if (strcmp(op, "columnNames") == 0) rc = flat_dbmar_manager_column_names(&g_manager, sid, coll, pool, &result, err, sizeof(err));
+            else if (strcmp(op, "row") == 0) rc = flat_dbmar_manager_row(&g_manager, sid, coll, pool, &result, err, sizeof(err));
+            else rc = flat_dbmar_manager_row_obj(&g_manager, sid, coll, pool, &result, err, sizeof(err));
+            if (rc == 0 && strcmp(op, "columnCount") == 0) snprintf(json, sizeof(json), "{\"ok\":true,\"value\":%d}", count);
+            else if (rc == 0 && flat_json_stringify(&result, pool, NULL, json, sizeof(json)) == 0) {
+                size_t value_len = strlen(json);
+                static const char prefix[] = "{\"ok\":true,\"value\":";
+                if (sizeof(prefix) - 1 + value_len + 1 >= sizeof(json)) rc = -1;
+                else {
+                    memmove(json + sizeof(prefix) - 1, json, value_len + 1);
+                    memcpy(json, prefix, sizeof(prefix) - 1);
+                    json[sizeof(prefix) - 1 + value_len] = '}';
+                    json[sizeof(prefix) + value_len] = '\0';
+                }
+            } else rc = -1;
+            flat_pool_destroy(pool); flat_coll_destroy(coll);
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-metadata-failed", err); return; }
+            owner_touch(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS,
+                        owner_parent(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid));
+            reply_json(fd, 200, "OK", json); return;
+        }
+        if (strcmp(op, "affectedRows") == 0 || strcmp(op, "lastInsertId") == 0) {
+            unsigned long long number = 0;
+            if (json_u64(body, "dbid", &id) != 0 ||
+                owner_status(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, owner) != 1) {
+                reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return;
+            }
+            if (strcmp(op, "affectedRows") == 0) rc = flat_dbmar_manager_affected_rows(&g_manager, id, &number, err, sizeof(err));
+            else rc = flat_dbmar_manager_last_insert_id(&g_manager, id, &number, err, sizeof(err));
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-counter-failed", err); return; }
+            snprintf(out, sizeof(out), "{\"ok\":true,\"value\":\"%llu\"}", number);
+            reply(fd, 200, "OK", out); return;
+        }
         if (strcmp(op, "finalize") == 0) {
             uint64_t sid, parent_id;
             if (json_u64(body, "stmtid", &sid) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-stmtid\"}"); return; }

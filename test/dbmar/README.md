@@ -422,3 +422,28 @@ session variables and transaction state are independent of every FlatL program.
 The DSN is accepted only on create and is not returned by list/detail responses.
 The admin panel labels connection types as `shared` and `admin`; close-all
 closes both types.
+
+### Stage1093 — Native DBMAR metadata and counters over `/v1`
+
+The authenticated client protocol now exposes the remaining row/metadata
+helpers needed by the planned WASM connector:
+
+```json
+{"op":"columnCount","stmtid":"<stmtid>"}
+{"op":"columnName","stmtid":"<stmtid>","index":0}
+{"op":"columnNames","stmtid":"<stmtid>"}
+{"op":"row","stmtid":"<stmtid>"}
+{"op":"rowObj","stmtid":"<stmtid>"}
+{"op":"affectedRows","dbid":"<dbid>"}
+{"op":"lastInsertId","dbid":"<dbid>"}
+```
+
+Each request also includes the authenticated `session`. Metadata and row
+operations return their FlatValue as `value`, serialized with FlatL's JSON
+codec. `affectedRows` and `lastInsertId` return decimal strings to preserve the
+full 64-bit value across JavaScript JSON handling. Statement and connection
+ownership checks are the same as for the existing protocol operations.
+
+### Stage1097 – typed WASM connector API tests
+
+`test_wasm_typed_api.c` exercises the typed C API against a stub HTTP transport. It checks DSN JSON escaping, open/prepare remote-ID mapping, bind/step/metadata, finalize and close. This is a unit test of request construction and handle lifecycle; it is not a live Bridge/MariaDB or browser-WASM test.
