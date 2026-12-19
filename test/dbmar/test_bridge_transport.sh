@@ -16,4 +16,6 @@ BODY=$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/private")
 [ "$BODY" = 401 ] || { echo "expected unauthenticated 401, got $BODY"; exit 1; }
 BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/private")
 [ "$BODY" = 404 ] || { echo "expected authenticated 404, got $BODY"; exit 1; }
+BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/status")
+[ "$BODY" = 200 ] || { echo "expected authenticated admin status 200, got $BODY"; exit 1; }
 echo 'dbmar bridge transport smoke: OK'

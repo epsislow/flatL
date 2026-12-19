@@ -276,6 +276,37 @@ static void reply_error_detail(int fd, int status, const char *reason,
     reply(fd, status, reason, body);
 }
 
+static void admin_counts(unsigned *sessions, unsigned *connections, unsigned *statements) {
+    unsigned i;
+    *sessions = *connections = *statements = 0;
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < BRIDGE_MAX_SESSIONS; ++i) if (g_sessions[i].active) ++*sessions;
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) if (g_owned_connections[i].active) ++*connections;
+    for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i) if (g_owned_statements[i].active) ++*statements;
+    pthread_mutex_unlock(&g_ownership_mutex);
+}
+
+static void admin_connections(int fd) {
+    char response[16384]; size_t used = 0; unsigned i, j; int first = 1;
+    used += (size_t)snprintf(response + used, sizeof(response) - used, "{\"ok\":true,\"connections\":[");
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i) {
+        unsigned stmt_count = 0;
+        if (!g_owned_connections[i].active) continue;
+        for (j = 0; j < BRIDGE_MAX_OWNED_STATEMENTS; ++j)
+            if (g_owned_statements[j].active && g_owned_statements[j].parent_id == g_owned_connections[i].id) ++stmt_count;
+        if (used + 160 >= sizeof(response)) break;
+        used += (size_t)snprintf(response + used, sizeof(response) - used,
+            "%s{\"dbid\":\"%" PRIu64 "\",\"activeStatements\":%u}",
+            first ? "" : ",", g_owned_connections[i].id, stmt_count);
+        first = 0;
+    }
+    pthread_mutex_unlock(&g_ownership_mutex);
+    if (used + 3 >= sizeof(response)) { reply(fd, 500, "Internal Server Error", "{\"ok\":false,\"error\":\"admin-response-too-large\"}"); return; }
+    response[used++] = ']'; response[used++] = '}'; response[used] = '\0';
+    reply(fd, 200, "OK", response);
+}
+
 static void handle_client(int fd, const char *token) {
     char headers[BRIDGE_MAX_HEADER + 1], body[BRIDGE_MAX_BODY + 1];
     size_t used = 0, body_len = 0; int end = 0; char method[8] = {0}, path[128] = {0};
@@ -292,6 +323,19 @@ static void handle_client(int fd, const char *token) {
         reply(fd, 200, "OK", "{\"service\":\"dbmar-bridge\",\"protocol\":1,\"state\":\"ready\"}"); return;
     }
     if (!token_matches(headers, token)) { reply(fd, 401, "Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}"); return; }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/status") == 0) {
+        unsigned sessions, connections, statements; char status[256];
+        admin_counts(&sessions, &connections, &statements);
+        snprintf(status, sizeof(status), "{\"ok\":true,\"state\":\"ready\",\"activeSessions\":%u,\"activeConnections\":%u,\"activeStatements\":%u}", sessions, connections, statements);
+        reply(fd, 200, "OK", status); return;
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/stats") == 0) {
+        unsigned sessions, connections, statements; char stats[256];
+        admin_counts(&sessions, &connections, &statements);
+        snprintf(stats, sizeof(stats), "{\"ok\":true,\"sessions\":%u,\"connections\":%u,\"statements\":%u}", sessions, connections, statements);
+        reply(fd, 200, "OK", stats); return;
+    }
     if (strcmp(method, "POST") != 0 || strcmp(path, "/v1") != 0) {
         reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"not-found\"}"); return;
     }

@@ -264,3 +264,13 @@ session out, and then accidentally register its new connection against a
 replacement session that reused the slot. If revalidation fails, the newly
 opened manager connection is closed and the request returns the existing
 capacity-style failure rather than transferring ownership.
+
+### Stage1076 – authenticated read-only administration
+
+The loopback bridge exposes three bearer-authenticated read-only endpoints:
+
+- `GET /admin/status`: bridge readiness plus active session, connection, and statement counts.
+- `GET /admin/connections`: active connection IDs and the number of active statements owned by each connection.
+- `GET /admin/stats`: aggregate session, connection, and statement counts.
+
+These endpoints require the same `Authorization: Bearer ...` bridge token as `/v1`. They do not expose DSNs, passwords, session capabilities, or SQL text, and they do not mutate connections or transactions. `/health` remains a minimal unauthenticated liveness endpoint.

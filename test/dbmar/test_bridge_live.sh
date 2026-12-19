@@ -107,6 +107,15 @@ CROSS_STMT=$(printf '%s' "$CROSS_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".
 CROSS_STEP=$(request "{\"op\":\"step\",\"session\":\"$SESSION_B\",\"stmtid\":$CROSS_STMT}" 403)
 printf '%s' "$CROSS_STEP" | grep -q 'not-owner'
 post "{\"op\":\"finalize\",\"stmtid\":$CROSS_STMT}" | grep -q '\"ok\":true'
+# Stage1076: authenticated admin read-only snapshots, while DB_B is still live.
+ADMIN_STATUS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$ADMIN_STATUS" | grep -q '"activeConnections":1'
+printf '%s' "$ADMIN_STATUS" | grep -q '"activeSessions":2'
+ADMIN_CONNECTIONS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/connections")
+printf '%s' "$ADMIN_CONNECTIONS" | grep -q "\"dbid\":\"$DB_B\""
+printf '%s' "$ADMIN_CONNECTIONS" | grep -q '"activeStatements":0'
+ADMIN_STATS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/stats")
+printf '%s' "$ADMIN_STATS" | grep -q '"connections":1'
 # Logout must not invalidate a session that still owns a live connection.
 BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
 printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'
