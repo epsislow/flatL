@@ -1217,7 +1217,12 @@ int flat_dbmar_row(FlatDbmarRuntime *rt, uint32_t stmt_id, FlatCollectionPool *c
         }
         return -1;
     }
-    rc = flat_dbmar_stmt_fetch_row(rt, e, &has_row, err, err_sz);
+    if (e->has_row) {
+        has_row = 1;
+        rc = 0;
+    } else {
+        rc = flat_dbmar_stmt_fetch_row(rt, e, &has_row, err, err_sz);
+    }
     if (rc) {
         return -1;
     }
@@ -1285,7 +1290,12 @@ int flat_dbmar_row_obj(FlatDbmarRuntime *rt, uint32_t stmt_id, FlatCollectionPoo
         }
         return -1;
     }
-    rc = flat_dbmar_stmt_fetch_row(rt, e, &has_row, err, err_sz);
+    if (e->has_row) {
+        has_row = 1;
+        rc = 0;
+    } else {
+        rc = flat_dbmar_stmt_fetch_row(rt, e, &has_row, err, err_sz);
+    }
     if (rc) {
         return -1;
     }
