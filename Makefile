@@ -164,11 +164,11 @@ DBMAR_LIBS =
 else
 CFLAGS += -DFLAT_WITH_DBMAR=1
 ifeq ($(dbmar_compile),1)
-DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/mod_dbmar.c
+DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/flat_dbmar_manager.c src/lib/mod_dbmar.c
 DBMAR_CFLAGS = -I$(DBMAR_VENDOR_DIR)/include -I$(DBMAR_BUILD_DIR)/include
 DBMAR_LIBS = $(DBMAR_CLIENT_A) $(TLS_LIBS) -ldl
 else ifeq ($(dbmar_compile),0)
-DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/mod_dbmar.c
+DBMAR_SRC = src/lib/flat_dbmar_runtime.c src/lib/flat_dbmar_manager.c src/lib/mod_dbmar.c
 DBMAR_CFLAGS = $(shell pkg-config --cflags libmariadb 2>/dev/null)
 DBMAR_LIBS = $(shell pkg-config --libs libmariadb 2>/dev/null)
 ifeq ($(strip $(DBMAR_LIBS)),)

@@ -45,3 +45,7 @@ The pointer is private implementation state; it does not change the FlatL `dbmar
 - No change to public `dbmar.open/close/exec/prepare/bind/step/...` behavior.
 - No change to Connector/C linkage, DSN syntax, transaction behavior, or durability.
 - No claim that the runtime is thread-safe yet. The bind-state isolation fix prevents cross-runtime memory ownership collisions, but concurrent calls against one runtime remain unsupported until manager serialization is implemented.
+
+## Manager boundary increment (revision 3)
+
+The first manager boundary now exists in `include/flat_dbmar_manager.h` and `src/lib/flat_dbmar_manager.c`. It owns one runtime, assigns opaque 64-bit slot+generation IDs, and serializes open/close/exec with a manager mutex. Generation exhaustion retires a slot instead of wrapping. Only open/close/exec are currently routed through this boundary; prepared-statement APIs remain a required follow-up. The single mutex is intentionally coarse and serializes independent connections until correctness tests justify finer-grained locking.

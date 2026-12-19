@@ -1,29 +1,27 @@
-# Stage 1069 — Native DBMAR Connection Manager Progress
+# Stage1069 — DBMAR Native Connection Manager Progress
 
-## Status
+## Increment 4 — statement ownership and serialized access
 
-**In progress — statement bind-state ownership and wrap-safe runtime-local ID allocation implemented. Manager synchronization and lifecycle coordination remain pending.**
+The manager now exposes generation-checked 64-bit statement handles in addition to connection handles. Each manager statement slot records the owning external connection ID and the underlying runtime statement ID.
 
-## Increment 1: statement-owned bind state
+Implemented manager operations:
 
-The process-global statement bind array was removed. Each `FlatDbmarStatementEntry` owns its parameter binding state, which is released when the statement is finalized, its connection is closed, or the runtime is destroyed. This prevents separate runtime instances using the same statement slot from overwriting one another's parameter buffers.
+- `prepare`, `bind`, `step`, `column`, `column_count`, `column_name`, and `finalize`;
+- `affected_rows` and `last_insert_id` through the same manager lock;
+- validation of statement IDs before dispatch;
+- invalidation of all manager statement handles owned by a connection after successful `close`;
+- generation advancement on finalize/connection close, with permanent retirement rather than generation wrap.
 
-## Increment 2: wrap-safe runtime-local handles
+All exposed operations currently use the manager-wide mutex. This is intentionally conservative and serializes independent connections as well. Direct access to `manager.runtime` remains prohibited while the manager is active.
 
-Connection and statement IDs remain `uint32_t` runtime-local handles for compatibility with the existing DBMAR API. Allocation now scans live slots before choosing an ID, skips zero, and handles counter wrap-around without assigning an ID already held by a live entry. Allocation failure is reported distinctly and cleans up the just-created Connector/C object.
+## Remaining work
 
-This is a local stale-handle safeguard, not the final remote identity design. The Connection Manager must still wrap these IDs in generation-safe, owner/session-scoped identifiers as required by the Stage1067 architecture and Stage1068 protocol.
+- Add manager wrappers for `column_names`, `row`, and `row_obj` so the full runtime statement surface is covered.
+- Add executable tests for stale connection/statement IDs, cross-connection statement ownership, two independent managers, and close/finalize lifecycle.
+- Evaluate finer per-connection synchronization only after correctness tests; do not weaken the current serialization boundary prematurely.
+- Integrate transactions and test rollback/commit semantics before HTTP bridge work.
 
-## Verification
+## Validation in this increment
 
-- `cc -std=c11 -DFLAT_WITH_DBMAR=1 -Iinclude $(pkg-config --cflags libmariadb) -Wall -Wextra -Werror -fsyntax-only src/lib/flat_dbmar_runtime.c` — passed.
-- `make flvm dbmar=1 dbmar_compile=1` — attempted twice; both attempts exceeded the available 120-second command window while compiling/linking the full target. No successful full build is claimed.
-- DBMAR integration tests were not run in this environment.
-
-## Remaining Stage1069 work
-
-1. Introduce a manager API that owns runtimes and opaque generation-safe external IDs.
-2. Add per-connection operation serialization and safe close-vs-in-flight operation coordination.
-3. Define and test statement ownership validation at the manager boundary.
-4. Capture operation-local errors before releasing the serialization guard.
-5. Add native tests for two simultaneous runtimes, ID wrap-around, stale handles, cross-connection statement misuse, and close races.
+- C11 syntax check with `-Wall -Wextra -Werror` against the system MariaDB Connector/C headers: passed for `flat_dbmar_manager.c` and `flat_dbmar_runtime.c`.
+- Full build and DBMAR integration tests: not yet run in this increment.
