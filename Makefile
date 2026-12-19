@@ -741,9 +741,9 @@ rebuild-native:
 fleditor-wasm-optional:
 	@if command -v emcc >/dev/null 2>&1; then \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) fleditor-wasm-clean; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) fleditor-wasm-clean; \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) fleditor-wasm; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) fleditor-wasm; \
 	else \
 		if [ "$(V)" = "1" ]; then echo "skipped fleditor-wasm — no emcc on PATH"; \
 		else printf '  %-20s ' "fleditor-wasm"; echo SKIP; fi; \
@@ -773,7 +773,7 @@ $(DBMAR_CLIENT_A):
 	@if [ -z "$(CMAKE)" ] || ! command -v "$(CMAKE)" >/dev/null 2>&1 && [ ! -x "$(CMAKE)" ]; then \
 		echo "cmake is required to build vendored MariaDB Connector/C (dbmar_compile=1)" >&2; exit 1; fi
 	@$(CMAKE) -S "$(DBMAR_VENDOR_DIR)" -B "$(DBMAR_BUILD_DIR)" \
-		-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_SHARED_LIBS=OFF \
 		-DWITH_SSL=OPENSSL -DWITH_CURL=OFF -DWITH_UNIT_TESTS=OFF \
 		-DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC \
 		-DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC
@@ -1050,7 +1050,8 @@ TEST_MJS_TARGETS := \
 	fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke \
 	fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke \
 	fleditor-block-map-smoke fleditor-uiweb-smoke fleditor-wasm-test \
-	fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e
+	fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e \
+	fleditor-wasm-dbmar-config-smoke
 
 test-mjs: all
 	@$(call announce,test-mjs)
@@ -1131,7 +1132,7 @@ export FLEDITOR_NODE_HINT
 
 fleditor-wasm:
 	$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) fleditor-wasm
+		env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dbmar=$(dbmar) fleditor-wasm
 
 fleditor-rebuild: rebuild
 	@$(if $(filter 1,$(V)),echo "Tip: hard-refresh the browser after compiler changes (Ctrl+Shift+R).",:)
@@ -1332,6 +1333,14 @@ fleditor-wasm-dblm-smoke: dblm=1
 fleditor-wasm-dblm-smoke: fleditor-wasm
 	@$(call step_begin,fleditor-wasm-dblm-smoke)
 	$(WASM_NODE) test/fleditor/wasm_dblm_smoke.mjs
+	@$(call step_end)
+
+# DBMAR is optional in WASM. A disabled build is an expected SKIP, not a failure.
+.PHONY: fleditor-wasm-dbmar-config-smoke
+fleditor-wasm-dbmar-config-smoke: fleditor-wasm
+	@$(call step_begin,fleditor-wasm-dbmar-config-smoke)
+	@if [ "$(dbmar)" != "1" ]; then echo 'fleditor WASM DBMAR config smoke: SKIP (built with dbmar=0)'; \
+	else $(WASM_NODE) test/fleditor/wasm_dbmar_config_smoke.mjs; fi
 	@$(call step_end)
 
 fleditor-wasm-smoke: fleditor-wasm

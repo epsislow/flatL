@@ -15,6 +15,10 @@ WASM_JS    = $(WASM_DIR)/flatl.js
 
 # Optional modules (same as top-level Makefile): http=0 env=0 dom_compile=0 | dom=0
 http ?= 1
+dbmar ?= 0
+ifneq ($(filter $(dbmar),0 1),$(dbmar))
+$(error dbmar must be 0 or 1)
+endif
 # Default matches native Makefile: bundled Lexbor. WASM still requires dom_compile=1
 # when DOM is enabled (no system Lexbor path).
 dom_compile ?= 1
@@ -35,12 +39,19 @@ $(error WASM DOM requires dom_compile=1; use bundled Lexbor)
 endif
 endif
 ifeq ($(http),0)
+ifneq ($(dbmar),0)
+$(error WASM DBMAR requires http=1; use http=1 dbmar=1)
+endif
 WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=0 -DFLAT_WITH_DBMAR=0 -DFLAT_WITH_DBMAR_WASM=0
 DBMAR_WASM_SRC =
 HTTP_SRC =
 else
-WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=1 -DFLAT_WITH_DBMAR=0 -DFLAT_WITH_DBMAR_WASM=1 -DFLAT_WITH_WEBSOCKET=1 -DFLAT_WASM_BROWSER_WEBSOCKET=1
+WASM_HTTP_CFLAGS = -DFLAT_WITH_HTTP=1 -DFLAT_WITH_DBMAR=0 -DFLAT_WITH_DBMAR_WASM=$(dbmar) -DFLAT_WITH_WEBSOCKET=1 -DFLAT_WASM_BROWSER_WEBSOCKET=1
+ifeq ($(dbmar),1)
 DBMAR_WASM_SRC = src/lib/flat_dbmar_backend_wasm.c src/lib/mod_dbmar.c
+else
+DBMAR_WASM_SRC =
+endif
 HTTP_SRC = src/lib/flat_dbmar_backend.c src/lib/flat_dbmar_wasm.c src/lib/mod_http.c src/lib/mod_sockets.c src/common/flat_http_boundary.c src/http/flat_http_fetch.c src/fleditor_wasm/flat_ws_event_client_browser.c src/tunnel/flat_tunnel_protocol.c src/tunnel/flat_tunnel_messages.c src/tunnel/flat_tunnel_session.c src/tunnel/flat_tunnel_ws_adapter.c src/tunnel/flat_tunnel_ws_gateway.c src/tunnel/flat_tunnel_ws_browser.c src/tunnel/flat_tunnel_runtime_tcp_client.c src/tunnel/flat_tunnel_runtime_udp_client.c
 endif
 env ?= 1
@@ -287,15 +298,21 @@ endif
 
 fleditor-wasm: $(WASM_JS)
 
+# The JS/WASM output path is shared by feature configurations. Record the
+# selected modules so toggling dbmar/http forces a rebuild instead of silently
+# reusing an artifact compiled with different feature flags.
+WASM_BUILD_CONFIG_STAMP = $(WASM_DIR)/.flatl-build-config
+$(shell mkdir -p "$(WASM_DIR)"; printf '%s\n' 'http=$(http)' 'dbmar=$(dbmar)' 'dom=$(dom)' 'env=$(env)' 'dblm=$(dblm)' > "$(WASM_BUILD_CONFIG_STAMP).tmp"; _new=$$(cat "$(WASM_BUILD_CONFIG_STAMP).tmp" 2>/dev/null); _old=$$(cat "$(WASM_BUILD_CONFIG_STAMP)" 2>/dev/null); if [ "$$_new" != "$$_old" ]; then mv -f "$(WASM_BUILD_CONFIG_STAMP).tmp" "$(WASM_BUILD_CONFIG_STAMP)"; else rm -f "$(WASM_BUILD_CONFIG_STAMP).tmp"; fi)
+
 $(WASM_DIR):
 	@mkdir -p $(WASM_DIR)
 
-$(WASM_JS): $(WASM_SRC) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(filter 1,$(dbsl)),external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c,) | $(WASM_DIR)
+$(WASM_JS): $(WASM_SRC) $(WASM_BUILD_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(filter 1,$(dbsl)),external/sqlite/sqlite3.c src/lib/flat_dbsl_runtime.c src/lib/mod_dbsl.c,) | $(WASM_DIR)
 	@$(call step_begin,fleditor-wasm)
 	$(EMCC) $(WASM_CFLAGS) $(WASM_SRC) $(JWT_CRYPTO_LIBS) -o $(WASM_JS) $(WASM_LDFLAGS)
 	@$(call step_end)
 
 fleditor-wasm-clean:
 	@$(call step_begin,fleditor-wasm-clean)
-	rm -f $(WASM_DIR)/flatl.js $(WASM_DIR)/flatl.wasm
+	rm -f $(WASM_DIR)/flatl.js $(WASM_DIR)/flatl.wasm $(WASM_BUILD_CONFIG_STAMP)
 	@$(call step_end)
