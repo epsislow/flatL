@@ -1309,13 +1309,35 @@
     }
   }
 
+  /* DBMAR Settings use explicit inputs first and project Env entries as per-field fallback. */
+  function dbmarEnvValue(key) {
+    let prefs;
+    try { prefs = T.loadEnvPrefs(); } catch (_e) { prefs = envPrefs; }
+    const entries = prefs && Array.isArray(prefs.entries) ? prefs.entries : [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry && entry.key === key) return String(entry.value || '').trim();
+    }
+    return '';
+  }
+
+  function dbmarSettingValue(inputId, envKey, fallback) {
+    const input = document.getElementById(inputId);
+    const manual = String(input && input.value || '').trim();
+    return manual || dbmarEnvValue(envKey) || fallback || '';
+  }
+
   function dbmarAdminBaseUrl() {
-    const input = document.getElementById('settingsDbmarUrl');
-    return String(input && input.value || 'http://127.0.0.1:8765').trim().replace(/\/+$/, '');
+    return dbmarSettingValue('settingsDbmarUrl', 'DBMAR_BRIDGE_URL', 'http://127.0.0.1:8765').replace(/\/+$/, '');
+  }
+
+  function dbmarEffectiveAdminToken() {
+    return dbmarSettingValue('settingsDbmarToken', 'DBMAR_ADMIN_TOKEN', '');
   }
 
   async function dbmarAdminRequest(path, method, extraHeaders, body) {
-    if (!dbmarAdminToken) throw new Error('Enter the DBMAR admin token first.');
+    dbmarAdminToken = dbmarEffectiveAdminToken();
+    if (!dbmarAdminToken) throw new Error('Enter an admin token or define DBMAR_ADMIN_TOKEN in Env.');
     const headers = Object.assign({ Authorization: 'Bearer ' + dbmarAdminToken }, extraHeaders || {});
     const response = await fetch(dbmarAdminBaseUrl() + path, {
       method: method || 'GET',
@@ -1490,8 +1512,8 @@
     const input = document.getElementById('settingsDbmarAdminDsn');
     const button = document.getElementById('settingsDbmarCreateAdmin');
     const status = document.getElementById('settingsDbmarStatus');
-    const dsn = input ? String(input.value || '').trim() : '';
-    if (!dsn) { if (status) status.textContent = 'Enter a MariaDB/MySQL DSN for the dedicated admin connection.'; return; }
+    const dsn = dbmarSettingValue('settingsDbmarAdminDsn', 'DBMAR_DSN', '');
+    if (!dsn) { if (status) status.textContent = 'Enter a MariaDB/MySQL DSN or define DBMAR_DSN in Env.'; return; }
     if (button) button.disabled = true;
     if (status) status.textContent = 'Opening dedicated admin connection…';
     try {
@@ -1519,8 +1541,9 @@
     const status = document.getElementById('settingsDbmarStatus');
     const connect = document.getElementById('settingsDbmarConnect');
     if (dbmarAdminBusy) return;
+    dbmarAdminToken = dbmarEffectiveAdminToken();
     if (!dbmarAdminToken) {
-      if (status) status.textContent = 'Enter the admin token and choose Connect / Refresh.';
+      if (status) status.textContent = 'Enter the admin token or define DBMAR_ADMIN_TOKEN in Env, then choose Connect / Refresh.';
       return;
     }
     dbmarAdminBusy = true;
@@ -1563,13 +1586,17 @@
     if (createAdmin) createAdmin.addEventListener('click', createDbmarAdminConnection);
     if (executeSql) executeSql.addEventListener('click', executeDbmarSql);
     if (url) {
-      try { url.value = global.localStorage.getItem('flatl-fleditor-dbmar-bridge-url') || url.value; } catch (_e) { /* storage disabled */ }
+      try { url.value = global.localStorage.getItem('flatl-fleditor-dbmar-bridge-url') || ''; } catch (_e) { /* storage disabled */ }
       url.addEventListener('change', function () {
-        try { global.localStorage.setItem('flatl-fleditor-dbmar-bridge-url', dbmarAdminBaseUrl()); } catch (_e) { /* storage disabled */ }
+        try {
+          const manualUrl = String(url.value || '').trim();
+          if (manualUrl) global.localStorage.setItem('flatl-fleditor-dbmar-bridge-url', manualUrl.replace(/\/+$/, ''));
+          else global.localStorage.removeItem('flatl-fleditor-dbmar-bridge-url');
+        } catch (_e) { /* storage disabled */ }
       });
     }
     if (connect) connect.addEventListener('click', function () {
-      if (token && token.value) dbmarAdminToken = token.value;
+      dbmarAdminToken = dbmarEffectiveAdminToken();
       refreshDbmarAdmin();
     });
     if (closeAll) closeAll.addEventListener('click', closeAllDbmarConnections);
@@ -1577,7 +1604,7 @@
       dbmarAdminToken = '';
       if (token) token.value = '';
       const status = document.getElementById('settingsDbmarStatus');
-      if (status) status.textContent = 'Admin token cleared from memory.';
+      if (status) status.textContent = 'Manual admin token cleared. DBMAR_ADMIN_TOKEN from Env remains available as fallback.';
       renderDbmarConnections([]);
       const detail = document.getElementById('settingsDbmarDetail'); if (detail) detail.textContent = '';
       ['settingsDbmarSessions', 'settingsDbmarConnections', 'settingsDbmarStatements'].forEach(function (id) {

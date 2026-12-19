@@ -1077,14 +1077,14 @@
             </div>
           </div>
           <div id="settingsSectionDbmar" class="fleditor-settings-section" data-settings-section="dbmar" hidden>
-            <p class="fleditor-settings-hint">DBMAR Bridge administration and SQL Console. The admin token is kept in memory for this page session and is never saved in browser storage.</p>
+            <p class="fleditor-settings-hint">DBMAR Bridge administration and SQL Console. For each field, a non-empty input overrides the matching Env value; an empty input falls back to Env: <code>DBMAR_BRIDGE_URL</code>, <code>DBMAR_ADMIN_TOKEN</code>, or <code>DBMAR_DSN</code>. Admin token and DSN should be marked Secret in Env. The admin token is never saved in browser storage.</p>
             <div class="fleditor-settings-field">
               <label for="settingsDbmarUrl">Bridge URL</label>
-              <input type="text" id="settingsDbmarUrl" value="http://127.0.0.1:8765" spellcheck="false" autocomplete="url">
+              <input type="text" id="settingsDbmarUrl" placeholder="Env: DBMAR_BRIDGE_URL (default http://127.0.0.1:8765)" spellcheck="false" autocomplete="url">
             </div>
             <div class="fleditor-settings-field">
               <label for="settingsDbmarToken">Admin token</label>
-              <input type="password" id="settingsDbmarToken" autocomplete="off" spellcheck="false">
+              <input type="password" id="settingsDbmarToken" autocomplete="off" spellcheck="false" placeholder="Env: DBMAR_ADMIN_TOKEN">
             </div>
             <div class="fleditor-settings-actions">
               <button type="button" id="settingsDbmarConnect" class="fleditor-io-btn fleditor-io-btn--primary">Connect / Refresh</button>
@@ -1101,7 +1101,7 @@
             <p class="fleditor-settings-hint">Create an independent MariaDB/MySQL connection owned by the admin console, not by a FlatL program session. Its session variables and transactions are isolated from shared program connections.</p>
             <div class="fleditor-settings-field">
               <label for="settingsDbmarAdminDsn">MariaDB/MySQL DSN</label>
-              <input type="password" id="settingsDbmarAdminDsn" autocomplete="off" spellcheck="false" placeholder="mysql://user:password@host:3306/database">
+              <input type="password" id="settingsDbmarAdminDsn" autocomplete="off" spellcheck="false" placeholder="Env: DBMAR_DSN (or mysql://user:password@host:3306/database)">
             </div>
             <div class="fleditor-settings-actions">
               <button type="button" id="settingsDbmarCreateAdmin" class="fleditor-io-btn fleditor-io-btn--primary">Create dedicated connection</button>
@@ -1176,7 +1176,7 @@
   <script src="js/fleditor-layout.js?v=2"></script>
   <script src="js/fleditor-version.js"></script>
   <script src="js/fleditor-theme.js?v=remote-udp-tunnel-2"></script>
-  <script src="js/fleditor-settings.js?v=dbmar-sql-console-2"></script>
+  <script src="js/fleditor-settings.js?v=dbmar-env-fallback-1"></script>
   <script src="js/fleditor-block-analyzer.js?v=4"></script>
   <script src="js/fleditor-code-map.js?v=14"></script>
   <script src="js/fleditor-uiweb.js?v=uiweb-dock-2"></script>
