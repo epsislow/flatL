@@ -23,3 +23,18 @@ The public DBMAR module API and runtime implementation are unchanged. The manage
 - Add executable tests for two managers, multiple connections/statements, stale IDs, and close/finalize lifecycle.
 - Validate manager operations against a live MariaDB/MySQL server.
 - Revisit shutdown contract: manager destruction must only occur after callers have stopped entering manager APIs. The internal mutex cannot make destruction safe against new calls after the object lifetime ends.
+
+## Revizia 6 — lifecycle și concurență de bază
+
+- Adăugat `test/dbmar/manager_lifecycle.c`, un test C pentru inițializarea a două
+  instanțe de manager, respingerea handle-urilor invalide și apeluri concurente
+  `close()` cu ID-uri invalide pe ambele instanțe.
+- Testul nu necesită server MariaDB, dar trebuie legat cu obiectele DBMAR normale
+  și Connector/C deoarece verifică API-ul managerului real.
+- Testul nu validează încă `close()` în timp ce un query valid este activ; pentru
+  aceasta este necesară o conexiune reală și un test de integrare cu MariaDB.
+- `flat_dbmar_manager_destroy()` trebuie apelat numai după oprirea și join-ul
+  tuturor thread-urilor care folosesc managerul. Distrugerea concurentă cu API
+  calls nu este suportată în acest increment.
+- Mutex-ul unic continuă să serializeze toate operațiile managerului, inclusiv
+  între conexiuni diferite. Aceasta este intenționat conservatoare.
