@@ -1,0 +1,13 @@
+@fb:pool
+  'hello'
+  'fb-dense-mixed-ok'
+@fb:natives
+  io.outln
+@fb:slots
+  msg tag
+
+#main
+  &as s0 p0
+  io.outln(msg)
+  &na n0 p1
+  &ok

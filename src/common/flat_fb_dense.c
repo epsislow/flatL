@@ -1,0 +1,615 @@
+#include "flat_fb_dense.h"
+
+#include "flat_ascii.h"
+#include "flat_str.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat) {
+    if (!cat) {
+        return;
+    }
+    memset(cat, 0, sizeof *cat);
+}
+
+static int append_pool_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
+                             char *err, size_t err_size) {
+    if (!tok || tok[0] == '\0') {
+        return 0;
+    }
+    if (cat->pool_count >= FLAT_FB_DENSE_POOL_MAX) {
+        snprintf(err, err_size, "%s:%d: @fb:pool capacity exceeded", path, line_no);
+        return -1;
+    }
+  if (strlen(tok) >= sizeof cat->pool[0]) {
+        snprintf(err, err_size, "%s:%d: @fb:pool literal too long", path, line_no);
+        return -1;
+    }
+    snprintf(cat->pool[cat->pool_count], sizeof cat->pool[cat->pool_count], "%s", tok);
+    cat->pool_count++;
+    return 0;
+}
+
+static int append_native_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
+                               char *err, size_t err_size) {
+    if (!tok || tok[0] == '\0') {
+        return 0;
+    }
+    if (cat->natives_count >= FLAT_FB_DENSE_NATIVES_MAX) {
+        snprintf(err, err_size, "%s:%d: @fb:natives capacity exceeded", path, line_no);
+        return -1;
+    }
+    if (strlen(tok) >= sizeof cat->natives[0]) {
+        snprintf(err, err_size, "%s:%d: @fb:natives name too long", path, line_no);
+        return -1;
+    }
+    snprintf(cat->natives[cat->natives_count], sizeof cat->natives[cat->natives_count], "%s", tok);
+    cat->natives_count++;
+    return 0;
+}
+
+static int append_slot_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
+                             char *err, size_t err_size) {
+    const char *p;
+    if (!tok || tok[0] == '\0') {
+        return 0;
+    }
+    if (cat->slots_count >= FLAT_FB_DENSE_SLOTS_MAX) {
+        snprintf(err, err_size, "%s:%d: @fb:slots capacity exceeded", path, line_no);
+        return -1;
+    }
+    p = tok;
+    if (!flat_ascii_is_alpha((unsigned char)*p) && *p != '_') {
+        snprintf(err, err_size, "%s:%d: bad @fb:slots name: %s", path, line_no, tok);
+        return -1;
+    }
+    p++;
+    while (*p) {
+        if (!flat_ascii_is_alnum((unsigned char)*p) && *p != '_' && *p != '-') {
+            snprintf(err, err_size, "%s:%d: bad @fb:slots name: %s", path, line_no, tok);
+            return -1;
+        }
+        p++;
+    }
+    if (strlen(tok) >= sizeof cat->slots[0]) {
+        snprintf(err, err_size, "%s:%d: @fb:slots name too long", path, line_no);
+        return -1;
+    }
+    snprintf(cat->slots[cat->slots_count], sizeof cat->slots[cat->slots_count], "%s", tok);
+    cat->slots_count++;
+    return 0;
+}
+
+static int tokenize_body_line(char *line, int (*on_token)(FlatFbDenseCatalog *, const char *, const char *, int,
+                                                          char *, size_t),
+                              FlatFbDenseCatalog *cat, const char *path, int line_no, char *err,
+                              size_t err_size) {
+    char *p = line;
+    int in_s = 0;
+    int in_d = 0;
+    char tok[FGIR_MAX_LINE];
+    size_t tl = 0;
+
+    while (*p) {
+        unsigned char c = (unsigned char)*p;
+        if (!in_s && !in_d) {
+            if (flat_ascii_is_space(c)) {
+                if (tl > 0) {
+                    tok[tl] = '\0';
+                    if (on_token(cat, tok, path, line_no, err, err_size) != 0) {
+                        return -1;
+                    }
+                    tl = 0;
+                }
+                p++;
+                continue;
+            }
+            if (c == '\'') {
+                if (tl > 0) {
+                    snprintf(err, err_size, "%s:%d: malformed catalog token", path, line_no);
+                    return -1;
+                }
+                in_s = 1;
+                tok[tl++] = (char)c;
+                p++;
+                continue;
+            }
+            if (c == '"') {
+                if (tl > 0) {
+                    snprintf(err, err_size, "%s:%d: malformed catalog token", path, line_no);
+                    return -1;
+                }
+                in_d = 1;
+                tok[tl++] = (char)c;
+                p++;
+                continue;
+            }
+        }
+        if (in_s) {
+            if (tl + 1 >= sizeof tok) {
+                snprintf(err, err_size, "%s:%d: catalog token too long", path, line_no);
+                return -1;
+            }
+            tok[tl++] = (char)c;
+            if (c == '\'' && (tl < 2 || tok[tl - 2] != '\\')) {
+                in_s = 0;
+            }
+            p++;
+            continue;
+        }
+        if (in_d) {
+            if (tl + 1 >= sizeof tok) {
+                snprintf(err, err_size, "%s:%d: catalog token too long", path, line_no);
+                return -1;
+            }
+            tok[tl++] = (char)c;
+            if (c == '"' && (tl < 2 || tok[tl - 2] != '\\')) {
+                in_d = 0;
+            }
+            p++;
+            continue;
+        }
+        if (tl + 1 >= sizeof tok) {
+            snprintf(err, err_size, "%s:%d: catalog token too long", path, line_no);
+            return -1;
+        }
+        tok[tl++] = (char)c;
+        p++;
+    }
+    if (in_s || in_d) {
+        snprintf(err, err_size, "%s:%d: unclosed quote in catalog", path, line_no);
+        return -1;
+    }
+    if (tl > 0) {
+        tok[tl] = '\0';
+        if (on_token(cat, tok, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int flat_fb_dense_append_body_line(const char *body_trimmed, FlatFbDenseCatalog *cat,
+                                   FlatFbSectionKind section, const char *path, int line_no,
+                                   char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+
+    if (!body_trimmed || !cat || section == FLAT_FB_SECTION_NONE) {
+        return -1;
+    }
+    if (strlen(body_trimmed) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: catalog body line too long", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", body_trimmed);
+    switch (section) {
+    case FLAT_FB_SECTION_POOL:
+        return tokenize_body_line(buf, append_pool_token, cat, path, line_no, err, err_size);
+    case FLAT_FB_SECTION_NATIVES:
+        return tokenize_body_line(buf, append_native_token, cat, path, line_no, err, err_size);
+    case FLAT_FB_SECTION_SLOTS:
+        return tokenize_body_line(buf, append_slot_token, cat, path, line_no, err, err_size);
+    default:
+        snprintf(err, err_size, "%s:%d: internal catalog error", path, line_no);
+        return -1;
+    }
+}
+
+int flat_fb_dense_parse_header_line(const char *line, FlatFbDenseCatalog *cat,
+                                    FlatFbSectionKind *section_out, const char *path, int line_no,
+                                    char *err, size_t err_size) {
+    const char *p;
+
+    if (!line || !cat || !section_out) {
+        return 0;
+    }
+    p = line;
+    while (*p && flat_ascii_is_space((unsigned char)*p)) {
+        p++;
+    }
+    if (strncmp(p, "@fb:", 4) != 0) {
+        return 0;
+    }
+    p += 4;
+    if (strcmp(p, "pool") == 0) {
+        *section_out = FLAT_FB_SECTION_POOL;
+        return 1;
+    }
+    if (strcmp(p, "natives") == 0) {
+        *section_out = FLAT_FB_SECTION_NATIVES;
+        return 1;
+    }
+    if (strcmp(p, "slots") == 0) {
+        *section_out = FLAT_FB_SECTION_SLOTS;
+        return 1;
+    }
+    snprintf(err, err_size, "%s:%d: unknown @fb directive", path, line_no);
+    return -1;
+}
+
+static int parse_index_ref(const char *tok, char kind, int max_count, int *idx_out, const char *path,
+                           int line_no, char *err, size_t err_size) {
+    const char *d;
+    long v;
+    char *end;
+
+    if (!tok || tok[0] != kind) {
+        return 0;
+    }
+    d = tok + 1;
+    if (!flat_ascii_is_digit((unsigned char)*d)) {
+        return 0;
+    }
+    v = strtol(d, &end, 10);
+    if (end == d || *end != '\0' || v < 0 || v >= max_count) {
+        snprintf(err, err_size, "%s:%d: bad catalog ref: %s", path, line_no, tok);
+        return -1;
+    }
+    *idx_out = (int)v;
+    return 1;
+}
+
+static int resolve_operand_text(const char *tok, const FlatFbDenseCatalog *cat, char *out,
+                                size_t out_sz, const char *path, int line_no, char *err,
+                                size_t err_size) {
+    int idx;
+
+    if (!tok || !out || out_sz == 0) {
+        return -1;
+    }
+    idx = -1;
+    if (parse_index_ref(tok, 'p', cat->pool_count, &idx, path, line_no, err, err_size) < 0) {
+        return -1;
+    }
+    if (idx >= 0) {
+        snprintf(out, out_sz, "%s", cat->pool[idx]);
+        return 0;
+    }
+    idx = -1;
+    if (parse_index_ref(tok, 's', cat->slots_count, &idx, path, line_no, err, err_size) < 0) {
+        return -1;
+    }
+    if (idx >= 0) {
+        snprintf(out, out_sz, "%s", cat->slots[idx]);
+        return 0;
+    }
+    idx = -1;
+    if (parse_index_ref(tok, 'n', cat->natives_count, &idx, path, line_no, err, err_size) < 0) {
+        return -1;
+    }
+    if (idx >= 0) {
+        snprintf(err, err_size, "%s:%d: n-index is not a value operand: %s", path, line_no, tok);
+        return -1;
+    }
+    if (strlen(tok) >= out_sz) {
+        snprintf(err, err_size, "%s:%d: operand too long", path, line_no);
+        return -1;
+    }
+    snprintf(out, out_sz, "%s", tok);
+    return 0;
+}
+
+static int resolve_native_name(const char *tok, const FlatFbDenseCatalog *cat, char *out,
+                               size_t out_sz, const char *path, int line_no, char *err,
+                               size_t err_size) {
+    int idx;
+
+    idx = -1;
+    if (parse_index_ref(tok, 'n', cat->natives_count, &idx, path, line_no, err, err_size) < 0) {
+        return -1;
+    }
+    if (idx >= 0) {
+        snprintf(out, out_sz, "%s", cat->natives[idx]);
+        return 0;
+    }
+    if (strchr(tok, '.') == NULL) {
+        snprintf(err, err_size, "%s:%d: expected native name or n-index: %s", path, line_no, tok);
+        return -1;
+    }
+    if (strlen(tok) >= out_sz) {
+        snprintf(err, err_size, "%s:%d: native name too long", path, line_no);
+        return -1;
+    }
+    snprintf(out, out_sz, "%s", tok);
+    return 0;
+}
+
+static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char *out, size_t out_sz,
+                            const char *path, int line_no, char *err, size_t err_size) {
+    int idx;
+
+    idx = -1;
+    if (parse_index_ref(tok, 's', cat->slots_count, &idx, path, line_no, err, err_size) < 0) {
+        return -1;
+    }
+    if (idx >= 0) {
+        snprintf(out, out_sz, "%s", cat->slots[idx]);
+        return 0;
+    }
+    snprintf(err, err_size, "%s:%d: expected slot ref sN: %s", path, line_no, tok);
+    return -1;
+}
+
+static int known_op2(const char *op) {
+    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", NULL};
+    int i;
+
+    for (i = 0; ops[i]; i++) {
+        if (strcmp(op, ops[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, size_t out_sz,
+                          const char *path, int line_no, char *err, size_t err_size) {
+    char op[3];
+    char *p;
+    char native[128];
+    char args[16][FGIR_MAX_LINE];
+    int arg_count = 0;
+    char bind[64];
+    char lhs[64];
+    char rhs[FGIR_MAX_LINE];
+    size_t pos = 0;
+
+    while (*seg && flat_ascii_is_space((unsigned char)*seg)) {
+        seg++;
+    }
+    if (seg[0] == '\0' || seg[1] == '\0' || !flat_ascii_is_alpha((unsigned char)seg[0]) ||
+        !flat_ascii_is_alpha((unsigned char)seg[1])) {
+        snprintf(err, err_size, "%s:%d: expected op2 segment", path, line_no);
+        return -1;
+    }
+    op[0] = seg[0];
+    op[1] = seg[1];
+    op[2] = '\0';
+    p = seg + 2;
+    if (!known_op2(op)) {
+        snprintf(err, err_size, "%s:%d: unknown dense op2: %s", path, line_no, op);
+        return -1;
+    }
+    if (strcmp(op, "ok") == 0) {
+        snprintf(out, out_sz, "OK");
+        return 0;
+    }
+    if (strcmp(op, "fl") == 0) {
+        snprintf(out, out_sz, "FAIL");
+        return 0;
+    }
+    if (strcmp(op, "nx") == 0) {
+        snprintf(out, out_sz, "next");
+        return 0;
+    }
+    if (strcmp(op, "rt") == 0) {
+        snprintf(out, out_sz, "return");
+        return 0;
+    }
+    while (*p && flat_ascii_is_space((unsigned char)*p)) {
+        p++;
+    }
+    if (strcmp(op, "as") == 0) {
+        char *tok_start = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p) {
+            *p++ = '\0';
+        }
+        if (resolve_slot_lhs(tok_start, cat, lhs, sizeof lhs, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        while (*p && flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0') {
+            snprintf(err, err_size, "%s:%d: as requires rhs operand", path, line_no);
+            return -1;
+        }
+        if (resolve_operand_text(p, cat, rhs, sizeof rhs, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        snprintf(out, out_sz, "%s = %s", lhs, rhs);
+        return 0;
+    }
+    if (strcmp(op, "na") != 0) {
+        snprintf(err, err_size, "%s:%d: unhandled op2: %s", path, line_no, op);
+        return -1;
+    }
+    {
+        char *nat_start = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p) {
+            *p++ = '\0';
+        }
+        if (resolve_native_name(nat_start, cat, native, sizeof native, path, line_no, err, err_size) !=
+            0) {
+            return -1;
+        }
+    }
+    bind[0] = '\0';
+    while (*p) {
+        char *tok_start;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        if (p[0] == '-' && p[1] == '>') {
+            p += 2;
+            while (*p && flat_ascii_is_space((unsigned char)*p)) {
+                p++;
+            }
+            tok_start = p;
+            while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+                p++;
+            }
+            if (*p) {
+                *p++ = '\0';
+            }
+            if (resolve_slot_lhs(tok_start, cat, bind, sizeof bind, path, line_no, err, err_size) !=
+                0) {
+                return -1;
+            }
+            while (*p && flat_ascii_is_space((unsigned char)*p)) {
+                p++;
+            }
+            if (*p != '\0') {
+                snprintf(err, err_size, "%s:%d: unexpected tokens after -> bind", path, line_no);
+                return -1;
+            }
+            break;
+        }
+        if (arg_count >= (int)(sizeof args / sizeof args[0])) {
+            snprintf(err, err_size, "%s:%d: too many native arguments", path, line_no);
+            return -1;
+        }
+        tok_start = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p) {
+            *p++ = '\0';
+        }
+        if (resolve_operand_text(tok_start, cat, args[arg_count], sizeof args[arg_count], path,
+                                 line_no, err, err_size) != 0) {
+            return -1;
+        }
+        arg_count++;
+    }
+    pos += (size_t)snprintf(out + pos, out_sz - pos, "%s(", native);
+    for (int i = 0; i < arg_count; i++) {
+        if (i > 0) {
+            pos += (size_t)snprintf(out + pos, out_sz - pos, ", ");
+        }
+        if (pos >= out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+            return -1;
+        }
+        pos += (size_t)snprintf(out + pos, out_sz - pos, "%s", args[i]);
+        if (pos >= out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+            return -1;
+        }
+    }
+    if (pos + 2 >= out_sz) {
+        snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+        return -1;
+    }
+    pos += (size_t)snprintf(out + pos, out_sz - pos, ")");
+    if (bind[0]) {
+        if (pos + 4 + strlen(bind) >= out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+            return -1;
+        }
+        snprintf(out + pos, out_sz - pos, " -> %s", bind);
+    }
+    return 0;
+}
+
+static int split_top_level_commas(char *payload, char *segments[], int max_seg) {
+    char *p = payload;
+    int depth = 0;
+    int in_s = 0;
+    int in_d = 0;
+    int count = 0;
+
+    segments[count++] = p;
+    while (*p) {
+        if (!in_s && !in_d) {
+            if (*p == '(') {
+                depth++;
+            } else if (*p == ')' && depth > 0) {
+                depth--;
+            } else if (*p == '\'' && !in_d) {
+                in_s = 1;
+                p++;
+                continue;
+            } else if (*p == '"' && !in_s) {
+                in_d = 1;
+                p++;
+                continue;
+            } else if (*p == ',' && depth == 0) {
+                if (count >= max_seg) {
+                    return -1;
+                }
+                *p = '\0';
+                segments[count++] = p + 1;
+            }
+        } else if (in_s) {
+            if (*p == '\'' && (p == payload || p[-1] != '\\')) {
+                in_s = 0;
+            }
+        } else if (in_d) {
+            if (*p == '"' && (p == payload || p[-1] != '\\')) {
+                in_d = 0;
+            }
+        }
+        p++;
+    }
+    return count;
+}
+
+int flat_fb_dense_expand_line(const char *line, const FlatFbDenseCatalog *cat, char out_lines[][FGIR_MAX_LINE],
+                              int max_out, int *out_count, const char *path, int line_no, char *err,
+                              size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *payload;
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int seg_count;
+    int i;
+
+    if (!line || !cat || !out_lines || !out_count || max_out <= 0) {
+        return -1;
+    }
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) {
+        line++;
+    }
+    if (*line != '&') {
+        snprintf(err, err_size, "%s:%d: internal: not a dense line", path, line_no);
+        return -1;
+    }
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) {
+        line++;
+    }
+    if (*line == '\0') {
+        snprintf(err, err_size, "%s:%d: empty dense packet", path, line_no);
+        return -1;
+    }
+    if (strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: dense line too long", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    payload = buf;
+    seg_count = split_top_level_commas(payload, segments, max_out);
+    if (seg_count < 0) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    if (seg_count == 0) {
+        snprintf(err, err_size, "%s:%d: empty dense packet", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < seg_count; i++) {
+        if (*out_count >= max_out) {
+            snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+            return -1;
+        }
+        if (expand_segment(segments[i], cat, out_lines[*out_count], FGIR_MAX_LINE, path, line_no, err,
+                           err_size) != 0) {
+            return -1;
+        }
+        (*out_count)++;
+    }
+    return 0;
+}

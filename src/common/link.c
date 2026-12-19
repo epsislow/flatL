@@ -509,6 +509,7 @@ static int scan_header_uses(const char *path, const FlatLinkOptions *opts, FlatU
     int n = 0;
     int in_header = 1;
     int schema_cur = -1;
+    int fb_catalog = 0;
 
     *out_count = 0;
     f = fopen(path, "r");
@@ -545,6 +546,9 @@ static int scan_header_uses(const char *path, const FlatLinkOptions *opts, FlatU
                 continue;
             }
         }
+        if (fb_catalog && (line[0] == ' ' || line[0] == '\t')) {
+            continue;
+        }
         p = trim_local(line);
         if (in_block) {
             if (strncmp(p, "-->", 3) == 0) {
@@ -557,6 +561,13 @@ static int scan_header_uses(const char *path, const FlatLinkOptions *opts, FlatU
             continue;
         }
         if (line_is_comment_or_blank(p)) {
+            continue;
+        }
+        if (fb_catalog && line[0] != ' ' && line[0] != '\t') {
+            fb_catalog = 0;
+        }
+        if (in_header && strncmp(p, "@fb:", 4) == 0) {
+            fb_catalog = 1;
             continue;
         }
         if (in_header && starts_with_use(p)) {

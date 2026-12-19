@@ -11,6 +11,7 @@
 #include "flat_schema.h"
 #include "flat_jump_block.h"
 #include "flat_block_attr.h"
+#include "flat_fb_dense.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1266,6 +1267,8 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     int pending_terminate_on_end = 0;
     char pending_label[FGIR_MAX_LABEL];
     FlatBlockAttrPending block_attr_pending;
+    FlatFbDenseCatalog fb_cat;
+    FlatFbSectionKind fb_section = FLAT_FB_SECTION_NONE;
 
     if (!path || !out) {
         return -1;
@@ -1273,6 +1276,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     flat_fgir_free(out);
     memset(out, 0, sizeof *out);
     flat_block_attr_pending_init(&block_attr_pending);
+    flat_fb_dense_catalog_init(&fb_cat);
     pending_label[0] = '\0';
     out->main_index = -1;
     flat_func_meta_init(out);
@@ -1327,6 +1331,37 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             sd->field_count++;
             continue;
         }
+        if (fb_section != FLAT_FB_SECTION_NONE && (line[0] == ' ' || line[0] == '\t')) {
+            char body[FGIR_MAX_LINE + 8];
+            char *bp;
+
+            if (in_block_comment) {
+                bp = trim(line);
+                if (line_is_block_comment_close(bp)) {
+                    in_block_comment = 0;
+                } else if (line_is_block_comment_open(bp)) {
+                    snprintf(err, err_size, "%s:%d: nested block comment", path, line_no);
+                    fclose(f);
+                    return -1;
+                }
+                continue;
+            }
+            snprintf(body, sizeof body, "%s", line);
+            bp = trim(body);
+            if (line_is_block_comment_open(bp)) {
+                in_block_comment = 1;
+                continue;
+            }
+            if (*bp == '\0' || line_is_line_comment(bp)) {
+                continue;
+            }
+            if (flat_fb_dense_append_body_line(bp, &fb_cat, fb_section, path, line_no, err,
+                                               err_size) != 0) {
+                fclose(f);
+                return -1;
+            }
+            continue;
+        }
         p = trim(line);
         if (in_block_comment) {
             if (line_is_block_comment_close(p)) {
@@ -1349,6 +1384,27 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         }
         if (line_is_line_comment(p)) {
             continue;
+        }
+        if (fb_section != FLAT_FB_SECTION_NONE && line[0] != ' ' && line[0] != '\t') {
+            fb_section = FLAT_FB_SECTION_NONE;
+        }
+        if (strncmp(p, "@fb:", 4) == 0) {
+            if (cur >= 0 || open_fn_idx >= 0) {
+                snprintf(err, err_size, "%s:%d: @fb:* must appear before blocks", path, line_no);
+                fclose(f);
+                return -1;
+            }
+            {
+                int fh = flat_fb_dense_parse_header_line(p, &fb_cat, &fb_section, path, line_no, err,
+                                                           err_size);
+                if (fh < 0) {
+                    fclose(f);
+                    return -1;
+                }
+                if (fh > 0) {
+                    continue;
+                }
+            }
         }
         {
             int ar = flat_block_attr_parse_line(p, &block_attr_pending, path, line_no, err,
@@ -1671,6 +1727,26 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             return -1;
         }
         {
+            char dense_buf[FLAT_FB_DENSE_MAX_LINES][FGIR_MAX_LINE];
+            int dense_n = 0;
+            int dense_i;
+            const char *dense_src[FLAT_FB_DENSE_MAX_LINES];
+
+            if (p[0] == '&') {
+                if (flat_fb_dense_expand_line(p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES,
+                                              &dense_n, path, line_no, err, err_size) != 0) {
+                    fclose(f);
+                    return -1;
+                }
+                for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                    dense_src[dense_i] = dense_buf[dense_i];
+                }
+            } else {
+                dense_n = 1;
+                dense_src[0] = p;
+            }
+
+            for (dense_i = 0; dense_i < dense_n; dense_i++) {
             FgirBlock *b = &out->blocks[cur];
             {
                 char work[FGIR_MAX_LINE + 8];
@@ -1679,7 +1755,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                 FgirInstr *ins = NULL;
 
                 line_label[0] = '\0';
-                snprintf(work, sizeof work, "%s", p);
+                snprintf(work, sizeof work, "%s", dense_src[dense_i]);
                 if (parse_line_modifier(work, &line_mod, path, line_no, err, err_size) < 0) {
                     fclose(f);
                     return -1;
@@ -1896,6 +1972,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     pending_parent_block = cur;
                     snprintf(pending_label, sizeof pending_label, "%s", target);
                 }
+            }
             }
             }
         }

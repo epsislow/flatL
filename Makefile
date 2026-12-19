@@ -520,7 +520,7 @@ TEST_BIN ?= $(WSS_NATIVE_CLIENT_BIN)
 
 FLAT_TIME_SRC = src/common/flat_time.c
 FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/flat_func.c \
-               src/common/flat_func_tag.c src/common/flat_assign.c src/common/flat_slot_type.c \
+               src/common/flat_fb_dense.c src/common/flat_func_tag.c src/common/flat_assign.c src/common/flat_slot_type.c \
                src/common/flat_list_typed.c src/common/flat_list_shape.c src/common/flat_schema.c \
                src/common/flat_number.c src/common/flat_lit.c \
                src/common/value_pool.c \
@@ -530,7 +530,7 @@ FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/com
            $(FLAT_TIME_SRC) \
            $(STR_SRC) $(NATIVE_FLC_SRC)
 FLATL_SRC = src/flatl/main.c src/common/fgir.c src/common/parse.c src/common/link.c src/common/compile.c \
-           src/common/flat_func.c src/common/line_label.c src/common/flat_jump_block.c \
+           src/common/flat_func.c src/common/flat_fb_dense.c src/common/line_label.c src/common/flat_jump_block.c \
            src/common/flat_block_attr.c \
            src/common/native_use.c src/common/flat_native_tag_validate.c $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 

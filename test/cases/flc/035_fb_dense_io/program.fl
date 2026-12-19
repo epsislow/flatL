@@ -1,0 +1,8 @@
+@fb:pool
+  'fb-dense-io-ok'
+@fb:natives
+  io.outln
+
+#main
+  &na n0 p0
+  &ok

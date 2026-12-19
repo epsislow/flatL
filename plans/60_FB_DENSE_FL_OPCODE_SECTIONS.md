@@ -1,0 +1,336 @@
+---
+name: Dense .fb payloads + secțiuni opcode în .fl
+overview: "v1: sintaxă & + @fb:*, pod expand→text→FGIR, .fb T0. v1b (următor): dense→FgirInstr direct, fără re-parse text la compile. v2: T1, -Odense, VM."
+todos:
+  - id: FB0-plan-doc
+    content: "FB0: Plan (acest fișier); normativ doc_src la implementare v1/v2 (English)"
+    status: completed
+  - id: V1-syntax-sketch
+    content: "V1: Gramatică & + op2 segmente (virgulă); @fb:slots/pool; na -> opțional; echivalență var=native() = na … -> var (un FGIR)"
+    status: completed
+  - id: V1-parse-dense
+    content: "V1: Parser — & linie → split , → expand segmente la text; op2 necunoscut (ex. fb) sau & gol → eroare"
+    status: completed
+  - id: V1-equiv-tests
+    content: "V1: test/cases — text vs linii & echivalente → același .fb T0 și run"
+    status: in_progress
+  - id: V1-fmod-mix
+    content: "V1: .fmod — text OK; linii & opționale"
+    status: pending
+  - id: V1b-dense-fgir-direct
+    content: "V1b: & + cataloage → FgirInstr direct (kind, bind, native/pool/slot index); fără expand obligatoriu la text"
+    status: pending
+  - id: V1b-compile-dense-path
+    content: "V1b: compile.c — fast path din instrucțiune densă marcată; nu flat_native_split_call / assign re-parse pe text"
+    status: pending
+  - id: V1b-expand-optional
+    content: "V1b: expand text păstrat doar regresie/debug (dump IR / test echivalență); nu pipeline default"
+    status: pending
+  - id: V2-spec-payload-t1
+    content: "V2: Spec payload T1 — SLOT, POOL, OP_NATIVE_D / OP_ASSIGN_D; .fb v10 sau DENSE bit"
+    status: pending
+  - id: V2-vm-t1
+    content: "V2: flvm dual-path T1; fbdump mnemonice ≤3 litere"
+    status: pending
+  - id: V2-flc-odense
+    content: "V2: flc -Odense — lowering automat text → T1; fără obligația &fb în sursă"
+    status: pending
+  - id: V2-guard-loop
+    content: "V2: guard/loop dens în .fb; renunțare graduală la stringuri în payload"
+    status: pending
+isProject: true
+---
+
+**Copie publicată în `plans/`** — aceeași intenție ca [.cursor/plans/fb-dense-bytecode-fl-opcode-sections.plan.md](../.cursor/plans/fb-dense-bytecode-fl-opcode-sections.plan.md). La actualizări majore, păstrează cele două fișiere aliniate.
+
+# FGIR / dense în `.fl` — fazare graduală
+
+Plan de design. **Docs normative** în **English** la implementare. Acest fișier poate fi în română.
+
+## Legături
+
+- **Native / manifest:** [native-modules.plan.md](../.cursor/plans/native-modules.plan.md)
+- **Block `@` attrs:** `doc_src/BLOCK_ATTRS.md` — `@call:pre` deasupra `#block`
+- **Memorie:** [mem-pool-ref.plan.md](../.cursor/plans/mem-pool-ref.plan.md)
+- Cod: `parse.c`, `compile.c`, `vm.c`, `fgir.h`, `flat_fb_dense.c`, `flat.h`
+
+---
+
+## Principiu (decizie produs)
+
+| Etapă | Sursă umană | Ce adăugăm | `.fb` emis | VM |
+|--------|-------------|------------|------------|-----|
+| **Azi** | doar `.fl` text | — | T0 (stringuri) | interpretor actual |
+| **v1** | **`.fl` text rămâne default** | `&` + `@fb:*`; **pod** expand→text→FGIR | **T0** | neschimbat |
+| **v1b** | la fel | **dense → `FgirInstr` direct**; `flc` nu serializează la text ca pas obligatoriu | **încă T0** (emit poate încă stringuri) | neschimbat |
+| **v2** | text + `&`; auto `flc -Odense` | payload binar T1, fără stringuri pe hot path | **T0+T1** | dual-path |
+
+**Nu sărim pași:** mai întâi **cum punem FGIR în `.fl`** și echivalență cu textul; **apoi** optimizări (stringuri, slot, viteză). Renunțarea la sursa umană / la stringuri în imagine = **optimizare v2**, nu condiție pentru v1.
+
+---
+
+## Obiectiv v1 (prioritar)
+
+1. Autorii continuă **`binds_list.fl`**-style fără linii `&`.
+2. **Gradual:** linii care încep cu **`&`** (pachet FGIR), **același indent** ca textul, **amestecate** în bloc.
+3. Expand → **aceeași FGIR** ca textul echivalent → **`.fb` T0**.
+4. **Nu** descompunem `var = native(...)` în `as` + `na`; legarea rămâne **`->`** pe segmentul `na` (ca `io.outln(p) -> v`).
+
+## Stare implementare v1 (pod — nu ținta finală `flc`)
+
+**Implementat acum:** `flat_fb_dense` + `parse.c` expandă fiecare segment `&` la **linie text flatL**, apoi `classify()` / `parse_io_bind` / `compile.c` **re-parsează** `ins->text` ca pentru sursă umană.
+
+```text
+&na n1 p0 -> s1  →  "dbmar.open('…') -> db"  →  FgirInstr.text  →  compile (split iar)
+```
+
+**De ce:** un singur drum de adevăr, teste de echivalență text ↔ dense, fără schimbări VM / format `.fb`.
+
+**Nu e obiectivul pe termen lung** pentru `flc`: toolchain-ul trebuie să **vadă** forma densă și să o **ducă direct** în reprezentarea de compilare, fără round-trip text FGIR în pipeline.
+
+---
+
+## Obiectiv v1b (următoarea fază — **planificat, fără implementare acum**)
+
+1. La parse, liniile `&` construiesc **`FgirInstr` populat structural** din `op2`, `pN`/`nN`/`sN` și cataloage (`@fb:pool`, `@fb:natives`, `@fb:slots`).
+2. **`kind`** setat direct (`FGIR_OK`, `FGIR_IO`, `FGIR_ASSIGN`, …); **`call_out`** / bind din `-> sN`; native și argv rezolvate din indexi (nu din șir `mod.func(...)` re-scris).
+3. **`compile.c`**: ramură **dense/fast path** — emit din câmpuri + indexi, **fără** `flat_native_split_call_prog(ins->text, …)` / `flat_assign_split_line` pe linii care provin din `&`.
+4. **`ins->text`**: opțional — doar pentru mesaje de eroare, `--dump-ir`, sau mod debug; **nu** pas obligatoriu între dense și bytecode.
+5. **Încă `.fb` T0** este acceptabil la v1b: „direct” = **IR intern**, nu neapărat opcodes T1 în imagine. Stringurile în payload pot rămâne până la **v2** dacă emit-ul T0 le cere.
+6. **Expand la text** rămâne util ca **test de regresie** (dense vs text expandat → același run), nu ca calea default a parserului.
+
+### Mapare conceptuală (v1b)
+
+| Segment dense | `FgirInstr` direct |
+|---------------|-------------------|
+| `&ok` / `&fl` / `&nx` / `&rt` | doar `kind` terminal |
+| `&na n1 p0 -> s1` | `FGIR_IO` sau model `->` = `FGIR_ASSIGN` (ca la text); `call_out` = `slots[1]`; native din `natives[1]`; argv din `pool[0]` |
+| `&as s0 p0` | `FGIR_ASSIGN`; LHS slot, RHS literal pool |
+| virgulă pe aceeași linie | N instrucțiuni, fiecare construită direct |
+
+### Două niveluri de „direct” (decizie)
+
+| Nivel | Ce eliminăm | `.fb` |
+|--------|-------------|--------|
+| **v1b — IR direct** | parse dublu dense→text→compile | poate rămâne **T0** |
+| **v2 — imagine directă** | stringuri în payload pe hot path | **T1** + VM dual-path |
+
+v1b **nu înlocuiește** v2; îl pregătește (aceiași indexi pool/slot/native în IR).
+
+### Pipeline țintă v1b
+
+```text
+.fl (& + @fb:* + text amestecat)
+  → parse: & → FgirInstr direct (+ text normal neschimbat)
+  → flat_compile_fgir (dense fast path + cale text pentru rest)
+  → out.fb T0
+```
+
+### Non-obiective v1b
+
+- Schimbare obligatorie format **T1** sau **VM** (rămân v2).
+- Înlocuirea completă a liniilor text (`guard`, `for`, `@` attrs) — rămân pe calea text până au `op2` sau lowering separat.
+
+---
+
+## Obiectiv v2 (după v1b stabil)
+
+1. Payload **T1** în `.fb` (slot, argv tipizat, pool literal).
+2. `flvm` fast path; `flc -Odense` din **text** fără `&fb`.
+3. `fbdump` dens; guard/loop fără linii `for(...)` în payload.
+
+## Non-obiective
+
+- flatL-complete; asm `MACH_*` în `.fb`; fmod doar-binary fără sursă (v2+).
+- **v1:** schimbare format `.fb` sau VM pentru viteză.
+
+---
+
+## Problema (motivația v2, nu blocant pentru v1)
+
+Azi T0 re-parsează stringuri la `OP_ASSIGN` / `OP_NATIVE` / `OP_GUARD`. v1 **nu** rezolvă asta în `.fb`; v1 rezolvă **modelul de sursă** (FGIR vizibil în `.fl`). v2 atacă imaginea bytecode.
+
+---
+
+## Sintaxă sursă (direcție preferată — v1)
+
+**Fără `{}`.** Indent ca flatL normal.
+
+### Cataloage header (opțional) — **ordine = index**, fără `p0`/`n0` în definiție
+
+Sub fiecare `@fb:…`, linii **indentate** până la dedent (următorul `@`, `#`, sau coloana 0). Pe fiecare linie: **tokeni separați prin spații**; **oricate** tokeni pe linie; poți continua pe linii noi — indexul crește **în ordinea citirii** (stânga→dreapta, apoi linia următoare).
+
+#### `@fb:pool` → referințe **`p0`**, `p1`, … doar în liniile `&`
+
+Definiție: **doar valori** (literal flatL: `'…'`, `"…"`, număr). **Fără** prefix `p0` în catalog.
+
+```flat
+@fb:pool
+  'mariadb://…'
+  'SELECT …'  7  'fleditor-dbmar-binds-ok'
+```
+
+- `'mariadb://…'` → **p0**; `'SELECT …'` → **p1**; `7` → **p2**; `'fleditor…'` → **p3**.
+
+#### `@fb:natives` → referințe **`n0`**, `n1`, … doar în segmente `na`
+
+Definiție: **doar nume calificate** native (`io.outln`, `dbmar.open`, …). **Fără** `n0` în catalog.
+
+```flat
+@fb:natives
+  io.outln dbmar.open dbmar.prepare
+  dbmar.close
+```
+
+- `io.outln` → **n0**; `dbmar.open` → **n1**; … (ordinea concatenată pe toate liniile).
+
+Expand: `&na n1 p0 -> s1` → `dbmar.open(<p0>) -> db` (text echivalent).
+
+#### `@fb:slots` → referințe **`s0`**, `s1`, … în `&as` / `->` / args
+
+Definiție: **nume variabilă** (simbol flatL), index implicit:
+
+```flat
+@fb:slots
+  code db stmt row title
+```
+
+- `code` → **s0**, `db` → **s1**, … (în `&`: `s0`, `s1`; expand la numele din catalog).
+
+```flat
+use native dbmar
+
+@fb:slots
+  code db stmt
+@fb:pool
+  'mariadb://…'  'SELECT …'  7  'ok-tag'
+@fb:natives
+  io.outln dbmar.open dbmar.prepare dbmar.close
+
+#worker
+  &na n1 p0 -> s1
+  &na n2 s1 p1 -> s2
+  &ok
+```
+
+**Notă:** în **definiții** nu apar `p0`/`n0`; în **operanzi `&`** da (`p0`, `n1`, `s0`).
+
+### Linia `&` = pachet FGIR (în bloc — amestec cu text)
+
+**Fără `@fb:stream`.** **Fără indent extra.** **Fără `{}`.** **Fără repeta `&` după virgulă.**
+
+Gramatică:
+
+```text
+& <ws>? ( <segment> ( "," <segment> )* )?
+<segment> = <op2> <operands>?
+<op2>     = exact 2 caractere (tabel normativ: ok, na, as, rt, fl, …)
+```
+
+- Spații după `&` **opționale** (`&ok`, `&            ok`).
+- **Virgulă** = mai multe instrucțiuni FGIR pe **aceeași linie sursă**: `&as s0 p0,na n0 s0,ok`
+- **v1 (implementat):** după expand, fiecare segment → linie text → `classify` ca azi.
+- **v1b (planificat):** segment → `FgirInstr` direct, fără expand obligatoriu (vezi secțiunea v1b).
+- Linie **fără `&`** → flatL normal.
+
+**`na` și `->` (ca textul flatL, nemodificat):**
+
+| Dense | Echivalent text | FGIR (un instr) |
+|--------|-----------------|-----------------|
+| `&na n0 p0` sau `&na io.outln p0` | `io.outln(...)` | `FGIR_IO`, fără bind |
+| `&na n0 p0 -> s0` | `io.outln(...) -> s0` | `FGIR_IO` + bind |
+| idem | `s0 = io.outln(...)` | același ( **nu** `as`+`na` ) |
+| `&as s0 p0` | `s0 = …` (RHS simplu) | `FGIR_ASSIGN` |
+
+**`->` pe segmentul `na`:** opțional; la **sfârșitul segmentului** când există legare.
+
+**Erori:** `&` fără segment; **op2 necunoscut** (ex. `&fb` — `fb` nu e în tabel); virgulă în operand (v1: folosește `p0` din pool).
+
+### Pipeline v1 (implementat — pod text)
+
+```text
+.fl (text + linii &… + optional @fb:slots/@fb:pool)
+  → parse: & expand → text în FgirInstr
+  → classify / extras ca text
+  → flat_compile_fgir (re-parse text) → out.fb T0
+```
+
+### Pipeline v1b (țintă următoare fază)
+
+```text
+  → parse: & → FgirInstr direct
+  → flat_compile_fgir (dense path + text path) → out.fb T0
+```
+
+### Pipeline v2 (viitor)
+
+```text
+  → emit T1 unde e cazul + T0 fallback
+```
+
+---
+
+## Model T0 / T1 (doar v2)
+
+| Tier | Conținut |
+|------|----------|
+| T0 | string payloads (actual) |
+| T1 | slot, tags, pool index |
+
+Secțiuni tail `SLOT` / `POOL`, `OP_NATIVE_D`, etc. — documentate la **V2-spec**, nu înainte de parser v1.
+
+Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v2** → T1 în imagine.
+
+---
+
+## Faze și todos
+
+| Fază | Id-uri | Livrabil |
+|------|--------|----------|
+| **v1** | V1-syntax … V1-fmod-mix | `&` + cataloage; pod expand→text; teste T0 |
+| **v1b** | V1b-dense-fgir-direct … V1b-expand-optional | dense→`FgirInstr`; compile fără re-parse text; expand opțional |
+| **v2** | V2-spec … V2-guard-loop | T1, VM, `-Odense`, mai puține stringuri |
+
+**Următorul pas de implementare (când decidem):** închide **V1-equiv-tests** / **V1-fmod-mix**, apoi **V1b** — **nu** implementăm v1b acum; doar documentat aici.
+
+---
+
+## Teste
+
+- **v1:** perechi text / mix `&` — compile + run identic; erori slot/pool, `&fb` singur.
+- **v2:** T1 vs T0 același stdout; bench opțional.
+- `run_tests` + `case.toml`; fără Python.
+
+---
+
+## Deschis
+
+- Reguli exacte dedent pentru `@fb:pool` multi-linie vs `@` single-line attrs azi.
+- Tabel complet **op2** (2 caractere, fără coliziuni).
+
+---
+
+## Decizii închise
+
+- [x] **Sursa umană `.fl` text** rămâne calea principală la început; migrare **graduală**.
+- [x] **v1 înainte de v2:** FGIR în sursă înainte de optimizare stringuri în `.fb`.
+- [x] **Fără `{}`**; **fără `@fb:stream`**; linia `&` = pachet FGIR, nu secțiune `&fb`.
+- [x] **op2** (2 chars) + **virgulă** între segmente; **un singur `&`** per linie; spații după `&` OK.
+- [x] **amestec** `&` / text la același indent.
+- [x] **`na` + `->` opțional** — ca flatL; **`var = native(...)` ≡ `na … -> var`**, nu `as`+`na`.
+- [x] **`@fb:slots` / `@fb:pool` / `@fb:natives`** doar header; index **implicit din ordine** (fără `p0`/`n0` în definiție).
+- [x] **Pool/natives:** mai mulți tokeni pe linie, separați prin spații; stringuri între ghilime.
+- [x] **Operanzi `&`:** `p0`, `n1`, `s0` — sau formă lungă `dbmar.open` unde e permis.
+- [x] **out.fb** portabil; fără asm arch în planul curent.
+- [x] **Fără sufix `v1`** pe directivă (`@fb:dense v1` respins); evoluție prin toolchain / v2 `.fb`.
+- [x] **Țintă `flc`:** dense nu rămâne definitiv ca expand→text→re-parse; **v1b** = `FgirInstr` direct (IR), **v2** = payload T1 în `.fb`.
+- [x] **v1 actual** = pod de echivalență; acceptat temporar, nu arhitectură finală.
+- [ ] Gramatică finală v1 — la V1-syntax-sketch.
+- [ ] Detaliu câmpuri / flag „dense” pe `FgirInstr` sau paralel — la design **V1b** (înainte de cod).
+
+---
+
+## Context
+
+- JAR + JVM: același `out.fb` portabil; optimizări VM nu schimbă regula la v1.
+- Retras: `@fb:dense { }`, marker `&fb`; rămâne **linia `&` + segmente op2**, virgulă, amestec cu text.

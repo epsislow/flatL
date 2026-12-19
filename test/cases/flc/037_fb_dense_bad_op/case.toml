@@ -1,0 +1,8 @@
+suite = "flc"
+id = 37
+desc = "unknown dense op2 (fb) is a compile error"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/program.fl"
+expect_exit = 1
+stderr_contains = "unknown dense op2"

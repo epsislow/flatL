@@ -1,0 +1,44 @@
+#ifndef FLAT_FB_DENSE_H
+#define FLAT_FB_DENSE_H
+
+#include "fgir.h"
+
+#define FLAT_FB_DENSE_POOL_MAX 256
+#define FLAT_FB_DENSE_NATIVES_MAX 256
+#define FLAT_FB_DENSE_SLOTS_MAX 256
+#define FLAT_FB_DENSE_MAX_LINES 32
+
+typedef enum {
+    FLAT_FB_SECTION_NONE = 0,
+    FLAT_FB_SECTION_POOL,
+    FLAT_FB_SECTION_NATIVES,
+    FLAT_FB_SECTION_SLOTS
+} FlatFbSectionKind;
+
+typedef struct {
+    char pool[FLAT_FB_DENSE_POOL_MAX][FGIR_MAX_LINE];
+    int pool_count;
+    char natives[FLAT_FB_DENSE_NATIVES_MAX][FGIR_MAX_FUNC_NAME + 64];
+    int natives_count;
+    char slots[FLAT_FB_DENSE_SLOTS_MAX][64];
+    int slots_count;
+} FlatFbDenseCatalog;
+
+void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat);
+
+/* Returns 1 if line opened an @fb:* section, 0 if not @fb, -1 on error. */
+int flat_fb_dense_parse_header_line(const char *line, FlatFbDenseCatalog *cat,
+                                    FlatFbSectionKind *section_out, const char *path, int line_no,
+                                    char *err, size_t err_size);
+
+/* Append tokens from an indented body line to the active section. Returns 0 or -1. */
+int flat_fb_dense_append_body_line(const char *body_trimmed, FlatFbDenseCatalog *cat,
+                                   FlatFbSectionKind section, const char *path, int line_no,
+                                   char *err, size_t err_size);
+
+/* Expand a single `&…` source line into one or more flatL text lines. */
+int flat_fb_dense_expand_line(const char *line, const FlatFbDenseCatalog *cat, char out_lines[][FGIR_MAX_LINE],
+                              int max_out, int *out_count, const char *path, int line_no, char *err,
+                              size_t err_size);
+
+#endif
