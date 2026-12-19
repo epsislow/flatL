@@ -333,13 +333,18 @@ localStorage or sessionStorage. Use **Clear token** to discard it.
 
 The panel calls `GET /admin/status`, `GET /admin/connections`, and
 `GET /admin/stats`. It is read-only in this stage: it does not close
-connections or execute SQL. Cross-origin browser access requires an
-appropriately configured bridge CORS policy and may also be subject to browser
-local-network access restrictions. The bridge's current HTTP server does not
-yet provide an Origin allowlist/CORS preflight support; therefore the panel
-may be blocked when FLEditor and the bridge have different origins. This is
-intentional to avoid opening the admin API to arbitrary web origins. Same-origin
-proxying or a narrowly scoped Origin allowlist is a follow-up requirement.
+connections or execute SQL. For cross-origin browser access, configure the
+exact FLEditor origin with `FLAT_DBMAR_BRIDGE_ADMIN_ORIGIN` (scheme, hostname,
+and port, without a path), for example `https://fleditor.example.test`. The
+bridge adds CORS headers only for that exact origin on `/admin/*` and handles
+OPTIONS preflight. It never emits wildcard CORS. Requests without an Origin
+header remain usable by command-line clients; browser admin requests still
+require the separate admin bearer token. CORS is not authentication.
+
+The browser may additionally enforce local-network access restrictions and
+mixed-content rules. In particular, an HTTPS-hosted FLEditor may be unable to
+fetch an HTTP bridge URL depending on browser policy. Validate from the actual
+Android browser and hosting origin.
 
 ### Bridge bind address and port (Stage1082)
 

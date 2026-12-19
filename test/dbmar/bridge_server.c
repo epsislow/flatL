@@ -175,12 +175,45 @@ static int release_session(unsigned owner) {
     pthread_mutex_unlock(&g_ownership_mutex); return busy ? -1 : 0;
 }
 
+static const char *g_admin_origin = NULL;
+static _Thread_local char g_reply_cors_origin[256];
+
+static int allowed_cors_headers(const char *value) {
+    char copy[256], *save = NULL, *part;
+    if (!value || !*value) return 1;
+    if (strlen(value) >= sizeof(copy)) return 0;
+    memcpy(copy, value, strlen(value) + 1);
+    for (part = strtok_r(copy, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
+        while (*part == ' ' || *part == '\t') ++part;
+        { size_t n = strlen(part); while (n && (part[n - 1] == ' ' || part[n - 1] == '\t')) part[--n] = '\0'; }
+        if (strcasecmp(part, "authorization") != 0 && strcasecmp(part, "content-type") != 0) return 0;
+    }
+    return 1;
+}
+
+static int header_value(const char *headers, const char *name, char *out, size_t cap) {
+    char needle[96]; const char *p; size_t n;
+    if (snprintf(needle, sizeof(needle), "\r\n%s:", name) >= (int)sizeof(needle)) return -1;
+    p = headers;
+    while (*p && strncasecmp(p, needle, strlen(needle)) != 0) ++p;
+    if (!*p) p = NULL;
+    if (!p) return 0;
+    p += strlen(needle); while (*p == ' ' || *p == '\t') ++p;
+    n = 0; while (p[n] && p[n] != '\r' && p[n] != '\n') ++n;
+    while (n && (p[n - 1] == ' ' || p[n - 1] == '\t')) --n;
+    if (n + 1 > cap) return -1;
+    memcpy(out, p, n); out[n] = '\0'; return 1;
+}
+
 static void reply(int fd, int status, const char *reason, const char *body) {
-    char h[512];
+    char h[768];
     int n = snprintf(h, sizeof(h),
         "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
-        "Content-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
-        status, reason, strlen(body));
+        "Content-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s%s%s\r\n",
+        status, reason, strlen(body),
+        g_reply_cors_origin[0] ? "Access-Control-Allow-Origin: " : "",
+        g_reply_cors_origin[0] ? g_reply_cors_origin : "",
+        g_reply_cors_origin[0] ? "\r\nVary: Origin\r\n" : "");
     if (n > 0 && (size_t)n < sizeof(h)) {
         (void)send_all(fd, h, (size_t)n);
         (void)send_all(fd, body, strlen(body));
@@ -468,12 +501,34 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         if (n == 0) return;
         used += (size_t)n; headers[used] = '\0'; end = header_end(headers, used);
     }
+    g_reply_cors_origin[0] = '\0';
     if (!end) { reply(fd, 431, "Request Header Fields Too Large", "{\"ok\":false,\"error\":\"headers-too-large\"}"); return; }
     if (sscanf(headers, "%7s %127s", method, path) != 2) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"bad-request\"}"); return; }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/health") == 0) {
         reply(fd, 200, "OK", "{\"service\":\"dbmar-bridge\",\"protocol\":1,\"state\":\"ready\"}"); return;
     }
     if (strncmp(path, "/admin/", 7) == 0) {
+        char origin[256] = {0}, requested_method[32] = {0}, requested_headers[256] = {0};
+        int have_origin = header_value(headers, "Origin", origin, sizeof(origin));
+        if (have_origin < 0 || (have_origin > 0 && (!g_admin_origin || strcmp(origin, g_admin_origin) != 0))) {
+            reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"origin-not-allowed\"}"); return;
+        }
+        if (have_origin > 0) memcpy(g_reply_cors_origin, origin, strlen(origin) + 1);
+        if (strcmp(method, "OPTIONS") == 0) {
+            int hm = header_value(headers, "Access-Control-Request-Method", requested_method, sizeof(requested_method));
+            int hh = header_value(headers, "Access-Control-Request-Headers", requested_headers, sizeof(requested_headers));
+            if (have_origin <= 0 || hm <= 0 || (strcmp(requested_method, "GET") != 0 && strcmp(requested_method, "POST") != 0) ||
+                (hh > 0 && !allowed_cors_headers(requested_headers))) {
+                reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"preflight-not-allowed\"}"); return;
+            }
+            { char response[768]; int rn = snprintf(response, sizeof(response), "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: %s\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Max-Age: 600\r\nVary: Origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", origin);
+              if (rn > 0 && (size_t)rn < sizeof(response)) {
+                  (void)send_all(fd, response, (size_t)rn);
+              }
+              return;
+            }
+        }
+        if (strcmp(method, "OPTIONS") == 0) { reply(fd, 405, "Method Not Allowed", "{\"ok\":false,\"error\":\"method-not-allowed\"}"); return; }
         if (!admin_token || !*admin_token) {
             reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"admin-auth-not-configured\"}"); return;
         }
@@ -657,6 +712,7 @@ int main(int argc, char **argv) {
     unsigned long port = BRIDGE_DEFAULT_PORT;
     const char *bind_host = getenv("FLAT_DBMAR_BRIDGE_BIND");
     const char *port_env = getenv("FLAT_DBMAR_BRIDGE_PORT");
+    g_admin_origin = getenv("FLAT_DBMAR_BRIDGE_ADMIN_ORIGIN");
     const char *token = getenv("FLAT_DBMAR_BRIDGE_TOKEN");
     const char *admin_token = getenv("FLAT_DBMAR_BRIDGE_ADMIN_TOKEN");
     int server = -1, one = 1, bound = 0;

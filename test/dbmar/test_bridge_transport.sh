@@ -4,8 +4,9 @@ SERVER=${1:-./bin/dbmar_bridge_server}
 PORT=${FLAT_DBMAR_BRIDGE_TEST_PORT:-18765}
 TOKEN='stage1070-test-token'
 ADMIN_TOKEN='stage1077-admin-transport-token'
+ADMIN_ORIGIN='https://fleditor.example.test'
 LOG=${TMPDIR:-/tmp}/flat-dbmar-bridge-$$.log
-FLAT_DBMAR_BRIDGE_TOKEN="$TOKEN" FLAT_DBMAR_BRIDGE_ADMIN_TOKEN="$ADMIN_TOKEN" "$SERVER" "$PORT" >"$LOG" 2>&1 &
+FLAT_DBMAR_BRIDGE_TOKEN="$TOKEN" FLAT_DBMAR_BRIDGE_ADMIN_TOKEN="$ADMIN_TOKEN" FLAT_DBMAR_BRIDGE_ADMIN_ORIGIN="$ADMIN_ORIGIN" "$SERVER" "$PORT" >"$LOG" 2>&1 &
 PID=$!
 cleanup() { kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; rm -f "$LOG"; }
 trap cleanup EXIT INT TERM
@@ -21,4 +22,17 @@ BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN"
 [ "$BODY" = 401 ] || { echo "expected client token to be rejected by admin API (401), got $BODY"; exit 1; }
 BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
 [ "$BODY" = 200 ] || { echo "expected admin token status 200, got $BODY"; exit 1; }
+HEADERS=$(curl -sS -D - -o /dev/null -X OPTIONS "http://127.0.0.1:$PORT/admin/status" \
+  -H "Origin: $ADMIN_ORIGIN" -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: authorization')
+printf '%s' "$HEADERS" | grep -qi "Access-Control-Allow-Origin: $ADMIN_ORIGIN" || { echo 'allowed CORS origin missing from preflight'; exit 1; }
+printf '%s' "$HEADERS" | grep -qi 'Access-Control-Allow-Headers: Authorization, Content-Type' || { echo 'CORS allowed headers missing'; exit 1; }
+BODY=$(curl -sS -o /dev/null -w '%{http_code}' -X OPTIONS "http://127.0.0.1:$PORT/admin/status" \
+  -H "Origin: $ADMIN_ORIGIN" -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: x-untrusted-header')
+[ "$BODY" = 403 ] || { echo "expected unsupported preflight header 403, got $BODY"; exit 1; }
+BODY=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Origin: https://attacker.example.test' -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+[ "$BODY" = 403 ] || { echo "expected disallowed origin 403, got $BODY"; exit 1; }
+HEADERS=$(curl -sS -D - -o /dev/null -H "Origin: $ADMIN_ORIGIN" -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$HEADERS" | grep -qi "Access-Control-Allow-Origin: $ADMIN_ORIGIN" || { echo 'allowed CORS origin missing from admin response'; exit 1; }
 echo 'dbmar bridge transport smoke: OK'
