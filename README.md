@@ -271,3 +271,20 @@ initial wire contract binds JSON scalar values at 1-based parameter indexes and
 returns each fetched row as a JSON `columns` array. Use the existing
 `make test-dbmar-bridge-live dbmar=1 dbmar_compile=...` target against a
 disposable test database to validate the full lifecycle.
+
+
+### DBMAR HTTP bridge lifecycle and concurrency (Stage1073)
+
+The bridge accepts HTTP clients concurrently using one detached worker per
+accepted connection. The shared `FlatDbmarManager` remains the serialization
+boundary for manager operations; requests on one `dbid` therefore cannot race
+its underlying MariaDB handle, and operations on distinct IDs retain independent
+connection/session state. Shutdown waits for all active client workers before
+destroying the manager.
+
+The live test opens two persistent connections, assigns different MariaDB
+session variables, sends requests concurrently, and reads each variable back
+through a prepared statement to prove session isolation. It also leaves a
+statement active while closing its owning connection and verifies that a later
+`step` is rejected. This stage does not promise parallel SQL execution inside
+the manager: the manager's existing lock remains authoritative.

@@ -57,4 +57,37 @@ post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
 CLOSED=$(request "{\"op\":\"close\",\"dbid\":$DBID}" 400)
 printf '%s' "$CLOSED" | grep -q '"error":"dbmar-close-failed"'
 printf '%s' "$CLOSED" | grep -q '"detail":"dbmar.invalid-handle"'
+# Stage1073: two independent persistent sessions and parallel requests.
+OPEN_A=$(post "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
+OPEN_B=$(post "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
+DB_A=$(printf '%s' "$OPEN_A" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
+DB_B=$(printf '%s' "$OPEN_B" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$DB_A" ] && [ -n "$DB_B" ] && [ "$DB_A" != "$DB_B" ] || { echo 'two open calls did not produce distinct dbids' >&2; exit 1; }
+post "{\"op\":\"exec\",\"dbid\":$DB_A,\"sql\":\"SET @stage1073_session = 'alpha'\"}" | grep -q '"ok":true'
+post "{\"op\":\"exec\",\"dbid\":$DB_B,\"sql\":\"SET @stage1073_session = 'beta'\"}" | grep -q '"ok":true'
+# Launch requests concurrently on distinct dbids; each connection retains its own session state.
+A_OUT=${TMPDIR:-/tmp}/flat-dbmar-stage1073-a-$$
+B_OUT=${TMPDIR:-/tmp}/flat-dbmar-stage1073-b-$$
+curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_A,\"sql\":\"DO SLEEP(0.05)\"}" >"$A_OUT" & PA=$!
+curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_B,\"sql\":\"DO SLEEP(0.05)\"}" >"$B_OUT" & PB=$!
+wait "$PA"; wait "$PB"
+grep -q '"ok":true' "$A_OUT"; grep -q '"ok":true' "$B_OUT"
+rm -f "$A_OUT" "$B_OUT"
+# Read back each session variable using prepared statements bound to its dbid.
+PA_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DB_A,\"sql\":\"SELECT @stage1073_session\"}")
+PB_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DB_B,\"sql\":\"SELECT @stage1073_session\"}")
+SA=$(printf '%s' "$PA_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+SB=$(printf '%s' "$PB_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$SA" ] && [ -n "$SB" ] || { echo 'prepare on concurrent sessions failed' >&2; exit 1; }
+post "{\"op\":\"step\",\"stmtid\":$SA}" | grep -q '"columns":\["alpha"\]'
+post "{\"op\":\"step\",\"stmtid\":$SB}" | grep -q '"columns":\["beta"\]'
+post "{\"op\":\"finalize\",\"stmtid\":$SA}" | grep -q '"ok":true'
+post "{\"op\":\"finalize\",\"stmtid\":$SB}" | grep -q '"ok":true'
+ACTIVE_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DB_A,\"sql\":\"SELECT 99\"}")
+ACTIVE_STMT=$(printf '%s' "$ACTIVE_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$ACTIVE_STMT" ] || { echo 'active statement prepare failed' >&2; exit 1; }
+post "{\"op\":\"close\",\"dbid\":$DB_A}" | grep -q '"ok":true'
+INVALIDATED=$(request "{\"op\":\"step\",\"stmtid\":$ACTIVE_STMT}" 400)
+printf '%s' "$INVALIDATED" | grep -q 'dbmar-step-failed'
+post "{\"op\":\"close\",\"dbid\":$DB_B}" | grep -q '"ok":true'
 echo 'dbmar bridge live protocol: OK'

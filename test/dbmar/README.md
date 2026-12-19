@@ -208,3 +208,14 @@ connection also invalidates any remaining statements.
 The live test exercises `SELECT ?`, binds integer `42`, verifies one returned
 row and end-of-results, then finalizes the statement before closing the
 connection. Complex JSON values are not supported as SQL bind parameters.
+
+
+## Stage1073 – concurrent HTTP clients and connection lifecycle
+
+The HTTP accept loop dispatches each accepted client to a worker thread. The
+shared manager is still the sole owner of DBMAR connection and statement state;
+its mutex serializes manager calls. The live test exercises two distinct
+connections concurrently, verifies MariaDB session-variable isolation, and
+checks that closing a connection invalidates a statement that was still active
+on that connection. Server shutdown drains active workers before manager
+destruction.

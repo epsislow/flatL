@@ -9,6 +9,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include "flat_dbmar_manager.h"
@@ -21,6 +22,10 @@ static FlatDbmarManager g_manager;
 
 static volatile sig_atomic_t g_stop;
 static int g_server_fd = -1;
+static pthread_mutex_t g_clients_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_clients_cond = PTHREAD_COND_INITIALIZER;
+static unsigned g_active_clients;
+typedef struct BridgeClient { int fd; const char *token; } BridgeClient;
 static void on_signal(int sig) { (void)sig; g_stop = 1; if (g_server_fd >= 0) close(g_server_fd); }
 
 static int send_all(int fd, const char *p, size_t n) {
@@ -290,6 +295,20 @@ static void handle_client(int fd, const char *token) {
     }
 }
 
+static void *client_worker(void *arg) {
+    BridgeClient *client = (BridgeClient *)arg;
+    int fd = client->fd;
+    const char *token = client->token;
+    free(client);
+    handle_client(fd, token);
+    close(fd);
+    pthread_mutex_lock(&g_clients_mutex);
+    if (g_active_clients) --g_active_clients;
+    pthread_cond_broadcast(&g_clients_cond);
+    pthread_mutex_unlock(&g_clients_mutex);
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     unsigned long port = BRIDGE_DEFAULT_PORT;
     const char *token = getenv("FLAT_DBMAR_BRIDGE_TOKEN");
@@ -307,6 +326,24 @@ int main(int argc, char **argv) {
     memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons((uint16_t)port);
     if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(server, 16) != 0) { perror("bind/listen"); close(server); flat_dbmar_manager_destroy(&g_manager); return 1; }
     printf("DBMAR bridge listening on 127.0.0.1:%lu (protocol v1)\n", port); fflush(stdout);
-    while (!g_stop) { int client = accept(server, NULL, NULL); if (client < 0) { if (errno == EINTR) continue; if (g_stop) break; perror("accept"); break; } handle_client(client, token); close(client); }
-    g_server_fd = -1; close(server); flat_dbmar_manager_destroy(&g_manager); return 0;
+    while (!g_stop) {
+        int client = accept(server, NULL, NULL);
+        if (client < 0) { if (errno == EINTR) continue; if (g_stop) break; perror("accept"); break; }
+        BridgeClient *ctx = (BridgeClient *)malloc(sizeof(*ctx));
+        pthread_t thread;
+        if (!ctx) { close(client); continue; }
+        ctx->fd = client; ctx->token = token;
+        pthread_mutex_lock(&g_clients_mutex); ++g_active_clients; pthread_mutex_unlock(&g_clients_mutex);
+        if (pthread_create(&thread, NULL, client_worker, ctx) != 0) {
+            close(client); free(ctx);
+            pthread_mutex_lock(&g_clients_mutex); --g_active_clients; pthread_cond_broadcast(&g_clients_cond); pthread_mutex_unlock(&g_clients_mutex);
+            continue;
+        }
+        (void)pthread_detach(thread);
+    }
+    g_server_fd = -1; close(server);
+    pthread_mutex_lock(&g_clients_mutex);
+    while (g_active_clients) pthread_cond_wait(&g_clients_cond, &g_clients_mutex);
+    pthread_mutex_unlock(&g_clients_mutex);
+    flat_dbmar_manager_destroy(&g_manager); return 0;
 }
