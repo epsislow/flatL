@@ -5,10 +5,20 @@
 #include <stdlib.h>
 #include <string.h>
 static char last_body[8192];
+static char op_log[32][24];
+static size_t op_count;
 int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     const char *reply = "{\"ok\":true}";
     if (req->body_len >= sizeof last_body) return -1;
     memcpy(last_body, req->body, req->body_len); last_body[req->body_len] = 0;
+    {
+        const char *op = strstr(last_body, "\"op\":\"");
+        if (op && op_count < sizeof op_log / sizeof op_log[0]) {
+            size_t n; op += 6; n = strcspn(op, "\"");
+            if (n >= sizeof op_log[0]) n = sizeof op_log[0] - 1;
+            memcpy(op_log[op_count], op, n); op_log[op_count][n] = 0; ++op_count;
+        }
+    }
     if (strstr(last_body, "\"op\":\"hello\"")) reply = "{\"ok\":true,\"session\":\"0123456789abcdef0123456789abcdef\"}";
     else if (strstr(last_body, "\"op\":\"open\"")) reply = "{\"ok\":true,\"dbid\":\"18446744073709551615\"}";
     else if (strstr(last_body, "\"op\":\"prepare\"")) reply = "{\"ok\":true,\"stmtid\":\"9223372036854775809\"}";
@@ -34,6 +44,21 @@ int main(void) {
     assert(flat_dbmar_wasm_finalize(c, st, &e) == 0);
     assert(flat_dbmar_wasm_close(c, db, &e) == 0);
     flat_dbmar_wasm_destroy(c);
+
+    /* Destroy must drain unfinalized statements and open connections before
+     * releasing the Bridge session, even when the caller omits close(). */
+    op_count = 0;
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0 && db);
+    assert(flat_dbmar_wasm_prepare(c, db, "SELECT 1", &st, &e) == 0 && st);
+    flat_dbmar_wasm_destroy(c);
+    assert(op_count == 6);
+    assert(strcmp(op_log[0], "hello") == 0);
+    assert(strcmp(op_log[1], "open") == 0);
+    assert(strcmp(op_log[2], "prepare") == 0);
+    assert(strcmp(op_log[3], "finalize") == 0);
+    assert(strcmp(op_log[4], "close") == 0);
+    assert(strcmp(op_log[5], "logout") == 0);
 
 #if defined(FLAT_WITH_DBMAR_WASM) && FLAT_WITH_DBMAR_WASM
     /* Exercise the backend contract used by the VM, not only the raw client. */

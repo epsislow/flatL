@@ -35,7 +35,9 @@ int flat_dbmar_wasm_call(FlatDbmarWasm *client,
                          char **response_json,
                          FlatDbmarWasmError *error);
 
-/* Best-effort logout followed by local cleanup. */
+/* Best-effort teardown: finalize registered statements, close registered
+ * connections, then logout. Local memory is released even if Bridge cleanup
+ * requests fail (for example, because the transport is already unavailable). */
 void flat_dbmar_wasm_destroy(FlatDbmarWasm *client);
 void flat_dbmar_wasm_free(void *memory);
 const char *flat_dbmar_wasm_session(const FlatDbmarWasm *client);

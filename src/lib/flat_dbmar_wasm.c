@@ -144,9 +144,34 @@ int flat_dbmar_wasm_call(FlatDbmarWasm *c, const char *operation_json,
 void flat_dbmar_wasm_destroy(FlatDbmarWasm *c) {
     char body[96]; char *reply = NULL; FlatDbmarWasmError ignored;
     if (!c) return;
+
+    /* A session cannot be released while it owns remote resources. Drain
+     * statements first, then connections, and only then send logout. This is
+     * best-effort: continue local teardown even if the Bridge is unreachable. */
+    while (c->handle_count) {
+        size_t i;
+        uint32_t local = 0;
+        FlatDbmarWasmHandleKind kind = FLAT_DBMAR_WASM_HANDLE_CONNECTION;
+        for (i = 0; i < c->handle_count; ++i) {
+            if (c->handles[i].kind == FLAT_DBMAR_WASM_HANDLE_STATEMENT) {
+                local = c->handles[i].local_id;
+                kind = FLAT_DBMAR_WASM_HANDLE_STATEMENT;
+                break;
+            }
+        }
+        if (!local) local = c->handles[0].local_id;
+        if (kind == FLAT_DBMAR_WASM_HANDLE_STATEMENT) {
+            if (flat_dbmar_wasm_finalize(c, local, &ignored) != 0)
+                (void)flat_dbmar_wasm_handle_remove(c, local, kind, &ignored);
+        } else {
+            if (flat_dbmar_wasm_close(c, local, &ignored) != 0)
+                (void)flat_dbmar_wasm_handle_remove(c, local, kind, &ignored);
+        }
+    }
     if (c->logged_in) {
         snprintf(body, sizeof body, "{\"op\":\"logout\",\"session\":\"%s\"}", c->session);
         (void)perform(c, body, &reply, &ignored); free(reply);
+        c->logged_in = 0;
     }
     free(c->url); free(c->token); free(c);
 }
