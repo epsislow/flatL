@@ -17,3 +17,27 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+# CMake generated files
+utilities/CMakeFiles/
+utilities/CMakeCache.txt
+utilities/cmake_install.cmake
+utilities/Makefile
+utilities/Testing/
+
+# Compiled objects and dependency files
+*.o
+*.o.d
+
+# CMake - generated directories and files (any depth)
+**/CMakeFiles/
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/CTestTestfile.cmake
+**/DependInfo.cmake
+**/progress.marks
+
+# CMake-generated compiler artifacts
+*.o
+*.o.d
+*.a
+
