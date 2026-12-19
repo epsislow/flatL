@@ -107,8 +107,21 @@ static int create_session(char out[33]) {
     }
     pthread_mutex_unlock(&g_ownership_mutex); return -1;
 }
-static int owner_add(BridgeOwnedId *items, size_t count, uint64_t id, uint64_t parent_id, unsigned owner) {
-    size_t i; pthread_mutex_lock(&g_ownership_mutex);
+static int owner_add(BridgeOwnedId *items, size_t count, uint64_t id, uint64_t parent_id,
+                     unsigned owner, const char *owner_id) {
+    size_t i;
+    int valid;
+    pthread_mutex_lock(&g_ownership_mutex);
+    /*
+     * Revalidate the capability while registering the resource. In particular,
+     * an open request may have passed session_slot() just before a concurrent
+     * logout released and reused that slot. Never attach the new resource to
+     * the replacement session.
+     */
+    valid = owner < BRIDGE_MAX_SESSIONS && g_sessions[owner].active &&
+            owner_id && strlen(owner_id) == 32 &&
+            secure_equal(g_sessions[owner].id, owner_id, 32);
+    if (!valid) { pthread_mutex_unlock(&g_ownership_mutex); return -1; }
     for (i = 0; i < count; ++i) if (!items[i].active) {
         items[i].id = id; items[i].parent_id = parent_id; items[i].session_slot = owner; items[i].active = 1;
         pthread_mutex_unlock(&g_ownership_mutex); return 0;
@@ -325,7 +338,7 @@ static void handle_client(int fd, const char *token) {
             if (json_string(body, "dsn", value, sizeof(value)) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dsn\"}"); return; }
             rc = flat_dbmar_manager_open(&g_manager, value, &id, err, sizeof(err));
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-open-failed", err); return; }
-            if (owner_add(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, 0, owner) != 0) {
+            if (owner_add(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, 0, owner, session) != 0) {
                 (void)flat_dbmar_manager_close(&g_manager, id, err, sizeof(err));
                 reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"connection-owner-capacity\"}"); return;
             }
@@ -353,7 +366,7 @@ static void handle_client(int fd, const char *token) {
             if (!(owner_status(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, id, owner) == 1)) { reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"not-owner\"}"); return; }
             rc = flat_dbmar_manager_prepare(&g_manager, id, value, &sid, err, sizeof(err));
             if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-prepare-failed", err); return; }
-            if (owner_add(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, id, owner) != 0) {
+            if (owner_add(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, sid, id, owner, session) != 0) {
                 (void)flat_dbmar_manager_finalize(&g_manager, sid, err, sizeof(err));
                 reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"statement-owner-capacity\"}"); return;
             }

@@ -249,3 +249,18 @@ Ownership checks now distinguish a live resource owned by another session
 The live test keeps its second connection open until the cross-session
 ownership assertions have run, so those checks exercise a real foreign-owned
 connection and statement rather than an already-closed ID.
+
+## Stage1075 – session lifecycle and registration revalidation
+
+Session logout returns HTTP 409 while the session still owns a live connection
+or statement; the session remains usable and can close its resources before
+retrying logout. After successful logout, the released 128-bit capability is
+rejected even after a later `hello` allocates a session.
+
+Resource registration now revalidates the original session capability while
+holding the ownership mutex. This closes the open/logout race where an `open`
+request could resolve a session slot, pause while another request logged that
+session out, and then accidentally register its new connection against a
+replacement session that reused the slot. If revalidation fails, the newly
+opened manager connection is closed and the request returns the existing
+capacity-style failure rather than transferring ownership.

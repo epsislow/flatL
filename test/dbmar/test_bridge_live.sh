@@ -33,7 +33,7 @@ request() {
     }
   RESPONSE=$(cat "$BODY_FILE"); rm -f "$BODY_FILE"
   case "$EXPECTED_STATUS:$HTTP_CODE" in
-    2xx:2[0-9][0-9]|400:400|403:403) printf '%s' "$RESPONSE" ;;
+    2xx:2[0-9][0-9]|400:400|403:403|409:409) printf '%s' "$RESPONSE" ;;
     *) printf 'unexpected HTTP %s (expected %s): %s\n' "$HTTP_CODE" "$EXPECTED_STATUS" "$RESPONSE" >&2; return 1 ;;
   esac
 }
@@ -107,7 +107,17 @@ CROSS_STMT=$(printf '%s' "$CROSS_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".
 CROSS_STEP=$(request "{\"op\":\"step\",\"session\":\"$SESSION_B\",\"stmtid\":$CROSS_STMT}" 403)
 printf '%s' "$CROSS_STEP" | grep -q 'not-owner'
 post "{\"op\":\"finalize\",\"stmtid\":$CROSS_STMT}" | grep -q '\"ok\":true'
+# Logout must not invalidate a session that still owns a live connection.
+BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
+printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'
 post "{\"op\":\"close\",\"dbid\":$DB_B}" | grep -q '\"ok\":true'
 post "{\"op\":\"logout\"}" | grep -q '\"ok\":true'
+# A released capability must remain invalid after another session is created.
+HELLO_C=$(request '{"op":"hello"}')
+SESSION_C=$(printf '%s' "$HELLO_C" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\)".*/\1/p')
+[ "${#SESSION_C}" -eq 32 ] || { echo "third hello failed: $HELLO_C" >&2; exit 1; }
+STALE=$(request "{\"op\":\"logout\",\"session\":\"$SESSION\"}" 403)
+printf '%s' "$STALE" | grep -q 'invalid-session'
 request "{\"op\":\"logout\",\"session\":\"$SESSION_B\"}" | grep -q '\"ok\":true'
+request "{\"op\":\"logout\",\"session\":\"$SESSION_C\"}" | grep -q '\"ok\":true'
 echo 'dbmar bridge live protocol: OK'
