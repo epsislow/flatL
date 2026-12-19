@@ -109,3 +109,68 @@ session variables, prepares and steps a query on each connection, checks that
 IDs from one manager are rejected by another manager, and verifies statement
 invalidation after finalize/connection close. It uses the real Connector/C
 runtime and must only be pointed at a disposable test database.
+
+## DBMAR HTTP bridge transport foundation (Stage1070)
+
+The first bridge increment adds a small C11/POSIX HTTP listener smoke target:
+
+```sh
+make test-dbmar-bridge-transport
+```
+
+The listener binds explicitly to `127.0.0.1` (never `0.0.0.0`), defaults to
+port `8765`, and requires `FLAT_DBMAR_BRIDGE_TOKEN` at startup. `GET /health`
+is a loopback health probe. Other paths currently demonstrate the bearer-token
+boundary: unauthenticated requests receive `401`; authenticated but unimplemented
+paths receive `404`. The server closes each HTTP connection after one request.
+
+This is deliberately a transport foundation, not yet a usable DBMAR remote
+backend: it does not parse JSON requests, open database connections, dispatch
+manager operations, or expose admin endpoints. Those protocol handlers are
+subsequent increments. The bearer token is separate from the MariaDB/MySQL DSN
+credentials. Do not expose this listener beyond loopback or treat CORS as auth.
+
+## DBMAR HTTP bridge protocol v1 (Stage1071)
+
+The authenticated listener now accepts `POST /v1` with a JSON request body.
+The supported operations in this increment are:
+
+```json
+{"op":"open","dsn":"mariadb://user:pass@127.0.0.1:3306/database"}
+{"op":"exec","dbid":"<id returned by open>","sql":"CREATE TABLE ..."}
+{"op":"close","dbid":"<id returned by open>"}
+```
+
+`open` returns a generation-safe manager ID as a decimal JSON string. The
+connection remains open in the server's `FlatDbmarManager`; `exec` and `close`
+operate on that exact ID. IDs are not credentials: every request still requires
+the bridge Bearer token. The manager serializes operations and rejects stale or
+foreign IDs. SQL is executed by the existing DBMAR runtime, not by a second SQL
+implementation. No retry is performed after a request failure.
+
+Build and run the transport/authentication smoke test:
+
+```sh
+make test-dbmar-bridge-transport dbmar=1 dbmar_compile=0
+```
+
+For live DBMAR validation, point `FLAT_DBMAR_DSN` at a disposable test database
+and run:
+
+```sh
+make test-dbmar-bridge-live dbmar=1 dbmar_compile=0
+```
+
+The live test opens one persistent connection, creates and inserts into a
+connection-local temporary table, closes the ID, and verifies that a second
+close is rejected. This increment intentionally does not implement SELECT row
+streaming, prepared statements, per-client ownership, or admin endpoints.
+
+The bridge executable is force-rebuilt by the Makefile target on each test
+invocation. This avoids accidentally reusing a stale `bin/dbmar_bridge_server`
+left by an earlier stage when an archive is extracted over an existing working
+tree and file timestamps make the old binary appear newer than its sources.
+The live test also waits for the child process's own listener-ready log line
+before sending protocol requests, and fails with the server log if bind/startup
+fails. This prevents a different process already occupying the test port from
+being mistaken for the server under test.

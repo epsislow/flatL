@@ -237,3 +237,21 @@ Archive 707 adds HTTP to the Core Shutdown Coordinator. Native HTTP transfers
 observe task cancellation through the existing libcurl progress callback; the
 WASM participant aborts active browser Fetch requests. See
 `plans/159_RUNTIME_HTTP_SHUTDOWN_PARTICIPANT.md`.
+
+### DBMAR HTTP bridge (Stage1070 foundation)
+
+Stage1070 introduces a standalone C11/POSIX loopback HTTP transport smoke server
+and `make test-dbmar-bridge-transport`. It binds only to `127.0.0.1`, requires
+`FLAT_DBMAR_BRIDGE_TOKEN`, provides a local `/health` probe, and checks the
+bearer-token boundary for non-health paths. This increment is intentionally only
+the transport/authentication foundation: JSON protocol dispatch, DBMAR manager
+operations, connection ownership, and admin APIs are not implemented yet.
+See `test/dbmar/README.md` for details.
+
+### DBMAR HTTP bridge protocol v1 (Stage1071)
+
+The authenticated loopback bridge now supports `POST /v1` JSON operations
+`open`, `exec`, and `close`, routed through the existing generation-safe
+`FlatDbmarManager`. See `test/dbmar/README.md` for the request shapes and live
+integration-test instructions. Prepared statements, row streaming, client
+ownership, and admin endpoints remain future work.

@@ -3410,3 +3410,23 @@ bench-dblm-get-callback-runtime-suite: bin/dblm_get_runtime_callback_bench
 # Full callback investigation: standalone microbenchmarks plus runtime-integrated A/B variants.
 .PHONY: bench-dblm-get-callback-suite-all
 bench-dblm-get-callback-suite-all: bench-dblm-get-callback-suite
+
+# Stage1071: DBMAR protocol-v1 open/close/exec over the authenticated loopback listener.
+.PHONY: test-dbmar-bridge-transport test-dbmar-bridge-live FORCE_DBMAR_BRIDGE
+FORCE_DBMAR_BRIDGE:
+$(BINDIR)/dbmar_bridge_server$(EXEEXT): FORCE_DBMAR_BRIDGE test/dbmar/bridge_server.c src/lib/flat_dbmar_manager.c src/lib/flat_dbmar_runtime.c | $(BINDIR)
+	@if [ "$(dbmar)" != "1" ]; then echo 'DBMAR bridge requires dbmar=1' >&2; exit 2; fi
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DBMAR_CFLAGS) -Iinclude -O2 -pthread -ffunction-sections -fdata-sections \
+		test/dbmar/bridge_server.c src/lib/flat_dbmar_manager.c src/lib/flat_dbmar_runtime.c \
+		-Wl,--gc-sections $(LDFLAGS) $(DBMAR_LIBS) -o $@
+
+test-dbmar-bridge-transport: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
+	@$(call announce,test-dbmar-bridge-transport: loopback bind + HTTP auth boundary)
+	sh test/dbmar/test_bridge_transport.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
+	@$(call done_msg,test-dbmar-bridge-transport)
+
+test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
+	@if [ -z "$(FLAT_DBMAR_DSN)" ]; then echo 'set FLAT_DBMAR_DSN to a test database DSN' >&2; exit 2; fi
+	@$(call announce,test-dbmar-bridge-live: protocol v1 open/exec/close)
+	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
+	@$(call done_msg,test-dbmar-bridge-live)
