@@ -260,6 +260,19 @@ static int json_int(const char *json, const char *key, int *out) {
     *out = (int)v; return 0;
 }
 
+/* DBMAR column indexes are zero-based; bind indexes remain one-based. */
+static int json_column_index(const char *json, const char *key, int *out) {
+    char needle[80]; const char *p; char *end; long v;
+    if (snprintf(needle, sizeof(needle), "\"%s\"", key) >= (int)sizeof(needle)) return -1;
+    p = strstr(json, needle); if (!p) return -1; p += strlen(needle);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p++ != ':') return -1;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    errno = 0; v = strtol(p, &end, 10);
+    if (errno || end == p || v < 0 || v > 255) return -1;
+    *out = (int)v; return 0;
+}
+
 /* Copy one JSON value (string, scalar, array, or object) without reparsing its contents. */
 static int json_raw_value(const char *json, const char *key, char *out, size_t cap) {
     char needle[80]; const char *p, *start; size_t n; int quoted = 0, escaped = 0, depth = 0;
@@ -785,7 +798,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             FlatCollectionPool *coll = flat_coll_create(); FlatValue result; char json[BRIDGE_MAX_BODY + 1];
             if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 ||
                 ((strcmp(op, "column") == 0 || strcmp(op, "columnName") == 0) &&
-                 json_int(body, "index", &index) != 0)) {
+                 json_column_index(body, "index", &index) != 0)) {
                 if (pool) flat_pool_destroy(pool);
                 if (coll) flat_coll_destroy(coll);
                 reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-statement-request\"}"); return;
@@ -801,7 +814,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             else if (strcmp(op, "row") == 0) rc = flat_dbmar_manager_row(&g_manager, sid, coll, pool, &result, err, sizeof(err));
             else rc = flat_dbmar_manager_row_obj(&g_manager, sid, coll, pool, &result, err, sizeof(err));
             if (rc == 0 && strcmp(op, "columnCount") == 0) snprintf(json, sizeof(json), "{\"ok\":true,\"value\":%d}", count);
-            else if (rc == 0 && flat_json_stringify(&result, pool, NULL, json, sizeof(json)) == 0) {
+            else if (rc == 0 && flat_json_stringify(&result, pool, coll, json, sizeof(json)) == 0) {
                 size_t value_len = strlen(json);
                 static const char prefix[] = "{\"ok\":true,\"value\":";
                 if (sizeof(prefix) - 1 + value_len + 1 >= sizeof(json)) rc = -1;
