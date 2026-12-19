@@ -16,7 +16,6 @@
 #define BRIDGE_MAX_HEADER 8192u
 #define BRIDGE_MAX_BODY 65536u
 #define BRIDGE_DEFAULT_PORT 8765u
-#define BRIDGE_MAX_BODY 65536u
 
 static FlatDbmarManager g_manager;
 
@@ -93,6 +92,47 @@ static int json_string(const char *json, const char *key, char *out, size_t cap)
     out[n] = '\0'; return 0;
 }
 
+static int json_int(const char *json, const char *key, int *out) {
+    char needle[80]; const char *p; char *end; long v;
+    if (snprintf(needle, sizeof(needle), "\"%s\"", key) >= (int)sizeof(needle)) return -1;
+    p = strstr(json, needle); if (!p) return -1; p += strlen(needle);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p++ != ':') return -1;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    errno = 0; v = strtol(p, &end, 10);
+    if (errno || end == p || v < 1 || v > 256) return -1;
+    *out = (int)v; return 0;
+}
+
+/* Copy one JSON value (string, scalar, array, or object) without reparsing its contents. */
+static int json_raw_value(const char *json, const char *key, char *out, size_t cap) {
+    char needle[80]; const char *p, *start; size_t n; int quoted = 0, escaped = 0, depth = 0;
+    if (snprintf(needle, sizeof(needle), "\"%s\"", key) >= (int)sizeof(needle)) return -1;
+    p = strstr(json, needle); if (!p) return -1; p += strlen(needle);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p++ != ':') return -1;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    start = p;
+    if (*p == '"') {
+        ++p;
+        while (*p) { if (escaped) escaped = 0; else if (*p == '\\') escaped = 1; else if (*p == '"') { ++p; break; } ++p; }
+        if (p[-1] != '"') return -1;
+    } else if (*p == '{' || *p == '[') {
+        char close = *p == '{' ? '}' : ']';
+        do { if (*p == '"' && !escaped) quoted = !quoted;
+             if (!quoted) { if (*p == '{' || *p == '[') ++depth; else if (*p == '}' || *p == ']') --depth; }
+             if (*p == '\\' && quoted && !escaped) escaped = 1; else escaped = 0;
+             ++p;
+        } while (*p && depth > 0);
+        (void)close;
+        if (depth != 0) return -1;
+    } else {
+        while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\r' && *p != '\n' && *p != '\t') ++p;
+    }
+    n = (size_t)(p - start); if (!n || n + 1 > cap) return -1;
+    memcpy(out, start, n); out[n] = '\0'; return 0;
+}
+
 static int json_u64(const char *json, const char *key, uint64_t *out) {
     char needle[80]; const char *p; char *end; unsigned long long v;
     if (snprintf(needle, sizeof(needle), "\"%s\"", key) >= (int)sizeof(needle)) return -1;
@@ -106,6 +146,37 @@ static int json_u64(const char *json, const char *key, uint64_t *out) {
 }
 
 static void reply_json(int fd, int status, const char *reason, const char *body) {
+    reply(fd, status, reason, body);
+}
+
+static void reply_error_detail(int fd, int status, const char *reason,
+                               const char *code, const char *detail) {
+    char body[3072];
+    size_t used = 0;
+    int n = snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\",\"detail\":\"", code);
+    const unsigned char *p = (const unsigned char *)(detail ? detail : "");
+    if (n < 0 || (size_t)n >= sizeof(body)) return;
+    used = (size_t)n;
+    while (*p && used + 8 < sizeof(body)) {
+        unsigned char c = *p++;
+        if (c == '"' || c == '\\') {
+            body[used++] = '\\'; body[used++] = (char)c;
+        } else if (c == '\n') {
+            body[used++] = '\\'; body[used++] = 'n';
+        } else if (c == '\r') {
+            body[used++] = '\\'; body[used++] = 'r';
+        } else if (c == '\t') {
+            body[used++] = '\\'; body[used++] = 't';
+        } else if (c < 0x20) {
+            int k = snprintf(body + used, sizeof(body) - used, "\\u%04x", (unsigned)c);
+            if (k < 0 || (size_t)k >= sizeof(body) - used) break;
+            used += (size_t)k;
+        } else {
+            body[used++] = (char)c;
+        }
+    }
+    if (used + 3 >= sizeof(body)) return;
+    body[used++] = '"'; body[used++] = '}'; body[used] = '\0';
     reply(fd, status, reason, body);
 }
 
@@ -155,19 +226,64 @@ static void handle_client(int fd, const char *token) {
         if (strcmp(op, "open") == 0) {
             if (json_string(body, "dsn", value, sizeof(value)) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dsn\"}"); return; }
             rc = flat_dbmar_manager_open(&g_manager, value, &id, err, sizeof(err));
-            if (rc != 0) { snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"dbmar-open-failed\"}"); reply_json(fd, 400, "Bad Request", out); return; }
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-open-failed", err); return; }
             snprintf(out, sizeof(out), "{\"ok\":true,\"dbid\":\"%" PRIu64 "\"}", id); reply_json(fd, 200, "OK", out); return;
         }
         if (strcmp(op, "close") == 0) {
             if (json_u64(body, "dbid", &id) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dbid\"}"); return; }
             rc = flat_dbmar_manager_close(&g_manager, id, err, sizeof(err));
-            if (rc != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"dbmar-close-failed\"}"); return; }
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-close-failed", err); return; }
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         if (strcmp(op, "exec") == 0) {
             if (json_u64(body, "dbid", &id) != 0 || json_string(body, "sql", value, sizeof(value)) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dbid-or-sql\"}"); return; }
             rc = flat_dbmar_manager_exec(&g_manager, id, value, err, sizeof(err));
-            if (rc != 0) { snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"dbmar-exec-failed\"}"); reply_json(fd, 400, "Bad Request", out); return; }
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-exec-failed", err); return; }
+            reply(fd, 200, "OK", "{\"ok\":true}"); return;
+        }
+        if (strcmp(op, "prepare") == 0) {
+            uint64_t sid = 0;
+            if (json_u64(body, "dbid", &id) != 0 || json_string(body, "sql", value, sizeof(value)) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-dbid-or-sql\"}"); return; }
+            rc = flat_dbmar_manager_prepare(&g_manager, id, value, &sid, err, sizeof(err));
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-prepare-failed", err); return; }
+            snprintf(out, sizeof(out), "{\"ok\":true,\"stmtid\":\"%" PRIu64 "\"}", sid); reply(fd, 200, "OK", out); return;
+        }
+        if (strcmp(op, "bind") == 0) {
+            uint64_t sid; int index; char raw[BRIDGE_MAX_BODY + 1];
+            FlatStringPool *pool = flat_pool_create(); FlatCollectionPool *coll = flat_coll_create(); FlatValue v;
+            if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 || json_int(body, "index", &index) != 0 || json_raw_value(body, "value", raw, sizeof(raw)) != 0 || flat_json_parse(raw, &v, pool, coll) != 0) {
+                if (pool) flat_pool_destroy(pool);
+                if (coll) flat_coll_destroy(coll);
+                reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-bind-request\"}"); return;
+            }
+            rc = flat_dbmar_manager_bind(&g_manager, sid, index, &v, pool, err, sizeof(err));
+            flat_pool_destroy(pool); flat_coll_destroy(coll);
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-bind-failed", err); return; }
+            reply(fd, 200, "OK", "{\"ok\":true}"); return;
+        }
+        if (strcmp(op, "step") == 0) {
+            uint64_t sid; int has_row = 0, count = 0, i; size_t used_out = 0;
+            char response[BRIDGE_MAX_BODY + 1]; FlatStringPool *pool = flat_pool_create();
+            if (!pool || json_u64(body, "stmtid", &sid) != 0) { if (pool) flat_pool_destroy(pool); reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-stmtid\"}"); return; }
+            rc = flat_dbmar_manager_step(&g_manager, sid, &has_row, err, sizeof(err));
+            if (rc == 0 && has_row) rc = flat_dbmar_manager_column_count(&g_manager, sid, &count, err, sizeof(err));
+            if (rc != 0) { flat_pool_destroy(pool); reply_error_detail(fd, 400, "Bad Request", "dbmar-step-failed", err); return; }
+            used_out = (size_t)snprintf(response, sizeof(response), "{\"ok\":true,\"hasRow\":%s,\"columns\":[", has_row ? "true" : "false");
+            for (i = 0; has_row && i < count; ++i) {
+                FlatValue col; char json_col[8192];
+                if (flat_dbmar_manager_column(&g_manager, sid, i, &col, pool, err, sizeof(err)) != 0 || flat_json_stringify(&col, pool, NULL, json_col, sizeof(json_col)) != 0) { rc = -1; break; }
+                if (i) response[used_out++] = ',';
+                { size_t len = strlen(json_col); if (used_out + len + 4 >= sizeof(response)) { rc = -1; break; } memcpy(response + used_out, json_col, len); used_out += len; }
+            }
+            flat_pool_destroy(pool);
+            if (rc != 0 || used_out + 3 >= sizeof(response)) { reply(fd, 500, "Internal Server Error", "{\"ok\":false,\"error\":\"row-serialization-failed\"}"); return; }
+            response[used_out++] = ']'; response[used_out++] = '}'; response[used_out] = '\0'; reply(fd, 200, "OK", response); return;
+        }
+        if (strcmp(op, "finalize") == 0) {
+            uint64_t sid;
+            if (json_u64(body, "stmtid", &sid) != 0) { reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"missing-stmtid\"}"); return; }
+            rc = flat_dbmar_manager_finalize(&g_manager, sid, err, sizeof(err));
+            if (rc != 0) { reply_error_detail(fd, 400, "Bad Request", "dbmar-finalize-failed", err); return; }
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"unknown-operation\"}");

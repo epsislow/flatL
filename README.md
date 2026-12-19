@@ -255,3 +255,19 @@ The authenticated loopback bridge now supports `POST /v1` JSON operations
 `FlatDbmarManager`. See `test/dbmar/README.md` for the request shapes and live
 integration-test instructions. Prepared statements, row streaming, client
 ownership, and admin endpoints remain future work.
+
+Stage1071 Rev3 improves DBMAR bridge diagnostics: manager errors are returned
+in an escaped JSON `detail` field, and the live test prints HTTP status and
+response body for failed requests. The live MariaDB test remains the required
+validation for protocol-v1 `open`/`exec`/`close`.
+
+
+### DBMAR HTTP bridge prepared statements (Stage1072)
+
+The authenticated loopback bridge supports `prepare`, `bind`, `step`, and
+`finalize`, alongside the Stage1071 `open`/`exec`/`close` operations. Statement
+IDs are generation-safe and connection-owned through `FlatDbmarManager`. The
+initial wire contract binds JSON scalar values at 1-based parameter indexes and
+returns each fetched row as a JSON `columns` array. Use the existing
+`make test-dbmar-bridge-live dbmar=1 dbmar_compile=...` target against a
+disposable test database to validate the full lifecycle.

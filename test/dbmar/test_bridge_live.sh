@@ -23,13 +23,38 @@ until grep -q "DBMAR bridge listening on 127.0.0.1:$PORT " "$LOG" 2>/dev/null; d
   sleep 0.1
 done
 curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null
-OPEN=$(curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
+request() {
+  REQUEST_BODY=$1
+  EXPECTED_STATUS=${2:-2xx}
+  BODY_FILE=${TMPDIR:-/tmp}/flat-dbmar-bridge-response-$$
+  HTTP_CODE=$(curl -sS -o "$BODY_FILE" -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/v1" \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "$REQUEST_BODY") || {
+      cat "$BODY_FILE" 2>/dev/null || true; rm -f "$BODY_FILE"; return 1;
+    }
+  RESPONSE=$(cat "$BODY_FILE"); rm -f "$BODY_FILE"
+  case "$EXPECTED_STATUS:$HTTP_CODE" in
+    2xx:2[0-9][0-9]|400:400) printf '%s' "$RESPONSE" ;;
+    *) printf 'unexpected HTTP %s (expected %s): %s\n' "$HTTP_CODE" "$EXPECTED_STATUS" "$RESPONSE" >&2; return 1 ;;
+  esac
+}
+OPEN=$(request "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
 DBID=$(printf '%s' "$OPEN" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$DBID" ] || { echo "open failed: $OPEN"; exit 1; }
-post() { curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "$1"; }
+post() { request "$1"; }
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"CREATE TEMPORARY TABLE bridge_stage1071 (v INT NOT NULL)\"}" | grep -q '"ok":true'
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) VALUES (7)\"}" | grep -q '"ok":true'
+PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
+STMTID=$(printf '%s' "$PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$STMTID" ] || { echo "prepare failed: $PREP"; exit 1; }
+post "{\"op\":\"bind\",\"stmtid\":$STMTID,\"index\":1,\"value\":42}" | grep -q '"ok":true' 
+ROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
+printf '%s' "$ROW" | grep -q '"hasRow":true' 
+printf '%s' "$ROW" | grep -q '"columns":\[42\]' 
+EOFROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
+printf '%s' "$EOFROW" | grep -q '"hasRow":false' 
+post "{\"op\":\"finalize\",\"stmtid\":$STMTID}" | grep -q '"ok":true' 
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
-CLOSED=$(post "{\"op\":\"close\",\"dbid\":$DBID}" || true)
-printf '%s' "$CLOSED" | grep -q 'dbmar-close-failed'
+CLOSED=$(request "{\"op\":\"close\",\"dbid\":$DBID}" 400)
+printf '%s' "$CLOSED" | grep -q '"error":"dbmar-close-failed"'
+printf '%s' "$CLOSED" | grep -q '"detail":"dbmar.invalid-handle"'
 echo 'dbmar bridge live protocol: OK'

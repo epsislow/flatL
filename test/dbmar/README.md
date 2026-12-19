@@ -174,3 +174,37 @@ The live test also waits for the child process's own listener-ready log line
 before sending protocol requests, and fails with the server log if bind/startup
 fails. This prevents a different process already occupying the test port from
 being mistaken for the server under test.
+
+### Stage1071 Rev3 diagnostics
+
+When the bridge rejects a DBMAR manager operation, the JSON response now
+includes an escaped `detail` field containing the manager's diagnostic text.
+The live test captures non-2xx response bodies and prints the HTTP status plus
+JSON body, rather than allowing `curl -f` to hide the useful server response.
+This is diagnostic output for the loopback development bridge; do not expose
+sensitive DSN credentials in diagnostic strings or logs.
+
+### Stage1071 Rev4 – expected invalid-handle response
+
+The live protocol test now distinguishes successful requests from the deliberate
+negative lifecycle check. The first `close` must return HTTP 200; the second
+`close` for the same `dbid` must return HTTP 400 with
+`error=dbmar-close-failed` and `detail=dbmar.invalid-handle`. The test helper
+accepts only the explicitly requested status for that request, so unexpected
+HTTP errors remain failures and the response body remains visible.
+
+
+## Prepared statements over the HTTP bridge (Stage1072)
+
+Protocol v1 supports `prepare`, `bind`, `step`, and `finalize` in addition to
+`open`, `exec`, and `close`. A prepared statement is owned by the connection
+identified at prepare time. The manager validates the generation-safe statement
+ID and serializes each operation. `bind` accepts JSON scalar values (`null`,
+boolean, number, or string) at a 1-based parameter index. `step` returns
+`hasRow` and a `columns` array for the current row; a subsequent call reports
+`hasRow:false` at end of results. `finalize` releases the statement. Closing its
+connection also invalidates any remaining statements.
+
+The live test exercises `SELECT ?`, binds integer `42`, verifies one returned
+row and end-of-results, then finalizes the statement before closing the
+connection. Complex JSON values are not supported as SQL bind parameters.
