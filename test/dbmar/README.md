@@ -273,4 +273,20 @@ The loopback bridge exposes three bearer-authenticated read-only endpoints:
 - `GET /admin/connections`: active connection IDs and the number of active statements owned by each connection.
 - `GET /admin/stats`: aggregate session, connection, and statement counts.
 
-These endpoints require the same `Authorization: Bearer ...` bridge token as `/v1`. They do not expose DSNs, passwords, session capabilities, or SQL text, and they do not mutate connections or transactions. `/health` remains a minimal unauthenticated liveness endpoint.
+These endpoints require a separate `Authorization: Bearer ...` token configured with `FLAT_DBMAR_BRIDGE_ADMIN_TOKEN`; the `/v1` client token is not accepted. They do not expose DSNs, passwords, session capabilities, or SQL text, and they do not mutate connections or transactions. `/health` remains a minimal unauthenticated liveness endpoint.
+
+### Stage1077 – separate admin authentication and connection close
+
+Set `FLAT_DBMAR_BRIDGE_ADMIN_TOKEN` to a secret distinct from
+`FLAT_DBMAR_BRIDGE_TOKEN`. All `/admin/*` routes require this admin token;
+normal client credentials are rejected. If no admin token is configured, the
+admin API responds with `503` and remains unavailable.
+
+
+The admin API also supports `POST /admin/connections/{dbid}/close`. This
+operation closes the selected manager connection regardless of its owning
+client session, then removes the bridge's connection and child-statement
+ownership records. The owning session remains active and can log out once its
+other resources have been released. The operation returns `404` when the
+manager no longer recognizes the connection ID. It does not accept a DSN,
+SQL statement, or client session capability.

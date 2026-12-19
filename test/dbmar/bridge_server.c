@@ -35,7 +35,7 @@ static BridgeSession g_sessions[BRIDGE_MAX_SESSIONS];
 static BridgeOwnedId g_owned_connections[BRIDGE_MAX_OWNED_CONNECTIONS];
 static BridgeOwnedId g_owned_statements[BRIDGE_MAX_OWNED_STATEMENTS];
 static pthread_mutex_t g_ownership_mutex = PTHREAD_MUTEX_INITIALIZER;
-typedef struct BridgeClient { int fd; const char *token; } BridgeClient;
+typedef struct BridgeClient { int fd; const char *token; const char *admin_token; } BridgeClient;
 static void on_signal(int sig) { (void)sig; g_stop = 1; if (g_server_fd >= 0) close(g_server_fd); }
 
 static int send_all(int fd, const char *p, size_t n) {
@@ -307,7 +307,52 @@ static void admin_connections(int fd) {
     reply(fd, 200, "OK", response);
 }
 
-static void handle_client(int fd, const char *token) {
+static void admin_remove_connection(uint64_t id) {
+    size_t i;
+    pthread_mutex_lock(&g_ownership_mutex);
+    for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i)
+        if (g_owned_connections[i].active && g_owned_connections[i].id == id) {
+            g_owned_connections[i].active = 0;
+            break;
+        }
+    for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i)
+        if (g_owned_statements[i].active && g_owned_statements[i].parent_id == id)
+            g_owned_statements[i].active = 0;
+    pthread_mutex_unlock(&g_ownership_mutex);
+}
+
+static void admin_close_connection(int fd, const char *path) {
+    const char prefix[] = "/admin/connections/";
+    const char suffix[] = "/close";
+    const char *p = path + sizeof(prefix) - 1;
+    char number[32], err[512] = {0};
+    size_t n;
+    char *end = NULL;
+    unsigned long long parsed;
+    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0) {
+        reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"not-found\"}"); return;
+    }
+    n = strlen(p);
+    if (n <= sizeof(suffix) - 1 || strcmp(p + n - (sizeof(suffix) - 1), suffix) != 0) {
+        reply(fd, 404, "Not Found", "{\"ok\":false,\"error\":\"not-found\"}"); return;
+    }
+    n -= sizeof(suffix) - 1;
+    if (n == 0 || n >= sizeof(number)) {
+        reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-dbid\"}"); return;
+    }
+    memcpy(number, p, n); number[n] = '\0';
+    errno = 0; parsed = strtoull(number, &end, 10);
+    if (errno || end == number || *end || parsed == 0) {
+        reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-dbid\"}"); return;
+    }
+    if (flat_dbmar_manager_close(&g_manager, (uint64_t)parsed, err, sizeof(err)) != 0) {
+        reply_error_detail(fd, 404, "Not Found", "admin-close-failed", err); return;
+    }
+    admin_remove_connection((uint64_t)parsed);
+    reply(fd, 200, "OK", "{\"ok\":true,\"closed\":true}");
+}
+
+static void handle_client(int fd, const char *token, const char *admin_token) {
     char headers[BRIDGE_MAX_HEADER + 1], body[BRIDGE_MAX_BODY + 1];
     size_t used = 0, body_len = 0; int end = 0; char method[8] = {0}, path[128] = {0};
     size_t content_len = 0; const char *cl;
@@ -322,7 +367,16 @@ static void handle_client(int fd, const char *token) {
     if (strcmp(method, "GET") == 0 && strcmp(path, "/health") == 0) {
         reply(fd, 200, "OK", "{\"service\":\"dbmar-bridge\",\"protocol\":1,\"state\":\"ready\"}"); return;
     }
-    if (!token_matches(headers, token)) { reply(fd, 401, "Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}"); return; }
+    if (strncmp(path, "/admin/", 7) == 0) {
+        if (!admin_token || !*admin_token) {
+            reply(fd, 503, "Service Unavailable", "{\"ok\":false,\"error\":\"admin-auth-not-configured\"}"); return;
+        }
+        if (!token_matches(headers, admin_token)) {
+            reply(fd, 401, "Unauthorized", "{\"ok\":false,\"error\":\"admin-unauthorized\"}"); return;
+        }
+    } else if (!token_matches(headers, token)) {
+        reply(fd, 401, "Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}"); return;
+    }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/status") == 0) {
         unsigned sessions, connections, statements; char status[256];
         admin_counts(&sessions, &connections, &statements);
@@ -330,6 +384,9 @@ static void handle_client(int fd, const char *token) {
         reply(fd, 200, "OK", status); return;
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/connections") == 0) { admin_connections(fd); return; }
+    if (strcmp(method, "POST") == 0 && strncmp(path, "/admin/connections/", 19) == 0) {
+        admin_close_connection(fd, path); return;
+    }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/admin/stats") == 0) {
         unsigned sessions, connections, statements; char stats[256];
         admin_counts(&sessions, &connections, &statements);
@@ -466,8 +523,9 @@ static void *client_worker(void *arg) {
     BridgeClient *client = (BridgeClient *)arg;
     int fd = client->fd;
     const char *token = client->token;
+    const char *admin_token = client->admin_token;
     free(client);
-    handle_client(fd, token);
+    handle_client(fd, token, admin_token);
     close(fd);
     pthread_mutex_lock(&g_clients_mutex);
     if (g_active_clients) --g_active_clients;
@@ -479,10 +537,11 @@ static void *client_worker(void *arg) {
 int main(int argc, char **argv) {
     unsigned long port = BRIDGE_DEFAULT_PORT;
     const char *token = getenv("FLAT_DBMAR_BRIDGE_TOKEN");
+    const char *admin_token = getenv("FLAT_DBMAR_BRIDGE_ADMIN_TOKEN");
     int server, one = 1;
     struct sockaddr_in addr;
     if (argc > 2 || !token || !*token) {
-        fprintf(stderr, "usage: FLAT_DBMAR_BRIDGE_TOKEN=<secret> %s [port]\n", argv[0]); return 2;
+        fprintf(stderr, "usage: FLAT_DBMAR_BRIDGE_TOKEN=<secret> FLAT_DBMAR_BRIDGE_ADMIN_TOKEN=<secret> %s [port]\n", argv[0]); return 2;
     }
     if (argc == 2) { char *end = NULL; port = strtoul(argv[1], &end, 10); if (!end || *end || port < 1 || port > 65535) { fprintf(stderr, "invalid port\n"); return 2; } }
     if (flat_dbmar_manager_init(&g_manager) != 0) { fprintf(stderr, "DBMAR manager init failed\n"); return 1; }
@@ -499,7 +558,7 @@ int main(int argc, char **argv) {
         BridgeClient *ctx = (BridgeClient *)malloc(sizeof(*ctx));
         pthread_t thread;
         if (!ctx) { close(client); continue; }
-        ctx->fd = client; ctx->token = token;
+        ctx->fd = client; ctx->token = token; ctx->admin_token = admin_token;
         pthread_mutex_lock(&g_clients_mutex); ++g_active_clients; pthread_mutex_unlock(&g_clients_mutex);
         if (pthread_create(&thread, NULL, client_worker, ctx) != 0) {
             close(client); free(ctx);

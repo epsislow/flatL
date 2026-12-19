@@ -3,9 +3,10 @@ set -eu
 SERVER=${1:-./bin/dbmar_bridge_server}
 PORT=${FLAT_DBMAR_BRIDGE_TEST_PORT:-18766}
 TOKEN='stage1071-live-test-token'
+ADMIN_TOKEN='stage1077-admin-test-token'
 LOG=${TMPDIR:-/tmp}/flat-dbmar-bridge-live-$$.log
 : "${FLAT_DBMAR_DSN:?FLAT_DBMAR_DSN must point to a disposable test database}"
-FLAT_DBMAR_BRIDGE_TOKEN="$TOKEN" "$SERVER" "$PORT" >"$LOG" 2>&1 &
+FLAT_DBMAR_BRIDGE_TOKEN="$TOKEN" FLAT_DBMAR_BRIDGE_ADMIN_TOKEN="$ADMIN_TOKEN" "$SERVER" "$PORT" >"$LOG" 2>&1 &
 PID=$!
 cleanup() { kill -TERM "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; rm -f "$LOG"; }
 trap cleanup EXIT INT TERM
@@ -107,19 +108,25 @@ CROSS_STMT=$(printf '%s' "$CROSS_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".
 CROSS_STEP=$(request "{\"op\":\"step\",\"session\":\"$SESSION_B\",\"stmtid\":$CROSS_STMT}" 403)
 printf '%s' "$CROSS_STEP" | grep -q 'not-owner'
 post "{\"op\":\"finalize\",\"stmtid\":$CROSS_STMT}" | grep -q '\"ok\":true'
+# Stage1076/1077: admin API uses a separate bearer token; client token is rejected.
+CLIENT_ADMIN_DENIED=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/status")
+[ "$CLIENT_ADMIN_DENIED" = 401 ] || { echo "client token unexpectedly accessed admin API: HTTP $CLIENT_ADMIN_DENIED" >&2; exit 1; }
 # Stage1076: authenticated admin read-only snapshots, while DB_B is still live.
-ADMIN_STATUS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/status")
+ADMIN_STATUS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
 printf '%s' "$ADMIN_STATUS" | grep -q '"activeConnections":1'
 printf '%s' "$ADMIN_STATUS" | grep -q '"activeSessions":2'
-ADMIN_CONNECTIONS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/connections")
+ADMIN_CONNECTIONS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections")
 printf '%s' "$ADMIN_CONNECTIONS" | grep -q "\"dbid\":\"$DB_B\""
 printf '%s' "$ADMIN_CONNECTIONS" | grep -q '"activeStatements":0'
-ADMIN_STATS=$(curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/admin/stats")
+ADMIN_STATS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/stats")
 printf '%s' "$ADMIN_STATS" | grep -q '"connections":1'
 # Logout must not invalidate a session that still owns a live connection.
 BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
 printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'
-post "{\"op\":\"close\",\"dbid\":$DB_B}" | grep -q '\"ok\":true'
+ADMIN_CLOSE=$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$DB_B/close")
+printf '%s' "$ADMIN_CLOSE" | grep -q '\"closed\":true'
+ADMIN_AFTER_CLOSE=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$ADMIN_AFTER_CLOSE" | grep -q '\"activeConnections\":0'
 post "{\"op\":\"logout\"}" | grep -q '\"ok\":true'
 # A released capability must remain invalid after another session is created.
 HELLO_C=$(request '{"op":"hello"}')
