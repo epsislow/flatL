@@ -730,6 +730,7 @@ typedef struct {
     struct FlatDbmarRuntime *dbmar; /* per-VM MariaDB/MySQL connection registry */
     struct FlatDblmRuntime *dblm; /* per-VM LMDB handle registry */
     FlatExternalError *external_error; /* per-VM/task external dependency error */
+    struct FlatDbmarBackend *dbmar_backend; /* backend-neutral DBMAR dispatch */
 } FlatNativeCtx;
 
 int flat_native_is_core_module(const char *mod);

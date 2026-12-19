@@ -26,6 +26,7 @@
 #endif
 #if FLAT_WITH_DBMAR
 #include "flat_dbmar_runtime.h"
+#include "flat_dbmar_backend.h"
 #endif
 #if FLAT_WITH_DBLM
 #include "flat_dblm_runtime.h"
@@ -143,6 +144,7 @@ typedef struct {
 #endif
 #if FLAT_WITH_DBMAR
     FlatDbmarRuntime dbmar;
+    FlatDbmarBackend dbmar_backend;
 #endif
 #if FLAT_WITH_DBLM
     FlatDblmRuntime dblm;
@@ -1392,8 +1394,10 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
 #endif
 #if FLAT_WITH_DBMAR
             ctx.dbmar = &st->dbmar;
+            ctx.dbmar_backend = &st->dbmar_backend;
 #else
             ctx.dbmar = NULL;
+            ctx.dbmar_backend = NULL;
 #endif
 #if FLAT_WITH_DBLM
             ctx.dblm = &st->dblm;
@@ -2622,8 +2626,10 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
 #endif
 #if FLAT_WITH_DBMAR
     ctx.dbmar = &st->dbmar;
+    ctx.dbmar_backend = &st->dbmar_backend;
 #else
     ctx.dbmar = NULL;
+    ctx.dbmar_backend = NULL;
 #endif
 #if FLAT_WITH_DBLM
     ctx.dblm = &st->dblm;
@@ -3339,6 +3345,7 @@ void *flat_vm_state_create_at_label(const FlatBytecode *bc, const FlatVmOptions 
 #endif
 #if FLAT_WITH_DBMAR
     flat_dbmar_runtime_init(&st->dbmar);
+    flat_dbmar_backend_native_init(&st->dbmar_backend, &st->dbmar);
 #endif
 #if FLAT_WITH_DBLM
     flat_dblm_runtime_init(&st->dblm);

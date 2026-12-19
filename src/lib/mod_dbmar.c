@@ -3,6 +3,7 @@
 #include "flat_native_util.h"
 #include "flat_number.h"
 #include "flat_dbmar_runtime.h"
+#include "flat_dbmar_backend.h"
 #include "flat_value.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,16 +18,16 @@ static void dbmar_capture_runtime_error(FlatNativeCtx *ctx) {
 }
 int flat_native_dbmar_open(FlatNativeCtx *ctx) {
  char arg[FGIR_MAX_LINE],path[4096]; FlatValue v; uint32_t id;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar)return dbmar_fail(ctx,"dbmar.context");
+ if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))return dbmar_fail(ctx,"dbmar.context");
  snprintf(arg,sizeof(arg),"%s",ctx->inner); { char *p=flat_native_trim(arg); if(!*p||strchr(p,','))return dbmar_fail(ctx,"dbmar.open.args"); if(flat_native_parse_expr(ctx,p,&v)!=0||flat_value_get_cstr(&v,ctx->pool,path,sizeof(path))!=0)return dbmar_fail(ctx,"dbmar.open.dsn"); }
- if(flat_dbmar_open(ctx->dbmar,path,&id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0){dbmar_capture_runtime_error(ctx);return dbmar_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbmar.open.failed");}
+ if(ctx->dbmar_backend->ops->open(ctx->dbmar_backend->state,path,&id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0){dbmar_capture_runtime_error(ctx);return dbmar_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbmar.open.failed");}
  *ctx->io_status=FLAT_IO_OK; return flat_value_set_number(ctx->out,(double)id);
 }
 int flat_native_dbmar_close(FlatNativeCtx *ctx) {
  char arg[128]; uint32_t id;
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar)return dbmar_fail(ctx,"dbmar.context");
+ if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))return dbmar_fail(ctx,"dbmar.context");
  snprintf(arg,sizeof(arg),"%s",ctx->inner); if(dbmar_handle(ctx,flat_native_trim(arg),&id)!=0)return dbmar_fail(ctx,"dbmar.close.args");
- if(flat_dbmar_close(ctx->dbmar,id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0){dbmar_capture_runtime_error(ctx);return dbmar_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbmar.close.failed");}
+ if(ctx->dbmar_backend->ops->close(ctx->dbmar_backend->state,id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0){dbmar_capture_runtime_error(ctx);return dbmar_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbmar.close.failed");}
  *ctx->io_status=FLAT_IO_OK; return flat_value_set_bool(ctx->out,1);
 }
 
@@ -58,10 +59,10 @@ static int dbmar_parse_two(FlatNativeCtx *ctx, uint32_t *db_id, char *sql, size_
 }
 int flat_native_dbmar_exec(FlatNativeCtx *ctx) {
  uint32_t db_id; char sql[8192], error[1024];
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar)return dbmar_fail(ctx,"dbmar.context");
+ if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))return dbmar_fail(ctx,"dbmar.context");
  if(dbmar_parse_two(ctx,&db_id,sql,sizeof(sql))!=0)return dbmar_fail(ctx,"dbmar.exec.args");
  error[0] = 0;
- if(flat_dbmar_exec(ctx->dbmar,db_id,sql,error,sizeof(error))!=0) {
+ if(ctx->dbmar_backend->ops->exec(ctx->dbmar_backend->state,db_id,sql,error,sizeof(error))!=0) {
    dbmar_capture_runtime_error(ctx);
    return dbmar_fail(ctx,"dbmar.exec");
  }
@@ -69,9 +70,9 @@ int flat_native_dbmar_exec(FlatNativeCtx *ctx) {
 }
 int flat_native_dbmar_prepare(FlatNativeCtx *ctx) {
  uint32_t db_id,stmt_id; char sql[8192];
- if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar)return dbmar_fail(ctx,"dbmar.context");
+ if(!ctx||!ctx->inner||!ctx->out||!ctx->io_status||!ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))return dbmar_fail(ctx,"dbmar.context");
  if(dbmar_parse_two(ctx,&db_id,sql,sizeof(sql))!=0)return dbmar_fail(ctx,"dbmar.prepare.args");
- if(flat_dbmar_prepare(ctx->dbmar,db_id,sql,&stmt_id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0) {
+ if(ctx->dbmar_backend->ops->prepare(ctx->dbmar_backend->state,db_id,sql,&stmt_id,ctx->panic_detail,sizeof(ctx->panic_detail))!=0) {
   dbmar_capture_runtime_error(ctx);
   return dbmar_fail(ctx,ctx->panic_detail[0]?ctx->panic_detail:"dbmar.prepare.failed");
  }
@@ -91,14 +92,14 @@ int flat_native_dbmar_bind(FlatNativeCtx *ctx) {
     int index;
     FlatValue value;
     int rc;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(buf, sizeof buf, "%s", ctx->inner);
     if (dbmar_split_three(buf, &a, &b, &c) || dbmar_parse_uint(ctx, a, &stmt) ||
         dbmar_parse_index(ctx, b, 1, &index) ||
         flat_native_parse_expr(ctx, c, &value) != 0)
         return dbmar_fail(ctx, "dbmar.bind.args");
-    rc = flat_dbmar_bind(ctx->dbmar, stmt, index, &value, ctx->pool,
+    rc = ctx->dbmar_backend->ops->bind(ctx->dbmar_backend->state, stmt, index, &value, ctx->pool,
                         ctx->panic_detail, sizeof ctx->panic_detail);
     flat_native_parse_rhs_release(ctx, &value);
     if (rc) {
@@ -133,7 +134,7 @@ int flat_native_dbmar_binds(FlatNativeCtx *ctx) {
     int i;
     int rc;
 
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->coll) {
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend) || !ctx->coll) {
         return dbmar_fail(ctx, "dbmar.context");
     }
     if (dbmar_parse_stmt_list(ctx, &stmt, &list_v) != 0) {
@@ -154,7 +155,7 @@ int flat_native_dbmar_binds(FlatNativeCtx *ctx) {
             flat_native_parse_rhs_release(ctx, &list_v);
             return dbmar_fail(ctx, "dbmar.binds.list");
         }
-        rc = flat_dbmar_bind(ctx->dbmar, stmt, i + 1, &elem, ctx->pool, ctx->panic_detail,
+        rc = ctx->dbmar_backend->ops->bind(ctx->dbmar_backend->state, stmt, i + 1, &elem, ctx->pool, ctx->panic_detail,
                              sizeof ctx->panic_detail);
         if (rc) {
             flat_native_parse_rhs_release(ctx, &list_v);
@@ -171,12 +172,12 @@ int flat_native_dbmar_step(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
     int row;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.step.args");
-    if (flat_dbmar_step(ctx->dbmar, stmt, &row, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->step(ctx->dbmar_backend->state, stmt, &row, ctx->panic_detail,
                        sizeof ctx->panic_detail)) {
         dbmar_capture_runtime_error(ctx);
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
@@ -189,14 +190,14 @@ int flat_native_dbmar_column(FlatNativeCtx *ctx) {
     char buf[256], a[128], b[128];
     uint32_t stmt;
     int index;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(buf, sizeof buf, "%s", ctx->inner);
     if (dbmar_split_two(buf, a, sizeof a, b, sizeof b) != 0)
         return dbmar_fail(ctx, "dbmar.column.args");
     if (dbmar_parse_uint(ctx, a, &stmt) || dbmar_parse_index(ctx, b, 0, &index))
         return dbmar_fail(ctx, "dbmar.column.args");
-    if (flat_dbmar_column(ctx->dbmar, stmt, index, ctx->out, ctx->pool,
+    if (ctx->dbmar_backend->ops->column(ctx->dbmar_backend->state, stmt, index, ctx->out, ctx->pool,
                          ctx->panic_detail, sizeof ctx->panic_detail)) {
         dbmar_capture_runtime_error(ctx);
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
@@ -208,12 +209,12 @@ int flat_native_dbmar_column(FlatNativeCtx *ctx) {
 int flat_native_dbmar_finalize(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.finalize.args");
-    if (flat_dbmar_finalize(ctx->dbmar, stmt, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->finalize(ctx->dbmar_backend->state, stmt, ctx->panic_detail,
                            sizeof ctx->panic_detail)) {
         dbmar_capture_runtime_error(ctx);
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
@@ -227,12 +228,12 @@ int flat_native_dbmar_column_count(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
     int count;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.columnCount.args");
-    if (flat_dbmar_column_count(ctx->dbmar, stmt, &count, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->column_count(ctx->dbmar_backend->state, stmt, &count, ctx->panic_detail,
                                sizeof ctx->panic_detail))
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
                                                     : "dbmar.columnCount.failed");
@@ -244,14 +245,14 @@ int flat_native_dbmar_column_name(FlatNativeCtx *ctx) {
     char buf[256], a[128], b[128];
     uint32_t stmt;
     int index;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->pool)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend) || !ctx->pool)
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(buf, sizeof buf, "%s", ctx->inner);
     if (dbmar_split_two(buf, a, sizeof a, b, sizeof b) != 0)
         return dbmar_fail(ctx, "dbmar.columnName.args");
     if (dbmar_parse_uint(ctx, a, &stmt) || dbmar_parse_index(ctx, b, 0, &index))
         return dbmar_fail(ctx, "dbmar.columnName.args");
-    if (flat_dbmar_column_name(ctx->dbmar, stmt, index, ctx->out, ctx->pool,
+    if (ctx->dbmar_backend->ops->column_name(ctx->dbmar_backend->state, stmt, index, ctx->out, ctx->pool,
                               ctx->panic_detail, sizeof ctx->panic_detail))
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
                                                    : "dbmar.columnName.failed");
@@ -262,13 +263,13 @@ int flat_native_dbmar_column_name(FlatNativeCtx *ctx) {
 int flat_native_dbmar_column_names(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->coll ||
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend) || !ctx->coll ||
         !ctx->pool)
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.columnNames.args");
-    if (flat_dbmar_column_names(ctx->dbmar, stmt, ctx->coll, ctx->pool, ctx->out,
+    if (ctx->dbmar_backend->ops->column_names(ctx->dbmar_backend->state, stmt, ctx->coll, ctx->pool, ctx->out,
                                ctx->panic_detail, sizeof ctx->panic_detail))
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
                                                    : "dbmar.columnNames.failed");
@@ -279,13 +280,13 @@ int flat_native_dbmar_column_names(FlatNativeCtx *ctx) {
 int flat_native_dbmar_row(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->coll ||
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend) || !ctx->coll ||
         !ctx->pool)
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.row.args");
-    if (flat_dbmar_row(ctx->dbmar, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->row(ctx->dbmar_backend->state, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
                       sizeof ctx->panic_detail)) {
         dbmar_capture_runtime_error(ctx);
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbmar.row.failed");
@@ -297,13 +298,13 @@ int flat_native_dbmar_row(FlatNativeCtx *ctx) {
 int flat_native_dbmar_row_obj(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t stmt;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar || !ctx->coll ||
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend) || !ctx->coll ||
         !ctx->pool)
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &stmt))
         return dbmar_fail(ctx, "dbmar.rowObj.args");
-    if (flat_dbmar_row_obj(ctx->dbmar, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->row_obj(ctx->dbmar_backend->state, stmt, ctx->coll, ctx->pool, ctx->out, ctx->panic_detail,
                           sizeof ctx->panic_detail)) {
         dbmar_capture_runtime_error(ctx);
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "dbmar.rowObj.failed");
@@ -316,12 +317,12 @@ int flat_native_dbmar_affected_rows(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t db_id;
     unsigned long long rows;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &db_id))
         return dbmar_fail(ctx, "dbmar.affectedRows.args");
-    if (flat_dbmar_affected_rows(ctx->dbmar, db_id, &rows, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->affected_rows(ctx->dbmar_backend->state, db_id, &rows, ctx->panic_detail,
                                  sizeof ctx->panic_detail))
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
                                                    : "dbmar.affectedRows.failed");
@@ -333,12 +334,12 @@ int flat_native_dbmar_last_insert_id(FlatNativeCtx *ctx) {
     char arg[128];
     uint32_t db_id;
     unsigned long long rowid;
-    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar)
+    if (!ctx || !ctx->inner || !ctx->out || !ctx->io_status || !ctx->dbmar_backend || !flat_dbmar_backend_valid(ctx->dbmar_backend))
         return dbmar_fail(ctx, "dbmar.context");
     snprintf(arg, sizeof arg, "%s", ctx->inner);
     if (dbmar_parse_uint(ctx, flat_native_trim(arg), &db_id))
         return dbmar_fail(ctx, "dbmar.lastInsertId.args");
-    if (flat_dbmar_last_insert_id(ctx->dbmar, db_id, &rowid, ctx->panic_detail,
+    if (ctx->dbmar_backend->ops->last_insert_id(ctx->dbmar_backend->state, db_id, &rowid, ctx->panic_detail,
                                   sizeof ctx->panic_detail))
         return dbmar_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail
                                                    : "dbmar.lastInsertId.failed");
