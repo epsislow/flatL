@@ -340,3 +340,25 @@ yet provide an Origin allowlist/CORS preflight support; therefore the panel
 may be blocked when FLEditor and the bridge have different origins. This is
 intentional to avoid opening the admin API to arbitrary web origins. Same-origin
 proxying or a narrowly scoped Origin allowlist is a follow-up requirement.
+
+### Bridge bind address and port (Stage1082)
+
+The listener address and port can be configured independently:
+
+```sh
+export FLAT_DBMAR_BRIDGE_BIND=127.0.0.1
+export FLAT_DBMAR_BRIDGE_PORT=8765
+```
+
+`FLAT_DBMAR_BRIDGE_BIND` accepts an IP address or a hostname resolvable by the
+operating system. The default remains `127.0.0.1`. `FLAT_DBMAR_BRIDGE_PORT`
+accepts `1` through `65535`; the default remains `8765`. The legacy positional
+`[port]` argument, when supplied, overrides `FLAT_DBMAR_BRIDGE_PORT`.
+
+For LAN access, bind to the machine's LAN address (for example
+`192.168.1.50`) or deliberately to `0.0.0.0` for all IPv4 interfaces. Binding
+to a non-loopback address exposes the HTTP listener to that network: configure
+firewall rules and keep both bearer tokens strong. The bind address is not a
+substitute for authentication. An address such as `0.0.0.0` is a server bind
+setting, not a URL that should be entered in FLEditor; use the machine's
+reachable LAN IP or hostname in the FLEditor Bridge URL.

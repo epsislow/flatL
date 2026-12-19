@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -654,22 +655,36 @@ static void *client_worker(void *arg) {
 
 int main(int argc, char **argv) {
     unsigned long port = BRIDGE_DEFAULT_PORT;
+    const char *bind_host = getenv("FLAT_DBMAR_BRIDGE_BIND");
+    const char *port_env = getenv("FLAT_DBMAR_BRIDGE_PORT");
     const char *token = getenv("FLAT_DBMAR_BRIDGE_TOKEN");
     const char *admin_token = getenv("FLAT_DBMAR_BRIDGE_ADMIN_TOKEN");
-    int server, one = 1;
-    struct sockaddr_in addr;
+    int server = -1, one = 1, bound = 0;
+    struct addrinfo hints, *addresses = NULL, *ai;
+    char service[16];
     if (argc > 2 || !token || !*token) {
-        fprintf(stderr, "usage: FLAT_DBMAR_BRIDGE_TOKEN=<secret> FLAT_DBMAR_BRIDGE_ADMIN_TOKEN=<secret> %s [port]\n", argv[0]); return 2;
+        fprintf(stderr, "usage: FLAT_DBMAR_BRIDGE_TOKEN=<secret> FLAT_DBMAR_BRIDGE_ADMIN_TOKEN=<secret> FLAT_DBMAR_BRIDGE_BIND=<address> FLAT_DBMAR_BRIDGE_PORT=<port> %s [port]\n", argv[0]); return 2;
     }
+    if (!bind_host || !*bind_host) bind_host = "127.0.0.1";
+    if (port_env && *port_env) { char *end = NULL; unsigned long v = strtoul(port_env, &end, 10); if (!end || *end || v < 1 || v > 65535) { fprintf(stderr, "invalid FLAT_DBMAR_BRIDGE_PORT\n"); return 2; } port = v; }
+    /* Preserve the original positional-port override for existing scripts. */
     if (argc == 2) { char *end = NULL; port = strtoul(argv[1], &end, 10); if (!end || *end || port < 1 || port > 65535) { fprintf(stderr, "invalid port\n"); return 2; } }
     if (flat_dbmar_manager_init(&g_manager) != 0) { fprintf(stderr, "DBMAR manager init failed\n"); return 1; }
     signal(SIGINT, on_signal); signal(SIGTERM, on_signal); signal(SIGPIPE, SIG_IGN);
-    server = socket(AF_INET, SOCK_STREAM, 0);
-    if (server < 0) { perror("socket"); flat_dbmar_manager_destroy(&g_manager); return 1; }
-    g_server_fd = server; (void)setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons((uint16_t)port);
-    if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(server, 16) != 0) { perror("bind/listen"); close(server); flat_dbmar_manager_destroy(&g_manager); return 1; }
-    printf("DBMAR bridge listening on 127.0.0.1:%lu (protocol v1)\n", port); fflush(stdout);
+    memset(&hints, 0, sizeof(hints)); hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
+    snprintf(service, sizeof(service), "%lu", port);
+    if (getaddrinfo(bind_host, service, &hints, &addresses) != 0) { fprintf(stderr, "unable to resolve bridge bind address: %s\n", bind_host); flat_dbmar_manager_destroy(&g_manager); return 1; }
+    for (ai = addresses; ai; ai = ai->ai_next) {
+        server = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (server < 0) continue;
+        (void)setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (bind(server, ai->ai_addr, ai->ai_addrlen) == 0) { bound = 1; break; }
+        close(server); server = -1;
+    }
+    freeaddrinfo(addresses);
+    if (!bound || listen(server, 16) != 0) { perror("bind/listen"); if (server >= 0) close(server); flat_dbmar_manager_destroy(&g_manager); return 1; }
+    g_server_fd = server;
+    printf("DBMAR bridge listening on %s:%lu (protocol v1)\n", bind_host, port); fflush(stdout);
     while (!g_stop) {
         int client = accept(server, NULL, NULL);
         if (client < 0) { if (errno == EINTR) continue; if (g_stop) break; perror("accept"); break; }
