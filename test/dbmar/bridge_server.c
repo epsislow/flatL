@@ -232,12 +232,16 @@ static int json_string(const char *json, const char *key, char *out, size_t cap)
     if (*p++ != '"') return -1;
     while (*p && *p != '"') {
         unsigned char c = (unsigned char)*p++;
+        int escaped = 0;
         if (c == '\\') {
+            escaped = 1;
             c = (unsigned char)*p++;
             if (c == 'n') c = '\n'; else if (c == 'r') c = '\r'; else if (c == 't') c = '\t';
             else if (c != '"' && c != '\\' && c != '/') return -1;
         }
-        if (c < 0x20 || n + 1 >= cap) return -1;
+        /* JSON forbids literal control bytes, but escaped SQL whitespace
+         * (\\n, \\r, \\t) is valid and must survive decoding. */
+        if ((!escaped && c < 0x20) || n + 1 >= cap) return -1;
         out[n++] = (char)c;
     }
     if (*p != '"') return -1;

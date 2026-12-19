@@ -1417,11 +1417,17 @@
     const button = document.getElementById('settingsDbmarExecute');
     const status = document.getElementById('settingsDbmarSqlStatus');
     if (dbmarSqlBusy || !dbmarSelectedDbid || !sql || !String(sql.value).trim()) return;
+    const sqlText = String(sql.value);
+    if (!sqlText.trim()) {
+      if (status) status.textContent = 'Enter an SQL statement first.';
+      return;
+    }
     const maxRows = Math.max(1, Math.min(256, Number(maxRowsInput && maxRowsInput.value) || 100));
+    const requestBody = { sql: sqlText, maxRows: maxRows };
     dbmarSqlBusy = true; if (button) button.disabled = true;
     if (status) status.textContent = 'Executing on DBID ' + dbmarSelectedDbid + '…';
     try {
-      const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(dbmarSelectedDbid) + '/query', 'POST', { 'Content-Type': 'application/json' }, { sql: sql.value, maxRows: maxRows });
+      const data = await dbmarAdminRequest('/admin/connections/' + encodeURIComponent(dbmarSelectedDbid) + '/query', 'POST', { 'Content-Type': 'application/json' }, requestBody);
       renderDbmarSqlResults(data.results || []);
       if (status) status.textContent = 'SQL completed on DBID ' + dbmarSelectedDbid + (dbmarSelectedType === 'admin' ? '. This dedicated admin connection has independent session and transaction state.' : '. The owning program shares this connection and sees the resulting session/transaction state.');
       await refreshDbmarAdmin();

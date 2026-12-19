@@ -136,6 +136,15 @@ ADMIN_QUERY=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/
 printf '%s' "$ADMIN_QUERY" | grep -q '"ok":true'
 printf '%s' "$ADMIN_QUERY" | grep -q '"first_value"'
 printf '%s' "$ADMIN_QUERY" | grep -q '"second_value"'
+# Stage1087: escaped newlines in JSON SQL strings must be decoded as SQL whitespace.
+# This mirrors a multiline textarea value serialized by browser JSON.stringify().
+ADMIN_QUERY_MULTILINE=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"sql":"SELECT 11 AS first_line;\nSELECT 22 AS second_line;","maxRows":10}')
+printf '%s' "$ADMIN_QUERY_MULTILINE" | grep -q '"first_line"'
+printf '%s' "$ADMIN_QUERY_MULTILINE" | grep -q '"second_line"'
+printf '%s' "$ADMIN_QUERY_MULTILINE" | grep -q '"11"'
+printf '%s' "$ADMIN_QUERY_MULTILINE" | grep -q '"22"'
 ADMIN_TX=$(curl -fsS -X POST "http://127.0.0.1:$PORT/admin/connections/$DB_B/query" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   --data '{"sql":"START TRANSACTION; SET @admin_console_probe = 73; SELECT @admin_console_probe AS probe; COMMIT;"}')
