@@ -33,14 +33,17 @@ request() {
     }
   RESPONSE=$(cat "$BODY_FILE"); rm -f "$BODY_FILE"
   case "$EXPECTED_STATUS:$HTTP_CODE" in
-    2xx:2[0-9][0-9]|400:400) printf '%s' "$RESPONSE" ;;
+    2xx:2[0-9][0-9]|400:400|403:403) printf '%s' "$RESPONSE" ;;
     *) printf 'unexpected HTTP %s (expected %s): %s\n' "$HTTP_CODE" "$EXPECTED_STATUS" "$RESPONSE" >&2; return 1 ;;
   esac
 }
-OPEN=$(request "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
+HELLO=$(request '{"op":"hello"}')
+SESSION=$(printf '%s' "$HELLO" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\)".*/\1/p')
+[ "${#SESSION}" -eq 32 ] || { echo "hello failed: $HELLO" >&2; exit 1; }
+post() { request "$(printf '%s' "$1" | sed "s/}$/ ,\"session\":\"$SESSION\"}/")" "${2:-2xx}"; }
+OPEN=$(post "{\"op\":\"open\",\"dsn\":\"$FLAT_DBMAR_DSN\"}")
 DBID=$(printf '%s' "$OPEN" | sed -n 's/.*"dbid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$DBID" ] || { echo "open failed: $OPEN"; exit 1; }
-post() { request "$1"; }
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"CREATE TEMPORARY TABLE bridge_stage1071 (v INT NOT NULL)\"}" | grep -q '"ok":true'
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) VALUES (7)\"}" | grep -q '"ok":true'
 PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
@@ -54,7 +57,7 @@ EOFROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
 printf '%s' "$EOFROW" | grep -q '"hasRow":false' 
 post "{\"op\":\"finalize\",\"stmtid\":$STMTID}" | grep -q '"ok":true' 
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
-CLOSED=$(request "{\"op\":\"close\",\"dbid\":$DBID}" 400)
+CLOSED=$(post "{\"op\":\"close\",\"dbid\":$DBID}" 400)
 printf '%s' "$CLOSED" | grep -q '"error":"dbmar-close-failed"'
 printf '%s' "$CLOSED" | grep -q '"detail":"dbmar.invalid-handle"'
 # Stage1073: two independent persistent sessions and parallel requests.
@@ -68,8 +71,8 @@ post "{\"op\":\"exec\",\"dbid\":$DB_B,\"sql\":\"SET @stage1073_session = 'beta'\
 # Launch requests concurrently on distinct dbids; each connection retains its own session state.
 A_OUT=${TMPDIR:-/tmp}/flat-dbmar-stage1073-a-$$
 B_OUT=${TMPDIR:-/tmp}/flat-dbmar-stage1073-b-$$
-curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_A,\"sql\":\"DO SLEEP(0.05)\"}" >"$A_OUT" & PA=$!
-curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_B,\"sql\":\"DO SLEEP(0.05)\"}" >"$B_OUT" & PB=$!
+curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_A,\"sql\":\"DO SLEEP(0.05)\",\"session\":\"$SESSION\"}" >"$A_OUT" & PA=$!
+curl -fsS -X POST "http://127.0.0.1:$PORT/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "{\"op\":\"exec\",\"dbid\":$DB_B,\"sql\":\"DO SLEEP(0.05)\",\"session\":\"$SESSION\"}" >"$B_OUT" & PB=$!
 wait "$PA"; wait "$PB"
 grep -q '"ok":true' "$A_OUT"; grep -q '"ok":true' "$B_OUT"
 rm -f "$A_OUT" "$B_OUT"
@@ -87,7 +90,24 @@ ACTIVE_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DB_A,\"sql\":\"SELECT 99\"}")
 ACTIVE_STMT=$(printf '%s' "$ACTIVE_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$ACTIVE_STMT" ] || { echo 'active statement prepare failed' >&2; exit 1; }
 post "{\"op\":\"close\",\"dbid\":$DB_A}" | grep -q '"ok":true'
-INVALIDATED=$(request "{\"op\":\"step\",\"stmtid\":$ACTIVE_STMT}" 400)
+INVALIDATED=$(post "{\"op\":\"step\",\"stmtid\":$ACTIVE_STMT}" 400)
 printf '%s' "$INVALIDATED" | grep -q 'dbmar-step-failed'
-post "{\"op\":\"close\",\"dbid\":$DB_B}" | grep -q '"ok":true'
+# Keep DB_B alive until the cross-session ownership checks below.
+# Stage1074: session capability ownership; a second authenticated session cannot use dbid/stmtid.
+HELLO_B=$(request '{"op":"hello"}')
+SESSION_B=$(printf '%s' "$HELLO_B" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\)".*/\1/p')
+[ "${#SESSION_B}" -eq 32 ] || { echo "second hello failed: $HELLO_B" >&2; exit 1; }
+CROSS=$(request "{\"op\":\"exec\",\"session\":\"$SESSION_B\",\"dbid\":$DB_B,\"sql\":\"SELECT 1\"}" 403)
+printf '%s' "$CROSS" | grep -q 'not-owner'
+CROSS_CLOSE=$(request "{\"op\":\"close\",\"session\":\"$SESSION_B\",\"dbid\":$DB_B}" 403)
+printf '%s' "$CROSS_CLOSE" | grep -q 'not-owner'
+CROSS_PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DB_B,\"sql\":\"SELECT 123\"}")
+CROSS_STMT=$(printf '%s' "$CROSS_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$CROSS_STMT" ] || { echo 'owner prepare for cross-session statement test failed' >&2; exit 1; }
+CROSS_STEP=$(request "{\"op\":\"step\",\"session\":\"$SESSION_B\",\"stmtid\":$CROSS_STMT}" 403)
+printf '%s' "$CROSS_STEP" | grep -q 'not-owner'
+post "{\"op\":\"finalize\",\"stmtid\":$CROSS_STMT}" | grep -q '\"ok\":true'
+post "{\"op\":\"close\",\"dbid\":$DB_B}" | grep -q '\"ok\":true'
+post "{\"op\":\"logout\"}" | grep -q '\"ok\":true'
+request "{\"op\":\"logout\",\"session\":\"$SESSION_B\"}" | grep -q '\"ok\":true'
 echo 'dbmar bridge live protocol: OK'

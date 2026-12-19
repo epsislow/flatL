@@ -3411,7 +3411,7 @@ bench-dblm-get-callback-runtime-suite: bin/dblm_get_runtime_callback_bench
 .PHONY: bench-dblm-get-callback-suite-all
 bench-dblm-get-callback-suite-all: bench-dblm-get-callback-suite
 
-# Stage1072: DBMAR prepared statements over the authenticated loopback listener.
+# Stage1074: DBMAR bridge per-client session ownership over the authenticated loopback listener.
 .PHONY: test-dbmar-bridge-transport test-dbmar-bridge-live FORCE_DBMAR_BRIDGE
 FORCE_DBMAR_BRIDGE:
 $(BINDIR)/dbmar_bridge_server$(EXEEXT): FORCE_DBMAR_BRIDGE test/dbmar/bridge_server.c src/lib/flat_dbmar_manager.c src/lib/flat_dbmar_runtime.c | $(BINDIR)
@@ -3429,6 +3429,6 @@ test-dbmar-bridge-transport: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 
 test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@if [ -z "$(FLAT_DBMAR_DSN)" ]; then echo 'set FLAT_DBMAR_DSN to a test database DSN' >&2; exit 2; fi
-	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency)
+	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + client ownership)
 	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call done_msg,test-dbmar-bridge-live)

@@ -219,3 +219,33 @@ connections concurrently, verifies MariaDB session-variable isolation, and
 checks that closing a connection invalidates a statement that was still active
 on that connection. Server shutdown drains active workers before manager
 destruction.
+
+
+## Stage1074 – bridge client ownership
+
+The authenticated `hello` operation creates a random 128-bit session capability:
+
+```json
+{"op":"hello"}
+```
+
+The response contains a 32-character lowercase hexadecimal `session` value.
+Every subsequent `/v1` operation must include that value. A connection opened
+by a session is owned by that session; its `dbid` cannot be used or closed by a
+different session. Prepared statements inherit the owner of their parent
+connection and cannot be bound, stepped, or finalized by another session.
+Closing a connection removes its statement ownership entries. `logout` releases
+a session only when it has no active connections or statements. The bridge
+still requires the configured Bearer token on every request; the session value
+is an additional per-client capability, not a replacement for HTTP
+authentication. Session capabilities must be kept secret by the client.
+
+
+### Stage1074 Rev2 ownership/lifecycle correction
+
+Ownership checks now distinguish a live resource owned by another session
+(HTTP 403) from a stale or already-closed ID (delegated to
+`FlatDbmarManager`, preserving its HTTP 400 `dbmar.invalid-handle` response).
+The live test keeps its second connection open until the cross-session
+ownership assertions have run, so those checks exercise a real foreign-owned
+connection and statement rather than an already-closed ID.

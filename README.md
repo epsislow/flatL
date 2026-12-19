@@ -288,3 +288,12 @@ through a prepared statement to prove session isolation. It also leaves a
 statement active while closing its owning connection and verifies that a later
 `step` is rejected. This stage does not promise parallel SQL execution inside
 the manager: the manager's existing lock remains authoritative.
+
+
+### DBMAR HTTP bridge client ownership (Stage1074)
+
+The bridge now issues per-client random session capabilities through the
+Bearer-authenticated `hello` operation. Every subsequent protocol request must
+include `session`; `dbid` and `stmtid` are scoped to that session. Cross-session
+use or close attempts are rejected with HTTP 403. `logout` releases a session
+only after its resources have been closed. See `test/dbmar/README.md`.
