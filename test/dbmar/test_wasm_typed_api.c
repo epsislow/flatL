@@ -1,4 +1,5 @@
 #include "flat_dbmar_wasm.h"
+#include "flat_dbmar_backend.h"
 #include "flat_http_transport.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -33,5 +34,39 @@ int main(void) {
     assert(flat_dbmar_wasm_finalize(c, st, &e) == 0);
     assert(flat_dbmar_wasm_close(c, db, &e) == 0);
     flat_dbmar_wasm_destroy(c);
+
+#if defined(FLAT_WITH_DBMAR_WASM) && FLAT_WITH_DBMAR_WASM
+    /* Exercise the backend contract used by the VM, not only the raw client. */
+    {
+        FlatDbmarBackend backend = {0};
+        uint32_t backend_db = 0;
+        char error[256] = {0};
+
+        assert(flat_dbmar_backend_wasm_init(&backend, "http://bridge", "token",
+                                            error, sizeof error) == 0);
+        assert(flat_dbmar_backend_valid(&backend));
+        assert(backend.ops->open(backend.state, "mysql://u:p@h/db", &backend_db,
+                                 error, sizeof error) == 0);
+        assert(backend_db != 0);
+        assert(backend.ops->exec(backend.state, backend_db, "CREATE TABLE t2(x INT)",
+                                 error, sizeof error) == 0);
+        assert(backend.ops->close(backend.state, backend_db,
+                                  error, sizeof error) == 0);
+        backend.ops->destroy(backend.state);
+    }
+    {
+        FlatDbmarBackend backend = {0};
+        uint32_t backend_db = 0;
+        char error[256] = {0};
+
+        assert(flat_dbmar_backend_wasm_init(&backend, NULL, NULL,
+                                            error, sizeof error) == 0);
+        assert(flat_dbmar_backend_valid(&backend));
+        assert(backend.ops->open(backend.state, "mysql://u:p@h/db", &backend_db,
+                                 error, sizeof error) != 0);
+        assert(strstr(error, "DBMAR_BRIDGE_URL") != NULL);
+        backend.ops->destroy(backend.state);
+    }
+#endif
     return 0;
 }

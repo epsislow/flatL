@@ -6,6 +6,16 @@
 
 #if defined(FLAT_WITH_DBMAR_WASM) && FLAT_WITH_DBMAR_WASM
 
+static char *wasm_dup_text(const char *text) {
+    size_t n;
+    char *copy;
+    if (!text) return NULL;
+    n = strlen(text);
+    copy = (char *)malloc(n + 1);
+    if (copy) memcpy(copy, text, n + 1);
+    return copy;
+}
+
 typedef struct {
     FlatDbmarWasm *client;
     char *bridge_url;
@@ -62,8 +72,8 @@ int flat_dbmar_backend_wasm_init(FlatDbmarBackend *b,const char *url,const char 
     memset(b,0,sizeof *b);
     s=(FlatDbmarWasmBackendState*)calloc(1,sizeof *s);
     if(!s){copy_error(err,cap,NULL,"out of memory creating DBMAR WASM backend");return -1;}
-    if(url && !(s->bridge_url=strdup(url))){free(s);return -1;}
-    if(token && !(s->token=strdup(token))){free(s->bridge_url);free(s);return -1;}
+    if(url && !(s->bridge_url=wasm_dup_text(url))){free(s);return -1;}
+    if(token && !(s->token=wasm_dup_text(token))){free(s->bridge_url);free(s);return -1;}
     b->ops=&wasm_ops;b->state=s;return 0;
 }
 #endif
