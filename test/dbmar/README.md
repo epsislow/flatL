@@ -447,3 +447,7 @@ ownership checks are the same as for the existing protocol operations.
 ### Stage1097 – typed WASM connector API tests
 
 `test_wasm_typed_api.c` exercises the typed C API and the backend adapter against a stub HTTP transport. It checks DSN JSON escaping, open/prepare remote-ID mapping, bind/step/metadata, finalize and close, plus backend init/validation/open/exec/close and missing-environment failure. This is a host unit test of request construction and handle lifecycle; it is not a live Bridge/MariaDB or browser-WASM test.
+
+### Stage 1103 — WASM backend prepared statements
+
+The WASM backend adapter now forwards the prepared-statement and result-reading operations (`prepare`, scalar `bind`, `step`, `column`, `finalize`, metadata, `row`, `rowObj`) and connection counters through the typed Bridge client. Structured list/object bind values remain unsupported because the backend-neutral bind callback currently does not receive a collection pool. A strict host C syntax check is part of this stage; Emscripten/browser end-to-end validation still requires the user's Emscripten and Bridge/MariaDB environment.
