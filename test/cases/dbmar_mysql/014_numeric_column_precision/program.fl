@@ -1,0 +1,47 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  q = dbmar.prepare(db, 'SELECT CAST(9007199254740993 AS SIGNED), CAST(-9007199254740993 AS SIGNED)')
+  has_row = dbmar.step(q)
+  a = dbmar.column(q, 0)
+  b = dbmar.column(q, 1)
+  dbmar.finalize(q)
+  has_row == true
+  a == 9007199254740993:s64
+  b == -9007199254740993:s64
+
+  q = dbmar.prepare(db, 'SELECT CAST(9223372036854775807 AS SIGNED), CAST(-9223372036854775808 AS SIGNED)')
+  has_row = dbmar.step(q)
+  c = dbmar.column(q, 0)
+  d = dbmar.column(q, 1)
+  dbmar.finalize(q)
+  has_row == true
+  c == 9223372036854775807:s64
+  d == -9223372036854775808:s64
+
+  q = dbmar.prepare(db, 'SELECT CAST(18446744073709551615 AS UNSIGNED), CAST(12345678901234567890.123456789 AS DECIMAL(30,9))')
+  has_row = dbmar.step(q)
+  e = dbmar.column(q, 0)
+  dec = dbmar.column(q, 1)
+  dbmar.finalize(q)
+  has_row == true
+  e == 18446744073709551615:u64
+  dec == '12345678901234567890.123456789'
+
+  q = dbmar.prepare(db, 'SELECT CAST(1.5 AS DOUBLE), CAST(1.23456789 AS FLOAT), NULL')
+  has_row = dbmar.step(q)
+  f = dbmar.column(q, 0)
+  f32 = dbmar.column(q, 1)
+  nil = dbmar.column(q, 2)
+  dbmar.finalize(q)
+  dbmar.close(db)
+  has_row == true
+  f == 1.5:f64
+  f32 == 1.2345678806304932:f64
+  nil == null
+  io.outln('dbmar-numeric-column-precision-ok')
+  OK

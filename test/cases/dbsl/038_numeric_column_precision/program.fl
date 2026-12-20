@@ -1,0 +1,30 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT 9007199254740993, -9007199254740993, 9223372036854775807, -9223372036854775808, 1.5, NULL')
+  has_row = dbsl.step(q)
+  a = dbsl.column(q, 0)
+  b = dbsl.column(q, 1)
+  c = dbsl.column(q, 2)
+  d = dbsl.column(q, 3)
+  e = dbsl.column(q, 4)
+  f = dbsl.column(q, 5)
+  dbsl.finalize(q)
+  dbsl.close(db)
+  has_row == true
+  a == 9007199254740993:s64
+  b == -9007199254740993:s64
+  c == 9223372036854775807:s64
+  d == -9223372036854775808:s64
+  e == 1.5:f64
+  f == null
+  io.outln(has_row)
+  io.outln(a)
+  io.outln(b)
+  io.outln(c)
+  io.outln(d)
+  io.outln(e)
+  io.outln(f)
+  io.outln('dbsl-numeric-column-precision-ok')
+  OK
