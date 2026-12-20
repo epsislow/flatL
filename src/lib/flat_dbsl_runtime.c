@@ -628,7 +628,11 @@ int flat_dbsl_bind(FlatDbslRuntime *rt,uint32_t stmt_id,int index,const FlatValu
   case VAL_BOOL: rc=sqlite3_bind_int(e->stmt,index,value->u.boolean?1:0);break;
   case VAL_NUMBER: {
    FlatNumStor st=flat_number_stor(value);
-   if(st>=FLAT_NUM_STOR_U8&&st<=FLAT_NUM_STOR_U64) rc=sqlite3_bind_int64(e->stmt,index,(sqlite3_int64)value->u.number.payload.u64);
+   if(st>=FLAT_NUM_STOR_U8&&st<=FLAT_NUM_STOR_U64) {
+    uint64_t u=value->u.number.payload.u64;
+    if(u>(uint64_t)INT64_MAX) { if(err&&err_sz)snprintf(err,err_sz,"dbsl.bind.range"); return -1; }
+    rc=sqlite3_bind_int64(e->stmt,index,(sqlite3_int64)u);
+   }
    else if(st>=FLAT_NUM_STOR_S8&&st<=FLAT_NUM_STOR_S64) rc=sqlite3_bind_int64(e->stmt,index,(sqlite3_int64)value->u.number.payload.i64);
    else rc=sqlite3_bind_double(e->stmt,index,flat_number_as_f64(value));
    break;

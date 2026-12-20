@@ -1,0 +1,27 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  q = dbmar.prepare(db, 'SELECT 1 WHERE ? = 9007199254740993 AND ? = -9007199254740993 AND ? = 9223372036854775807 AND ? = -9223372036854775808 AND ? = 18446744073709551615 AND ? = 1.5')
+  dbmar.bind(q, 1, 9007199254740993:s64)
+  dbmar.bind(q, 2, -9007199254740993:s64)
+  dbmar.bind(q, 3, 9223372036854775807:s64)
+  dbmar.bind(q, 4, -9223372036854775808:s64)
+  dbmar.bind(q, 5, 18446744073709551615:u64)
+  dbmar.bind(q, 6, 1.5:f64)
+  row = dbmar.step(q)
+  dbmar.finalize(q)
+
+  q = dbmar.prepare(db, 'SELECT 1 WHERE ? = 9007199254740993 AND ? = 18446744073709551615 AND ? = 1.5')
+  dbmar.binds(q, [9007199254740993:s64, 18446744073709551615:u64, 1.5:f64])
+  row2 = dbmar.step(q)
+  dbmar.finalize(q)
+
+  dbmar.close(db)
+  io.outln(row)
+  io.outln(row2)
+  io.outln('dbmar-numeric-bind-precision-ok')
+  OK

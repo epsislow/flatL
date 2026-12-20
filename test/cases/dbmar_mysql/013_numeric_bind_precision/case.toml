@@ -1,0 +1,10 @@
+suite = "dbmar_mysql"
+id = 13
+desc = "numeric bind and binds preserve signed and unsigned 64-bit values"
+kind = "pipeline"
+mods = "dbmar"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbmar-numeric-bind-precision-ok"

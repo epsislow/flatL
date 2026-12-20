@@ -1,0 +1,7 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT ?')
+  dbsl.bind(q, 1, 9223372036854775808:u64)
+  OK

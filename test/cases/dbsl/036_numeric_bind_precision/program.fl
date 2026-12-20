@@ -1,0 +1,25 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+
+  q = dbsl.prepare(db, 'SELECT 1 WHERE ? = 9007199254740993 AND ? = -9007199254740993 AND ? = 9223372036854775807 AND ? = -9223372036854775808 AND ? = 9223372036854775807 AND ? = 1.5')
+  dbsl.bind(q, 1, 9007199254740993:s64)
+  dbsl.bind(q, 2, -9007199254740993:s64)
+  dbsl.bind(q, 3, 9223372036854775807:s64)
+  dbsl.bind(q, 4, -9223372036854775808:s64)
+  dbsl.bind(q, 5, 9223372036854775807:u64)
+  dbsl.bind(q, 6, 1.5:f64)
+  row = dbsl.step(q)
+  dbsl.finalize(q)
+
+  q = dbsl.prepare(db, 'SELECT 1 WHERE ? = 9007199254740993 AND ? = -9007199254740993 AND ? = 9223372036854775807 AND ? = 1.5')
+  dbsl.binds(q, [9007199254740993:s64, -9007199254740993:s64, 9223372036854775807:u64, 1.5:f64])
+  row2 = dbsl.step(q)
+  dbsl.finalize(q)
+
+  dbsl.close(db)
+  io.outln(row)
+  io.outln(row2)
+  io.outln('dbsl-numeric-bind-precision-ok')
+  OK
