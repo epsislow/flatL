@@ -479,3 +479,11 @@ shutdown remains best-effort and always attempts Bridge `logout` after local
 resource cleanup. Bridge `logout` now invalidates the session and best-effort
 finalizes/closes every statement and connection owned by that session. TTL or
 heartbeat cleanup is intentionally not part of this stage.
+
+Stage1113 preserves exact signed/unsigned whole-number payloads in the Bridge
+`bind` request path. The general FlatL JSON parser represents JSON numeric
+literals as f64, which can round integer values above 2^53. The DBMAR Bridge
+now parses integer bind tokens directly into FlatL's signed/unsigned 64-bit
+whole-number representation; decimal and exponent tokens continue through the
+existing JSON parser. The live Bridge test binds `9007199254740993` and checks
+that the returned SQL value retains the exact integer.

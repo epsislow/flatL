@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <time.h>
 #include "flat_dbmar_manager.h"
+#include "flat_number.h"
 
 #define BRIDGE_MAX_HEADER 8192u
 #define BRIDGE_MAX_BODY 65536u
@@ -302,6 +303,42 @@ static int json_column_index(const char *json, const char *key, int *out) {
     errno = 0; v = strtol(p, &end, 10);
     if (errno || end == p || v < 0 || v > 255) return -1;
     *out = (int)v; return 0;
+}
+
+/* Parse DBMAR bind numbers without routing integer tokens through double.
+ * Native FlatValue whole numbers retain their signed/unsigned 64-bit payload;
+ * the general JSON parser intentionally converts JSON numbers to f64 and would
+ * lose integer precision above 2^53. Decimal/exponent tokens keep that parser's
+ * existing decimal semantics. */
+static int json_parse_bind_value(const char *raw, FlatValue *out,
+                                 FlatStringPool *pool, FlatCollectionPool *coll) {
+    const char *p = raw, *digits;
+    char *end = NULL;
+    if (!raw || !*raw || !out) return -1;
+    if (*p == '-') ++p;
+    digits = p;
+    if (*p == '0') ++p;
+    else if (*p >= '1' && *p <= '9') {
+        do { ++p; } while (*p >= '0' && *p <= '9');
+    }
+    if (p > digits && *p == '\0') {
+        if (*raw == '-') {
+            long long v;
+            errno = 0; v = strtoll(raw, &end, 10);
+            if (errno || end == raw || *end) return -1;
+            flat_number_set_whole_i64(out, (int64_t)v);
+        } else {
+            unsigned long long v;
+            errno = 0; v = strtoull(raw, &end, 10);
+            if (errno || end == raw || *end) return -1;
+            flat_number_set_whole_u64(out, (uint64_t)v);
+        }
+        return 0;
+    }
+    /* Reject malformed integer-looking tokens (including leading zeroes),
+     * while leaving valid decimal/exponent tokens to the standard parser. */
+    if (p == digits || (*p >= '0' && *p <= '9' && *digits == '0')) return -1;
+    return flat_json_parse(raw, out, pool, coll);
 }
 
 /* Copy one JSON value (string, scalar, array, or object) without reparsing its contents. */
@@ -785,7 +822,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
         if (strcmp(op, "bind") == 0) {
             uint64_t sid, parent_id; int index; char raw[BRIDGE_MAX_BODY + 1];
             FlatStringPool *pool = flat_pool_create(); FlatCollectionPool *coll = flat_coll_create(); FlatValue v;
-            if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 || json_int(body, "index", &index) != 0 || json_raw_value(body, "value", raw, sizeof(raw)) != 0 || flat_json_parse(raw, &v, pool, coll) != 0) {
+            if (!pool || !coll || json_u64(body, "stmtid", &sid) != 0 || json_int(body, "index", &index) != 0 || json_raw_value(body, "value", raw, sizeof(raw)) != 0 || json_parse_bind_value(raw, &v, pool, coll) != 0) {
                 if (pool) flat_pool_destroy(pool);
                 if (coll) flat_coll_destroy(coll);
                 reply(fd, 400, "Bad Request", "{\"ok\":false,\"error\":\"invalid-bind-request\"}"); return;

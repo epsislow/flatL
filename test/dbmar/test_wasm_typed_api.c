@@ -1,6 +1,7 @@
 #include "flat_dbmar_wasm.h"
 #include "flat_dbmar_backend.h"
 #include "flat_http_transport.h"
+#include "flat_number.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -253,6 +254,20 @@ int main(void) {
                                  error, sizeof error) == 0);
         assert(strlen(last_body) > 70000);
         assert(strstr(last_body, "\"op\":\"bind\""));
+        /* Scalar JSON transport must preserve NULL, booleans and exact whole
+         * integer tokens before the Bridge parses them into FlatValue. */
+        assert(flat_value_set_null(&value) == 0);
+        assert(backend.ops->bind(backend.state, backend_stmt, 1, &value, pool,
+                                 error, sizeof error) == 0);
+        assert(strstr(last_body, "\"value\":null"));
+        assert(flat_value_set_bool(&value, 1) == 0);
+        assert(backend.ops->bind(backend.state, backend_stmt, 1, &value, pool,
+                                 error, sizeof error) == 0);
+        assert(strstr(last_body, "\"value\":true"));
+        flat_number_set_whole_i64(&value, INT64_C(9007199254740993));
+        assert(backend.ops->bind(backend.state, backend_stmt, 1, &value, pool,
+                                 error, sizeof error) == 0);
+        assert(strstr(last_body, "\"value\":9007199254740993"));
         assert(backend.ops->finalize(backend.state, backend_stmt, error, sizeof error) == 0);
         assert(backend.ops->close(backend.state, backend_db, error, sizeof error) == 0);
         backend.ops->destroy(backend.state);

@@ -64,6 +64,14 @@ post "{\"op\":\"rowObj\",\"stmtid\":$STMTID}" | grep -q '"value":{'
 EOFROW=$(post "{\"op\":\"step\",\"stmtid\":$STMTID}")
 printf '%s' "$EOFROW" | grep -q '"hasRow":false' 
 post "{\"op\":\"finalize\",\"stmtid\":$STMTID}" | grep -q '"ok":true' 
+# Preserve exact whole-number payloads above IEEE-754's 2^53 precision limit.
+BIG_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
+BIG_STMT=$(printf '%s' "$BIG_STMT_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$BIG_STMT" ] || { echo "large integer prepare failed: $BIG_STMT_JSON" >&2; exit 1; }
+post "{\"op\":\"bind\",\"stmtid\":$BIG_STMT,\"index\":1,\"value\":9007199254740993}" | grep -q '"ok":true'
+BIG_ROW=$(post "{\"op\":\"step\",\"stmtid\":$BIG_STMT}")
+printf '%s' "$BIG_ROW" | grep -q '"columns":\[9007199254740993\]' || { echo "large integer bind lost precision: $BIG_ROW" >&2; exit 1; }
+post "{\"op\":\"finalize\",\"stmtid\":$BIG_STMT}" | grep -q '"ok":true'
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
 CLOSED=$(post "{\"op\":\"close\",\"dbid\":$DBID}" 400)
 printf '%s' "$CLOSED" | grep -q '"error":"dbmar-close-failed"'
