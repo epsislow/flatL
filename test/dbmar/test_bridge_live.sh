@@ -50,9 +50,9 @@ post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) 
 # exec() has no cursor: SELECT results are consumed before returning.
 post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"SELECT 888 AS discarded_by_exec\"}" | grep -q '"ok":true'
 # SELECT has no affected rows; DBMAR normalizes MySQL's -1 sentinel to zero.
-post "{\"op\":\"affectedRows\",\"dbid\":$DBID}" | grep -q '\"value\":\"0\"'
-post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) VALUES (8)\"}" | grep -q '\"ok\":true'
-post "{\"op\":\"affectedRows\",\"dbid\":$DBID}" | grep -q '\"value\":\"1\"'
+post "{\"op\":\"affectedRows\",\"dbid\":$DBID}" | grep -q '"value":"0"'
+post "{\"op\":\"exec\",\"dbid\":$DBID,\"sql\":\"INSERT INTO bridge_stage1071(v) VALUES (8)\"}" | grep -q '"ok":true'
+post "{\"op\":\"affectedRows\",\"dbid\":$DBID}" | grep -q '"value":"1"'
 post "{\"op\":\"lastInsertId\",\"dbid\":$DBID}" | grep -q '"value":"0"'
 PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
 STMTID=$(printf '%s' "$PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
@@ -74,16 +74,16 @@ BUF_A_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT 101 AS v 
 BUF_A=$(printf '%s' "$BUF_A_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$BUF_A" ] || { echo "buffered statement A prepare failed: $BUF_A_JSON" >&2; exit 1; }
 BUF_A_FIRST=$(post "{\"op\":\"step\",\"stmtid\":$BUF_A}")
-printf '%s' "$BUF_A_FIRST" | grep -q '\"columns\":\[101\]' || { echo "buffered statement A first row failed: $BUF_A_FIRST" >&2; exit 1; }
+printf '%s' "$BUF_A_FIRST" | grep -q '"columns":\[101\]' || { echo "buffered statement A first row failed: $BUF_A_FIRST" >&2; exit 1; }
 BUF_B_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT 202 AS v\"}")
 BUF_B=$(printf '%s' "$BUF_B_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
 [ -n "$BUF_B" ] || { echo "buffered statement B prepare failed: $BUF_B_JSON" >&2; exit 1; }
 BUF_B_ROW=$(post "{\"op\":\"step\",\"stmtid\":$BUF_B}")
-printf '%s' "$BUF_B_ROW" | grep -q '\"columns\":\[202\]' || { echo "buffered statement B row failed: $BUF_B_ROW" >&2; exit 1; }
+printf '%s' "$BUF_B_ROW" | grep -q '"columns":\[202\]' || { echo "buffered statement B row failed: $BUF_B_ROW" >&2; exit 1; }
 BUF_A_SECOND=$(post "{\"op\":\"step\",\"stmtid\":$BUF_A}")
-printf '%s' "$BUF_A_SECOND" | grep -q '\"columns\":\[102\]' || { echo "buffered statement A second row failed after B: $BUF_A_SECOND" >&2; exit 1; }
-post "{\"op\":\"finalize\",\"stmtid\":$BUF_A}" | grep -q '\"ok\":true'
-post "{\"op\":\"finalize\",\"stmtid\":$BUF_B}" | grep -q '\"ok\":true'
+printf '%s' "$BUF_A_SECOND" | grep -q '"columns":\[102\]' || { echo "buffered statement A second row failed after B: $BUF_A_SECOND" >&2; exit 1; }
+post "{\"op\":\"finalize\",\"stmtid\":$BUF_A}" | grep -q '"ok":true'
+post "{\"op\":\"finalize\",\"stmtid\":$BUF_B}" | grep -q '"ok":true'
 # Preserve exact whole-number payloads above IEEE-754's 2^53 precision limit.
 BIG_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
 BIG_STMT=$(printf '%s' "$BIG_STMT_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
@@ -92,7 +92,7 @@ post "{\"op\":\"bind\",\"stmtid\":$BIG_STMT,\"index\":1,\"value\":90071992547409
 BIG_ROW=$(post "{\"op\":\"step\",\"stmtid\":$BIG_STMT}")
 printf '%s' "$BIG_ROW" | grep -q '"columns":\[9007199254740993\]' || { echo "large integer bind lost precision: $BIG_ROW" >&2; exit 1; }
 U64_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT CAST(? AS UNSIGNED)\"}")
-U64_STMT=$(printf '%s' "$U64_STMT_JSON" | sed -n 's/.*"stmtid":\([0-9][0-9]*\).*/\1/p')
+U64_STMT=$(printf '%s' "$U64_STMT_JSON" | sed -n -e 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p' -e 's/.*"stmtid":\([0-9][0-9]*\).*/\1/p')
 [ -n "$U64_STMT" ] || { echo "UINT64 prepare failed: $U64_STMT_JSON" >&2; exit 1; }
 post "{\"op\":\"bind\",\"stmtid\":$U64_STMT,\"index\":1,\"value\":18446744073709551615}" | grep -q '"ok":true'
 post "{\"op\":\"step\",\"stmtid\":$U64_STMT}" >/dev/null
@@ -241,10 +241,10 @@ ADMIN_DEDICATED_CLOSE=$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN
 printf '%s' "$ADMIN_DEDICATED_CLOSE" | grep -q '"closed":true'
 # Logout closes all resources owned by the session and invalidates it.
 LOGOUT_WITH_RESOURCES=$(post "{\"op\":\"logout\"}")
-printf '%s' "$LOGOUT_WITH_RESOURCES" | grep -q '\"ok\":true'
+printf '%s' "$LOGOUT_WITH_RESOURCES" | grep -q '"ok":true'
 LOGOUT_STATUS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
-printf '%s' "$LOGOUT_STATUS" | grep -q '\"activeConnections\":0'
-printf '%s' "$LOGOUT_STATUS" | grep -q '\"activeStatements\":0'
+printf '%s' "$LOGOUT_STATUS" | grep -q '"activeConnections":0'
+printf '%s' "$LOGOUT_STATUS" | grep -q '"activeStatements":0'
 # A released capability must remain invalid after another session is created.
 HELLO_C=$(request '{"op":"hello"}')
 SESSION_C=$(printf '%s' "$HELLO_C" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\)".*/\1/p')

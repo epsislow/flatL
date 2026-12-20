@@ -18,6 +18,9 @@ typedef struct FlatDbmarEntry {
 #else
     void *mysql;
 #endif
+    /* Snapshot the last operation count; result draining may change the
+     * connection-level mysql_affected_rows() state. */
+    uint64_t affected_rows;
 } FlatDbmarEntry;
 
 typedef struct FlatDbmarStatementEntry {

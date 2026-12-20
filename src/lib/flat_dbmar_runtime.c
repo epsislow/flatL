@@ -543,6 +543,7 @@ int flat_dbmar_open(FlatDbmarRuntime *rt, const char *dsn, uint32_t *out_id, cha
     }
     rt->entries[i].id = id;
     rt->entries[i].mysql = mysql;
+    rt->entries[i].affected_rows = 0;
     *out_id = id;
     return 0;
 }
@@ -564,6 +565,7 @@ int flat_dbmar_close(FlatDbmarRuntime *rt, uint32_t id, char *err, unsigned long
             mysql_close(rt->entries[i].mysql);
             rt->entries[i].mysql = NULL;
             rt->entries[i].id = 0;
+            rt->entries[i].affected_rows = 0;
             return 0;
         }
     }
@@ -640,6 +642,10 @@ int flat_dbmar_exec(FlatDbmarRuntime *rt, uint32_t id, const char *sql, char *er
             snprintf(err, err_sz, "%s", rt->last_error_message);
         }
         return -1;
+    }
+    {
+        my_ulonglong affected = mysql_affected_rows(entry->mysql);
+        entry->affected_rows = affected == (my_ulonglong)-1 ? 0ULL : (uint64_t)affected;
     }
     /* exec() has no cursor API: consume and release every result before
      * returning so the connection is immediately reusable. CALL may expose
@@ -808,6 +814,11 @@ static int flat_dbmar_stmt_ensure_executed(FlatDbmarRuntime *rt, FlatDbmarStatem
             snprintf(err, err_sz, "%s", rt->last_error_message);
         }
         return -1;
+    }
+    {
+        FlatDbmarEntry *db = flat_dbmar_find_db(rt, e->db_id);
+        my_ulonglong affected = mysql_stmt_affected_rows(e->stmt);
+        if (db) db->affected_rows = affected == (my_ulonglong)-1 ? 0ULL : (uint64_t)affected;
     }
     /* Buffer the complete result on the statement. This releases the shared
      * connection protocol while keeping this statement fetchable later. */
@@ -1397,13 +1408,7 @@ int flat_dbmar_affected_rows(FlatDbmarRuntime *rt, uint32_t db_id, unsigned long
         }
         return -1;
     }
-    {
-        my_ulonglong affected = mysql_affected_rows(e->mysql);
-        /* MySQL reports (my_ulonglong)-1 when the last statement does not
-         * have an affected-row count (for example, SELECT). DBMAR exposes
-         * this as zero: no rows were affected. */
-        *out_rows = affected == (my_ulonglong)-1 ? 0ULL : (unsigned long long)affected;
-    }
+    *out_rows = (unsigned long long)e->affected_rows;
     return 0;
 }
 
