@@ -36,16 +36,136 @@ static void set_error(FlatDbmarWasmError *e, long status, const char *message) {
     snprintf(e->error, sizeof e->error, "%s", message ? message : "DBMAR WASM request failed");
 }
 
-static int json_true_ok(const char *json) {
-    const char *p = json;
-    while ((p = strstr(p, "\"ok\"")) != NULL) {
-        p += 4;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
-        if (*p++ != ':') continue;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
-        return strncmp(p, "true", 4) == 0;
+typedef struct {
+    const char *p;
+    const char *end;
+    unsigned depth;
+} JsonScan;
+
+static void json_ws(JsonScan *s) {
+    while (s->p < s->end && (*s->p == ' ' || *s->p == '\t' ||
+           *s->p == '\r' || *s->p == '\n')) ++s->p;
+}
+
+static int json_string(JsonScan *s, const char **value, size_t *value_len) {
+    const char *begin;
+    if (s->p >= s->end || *s->p != '"') return 0;
+    begin = ++s->p;
+    while (s->p < s->end) {
+        unsigned char ch = (unsigned char)*s->p++;
+        if (ch == '"') {
+            if (value) *value = begin;
+            if (value_len) *value_len = (size_t)((s->p - 1) - begin);
+            return 1;
+        }
+        if (ch < 0x20) return 0;
+        if (ch == '\\') {
+            unsigned i;
+            if (s->p >= s->end) return 0;
+            ch = (unsigned char)*s->p++;
+            if (ch == '"' || ch == '\\' || ch == '/' || ch == 'b' ||
+                ch == 'f' || ch == 'n' || ch == 'r' || ch == 't') continue;
+            if (ch != 'u' || (size_t)(s->end - s->p) < 4) return 0;
+            for (i = 0; i < 4; ++i) {
+                unsigned char h = (unsigned char)*s->p++;
+                if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') ||
+                      (h >= 'A' && h <= 'F'))) return 0;
+            }
+        }
     }
     return 0;
+}
+
+static int json_value(JsonScan *s);
+
+static int json_compound(JsonScan *s, char open, char close) {
+    if (s->p >= s->end || *s->p++ != open || ++s->depth > 64) return 0;
+    json_ws(s);
+    if (s->p < s->end && *s->p == close) { ++s->p; --s->depth; return 1; }
+    for (;;) {
+        if (open == '{') {
+            if (!json_string(s, NULL, NULL)) return 0;
+            json_ws(s);
+            if (s->p >= s->end || *s->p++ != ':') return 0;
+            json_ws(s);
+        }
+        if (!json_value(s)) return 0;
+        json_ws(s);
+        if (s->p >= s->end) return 0;
+        if (*s->p == close) { ++s->p; --s->depth; return 1; }
+        if (*s->p++ != ',') return 0;
+        json_ws(s);
+    }
+}
+
+static int json_number(JsonScan *s) {
+    const char *p = s->p;
+    if (p < s->end && *p == '-') ++p;
+    if (p >= s->end) return 0;
+    if (*p == '0') ++p;
+    else {
+        if (*p < '1' || *p > '9') return 0;
+        while (p < s->end && *p >= '0' && *p <= '9') ++p;
+    }
+    if (p < s->end && *p == '.') {
+        ++p; if (p >= s->end || *p < '0' || *p > '9') return 0;
+        while (p < s->end && *p >= '0' && *p <= '9') ++p;
+    }
+    if (p < s->end && (*p == 'e' || *p == 'E')) {
+        ++p; if (p < s->end && (*p == '+' || *p == '-')) ++p;
+        if (p >= s->end || *p < '0' || *p > '9') return 0;
+        while (p < s->end && *p >= '0' && *p <= '9') ++p;
+    }
+    s->p = p; return 1;
+}
+
+static int json_value(JsonScan *s) {
+    json_ws(s);
+    if (s->p >= s->end) return 0;
+    if (*s->p == '"') return json_string(s, NULL, NULL);
+    if (*s->p == '{') return json_compound(s, '{', '}');
+    if (*s->p == '[') return json_compound(s, '[', ']');
+    if (*s->p == '-' || (*s->p >= '0' && *s->p <= '9')) return json_number(s);
+    if ((size_t)(s->end - s->p) >= 4 && !memcmp(s->p, "true", 4)) { s->p += 4; return 1; }
+    if ((size_t)(s->end - s->p) >= 5 && !memcmp(s->p, "false", 5)) { s->p += 5; return 1; }
+    if ((size_t)(s->end - s->p) >= 4 && !memcmp(s->p, "null", 4)) { s->p += 4; return 1; }
+    return 0;
+}
+
+/* Validate the complete JSON document and require a top-level boolean ok:true.
+ * This deliberately rejects nested-only ok fields, trailing garbage and
+ * malformed/truncated bodies before any response fields are consumed. */
+static int json_response_ok(const char *json, size_t len) {
+    JsonScan s;
+    int found_ok = 0, ok_value = 0;
+    if (!json || !len) return 0;
+    s.p = json; s.end = json + len; s.depth = 0;
+    json_ws(&s);
+    if (s.p >= s.end || *s.p++ != '{') return 0;
+    json_ws(&s);
+    if (s.p < s.end && *s.p == '}') return 0;
+    for (;;) {
+        const char *key; size_t key_len;
+        if (!json_string(&s, &key, &key_len)) return 0;
+        json_ws(&s);
+        if (s.p >= s.end || *s.p++ != ':') return 0;
+        json_ws(&s);
+        if (key_len == 2 && !memcmp(key, "ok", 2)) {
+            if (found_ok || (size_t)(s.end - s.p) < 4 || memcmp(s.p, "true", 4)) {
+                if (found_ok) return 0;
+                ok_value = 0;
+            } else ok_value = 1;
+            found_ok = 1;
+        }
+        if (!json_value(&s)) return 0;
+        json_ws(&s);
+        if (s.p >= s.end) return 0;
+        if (*s.p == '}') { ++s.p; break; }
+        if (*s.p++ != ',') return 0;
+        json_ws(&s);
+    }
+    json_ws(&s);
+    return found_ok && ok_value && s.p == s.end;
 }
 
 static int extract_session(const char *json, char out[33]) {
@@ -89,13 +209,20 @@ static int perform(FlatDbmarWasm *c, const char *body, char **response,
         set_error(error, res.status, res.error[0] ? res.error : "DBMAR Bridge transport failed");
         flat_http_response_free(&res); return -1;
     }
-    if (res.status < 200 || res.status >= 300 || !json_true_ok(res.body)) {
+    if (!res.body || !res.body_len || res.body_len > c->max_response_bytes ||
+        strlen(res.body) != res.body_len ||
+        res.status < 200 || res.status >= 300 ||
+        !json_response_ok(res.body, res.body_len)) {
         if (res.status == 403 && res.body && strstr(res.body, "\"invalid-session\"")) {
             /* A dead Bridge session cannot be repaired by replaying an operation.
              * Do not silently re-authenticate or send later requests with it. */
             c->session_invalid = 1;
             c->logged_in = 0;
             set_error(error, res.status, "DBMAR Bridge session is invalid or expired");
+        } else if (res.status >= 200 && res.status < 300 &&
+                   (!res.body || !res.body_len || res.body_len > c->max_response_bytes ||
+                    strlen(res.body) != res.body_len || !json_response_ok(res.body, res.body_len))) {
+            set_error(error, res.status, "DBMAR Bridge returned an invalid, incomplete, or oversized JSON response");
         } else {
             set_error(error, res.status, res.body && res.body[0] ? res.body : "DBMAR Bridge rejected request");
         }

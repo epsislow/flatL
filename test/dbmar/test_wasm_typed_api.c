@@ -32,6 +32,12 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
         memset(out, 0, sizeof *out); out->status = 0;
         snprintf(out->error, sizeof out->error, "connection refused"); return -1;
     }
+    if (http_mode == 5 || http_mode == 6) {
+        const char *bad = http_mode == 5 ? "{\"payload\":{\"ok\":true}}" : "{\"ok\":true";
+        memset(out, 0, sizeof *out); out->status = 200;
+        out->body = (char *)malloc(strlen(bad) + 1); assert(out->body);
+        strcpy(out->body, bad); out->body_len = strlen(out->body); return 0;
+    }
     if (http_mode == 2 && !strstr(last_body, "\"op\":\"hello\"")) {
         memset(out, 0, sizeof *out); out->status = 403;
         out->body = (char *)malloc(48); assert(out->body);
@@ -105,6 +111,21 @@ int main(void) {
     memset(&e, 0, sizeof e);
     c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e);
     assert(c == NULL && strstr(e.error, "connection refused"));
+
+    /* Successful HTTP status is not enough: require complete top-level JSON
+     * with an explicit boolean ok:true, and enforce the configured body limit. */
+    http_mode = 5;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e);
+    assert(c == NULL && strstr(e.error, "invalid, incomplete, or oversized"));
+    http_mode = 6;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e);
+    assert(c == NULL && strstr(e.error, "invalid, incomplete, or oversized"));
+    http_mode = 0;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8, &e);
+    assert(c == NULL && strstr(e.error, "invalid, incomplete, or oversized"));
 
     /* SQL errors are returned unchanged and do not poison a valid session. */
     http_mode = 3;
