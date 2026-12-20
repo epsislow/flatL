@@ -334,7 +334,7 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
 }
 
 static int known_op2(const char *op) {
-    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", NULL};
+    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", NULL};
     int i;
 
     for (i = 0; ops[i]; i++) {
@@ -391,6 +391,43 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
     }
     while (*p && flat_ascii_is_space((unsigned char)*p)) {
         p++;
+    }
+    if (strcmp(op, "gu") == 0) {
+        char left_tok[FGIR_MAX_LINE], right_tok[FGIR_MAX_LINE];
+        char left[FGIR_MAX_LINE], right[FGIR_MAX_LINE], cmp[4];
+        char *a, *b, *c;
+        size_t n;
+        a = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - a);
+        if (!n || n >= sizeof left_tok) goto invalid_guard;
+        memcpy(left_tok, a, n); left_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        b = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - b);
+        if (!n || n >= sizeof cmp) goto invalid_guard;
+        memcpy(cmp, b, n); cmp[n] = '\0';
+        if (strcmp(cmp, "==") && strcmp(cmp, "!=") && strcmp(cmp, "<") &&
+            strcmp(cmp, ">") && strcmp(cmp, "<=") && strcmp(cmp, ">=")) goto invalid_guard;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        c = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - c);
+        if (!n || n >= sizeof right_tok) goto invalid_guard;
+        memcpy(right_tok, c, n); right_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (*p) goto invalid_guard;
+        if (resolve_operand_text(left_tok, cat, left, sizeof left, path, line_no, err, err_size) != 0 ||
+            resolve_operand_text(right_tok, cat, right, sizeof right, path, line_no, err, err_size) != 0) return -1;
+        if (snprintf(out, out_sz, "%s %s %s", left, cmp, right) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded guard too long", path, line_no);
+            return -1;
+        }
+        return 0;
+invalid_guard:
+        snprintf(err, err_size, "%s:%d: gu requires two operands and a comparison operator", path, line_no);
+        return -1;
     }
     if (strcmp(op, "as") == 0) {
         char *tok_start = p;
@@ -681,6 +718,39 @@ int flat_fb_dense_parse_native_line(const char *line, const FlatFbDenseCatalog *
             (p[2] != '\0' && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
         if (expand_segment(p, cat, out_lines[i], FGIR_MAX_LINE,
                            path, line_no, err, err_size) != 0) return -1;
+    }
+    *out_count = count;
+    return 1;
+}
+
+int flat_fb_dense_parse_guard_line(const char *line, const FlatFbDenseCatalog *cat,
+                                   char out_lines[][FGIR_MAX_LINE], int max_out,
+                                   int *out_count, const char *path, int line_no,
+                                   char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+    if (!line || !cat || !out_lines || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line == '\0' || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *q = segments[i];
+        while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
+        if (q[0] != 'g' || q[1] != 'u' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
+        if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
     }
     *out_count = count;
     return 1;

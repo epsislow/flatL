@@ -1782,6 +1782,29 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                 }
                 {
+                    int guard_rc = flat_fb_dense_parse_guard_line(
+                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        path, line_no, err, err_size);
+                    if (guard_rc < 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    if (guard_rc > 0) {
+                        for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
+                                                      FGIR_GUARD, FGIR_LINE_MOD_NONE,
+                                                      NULL, 0, NULL) != 0) {
+                                snprintf(err, err_size,
+                                         "%s:%d: unable to append dense guard instruction",
+                                         path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                {
                     int native_rc = flat_fb_dense_parse_native_line(
                         p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);

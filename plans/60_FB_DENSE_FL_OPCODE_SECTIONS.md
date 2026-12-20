@@ -378,3 +378,22 @@ FlatL source text. Mixed packets continue through the established fallback.
 The `flc#040` test exercises multiple native calls in one packet. The parser
 and compiler build succeeded; full runtime validation remains pending in the
 Termux test run.
+
+
+## FGD14 — direct native calls with result binding
+
+FGD14 extends the direct native packet path to `na ... -> sN` result bindings.
+The expanded native expression is stored as `FGIR_ASSIGN`, while unbound native
+calls remain `FGIR_IO`. The existing expansion fallback remains for mixed packets.
+The regression case `flc#041` covers result binding followed by native output.
+
+## FGD15 — direct comparison guards
+
+FGD15 adds the `gu` dense segment for comparison guards. Its compact grammar is
+`gu <left-operand> <comparison> <right-operand>`, where comparison is one of
+`==`, `!=`, `<`, `>`, `<=`, or `>=`. Operands use the existing dense catalog
+resolution rules (`sN` and `pN`). A packet containing only `gu` segments is
+appended directly as `FGIR_GUARD`; other packets retain the expansion fallback.
+The canonical comparison text is preserved for the existing guard compiler and
+local-handler processing. Regression case `flc#042` covers a slot/pool equality
+guard. T0 and VM behavior are unchanged.
