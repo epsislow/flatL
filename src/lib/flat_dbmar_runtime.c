@@ -1040,9 +1040,43 @@ static int flat_dbmar_stmt_column(FlatDbmarStatementEntry *e, int index, FlatVal
         }
         return 0;
     }
+    /* Fetch integer columns as integers. Trying MYSQL_TYPE_DOUBLE first loses
+     * precision for values above 2^53 (for example 9007199254740993), even
+     * when the server returned an exact BIGINT. */
+    if (col_type == MYSQL_TYPE_TINY || col_type == MYSQL_TYPE_SHORT ||
+        col_type == MYSQL_TYPE_LONG || col_type == MYSQL_TYPE_INT24 ||
+        col_type == MYSQL_TYPE_LONGLONG || col_type == MYSQL_TYPE_YEAR ||
+        col_type == MYSQL_TYPE_BIT) {
+        int is_unsigned = e->meta && fields && (fields[index].flags & UNSIGNED_FLAG);
+        bind.buffer_type = MYSQL_TYPE_LONGLONG;
+        bind.is_unsigned = is_unsigned ? 1 : 0;
+        bind.is_null = &is_null;
+        if (is_unsigned) {
+            unsigned long long uv = 0;
+            bind.buffer = (char *)&uv;
+            bind.buffer_length = sizeof(uv);
+            if (mysql_stmt_fetch_column(e->stmt, &bind, (unsigned int)index, 0) != 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dbmar.column.data");
+                return -1;
+            }
+            if (is_null) return flat_value_set_null(out);
+            return flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_U64,
+                                                  (uint64_t)uv, 0, 0.0);
+        } else {
+            long long iv = 0;
+            bind.buffer = (char *)&iv;
+            bind.buffer_length = sizeof(iv);
+            if (mysql_stmt_fetch_column(e->stmt, &bind, (unsigned int)index, 0) != 0) {
+                if (err && err_sz) snprintf(err, err_sz, "dbmar.column.data");
+                return -1;
+            }
+            if (is_null) return flat_value_set_null(out);
+            return flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_S64,
+                                                  0, (int64_t)iv, 0.0);
+        }
+    }
     {
         double dv = 0.0;
-        int64_t iv = 0;
         bind.buffer_type = MYSQL_TYPE_DOUBLE;
         bind.buffer = (char *)&dv;
         bind.buffer_length = sizeof(dv);
@@ -1053,23 +1087,8 @@ static int flat_dbmar_stmt_column(FlatDbmarStatementEntry *e, int index, FlatVal
             }
             return -1;
         }
-        if (!is_null) {
-            return flat_value_set_number(out, dv);
-        }
-        is_null = 0;
-        bind.buffer_type = MYSQL_TYPE_LONGLONG;
-        bind.buffer = (char *)&iv;
-        bind.buffer_length = sizeof(iv);
-        if (mysql_stmt_fetch_column(e->stmt, &bind, (unsigned int)index, 0) != 0) {
-            if (err && err_sz) {
-                snprintf(err, err_sz, "dbmar.column.data");
-            }
-            return -1;
-        }
-        if (is_null) {
-            return flat_value_set_null(out);
-        }
-        return flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_S64, 0, iv, 0.0);
+        if (is_null) return flat_value_set_null(out);
+        return flat_value_set_number(out, dv);
     }
 }
 
