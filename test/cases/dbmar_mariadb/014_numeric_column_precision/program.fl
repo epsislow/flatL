@@ -23,6 +23,15 @@ use native dbmar
   c == 9223372036854775807:s64
   d == -9223372036854775808:s64
 
+  # The uncast literal is parsed as an exact DECIMAL because its positive
+  # magnitude exceeds INT64_MAX before unary minus is applied.
+  q = dbmar.prepare(db, 'SELECT -9223372036854775808')
+  has_row = dbmar.step(q)
+  direct_min = dbmar.column(q, 0)
+  dbmar.finalize(q)
+  has_row == true
+  direct_min == '-9223372036854775808'
+
   q = dbmar.prepare(db, 'SELECT CAST(18446744073709551615 AS UNSIGNED), CAST(12345678901234567890.123456789 AS DECIMAL(30,9))')
   has_row = dbmar.step(q)
   e = dbmar.column(q, 0)
