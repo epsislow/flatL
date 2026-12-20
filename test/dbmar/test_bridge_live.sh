@@ -203,14 +203,12 @@ ADMIN_COUNT_WITH_DEDICATED=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "
 printf '%s' "$ADMIN_COUNT_WITH_DEDICATED" | grep -q '"activeConnections":2'
 ADMIN_DEDICATED_CLOSE=$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$ADMIN_DB/close")
 printf '%s' "$ADMIN_DEDICATED_CLOSE" | grep -q '"closed":true'
-# Logout must not invalidate a session that still owns a live connection.
-BUSY_LOGOUT=$(post "{\"op\":\"logout\"}" 409)
-printf '%s' "$BUSY_LOGOUT" | grep -q 'session-has-active-resources'
-ADMIN_CLOSE=$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/connections/$DB_B/close")
-printf '%s' "$ADMIN_CLOSE" | grep -q '"closed":true'
-ADMIN_AFTER_CLOSE=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
-printf '%s' "$ADMIN_AFTER_CLOSE" | grep -q '"activeConnections":0'
-post "{\"op\":\"logout\"}" | grep -q '"ok":true'
+# Logout closes all resources owned by the session and invalidates it.
+LOGOUT_WITH_RESOURCES=$(post "{\"op\":\"logout\"}")
+printf '%s' "$LOGOUT_WITH_RESOURCES" | grep -q '\"ok\":true'
+LOGOUT_STATUS=$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:$PORT/admin/status")
+printf '%s' "$LOGOUT_STATUS" | grep -q '\"activeConnections\":0'
+printf '%s' "$LOGOUT_STATUS" | grep -q '\"activeStatements\":0'
 # A released capability must remain invalid after another session is created.
 HELLO_C=$(request '{"op":"hello"}')
 SESSION_C=$(printf '%s' "$HELLO_C" | sed -n 's/.*"session":"\([0-9a-f][0-9a-f]*\)".*/\1/p')

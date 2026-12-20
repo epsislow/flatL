@@ -52,6 +52,13 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
         strcpy(out->body, "{\"ok\":false,\"error\":\"dbmar-exec-failed\",\"detail\":\"Unknown column\"}");
         out->body_len = strlen(out->body); return 0;
     }
+    if ((http_mode == 7 && strstr(last_body, "\"op\":\"finalize\"")) ||
+        (http_mode == 8 && strstr(last_body, "\"op\":\"close\""))) {
+        memset(out, 0, sizeof *out); out->status = 500;
+        out->body = (char *)malloc(48); assert(out->body);
+        strcpy(out->body, "{\"ok\":false,\"error\":\"remote-cleanup-failed\"}");
+        out->body_len = strlen(out->body); return 0;
+    }
     if (strstr(last_body, "\"op\":\"hello\"")) reply = "{\"ok\":true,\"session\":\"0123456789abcdef0123456789abcdef\"}";
     else if (strstr(last_body, "\"op\":\"open\"")) reply = "{\"ok\":true,\"dbid\":\"18446744073709551615\"}";
     else if (strstr(last_body, "\"op\":\"prepare\"")) {
@@ -126,6 +133,28 @@ int main(void) {
     assert(strcmp(op_log[5], "finalize") == 0);
     assert(strcmp(op_log[6], "close") == 0);
     flat_dbmar_wasm_destroy(c);
+
+    /* A failed remote finalize does not retain a local statement or prevent
+     * the parent connection close from being attempted. */
+    http_mode = 7;
+    op_count = 0;
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0);
+    assert(flat_dbmar_wasm_prepare(c, db, "SELECT 1", &st, &e) == 0);
+    assert(flat_dbmar_wasm_finalize(c, st, &e) != 0);
+    assert(flat_dbmar_wasm_handle_count(c, FLAT_DBMAR_WASM_HANDLE_STATEMENT) == 0);
+    assert(flat_dbmar_wasm_close(c, db, &e) == 0);
+    flat_dbmar_wasm_destroy(c);
+
+    /* A failed remote connection close still invalidates its local handle. */
+    http_mode = 8;
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0);
+    assert(flat_dbmar_wasm_close(c, db, &e) != 0);
+    assert(flat_dbmar_wasm_handle_count(c, FLAT_DBMAR_WASM_HANDLE_CONNECTION) == 0);
+    assert(flat_dbmar_wasm_close(c, db, &e) != 0);
+    flat_dbmar_wasm_destroy(c);
+    http_mode = 0;
 
     /* Invalid credentials fail at hello and preserve the HTTP status/body. */
     http_mode = 1;

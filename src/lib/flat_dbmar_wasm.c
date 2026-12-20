@@ -484,18 +484,21 @@ int flat_dbmar_wasm_open(FlatDbmarWasm *c, const char *dsn, uint32_t *connection
 }
 int flat_dbmar_wasm_close(FlatDbmarWasm *c, uint32_t id, FlatDbmarWasmError *e) {
     FlatDbmarWasmHandle h;
+    FlatDbmarWasmError first_error;
     char *r = NULL;
-    int rc;
+    int failed = 0;
 
     if (flat_dbmar_wasm_handle_get(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, &h, e) != 0)
         return -1;
+    memset(&first_error, 0, sizeof first_error);
 
-    /* Match the Native backend contract: closing a connection also finalizes
-     * every statement owned by it. Drain one child at a time because finalize
-     * removes its local registry entry and compacts the handle array. */
+    /* Native close releases every child locally even when an individual
+     * remote finalize fails. Continue draining all children and always try
+     * the connection close; logout is the final Bridge-side safety net. */
     for (;;) {
         uint32_t child = 0;
         size_t i;
+        FlatDbmarWasmError child_error;
         for (i = 0; i < c->handle_count; ++i) {
             if (c->handles[i].kind == FLAT_DBMAR_WASM_HANDLE_STATEMENT &&
                 c->handles[i].parent_local_id == id) {
@@ -504,15 +507,36 @@ int flat_dbmar_wasm_close(FlatDbmarWasm *c, uint32_t id, FlatDbmarWasmError *e) 
             }
         }
         if (!child) break;
-        if (flat_dbmar_wasm_finalize(c, child, e) != 0)
-            return -1;
+        memset(&child_error, 0, sizeof child_error);
+        if (flat_dbmar_wasm_finalize(c, child, &child_error) != 0 && !failed) {
+            first_error = child_error;
+            failed = 1;
+        }
+        /* Defensive progress guarantee if local registry removal itself fails. */
+        if (find_handle(c, child) != (size_t)-1)
+            (void)flat_dbmar_wasm_handle_remove(c, child, FLAT_DBMAR_WASM_HANDLE_STATEMENT, NULL);
     }
 
-    rc = callf(c, e, &r, "{\"op\":\"close\",\"dbid\":%s}", h.remote_id, NULL);
-    free(r);
-    if (rc == 0)
-        rc = flat_dbmar_wasm_handle_remove(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, e);
-    return rc;
+    {
+        FlatDbmarWasmError close_error;
+        memset(&close_error, 0, sizeof close_error);
+        if (callf(c, &close_error, &r, "{\"op\":\"close\",\"dbid\":%s}", h.remote_id, NULL) != 0 && !failed) {
+            first_error = close_error;
+            failed = 1;
+        }
+        free(r);
+    }
+    /* Local connection identity is invalidated regardless of Bridge outcome. */
+    if (flat_dbmar_wasm_handle_remove(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, NULL) != 0) {
+        if (!failed) set_error(&first_error, 0, "failed to release local DBMAR connection handle");
+        failed = 1;
+    }
+    if (failed) {
+        if (e) *e = first_error;
+        return -1;
+    }
+    if (e) { e->http_status = 0; e->error[0] = 0; }
+    return 0;
 }
 int flat_dbmar_wasm_exec(FlatDbmarWasm *c, uint32_t id, const char *sql, FlatDbmarWasmError *e) {
     FlatDbmarWasmHandle h; char *q, *body, *r = NULL; int n, rc;
@@ -554,5 +578,21 @@ int flat_dbmar_wasm_metadata(FlatDbmarWasm *c,uint32_t id,const char *op,int ind
     if(!op || (strcmp(op,"columnCount")&&strcmp(op,"column")&&strcmp(op,"columnName")&&strcmp(op,"columnNames")&&strcmp(op,"row")&&strcmp(op,"rowObj"))){set_error(e,0,"unsupported DBMAR metadata operation");return -1;}
     return statement_call(c,id,op,index,strcmp(op,"column")==0 || strcmp(op,"columnName")==0,r,e);
 }
-int flat_dbmar_wasm_finalize(FlatDbmarWasm *c,uint32_t id,FlatDbmarWasmError *e){char *r=NULL;int rc=statement_call(c,id,"finalize",0,0,&r,e);free(r);if(rc==0)rc=flat_dbmar_wasm_handle_remove(c,id,FLAT_DBMAR_WASM_HANDLE_STATEMENT,e);return rc;}
+int flat_dbmar_wasm_finalize(FlatDbmarWasm *c,uint32_t id,FlatDbmarWasmError *e){
+    char *r=NULL;
+    FlatDbmarWasmError remote_error;
+    int rc;
+    memset(&remote_error, 0, sizeof remote_error);
+    rc=statement_call(c,id,"finalize",0,0,&r,&remote_error);
+    free(r);
+    /* Match Native mysql_stmt_close semantics: local state is retired even
+     * when the remote close reports an error. */
+    if(flat_dbmar_wasm_handle_remove(c,id,FLAT_DBMAR_WASM_HANDLE_STATEMENT,NULL)!=0 && rc==0){
+        set_error(e,0,"failed to release local DBMAR statement handle");
+        return -1;
+    }
+    if(rc!=0){if(e)*e=remote_error;return -1;}
+    if(e){e->http_status=0;e->error[0]=0;}
+    return 0;
+}
 int flat_dbmar_wasm_counter(FlatDbmarWasm *c,uint32_t id,const char *op,char **r,FlatDbmarWasmError *e){FlatDbmarWasmHandle h;char body[160];if(!op||(strcmp(op,"affectedRows")&&strcmp(op,"lastInsertId"))){set_error(e,0,"unsupported DBMAR counter operation");return -1;}if(flat_dbmar_wasm_handle_get(c,id,FLAT_DBMAR_WASM_HANDLE_CONNECTION,&h,e)!=0)return -1;snprintf(body,sizeof body,"{\"op\":\"%s\",\"dbid\":%s}",op,h.remote_id);return flat_dbmar_wasm_call(c,body,r,e);}

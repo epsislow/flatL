@@ -468,3 +468,14 @@ not replay the failed operation, automatically re-authenticate, or fall back
 to the Native backend. The caller must create a new backend/client to obtain a
 new Bridge session. This behavior is intentionally distinct from SQL errors,
 which do not poison a healthy Bridge session.
+
+### Stage1110: Native-aligned WASM close and session shutdown
+
+The WASM client retires local statement and connection handles even when a
+remote `finalize` or `close` request fails. Closing a connection attempts all
+child finalizers and then the connection close; the first remote error is
+returned to the caller, but it does not leave stale local handles. Client
+shutdown remains best-effort and always attempts Bridge `logout` after local
+resource cleanup. Bridge `logout` now invalidates the session and best-effort
+finalizes/closes every statement and connection owned by that session. TTL or
+heartbeat cleanup is intentionally not part of this stage.

@@ -166,15 +166,46 @@ static void owner_remove_connection_statements(uint64_t dbid) {
     for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i) if (g_owned_statements[i].active && g_owned_statements[i].parent_id == dbid) g_owned_statements[i].active = 0;
     pthread_mutex_unlock(&g_ownership_mutex);
 }
-static int release_session(unsigned owner) {
-    size_t i; int busy = 0;
+static int close_session_resources(unsigned owner) {
+    uint64_t connections[BRIDGE_MAX_OWNED_CONNECTIONS];
+    uint64_t statements[BRIDGE_MAX_OWNED_STATEMENTS];
+    size_t connection_count = 0, statement_count = 0, i;
+    char err[256];
+
+    /* Serialize with open and administrative close-all. Retire the session
+     * capability before doing I/O so no new resource can be attached to it. */
+    pthread_mutex_lock(&g_admin_bulk_mutex);
     pthread_mutex_lock(&g_ownership_mutex);
+    if (owner >= BRIDGE_MAX_SESSIONS || !g_sessions[owner].active) {
+        pthread_mutex_unlock(&g_ownership_mutex);
+        pthread_mutex_unlock(&g_admin_bulk_mutex);
+        return -1;
+    }
+    g_sessions[owner].active = 0;
+    memset(g_sessions[owner].id, 0, sizeof(g_sessions[owner].id));
+    for (i = 0; i < BRIDGE_MAX_OWNED_STATEMENTS; ++i)
+        if (g_owned_statements[i].active && g_owned_statements[i].session_slot == owner)
+            statements[statement_count++] = g_owned_statements[i].id;
     for (i = 0; i < BRIDGE_MAX_OWNED_CONNECTIONS; ++i)
-        if (g_owned_connections[i].active && g_owned_connections[i].session_slot == owner) { busy = 1; break; }
-    for (i = 0; !busy && i < BRIDGE_MAX_OWNED_STATEMENTS; ++i)
-        if (g_owned_statements[i].active && g_owned_statements[i].session_slot == owner) { busy = 1; break; }
-    if (!busy && owner < BRIDGE_MAX_SESSIONS) { g_sessions[owner].active = 0; memset(g_sessions[owner].id, 0, sizeof(g_sessions[owner].id)); }
-    pthread_mutex_unlock(&g_ownership_mutex); return busy ? -1 : 0;
+        if (g_owned_connections[i].active && g_owned_connections[i].session_slot == owner)
+            connections[connection_count++] = g_owned_connections[i].id;
+    pthread_mutex_unlock(&g_ownership_mutex);
+
+    /* Finalize statements first, then close every connection. A failed
+     * finalize must not prevent its parent connection from being closed. */
+    for (i = 0; i < statement_count; ++i) {
+        err[0] = '\0';
+        (void)flat_dbmar_manager_finalize(&g_manager, statements[i], err, sizeof err);
+        owner_remove(g_owned_statements, BRIDGE_MAX_OWNED_STATEMENTS, statements[i]);
+    }
+    for (i = 0; i < connection_count; ++i) {
+        err[0] = '\0';
+        (void)flat_dbmar_manager_close(&g_manager, connections[i], err, sizeof err);
+        owner_remove(g_owned_connections, BRIDGE_MAX_OWNED_CONNECTIONS, connections[i]);
+        owner_remove_connection_statements(connections[i]);
+    }
+    pthread_mutex_unlock(&g_admin_bulk_mutex);
+    return 0;
 }
 
 static const char *g_admin_origin = NULL;
@@ -705,7 +736,7 @@ static void handle_client(int fd, const char *token, const char *admin_token) {
             reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"invalid-session\"}"); return;
         }
         if (strcmp(op, "logout") == 0) {
-            if (release_session(owner) != 0) { reply(fd, 409, "Conflict", "{\"ok\":false,\"error\":\"session-has-active-resources\"}"); return; }
+            if (close_session_resources(owner) != 0) { reply(fd, 403, "Forbidden", "{\"ok\":false,\"error\":\"invalid-session\"}"); return; }
             reply(fd, 200, "OK", "{\"ok\":true}"); return;
         }
         if (strcmp(op, "open") == 0) {
