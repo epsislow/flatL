@@ -1,0 +1,32 @@
+use native env
+use native dbmar
+use native math with m
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+
+  m.calc('-9223372036854775807 - 1') -> min_s64
+  q = dbmar.prepare(db, 'SELECT CAST(? AS SIGNED), CAST(? AS SIGNED), CAST(? AS UNSIGNED), CAST(? AS DOUBLE), CAST(? AS DECIMAL(30,9))')
+  dbmar.bind(q, 1, 9007199254740993:s64)
+  dbmar.bind(q, 2, min_s64)
+  dbmar.bind(q, 3, 18446744073709551615:u64)
+  dbmar.bind(q, 4, 1.23456789012345:f64)
+  dbmar.bind(q, 5, '12345678901234567890.123456789')
+  has_row = dbmar.step(q)
+  a = dbmar.column(q, 0)
+  b = dbmar.column(q, 1)
+  c = dbmar.column(q, 2)
+  d = dbmar.column(q, 3)
+  dec = dbmar.column(q, 4)
+  dbmar.finalize(q)
+  dbmar.close(db)
+
+  has_row == true
+  a == 9007199254740993:s64
+  b == min_s64
+  c == 18446744073709551615:u64
+  d == 1.23456789012345:f64
+  dec == '12345678901234567890.123456789'
+  io.outln('dbmar-numeric-bind-column-roundtrip-ok')
+  OK
