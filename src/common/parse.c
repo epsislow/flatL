@@ -1791,8 +1791,11 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                     if (native_rc > 0) {
                         for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            FgirInstrKind native_kind =
+                                strstr(dense_buf[dense_i], " -> ") != NULL
+                                    ? FGIR_ASSIGN : FGIR_IO;
                             if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
-                                                      FGIR_IO, FGIR_LINE_MOD_NONE,
+                                                      native_kind, FGIR_LINE_MOD_NONE,
                                                       NULL, 0, NULL) != 0) {
                                 snprintf(err, err_size,
                                          "%s:%d: unable to append dense native instruction",

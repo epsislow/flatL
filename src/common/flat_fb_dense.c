@@ -681,9 +681,6 @@ int flat_fb_dense_parse_native_line(const char *line, const FlatFbDenseCatalog *
             (p[2] != '\0' && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
         if (expand_segment(p, cat, out_lines[i], FGIR_MAX_LINE,
                            path, line_no, err, err_size) != 0) return -1;
-        /* A bound native result is an assignment in the existing grammar.
-         * Leave it on the established expansion/classification path. */
-        if (strstr(out_lines[i], " -> ") != NULL) return 0;
     }
     *out_count = count;
     return 1;

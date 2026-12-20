@@ -1,0 +1,14 @@
+use native math
+
+@fb:pool
+  '1 + 2'
+@fb:natives
+  math.calc
+  io.outln
+@fb:slots
+  value
+
+#main
+  &na n0 p0 -> s0
+  &na n1 s0
+  &ok
