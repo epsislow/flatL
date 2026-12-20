@@ -1,5 +1,6 @@
 use native env
 use native dbmar
+use native math with m
 
 #main
   env.get('FLAT_DBMAR_DSN') -> dsn
@@ -21,10 +22,10 @@ use native dbmar
   dbmar.finalize(q)
   has_row == true
   c == 9223372036854775807:s64
-  d == -9223372036854775808:s64
+  m.calc('-9223372036854775807 - 1') -> expected_min
+  d == expected_min
 
-  # The uncast literal is parsed as an exact DECIMAL because its positive
-  # magnitude exceeds INT64_MAX before unary minus is applied.
+  # Check the server's uncast INT64_MIN literal through its returned text.
   q = dbmar.prepare(db, 'SELECT -9223372036854775808')
   has_row = dbmar.step(q)
   direct_min = dbmar.column(q, 0)
