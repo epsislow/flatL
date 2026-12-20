@@ -1,0 +1,20 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+  q = dbmar.prepare(db, "SELECT CAST('-1' AS UNSIGNED), CAST('18446744073709551615' AS UNSIGNED), CAST('9223372036854775807' AS SIGNED)")
+  has_row = dbmar.step(q)
+  unsigned_negative = dbmar.column(q, 0)
+  unsigned_max = dbmar.column(q, 1)
+  signed_max = dbmar.column(q, 2)
+  dbmar.finalize(q)
+  dbmar.close(db)
+
+  has_row == true
+  unsigned_negative == 18446744073709551615:u64
+  unsigned_max == 18446744073709551615:u64
+  signed_max == 9223372036854775807:s64
+  io.outln('dbmar-mariadb-numeric-unsigned-cast-bounds-ok')
+  OK

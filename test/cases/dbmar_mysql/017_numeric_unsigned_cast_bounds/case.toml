@@ -1,0 +1,10 @@
+suite = "dbmar_mysql"
+id = 17
+desc = "explicit MySQL signed and unsigned casts preserve tested 64-bit boundaries"
+kind = "pipeline"
+mods = "dbmar"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbmar-mysql-numeric-unsigned-cast-bounds-ok"

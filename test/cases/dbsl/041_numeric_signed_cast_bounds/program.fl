@@ -1,0 +1,18 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT CAST(-1 AS INTEGER), CAST(9223372036854775807 AS INTEGER), CAST(9007199254740993 AS INTEGER)')
+  has_row = dbsl.step(q)
+  negative = dbsl.column(q, 0)
+  maximum = dbsl.column(q, 1)
+  exact_large = dbsl.column(q, 2)
+  dbsl.finalize(q)
+  dbsl.close(db)
+
+  has_row == true
+  negative == -1:s64
+  maximum == 9223372036854775807:s64
+  exact_large == 9007199254740993:s64
+  io.outln('dbsl-numeric-signed-cast-bounds-ok')
+  OK
