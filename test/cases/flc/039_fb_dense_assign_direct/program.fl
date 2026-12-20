@@ -1,0 +1,10 @@
+@fb:pool
+  'fb-dense-assign-direct-ok'
+  'unused'
+@fb:slots
+  msg check
+
+#main
+  &as s0 p0, as s1 p1
+  io.outln(msg)
+  &ok

@@ -39,6 +39,13 @@ int flat_fb_dense_append_body_line(const char *body_trimmed, FlatFbDenseCatalog 
 /* Expand a single `&…` source line into one or more flatL text lines. */
 /* Parse a packet containing only operand-free terminal op2 segments directly to FGIR kinds.
  * Returns 1 when handled, 0 when another dense group is present, and -1 on malformed input. */
+/* Parse an all-assignment packet directly into FGIR assignment instructions.
+ * Returns 1 when handled, 0 when another op2 group is present, and -1 on malformed input. */
+int flat_fb_dense_parse_assign_line(const char *line, const FlatFbDenseCatalog *cat,
+                                    char out_lines[][FGIR_MAX_LINE], int max_out,
+                                    int *out_count, const char *path, int line_no,
+                                    char *err, size_t err_size);
+
 int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, int max_kinds,
                                       int *kind_count, const char *path, int line_no,
                                       char *err, size_t err_size);

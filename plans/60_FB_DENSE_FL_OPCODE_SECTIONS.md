@@ -345,3 +345,21 @@ Inventarul complet al celor 23 de `FgirInstrKind` și contractul de lowering dir
 FGD11 introduces the first direct-FGIR path for operand-free terminal segments: `ok`, `fl`, `nx`, and `rt`. A packet made entirely from these segments is appended directly to the current `FgirBlock`; it does not expand into intermediate FlatL text. Packets containing any other op2 continue through the existing expansion path, so mixed/incomplete groups retain their previous behavior.
 
 The new regression case `flc#038` covers all four terminal kinds and a comma-separated packet. T0 emission and runtime semantics are unchanged.
+
+
+## FGD12 — direct FGIR assignment packets
+
+FGD12 extends the direct dense-to-FGIR path to assignment packets (`as`).
+An `&` packet is handled by the direct path only when every top-level segment
+is an `as` segment. Each segment is resolved against `@fb:slots` and
+`@fb:pool` using the existing operand rules, then appended as `FGIR_ASSIGN`
+directly to the current FGIR block. Mixed packets continue through the existing
+expansion path so that unsupported operations retain their established behavior.
+
+The emitted `FgirInstr.text` remains the canonical assignment expression because
+the downstream T0 compiler still consumes the expression text; the parser no
+longer reclassifies the generated line to discover that it is an assignment.
+
+Validation in FGD12: `make flc` and direct compilation of
+`test/cases/flc/039_fb_dense_assign_direct/program.fl` succeeded. Full runtime
+validation remains for the user's Termux test run.
