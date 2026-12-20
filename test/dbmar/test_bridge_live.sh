@@ -99,6 +99,35 @@ post "{\"op\":\"step\",\"stmtid\":$U64_STMT}" >/dev/null
 U64_ROW=$(post "{\"op\":\"row\",\"stmtid\":$U64_STMT}")
 printf '%s' "$U64_ROW" | grep -q '"value":\[18446744073709551615\]' || { echo "UINT64 bind/fetch lost precision: $U64_ROW" >&2; exit 1; }
 post "{\"op\":\"finalize\",\"stmtid\":$U64_STMT}" >/dev/null
+# Stage1121: signed 64-bit boundaries must survive JSON bind, Connector/C and row JSON.
+for SIGNED_VALUE in -9223372036854775808 9223372036854775807; do
+  SIGNED_PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT CAST(? AS SIGNED)\"}")
+  SIGNED_STMT=$(printf '%s' "$SIGNED_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+  [ -n "$SIGNED_STMT" ] || { echo "signed boundary prepare failed: $SIGNED_PREP" >&2; exit 1; }
+  post "{\"op\":\"bind\",\"stmtid\":$SIGNED_STMT,\"index\":1,\"value\":$SIGNED_VALUE}" | grep -q '"ok":true'
+  post "{\"op\":\"step\",\"stmtid\":$SIGNED_STMT}" >/dev/null
+  SIGNED_ROW=$(post "{\"op\":\"row\",\"stmtid\":$SIGNED_STMT}")
+  printf '%s' "$SIGNED_ROW" | grep -Fq "\"value\":[$SIGNED_VALUE]" || { echo "signed 64-bit round-trip failed for $SIGNED_VALUE: $SIGNED_ROW" >&2; exit 1; }
+  post "{\"op\":\"finalize\",\"stmtid\":$SIGNED_STMT}" >/dev/null
+done
+# DECIMAL is intentionally transported as text: no binary-double rounding.
+DEC_PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT CAST(? AS DECIMAL(30,10))\"}")
+DEC_STMT=$(printf '%s' "$DEC_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$DEC_STMT" ] || { echo "DECIMAL prepare failed: $DEC_PREP" >&2; exit 1; }
+post "{\"op\":\"bind\",\"stmtid\":$DEC_STMT,\"index\":1,\"value\":\"12345678901234567890.1234567890\"}" | grep -q '"ok":true'
+post "{\"op\":\"step\",\"stmtid\":$DEC_STMT}" >/dev/null
+DEC_ROW=$(post "{\"op\":\"row\",\"stmtid\":$DEC_STMT}")
+printf '%s' "$DEC_ROW" | grep -Fq '"value":["12345678901234567890.1234567890"]' || { echo "DECIMAL text round-trip failed: $DEC_ROW" >&2; exit 1; }
+post "{\"op\":\"finalize\",\"stmtid\":$DEC_STMT}" >/dev/null
+# NULL remains NULL through the prepared bind and row path.
+SCALAR_PREP=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT ?\"}")
+SCALAR_STMT=$(printf '%s' "$SCALAR_PREP" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)".*/\1/p')
+[ -n "$SCALAR_STMT" ] || { echo "scalar prepare failed: $SCALAR_PREP" >&2; exit 1; }
+post "{\"op\":\"bind\",\"stmtid\":$SCALAR_STMT,\"index\":1,\"value\":null}" | grep -q '"ok":true'
+post "{\"op\":\"step\",\"stmtid\":$SCALAR_STMT}" >/dev/null
+NULL_ROW=$(post "{\"op\":\"row\",\"stmtid\":$SCALAR_STMT}")
+printf '%s' "$NULL_ROW" | grep -Fq '"value":[null]' || { echo "NULL bind round-trip failed: $NULL_ROW" >&2; exit 1; }
+post "{\"op\":\"finalize\",\"stmtid\":$SCALAR_STMT}" >/dev/null
 post "{\"op\":\"finalize\",\"stmtid\":$BIG_STMT}" | grep -q '"ok":true'
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
 CLOSED=$(post "{\"op\":\"close\",\"dbid\":$DBID}" 400)

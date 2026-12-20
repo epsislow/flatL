@@ -315,6 +315,9 @@ static int json_parse_bind_value(const char *raw, FlatValue *out,
     const char *p = raw, *digits;
     char *end = NULL;
     if (!raw || !*raw || !out) return -1;
+    /* Textual bind values (notably DECIMAL) must remain strings so the
+     * DBMAR layer can bind them without a binary-double conversion. */
+    if (*p == '"') return flat_json_parse(raw, out, pool, coll);
     if (*p == '-') ++p;
     digits = p;
     if (*p == '0') ++p;
@@ -337,7 +340,8 @@ static int json_parse_bind_value(const char *raw, FlatValue *out,
     }
     /* Reject malformed integer-looking tokens (including leading zeroes),
      * while leaving valid decimal/exponent tokens to the standard parser. */
-    if (p == digits || (*p >= '0' && *p <= '9' && *digits == '0')) return -1;
+    if ((*raw == '-' || (*raw >= '0' && *raw <= '9')) &&
+        (p == digits || (*p >= '0' && *p <= '9' && *digits == '0'))) return -1;
     return flat_json_parse(raw, out, pool, coll);
 }
 
