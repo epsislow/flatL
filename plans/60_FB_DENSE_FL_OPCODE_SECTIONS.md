@@ -363,3 +363,18 @@ longer reclassifies the generated line to discover that it is an assignment.
 Validation in FGD12: `make flc` and direct compilation of
 `test/cases/flc/039_fb_dense_assign_direct/program.fl` succeeded. Full runtime
 validation remains for the user's Termux test run.
+
+
+## FGD13 — direct FGIR native-call packets
+
+FGD13 handles packets composed entirely of `na` segments directly in FGIR.
+Native names and `nN` catalog references, operands, and optional `-> sN`
+bindings are resolved by the existing segment expander. A packet containing
+a bound native result remains on the established expansion/classification path,
+because that form is an assignment rather than a plain FGIR_IO instruction.
+Plain native calls are appended as FGIR_IO without reclassifying generated
+FlatL source text. Mixed packets continue through the established fallback.
+
+The `flc#040` test exercises multiple native calls in one packet. The parser
+and compiler build succeeded; full runtime validation remains pending in the
+Termux test run.
