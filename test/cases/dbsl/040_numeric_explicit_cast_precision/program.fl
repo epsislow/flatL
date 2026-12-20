@@ -1,0 +1,18 @@
+use native dbsl
+
+#main
+  db = dbsl.open(':memory:')
+  q = dbsl.prepare(db, 'SELECT CAST(9007199254740993 AS REAL), CAST(1.23456789 AS REAL), CAST(9007199254740993 AS INTEGER)')
+  has_row = dbsl.step(q)
+  rounded = dbsl.column(q, 0)
+  real_value = dbsl.column(q, 1)
+  integer_value = dbsl.column(q, 2)
+  dbsl.finalize(q)
+  dbsl.close(db)
+
+  has_row == true
+  rounded == 9007199254740992:f64
+  real_value == 1.23456789:f64
+  integer_value == 9007199254740993:s64
+  io.outln('dbsl-numeric-explicit-cast-precision-ok')
+  OK

@@ -1,0 +1,20 @@
+use native env
+use native dbmar
+
+#main
+  env.get('FLAT_DBMAR_DSN') -> dsn
+  dbmar.open(dsn) -> db
+  q = dbmar.prepare(db, 'SELECT CAST(9007199254740993 AS DOUBLE), CAST(9007199254740995 AS DOUBLE), CAST(12345678901234567890.123456789 AS DECIMAL(30,9))')
+  has_row = dbmar.step(q)
+  rounded_a = dbmar.column(q, 0)
+  rounded_b = dbmar.column(q, 1)
+  decimal_value = dbmar.column(q, 2)
+  dbmar.finalize(q)
+  dbmar.close(db)
+
+  has_row == true
+  rounded_a == 9007199254740992:f64
+  rounded_b == 9007199254740996:f64
+  decimal_value == '12345678901234567890.123456789'
+  io.outln('dbmar-numeric-explicit-cast-precision-ok')
+  OK

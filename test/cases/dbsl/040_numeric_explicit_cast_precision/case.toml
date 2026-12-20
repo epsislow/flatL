@@ -1,0 +1,9 @@
+suite = "dbsl"
+id = 40
+desc = "explicit SQLite integer-to-real casts expose binary64 precision rounding"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "dbsl-numeric-explicit-cast-precision-ok"
