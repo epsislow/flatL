@@ -1,0 +1,12 @@
+
+@fb:pool
+  'should-not-run'
+
+#main
+    &ca #target
+    &ok
+  
+#target
+    io.outln('fb-dense-call-direct-ok')
+    &rt
+  

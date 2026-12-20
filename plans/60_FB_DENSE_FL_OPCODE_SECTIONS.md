@@ -408,3 +408,14 @@ linking and VM stages. Local `#:` targets and call arguments are intentionally
 not part of this segment. Regression case `flc#043` verifies that the jump
 skips the fall-through instruction and reaches the named target. T0 and VM
 behavior are unchanged.
+
+
+## FGD17 — direct named block calls
+
+FGD17 adds the compact `ca #block` segment for explicit named block calls
+without arguments. Packets containing only `ca` segments are appended directly
+as `FGIR_CALL`, and `parse_call_extras()` extracts the named target metadata
+used by existing linking and VM stages. Calls with parameters, result binding,
+and local `#:` targets are intentionally left to the existing fallback and
+will be handled in a later stage. Regression case `flc#044` verifies that the
+callee runs and returns to the caller. T0 and VM behavior are unchanged.
