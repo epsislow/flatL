@@ -7,8 +7,11 @@
 static char last_body[8192];
 static char op_log[32][24];
 static size_t op_count;
+static int http_mode;
+static size_t http_calls;
 int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     const char *reply = "{\"ok\":true}";
+    ++http_calls;
     if (req->body_len >= sizeof last_body) return -1;
     memcpy(last_body, req->body, req->body_len); last_body[req->body_len] = 0;
     {
@@ -18,6 +21,28 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
             if (n >= sizeof op_log[0]) n = sizeof op_log[0] - 1;
             memcpy(op_log[op_count], op, n); op_log[op_count][n] = 0; ++op_count;
         }
+    }
+    if (http_mode == 1 && strstr(last_body, "\"op\":\"hello\"")) {
+        memset(out, 0, sizeof *out); out->status = 401;
+        out->body = (char *)malloc(36); assert(out->body);
+        strcpy(out->body, "{\"ok\":false,\"error\":\"unauthorized\"}");
+        out->body_len = strlen(out->body); return 0;
+    }
+    if (http_mode == 4) {
+        memset(out, 0, sizeof *out); out->status = 0;
+        snprintf(out->error, sizeof out->error, "connection refused"); return -1;
+    }
+    if (http_mode == 2 && !strstr(last_body, "\"op\":\"hello\"")) {
+        memset(out, 0, sizeof *out); out->status = 403;
+        out->body = (char *)malloc(48); assert(out->body);
+        strcpy(out->body, "{\"ok\":false,\"error\":\"invalid-session\"}");
+        out->body_len = strlen(out->body); return 0;
+    }
+    if (http_mode == 3 && strstr(last_body, "\"op\":\"exec\"")) {
+        memset(out, 0, sizeof *out); out->status = 400;
+        out->body = (char *)malloc(112); assert(out->body);
+        strcpy(out->body, "{\"ok\":false,\"error\":\"dbmar-exec-failed\",\"detail\":\"Unknown column\"}");
+        out->body_len = strlen(out->body); return 0;
     }
     if (strstr(last_body, "\"op\":\"hello\"")) reply = "{\"ok\":true,\"session\":\"0123456789abcdef0123456789abcdef\"}";
     else if (strstr(last_body, "\"op\":\"open\"")) reply = "{\"ok\":true,\"dbid\":\"18446744073709551615\"}";
@@ -43,6 +68,15 @@ int main(void) {
     assert(flat_dbmar_wasm_metadata(c, st, "column", 0, &r, &e) == 0 && strstr(r, "42")); flat_dbmar_wasm_free(r);
     assert(flat_dbmar_wasm_finalize(c, st, &e) == 0);
     assert(flat_dbmar_wasm_close(c, db, &e) == 0);
+    {
+        size_t before = http_calls;
+        assert(flat_dbmar_wasm_exec(c, db, "SELECT 1", &e) != 0);
+        assert(strstr(e.error, "unknown or wrong-kind"));
+        assert(http_calls == before); /* closed handles fail locally */
+    }
+    /* A fresh connection can be opened on the same healthy session. */
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0 && db);
+    assert(flat_dbmar_wasm_close(c, db, &e) == 0);
     flat_dbmar_wasm_destroy(c);
 
     /* Destroy must drain unfinalized statements and open connections before
@@ -59,6 +93,47 @@ int main(void) {
     assert(strcmp(op_log[3], "finalize") == 0);
     assert(strcmp(op_log[4], "close") == 0);
     assert(strcmp(op_log[5], "logout") == 0);
+
+    /* Invalid credentials fail at hello and preserve the HTTP status/body. */
+    http_mode = 1;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "bad-token", 1000, 8192, &e);
+    assert(c == NULL && e.http_status == 401 && strstr(e.error, "unauthorized"));
+
+    /* A transport failure at hello is surfaced without a fake session. */
+    http_mode = 4;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e);
+    assert(c == NULL && strstr(e.error, "connection refused"));
+
+    /* SQL errors are returned unchanged and do not poison a valid session. */
+    http_mode = 3;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0);
+    assert(flat_dbmar_wasm_exec(c, db, "SELECT missing_column", &e) != 0);
+    assert(e.http_status == 400 && strstr(e.error, "dbmar-exec-failed") && strstr(e.error, "Unknown column"));
+    http_mode = 0;
+    assert(flat_dbmar_wasm_exec(c, db, "SELECT 1", &e) == 0);
+    assert(flat_dbmar_wasm_close(c, db, &e) == 0);
+    flat_dbmar_wasm_destroy(c);
+
+    /* Expired/invalid sessions become terminal: no operation is replayed and
+     * callers must create a new client to obtain a new Bridge session. */
+    http_mode = 2;
+    memset(&e, 0, sizeof e);
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    {
+        size_t before;
+        assert(flat_dbmar_wasm_call(c, "{\"op\":\"ping\"}", &r, &e) != 0);
+        assert(e.http_status == 403 && strstr(e.error, "invalid or expired"));
+        before = http_calls;
+        assert(flat_dbmar_wasm_call(c, "{\"op\":\"ping\"}", &r, &e) != 0);
+        assert(http_calls == before && strstr(e.error, "create a new client"));
+        assert(flat_dbmar_wasm_session(c) == NULL);
+    }
+    flat_dbmar_wasm_destroy(c);
+    http_mode = 0;
 
 #if defined(FLAT_WITH_DBMAR_WASM) && FLAT_WITH_DBMAR_WASM
     /* Exercise the backend contract used by the VM, not only the raw client. */

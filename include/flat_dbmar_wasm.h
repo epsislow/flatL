@@ -28,7 +28,9 @@ FlatDbmarWasm *flat_dbmar_wasm_create(const char *bridge_url,
  * (except for hello/logout). operation_json is a JSON object containing the
  * operation-specific fields, for example {"op":"open","dsn":"..."}.
  * The caller owns *response_json and must free it with flat_dbmar_wasm_free().
- * HTTP 4xx/5xx and Bridge {"ok":false} responses return -1.
+ * HTTP 4xx/5xx and Bridge {"ok":false} responses return -1. An
+ * invalid-session response permanently invalidates this client; callers must
+ * create a new client/session rather than retrying operations on the old one.
  */
 int flat_dbmar_wasm_call(FlatDbmarWasm *client,
                          const char *operation_json,

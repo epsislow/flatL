@@ -16,6 +16,7 @@ struct FlatDbmarWasm {
     long timeout_ms;
     size_t max_response_bytes;
     int logged_in;
+    int session_invalid;
     FlatDbmarWasmHandle handles[DBMAR_WASM_MAX_HANDLES];
     size_t handle_count;
     uint32_t next_local_id;
@@ -71,6 +72,10 @@ static int perform(FlatDbmarWasm *c, const char *body, char **response,
     int rc;
     if (response) *response = NULL;
     if (!c || !body || !response) { set_error(error, 0, "invalid DBMAR WASM request"); return -1; }
+    if (c->session_invalid) {
+        set_error(error, 403, "DBMAR Bridge session is invalid or expired");
+        return -1;
+    }
     if (snprintf(auth, sizeof auth, "Authorization: Bearer %s", c->token) >= (int)sizeof auth) {
         set_error(error, 0, "DBMAR Bridge token is too long"); return -1;
     }
@@ -85,7 +90,15 @@ static int perform(FlatDbmarWasm *c, const char *body, char **response,
         flat_http_response_free(&res); return -1;
     }
     if (res.status < 200 || res.status >= 300 || !json_true_ok(res.body)) {
-        set_error(error, res.status, res.body && res.body[0] ? res.body : "DBMAR Bridge rejected request");
+        if (res.status == 403 && res.body && strstr(res.body, "\"invalid-session\"")) {
+            /* A dead Bridge session cannot be repaired by replaying an operation.
+             * Do not silently re-authenticate or send later requests with it. */
+            c->session_invalid = 1;
+            c->logged_in = 0;
+            set_error(error, res.status, "DBMAR Bridge session is invalid or expired");
+        } else {
+            set_error(error, res.status, res.body && res.body[0] ? res.body : "DBMAR Bridge rejected request");
+        }
         flat_http_response_free(&res); return -1;
     }
     *response = dup_text(res.body ? res.body : "{}");
@@ -125,6 +138,10 @@ int flat_dbmar_wasm_call(FlatDbmarWasm *c, const char *operation_json,
     char *body; size_t n; const char *close;
     if (!c || !operation_json || !response_json || operation_json[0] != '{') {
         set_error(error, 0, "operation must be a JSON object"); return -1;
+    }
+    if (!c->logged_in || c->session_invalid) {
+        set_error(error, 403, "DBMAR Bridge session is not active; create a new client to reconnect");
+        return -1;
     }
     if (strstr(operation_json, "\"session\"")) {
         set_error(error, 0, "operation_json must not provide its own session"); return -1;

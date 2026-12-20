@@ -451,3 +451,20 @@ ownership checks are the same as for the existing protocol operations.
 ### Stage 1103 — WASM backend prepared statements
 
 The WASM backend adapter now forwards the prepared-statement and result-reading operations (`prepare`, scalar `bind`, `step`, `column`, `finalize`, metadata, `row`, `rowObj`) and connection counters through the typed Bridge client. Structured list/object bind values remain unsupported because the backend-neutral bind callback currently does not receive a collection pool. A strict host C syntax check is part of this stage; Emscripten/browser end-to-end validation still requires the user's Emscripten and Bridge/MariaDB environment.
+
+
+### Stage1107 — DBMAR WASM error and session recovery
+
+The typed-client stub test additionally covers failed authentication at `hello`
+(HTTP 401), Bridge transport failure during session creation, SQL/Bridge error
+propagation (HTTP 400 with both error code and detail), and recovery after a
+SQL error without discarding a healthy session. It verifies that operations on
+a locally closed handle fail without another HTTP request and that a fresh
+connection can be opened on the same healthy session.
+
+An explicit Bridge `invalid-session` response (HTTP 403) permanently marks the
+client session invalid. Further operations fail locally; the connector does
+not replay the failed operation, automatically re-authenticate, or fall back
+to the Native backend. The caller must create a new backend/client to obtain a
+new Bridge session. This behavior is intentionally distinct from SQL errors,
+which do not poison a healthy Bridge session.
