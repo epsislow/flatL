@@ -1733,6 +1733,31 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             const char *dense_src[FLAT_FB_DENSE_MAX_LINES];
 
             if (p[0] == '&') {
+                FgirInstrKind terminal_kinds[FLAT_FB_DENSE_MAX_LINES];
+                int terminal_count = 0;
+                int terminal_rc = flat_fb_dense_parse_terminal_line(
+                    p, terminal_kinds, FLAT_FB_DENSE_MAX_LINES, &terminal_count,
+                    path, line_no, err, err_size);
+                if (terminal_rc < 0) {
+                    fclose(f);
+                    return -1;
+                }
+                if (terminal_rc > 0) {
+                    int ti;
+                    for (ti = 0; ti < terminal_count; ti++) {
+                        const char *text = terminal_kinds[ti] == FGIR_OK ? "OK" :
+                                           terminal_kinds[ti] == FGIR_FAIL ? "FAIL" :
+                                           terminal_kinds[ti] == FGIR_NEXT ? "next" : "return";
+                        if (fgir_block_push_instr(&out->blocks[cur], text, terminal_kinds[ti],
+                                                  FGIR_LINE_MOD_NONE, NULL, 0, NULL) != 0) {
+                            snprintf(err, err_size, "%s:%d: unable to append dense terminal instruction",
+                                     path, line_no);
+                            fclose(f);
+                            return -1;
+                        }
+                    }
+                    continue;
+                }
                 if (flat_fb_dense_expand_line(p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES,
                                               &dense_n, path, line_no, err, err_size) != 0) {
                     fclose(f);

@@ -1,6 +1,6 @@
 ---
 name: Dense .fb payloads + secțiuni opcode în .fl
-overview: "v1: sintaxă & + @fb:*, pod expand→text→FGIR, .fb T0. v1b (următor): dense→FgirInstr direct, fără re-parse text la compile. v2: T1, -Odense, VM."
+overview: "v1: sintaxă & + @fb:*, pod expand→text→FGIR, .fb T0. v1b (următor): dense→FgirInstr direct, fără re-parse text la compile. v2: T1 payloads and VM support; direct FGIR parsing is the default dense path, not a public option."
 todos:
   - id: FB0-plan-doc
     content: "FB0: Plan (acest fișier); normativ doc_src la implementare v1/v2 (English)"
@@ -63,7 +63,7 @@ Plan de design. **Docs normative** în **English** la implementare. Acest fișie
 | **Azi** | doar `.fl` text | — | T0 (stringuri) | interpretor actual |
 | **v1** | **`.fl` text rămâne default** | `&` + `@fb:*`; **pod** expand→text→FGIR | **T0** | neschimbat |
 | **v1b** | la fel | **dense → `FgirInstr` direct**; `flc` nu serializează la text ca pas obligatoriu | **încă T0** (emit poate încă stringuri) | neschimbat |
-| **v2** | text + `&`; auto `flc -Odense` | payload binar T1, fără stringuri pe hot path | **T0+T1** | dual-path |
+| **v2** | text + `&` | payload binar T1, fără stringuri pe hot path | **T0+T1** | dual-path |
 
 **Nu sărim pași:** mai întâi **cum punem FGIR în `.fl`** și echivalență cu textul; **apoi** optimizări (stringuri, slot, viteză). Renunțarea la sursa umană / la stringuri în imagine = **optimizare v2**, nu condiție pentru v1.
 
@@ -136,7 +136,7 @@ v1b **nu înlocuiește** v2; îl pregătește (aceiași indexi pool/slot/native 
 ## Obiectiv v2 (după v1b stabil)
 
 1. Payload **T1** în `.fb` (slot, argv tipizat, pool literal).
-2. `flvm` fast path; `flc -Odense` din **text** fără `&fb`.
+2. `flvm` fast path pentru T1; fără opțiune publică `-Odense`.
 3. `fbdump` dens; guard/loop fără linii `for(...)` în payload.
 
 ## Non-obiective
@@ -334,3 +334,14 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 
 - JAR + JVM: același `out.fb` portabil; optimizări VM nu schimbă regula la v1.
 - Retras: `@fb:dense { }`, marker `&fb`; rămâne **linia `&` + segmente op2**, virgulă, amestec cu text.
+
+## Decizie FGD10
+
+Inventarul complet al celor 23 de `FgirInstrKind` și contractul de lowering direct sunt documentate în [61_FGIR_23_OPCODE_INVENTORY.md](61_FGIR_23_OPCODE_INVENTORY.md). Parsarea directă în FGIR va deveni calea implicită pentru mini FB dense; nu va exista un flag public `-Odense`. T0 și VM rămân neschimbate în tranziția inițială.
+
+
+## FGD11 — direct terminal opcode group
+
+FGD11 introduces the first direct-FGIR path for operand-free terminal segments: `ok`, `fl`, `nx`, and `rt`. A packet made entirely from these segments is appended directly to the current `FgirBlock`; it does not expand into intermediate FlatL text. Packets containing any other op2 continue through the existing expansion path, so mixed/incomplete groups retain their previous behavior.
+
+The new regression case `flc#038` covers all four terminal kinds and a comma-separated packet. T0 emission and runtime semantics are unchanged.

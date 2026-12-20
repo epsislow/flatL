@@ -613,3 +613,48 @@ int flat_fb_dense_expand_line(const char *line, const FlatFbDenseCatalog *cat, c
     }
     return 0;
 }
+
+int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, int max_kinds,
+                                      int *kind_count, const char *path, int line_no,
+                                      char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+
+    if (!line || !kinds || !kind_count || max_kinds <= 0) return -1;
+    *kind_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line == '\0' || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_kinds);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *p = segments[i];
+        char *end;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        end = p;
+        while (*end && !flat_ascii_is_space((unsigned char)*end)) end++;
+        if (end - p != 2) return 0;
+        if (*end) {
+            *end++ = '\0';
+            while (*end && flat_ascii_is_space((unsigned char)*end)) end++;
+            if (*end) return 0;
+        }
+        if (strcmp(p, "ok") == 0) kinds[i] = FGIR_OK;
+        else if (strcmp(p, "fl") == 0) kinds[i] = FGIR_FAIL;
+        else if (strcmp(p, "nx") == 0) kinds[i] = FGIR_NEXT;
+        else if (strcmp(p, "rt") == 0) kinds[i] = FGIR_RETURN;
+        else return 0;
+    }
+    *kind_count = count;
+    return 1;
+}
