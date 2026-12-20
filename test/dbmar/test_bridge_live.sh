@@ -97,7 +97,7 @@ U64_STMT=$(printf '%s' "$U64_STMT_JSON" | sed -n -e 's/.*"stmtid":"\([0-9][0-9]*
 post "{\"op\":\"bind\",\"stmtid\":$U64_STMT,\"index\":1,\"value\":18446744073709551615}" | grep -q '"ok":true'
 post "{\"op\":\"step\",\"stmtid\":$U64_STMT}" >/dev/null
 U64_ROW=$(post "{\"op\":\"row\",\"stmtid\":$U64_STMT}")
-printf '%s' "$U64_ROW" | grep -q '"columns":\[18446744073709551615\]' || { echo "UINT64 bind/fetch lost precision: $U64_ROW" >&2; exit 1; }
+printf '%s' "$U64_ROW" | grep -q '"value":\[18446744073709551615\]' || { echo "UINT64 bind/fetch lost precision: $U64_ROW" >&2; exit 1; }
 post "{\"op\":\"finalize\",\"stmtid\":$U64_STMT}" >/dev/null
 post "{\"op\":\"finalize\",\"stmtid\":$BIG_STMT}" | grep -q '"ok":true'
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
