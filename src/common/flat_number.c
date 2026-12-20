@@ -290,7 +290,7 @@ static int compare_u64_double(uint64_t u, double d) {
 }
 
 static int compare_i64_double(int64_t i, double d) {
-    int64_t whole;
+    int64_t whole = 0;
     if (isnan(d)) return 0;
     if (d < -0x1p63) return 1;
     if (d >= 0x1p63) return -1;
@@ -304,7 +304,7 @@ static int compare_i64_double(int64_t i, double d) {
 
 static int compare_whole(const FlatValue *a, const FlatValue *b) {
     uint64_t au, bu;
-    int64_t ai, bi;
+    int64_t ai = 0, bi = 0;
     int a_unsigned = whole_u64(a, &au) == 0;
     int b_unsigned = whole_u64(b, &bu) == 0;
     if (a_unsigned && b_unsigned) return au < bu ? -1 : au > bu ? 1 : 0;
@@ -328,7 +328,7 @@ static int compare_whole(const FlatValue *a, const FlatValue *b) {
 /* Returns -1/0/1 for a<b/a==b/a>b. */
 static int flat_number_compare_value(const FlatValue *a, const FlatValue *b) {
     uint64_t u;
-    int64_t i;
+    int64_t i = 0;
     double d;
     int a_whole = flat_number_class(a) == FLAT_NUM_CLASS_WHOLE;
     int b_whole = flat_number_class(b) == FLAT_NUM_CLASS_WHOLE;

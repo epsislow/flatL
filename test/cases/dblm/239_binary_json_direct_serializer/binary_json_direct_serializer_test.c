@@ -2,6 +2,7 @@
 #include "flat_value.h"
 #include "flat_number.h"
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -239,6 +240,66 @@ done:
     return rc;
 }
 
+
+static int check_json_integer_precision(void) {
+    static const char *tokens[] = {
+        "9007199254740993",
+        "-9007199254740993",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "18446744073709551615"
+    };
+    FlatStringPool *sp = flat_pool_create();
+    FlatCollectionPool *cp = flat_coll_create();
+    FlatValue value;
+    FlatSlotTypeKind suffix_kind = FLAT_SLOT_TYPE_NONE;
+    int had_suffix = 0;
+    char panic[64];
+    char rendered[128];
+    size_t i;
+    int rc = 1;
+    if (!sp || !cp) goto done;
+    for (i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+        rendered[0] = '\0';
+        if (flat_json_parse(tokens[i], &value, sp, cp) != 0 ||
+            flat_number_class(&value) != FLAT_NUM_CLASS_WHOLE ||
+            flat_json_stringify(&value, sp, cp, rendered, sizeof(rendered)) != 0 ||
+            strcmp(rendered, tokens[i]) != 0) {
+            fprintf(stderr, "JSON integer precision mismatch: expected=%s actual=%s\n",
+                    tokens[i], rendered);
+            goto done;
+        }
+    }
+    /* Explicit FlatL integer suffixes also retain their exact payload through
+     * the general JSON serializer used by DBMAR WASM bind. */
+    if (flat_number_parse_literal_with_optional_suffix(
+            "18446744073709551615:u64", &value, &suffix_kind, &had_suffix,
+            panic, sizeof(panic)) != 0 || !had_suffix ||
+        suffix_kind != FLAT_SLOT_TYPE_U64 ||
+        flat_json_stringify(&value, sp, cp, rendered, sizeof(rendered)) != 0 ||
+        strcmp(rendered, "18446744073709551615") != 0)
+        goto done;
+    /* Decimal/exponent values stay decimal F64; negative zero stays signed. */
+    if (flat_json_parse("1.25e+12", &value, sp, cp) != 0 ||
+        flat_number_class(&value) != FLAT_NUM_CLASS_DECIMAL ||
+        flat_json_parse("-0", &value, sp, cp) != 0 ||
+        flat_number_class(&value) != FLAT_NUM_CLASS_DECIMAL ||
+        !signbit(flat_number_as_f64(&value)))
+        goto done;
+    /* Values outside FlatL's exact signed/unsigned 64-bit integer domain must
+     * fail instead of being silently rounded through double. */
+    if (flat_json_parse("18446744073709551616", &value, sp, cp) == 0 ||
+        flat_json_parse("-9223372036854775809", &value, sp, cp) == 0 ||
+        flat_json_parse("01", &value, sp, cp) == 0)
+        goto done;
+    rc = 0;
+done:
+    if (rc) fail("exact JSON integer parse/stringify", NULL);
+    if (cp) flat_coll_destroy(cp);
+    if (sp) flat_pool_destroy(sp);
+    return rc;
+}
+
 static int check_large_object(void) {
     char json[16384];
     size_t used = 0;
@@ -271,7 +332,8 @@ int main(void) {
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (check_one(cases[i]) != 0) return 1;
     if (check_f32_number() != 0 || check_subtrees() != 0 ||
-        check_capacity_and_embedded_nul() != 0 || check_large_object() != 0)
+        check_capacity_and_embedded_nul() != 0 || check_large_object() != 0 ||
+        check_json_integer_precision() != 0)
         return 1;
     puts("dblm-binary-json-direct-serializer-ok");
     return 0;

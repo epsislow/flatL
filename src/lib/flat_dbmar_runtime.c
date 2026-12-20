@@ -11,6 +11,7 @@ static pthread_once_t flat_dbmar_lib_once = PTHREAD_ONCE_INIT;
 typedef struct FlatDbmarStmtBindState {
     MYSQL_BIND binds[FLAT_DBMAR_MAX_PARAMS];
     int64_t i64[FLAT_DBMAR_MAX_PARAMS];
+    uint64_t u64[FLAT_DBMAR_MAX_PARAMS];
     double dbl[FLAT_DBMAR_MAX_PARAMS];
     char *str[FLAT_DBMAR_MAX_PARAMS];
     my_bool is_null[FLAT_DBMAR_MAX_PARAMS];
@@ -833,10 +834,12 @@ int flat_dbmar_bind(FlatDbmarRuntime *rt, uint32_t stmt_id, int index, const Fla
         FlatNumStor st = flat_number_stor(value);
         if (st >= FLAT_NUM_STOR_U8 && st <= FLAT_NUM_STOR_U64) {
             b->buffer_type = MYSQL_TYPE_LONGLONG;
-            bs->i64[pi] = (int64_t)value->u.number.payload.u64;
-            b->buffer = (char *)&bs->i64[pi];
+            b->is_unsigned = 1;
+            bs->u64[pi] = value->u.number.payload.u64;
+            b->buffer = (char *)&bs->u64[pi];
         } else if (st >= FLAT_NUM_STOR_S8 && st <= FLAT_NUM_STOR_S64) {
             b->buffer_type = MYSQL_TYPE_LONGLONG;
+            b->is_unsigned = 0;
             bs->i64[pi] = value->u.number.payload.i64;
             b->buffer = (char *)&bs->i64[pi];
         } else {

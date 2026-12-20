@@ -71,6 +71,14 @@ BIG_STMT=$(printf '%s' "$BIG_STMT_JSON" | sed -n 's/.*"stmtid":"\([0-9][0-9]*\)"
 post "{\"op\":\"bind\",\"stmtid\":$BIG_STMT,\"index\":1,\"value\":9007199254740993}" | grep -q '"ok":true'
 BIG_ROW=$(post "{\"op\":\"step\",\"stmtid\":$BIG_STMT}")
 printf '%s' "$BIG_ROW" | grep -q '"columns":\[9007199254740993\]' || { echo "large integer bind lost precision: $BIG_ROW" >&2; exit 1; }
+U64_STMT_JSON=$(post "{\"op\":\"prepare\",\"dbid\":$DBID,\"sql\":\"SELECT CAST(? AS UNSIGNED)\"}")
+U64_STMT=$(printf '%s' "$U64_STMT_JSON" | sed -n 's/.*"stmtid":\([0-9][0-9]*\).*/\1/p')
+[ -n "$U64_STMT" ] || { echo "UINT64 prepare failed: $U64_STMT_JSON" >&2; exit 1; }
+post "{\"op\":\"bind\",\"stmtid\":$U64_STMT,\"index\":1,\"value\":18446744073709551615}" | grep -q '"ok":true'
+post "{\"op\":\"step\",\"stmtid\":$U64_STMT}" >/dev/null
+U64_ROW=$(post "{\"op\":\"row\",\"stmtid\":$U64_STMT}")
+printf '%s' "$U64_ROW" | grep -q '"columns":\[18446744073709551615\]' || { echo "UINT64 bind/fetch lost precision: $U64_ROW" >&2; exit 1; }
+post "{\"op\":\"finalize\",\"stmtid\":$U64_STMT}" >/dev/null
 post "{\"op\":\"finalize\",\"stmtid\":$BIG_STMT}" | grep -q '"ok":true'
 post "{\"op\":\"close\",\"dbid\":$DBID}" | grep -q '"ok":true'
 CLOSED=$(post "{\"op\":\"close\",\"dbid\":$DBID}" 400)

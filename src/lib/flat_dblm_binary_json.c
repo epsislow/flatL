@@ -304,7 +304,8 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
             memcpy(&number.u.number.payload.f32, &f32_bits, sizeof(f32_bits));
         }
         phase_start = profile ? bjson_profile_now_ns() : 0;
-        n = flat_snprintf(tmp, sizeof(tmp), "%.17g", flat_number_as_f64(&number));
+        if (flat_number_format_decimal_string(&number, tmp, sizeof(tmp)) != 0) return -1;
+        n = (int)strlen(tmp);
         if (profile) { profile->number_format_ns += bjson_profile_now_ns() - phase_start; profile->numbers++; }
         if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
         return text_append(writer, tmp, (size_t)n);

@@ -255,6 +255,12 @@ static void manager_retire_statement(FlatDbmarManagerStatementSlot *slot) {
 #if defined(FLAT_WITH_DBMAR) && FLAT_WITH_DBMAR
 /* mysql_use_result() is streaming: after abandoning a result, consume it and
  * every later result set before allowing another command on this connection. */
+static void query_discard_current_result(MYSQL_RES *res) {
+    if (!res) return;
+    while (mysql_fetch_row(res) != NULL) { /* drain current result */ }
+    mysql_free_result(res);
+}
+
 static void query_drain_remaining_results(MYSQL *mysql) {
     int next_rc;
     if (!mysql) return;
@@ -311,26 +317,26 @@ int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const 
     if (query_append(out, out_sz, &used, "{\"ok\":true,\"results\":[", strlen("{\"ok\":true,\"results\":[")) != 0) goto too_large;
     do {
         MYSQL_RES *res = mysql_use_result(mysql);
-        if (!first_result && query_append(out, out_sz, &used, ",", 1) != 0) { if (res) mysql_free_result(res); goto too_large; }
+        if (!first_result && query_append(out, out_sz, &used, ",", 1) != 0) { if (res) query_discard_current_result(res); goto too_large; }
         first_result = 0;
         if (res) {
             MYSQL_FIELD *fields = mysql_fetch_fields(res); unsigned int nf = mysql_num_fields(res), i, rows = 0; uint64_t total = 0;
-            if (query_append(out, out_sz, &used, "{\"columns\":[", 12) != 0) { mysql_free_result(res); goto too_large; }
-            for (i = 0; i < nf; ++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
-                if (query_json_string(out,out_sz,&used,fields[i].name,fields[i].name_length)!=0) { mysql_free_result(res); goto too_large; } }
-            if (query_append(out,out_sz,&used,"],\"rows\":[",strlen("],\"rows\":["))!=0) { mysql_free_result(res); goto too_large; }
+            if (query_append(out, out_sz, &used, "{\"columns\":[", 12) != 0) { query_discard_current_result(res); goto too_large; }
+            for (i = 0; i < nf; ++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { query_discard_current_result(res); goto too_large; }
+                if (query_json_string(out,out_sz,&used,fields[i].name,fields[i].name_length)!=0) { query_discard_current_result(res); goto too_large; } }
+            if (query_append(out,out_sz,&used,"],\"rows\":[",strlen("],\"rows\":["))!=0) { query_discard_current_result(res); goto too_large; }
             for (;;) { MYSQL_ROW row = mysql_fetch_row(res); unsigned long *lens; if (!row) break; ++total; if (rows >= max_rows) continue;
-                lens = mysql_fetch_lengths(res); if (rows && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
-                if (query_append(out,out_sz,&used,"[",1)!=0) { mysql_free_result(res); goto too_large; }
-                for (i=0;i<nf;++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { mysql_free_result(res); goto too_large; }
-                    if (!row[i]) { if (query_append(out,out_sz,&used,"null",4)!=0) { mysql_free_result(res); goto too_large; } }
-                    else if (query_json_string(out,out_sz,&used,row[i],lens[i])!=0) { mysql_free_result(res); goto too_large; } }
-                if (query_append(out,out_sz,&used,"]",1)!=0) { mysql_free_result(res); goto too_large; } ++rows;
+                lens = mysql_fetch_lengths(res); if (rows && query_append(out,out_sz,&used,",",1)!=0) { query_discard_current_result(res); goto too_large; }
+                if (query_append(out,out_sz,&used,"[",1)!=0) { query_discard_current_result(res); goto too_large; }
+                for (i=0;i<nf;++i) { if (i && query_append(out,out_sz,&used,",",1)!=0) { query_discard_current_result(res); goto too_large; }
+                    if (!row[i]) { if (query_append(out,out_sz,&used,"null",4)!=0) { query_discard_current_result(res); goto too_large; } }
+                    else if (query_json_string(out,out_sz,&used,row[i],lens[i])!=0) { query_discard_current_result(res); goto too_large; } }
+                if (query_append(out,out_sz,&used,"]",1)!=0) { query_discard_current_result(res); goto too_large; } ++rows;
             }
-            if (mysql_errno(mysql) != 0) { manager_error(err, err_sz, mysql_error(mysql)); mysql_free_result(res); query_drain_remaining_results(mysql); pthread_mutex_unlock(&manager->mutex); return -1; }
+            if (mysql_errno(mysql) != 0) { manager_error(err, err_sz, mysql_error(mysql)); query_discard_current_result(res); query_drain_remaining_results(mysql); pthread_mutex_unlock(&manager->mutex); return -1; }
             { char tail[160]; int n = snprintf(tail,sizeof(tail),"],\"rowCount\":%" PRIu64 ",\"truncated\":%s}",total,total>rows?"true":"false");
-              if (n<0 || query_append(out,out_sz,&used,tail,(size_t)n)!=0) { mysql_free_result(res); goto too_large; } }
-            mysql_free_result(res);
+              if (n<0 || query_append(out,out_sz,&used,tail,(size_t)n)!=0) { query_discard_current_result(res); goto too_large; } }
+            query_discard_current_result(res);
         } else {
             char item[192]; int n;
             if (mysql_field_count(mysql) != 0) {

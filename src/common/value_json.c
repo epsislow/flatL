@@ -4,6 +4,7 @@
 
 #include "flat_number.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -410,29 +411,70 @@ static int parse_json_string_at(JsonCtx *ctx, FlatValue *out) {
     return set_str_from_bytes(out, ctx->pool, buf, len);
 }
 
+/* JSON integer tokens are kept as exact FlatL whole numbers. Routing them
+ * through double would silently round values above 2^53. Decimal/exponent
+ * tokens retain the existing F64 JSON-number behavior. */
+static int parse_json_integer_token(const char *token, FlatValue *out) {
+    const char *p = token;
+    char *end = NULL;
+    int negative = 0;
+
+    if (!token || !out) return -1;
+    if (*p == '-') { negative = 1; ++p; }
+    if (!*p) return -1;
+    if (*p == '0') {
+        ++p;
+        if (*p != '\0') return -1; /* JSON forbids leading zeroes. */
+    } else {
+        const char *digits = p;
+        if (*p < '1' || *p > '9') return -1;
+        while (*p >= '0' && *p <= '9') ++p;
+        if (*p != '\0' || p == digits) return -1;
+    }
+
+    /* Preserve the sign bit of JSON -0 rather than normalizing it to integer 0. */
+    if (negative && token[1] == '0') {
+        flat_number_set_decimal_f64(out, -0.0);
+        return 0;
+    }
+    errno = 0;
+    if (negative) {
+        long long value = strtoll(token, &end, 10);
+        if (errno == ERANGE || end == token || *end) return -1;
+        flat_number_set_whole_i64(out, (int64_t)value);
+    } else {
+        unsigned long long value = strtoull(token, &end, 10);
+        if (errno == ERANGE || end == token || *end) return -1;
+        flat_number_set_whole_u64(out, (uint64_t)value);
+    }
+    return 0;
+}
+
 static int parse_json_number_at(JsonCtx *ctx, FlatValue *out) {
     char tmp[128];
     size_t i = 0;
     const char *p = ctx->p;
     double n;
+    int has_fraction_or_exponent = 0;
 
     while (p[i] && (isdigit((unsigned char)p[i]) || p[i] == '-' || p[i] == '+' || p[i] == '.' ||
                           p[i] == 'e' || p[i] == 'E')) {
-        if (i + 1 >= sizeof tmp) {
-            return -1;
-        }
+        if (i + 1 >= sizeof tmp) return -1;
         tmp[i] = p[i];
-        i++;
+        if (p[i] == '.' || p[i] == 'e' || p[i] == 'E') has_fraction_or_exponent = 1;
+        ++i;
     }
-    if (i == 0) {
-        return -1;
-    }
+    if (i == 0) return -1;
     tmp[i] = '\0';
-    if (flat_parse_number_token(tmp, &n) != 0) {
-        return -1;
+
+    if (!has_fraction_or_exponent) {
+        if (parse_json_integer_token(tmp, out) != 0) return -1;
+    } else {
+        if (flat_parse_number_token(tmp, &n) != 0 || flat_value_set_number(out, n) != 0)
+            return -1;
     }
     ctx->p = p + i;
-    return flat_value_set_number(out, n);
+    return 0;
 }
 
 static int parse_value_at(JsonCtx *ctx, FlatValue *out, int depth);
@@ -887,7 +929,7 @@ static int stringify_value(const FlatValue *v, FlatStringPool *pool, FlatCollect
                append_char(buf, pos, max, 'l') || append_char(buf, pos, max, 's') ||
                append_char(buf, pos, max, 'e');
     case VAL_NUMBER:
-        flat_snprintf(tmp, sizeof tmp, "%.17g", flat_number_as_f64(v));
+        if (flat_number_format_decimal_string(v, tmp, sizeof tmp) != 0) return -1;
         for (size_t i = 0; tmp[i]; i++) {
             if (append_char(buf, pos, max, tmp[i]) != 0) {
                 return -1;

@@ -487,3 +487,11 @@ now parses integer bind tokens directly into FlatL's signed/unsigned 64-bit
 whole-number representation; decimal and exponent tokens continue through the
 existing JSON parser. The live Bridge test binds `9007199254740993` and checks
 that the returned SQL value retains the exact integer.
+
+Stage1114 preserves FlatL whole-number payloads through general JSON parsing and
+stringification and the FLJ1 direct JSON serializer. Integer JSON tokens are
+stored as exact S64/U64 values when in range; decimal/exponent tokens retain
+F64 semantics, and integer overflow is rejected rather than rounded. Native
+DBMAR unsigned integer binds now set `MYSQL_BIND.is_unsigned` and use a U64
+backing buffer. The live Bridge regression additionally checks `UINT64_MAX`
+through `CAST(? AS UNSIGNED)`.
