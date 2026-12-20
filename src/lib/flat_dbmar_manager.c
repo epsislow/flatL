@@ -345,7 +345,11 @@ int flat_dbmar_manager_query_json(FlatDbmarManager *manager, uint64_t id, const 
                 pthread_mutex_unlock(&manager->mutex);
                 return -1;
             }
-            n = snprintf(item,sizeof(item),"{\"columns\":[],\"rows\":[],\"rowCount\":0,\"affectedRows\":%" PRIu64 ",\"lastInsertId\":%" PRIu64 "}", (uint64_t)mysql_affected_rows(mysql),(uint64_t)mysql_insert_id(mysql));
+            {
+                my_ulonglong affected = mysql_affected_rows(mysql);
+                uint64_t affected_rows = affected == (my_ulonglong)-1 ? 0 : (uint64_t)affected;
+                n = snprintf(item,sizeof(item),"{\"columns\":[],\"rows\":[],\"rowCount\":0,\"affectedRows\":%" PRIu64 ",\"lastInsertId\":%" PRIu64 "}", affected_rows,(uint64_t)mysql_insert_id(mysql));
+            }
             if (n<0 || query_append(out,out_sz,&used,item,(size_t)n)!=0) goto too_large;
         }
         next_rc = mysql_next_result(mysql);

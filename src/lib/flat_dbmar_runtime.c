@@ -641,6 +641,32 @@ int flat_dbmar_exec(FlatDbmarRuntime *rt, uint32_t id, const char *sql, char *er
         }
         return -1;
     }
+    /* exec() has no cursor API: consume and release every result before
+     * returning so the connection is immediately reusable. CALL may expose
+     * multiple result sets even though the SQL text is a single statement. */
+    for (;;) {
+        MYSQL_RES *res = mysql_store_result(entry->mysql);
+        if (res) {
+            mysql_free_result(res);
+        } else if (mysql_field_count(entry->mysql) != 0) {
+            flat_dbmar_store_conn_error(rt, entry->mysql);
+            if (err && err_sz) {
+                snprintf(err, err_sz, "%s", rt->last_error_message);
+            }
+            return -1;
+        }
+        {
+            int next_rc = mysql_next_result(entry->mysql);
+            if (next_rc < 0) break;
+            if (next_rc > 0) {
+                flat_dbmar_store_conn_error(rt, entry->mysql);
+                if (err && err_sz) {
+                    snprintf(err, err_sz, "%s", rt->last_error_message);
+                }
+                return -1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -781,6 +807,16 @@ static int flat_dbmar_stmt_ensure_executed(FlatDbmarRuntime *rt, FlatDbmarStatem
         if (err && err_sz) {
             snprintf(err, err_sz, "%s", rt->last_error_message);
         }
+        return -1;
+    }
+    /* Buffer the complete result on the statement. This releases the shared
+     * connection protocol while keeping this statement fetchable later. */
+    if (mysql_stmt_field_count(e->stmt) > 0 && mysql_stmt_store_result(e->stmt) != 0) {
+        flat_dbmar_store_stmt_error(rt, e->stmt, mysql);
+        if (err && err_sz) {
+            snprintf(err, err_sz, "%s", rt->last_error_message);
+        }
+        (void)mysql_stmt_free_result(e->stmt);
         return -1;
     }
     e->executed = 1;
@@ -1361,7 +1397,13 @@ int flat_dbmar_affected_rows(FlatDbmarRuntime *rt, uint32_t db_id, unsigned long
         }
         return -1;
     }
-    *out_rows = (unsigned long long)mysql_affected_rows(e->mysql);
+    {
+        my_ulonglong affected = mysql_affected_rows(e->mysql);
+        /* MySQL reports (my_ulonglong)-1 when the last statement does not
+         * have an affected-row count (for example, SELECT). DBMAR exposes
+         * this as zero: no rows were affected. */
+        *out_rows = affected == (my_ulonglong)-1 ? 0ULL : (unsigned long long)affected;
+    }
     return 0;
 }
 
