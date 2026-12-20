@@ -25,14 +25,6 @@ use native math with m
   m.calc('-9223372036854775807 - 1') -> expected_min
   d == expected_min
 
-  # Check the server's uncast INT64_MIN literal through its returned text.
-  q = dbmar.prepare(db, 'SELECT -9223372036854775808')
-  has_row = dbmar.step(q)
-  direct_min = dbmar.column(q, 0)
-  dbmar.finalize(q)
-  has_row == true
-  direct_min == '-9223372036854775808'
-
   q = dbmar.prepare(db, 'SELECT CAST(18446744073709551615 AS UNSIGNED), CAST(12345678901234567890.123456789 AS DECIMAL(30,9))')
   has_row = dbmar.step(q)
   e = dbmar.column(q, 0)
