@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-static char last_body[8192];
+static char last_body[512u * 1024u];
 static char op_log[32][24];
 static size_t op_count;
 static int http_mode;
@@ -230,6 +230,33 @@ int main(void) {
         assert(backend.ops->close(backend.state, backend_db,
                                   error, sizeof error) == 0);
         backend.ops->destroy(backend.state);
+    }
+    {
+        FlatDbmarBackend backend = {0};
+        FlatStringPool *pool = flat_pool_create();
+        FlatValue value;
+        uint32_t backend_db = 0, backend_stmt = 0, string_id = 0;
+        char *large = (char *)malloc(70001);
+        char error[256] = {0};
+        assert(pool && large);
+        memset(large, 'x', 70000); large[70000] = 0;
+        assert(flat_pool_alloc_copy(pool, large, 70000, &string_id) == 0);
+        free(large);
+        assert(flat_value_set_str_ref(&value, string_id) == 0);
+        assert(flat_dbmar_backend_wasm_init(&backend, "http://bridge", "token",
+                                            error, sizeof error) == 0);
+        assert(backend.ops->open(backend.state, "mysql://u:p@h/db", &backend_db,
+                                 error, sizeof error) == 0);
+        assert(backend.ops->prepare(backend.state, backend_db, "SELECT ?", &backend_stmt,
+                                    error, sizeof error) == 0);
+        assert(backend.ops->bind(backend.state, backend_stmt, 1, &value, pool,
+                                 error, sizeof error) == 0);
+        assert(strlen(last_body) > 70000);
+        assert(strstr(last_body, "\"op\":\"bind\""));
+        assert(backend.ops->finalize(backend.state, backend_stmt, error, sizeof error) == 0);
+        assert(backend.ops->close(backend.state, backend_db, error, sizeof error) == 0);
+        backend.ops->destroy(backend.state);
+        flat_pool_destroy(pool);
     }
     {
         FlatDbmarBackend backend = {0};

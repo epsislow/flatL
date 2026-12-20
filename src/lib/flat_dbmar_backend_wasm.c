@@ -100,11 +100,29 @@ static int w_bind(void *p, uint32_t stmt, int index, const FlatValue *value,
                   const FlatStringPool *pool, char *err, unsigned long cap) {
     FlatDbmarWasmBackendState *s = p; FlatDbmarWasmError e;
     char *json;
+    size_t value_len = 0, json_cap = 128;
     int rc;
     if (!s || !value || !pool || ensure_client(s, err, cap)) return -1;
-    json = (char *)malloc(65536);
+    /* Native bind accepts strings up to the Flat string-pool limit. JSON
+     * escaping can expand each input byte to six bytes (\u00XX), so size
+     * the temporary request from the actual scalar value instead of imposing
+     * the former unrelated 64 KiB WASM-only ceiling. */
+    if (value->tag == VAL_STR_INLINE) {
+        value_len = value->u.ins.len;
+    } else if (value->tag == VAL_STR_REF) {
+        if (!flat_pool_read(pool, value->u.ref_id, &value_len)) {
+            copy_error(err, cap, NULL, "invalid DBMAR bind string reference");
+            return -1;
+        }
+    }
+    if (value_len > (SIZE_MAX - json_cap) / 6u) {
+        copy_error(err, cap, NULL, "DBMAR bind value is too large to serialize");
+        return -1;
+    }
+    json_cap += value_len * 6u;
+    json = (char *)malloc(json_cap);
     if (!json) { copy_error(err, cap, NULL, "out of memory serializing DBMAR bind value"); return -1; }
-    if (flat_json_stringify(value, (FlatStringPool *)pool, NULL, json, 65536) != 0) {
+    if (flat_json_stringify(value, (FlatStringPool *)pool, NULL, json, json_cap) != 0) {
         free(json);
         copy_error(err, cap, NULL, "DBMAR WASM bind currently requires a scalar value"); return -1;
     }
