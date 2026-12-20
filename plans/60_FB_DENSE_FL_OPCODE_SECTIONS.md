@@ -397,3 +397,14 @@ appended directly as `FGIR_GUARD`; other packets retain the expansion fallback.
 The canonical comparison text is preserved for the existing guard compiler and
 local-handler processing. Regression case `flc#042` covers a slot/pool equality
 guard. T0 and VM behavior are unchanged.
+
+
+## FGD16 — direct explicit jumps
+
+FGD16 adds the `jp #block` dense segment for explicit, named block jumps.
+Packets containing only `jp` segments are emitted directly as `FGIR_JUMP`;
+the existing call-extra extraction retains the target metadata used by later
+linking and VM stages. Local `#:` targets and call arguments are intentionally
+not part of this segment. Regression case `flc#043` verifies that the jump
+skips the fall-through instruction and reaches the named target. T0 and VM
+behavior are unchanged.

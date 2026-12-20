@@ -334,7 +334,7 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
 }
 
 static int known_op2(const char *op) {
-    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", NULL};
+    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", NULL};
     int i;
 
     for (i = 0; ops[i]; i++) {
@@ -391,6 +391,28 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
     }
     while (*p && flat_ascii_is_space((unsigned char)*p)) {
         p++;
+    }
+    if (strcmp(op, "jp") == 0) {
+        char target[FGIR_MAX_LABEL];
+        size_t n;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || p[0] != '#' || n >= sizeof target) {
+            snprintf(err, err_size, "%s:%d: jp requires an explicit #block target", path, line_no);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL) {
+            snprintf(err, err_size, "%s:%d: jp accepts only an explicit #block target", path, line_no);
+            return -1;
+        }
+        if (snprintf(out, out_sz, "jump %s", target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded jump too long", path, line_no);
+            return -1;
+        }
+        return 0;
     }
     if (strcmp(op, "gu") == 0) {
         char left_tok[FGIR_MAX_LINE], right_tok[FGIR_MAX_LINE];
@@ -750,6 +772,39 @@ int flat_fb_dense_parse_guard_line(const char *line, const FlatFbDenseCatalog *c
         char *q = segments[i];
         while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
         if (q[0] != 'g' || q[1] != 'u' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
+        if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
+    }
+    *out_count = count;
+    return 1;
+}
+
+int flat_fb_dense_parse_jump_line(const char *line, const FlatFbDenseCatalog *cat,
+                                  char out_lines[][FGIR_MAX_LINE], int max_out,
+                                  int *out_count, const char *path, int line_no,
+                                  char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+    if (!line || !cat || !out_lines || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line == '\0' || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *q = segments[i];
+        while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
+        if (q[0] != 'j' || q[1] != 'p' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
         if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
     }
     *out_count = count;

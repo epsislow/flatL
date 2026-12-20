@@ -1805,6 +1805,31 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                 }
                 {
+                    int jump_rc = flat_fb_dense_parse_jump_line(
+                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        path, line_no, err, err_size);
+                    if (jump_rc < 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    if (jump_rc > 0) {
+                        for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            FgirInstr *jump_ins = NULL;
+                            if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
+                                                      FGIR_JUMP, FGIR_LINE_MOD_NONE,
+                                                      NULL, 0, &jump_ins) != 0) {
+                                snprintf(err, err_size,
+                                         "%s:%d: unable to append dense jump instruction",
+                                         path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                            parse_call_extras(jump_ins);
+                        }
+                        continue;
+                    }
+                }
+                {
                     int native_rc = flat_fb_dense_parse_native_line(
                         p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
