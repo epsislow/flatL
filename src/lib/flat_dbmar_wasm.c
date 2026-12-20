@@ -483,10 +483,35 @@ int flat_dbmar_wasm_open(FlatDbmarWasm *c, const char *dsn, uint32_t *connection
     return rc;
 }
 int flat_dbmar_wasm_close(FlatDbmarWasm *c, uint32_t id, FlatDbmarWasmError *e) {
-    FlatDbmarWasmHandle h; char *r = NULL; int rc;
-    if (flat_dbmar_wasm_handle_get(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, &h, e) != 0) return -1;
-    rc = callf(c, e, &r, "{\"op\":\"close\",\"dbid\":%s}", h.remote_id, NULL); free(r);
-    if (rc == 0) rc = flat_dbmar_wasm_handle_remove(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, e);
+    FlatDbmarWasmHandle h;
+    char *r = NULL;
+    int rc;
+
+    if (flat_dbmar_wasm_handle_get(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, &h, e) != 0)
+        return -1;
+
+    /* Match the Native backend contract: closing a connection also finalizes
+     * every statement owned by it. Drain one child at a time because finalize
+     * removes its local registry entry and compacts the handle array. */
+    for (;;) {
+        uint32_t child = 0;
+        size_t i;
+        for (i = 0; i < c->handle_count; ++i) {
+            if (c->handles[i].kind == FLAT_DBMAR_WASM_HANDLE_STATEMENT &&
+                c->handles[i].parent_local_id == id) {
+                child = c->handles[i].local_id;
+                break;
+            }
+        }
+        if (!child) break;
+        if (flat_dbmar_wasm_finalize(c, child, e) != 0)
+            return -1;
+    }
+
+    rc = callf(c, e, &r, "{\"op\":\"close\",\"dbid\":%s}", h.remote_id, NULL);
+    free(r);
+    if (rc == 0)
+        rc = flat_dbmar_wasm_handle_remove(c, id, FLAT_DBMAR_WASM_HANDLE_CONNECTION, e);
     return rc;
 }
 int flat_dbmar_wasm_exec(FlatDbmarWasm *c, uint32_t id, const char *sql, FlatDbmarWasmError *e) {

@@ -9,6 +9,8 @@ static char op_log[32][24];
 static size_t op_count;
 static int http_mode;
 static size_t http_calls;
+static unsigned prepare_reply_id;
+static char prepare_reply[96];
 int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     const char *reply = "{\"ok\":true}";
     ++http_calls;
@@ -52,7 +54,11 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
     }
     if (strstr(last_body, "\"op\":\"hello\"")) reply = "{\"ok\":true,\"session\":\"0123456789abcdef0123456789abcdef\"}";
     else if (strstr(last_body, "\"op\":\"open\"")) reply = "{\"ok\":true,\"dbid\":\"18446744073709551615\"}";
-    else if (strstr(last_body, "\"op\":\"prepare\"")) reply = "{\"ok\":true,\"stmtid\":\"9223372036854775809\"}";
+    else if (strstr(last_body, "\"op\":\"prepare\"")) {
+        snprintf(prepare_reply, sizeof prepare_reply, "{\"ok\":true,\"stmtid\":\"%llu\"}",
+                 9223372036854775809ULL + (unsigned long long)prepare_reply_id++);
+        reply = prepare_reply;
+    }
     else if (strstr(last_body, "\"op\":\"step\"")) reply = "{\"ok\":true,\"hasRow\":true,\"columns\":[7]}";
     else if (strstr(last_body, "\"op\":\"columnCount\"")) reply = "{\"ok\":true,\"value\":1}";
     else if (strstr(last_body, "\"op\":\"column\"")) reply = "{\"ok\":true,\"value\":42}";
@@ -62,7 +68,7 @@ int flat_http_perform(const FlatHttpRequest *req, FlatHttpResponse *out) {
 void flat_http_response_free(FlatHttpResponse *out) { if (out) { free(out->body); memset(out,0,sizeof *out); } }
 int main(void) {
     FlatDbmarWasmError e = {0}; FlatDbmarWasm *c;
-    uint32_t db = 0, st = 0; char *r = NULL;
+    uint32_t db = 0, st = 0, stmt = 0; char *r = NULL;
     c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
     assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db\n", &db, &e) == 0 && db);
     assert(strstr(last_body, "\\n"));
@@ -99,6 +105,27 @@ int main(void) {
     assert(strcmp(op_log[3], "finalize") == 0);
     assert(strcmp(op_log[4], "close") == 0);
     assert(strcmp(op_log[5], "logout") == 0);
+
+    /* Closing a connection with live statements matches Native semantics:
+     * finalize all child statements before closing the remote connection. */
+    op_count = 0;
+    c = flat_dbmar_wasm_create("http://bridge", "token", 1000, 8192, &e); assert(c);
+    assert(flat_dbmar_wasm_open(c, "mysql://u:p@h/db", &db, &e) == 0 && db);
+    assert(flat_dbmar_wasm_prepare(c, db, "SELECT 1", &st, &e) == 0 && st);
+    assert(flat_dbmar_wasm_prepare(c, db, "SELECT 2", &stmt, &e) == 0 && stmt);
+    assert(flat_dbmar_wasm_handle_count(c, FLAT_DBMAR_WASM_HANDLE_STATEMENT) == 2);
+    assert(flat_dbmar_wasm_close(c, db, &e) == 0);
+    assert(flat_dbmar_wasm_handle_count(c, FLAT_DBMAR_WASM_HANDLE_STATEMENT) == 0);
+    assert(flat_dbmar_wasm_handle_count(c, FLAT_DBMAR_WASM_HANDLE_CONNECTION) == 0);
+    assert(op_count == 7);
+    assert(strcmp(op_log[0], "hello") == 0);
+    assert(strcmp(op_log[1], "open") == 0);
+    assert(strcmp(op_log[2], "prepare") == 0);
+    assert(strcmp(op_log[3], "prepare") == 0);
+    assert(strcmp(op_log[4], "finalize") == 0);
+    assert(strcmp(op_log[5], "finalize") == 0);
+    assert(strcmp(op_log[6], "close") == 0);
+    flat_dbmar_wasm_destroy(c);
 
     /* Invalid credentials fail at hello and preserve the HTTP status/body. */
     http_mode = 1;
