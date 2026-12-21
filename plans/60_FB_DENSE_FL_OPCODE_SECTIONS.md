@@ -491,3 +491,17 @@ existing condition and body metadata consumed by the compiler. Mixed packets
 retain the expansion fallback. Local `#:` bodies and multi-token condition
 expressions are not part of this compact form. Regression case `flc#050`
 checks both direct FGIR forms. No VM or bytecode behavior is changed.
+
+
+## FGD25 — direct for and foreach packets
+
+FGD25 adds `fe <collection-operand> sN #block` and `fo <limit-operand> sN #block`
+for named-body `foreach` and `for` instructions. The collection/limit operand is
+resolved using the existing dense pool/slot value rules; the iteration variable
+must be an explicit `@fb:slots` reference, and the body must be an explicit named
+`#block`. All-`fe` / all-`fo` packets are appended directly as `FGIR_FOREACH` /
+`FGIR_FOR`, then populated through the existing `parse_foreach_extras()` and
+`parse_for_extras()` metadata parsers. Mixed packets retain the expansion fallback.
+Local `#:` bodies are intentionally not included. Regression case `flc#051`
+checks direct metadata and mixed-packet fallback. No bytecode or VM behavior is
+changed.

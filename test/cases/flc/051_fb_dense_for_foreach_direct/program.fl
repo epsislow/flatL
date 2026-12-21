@@ -1,0 +1,16 @@
+@fb:pool
+  'items' '3'
+@fb:slots
+  items item index
+
+#main
+  &fe p0 s1 #each
+  &fo p1 s2 #step
+  &fe p0 s1 #each, nx
+  &ok
+
+#each
+  &nx
+
+#step
+  &nx

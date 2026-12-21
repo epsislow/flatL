@@ -1925,6 +1925,10 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                             if (loop_ins->kind == FGIR_WHILE || loop_ins->kind == FGIR_DOWHILE)
                                 parse_while_extras(loop_ins);
+                            else if (loop_ins->kind == FGIR_FOREACH)
+                                parse_foreach_extras(loop_ins);
+                            else if (loop_ins->kind == FGIR_FOR)
+                                parse_for_extras(loop_ins);
                             else
                                 parse_loop_keyword_extras(loop_ins);
                         }
