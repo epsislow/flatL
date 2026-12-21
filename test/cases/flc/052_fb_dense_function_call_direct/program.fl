@@ -1,5 +1,6 @@
 use "../../../../blocks/executor.fl" as #fl_
 use native vcx with V
+use native math
 func:executor #fl_executor.unique.scope
 func:callVM 1
 
@@ -9,7 +10,7 @@ func:callVM 1
   a b result first second taggedResult
 
 def calculate(x, y) -> r
-  r = x + y
+  math.calc('x+y') -> r
   return
 
 def pair(x, y) -> left, right
@@ -26,7 +27,7 @@ def tagged(x ; "go") -> r
   b = 2
   &fc d0 s0 s1 -> s2
   &fc d1 s0 s1 -> s3 s4
-  &fc d2 s0 -> s5 ; 'go'
+  &fc d2 s0; 'go' -> s5
   io.outln(result)
   OK
 

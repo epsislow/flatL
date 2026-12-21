@@ -25,7 +25,7 @@ def tagged(x ; "go") -> r
   b = 2
   &fc d0 s0 s1 -> s2
   &fc d1 s0 s1 -> s3 s4
-  &fc d2 s0 -> s5 ; 'go'
+  &fc d2 s0; 'go' -> s5
   io.outln(result)
   OK
 
