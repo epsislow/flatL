@@ -1830,6 +1830,30 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                 }
                 {
+                    FgirInstrKind lifecycle_kinds[FLAT_FB_DENSE_MAX_LINES];
+                    int lifecycle_rc = flat_fb_dense_parse_lifecycle_line(
+                        p, &fb_cat, dense_buf, lifecycle_kinds, FLAT_FB_DENSE_MAX_LINES,
+                        &dense_n, path, line_no, err, err_size);
+                    if (lifecycle_rc < 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    if (lifecycle_rc > 0) {
+                        for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
+                                                      lifecycle_kinds[dense_i], FGIR_LINE_MOD_NONE,
+                                                      NULL, 0, NULL) != 0) {
+                                snprintf(err, err_size,
+                                         "%s:%d: unable to append dense lifecycle instruction",
+                                         path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                {
                     int jump_rc = flat_fb_dense_parse_jump_line(
                         p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);

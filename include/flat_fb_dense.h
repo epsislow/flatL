@@ -68,6 +68,12 @@ int flat_fb_dense_parse_jump_line(const char *line, const FlatFbDenseCatalog *ca
                                   int *out_count, const char *path, int line_no,
                                   char *err, size_t err_size);
 
+/* Parse all-free/all-freeze packets directly into FGIR lifecycle instructions. */
+int flat_fb_dense_parse_lifecycle_line(const char *line, const FlatFbDenseCatalog *cat,
+                                       char out_lines[][FGIR_MAX_LINE], FgirInstrKind *kinds,
+                                       int max_out, int *out_count, const char *path, int line_no,
+                                       char *err, size_t err_size);
+
 int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, int max_kinds,
                                       int *kind_count, const char *path, int line_no,
                                       char *err, size_t err_size);

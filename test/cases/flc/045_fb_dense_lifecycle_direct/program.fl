@@ -1,0 +1,12 @@
+@fb:pool
+  'temporary'
+  'persistent'
+@fb:slots
+  released kept
+
+#main
+  &as s0 p0, as s1 p1
+  &fr s0, fz s1
+  &fr s0, ok
+  io.outln('fb-dense-lifecycle-direct-ok')
+  &ok

@@ -419,3 +419,14 @@ used by existing linking and VM stages. Calls with parameters, result binding,
 and local `#:` targets are intentionally left to the existing fallback and
 will be handled in a later stage. Regression case `flc#044` verifies that the
 callee runs and returns to the caller. T0 and VM behavior are unchanged.
+
+
+## FGD19 — direct lifecycle operations
+
+FGD19 adds direct FGIR parsing for `fr sN` and `fz sN` dense segments. The
+segments resolve only declared `@fb:slots` references and become `FGIR_FREE`
+and `FGIR_FREEZE` with the same canonical `free(name)` / `freeze(name)` text
+used by the ordinary parser and compiler. Packets containing only lifecycle
+segments are handled directly; mixed packets remain on the existing expansion
+fallback. Regression case `flc#045` exercises both operations at runtime. No
+bytecode or VM behavior is changed.
