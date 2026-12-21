@@ -1,0 +1,9 @@
+suite = "flc_fb_dense"
+id = 16
+desc = "parse dense while and dowhile packets directly into FGIR"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "[WHILE] while('i < 3', '#step')"
+stdout_contains = "[DOWHILE] dowhile('j < 2', '#step2')"

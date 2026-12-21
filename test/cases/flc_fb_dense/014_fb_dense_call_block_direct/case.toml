@@ -1,0 +1,8 @@
+suite = "flc_fb_dense"
+id = 14
+desc = "parse dense dynamic block calls directly into FGIR"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/out.fb {case}/program.fl && {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "fb-dense-call-block-direct-ok"

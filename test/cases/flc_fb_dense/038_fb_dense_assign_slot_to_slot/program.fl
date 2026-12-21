@@ -1,0 +1,12 @@
+@fb:pool
+  'fb-dense-assign-slot-ok'
+@fb:natives
+  io.outln
+@fb:slots
+  source dest
+
+#main
+  &as s0 p0
+  &as s1 s0
+  &na n0 s1
+  &ok

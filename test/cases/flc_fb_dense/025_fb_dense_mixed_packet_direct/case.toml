@@ -1,0 +1,11 @@
+suite = "flc_fb_dense"
+id = 25
+desc = "FGD32 mixed comma packet: assign, guard, native, terminal direct FGIR and run"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl && {root}/bin/flc -o {tmp}/out.fb {case}/program.fl && {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "[ASSIGN] value = '7'"
+stdout_contains_2 = "[GUARD] value == '7'"
+stdout_contains_3 = "[IO] io.outln('fb-dense-mixed-packet-ok')"
+stdout_contains_4 = "fb-dense-mixed-packet-ok"

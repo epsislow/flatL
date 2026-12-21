@@ -1,0 +1,4 @@
+#main
+  tag = 'fb-dense-equiv-pair-ok'
+  io.outln(tag)
+  OK

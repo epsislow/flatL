@@ -1,0 +1,8 @@
+suite = "flc_fb_dense"
+id = 40
+desc = "dense fc on tagged def without required tag operand is rejected"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/program.fl"
+expect_exit = 1
+stderr_contains = "type.tag.not_accepted"

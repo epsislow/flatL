@@ -37,7 +37,7 @@ For a source line beginning with `&`:
 
 Mixed opcode families on **one physical line** are therefore handled by
 per-segment direct dispatch, not by requiring a single parser to own the full
-packet. Regression: `flc#059`.
+packet. Regression: `flc_fb_dense#25`.
 
 The EOL alias attaches to the **last instruction** emitted for the packet (final
 segment). `FGIR_FUNC_CALL_VM` remains a downstream lowering decision; see
@@ -53,7 +53,7 @@ segment). `FGIR_FUNC_CALL_VM` remains a downstream lowering decision; see
 | **`flat_fb_dense_expand_line()`** | Echivalență text / teste / mesaj de eroare când direct returnează 0. |
 
 **Mix pe virgulă:** rezolvat prin FGD32 (fiecare segment trebuie să aibă parser
-direct); `flc#059` + liniile `*, ok` din 045–052 etc.
+direct); `flc_fb_dense#25` + liniile `*, ok` din #11, #15–#20 etc.
 
 ## Compatibility matrix (Faza B — living document)
 
@@ -64,22 +64,22 @@ Legend:
 - **Structural IR:** câmpuri `FgirInstr` suficiente pentru compile fără re-parse (țintă v1b).
 - **Fallback parse:** eliminat (FGD35).
 
-| op2 | Exemplu | Parse direct | Text via expand | Structural IR | Test flc |
-|-----|---------|--------------|-----------------|---------------|----------|
-| `ok` `fl` `nx` `rt` | `&ok` | da | nu (text fix) | parțial (doar `kind`) | 038 |
-| `as` | `&as s0 p0` | da | via `dense_emit_direct_op2` | nu | 039, 059 |
-| `na` | `&na n0 p0`, `-> sN` | da | via `dense_emit_direct_op2` | nu | 035, 040, 041, 059 |
-| `gu` | `&gu s0 == p0` | da | via `dense_emit_direct_op2` | nu | 042, 059 |
-| `jp` | `&jp #blk` | da | via `dense_emit_direct_op2` | nu (metadata prin extras) | 043 |
-| `ca` | `&ca #blk` | da (inline text) | da (expand aliniat) | nu | 044 |
-| `cb` | `&cb s0 -> s1` | da (inline text) | expand pentru alte căi | nu | 048 |
-| `fr` `fz` | `&fr s0` | da (inline text) | da în expand | nu | 045 |
-| `pn` `px` `pr` `pl` | `&pr s0, pl s1, px` | da | da în expand | nu | 046, 047 |
-| `lp` `wh` `dw` `fe` `fo` | `&fe p0 s1 #b` | da + `parse_*_extras` | via `dense_emit_direct_op2` | parțial (metadata din text) | 049–051 |
-| `fc` | `&fc d0 s0 -> s1` | da (structural) | nu (text = segment dens) | parțial (`func_*`) | 052–054 |
-| mix virgulă | `as,gu,na,ok` | da (per segment) | n/a | — | 059, 060 |
-| necunoscut | `&fb` | eroare | eroare `unknown op2` | — | 037 |
-| EOL `#.alias` | pe pachet | da | — | — | 055–058 |
+| op2 | Exemplu | Parse direct | Text via expand | Structural IR | Test `flc_fb_dense` |
+|-----|---------|--------------|-----------------|---------------|---------------------|
+| `ok` `fl` `nx` `rt` | `&ok` | da | nu (text fix) | parțial (doar `kind`) | #4 |
+| `as` | `&as s0 p0` | da | via `dense_emit_direct_op2` | nu | #5, #25 |
+| `na` | `&na n0 p0`, `-> sN` | da | via `dense_emit_direct_op2` | nu | #1, #6, #7, #25 |
+| `gu` | `&gu s0 == p0` | da | via `dense_emit_direct_op2` | nu | #8, #25 |
+| `jp` | `&jp #blk` | da | via `dense_emit_direct_op2` | nu (metadata prin extras) | #9 |
+| `ca` | `&ca #blk` | da (inline text) | da (expand aliniat) | nu | #10 |
+| `cb` | `&cb s0 -> s1` | da (inline text) | expand pentru alte căi | nu | #14 |
+| `fr` `fz` | `&fr s0` | da (inline text) | da în expand | nu | #11 |
+| `pn` `px` `pr` `pl` | `&pr s0, pl s1, px` | da | da în expand | nu | #12, #13 |
+| `lp` `wh` `dw` `fe` `fo` | `&fe p0 s1 #b` | da + `parse_*_extras` | via `dense_emit_direct_op2` | parțial (metadata din text) | #15–#17 |
+| `fc` | `&fc d0 s0 -> s1` | da (structural) | nu (text = segment dens) | parțial (`func_*`) | #18–#20 |
+| mix virgulă | `as,gu,na,ok` | da (per segment) | n/a | — | #25, #26 |
+| necunoscut | `&fb` | eroare | eroare `unknown op2` | — | #3 |
+| EOL `#.alias` | pe pachet | da | — | — | #21–#24 |
 
 ### Criterii rămase (înainte de v1b compile)
 

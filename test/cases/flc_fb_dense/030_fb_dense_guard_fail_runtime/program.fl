@@ -1,0 +1,11 @@
+@fb:pool
+  'expected'
+  'actual'
+@fb:slots
+  value
+
+#main
+  &as s0 p1
+  &gu s0 == p0
+  io.outln('fb-dense-guard-fail-should-not-run')
+  &ok

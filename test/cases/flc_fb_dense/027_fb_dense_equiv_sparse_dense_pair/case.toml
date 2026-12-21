@@ -1,0 +1,8 @@
+suite = "flc_fb_dense"
+id = 27
+desc = "sparse program.fl and program_dense.fl produce identical .fb and run output"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/sparse.fb {case}/program.fl && {root}/bin/flc -o {tmp}/dense.fb {case}/program_dense.fl && cmp -s {tmp}/sparse.fb {tmp}/dense.fb && {root}/bin/flvm {tmp}/sparse.fb"
+expect_exit = 0
+stdout_contains = "fb-dense-equiv-pair-ok"

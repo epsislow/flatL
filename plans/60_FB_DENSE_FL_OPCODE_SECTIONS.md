@@ -79,7 +79,7 @@ Plan de design. **Docs normative** în **English** la implementare. Acest fișie
 
 **Pod v1 (expand obligatoriu):** încă prezent ca **fallback per segment** (FGD34) și în unele parsere directe care umplu `FgirInstr.text` prin `expand_segment()`.
 
-**Parse direct (FGD11–FGD34, în curs):** `parse.c` face split pe virgulă (FGD32), apoi per segment setează `kind` (+ metadata) fără `classify()` pe calea directă. Teste `flc#035`–`060` (inclusiv `046` panic-state, `059` pachet mixt).
+**Parse direct (FGD11–FGD34, în curs):** `parse.c` face split pe virgulă (FGD32), apoi per segment setează `kind` (+ metadata) fără `classify()` pe calea directă. Teste `flc_fb_dense#1`–`#40` (inclusiv `#12` panic-state, `#25` pachet mixt, `#27` equiv+cmp, `#31`–`#33` terminale runtime, `#37` `.fmod` dense).
 
 **FGD35:** `parse.c` nu mai face expand → re-parse FGIR; vezi matricea în `plans/63`.
 
@@ -304,6 +304,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 
 ## Teste
 
+- **Suites:** `test/cases/flc_fb_dense/` — `suite = "flc_fb_dense"`, cazuri **#1–#40** (`./bin/run_tests flc_fb_dense -v`); `categ=default`, incluse în `make test`.
 - **v1:** perechi text / mix `&` — compile + run identic; erori slot/pool, `&fb` singur.
 - **v2:** T1 vs T0 același stdout; bench opțional.
 - `run_tests` + `case.toml`; fără Python.
@@ -352,7 +353,7 @@ Inventarul complet al celor 23 de `FgirInstrKind` și contractul de lowering dir
 
 FGD11 introduces the first direct-FGIR path for operand-free terminal segments: `ok`, `fl`, `nx`, and `rt`. A packet made entirely from these segments is appended directly to the current `FgirBlock`; it does not expand into intermediate FlatL text. Packets containing any other op2 continue through the existing expansion path, so mixed/incomplete groups retain their previous behavior.
 
-The new regression case `flc#038` covers all four terminal kinds and a comma-separated packet. T0 emission and runtime semantics are unchanged.
+The new regression case `flc_fb_dense#4` covers all four terminal kinds and a comma-separated packet. T0 emission and runtime semantics are unchanged.
 
 
 ## FGD12 — direct FGIR assignment packets
@@ -382,7 +383,7 @@ relied on the segment expander for catalog resolution; later stages still use
 `expand_segment()` to fill canonical `text` even on the direct path until v1b
 IR is complete.
 
-The `flc#040` test exercises multiple native calls in one packet.
+The `flc_fb_dense#6` test exercises multiple native calls in one packet.
 
 
 ## FGD14 — direct native calls with result binding
@@ -390,7 +391,7 @@ The `flc#040` test exercises multiple native calls in one packet.
 FGD14 extends the direct native packet path to `na ... -> sN` result bindings.
 The expanded native expression is stored as `FGIR_ASSIGN`, while unbound native
 calls remain `FGIR_IO`. The existing expansion fallback remains for mixed packets.
-The regression case `flc#041` covers result binding followed by native output.
+The regression case `flc_fb_dense#7` covers result binding followed by native output.
 
 ## FGD15 — direct comparison guards
 
@@ -400,7 +401,7 @@ FGD15 adds the `gu` dense segment for comparison guards. Its compact grammar is
 resolution rules (`sN` and `pN`). A packet containing only `gu` segments is
 appended directly as `FGIR_GUARD`; other packets retain the expansion fallback.
 The canonical comparison text is preserved for the existing guard compiler and
-local-handler processing. Regression case `flc#042` covers a slot/pool equality
+local-handler processing. Regression case `flc_fb_dense#8` covers a slot/pool equality
 guard. T0 and VM behavior are unchanged.
 
 
@@ -410,7 +411,7 @@ FGD16 adds the `jp #block` dense segment for explicit, named block jumps.
 Packets containing only `jp` segments are emitted directly as `FGIR_JUMP`;
 the existing call-extra extraction retains the target metadata used by later
 linking and VM stages. Local `#:` targets and call arguments are intentionally
-not part of this segment. Regression case `flc#043` verifies that the jump
+not part of this segment. Regression case `flc_fb_dense#9` verifies that the jump
 skips the fall-through instruction and reaches the named target. T0 and VM
 behavior are unchanged.
 
@@ -422,7 +423,7 @@ without arguments. Packets containing only `ca` segments are appended directly
 as `FGIR_CALL`, and `parse_call_extras()` extracts the named target metadata
 used by existing linking and VM stages. Calls with parameters, result binding,
 and local `#:` targets are intentionally left to the existing fallback and
-will be handled in a later stage. Regression case `flc#044` verifies that the
+will be handled in a later stage. Regression case `flc_fb_dense#10` verifies that the
 callee runs and returns to the caller. T0 and VM behavior are unchanged.
 
 
@@ -433,7 +434,7 @@ segments resolve only declared `@fb:slots` references and become `FGIR_FREE`
 and `FGIR_FREEZE` with the same canonical `free(name)` / `freeze(name)` text
 used by the ordinary parser and compiler. Packets containing only lifecycle
 segments are handled directly; mixed packets remain on the existing expansion
-fallback. Regression case `flc#045` exercises both operations at runtime. No
+fallback. Regression case `flc_fb_dense#11` exercises both operations at runtime. No
 bytecode or VM behavior is changed.
 
 
@@ -447,7 +448,7 @@ slot references through `@fb:slots` and constructs `FGIR_PANIC_RESET`,
 consumed by the existing compiler. Packets containing only these panic-state
 segments are handled directly; packets containing other segment groups retain
 the established expansion fallback. No bytecode or VM behavior is changed.
-Regression case `flc#046` covers all three forms in one dense packet sequence.
+Regression case `flc_fb_dense#12` covers all three forms in one dense packet sequence.
 
 
 ## FGD21 — direct explicit panic raise
@@ -457,7 +458,7 @@ parser emits `FGIR_RAISE_PANIC` directly, retaining the existing compiler's
 panic-handler resolution and T0 `OP_PANIC` emission. `pn` rejects operands.
 Packets containing only panic operations (`pn`, `px`, `pr sN`, `pl sN`) use the
 direct path; mixed packets continue through the established expansion fallback.
-Regression case `flc#047` verifies runtime routing to `#panic.#worker.any`.
+Regression case `flc_fb_dense#13` verifies runtime routing to `#panic.#worker.any`.
 No VM or bytecode format changes are introduced.
 
 
@@ -469,7 +470,7 @@ FGD22 adds the `cb <block-id-operand> [-> sN]` dense segment for the existing
 `@fb:slots` and is retained in `FgirInstr.call_out`. All-`cb` packets are
 constructed directly as `FGIR_CALL_BLOCK`. Mixed packets retain the expansion
 fallback, which now also understands `cb`. The existing `OP_CALL_BLOCK` payload
-and VM behavior are unchanged. Regression case `flc#048` exercises a runtime
+and VM behavior are unchanged. Regression case `flc_fb_dense#14` exercises a runtime
 dynamic block call and compiles a mixed `cb` packet.
 
 
@@ -480,7 +481,7 @@ form. All-`lp` packets are constructed directly as `FGIR_LOOP`; the parser retai
 the named body in `foreach_block`, which is the field consumed by the existing
 T0 compiler. The expansion fallback also recognizes `lp`, so mixed packets retain
 their established behavior. Local `#:` loop bodies and loop forms with other
-operands are intentionally not included. Regression case `flc#049` checks the
+operands are intentionally not included. Regression case `flc_fb_dense#15` checks the
 direct named-loop FGIR representation and a mixed `lp`/terminal packet. No VM or
 bytecode behavior is changed.
 
@@ -494,7 +495,7 @@ must be a named `#block` target. All-`wh` / all-`dw` packets are appended
 directly as `FGIR_WHILE` / `FGIR_DOWHILE`; `parse_while_extras()` populates the
 existing condition and body metadata consumed by the compiler. Mixed packets
 retain the expansion fallback. Local `#:` bodies and multi-token condition
-expressions are not part of this compact form. Regression case `flc#050`
+expressions are not part of this compact form. Regression case `flc_fb_dense#16`
 checks both direct FGIR forms. No VM or bytecode behavior is changed.
 
 
@@ -507,7 +508,7 @@ must be an explicit `@fb:slots` reference, and the body must be an explicit name
 `#block`. All-`fe` / all-`fo` packets are appended directly as `FGIR_FOREACH` /
 `FGIR_FOR`, then populated through the existing `parse_foreach_extras()` and
 `parse_for_extras()` metadata parsers. Mixed packets retain the expansion fallback.
-Local `#:` bodies are intentionally not included. Regression case `flc#051`
+Local `#:` bodies are intentionally not included. Regression case `flc_fb_dense#17`
 checks direct metadata and mixed-packet fallback. No bytecode or VM behavior is
 changed.
 
@@ -559,7 +560,7 @@ line alias is assigned to the final emitted instruction, matching the source
 line's completion point. No FGIR fields or panic/`#or` handler resolution rules
 are added or changed. The existing compiler and handler resolver continue to
 resolve `#panic.#main.<alias>` and `#or.#main.<alias>` through `line_label`.
-Regression cases `flc#055` and `flc#056` cover direct native-result panic routing
+Regression cases `flc_fb_dense#21` and `flc_fb_dense#22` cover direct native-result panic routing
 and direct guard `#or` routing. T0 and VM behavior are unchanged.
 
 
@@ -571,10 +572,10 @@ when a single dense source line expands to multiple direct FGIR instructions.
 The source-line alias must identify the final instruction emitted by that
 packet, matching `fgir_block_apply_dense_line_label()` semantics.
 
-- `flc#057`: two native calls in one comma packet;
+- `flc_fb_dense#23`: two native calls in one comma packet;
   `#.badNum` is attached to the final native call and routes to
   `#panic.#main.badNum`.
-- `flc#058`: two assignments followed by a guard in one comma packet;
+- `flc_fb_dense#24`: two assignments followed by a guard in one comma packet;
   `#.badCmp` is attached to the final guard and routes to
   `#or.#main.badCmp`.
 
@@ -603,7 +604,7 @@ segment not recognized by a direct parser is expanded through the existing
 FB Dense expansion path. The source-line alias is applied to the final direct
 instruction emitted by the packet.
 
-- `flc#059`: mixed assignment, guard, native call, and terminal operations on
+- `flc_fb_dense#25`: mixed assignment, guard, native call, and terminal operations on
   one physical line; verifies the direct FGIR dump and runtime output.
 
 No FGIR structure, T0 opcode, or VM semantics are changed.
@@ -616,7 +617,7 @@ FGD32. A comma inside a quoted pool value is operand data, not a packet
 separator; the native call must remain one instruction and preserve the full
 string.
 
-- `flc#060`: a native call whose pool operand contains a comma, followed by
+- `flc_fb_dense#26`: a native call whose pool operand contains a comma, followed by
   `ok` in the same physical line. The test verifies the complete string is
   delivered to the native call and the packet still dispatches the terminal
   segment independently.

@@ -1,0 +1,8 @@
+#main
+  &ca #worker
+  io.outln('fb-dense-terminal-rt-ok')
+  &ok
+
+#worker
+  io.outln('fb-dense-terminal-rt-worker')
+  &rt

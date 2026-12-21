@@ -1,0 +1,11 @@
+@fb:pool
+  '7'
+  '8'
+@fb:slots
+  value
+
+#main
+  &as s0 p0
+  &gu s0 != p1
+  io.outln('fb-dense-guard-ne-ok')
+  &ok

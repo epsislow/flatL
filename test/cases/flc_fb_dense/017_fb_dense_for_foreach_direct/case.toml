@@ -1,0 +1,10 @@
+suite = "flc_fb_dense"
+id = 17
+desc = "parse dense foreach and for packets directly into FGIR"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "[FOREACH] foreach(items, item, '#each')"
+stdout_contains = "[FOR] for(3, index, '#step')"
+stdout_contains = "[NEXT] next"

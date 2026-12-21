@@ -1,0 +1,15 @@
+use native math
+
+@fb:pool
+  10
+  3
+@fb:natives
+  math.mod
+  io.outln
+@fb:slots
+  remainder
+
+#main
+  &na n0 p0 p1 -> s0
+  &na n1 s0
+  &ok

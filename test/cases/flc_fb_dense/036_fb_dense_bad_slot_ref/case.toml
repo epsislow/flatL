@@ -1,0 +1,8 @@
+suite = "flc_fb_dense"
+id = 36
+desc = "out-of-range sN catalog reference is a compile error"
+kind = "exec"
+
+cmd = "{root}/bin/flc --check {case}/program.fl"
+expect_exit = 1
+stderr_contains = "bad catalog ref: s99"

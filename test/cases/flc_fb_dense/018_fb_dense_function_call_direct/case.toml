@@ -1,0 +1,10 @@
+suite = "flc_fb_dense"
+id = 18
+desc = "construct function calls directly from FB Dense defs and slots"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "[FUNC_CALL_VM] fc d0 s0 s1 -> s2"
+stdout_contains = "[FUNC_CALL_VM] fc d1 s0 s1 -> s3 s4"
+stdout_contains = "[FUNC_CALL_VM] fc d2 s0; 'go' -> s5"

@@ -1,0 +1,35 @@
+use "../../../../blocks/executor.fl" as #fl_
+use native vcx with V
+use native math
+func:executor #fl_executor.unique.scope
+func:callVM 1
+
+@fb:defs
+  calculate pair tagged
+@fb:slots
+  a b result first second taggedResult
+
+def calculate(x, y) -> r
+  math.calc('x+y') -> r
+  return
+
+def pair(x, y) -> left, right
+  left = x
+  right = y
+  return
+
+def tagged(x ; "go") -> r
+  r = x
+  return
+
+#main
+  a = 1
+  b = 2
+  &fc d0 s0 s1 -> s2fc d0 s0 -> s2
+  &fc d1 s0 s1 -> s3 s4
+  &fc d2 s0; 'go' -> s5
+  io.outln(result)
+  OK
+
+#mixed_compile_only
+  &fc d0 s0 s1 -> s2fc d0 s0 -> s2, ok

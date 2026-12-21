@@ -1,0 +1,14 @@
+@fb:pool
+  2812593762
+@fb:slots
+  wid result
+
+#worker
+  result = 'fb-dense-call-block-no-bind-ok'
+  &rt
+
+#main
+  &as s0 p0
+  &cb s0
+  io.outln(result)
+  &ok

@@ -1,0 +1,7 @@
+@fb:pool
+  'x'
+@fb:slots
+  value
+
+#main
+  &as s0 p99

@@ -1,0 +1,8 @@
+#main
+  &ca #failer
+  io.outln('fb-dense-terminal-fl-skipped')
+  &ok
+
+#failer
+  io.outln('fb-dense-terminal-fl-worker')
+  &fl
