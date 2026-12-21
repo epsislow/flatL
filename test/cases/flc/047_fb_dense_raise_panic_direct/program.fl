@@ -1,0 +1,11 @@
+#main
+  call #worker
+  &ok
+
+#worker
+  &pn
+  &ok
+
+#panic.#worker.any
+  io.outln('fb-dense-raise-panic-direct-ok')
+  &ok

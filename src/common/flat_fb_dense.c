@@ -982,11 +982,20 @@ int flat_fb_dense_parse_panic_line(const char *line, const FlatFbDenseCatalog *c
         int op_len;
 
         while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
-        if ((q[0] != 'p' || (q[1] != 'x' && q[1] != 'r' && q[1] != 'l')) ||
+        if ((q[0] != 'p' || (q[1] != 'x' && q[1] != 'r' && q[1] != 'l' && q[1] != 'n')) ||
             (q[2] != '\0' && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
         op_len = 2;
         arg = q + op_len;
         while (*arg && flat_ascii_is_space((unsigned char)*arg)) arg++;
+        if (q[1] == 'n') {
+            if (*arg != '\0') {
+                snprintf(err, err_size, "%s:%d: pn takes no operand", path, line_no);
+                return -1;
+            }
+            snprintf(out_lines[i], FGIR_MAX_LINE, "PANIC");
+            kinds[i] = FGIR_RAISE_PANIC;
+            continue;
+        }
         if (q[1] == 'x') {
             if (*arg != '\0') {
                 snprintf(err, err_size, "%s:%d: px takes no operand", path, line_no);

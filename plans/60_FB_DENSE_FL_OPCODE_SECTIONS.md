@@ -443,3 +443,14 @@ consumed by the existing compiler. Packets containing only these panic-state
 segments are handled directly; packets containing other segment groups retain
 the established expansion fallback. No bytecode or VM behavior is changed.
 Regression case `flc#046` covers all three forms in one dense packet sequence.
+
+
+## FGD21 — direct explicit panic raise
+
+FGD21 adds the operand-free `pn` dense segment for an explicit `PANIC`. The
+parser emits `FGIR_RAISE_PANIC` directly, retaining the existing compiler's
+panic-handler resolution and T0 `OP_PANIC` emission. `pn` rejects operands.
+Packets containing only panic operations (`pn`, `px`, `pr sN`, `pl sN`) use the
+direct path; mixed packets continue through the established expansion fallback.
+Regression case `flc#047` verifies runtime routing to `#panic.#worker.any`.
+No VM or bytecode format changes are introduced.
