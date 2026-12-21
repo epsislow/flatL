@@ -51,6 +51,21 @@ static int append_native_token(FlatFbDenseCatalog *cat, const char *tok, const c
     return 0;
 }
 
+static int append_def_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
+                            char *err, size_t err_size) {
+    if (!tok || tok[0] == '\0') return 0;
+    if (cat->defs_count >= FLAT_FB_DENSE_DEFS_MAX) {
+        snprintf(err, err_size, "%s:%d: @fb:defs capacity exceeded", path, line_no);
+        return -1;
+    }
+    if (strlen(tok) >= sizeof cat->defs[0] || strpbrk(tok, "(),;-> \t") != NULL) {
+        snprintf(err, err_size, "%s:%d: bad @fb:defs name: %s", path, line_no, tok);
+        return -1;
+    }
+    snprintf(cat->defs[cat->defs_count++], sizeof cat->defs[0], "%s", tok);
+    return 0;
+}
+
 static int append_slot_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
                              char *err, size_t err_size) {
     const char *p;
@@ -192,6 +207,8 @@ int flat_fb_dense_append_body_line(const char *body_trimmed, FlatFbDenseCatalog 
         return tokenize_body_line(buf, append_native_token, cat, path, line_no, err, err_size);
     case FLAT_FB_SECTION_SLOTS:
         return tokenize_body_line(buf, append_slot_token, cat, path, line_no, err, err_size);
+    case FLAT_FB_SECTION_DEFS:
+        return tokenize_body_line(buf, append_def_token, cat, path, line_no, err, err_size);
     default:
         snprintf(err, err_size, "%s:%d: internal catalog error", path, line_no);
         return -1;
@@ -226,6 +243,10 @@ int flat_fb_dense_parse_header_line(const char *line, FlatFbDenseCatalog *cat,
         *section_out = FLAT_FB_SECTION_SLOTS;
         return 1;
     }
+    if (strcmp(p, "defs") == 0) {
+        *section_out = FLAT_FB_SECTION_DEFS;
+        return 1;
+    }
     snprintf(err, err_size, "%s:%d: unknown @fb directive", path, line_no);
     return -1;
 }
@@ -250,6 +271,24 @@ static int parse_index_ref(const char *tok, char kind, int max_count, int *idx_o
     }
     *idx_out = (int)v;
     return 1;
+}
+
+static int resolve_def_name(const char *tok, const FlatFbDenseCatalog *cat, char *out,
+                            size_t out_sz, const char *path, int line_no, char *err,
+                            size_t err_size) {
+    int idx = -1;
+    if (parse_index_ref(tok, 'd', cat->defs_count, &idx, path, line_no, err, err_size) < 0)
+        return -1;
+    if (idx < 0) {
+        snprintf(err, err_size, "%s:%d: expected function ref dN: %s", path, line_no, tok);
+        return -1;
+    }
+    if (strlen(cat->defs[idx]) >= out_sz) {
+        snprintf(err, err_size, "%s:%d: function name too long", path, line_no);
+        return -1;
+    }
+    snprintf(out, out_sz, "%s", cat->defs[idx]);
+    return 0;
 }
 
 static int resolve_operand_text(const char *tok, const FlatFbDenseCatalog *cat, char *out,
@@ -334,7 +373,7 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
 }
 
 static int known_op2(const char *op) {
-    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb", "fr", "fz", "lp", "wh", "dw", "fe", "fo", NULL};
+    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb", "fr", "fz", "lp", "wh", "dw", "fe", "fo", "fc", NULL};
     int i;
 
     for (i = 0; ops[i]; i++) {
@@ -372,6 +411,28 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
     if (!known_op2(op)) {
         snprintf(err, err_size, "%s:%d: unknown dense op2: %s", path, line_no, op);
         return -1;
+    }
+    if (strcmp(op, "fc") == 0) {
+        char dense_line[FGIR_MAX_LINE + 8];
+        FgirInstr call;
+        int call_count = 0;
+        int rc;
+        if (snprintf(dense_line, sizeof dense_line, "&%s", seg) >= (int)sizeof dense_line) {
+            snprintf(err, err_size, "%s:%d: dense function call too long", path, line_no);
+            return -1;
+        }
+        rc = flat_fb_dense_parse_func_call_line(dense_line, cat, &call, 1, &call_count,
+                                                path, line_no, err, err_size);
+        if (rc != 1 || call_count != 1) {
+            if (rc == 0) snprintf(err, err_size, "%s:%d: malformed dense function call", path, line_no);
+            return -1;
+        }
+        if (snprintf(out, out_sz, "%s(%s) -> %s", call.func_name,
+                     call.func_args, call.func_ret) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded function call too long", path, line_no);
+            return -1;
+        }
+        return 0;
     }
     if (strcmp(op, "ok") == 0) {
         snprintf(out, out_sz, "OK");
@@ -940,6 +1001,136 @@ int flat_fb_dense_parse_guard_line(const char *line, const FlatFbDenseCatalog *c
         while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
         if (q[0] != 'g' || q[1] != 'u' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
         if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
+    }
+    *out_count = count;
+    return 1;
+}
+
+static int dense_append_text(char *dst, size_t dst_sz, const char *src) {
+    size_t used, add;
+    if (!dst || !src || dst_sz == 0) return -1;
+    used = strlen(dst);
+    add = strlen(src);
+    if (used + add >= dst_sz) return -1;
+    memcpy(dst + used, src, add + 1);
+    return 0;
+}
+
+static int dense_next_word(char **cursor, char *word, size_t word_sz) {
+    char *p = *cursor;
+    size_t n;
+    while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+    if (!*p) { *cursor = p; return 0; }
+    {
+        char *q = p;
+        while (*q && !flat_ascii_is_space((unsigned char)*q)) q++;
+        n = (size_t)(q - p);
+        if (n >= word_sz) return -1;
+        memcpy(word, p, n); word[n] = '\0';
+        *cursor = q;
+    }
+    return 1;
+}
+
+int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalog *cat,
+                                       FgirInstr *out_instrs, int max_out, int *out_count,
+                                       const char *path, int line_no, char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+    if (!line || !cat || !out_instrs || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (!*line || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *p = segments[i];
+        char defref[32], fn[FGIR_MAX_FUNC_NAME], word[64];
+        char args[FGIR_MAX_LINE] = "", rets[FGIR_MAX_LINE] = "";
+        char *semi, *arrow;
+        int argc = 0, retc = 0, wr;
+        FgirInstr ins;
+        char original_segment[FGIR_MAX_LINE];
+        snprintf(original_segment, sizeof original_segment, "%s", p);
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (strncmp(p, "fc", 2) != 0 || (p[2] && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
+        p += 2;
+        if (dense_next_word(&p, defref, sizeof defref) != 1 ||
+            resolve_def_name(defref, cat, fn, sizeof fn, path, line_no, err, err_size) != 0) {
+            if (!err[0]) snprintf(err, err_size, "%s:%d: fc requires a function reference dN", path, line_no);
+            return -1;
+        }
+        semi = NULL;
+        {
+            int depth = 0; char quote = 0; char *q;
+            for (q = p; *q; q++) {
+                if (!quote && (*q == '\'' || *q == '"')) quote = *q;
+                else if (quote && *q == quote) quote = 0;
+                else if (!quote && (*q == '(' || *q == '[')) depth++;
+                else if (!quote && (*q == ')' || *q == ']') && depth) depth--;
+                else if (!quote && depth == 0 && *q == ';') { semi = q; break; }
+            }
+        }
+        if (semi) *semi++ = '\0';
+        arrow = strstr(p, "->");
+        if (arrow) { *arrow = '\0'; arrow += 2; }
+        memset(&ins, 0, sizeof ins);
+        ins.kind = FGIR_FUNC_CALL;
+        ins.func_resolved_index = -1;
+        snprintf(ins.func_name, sizeof ins.func_name, "%s", fn);
+        while ((wr = dense_next_word(&p, word, sizeof word)) > 0) {
+            char slot[64];
+            if (argc >= FGIR_MAX_FUNC_PARAMS || resolve_slot_lhs(word, cat, slot, sizeof slot, path, line_no, err, err_size) != 0) return -1;
+            if ((argc && dense_append_text(args, sizeof args, ",") != 0) ||
+                dense_append_text(args, sizeof args, slot) != 0) {
+                snprintf(err, err_size, "%s:%d: function argument list too long", path, line_no);
+                return -1;
+            }
+            argc++;
+        }
+        if (wr < 0) { snprintf(err, err_size, "%s:%d: function argument token too long", path, line_no); return -1; }
+        if (arrow) {
+            while ((wr = dense_next_word(&arrow, word, sizeof word)) > 0) {
+                char slot[64];
+                if (retc >= FGIR_MAX_FUNC_RETURNS || resolve_slot_lhs(word, cat, slot, sizeof slot, path, line_no, err, err_size) != 0) return -1;
+                snprintf(ins.func_rets[retc], sizeof ins.func_rets[retc], "%s", slot);
+                if ((retc && dense_append_text(rets, sizeof rets, ",") != 0) ||
+                    dense_append_text(rets, sizeof rets, slot) != 0) {
+                    snprintf(err, err_size, "%s:%d: function result list too long", path, line_no);
+                    return -1;
+                }
+                retc++;
+            }
+            if (wr < 0 || retc == 0) { snprintf(err, err_size, "%s:%d: fc -> requires one or more result slots", path, line_no); return -1; }
+        } else {
+            snprintf(err, err_size, "%s:%d: fc requires -> result slot(s)", path, line_no); return -1;
+        }
+        if (semi) {
+            while (*semi && flat_ascii_is_space((unsigned char)*semi)) semi++;
+            if (!*semi || strlen(semi) >= sizeof ins.func_call_tag_expr) {
+                snprintf(err, err_size, "%s:%d: empty or oversized function tag expression", path, line_no); return -1;
+            }
+            if (snprintf(ins.func_args, sizeof ins.func_args, "%s ; %s", args, semi) >= (int)sizeof ins.func_args) {
+                snprintf(err, err_size, "%s:%d: function arguments/tag too long", path, line_no); return -1;
+            }
+        } else {
+            snprintf(ins.func_args, sizeof ins.func_args, "%s", args);
+        }
+        snprintf(ins.func_ret, sizeof ins.func_ret, "%s", rets);
+        ins.func_ret_count = retc;
+        snprintf(ins.text, sizeof ins.text, "%s", original_segment);
+        out_instrs[i] = ins;
     }
     *out_count = count;
     return 1;

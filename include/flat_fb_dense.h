@@ -6,13 +6,15 @@
 #define FLAT_FB_DENSE_POOL_MAX 256
 #define FLAT_FB_DENSE_NATIVES_MAX 256
 #define FLAT_FB_DENSE_SLOTS_MAX 256
+#define FLAT_FB_DENSE_DEFS_MAX 256
 #define FLAT_FB_DENSE_MAX_LINES 32
 
 typedef enum {
     FLAT_FB_SECTION_NONE = 0,
     FLAT_FB_SECTION_POOL,
     FLAT_FB_SECTION_NATIVES,
-    FLAT_FB_SECTION_SLOTS
+    FLAT_FB_SECTION_SLOTS,
+    FLAT_FB_SECTION_DEFS
 } FlatFbSectionKind;
 
 typedef struct {
@@ -22,6 +24,8 @@ typedef struct {
     int natives_count;
     char slots[FLAT_FB_DENSE_SLOTS_MAX][64];
     int slots_count;
+    char defs[FLAT_FB_DENSE_DEFS_MAX][FGIR_MAX_FUNC_NAME];
+    int defs_count;
 } FlatFbDenseCatalog;
 
 void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat);
@@ -57,6 +61,11 @@ int flat_fb_dense_parse_native_line(const char *line, const FlatFbDenseCatalog *
                                     char out_lines[][FGIR_MAX_LINE], int max_out,
                                     int *out_count, const char *path, int line_no,
                                     char *err, size_t err_size);
+
+/* Parse an all-function-call packet directly into FGIR_FUNC_CALL instructions. */
+int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalog *cat,
+                                       FgirInstr *out_instrs, int max_out, int *out_count,
+                                       const char *path, int line_no, char *err, size_t err_size);
 
 /* Parse an all-jump packet directly into FGIR jump instructions. */
 int flat_fb_dense_parse_call_line(const char *line, const FlatFbDenseCatalog *cat,
