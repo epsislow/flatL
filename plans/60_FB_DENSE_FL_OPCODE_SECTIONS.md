@@ -32,9 +32,6 @@ todos:
   - id: V2-vm-t1
     content: "V2: flvm dual-path T1; fbdump mnemonice ≤3 litere"
     status: pending
-  - id: V2-flc-odense
-    content: "V2: flc -Odense — lowering automat text → T1; fără obligația &fb în sursă"
-    status: pending
   - id: V2-guard-loop
     content: "V2: guard/loop dens în .fb; renunțare graduală la stringuri în payload"
     status: pending
@@ -136,7 +133,7 @@ v1b **nu înlocuiește** v2; îl pregătește (aceiași indexi pool/slot/native 
 ## Obiectiv v2 (după v1b stabil)
 
 1. Payload **T1** în `.fb` (slot, argv tipizat, pool literal).
-2. `flvm` fast path pentru T1; fără opțiune publică `-Odense`.
+2. `flvm` fast path pentru T1; emit T1 din FGIR acolo unde formatul o cere (fără flag compiler dedicat).
 3. `fbdump` dens; guard/loop fără linii `for(...)` în payload.
 
 ## Non-obiective
@@ -289,7 +286,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 |------|--------|----------|
 | **v1** | V1-syntax … V1-fmod-mix | `&` + cataloage; pod expand→text; teste T0 |
 | **v1b** | V1b-dense-fgir-direct … V1b-expand-optional | dense→`FgirInstr`; compile fără re-parse text; expand opțional |
-| **v2** | V2-spec … V2-guard-loop | T1, VM, `-Odense`, mai puține stringuri |
+| **v2** | V2-spec … V2-guard-loop | T1, VM, mai puține stringuri în payload |
 
 **Următorul pas de implementare (când decidem):** închide **V1-equiv-tests** / **V1-fmod-mix**, apoi **V1b** — **nu** implementăm v1b acum; doar documentat aici.
 
@@ -325,6 +322,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 - [x] **Fără sufix `v1`** pe directivă (`@fb:dense v1` respins); evoluție prin toolchain / v2 `.fb`.
 - [x] **Țintă `flc`:** dense nu rămâne definitiv ca expand→text→re-parse; **v1b** = `FgirInstr` direct (IR), **v2** = payload T1 în `.fb`.
 - [x] **v1 actual** = pod de echivalență; acceptat temporar, nu arhitectură finală.
+- [x] **Fără `-Odense`:** retras din roadmap; dense → FGIR direct este comportamentul normal al `flc`, nu opțiune CLI.
 - [ ] Gramatică finală v1 — la V1-syntax-sketch.
 - [ ] Detaliu câmpuri / flag „dense” pe `FgirInstr` sau paralel — la design **V1b** (înainte de cod).
 
@@ -337,7 +335,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 
 ## Decizie FGD10
 
-Inventarul complet al celor 23 de `FgirInstrKind` și contractul de lowering direct sunt documentate în [61_FGIR_23_OPCODE_INVENTORY.md](61_FGIR_23_OPCODE_INVENTORY.md). Parsarea directă în FGIR va deveni calea implicită pentru mini FB dense; nu va exista un flag public `-Odense`. T0 și VM rămân neschimbate în tranziția inițială.
+Inventarul complet al celor 23 de `FgirInstrKind` și contractul de lowering direct sunt documentate în [61_FGIR_23_OPCODE_INVENTORY.md](61_FGIR_23_OPCODE_INVENTORY.md). Parsarea directă în FGIR este calea implicită pentru liniile `&` / cataloage `@fb:*`. **`-Odense` este retras** — nu există și nu va exista flag public pentru dense; v2 înseamnă doar payload T1 + VM, nu o opțiune separată de compilare. T0 și VM rămân neschimbate în tranziția inițială.
 
 
 ## FGD11 — direct terminal opcode group
