@@ -540,3 +540,36 @@ expression evaluator consume it. Other tag expressions remain unchanged.
 Regression coverage exercises repeated function names in `@fb:defs`, distinct
 tagged overloads, a dynamic tag selected from a slot, and a literal-tag call.
 No new FGIR fields, bytecode format, or VM behavior are introduced.
+
+
+## FGD29 — preserve EOL line-label aliases on direct FGIR packets
+
+FGD29 preserves the existing `#.ident` EOL alias when an FB Dense packet is
+accepted by a direct parser. The dense dispatch path strips the suffix using the
+existing `flat_line_label_strip_eol()` routine before opcode parsing, then copies
+the alias into the existing `FgirInstr.line_label` field after appending the
+instruction(s). For a packet that emits multiple FGIR instructions, the source
+line alias is assigned to the final emitted instruction, matching the source
+line's completion point. No FGIR fields or panic/`#or` handler resolution rules
+are added or changed. The existing compiler and handler resolver continue to
+resolve `#panic.#main.<alias>` and `#or.#main.<alias>` through `line_label`.
+Regression cases `flc#055` and `flc#056` cover direct native-result panic routing
+and direct guard `#or` routing. T0 and VM behavior are unchanged.
+
+
+
+## FGD30 — comma-packet line-label regression coverage
+
+FGD30 adds regression coverage for the existing FGD29 EOL alias propagation
+when a single dense source line expands to multiple direct FGIR instructions.
+The source-line alias must identify the final instruction emitted by that
+packet, matching `fgir_block_apply_dense_line_label()` semantics.
+
+- `flc#057`: two native calls in one comma packet;
+  `#.badNum` is attached to the final native call and routes to
+  `#panic.#main.badNum`.
+- `flc#058`: two assignments followed by a guard in one comma packet;
+  `#.badCmp` is attached to the final guard and routes to
+  `#or.#main.badCmp`.
+
+No FGIR structure, T0, VM, or panic/OR routing changes are made.

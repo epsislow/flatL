@@ -1,0 +1,14 @@
+
+@fb:natives
+  str.to_num
+@fb:slots
+  raw value
+
+#main
+  raw = 'not-a-number'
+  &na n0 s0 -> s1 #.badNum
+  &ok
+
+#panic.#main.badNum
+  io.outln('fb-dense-line-label-panic-ok')
+  &ok

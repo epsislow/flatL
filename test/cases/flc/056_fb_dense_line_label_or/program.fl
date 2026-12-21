@@ -1,0 +1,14 @@
+@fb:pool
+  '1' '2'
+@fb:slots
+  left right
+
+#main
+  &as s0 p0, as s1 p1
+  &gu s0 == s1 #.badCmp
+  io.outln('must-not-run')
+  &ok
+
+#or.#main.badCmp
+  io.outln('fb-dense-line-label-or-ok')
+  &ok

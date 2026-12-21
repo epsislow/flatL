@@ -1,0 +1,15 @@
+@fb:natives
+  io.outln str.to_num
+@fb:pool
+  'before-panic'
+@fb:slots
+  raw value
+
+#main
+  raw = 'invalid-number'
+  &na n0 p0, na n1 s0 -> s1 #.badNum
+  &ok
+
+#panic.#main.badNum
+  io.outln('fb-dense-packet-line-label-panic-ok')
+  &ok

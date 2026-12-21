@@ -806,6 +806,14 @@ static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind k
     return 0;
 }
 
+static void fgir_block_apply_dense_line_label(FgirBlock *b, int first_instr,
+                                               const char *line_label) {
+    /* A source-line label identifies the final instruction produced by a dense packet. */
+    if (!b || !line_label || !line_label[0] || b->instr_count <= first_instr) return;
+    snprintf(b->instr[b->instr_count - 1].line_label,
+             sizeof b->instr[b->instr_count - 1].line_label, "%s", line_label);
+}
+
 static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMod mod,
                                            const char *line_label, int *guard_sugar_serial,
                                            const char *path, int line_no, char *err,
@@ -1733,9 +1741,22 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             const char *dense_src[FLAT_FB_DENSE_MAX_LINES];
 
             if (p[0] == '&') {
+                char dense_work[FGIR_MAX_LINE + 8];
+                char dense_line_label[64];
+                const char *dense_p;
+                int dense_first_instr = out->blocks[cur].instr_count;
+                snprintf(dense_work, sizeof dense_work, "%s", p);
+                dense_line_label[0] = '\0';
+                if (flat_line_label_strip_eol(dense_work, dense_line_label,
+                                              sizeof dense_line_label, path, line_no,
+                                              err, err_size) < 0) {
+                    fclose(f);
+                    return -1;
+                }
+                dense_p = dense_work;
                 FgirInstr dense_func_calls[FLAT_FB_DENSE_MAX_LINES];
                 int func_call_rc = flat_fb_dense_parse_func_call_line(
-                    p, &fb_cat, dense_func_calls, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                    dense_p, &fb_cat, dense_func_calls, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                     path, line_no, err, err_size);
                 if (func_call_rc < 0) {
                     fclose(f);
@@ -1758,12 +1779,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             dst->index = idx;
                         }
                     }
+                    fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
                     continue;
                 }
                 FgirInstrKind terminal_kinds[FLAT_FB_DENSE_MAX_LINES];
                 int terminal_count = 0;
                 int terminal_rc = flat_fb_dense_parse_terminal_line(
-                    p, terminal_kinds, FLAT_FB_DENSE_MAX_LINES, &terminal_count,
+                    dense_p, terminal_kinds, FLAT_FB_DENSE_MAX_LINES, &terminal_count,
                     path, line_no, err, err_size);
                 if (terminal_rc < 0) {
                     fclose(f);
@@ -1783,11 +1806,13 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             return -1;
                         }
                     }
+                    fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
                     continue;
                 }
                 {
                     int assign_rc = flat_fb_dense_parse_assign_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (assign_rc < 0) {
                         fclose(f);
@@ -1805,12 +1830,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     int guard_rc = flat_fb_dense_parse_guard_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (guard_rc < 0) {
                         fclose(f);
@@ -1828,12 +1855,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     int call_block_rc = flat_fb_dense_parse_call_block_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (call_block_rc < 0) {
                         fclose(f);
@@ -1853,12 +1882,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                             parse_call_block_extras(call_ins);
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     int call_rc = flat_fb_dense_parse_call_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (call_rc < 0) {
                         fclose(f);
@@ -1878,13 +1909,15 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                             parse_call_extras(call_ins);
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     FgirInstrKind lifecycle_kinds[FLAT_FB_DENSE_MAX_LINES];
                     int lifecycle_rc = flat_fb_dense_parse_lifecycle_line(
-                        p, &fb_cat, dense_buf, lifecycle_kinds, FLAT_FB_DENSE_MAX_LINES,
+                        dense_p, &fb_cat, dense_buf, lifecycle_kinds, FLAT_FB_DENSE_MAX_LINES,
                         &dense_n, path, line_no, err, err_size);
                     if (lifecycle_rc < 0) {
                         fclose(f);
@@ -1902,13 +1935,15 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     FgirInstrKind panic_kinds[FLAT_FB_DENSE_MAX_LINES];
                     int panic_rc = flat_fb_dense_parse_panic_line(
-                        p, &fb_cat, dense_buf, panic_kinds, FLAT_FB_DENSE_MAX_LINES,
+                        dense_p, &fb_cat, dense_buf, panic_kinds, FLAT_FB_DENSE_MAX_LINES,
                         &dense_n, path, line_no, err, err_size);
                     if (panic_rc < 0) {
                         fclose(f);
@@ -1926,13 +1961,15 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     FgirInstrKind loop_kinds[FLAT_FB_DENSE_MAX_LINES];
                     int loop_rc = flat_fb_dense_parse_loop_line(
-                        p, &fb_cat, dense_buf, loop_kinds, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, loop_kinds, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (loop_rc < 0) {
                         fclose(f);
@@ -1959,12 +1996,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             else
                                 parse_loop_keyword_extras(loop_ins);
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     int jump_rc = flat_fb_dense_parse_jump_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (jump_rc < 0) {
                         fclose(f);
@@ -1984,12 +2023,14 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                             parse_call_extras(jump_ins);
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 {
                     int native_rc = flat_fb_dense_parse_native_line(
-                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        dense_p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);
                     if (native_rc < 0) {
                         fclose(f);
@@ -2010,7 +2051,9 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
-                        continue;
+                        fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
+                                                      dense_line_label);
+                    continue;
                     }
                 }
                 if (flat_fb_dense_expand_line(p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES,
