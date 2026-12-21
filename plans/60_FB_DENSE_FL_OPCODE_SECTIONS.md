@@ -466,3 +466,28 @@ constructed directly as `FGIR_CALL_BLOCK`. Mixed packets retain the expansion
 fallback, which now also understands `cb`. The existing `OP_CALL_BLOCK` payload
 and VM behavior are unchanged. Regression case `flc#048` exercises a runtime
 dynamic block call and compiles a mixed `cb` packet.
+
+
+## FGD23 — direct named loop packets
+
+FGD23 adds the `lp #block` dense segment for the existing named-body `loop('#block')`
+form. All-`lp` packets are constructed directly as `FGIR_LOOP`; the parser retains
+the named body in `foreach_block`, which is the field consumed by the existing
+T0 compiler. The expansion fallback also recognizes `lp`, so mixed packets retain
+their established behavior. Local `#:` loop bodies and loop forms with other
+operands are intentionally not included. Regression case `flc#049` checks the
+direct named-loop FGIR representation and a mixed `lp`/terminal packet. No VM or
+bytecode behavior is changed.
+
+
+## FGD24 — direct conditional loop packets
+
+FGD24 adds `wh <condition-operand> #block` and `dw <condition-operand> #block`
+for named-body `while` and `dowhile` instructions. The condition operand is
+resolved using the existing dense pool/slot value rules, and the explicit body
+must be a named `#block` target. All-`wh` / all-`dw` packets are appended
+directly as `FGIR_WHILE` / `FGIR_DOWHILE`; `parse_while_extras()` populates the
+existing condition and body metadata consumed by the compiler. Mixed packets
+retain the expansion fallback. Local `#:` bodies and multi-token condition
+expressions are not part of this compact form. Regression case `flc#050`
+checks both direct FGIR forms. No VM or bytecode behavior is changed.

@@ -1903,6 +1903,35 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                 }
                 {
+                    FgirInstrKind loop_kinds[FLAT_FB_DENSE_MAX_LINES];
+                    int loop_rc = flat_fb_dense_parse_loop_line(
+                        p, &fb_cat, dense_buf, loop_kinds, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        path, line_no, err, err_size);
+                    if (loop_rc < 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    if (loop_rc > 0) {
+                        for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            FgirInstr *loop_ins = NULL;
+                            if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
+                                                      loop_kinds[dense_i], FGIR_LINE_MOD_NONE,
+                                                      NULL, 0, &loop_ins) != 0) {
+                                snprintf(err, err_size,
+                                         "%s:%d: unable to append dense loop instruction",
+                                         path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                            if (loop_ins->kind == FGIR_WHILE || loop_ins->kind == FGIR_DOWHILE)
+                                parse_while_extras(loop_ins);
+                            else
+                                parse_loop_keyword_extras(loop_ins);
+                        }
+                        continue;
+                    }
+                }
+                {
                     int jump_rc = flat_fb_dense_parse_jump_line(
                         p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);

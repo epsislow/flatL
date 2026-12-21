@@ -1,0 +1,17 @@
+@fb:pool
+  'i < 3' 'j < 2'
+
+#main
+  i = 0
+  &wh p0 #step
+  j = 0
+  &dw p1 #step2
+  &ok
+
+#step
+  i = i + 1
+  &nx
+
+#step2
+  j = j + 1
+  &nx
