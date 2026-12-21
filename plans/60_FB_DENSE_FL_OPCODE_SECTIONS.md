@@ -454,3 +454,15 @@ Packets containing only panic operations (`pn`, `px`, `pr sN`, `pl sN`) use the
 direct path; mixed packets continue through the established expansion fallback.
 Regression case `flc#047` verifies runtime routing to `#panic.#worker.any`.
 No VM or bytecode format changes are introduced.
+
+
+## FGD22 — direct dynamic block calls
+
+FGD22 adds the `cb <block-id-operand> [-> sN]` dense segment for the existing
+`call block <expression>` operation. The operand is resolved with the established
+`@fb:pool` / `@fb:slots` value rules; an optional result binding resolves through
+`@fb:slots` and is retained in `FgirInstr.call_out`. All-`cb` packets are
+constructed directly as `FGIR_CALL_BLOCK`. Mixed packets retain the expansion
+fallback, which now also understands `cb`. The existing `OP_CALL_BLOCK` payload
+and VM behavior are unchanged. Regression case `flc#048` exercises a runtime
+dynamic block call and compiles a mixed `cb` packet.

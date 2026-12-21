@@ -63,6 +63,10 @@ int flat_fb_dense_parse_call_line(const char *line, const FlatFbDenseCatalog *ca
                                   char out_lines[][FGIR_MAX_LINE], int max_out,
                                   int *out_count, const char *path, int line_no,
                                   char *err, size_t err_size);
+int flat_fb_dense_parse_call_block_line(const char *line, const FlatFbDenseCatalog *cat,
+                                        char out_lines[][FGIR_MAX_LINE], int max_out,
+                                        int *out_count, const char *path, int line_no,
+                                        char *err, size_t err_size);
 int flat_fb_dense_parse_jump_line(const char *line, const FlatFbDenseCatalog *cat,
                                   char out_lines[][FGIR_MAX_LINE], int max_out,
                                   int *out_count, const char *path, int line_no,

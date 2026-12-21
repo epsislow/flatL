@@ -1805,6 +1805,31 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                 }
                 {
+                    int call_block_rc = flat_fb_dense_parse_call_block_line(
+                        p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
+                        path, line_no, err, err_size);
+                    if (call_block_rc < 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    if (call_block_rc > 0) {
+                        for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            FgirInstr *call_ins = NULL;
+                            if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
+                                                      FGIR_CALL_BLOCK, FGIR_LINE_MOD_NONE,
+                                                      NULL, 0, &call_ins) != 0) {
+                                snprintf(err, err_size,
+                                         "%s:%d: unable to append dense call-block instruction",
+                                         path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                            parse_call_block_extras(call_ins);
+                        }
+                        continue;
+                    }
+                }
+                {
                     int call_rc = flat_fb_dense_parse_call_line(
                         p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES, &dense_n,
                         path, line_no, err, err_size);

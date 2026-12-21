@@ -334,7 +334,7 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
 }
 
 static int known_op2(const char *op) {
-    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "fr", "fz", NULL};
+    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb", "fr", "fz", NULL};
     int i;
 
     for (i = 0; ops[i]; i++) {
@@ -497,6 +497,52 @@ invalid_guard:
             return -1;
         }
         snprintf(out, out_sz, "%s = %s", lhs, rhs);
+        return 0;
+    }
+    if (strcmp(op, "cb") == 0) {
+        char operand_tok[FGIR_MAX_LINE];
+        char operand[FGIR_MAX_LINE];
+        char bind_tok[64];
+        char bind[64];
+        char *arrow;
+        size_t n;
+        arrow = strstr(p, "->");
+        bind_tok[0] = '\0';
+        if (arrow) {
+            char *bp = arrow + 2;
+            *arrow = '\0';
+            while (*bp && flat_ascii_is_space((unsigned char)*bp)) bp++;
+            n = strlen(bp);
+            while (n > 0 && flat_ascii_is_space((unsigned char)bp[n - 1])) n--;
+            if (n == 0 || n >= sizeof bind_tok) {
+                snprintf(err, err_size, "%s:%d: cb result binding requires sN", path, line_no);
+                return -1;
+            }
+            memcpy(bind_tok, bp, n); bind_tok[n] = '\0';
+            if (strpbrk(bind_tok, " \t(),->") != NULL ||
+                resolve_slot_lhs(bind_tok, cat, bind, sizeof bind, path, line_no, err, err_size) != 0)
+                return -1;
+        }
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n == 0 || n >= sizeof operand_tok) {
+            snprintf(err, err_size, "%s:%d: cb requires one block-id operand", path, line_no);
+            return -1;
+        }
+        memcpy(operand_tok, p, n); operand_tok[n] = '\0';
+        if (strpbrk(operand_tok, " \t(),") != NULL ||
+            resolve_operand_text(operand_tok, cat, operand, sizeof operand, path, line_no, err, err_size) != 0)
+            return -1;
+        if (bind_tok[0]) {
+            if (snprintf(out, out_sz, "call block %s -> %s", operand, bind) >= (int)out_sz) {
+                snprintf(err, err_size, "%s:%d: expanded call block too long", path, line_no);
+                return -1;
+            }
+        } else if (snprintf(out, out_sz, "call block %s", operand) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded call block too long", path, line_no);
+            return -1;
+        }
         return 0;
     }
     if (strcmp(op, "na") != 0) {
@@ -848,6 +894,81 @@ int flat_fb_dense_parse_call_line(const char *line, const FlatFbDenseCatalog *ca
         }
         if (snprintf(out_lines[i], FGIR_MAX_LINE, "call %s", target) >= FGIR_MAX_LINE) {
             snprintf(err, err_size, "%s:%d: expanded call too long", path, line_no);
+            return -1;
+        }
+    }
+    *out_count = count;
+    return 1;
+}
+
+int flat_fb_dense_parse_call_block_line(const char *line, const FlatFbDenseCatalog *cat,
+                                        char out_lines[][FGIR_MAX_LINE], int max_out,
+                                        int *out_count, const char *path, int line_no,
+                                        char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+    if (!line || !cat || !out_lines || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line == '\0' || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *p = segments[i];
+        char *arrow;
+        char operand_tok[FGIR_MAX_LINE], operand[FGIR_MAX_LINE];
+        char bind_tok[64], bind[64];
+        size_t n;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (p[0] != 'c' || p[1] != 'b' ||
+            (p[2] != '\0' && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
+        p += 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        arrow = strstr(p, "->");
+        bind_tok[0] = '\0';
+        if (arrow) {
+            char *bp = arrow + 2;
+            *arrow = '\0';
+            while (*bp && flat_ascii_is_space((unsigned char)*bp)) bp++;
+            n = strlen(bp);
+            while (n > 0 && flat_ascii_is_space((unsigned char)bp[n - 1])) n--;
+            if (n == 0 || n >= sizeof bind_tok) {
+                snprintf(err, err_size, "%s:%d: cb result binding requires sN", path, line_no);
+                return -1;
+            }
+            memcpy(bind_tok, bp, n); bind_tok[n] = '\0';
+            if (strpbrk(bind_tok, " \t(),->") != NULL ||
+                resolve_slot_lhs(bind_tok, cat, bind, sizeof bind, path, line_no, err, err_size) != 0)
+                return -1;
+        }
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n == 0 || n >= sizeof operand_tok) {
+            snprintf(err, err_size, "%s:%d: cb requires one block-id operand", path, line_no);
+            return -1;
+        }
+        memcpy(operand_tok, p, n); operand_tok[n] = '\0';
+        if (strpbrk(operand_tok, " \t(),") != NULL ||
+            resolve_operand_text(operand_tok, cat, operand, sizeof operand, path, line_no, err, err_size) != 0)
+            return -1;
+        if (bind_tok[0]) {
+            if (snprintf(out_lines[i], FGIR_MAX_LINE, "call block %s -> %s", operand, bind) >= FGIR_MAX_LINE) {
+                snprintf(err, err_size, "%s:%d: dense call block too long", path, line_no);
+                return -1;
+            }
+        } else if (snprintf(out_lines[i], FGIR_MAX_LINE, "call block %s", operand) >= FGIR_MAX_LINE) {
+            snprintf(err, err_size, "%s:%d: dense call block too long", path, line_no);
             return -1;
         }
     }
