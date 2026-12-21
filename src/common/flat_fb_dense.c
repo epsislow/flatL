@@ -372,6 +372,10 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
     return -1;
 }
 
+static int dense_emit_direct_op2(char *seg, const char *op, const FlatFbDenseCatalog *cat,
+                                 char *out, size_t out_sz, const char *path, int line_no,
+                                 char *err, size_t err_size);
+
 static int known_op2(const char *op) {
     static const char *ops[] = {
         "ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb",
@@ -393,13 +397,6 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
                           const char *path, int line_no, char *err, size_t err_size) {
     char op[3];
     char *p;
-    char native[128];
-    char args[16][FGIR_MAX_LINE];
-    int arg_count = 0;
-    char bind[64];
-    char lhs[64];
-    char rhs[FGIR_MAX_LINE];
-    size_t pos = 0;
 
     while (*seg && flat_ascii_is_space((unsigned char)*seg)) {
         seg++;
@@ -416,6 +413,11 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
     if (!known_op2(op)) {
         snprintf(err, err_size, "%s:%d: unknown dense op2: %s", path, line_no, op);
         return -1;
+    }
+    if (strcmp(op, "as") == 0 || strcmp(op, "na") == 0 || strcmp(op, "gu") == 0 ||
+        strcmp(op, "jp") == 0 || strcmp(op, "lp") == 0 || strcmp(op, "wh") == 0 ||
+        strcmp(op, "dw") == 0 || strcmp(op, "fe") == 0 || strcmp(op, "fo") == 0) {
+        return dense_emit_direct_op2(seg, op, cat, out, out_sz, path, line_no, err, err_size);
     }
     if (strcmp(op, "fc") == 0) {
         char dense_line[FGIR_MAX_LINE + 8];
@@ -482,125 +484,6 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
     while (*p && flat_ascii_is_space((unsigned char)*p)) {
         p++;
     }
-    if (strcmp(op, "fe") == 0 || strcmp(op, "fo") == 0) {
-        char source_tok[FGIR_MAX_LINE], source[FGIR_MAX_LINE];
-        char item_tok[64], item[64], target[FGIR_MAX_LABEL];
-        char *q = p;
-        size_t n;
-        while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
-        p = q;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - q);
-        if (!n || n >= sizeof source_tok) {
-            snprintf(err, err_size, "%s:%d: %s requires source, item slot, and #block target", path, line_no, op);
-            return -1;
-        }
-        memcpy(source_tok, q, n); source_tok[n] = '\0';
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        q = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - q);
-        if (!n || n >= sizeof item_tok) {
-            snprintf(err, err_size, "%s:%d: %s requires an item slot reference sN", path, line_no, op);
-            return -1;
-        }
-        memcpy(item_tok, q, n); item_tok[n] = '\0';
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        n = strlen(p);
-        while (n && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
-        if (n < 2 || n >= sizeof target || p[0] != '#') {
-            snprintf(err, err_size, "%s:%d: %s requires an explicit #block target", path, line_no, op);
-            return -1;
-        }
-        memcpy(target, p, n); target[n] = '\0';
-        if (strpbrk(target, " \t(),->") != NULL ||
-            resolve_operand_text(source_tok, cat, source, sizeof source, path, line_no, err, err_size) != 0 ||
-            resolve_slot_lhs(item_tok, cat, item, sizeof item, path, line_no, err, err_size) != 0) {
-            return -1;
-        }
-        if (snprintf(out, out_sz, "%s(%s, %s, '%s')",
-                     strcmp(op, "fe") == 0 ? "foreach" : "for", source, item, target) >= (int)out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded %s instruction too long", path, line_no, op);
-            return -1;
-        }
-        return 0;
-    }
-    if (strcmp(op, "lp") == 0) {
-        char target[FGIR_MAX_LABEL];
-        size_t n;
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        n = strlen(p);
-        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
-        if (n < 2 || p[0] != '#' || n >= sizeof target) {
-            snprintf(err, err_size, "%s:%d: lp requires an explicit #block target", path, line_no);
-            return -1;
-        }
-        memcpy(target, p, n);
-        target[n] = '\0';
-        if (strpbrk(target, " \t(),->") != NULL) {
-            snprintf(err, err_size, "%s:%d: lp accepts only an explicit #block target", path, line_no);
-            return -1;
-        }
-        if (snprintf(out, out_sz, "loop('%s')", target) >= (int)out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded loop too long", path, line_no);
-            return -1;
-        }
-        return 0;
-    }
-    if (strcmp(op, "wh") == 0 || strcmp(op, "dw") == 0) {
-        char cond_tok[FGIR_MAX_LINE], cond[FGIR_MAX_LINE];
-        char target[FGIR_MAX_LABEL];
-        char *q = p;
-        size_t n;
-        while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
-        p = q;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - q);
-        if (!n || n >= sizeof cond_tok) {
-            snprintf(err, err_size, "%s:%d: %s requires condition operand and #block target", path, line_no, op);
-            return -1;
-        }
-        memcpy(cond_tok, q, n); cond_tok[n] = '\0';
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        n = strlen(p);
-        while (n && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
-        if (n < 2 || n >= sizeof target || p[0] != '#') {
-            snprintf(err, err_size, "%s:%d: %s requires an explicit #block target", path, line_no, op);
-            return -1;
-        }
-        memcpy(target, p, n); target[n] = '\0';
-        if (strpbrk(target, " \t(),->") != NULL ||
-            resolve_operand_text(cond_tok, cat, cond, sizeof cond, path, line_no, err, err_size) != 0) {
-            return -1;
-        }
-        if (snprintf(out, out_sz, "%s(%s, '%s')", strcmp(op, "wh") == 0 ? "while" : "dowhile", cond, target) >= (int)out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded conditional loop too long", path, line_no);
-            return -1;
-        }
-        return 0;
-    }
-    if (strcmp(op, "jp") == 0) {
-        char target[FGIR_MAX_LABEL];
-        size_t n;
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        n = strlen(p);
-        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
-        if (n < 2 || p[0] != '#' || n >= sizeof target) {
-            snprintf(err, err_size, "%s:%d: jp requires an explicit #block target", path, line_no);
-            return -1;
-        }
-        memcpy(target, p, n);
-        target[n] = '\0';
-        if (strpbrk(target, " \t(),->") != NULL) {
-            snprintf(err, err_size, "%s:%d: jp accepts only an explicit #block target", path, line_no);
-            return -1;
-        }
-        if (snprintf(out, out_sz, "jump %s", target) >= (int)out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded jump too long", path, line_no);
-            return -1;
-        }
-        return 0;
-    }
     if (strcmp(op, "ca") == 0) {
         char target[FGIR_MAX_LABEL];
         size_t n;
@@ -656,67 +539,6 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
         }
         return 0;
     }
-    if (strcmp(op, "gu") == 0) {
-        char left_tok[FGIR_MAX_LINE], right_tok[FGIR_MAX_LINE];
-        char left[FGIR_MAX_LINE], right[FGIR_MAX_LINE], cmp[4];
-        char *a, *b, *c;
-        size_t n;
-        a = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - a);
-        if (!n || n >= sizeof left_tok) goto invalid_guard;
-        memcpy(left_tok, a, n); left_tok[n] = '\0';
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        b = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - b);
-        if (!n || n >= sizeof cmp) goto invalid_guard;
-        memcpy(cmp, b, n); cmp[n] = '\0';
-        if (strcmp(cmp, "==") && strcmp(cmp, "!=") && strcmp(cmp, "<") &&
-            strcmp(cmp, ">") && strcmp(cmp, "<=") && strcmp(cmp, ">=")) goto invalid_guard;
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        c = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
-        n = (size_t)(p - c);
-        if (!n || n >= sizeof right_tok) goto invalid_guard;
-        memcpy(right_tok, c, n); right_tok[n] = '\0';
-        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
-        if (*p) goto invalid_guard;
-        if (resolve_operand_text(left_tok, cat, left, sizeof left, path, line_no, err, err_size) != 0 ||
-            resolve_operand_text(right_tok, cat, right, sizeof right, path, line_no, err, err_size) != 0) return -1;
-        if (snprintf(out, out_sz, "%s %s %s", left, cmp, right) >= (int)out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded guard too long", path, line_no);
-            return -1;
-        }
-        return 0;
-invalid_guard:
-        snprintf(err, err_size, "%s:%d: gu requires two operands and a comparison operator", path, line_no);
-        return -1;
-    }
-    if (strcmp(op, "as") == 0) {
-        char *tok_start = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
-            p++;
-        }
-        if (*p) {
-            *p++ = '\0';
-        }
-        if (resolve_slot_lhs(tok_start, cat, lhs, sizeof lhs, path, line_no, err, err_size) != 0) {
-            return -1;
-        }
-        while (*p && flat_ascii_is_space((unsigned char)*p)) {
-            p++;
-        }
-        if (*p == '\0') {
-            snprintf(err, err_size, "%s:%d: as requires rhs operand", path, line_no);
-            return -1;
-        }
-        if (resolve_operand_text(p, cat, rhs, sizeof rhs, path, line_no, err, err_size) != 0) {
-            return -1;
-        }
-        snprintf(out, out_sz, "%s = %s", lhs, rhs);
-        return 0;
-    }
     if (strcmp(op, "cb") == 0) {
         char operand_tok[FGIR_MAX_LINE];
         char operand[FGIR_MAX_LINE];
@@ -763,36 +585,304 @@ invalid_guard:
         }
         return 0;
     }
-    if (strcmp(op, "na") != 0) {
-        snprintf(err, err_size, "%s:%d: unhandled op2: %s", path, line_no, op);
+    snprintf(err, err_size, "%s:%d: unhandled op2: %s", path, line_no, op);
+    return -1;
+}
+
+static int dense_emit_direct_op2(char *seg, const char *op, const FlatFbDenseCatalog *cat,
+                                 char *out, size_t out_sz, const char *path, int line_no,
+                                 char *err, size_t err_size) {
+    char *p;
+    char native[128];
+    char args[16][FGIR_MAX_LINE];
+    int arg_count = 0;
+    char bind[64];
+    char lhs[64];
+    char rhs[FGIR_MAX_LINE];
+    size_t pos = 0;
+
+    if (strcmp(op, "fe") == 0 || strcmp(op, "fo") == 0) {
+        char source_tok[FGIR_MAX_LINE], source[FGIR_MAX_LINE];
+        char item_tok[64], item[64], target[FGIR_MAX_LABEL];
+        char *q;
+        size_t n;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        q = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - q);
+        if (!n || n >= sizeof source_tok) {
+            snprintf(err, err_size, "%s:%d: %s requires source, item slot, and #block target", path,
+                     line_no, op);
+            return -1;
+        }
+        memcpy(source_tok, q, n);
+        source_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        q = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - q);
+        if (!n || n >= sizeof item_tok) {
+            snprintf(err, err_size, "%s:%d: %s requires an item slot reference sN", path, line_no,
+                     op);
+            return -1;
+        }
+        memcpy(item_tok, q, n);
+        item_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || n >= sizeof target || p[0] != '#') {
+            snprintf(err, err_size, "%s:%d: %s requires an explicit #block target", path, line_no,
+                     op);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL ||
+            resolve_operand_text(source_tok, cat, source, sizeof source, path, line_no, err,
+                                 err_size) != 0 ||
+            resolve_slot_lhs(item_tok, cat, item, sizeof item, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        if (snprintf(out, out_sz, "%s(%s, %s, '%s')",
+                     strcmp(op, "fe") == 0 ? "foreach" : "for", source, item, target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded %s instruction too long", path, line_no, op);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "lp") == 0) {
+        char target[FGIR_MAX_LABEL];
+        size_t n;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || p[0] != '#' || n >= sizeof target) {
+            snprintf(err, err_size, "%s:%d: lp requires an explicit #block target", path, line_no);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL) {
+            snprintf(err, err_size, "%s:%d: lp accepts only an explicit #block target", path,
+                     line_no);
+            return -1;
+        }
+        if (snprintf(out, out_sz, "loop('%s')", target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded loop too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "wh") == 0 || strcmp(op, "dw") == 0) {
+        char cond_tok[FGIR_MAX_LINE], cond[FGIR_MAX_LINE];
+        char target[FGIR_MAX_LABEL];
+        char *q;
+        size_t n;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        q = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - q);
+        if (!n || n >= sizeof cond_tok) {
+            snprintf(err, err_size, "%s:%d: %s requires condition operand and #block target", path,
+                     line_no, op);
+            return -1;
+        }
+        memcpy(cond_tok, q, n);
+        cond_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || n >= sizeof target || p[0] != '#') {
+            snprintf(err, err_size, "%s:%d: %s requires an explicit #block target", path, line_no,
+                     op);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL ||
+            resolve_operand_text(cond_tok, cat, cond, sizeof cond, path, line_no, err, err_size) !=
+                0) {
+            return -1;
+        }
+        if (snprintf(out, out_sz, "%s(%s, '%s')", strcmp(op, "wh") == 0 ? "while" : "dowhile", cond,
+                     target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded conditional loop too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "jp") == 0) {
+        char target[FGIR_MAX_LABEL];
+        size_t n;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || p[0] != '#' || n >= sizeof target) {
+            snprintf(err, err_size, "%s:%d: jp requires an explicit #block target", path, line_no);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL) {
+            snprintf(err, err_size, "%s:%d: jp accepts only an explicit #block target", path,
+                     line_no);
+            return -1;
+        }
+        if (snprintf(out, out_sz, "jump %s", target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded jump too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "gu") == 0) {
+        char left_tok[FGIR_MAX_LINE], right_tok[FGIR_MAX_LINE];
+        char left[FGIR_MAX_LINE], right[FGIR_MAX_LINE], cmp[4];
+        char *a, *b, *c;
+        size_t n;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        a = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - a);
+        if (!n || n >= sizeof left_tok) {
+            goto invalid_guard;
+        }
+        memcpy(left_tok, a, n);
+        left_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        b = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - b);
+        if (!n || n >= sizeof cmp) {
+            goto invalid_guard;
+        }
+        memcpy(cmp, b, n);
+        cmp[n] = '\0';
+        if (strcmp(cmp, "==") && strcmp(cmp, "!=") && strcmp(cmp, "<") && strcmp(cmp, ">") &&
+            strcmp(cmp, "<=") && strcmp(cmp, ">=")) {
+            goto invalid_guard;
+        }
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        c = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        n = (size_t)(p - c);
+        if (!n || n >= sizeof right_tok) {
+            goto invalid_guard;
+        }
+        memcpy(right_tok, c, n);
+        right_tok[n] = '\0';
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (*p) {
+            goto invalid_guard;
+        }
+        if (resolve_operand_text(left_tok, cat, left, sizeof left, path, line_no, err, err_size) !=
+                0 ||
+            resolve_operand_text(right_tok, cat, right, sizeof right, path, line_no, err, err_size) !=
+                0) {
+            return -1;
+        }
+        if (snprintf(out, out_sz, "%s %s %s", left, cmp, right) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded guard too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    invalid_guard:
+        snprintf(err, err_size, "%s:%d: gu requires two operands and a comparison operator", path,
+                 line_no);
         return -1;
     }
-    {
-        char *nat_start = p;
+    if (strcmp(op, "as") == 0) {
+        char *tok_start;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        tok_start = p;
         while (*p && !flat_ascii_is_space((unsigned char)*p)) {
             p++;
         }
         if (*p) {
             *p++ = '\0';
         }
-        if (resolve_native_name(nat_start, cat, native, sizeof native, path, line_no, err, err_size) !=
-            0) {
+        if (resolve_slot_lhs(tok_start, cat, lhs, sizeof lhs, path, line_no, err, err_size) != 0) {
             return -1;
         }
-    }
-    bind[0] = '\0';
-    while (*p) {
-        char *tok_start;
         while (*p && flat_ascii_is_space((unsigned char)*p)) {
             p++;
         }
         if (*p == '\0') {
-            break;
+            snprintf(err, err_size, "%s:%d: as requires rhs operand", path, line_no);
+            return -1;
         }
-        if (p[0] == '-' && p[1] == '>') {
-            p += 2;
+        if (resolve_operand_text(p, cat, rhs, sizeof rhs, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        snprintf(out, out_sz, "%s = %s", lhs, rhs);
+        return 0;
+    }
+    if (strcmp(op, "na") == 0) {
+        char *nat_start;
+        char *tok_start;
+
+        p = seg + 2;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        nat_start = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+            p++;
+        }
+        if (*p) {
+            *p++ = '\0';
+        }
+        if (resolve_native_name(nat_start, cat, native, sizeof native, path, line_no, err,
+                                err_size) != 0) {
+            return -1;
+        }
+        bind[0] = '\0';
+        while (*p) {
             while (*p && flat_ascii_is_space((unsigned char)*p)) {
                 p++;
+            }
+            if (*p == '\0') {
+                break;
+            }
+            if (p[0] == '-' && p[1] == '>') {
+                p += 2;
+                while (*p && flat_ascii_is_space((unsigned char)*p)) {
+                    p++;
+                }
+                tok_start = p;
+                while (*p && !flat_ascii_is_space((unsigned char)*p)) {
+                    p++;
+                }
+                if (*p) {
+                    *p++ = '\0';
+                }
+                if (resolve_slot_lhs(tok_start, cat, bind, sizeof bind, path, line_no, err,
+                                     err_size) != 0) {
+                    return -1;
+                }
+                while (*p && flat_ascii_is_space((unsigned char)*p)) {
+                    p++;
+                }
+                if (*p != '\0') {
+                    snprintf(err, err_size, "%s:%d: unexpected tokens after -> bind", path,
+                             line_no);
+                    return -1;
+                }
+                break;
+            }
+            if (arg_count >= (int)(sizeof args / sizeof args[0])) {
+                snprintf(err, err_size, "%s:%d: too many native arguments", path, line_no);
+                return -1;
             }
             tok_start = p;
             while (*p && !flat_ascii_is_space((unsigned char)*p)) {
@@ -801,64 +891,43 @@ invalid_guard:
             if (*p) {
                 *p++ = '\0';
             }
-            if (resolve_slot_lhs(tok_start, cat, bind, sizeof bind, path, line_no, err, err_size) !=
-                0) {
+            if (resolve_operand_text(tok_start, cat, args[arg_count], sizeof args[arg_count], path,
+                                     line_no, err, err_size) != 0) {
                 return -1;
             }
-            while (*p && flat_ascii_is_space((unsigned char)*p)) {
-                p++;
+            arg_count++;
+        }
+        pos += (size_t)snprintf(out + pos, out_sz - pos, "%s(", native);
+        for (int i = 0; i < arg_count; i++) {
+            if (i > 0) {
+                pos += (size_t)snprintf(out + pos, out_sz - pos, ", ");
             }
-            if (*p != '\0') {
-                snprintf(err, err_size, "%s:%d: unexpected tokens after -> bind", path, line_no);
+            if (pos >= out_sz) {
+                snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
                 return -1;
             }
-            break;
+            pos += (size_t)snprintf(out + pos, out_sz - pos, "%s", args[i]);
+            if (pos >= out_sz) {
+                snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+                return -1;
+            }
         }
-        if (arg_count >= (int)(sizeof args / sizeof args[0])) {
-            snprintf(err, err_size, "%s:%d: too many native arguments", path, line_no);
-            return -1;
-        }
-        tok_start = p;
-        while (*p && !flat_ascii_is_space((unsigned char)*p)) {
-            p++;
-        }
-        if (*p) {
-            *p++ = '\0';
-        }
-        if (resolve_operand_text(tok_start, cat, args[arg_count], sizeof args[arg_count], path,
-                                 line_no, err, err_size) != 0) {
-            return -1;
-        }
-        arg_count++;
-    }
-    pos += (size_t)snprintf(out + pos, out_sz - pos, "%s(", native);
-    for (int i = 0; i < arg_count; i++) {
-        if (i > 0) {
-            pos += (size_t)snprintf(out + pos, out_sz - pos, ", ");
-        }
-        if (pos >= out_sz) {
+        if (pos + 2 >= out_sz) {
             snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
             return -1;
         }
-        pos += (size_t)snprintf(out + pos, out_sz - pos, "%s", args[i]);
-        if (pos >= out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
-            return -1;
+        pos += (size_t)snprintf(out + pos, out_sz - pos, ")");
+        if (bind[0]) {
+            if (pos + 4 + strlen(bind) >= out_sz) {
+                snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
+                return -1;
+            }
+            snprintf(out + pos, out_sz - pos, " -> %s", bind);
         }
+        return 0;
     }
-    if (pos + 2 >= out_sz) {
-        snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
-        return -1;
-    }
-    pos += (size_t)snprintf(out + pos, out_sz - pos, ")");
-    if (bind[0]) {
-        if (pos + 4 + strlen(bind) >= out_sz) {
-            snprintf(err, err_size, "%s:%d: expanded line too long", path, line_no);
-            return -1;
-        }
-        snprintf(out + pos, out_sz - pos, " -> %s", bind);
-    }
-    return 0;
+    snprintf(err, err_size, "%s:%d: internal: dense_emit_direct_op2 op %s", path, line_no, op);
+    return -1;
 }
 
 static int split_top_level_commas(char *payload, char *segments[], int max_seg) {
@@ -1045,8 +1114,9 @@ int flat_fb_dense_parse_assign_line(const char *line, const FlatFbDenseCatalog *
         while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
         if (p[0] != 'a' || p[1] != 's' ||
             (p[2] != '\0' && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
-        if (expand_segment(p, cat, out_lines[i], FGIR_MAX_LINE,
-                           path, line_no, err, err_size) != 0) return -1;
+        if (dense_emit_direct_op2(p, "as", cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err,
+                                  err_size) != 0)
+            return -1;
     }
     *out_count = count;
     return 1;
@@ -1081,8 +1151,9 @@ int flat_fb_dense_parse_native_line(const char *line, const FlatFbDenseCatalog *
         while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
         if (p[0] != 'n' || p[1] != 'a' ||
             (p[2] != '\0' && !flat_ascii_is_space((unsigned char)p[2]))) return 0;
-        if (expand_segment(p, cat, out_lines[i], FGIR_MAX_LINE,
-                           path, line_no, err, err_size) != 0) return -1;
+        if (dense_emit_direct_op2(p, "na", cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err,
+                                  err_size) != 0)
+            return -1;
     }
     *out_count = count;
     return 1;
@@ -1115,7 +1186,9 @@ int flat_fb_dense_parse_guard_line(const char *line, const FlatFbDenseCatalog *c
         char *q = segments[i];
         while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
         if (q[0] != 'g' || q[1] != 'u' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
-        if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
+        if (dense_emit_direct_op2(q, "gu", cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err,
+                                  err_size) != 0)
+            return -1;
     }
     *out_count = count;
     return 1;
@@ -1435,7 +1508,9 @@ int flat_fb_dense_parse_jump_line(const char *line, const FlatFbDenseCatalog *ca
         char *q = segments[i];
         while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
         if (q[0] != 'j' || q[1] != 'p' || (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
-        if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
+        if (dense_emit_direct_op2(q, "jp", cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err,
+                                  err_size) != 0)
+            return -1;
     }
     *out_count = count;
     return 1;
@@ -1471,7 +1546,16 @@ int flat_fb_dense_parse_loop_line(const char *line, const FlatFbDenseCatalog *ca
               (q[0] == 'd' && q[1] == 'w') || (q[0] == 'f' && q[1] == 'e') ||
               (q[0] == 'f' && q[1] == 'o')) ||
             (q[2] && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
-        if (expand_segment(q, cat, out_lines[i], FGIR_MAX_LINE, path, line_no, err, err_size) != 0) return -1;
+        {
+            char loop_op[3];
+
+            loop_op[0] = q[0];
+            loop_op[1] = q[1];
+            loop_op[2] = '\0';
+            if (dense_emit_direct_op2(q, loop_op, cat, out_lines[i], FGIR_MAX_LINE, path, line_no,
+                                      err, err_size) != 0)
+                return -1;
+        }
         kinds[i] = q[0] == 'w' ? FGIR_WHILE :
                    (q[0] == 'd' ? FGIR_DOWHILE :
                     (q[0] == 'f' && q[1] == 'e' ? FGIR_FOREACH :

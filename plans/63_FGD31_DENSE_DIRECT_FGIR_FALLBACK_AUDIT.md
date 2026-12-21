@@ -48,7 +48,8 @@ segment). `FGIR_FUNC_CALL_VM` remains a downstream lowering decision; see
 | Location | Role |
 |----------|------|
 | **`parse.c`** | **Nu** mai append FGIR din expand (FGD35). |
-| **Direct parsers** (`as`, `na`, `gu`, `jp`, loops) | Umplu `FgirInstr.text` canonic apelând `expand_segment()` în parser (hibrid). |
+| **Direct parsers** (`as`, `na`, `gu`, `jp`, loops) | Umplu `FgirInstr.text` prin `dense_emit_direct_op2()` (fără `expand_segment`). |
+| **`expand_segment()`** | Rămâne doar pentru `flat_fb_dense_expand_line()` (regresie / diagnostic). |
 | **`flat_fb_dense_expand_line()`** | Echivalență text / teste / mesaj de eroare când direct returnează 0. |
 
 **Mix pe virgulă:** rezolvat prin FGD32 (fiecare segment trebuie să aibă parser
@@ -66,15 +67,15 @@ Legend:
 | op2 | Exemplu | Parse direct | Text via expand | Structural IR | Test flc |
 |-----|---------|--------------|-----------------|---------------|----------|
 | `ok` `fl` `nx` `rt` | `&ok` | da | nu (text fix) | parțial (doar `kind`) | 038 |
-| `as` | `&as s0 p0` | da | da | nu | 039, 059 |
-| `na` | `&na n0 p0`, `-> sN` | da | da | nu | 035, 040, 041, 059 |
-| `gu` | `&gu s0 == p0` | da | da | nu | 042, 059 |
-| `jp` | `&jp #blk` | da | da | nu (metadata prin extras) | 043 |
+| `as` | `&as s0 p0` | da | via `dense_emit_direct_op2` | nu | 039, 059 |
+| `na` | `&na n0 p0`, `-> sN` | da | via `dense_emit_direct_op2` | nu | 035, 040, 041, 059 |
+| `gu` | `&gu s0 == p0` | da | via `dense_emit_direct_op2` | nu | 042, 059 |
+| `jp` | `&jp #blk` | da | via `dense_emit_direct_op2` | nu (metadata prin extras) | 043 |
 | `ca` | `&ca #blk` | da (inline text) | da (expand aliniat) | nu | 044 |
 | `cb` | `&cb s0 -> s1` | da (inline text) | expand pentru alte căi | nu | 048 |
 | `fr` `fz` | `&fr s0` | da (inline text) | da în expand | nu | 045 |
 | `pn` `px` `pr` `pl` | `&pr s0, pl s1, px` | da | da în expand | nu | 046, 047 |
-| `lp` `wh` `dw` `fe` `fo` | `&fe p0 s1 #b` | da + `parse_*_extras` | da | parțial (metadata din text) | 049–051 |
+| `lp` `wh` `dw` `fe` `fo` | `&fe p0 s1 #b` | da + `parse_*_extras` | via `dense_emit_direct_op2` | parțial (metadata din text) | 049–051 |
 | `fc` | `&fc d0 s0 -> s1` | da (structural) | nu (text = segment dens) | parțial (`func_*`) | 052–054 |
 | mix virgulă | `as,gu,na,ok` | da (per segment) | n/a | — | 059, 060 |
 | necunoscut | `&fb` | eroare | eroare `unknown op2` | — | 037 |
@@ -82,7 +83,7 @@ Legend:
 
 ### Criterii rămase (înainte de v1b compile)
 
-1. **Scoate `expand_segment()` din parserele directe** — umple același `text`/metadata fără expand (rândurile marcate „Text via expand”).
+1. ~~**Scoate `expand_segment()` din parserele directe**~~ — făcut (FGD36): `dense_emit_direct_op2` pentru `as`/`na`/`gu`/`jp`/loops; `expand_segment` doar în `expand_line`.
 2. **`V1-equiv-tests`:** `expand_line` vs direct → același FGIR / `.fb`.
 3. **Forme acceptate doar de expand** (dacă apar): fie parser direct nou, fie eroare — nu reintroduce fallback în `parse.c`.
 
