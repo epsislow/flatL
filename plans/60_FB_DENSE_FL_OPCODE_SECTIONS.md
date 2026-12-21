@@ -298,7 +298,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 | **v1b** | V1b-dense-fgir-direct … V1b-expand-optional | dense→`FgirInstr`; compile fără re-parse text; expand opțional |
 | **v2** | V2-spec … V2-guard-loop | T1, VM, mai puține stringuri în payload |
 
-**Următorul pas de implementare:** închide matricea fallback (FGD31), **V1-equiv-tests** / **V1-fmod-mix**, apoi **v1b compile fast path** (fără schimbare VM/T1 obligatorie).
+**Următorul pas de implementare (ian 2026):** milestone teste **V1-equiv** (#27) și **V1-fmod-mix** (#37) închise; matrice #1–#40 în `plans/63`. Urmează **v1b** — FGD37+ (compile fără `text` pentru dense); **fork deschis** între câmpuri per opcode vs cataloage FGIR ca `@fb:*`: [64_FGD37_V1B_COMPILE_REPRESENTATION_FORK.md](64_FGD37_V1B_COMPILE_REPRESENTATION_FORK.md); pregătire în `plans/63`.
 
 ---
 

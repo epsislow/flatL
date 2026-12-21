@@ -54,11 +54,13 @@ from definition metadata.
 - Linking and lowering are unchanged from text calls: overload/tag resolution
   and VM vs desugar happen after parse.
 
-## Open work (tracked in plan 60, not in this doc)
+## Open work (v1b — tracked in plans 60 + 63)
 
-1. **v1b compile fast path** for `FGIR_FUNC_CALL` / `FGIR_FUNC_CALL_VM`.
-2. **VM lower** must not depend on re-parsing compact dense `ins->text`.
-3. **Equivalence tests** text `call` vs `&fc` for the same `.fb`/run.
+1. **FGD37–FGD39:** structural operands on `FgirInstr`; `compile.c` fast path for assign/IO/guard without re-parsing `ins->text`.
+2. **FGD40:** `flat_func_lower_program` / VM lower must not depend on re-parsing compact dense `ins->text` for `&fc` (#18–#20).
+3. **Equivalence:** anchor `flc_fb_dense#27` (sparse/dense `.fb`); optional more pairs / `&fc` vs text call.
+
+Implementation order and invariants: **`plans/63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md`** (section „Pregătire v1b”).
 
 ## Explicit non-goals
 
