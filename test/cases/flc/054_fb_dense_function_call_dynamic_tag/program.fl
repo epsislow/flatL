@@ -19,8 +19,8 @@ def choose(x ; "right") -> r
 #main
   input = 5
   tag = 'right'
-  &fc d0 s0 -> s2 ; s1
+  &fc d0 s0; s1 -> s2
   io.outln(rightResult)
-  &fc d1 s0 -> s3 ; 'left'
+  &fc d1 s0; 'left' -> s3
   io.outln(leftResult)
   OK

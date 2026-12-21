@@ -1058,7 +1058,7 @@ int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalo
         char *p = segments[i];
         char defref[32], fn[FGIR_MAX_FUNC_NAME], word[64];
         char args[FGIR_MAX_LINE] = "", rets[FGIR_MAX_LINE] = "";
-        char *semi, *arrow;
+        char *semi, *arrow, *tag_section = NULL;
         int argc = 0, retc = 0, wr;
         FgirInstr ins;
         char original_segment[FGIR_MAX_LINE];
@@ -1082,8 +1082,19 @@ int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalo
                 else if (!quote && depth == 0 && *q == ';') { semi = q; break; }
             }
         }
-        if (semi) *semi++ = '\0';
-        arrow = strstr(p, "->");
+        /*
+         * Dense function-call order mirrors ordinary FlatL call syntax:
+         *   &fc dN arg...; tag-expression -> result...
+         * The tag section is optional; when present, the result arrow must
+         * follow it. Without a tag section, the arrow follows the arguments.
+         */
+        if (semi) {
+            *semi = '\0';
+            tag_section = semi + 1;
+            arrow = strstr(tag_section, "->");
+        } else {
+            arrow = strstr(p, "->");
+        }
         if (arrow) { *arrow = '\0'; arrow += 2; }
         memset(&ins, 0, sizeof ins);
         ins.kind = FGIR_FUNC_CALL;
@@ -1116,15 +1127,15 @@ int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalo
         } else {
             snprintf(err, err_size, "%s:%d: fc requires -> result slot(s)", path, line_no); return -1;
         }
-        if (semi) {
+        if (tag_section) {
             char tag_expr[FGIR_MAX_LINE];
             char tag_slot[64];
             char *tag_end;
-            while (*semi && flat_ascii_is_space((unsigned char)*semi)) semi++;
-            if (!*semi || strlen(semi) >= sizeof tag_expr) {
+            while (*tag_section && flat_ascii_is_space((unsigned char)*tag_section)) tag_section++;
+            if (!*tag_section || strlen(tag_section) >= sizeof tag_expr) {
                 snprintf(err, err_size, "%s:%d: empty or oversized function tag expression", path, line_no); return -1;
             }
-            snprintf(tag_expr, sizeof tag_expr, "%s", semi);
+            snprintf(tag_expr, sizeof tag_expr, "%s", tag_section);
             tag_end = tag_expr + strlen(tag_expr);
             while (tag_end > tag_expr && flat_ascii_is_space((unsigned char)tag_end[-1])) *--tag_end = '\0';
             /*
