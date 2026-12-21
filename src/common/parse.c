@@ -1739,7 +1739,6 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             int dense_n = 0;
             int dense_i;
             const char *dense_src[FLAT_FB_DENSE_MAX_LINES];
-            char dense_fallback[FLAT_FB_DENSE_MAX_LINES][FGIR_MAX_LINE];
             int dense_total = 0;
 
             if (p[0] == '&') {
@@ -2080,15 +2079,59 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         fclose(f);
                         return -1;
                     }
+                    /* Lower fallback output immediately, before visiting the next packet
+                     * segment. This preserves source order for direct -> fallback -> direct. */
                     for (dense_i = 0; dense_i < expanded_n; dense_i++) {
-                        if (dense_total >= FLAT_FB_DENSE_MAX_LINES) {
-                            snprintf(err, err_size, "%s:%d: too many dense instructions", path, line_no);
+                        char work[FGIR_MAX_LINE + 8];
+                        char fallback_label[64];
+                        FgirLineMod line_mod = FGIR_LINE_MOD_NONE;
+                        FgirInstr *fallback_ins = NULL;
+                        FgirInstrKind fallback_kind;
+                        snprintf(work, sizeof work, "%s", expanded[dense_i]);
+                        fallback_label[0] = '\0';
+                        if (parse_line_modifier(work, &line_mod, path, line_no,
+                                                err, err_size) < 0 ||
+                            flat_line_label_strip_eol(work, fallback_label,
+                                                      sizeof fallback_label, path,
+                                                      line_no, err, err_size) < 0) {
                             fclose(f);
                             return -1;
                         }
-                        snprintf(dense_fallback[dense_total], FGIR_MAX_LINE, "%s", expanded[dense_i]);
-                        dense_src[dense_total] = dense_fallback[dense_total];
-                        dense_total++;
+                        if (out->blocks[cur].instr_count >= FGIR_MAX_INSTR ||
+                            flat_fgir_reserve_instr(&out->blocks[cur],
+                                (size_t)out->blocks[cur].instr_count + 1u) != 0) {
+                            snprintf(err, err_size, "%s:%d: unable to append dense fallback instruction",
+                                     path, line_no);
+                            fclose(f);
+                            return -1;
+                        }
+                        fallback_kind = classify(work);
+                        fallback_ins = &out->blocks[cur].instr[out->blocks[cur].instr_count];
+                        memset(fallback_ins, 0, sizeof(*fallback_ins));
+                        if (strlen(work) >= sizeof(fallback_ins->text)) {
+                            snprintf(err, err_size, "%s:%d: dense fallback line too long", path, line_no);
+                            fclose(f);
+                            return -1;
+                        }
+                        memcpy(fallback_ins->text, work, strlen(work) + 1u);
+                        fallback_ins->kind = fallback_kind;
+                        fallback_ins->line_mod = line_mod;
+                        if (dense_i == expanded_n - 1 &&
+                            dense_seg_i == dense_segment_count - 1 && dense_line_label[0])
+                            snprintf(fallback_ins->line_label, sizeof(fallback_ins->line_label),
+                                     "%s", dense_line_label);
+                        fallback_ins->index = out->blocks[cur].instr_count + 1;
+                        out->blocks[cur].instr_count++;
+                        (void)flat_func_try_classify_call(fallback_ins->text, out, fallback_ins);
+                        if (fallback_ins->kind == FGIR_CALL_BLOCK) parse_call_block_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_CALL || fallback_ins->kind == FGIR_JUMP)
+                            parse_call_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_FOREACH) parse_foreach_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_FOR) parse_for_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_WHILE || fallback_ins->kind == FGIR_DOWHILE)
+                            parse_while_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_LOOP) parse_loop_keyword_extras(fallback_ins);
+                        if (fallback_ins->kind == FGIR_IO) parse_io_bind(fallback_ins);
                     }
                 }
                     }

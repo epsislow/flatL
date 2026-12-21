@@ -616,3 +616,17 @@ string.
   segment independently.
 
 No parser grammar, FGIR structure, T0 opcode, or VM semantics are changed.
+
+## FGD34 — immediate fallback lowering
+
+FGD34 changes the per-segment fallback path so expanded fallback lines are
+classified and appended to the current FGIR block immediately, before the
+parser advances to the next comma-separated segment. This prevents fallback
+instructions from being collected and appended after later direct instructions.
+
+Fallback output retains its expanded source order, receives the physical-line
+alias only on the final expanded instruction of the final packet segment, and
+runs the same post-classification metadata helpers used by ordinary parsing
+for function calls, calls, loops, and native result bindings.
+
+No FGIR structure, T0 opcode, or VM semantics are changed.
