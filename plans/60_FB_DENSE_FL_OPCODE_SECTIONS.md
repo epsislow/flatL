@@ -430,3 +430,16 @@ used by the ordinary parser and compiler. Packets containing only lifecycle
 segments are handled directly; mixed packets remain on the existing expansion
 fallback. Regression case `flc#045` exercises both operations at runtime. No
 bytecode or VM behavior is changed.
+
+
+## FGD20 — direct panic-state operations
+
+FGD20 adds direct FGIR parsing for panic-state operations using three two-character
+segments: `px` resets the panic state, `pr sN` binds `panicReason()` to a declared
+slot, and `pl sN` binds `panicLoc()` to a declared slot. The parser resolves the
+slot references through `@fb:slots` and constructs `FGIR_PANIC_RESET`,
+`FGIR_PANIC_REASON`, and `FGIR_PANIC_LOC` directly with the same canonical text
+consumed by the existing compiler. Packets containing only these panic-state
+segments are handled directly; packets containing other segment groups retain
+the established expansion fallback. No bytecode or VM behavior is changed.
+Regression case `flc#046` covers all three forms in one dense packet sequence.

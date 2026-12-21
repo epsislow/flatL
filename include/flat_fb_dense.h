@@ -74,6 +74,12 @@ int flat_fb_dense_parse_lifecycle_line(const char *line, const FlatFbDenseCatalo
                                        int max_out, int *out_count, const char *path, int line_no,
                                        char *err, size_t err_size);
 
+/* Parse all-panic-state packets (px, pr sN, pl sN) directly into FGIR. */
+int flat_fb_dense_parse_panic_line(const char *line, const FlatFbDenseCatalog *cat,
+                                   char out_lines[][FGIR_MAX_LINE], FgirInstrKind *kinds,
+                                   int max_out, int *out_count, const char *path, int line_no,
+                                   char *err, size_t err_size);
+
 int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, int max_kinds,
                                       int *kind_count, const char *path, int line_no,
                                       char *err, size_t err_size);

@@ -949,6 +949,84 @@ int flat_fb_dense_parse_lifecycle_line(const char *line, const FlatFbDenseCatalo
     return 1;
 }
 
+int flat_fb_dense_parse_panic_line(const char *line, const FlatFbDenseCatalog *cat,
+                                   char out_lines[][FGIR_MAX_LINE], FgirInstrKind *kinds,
+                                   int max_out, int *out_count, const char *path, int line_no,
+                                   char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+
+    if (!line || !cat || !out_lines || !kinds || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line != '&') return 0;
+    line++;
+    while (*line && flat_ascii_is_space((unsigned char)*line)) line++;
+    if (*line == '\0' || strlen(line) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: empty or oversized dense packet", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0 || count > FLAT_FB_DENSE_MAX_LINES) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *q = segments[i];
+        char *arg;
+        char slot_ref[64];
+        char slot[64];
+        size_t n;
+        int op_len;
+
+        while (*q && flat_ascii_is_space((unsigned char)*q)) q++;
+        if ((q[0] != 'p' || (q[1] != 'x' && q[1] != 'r' && q[1] != 'l')) ||
+            (q[2] != '\0' && !flat_ascii_is_space((unsigned char)q[2]))) return 0;
+        op_len = 2;
+        arg = q + op_len;
+        while (*arg && flat_ascii_is_space((unsigned char)*arg)) arg++;
+        if (q[1] == 'x') {
+            if (*arg != '\0') {
+                snprintf(err, err_size, "%s:%d: px takes no operand", path, line_no);
+                return -1;
+            }
+            snprintf(out_lines[i], FGIR_MAX_LINE, "panicReset()");
+            kinds[i] = FGIR_PANIC_RESET;
+            continue;
+        }
+        n = strlen(arg);
+        while (n > 0 && flat_ascii_is_space((unsigned char)arg[n - 1])) n--;
+        if (n == 0 || n >= sizeof slot_ref) {
+            snprintf(err, err_size, "%s:%d: %s requires a slot reference sN",
+                     path, line_no, q[1] == 'r' ? "pr" : "pl");
+            return -1;
+        }
+        memcpy(slot_ref, arg, n);
+        slot_ref[n] = '\0';
+        if (strpbrk(slot_ref, " \t(),->") != NULL ||
+            resolve_slot_lhs(slot_ref, cat, slot, sizeof slot, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        if (q[1] == 'r') {
+            if (snprintf(out_lines[i], FGIR_MAX_LINE, "panicReason() -> %s", slot) >= FGIR_MAX_LINE) {
+                snprintf(err, err_size, "%s:%d: panicReason binding too long", path, line_no);
+                return -1;
+            }
+            kinds[i] = FGIR_PANIC_REASON;
+        } else {
+            if (snprintf(out_lines[i], FGIR_MAX_LINE, "panicLoc() -> %s", slot) >= FGIR_MAX_LINE) {
+                snprintf(err, err_size, "%s:%d: panicLoc binding too long", path, line_no);
+                return -1;
+            }
+            kinds[i] = FGIR_PANIC_LOC;
+        }
+    }
+    *out_count = count;
+    return 1;
+}
+
 int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, int max_kinds,
                                       int *kind_count, const char *path, int line_no,
                                       char *err, size_t err_size) {
