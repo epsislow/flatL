@@ -505,3 +505,17 @@ must be an explicit `@fb:slots` reference, and the body must be an explicit name
 Local `#:` bodies are intentionally not included. Regression case `flc#051`
 checks direct metadata and mixed-packet fallback. No bytecode or VM behavior is
 changed.
+
+## FGD26 — function-call pipeline audit
+
+FGD26 audits the remaining `FGIR_FUNC_CALL` / `FGIR_FUNC_CALL_VM` inventory
+entries. They are not independent source-level opcodes: ordinary call sites are
+first classified after linking by `flat_func_try_classify_call()` and
+`flat_func_reclassify_program()`, then resolved for overload/tag metadata by
+`flat_func_resolve_call_sites()`. VM dispatch is selected later from function
+metadata (`func:callVM`) during lowering. No FB Dense function-call grammar is
+specified in this stage because a lossless representation must preserve qualified
+names, argument lists, multiple return bindings, optional/dynamic tag sections,
+post-link overload resolution, and the dispatch mode. See
+`plans/62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md`. Documentation only; no
+parser, compiler, bytecode, or VM behavior changes.
