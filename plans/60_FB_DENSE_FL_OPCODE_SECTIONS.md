@@ -519,3 +519,24 @@ names, argument lists, multiple return bindings, optional/dynamic tag sections,
 post-link overload resolution, and the dispatch mode. See
 `plans/62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md`. Documentation only; no
 parser, compiler, bytecode, or VM behavior changes.
+
+
+## FGD27 — direct function-call packets
+
+FGD27 introduces `@fb:defs` as a function-name catalog and `fc dN ... -> sN`
+for direct `FGIR_FUNC_CALL` construction. Arguments and result bindings are
+resolved from the existing `@fb:slots` catalog. The optional tag section follows
+the argument slots after `;` and is retained for the existing post-link
+function-tag resolver. Linking continues to perform normal overload/tag
+resolution, and lowering continues to choose ordinary or VM dispatch from
+function metadata. No FGIR struct, T0, or VM format changes.
+
+## FGD28 — dynamic tag slot references and overload coverage
+
+FGD28 keeps the FGD27 `fc dN` grammar and completes its tag operand handling.
+A bare `sN` following `;` is resolved through `@fb:slots` to the corresponding
+FlatL variable name before the existing post-link resolver and VM runtime
+expression evaluator consume it. Other tag expressions remain unchanged.
+Regression coverage exercises repeated function names in `@fb:defs`, distinct
+tagged overloads, a dynamic tag selected from a slot, and a literal-tag call.
+No new FGIR fields, bytecode format, or VM behavior are introduced.

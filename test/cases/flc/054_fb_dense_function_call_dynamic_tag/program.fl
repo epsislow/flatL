@@ -1,0 +1,26 @@
+use "../../../../blocks/executor.fl" as #fl_
+use native vcx with V
+func:executor #fl_executor.unique.scope
+func:callVM 1
+
+@fb:defs
+  choose choose
+@fb:slots
+  input tag rightResult leftResult
+
+def choose(x ; "left") -> r
+  r = x + 10
+  return
+
+def choose(x ; "right") -> r
+  r = x + 20
+  return
+
+#main
+  input = 5
+  tag = 'right'
+  &fc d0 s0 -> s2 ; s1
+  io.outln(rightResult)
+  &fc d1 s0 -> s3 ; 'left'
+  io.outln(leftResult)
+  OK

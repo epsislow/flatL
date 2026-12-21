@@ -1117,11 +1117,29 @@ int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalo
             snprintf(err, err_size, "%s:%d: fc requires -> result slot(s)", path, line_no); return -1;
         }
         if (semi) {
+            char tag_expr[FGIR_MAX_LINE];
+            char tag_slot[64];
+            char *tag_end;
             while (*semi && flat_ascii_is_space((unsigned char)*semi)) semi++;
-            if (!*semi || strlen(semi) >= sizeof ins.func_call_tag_expr) {
+            if (!*semi || strlen(semi) >= sizeof tag_expr) {
                 snprintf(err, err_size, "%s:%d: empty or oversized function tag expression", path, line_no); return -1;
             }
-            if (snprintf(ins.func_args, sizeof ins.func_args, "%s ; %s", args, semi) >= (int)sizeof ins.func_args) {
+            snprintf(tag_expr, sizeof tag_expr, "%s", semi);
+            tag_end = tag_expr + strlen(tag_expr);
+            while (tag_end > tag_expr && flat_ascii_is_space((unsigned char)tag_end[-1])) *--tag_end = '\0';
+            /*
+             * A bare sN in the tag section is a dense slot reference, just like
+             * function arguments and return bindings. Resolve it to the source
+             * variable name before the normal post-link tag resolver sees it.
+             * Other expressions remain source expressions for runtime evaluation.
+             */
+            if (tag_expr[0] == 's' && tag_expr[1] >= '0' && tag_expr[1] <= '9' &&
+                strpbrk(tag_expr, " \\t+-*/()[]") == NULL) {
+                if (resolve_slot_lhs(tag_expr, cat, tag_slot, sizeof tag_slot,
+                                      path, line_no, err, err_size) != 0) return -1;
+                snprintf(tag_expr, sizeof tag_expr, "%s", tag_slot);
+            }
+            if (snprintf(ins.func_args, sizeof ins.func_args, "%s ; %s", args, tag_expr) >= (int)sizeof ins.func_args) {
                 snprintf(err, err_size, "%s:%d: function arguments/tag too long", path, line_no); return -1;
             }
         } else {
