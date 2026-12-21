@@ -1,0 +1,9 @@
+@fb:pool
+  'should-not-run'
+
+#main
+  &jp #target
+  io.outln(p0)
+#target
+  io.outln('fb-dense-jump-direct-ok')
+  &ok

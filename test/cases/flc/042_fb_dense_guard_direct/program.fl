@@ -1,0 +1,9 @@
+@fb:pool
+  '7'
+@fb:slots
+  value
+
+#main
+  &as s0 p0
+  &gu s0 == p0
+  &ok
