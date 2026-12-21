@@ -1,0 +1,9 @@
+@fb:natives
+  io.outln
+@fb:pool
+  'fb-dense-quoted-comma-ok, still-one-operand'
+@fb:slots
+  message
+
+#main
+  &na n0 p0, &ok

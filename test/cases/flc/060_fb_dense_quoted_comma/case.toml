@@ -1,0 +1,8 @@
+suite = "flc"
+id = 60
+desc = "FB dense packet splitter preserves commas inside quoted operands"
+kind = "exec"
+
+cmd = "{root}/bin/flc -o {tmp}/out.fb {case}/program.fl && {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "fb-dense-quoted-comma-ok"

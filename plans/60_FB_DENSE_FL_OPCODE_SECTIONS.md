@@ -601,3 +601,18 @@ instruction emitted by the packet.
   one physical line; verifies the direct FGIR dump and runtime output.
 
 No FGIR structure, T0 opcode, or VM semantics are changed.
+
+
+## FGD33 — quoted-comma packet regression coverage
+
+FGD33 adds a regression test for the top-level packet splitter introduced in
+FGD32. A comma inside a quoted pool value is operand data, not a packet
+separator; the native call must remain one instruction and preserve the full
+string.
+
+- `flc#060`: a native call whose pool operand contains a comma, followed by
+  `ok` in the same physical line. The test verifies the complete string is
+  delivered to the native call and the packet still dispatches the terminal
+  segment independently.
+
+No parser grammar, FGIR structure, T0 opcode, or VM semantics are changed.
