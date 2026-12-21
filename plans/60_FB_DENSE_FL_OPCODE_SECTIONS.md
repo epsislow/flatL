@@ -25,7 +25,7 @@ todos:
     status: pending
   - id: V1b-expand-optional
     content: "V1b: expand text păstrat doar regresie/debug (dump IR / test echivalență); nu pipeline default"
-    status: pending
+    status: in_progress
   - id: V2-spec-payload-t1
     content: "V2: Spec payload T1 — SLOT, POOL, OP_NATIVE_D / OP_ASSIGN_D; .fb v10 sau DENSE bit"
     status: pending
@@ -81,9 +81,11 @@ Plan de design. **Docs normative** în **English** la implementare. Acest fișie
 
 **Parse direct (FGD11–FGD34, în curs):** `parse.c` face split pe virgulă (FGD32), apoi per segment setează `kind` (+ metadata) fără `classify()` pe calea directă. Teste `flc#035`–`060` (inclusiv `046` panic-state, `059` pachet mixt).
 
+**FGD35:** `parse.c` nu mai face expand → re-parse FGIR; vezi matricea în `plans/63`.
+
 **Încă lipsește pentru v1b închis:**
 
-- eliminarea fallback-ului `expand_line` pentru toate segmentele acceptate;
+- parsere directe fără `expand_segment()` intern + IR structural pentru compile;
 - IR complet pentru `compile.c` fără re-parse `ins->text` (inclusiv apeluri / VM lower);
 - `V1-equiv-tests`, `V1-fmod-mix`.
 
@@ -621,16 +623,21 @@ string.
 
 No parser grammar, FGIR structure, T0 opcode, or VM semantics are changed.
 
-## FGD34 — immediate fallback lowering
+## FGD34 — immediate fallback lowering (historical)
 
-FGD34 changes the per-segment fallback path so expanded fallback lines are
-classified and appended to the current FGIR block immediately, before the
-parser advances to the next comma-separated segment. This prevents fallback
-instructions from being collected and appended after later direct instructions.
+FGD34 changed the per-segment fallback path so expanded fallback lines were
+classified and appended before the next segment. **Superseded by FGD35** for
+`parse.c` (fallback removed); retained here as changelog context only.
 
-Fallback output retains its expanded source order, receives the physical-line
-alias only on the final expanded instruction of the final packet segment, and
-runs the same post-classification metadata helpers used by ordinary parsing
-for function calls, calls, loops, and native result bindings.
+## FGD35 — remove parse-time expand → FGIR fallback
 
-No FGIR structure, T0 opcode, or VM semantics are changed.
+After FGD32 per-segment direct dispatch, the legacy path that expanded a failed
+segment to ordinary FlatL text and re-parsed it into `FgirInstr` in `parse.c` is
+removed. Unsupported segments now fail with the expand diagnostic (unknown
+`op2`, malformed operand) or an explicit “missing direct parser” error when
+expansion succeeds but no direct parser matched — indicating a matrix gap in
+`plans/63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md`.
+
+`flat_fb_dense_expand_line()` remains for equivalence tooling; direct parsers may
+still call `expand_segment()` to fill canonical `text` until v1b structural IR is
+complete. Full `flc` regression including `059`. No T0 or VM change.

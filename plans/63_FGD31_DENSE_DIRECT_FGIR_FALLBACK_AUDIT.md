@@ -2,10 +2,11 @@
 
 ## Purpose
 
-Record the exact boundary between the direct FB Dense parsers and the legacy
-`flat_fb_dense_expand_line()` → ordinary FGIR text parser path before removing
-that fallback. This stage is an audit/design checkpoint only: it does not change
-the parser, grammar, FGIR representation, T0, or VM.
+Record the boundary between **direct FB Dense parsers** (FGD32 per-segment
+dispatch) and **`expand_segment()` / `flat_fb_dense_expand_line()`** used for
+regression equivalence and diagnostics. **Faza B (ian 2026):** `parse.c` no
+longer lowers expanded text into FGIR (FGD35); unsupported segments error after
+direct dispatch fails.
 
 ## Dispatch observed in `src/common/parse.c` (FGD32)
 
@@ -28,9 +29,11 @@ For a source line beginning with `&`:
    - `flat_fb_dense_parse_loop_line()` → loop family
    - `flat_fb_dense_parse_jump_line()` → `FGIR_JUMP`
    - `flat_fb_dense_parse_native_line()` → `FGIR_IO` / `FGIR_ASSIGN`
-4. If no direct parser accepts the segment, **FGD34** lowers that segment via
-   `flat_fb_dense_expand_line()` → `classify` → `parse_*_extras` before the
-   next segment is processed (source order preserved).
+4. If no direct parser accepts the segment, **`flat_fb_dense_expand_line()` is
+   consulted only for diagnostics** (FGD35): expansion failure keeps the expand
+   error (`unknown dense op2`, etc.); expansion success yields
+   `unsupported dense segment (missing direct parser)` — a gap to close in the
+   matrix below.
 
 Mixed opcode families on **one physical line** are therefore handled by
 per-segment direct dispatch, not by requiring a single parser to own the full
@@ -40,42 +43,53 @@ The EOL alias attaches to the **last instruction** emitted for the packet (final
 segment). `FGIR_FUNC_CALL_VM` remains a downstream lowering decision; see
 `plans/62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md`.
 
-## What still uses expansion/reparse
+## What still uses `expand_segment()`
 
-If none of the direct group parsers accepts the complete packet, `parse.c`
-falls through to `flat_fb_dense_expand_line()`. That routine splits top-level
-comma segments, calls `expand_segment()` for each segment, and produces
-canonical ordinary FlatL instruction text. The common FGIR parser then parses
-those strings and determines their instruction kinds.
+| Location | Role |
+|----------|------|
+| **`parse.c`** | **Nu** mai append FGIR din expand (FGD35). |
+| **Direct parsers** (`as`, `na`, `gu`, `jp`, loops) | Umplu `FgirInstr.text` canonic apelând `expand_segment()` în parser (hibrid). |
+| **`flat_fb_dense_expand_line()`** | Echivalență text / teste / mesaj de eroare când direct returnează 0. |
 
-This fallback is not equivalent to “only unknown opcodes”: it also handles
-mixed packets whose segments belong to different direct groups, and any
-currently supported segment form not accepted by a direct group parser. The
-fallback must therefore not be removed merely because each opcode family has
-at least one direct parser.
+**Mix pe virgulă:** rezolvat prin FGD32 (fiecare segment trebuie să aibă parser
+direct); `flc#059` + liniile `*, ok` din 045–052 etc.
 
-## Removal criteria for a future stage
+## Compatibility matrix (Faza B — living document)
 
-Before deleting the fallback, add an exhaustive compatibility matrix from the
-actual `expand_segment()` grammar and compare each accepted segment/packet
-against direct FGIR output. Include at least:
+Legend:
 
-- mixed opcode families in one comma packet;
-- all supported operand forms and catalog references (`pN`, `sN`, `nN`, `dN`);
-- result bindings and function tag sections;
-- loop/call targets and any local `#:` target forms accepted by expansion;
-- EOL aliases on single- and multi-instruction packets;
-- diagnostics for malformed operands, empty segments, excessive segment count,
-  and oversized lines.
+- **Parse direct:** segment acceptat de lanțul FGD32 fără expand în `parse.c`.
+- **Text via expand:** parserul direct apelează `expand_segment()` pentru `ins->text`.
+- **Structural IR:** câmpuri `FgirInstr` suficiente pentru compile fără re-parse (țintă v1b).
+- **Fallback parse:** eliminat (FGD35).
 
-For each case, compare instruction count, `FgirInstr.kind`, canonical `text`,
-metadata fields (`call_target`, `call_out`, loop/function fields), `line_label`,
-and downstream T0/runtime behavior. Only after every accepted legacy form has a
-direct equivalent should a later stage replace the fallback with a direct mixed
-packet builder and remove the expand/reparse path.
+| op2 | Exemplu | Parse direct | Text via expand | Structural IR | Test flc |
+|-----|---------|--------------|-----------------|---------------|----------|
+| `ok` `fl` `nx` `rt` | `&ok` | da | nu (text fix) | parțial (doar `kind`) | 038 |
+| `as` | `&as s0 p0` | da | da | nu | 039, 059 |
+| `na` | `&na n0 p0`, `-> sN` | da | da | nu | 035, 040, 041, 059 |
+| `gu` | `&gu s0 == p0` | da | da | nu | 042, 059 |
+| `jp` | `&jp #blk` | da | da | nu (metadata prin extras) | 043 |
+| `ca` | `&ca #blk` | da (inline text) | da (expand aliniat) | nu | 044 |
+| `cb` | `&cb s0 -> s1` | da (inline text) | expand pentru alte căi | nu | 048 |
+| `fr` `fz` | `&fr s0` | da (inline text) | da în expand | nu | 045 |
+| `pn` `px` `pr` `pl` | `&pr s0, pl s1, px` | da | da în expand | nu | 046, 047 |
+| `lp` `wh` `dw` `fe` `fo` | `&fe p0 s1 #b` | da + `parse_*_extras` | da | parțial (metadata din text) | 049–051 |
+| `fc` | `&fc d0 s0 -> s1` | da (structural) | nu (text = segment dens) | parțial (`func_*`) | 052–054 |
+| mix virgulă | `as,gu,na,ok` | da (per segment) | n/a | — | 059, 060 |
+| necunoscut | `&fb` | eroare | eroare `unknown op2` | — | 037 |
+| EOL `#.alias` | pe pachet | da | — | — | 055–058 |
+
+### Criterii rămase (înainte de v1b compile)
+
+1. **Scoate `expand_segment()` din parserele directe** — umple același `text`/metadata fără expand (rândurile marcate „Text via expand”).
+2. **`V1-equiv-tests`:** `expand_line` vs direct → același FGIR / `.fb`.
+3. **Forme acceptate doar de expand** (dacă apar): fie parser direct nou, fie eroare — nu reintroduce fallback în `parse.c`.
+
+Comparație la echivalență: `kind`, `text`, câmpuri metadata, `line_label`, T0/run.
 
 ## Explicit non-goals
 
-FGD31 does not alter source syntax, parser acceptance, error wording, FGIR
-structures, T0 opcodes, VM execution, or the direct parser implementations.
-It is documentation-only and does not claim that the fallback is removable.
+- Matricea **nu** intră în `compile.c` sau în cod de runtime; rămâne aici.
+- FGD35 nu schimbă gramatica sursă, T0, VM sau semantica op2 — doar elimină
+  re-parse-ul expand → FGIR din `parse.c`.

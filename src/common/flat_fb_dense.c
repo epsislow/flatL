@@ -373,7 +373,12 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
 }
 
 static int known_op2(const char *op) {
-    static const char *ops[] = {"ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb", "fr", "fz", "lp", "wh", "dw", "fe", "fo", "fc", NULL};
+    static const char *ops[] = {
+        "ok", "fl", "nx", "rt", "na", "as", "gu", "jp", "ca", "cb",
+        "fr", "fz", "lp", "wh", "dw", "fe", "fo", "fc",
+        "pn", "px", "pr", "pl",
+        NULL
+    };
     int i;
 
     for (i = 0; ops[i]; i++) {
@@ -592,6 +597,61 @@ static int expand_segment(char *seg, const FlatFbDenseCatalog *cat, char *out, s
         }
         if (snprintf(out, out_sz, "jump %s", target) >= (int)out_sz) {
             snprintf(err, err_size, "%s:%d: expanded jump too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "ca") == 0) {
+        char target[FGIR_MAX_LABEL];
+        size_t n;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n < 2 || p[0] != '#' || n >= sizeof target) {
+            snprintf(err, err_size, "%s:%d: ca requires an explicit #block target", path, line_no);
+            return -1;
+        }
+        memcpy(target, p, n);
+        target[n] = '\0';
+        if (strpbrk(target, " \t(),->") != NULL) {
+            snprintf(err, err_size, "%s:%d: ca currently accepts only an explicit #block target", path, line_no);
+            return -1;
+        }
+        if (snprintf(out, out_sz, "call %s", target) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: expanded call too long", path, line_no);
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(op, "pn") == 0 || strcmp(op, "px") == 0) {
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (*p != '\0') {
+            snprintf(err, err_size, "%s:%d: %s takes no operand", path, line_no, op);
+            return -1;
+        }
+        snprintf(out, out_sz, "%s", strcmp(op, "pn") == 0 ? "PANIC" : "panicReset()");
+        return 0;
+    }
+    if (strcmp(op, "pr") == 0 || strcmp(op, "pl") == 0) {
+        char slot_ref[64];
+        char slot[64];
+        size_t n;
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        n = strlen(p);
+        while (n > 0 && flat_ascii_is_space((unsigned char)p[n - 1])) n--;
+        if (n == 0 || n >= sizeof slot_ref) {
+            snprintf(err, err_size, "%s:%d: %s requires a slot reference sN", path, line_no, op);
+            return -1;
+        }
+        memcpy(slot_ref, p, n);
+        slot_ref[n] = '\0';
+        if (strpbrk(slot_ref, " \t(),->") != NULL ||
+            resolve_slot_lhs(slot_ref, cat, slot, sizeof slot, path, line_no, err, err_size) != 0) {
+            return -1;
+        }
+        if (snprintf(out, out_sz, "%s() -> %s",
+                     strcmp(op, "pr") == 0 ? "panicReason" : "panicLoc", slot) >= (int)out_sz) {
+            snprintf(err, err_size, "%s:%d: panic binding too long", path, line_no);
             return -1;
         }
         return 0;
