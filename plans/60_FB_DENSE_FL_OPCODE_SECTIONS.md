@@ -19,7 +19,7 @@ todos:
     status: pending
   - id: V1b-dense-fgir-direct
     content: "V1b: & + cataloage → FgirInstr direct (kind, bind, native/pool/slot index); fără expand obligatoriu la text"
-    status: pending
+    status: in_progress
   - id: V1b-compile-dense-path
     content: "V1b: compile.c — fast path din instrucțiune densă marcată; nu flat_native_split_call / assign re-parse pe text"
     status: pending
@@ -50,6 +50,8 @@ Plan de design. **Docs normative** în **English** la implementare. Acest fișie
 - **Block `@` attrs:** `doc_src/BLOCK_ATTRS.md` — `@call:pre` deasupra `#block`
 - **Memorie:** [mem-pool-ref.plan.md](../.cursor/plans/mem-pool-ref.plan.md)
 - Cod: `parse.c`, `compile.c`, `vm.c`, `fgir.h`, `flat_fb_dense.c`, `flat.h`
+- **Apeluri / VM lower:** [62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md](62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md)
+- **Audit fallback:** [63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md](63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md)
 
 ---
 
@@ -73,21 +75,27 @@ Plan de design. **Docs normative** în **English** la implementare. Acest fișie
 3. Expand → **aceeași FGIR** ca textul echivalent → **`.fb` T0**.
 4. **Nu** descompunem `var = native(...)` în `as` + `na`; legarea rămâne **`->`** pe segmentul `na` (ca `io.outln(p) -> v`).
 
-## Stare implementare v1 (pod — nu ținta finală `flc`)
+## Stare implementare (ian 2026)
 
-**Implementat acum:** `flat_fb_dense` + `parse.c` expandă fiecare segment `&` la **linie text flatL**, apoi `classify()` / `parse_io_bind` / `compile.c` **re-parsează** `ins->text` ca pentru sursă umană.
+**Pod v1 (expand obligatoriu):** încă prezent ca **fallback per segment** (FGD34) și în unele parsere directe care umplu `FgirInstr.text` prin `expand_segment()`.
+
+**Parse direct (FGD11–FGD34, în curs):** `parse.c` face split pe virgulă (FGD32), apoi per segment setează `kind` (+ metadata) fără `classify()` pe calea directă. Teste `flc#035`–`060` (inclusiv `046` panic-state, `059` pachet mixt).
+
+**Încă lipsește pentru v1b închis:**
+
+- eliminarea fallback-ului `expand_line` pentru toate segmentele acceptate;
+- IR complet pentru `compile.c` fără re-parse `ins->text` (inclusiv apeluri / VM lower);
+- `V1-equiv-tests`, `V1-fmod-mix`.
+
+**Compile:** `flat_compile_fgir` consumă în continuare în principal **`ins->text`** (T0 neschimbat).
 
 ```text
-&na n1 p0 -> s1  →  "dbmar.open('…') -> db"  →  FgirInstr.text  →  compile (split iar)
+&na n1 p0 -> s1  →  (direct) kind + text canonic  →  compile încă split pe text
 ```
-
-**De ce:** un singur drum de adevăr, teste de echivalență text ↔ dense, fără schimbări VM / format `.fb`.
-
-**Nu e obiectivul pe termen lung** pentru `flc`: toolchain-ul trebuie să **vadă** forma densă și să o **ducă direct** în reprezentarea de compilare, fără round-trip text FGIR în pipeline.
 
 ---
 
-## Obiectiv v1b (următoarea fază — **planificat, fără implementare acum**)
+## Obiectiv v1b (următoarea fază — **parse parțial; compile fast path rămâne**)
 
 1. La parse, liniile `&` construiesc **`FgirInstr` populat structural** din `op2`, `pN`/`nN`/`sN` și cataloage (`@fb:pool`, `@fb:natives`, `@fb:slots`).
 2. **`kind`** setat direct (`FGIR_OK`, `FGIR_IO`, `FGIR_ASSIGN`, …); **`call_out`** / bind din `-> sN`; native și argv rezolvate din indexi (nu din șir `mod.func(...)` re-scris).
@@ -226,8 +234,8 @@ Gramatică:
 
 - Spații după `&` **opționale** (`&ok`, `&            ok`).
 - **Virgulă** = mai multe instrucțiuni FGIR pe **aceeași linie sursă**: `&as s0 p0,na n0 s0,ok`
-- **v1 (implementat):** după expand, fiecare segment → linie text → `classify` ca azi.
-- **v1b (planificat):** segment → `FgirInstr` direct, fără expand obligatoriu (vezi secțiunea v1b).
+- **v1 (pod):** expand → `classify` (fallback per segment, FGD34).
+- **v1b (în curs):** segment → `FgirInstr` direct pe majoritatea op2; expand doar unde matricea FGD31 nu e încă închisă (vezi `plans/63_…`).
 - Linie **fără `&`** → flatL normal.
 
 **`na` și `->` (ca textul flatL, nemodificat):**
@@ -288,7 +296,7 @@ Segmente **op2**: v1 → text → T0; **v1b** → `FgirInstr` direct → T0; **v
 | **v1b** | V1b-dense-fgir-direct … V1b-expand-optional | dense→`FgirInstr`; compile fără re-parse text; expand opțional |
 | **v2** | V2-spec … V2-guard-loop | T1, VM, mai puține stringuri în payload |
 
-**Următorul pas de implementare (când decidem):** închide **V1-equiv-tests** / **V1-fmod-mix**, apoi **V1b** — **nu** implementăm v1b acum; doar documentat aici.
+**Următorul pas de implementare:** închide matricea fallback (FGD31), **V1-equiv-tests** / **V1-fmod-mix**, apoi **v1b compile fast path** (fără schimbare VM/T1 obligatorie).
 
 ---
 
@@ -365,17 +373,14 @@ validation remains for the user's Termux test run.
 
 ## FGD13 — direct FGIR native-call packets
 
-FGD13 handles packets composed entirely of `na` segments directly in FGIR.
-Native names and `nN` catalog references, operands, and optional `-> sN`
-bindings are resolved by the existing segment expander. A packet containing
-a bound native result remains on the established expansion/classification path,
-because that form is an assignment rather than a plain FGIR_IO instruction.
-Plain native calls are appended as FGIR_IO without reclassifying generated
-FlatL source text. Mixed packets continue through the established fallback.
+FGD13 introduced direct handling for packets composed entirely of **unbound**
+`na` segments. **Result bindings (`na … -> sN`) and the current direct native
+path are specified in FGD14** (assignment vs IO kinds). Historically, FGD13
+relied on the segment expander for catalog resolution; later stages still use
+`expand_segment()` to fill canonical `text` even on the direct path until v1b
+IR is complete.
 
-The `flc#040` test exercises multiple native calls in one packet. The parser
-and compiler build succeeded; full runtime validation remains pending in the
-Termux test run.
+The `flc#040` test exercises multiple native calls in one packet.
 
 
 ## FGD14 — direct native calls with result binding
@@ -515,8 +520,9 @@ metadata (`func:callVM`) during lowering. No FB Dense function-call grammar is
 specified in this stage because a lossless representation must preserve qualified
 names, argument lists, multiple return bindings, optional/dynamic tag sections,
 post-link overload resolution, and the dispatch mode. See
-`plans/62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md`. Documentation only; no
-parser, compiler, bytecode, or VM behavior changes.
+[62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md](62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md).
+Documentation only; no parser, compiler, bytecode, or VM behavior changes in
+that stage.
 
 
 ## FGD27 — direct function-call packets

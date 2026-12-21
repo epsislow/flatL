@@ -1,0 +1,19 @@
+@fb:slots
+  reason loc reason2 loc2
+
+#main
+  call #worker
+  &ok
+
+#worker
+  &pn
+
+#panic.#worker.any
+  &pr s0, pl s1, px
+  &pr s2, pl s3
+  io.outln(reason)
+  io.outln(loc)
+  io.outln(reason2)
+  io.outln(loc2)
+  io.outln('fb-dense-panic-state-direct-ok')
+  &ok

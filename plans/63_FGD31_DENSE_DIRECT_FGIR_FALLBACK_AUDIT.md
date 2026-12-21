@@ -7,33 +7,38 @@ Record the exact boundary between the direct FB Dense parsers and the legacy
 that fallback. This stage is an audit/design checkpoint only: it does not change
 the parser, grammar, FGIR representation, T0, or VM.
 
-## Dispatch order observed in `src/common/parse.c`
+## Dispatch observed in `src/common/parse.c` (FGD32)
 
-For a source line beginning with `&`, the parser first strips an existing EOL
-`#.alias` with `flat_line_label_strip_eol()`. It then tries these direct parser
-groups, in order:
+For a source line beginning with `&`:
 
-1. `flat_fb_dense_parse_func_call_line()` → `FGIR_FUNC_CALL`.
-2. `flat_fb_dense_parse_terminal_line()` → `FGIR_OK`, `FGIR_FAIL`,
-   `FGIR_NEXT`, `FGIR_RETURN`.
-3. `flat_fb_dense_parse_assign_line()` → `FGIR_ASSIGN`.
-4. `flat_fb_dense_parse_guard_line()` → `FGIR_GUARD`.
-5. `flat_fb_dense_parse_call_block_line()` → `FGIR_CALL_BLOCK`.
-6. `flat_fb_dense_parse_call_line()` → `FGIR_CALL`.
-7. `flat_fb_dense_parse_lifecycle_line()` → `FGIR_FREE`, `FGIR_FREEZE`.
-8. `flat_fb_dense_parse_panic_line()` → `FGIR_RAISE_PANIC`,
-   `FGIR_PANIC_RESET`, `FGIR_PANIC_REASON`, `FGIR_PANIC_LOC`.
-9. `flat_fb_dense_parse_loop_line()` → `FGIR_LOOP`, `FGIR_WHILE`,
-   `FGIR_DOWHILE`, `FGIR_FOREACH`, `FGIR_FOR`.
-10. `flat_fb_dense_parse_jump_line()` → `FGIR_JUMP`.
-11. `flat_fb_dense_parse_native_line()` → `FGIR_IO` or `FGIR_ASSIGN`
-    depending on the result binding.
+1. Strip EOL `#.alias` with `flat_line_label_strip_eol()`.
+2. Split the remainder into comma **segments** with
+   `flat_fb_dense_split_packet()` (quoted commas and nesting respected). Each
+   stored segment is prefixed with `&` again for per-segment parsers.
+3. For **each segment**, try the direct parser chain in order (same ordering as
+   before FGD32, but on one segment, not the whole physical line):
+   - `flat_fb_dense_parse_func_call_line()` → `FGIR_FUNC_CALL`
+   - `flat_fb_dense_parse_terminal_line()` → terminale
+   - `flat_fb_dense_parse_assign_line()` → `FGIR_ASSIGN`
+   - `flat_fb_dense_parse_guard_line()` → `FGIR_GUARD`
+   - `flat_fb_dense_parse_call_block_line()` → `FGIR_CALL_BLOCK`
+   - `flat_fb_dense_parse_call_line()` → `FGIR_CALL`
+   - `flat_fb_dense_parse_lifecycle_line()` → `FGIR_FREE` / `FGIR_FREEZE`
+   - `flat_fb_dense_parse_panic_line()` → panic family
+   - `flat_fb_dense_parse_loop_line()` → loop family
+   - `flat_fb_dense_parse_jump_line()` → `FGIR_JUMP`
+   - `flat_fb_dense_parse_native_line()` → `FGIR_IO` / `FGIR_ASSIGN`
+4. If no direct parser accepts the segment, **FGD34** lowers that segment via
+   `flat_fb_dense_expand_line()` → `classify` → `parse_*_extras` before the
+   next segment is processed (source order preserved).
 
-When every segment in a packet belongs to one recognized group, that group
-constructs FGIR instructions directly. The EOL alias is copied to the final
-instruction emitted by the packet using the existing `FgirInstr.line_label`
-field. `FGIR_FUNC_CALL_VM` remains a downstream lowering decision and is not a
-separate source-level dense opcode.
+Mixed opcode families on **one physical line** are therefore handled by
+per-segment direct dispatch, not by requiring a single parser to own the full
+packet. Regression: `flc#059`.
+
+The EOL alias attaches to the **last instruction** emitted for the packet (final
+segment). `FGIR_FUNC_CALL_VM` remains a downstream lowering decision; see
+`plans/62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md`.
 
 ## What still uses expansion/reparse
 
