@@ -573,3 +573,31 @@ packet, matching `fgir_block_apply_dense_line_label()` semantics.
   `#or.#main.badCmp`.
 
 No FGIR structure, T0, VM, or panic/OR routing changes are made.
+
+
+## FGD31 — direct-FGIR fallback boundary audit
+
+FGD31 documents the current dispatch order and the exact remaining role of
+`flat_fb_dense_expand_line()`. Direct parsers now cover every `FgirInstrKind`
+source family, but the fallback still handles mixed opcode-family packets and
+any legacy accepted forms not yet recognized by a direct parser. It must not be
+removed solely on the basis that each opcode family has a direct parser.
+
+The compatibility matrix and removal criteria are recorded in
+`plans/63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md`. This stage is
+documentation-only: no grammar, parser, FGIR, T0, or VM changes.
+
+## FGD32 — per-segment direct dispatch for comma packets
+
+FGD32 introduces a top-level comma packet splitter for FB Dense source lines.
+The splitter respects quoted strings and parenthesis nesting, and each segment
+is passed independently through the existing direct FGIR parsers. Directly
+recognized segments are emitted as FGIR instructions in the same block; a
+segment not recognized by a direct parser is expanded through the existing
+FB Dense expansion path. The source-line alias is applied to the final direct
+instruction emitted by the packet.
+
+- `flc#059`: mixed assignment, guard, native call, and terminal operations on
+  one physical line; verifies the direct FGIR dump and runtime output.
+
+No FGIR structure, T0 opcode, or VM semantics are changed.

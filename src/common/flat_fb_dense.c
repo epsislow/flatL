@@ -844,6 +844,61 @@ static int split_top_level_commas(char *payload, char *segments[], int max_seg) 
     return count;
 }
 
+int flat_fb_dense_split_packet(const char *line, char out_lines[][FGIR_MAX_LINE],
+                               int max_out, int *out_count, const char *path,
+                               int line_no, char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE + 8];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    const char *p = line;
+    int count, i;
+    if (!line || !out_lines || !out_count || max_out <= 0) return -1;
+    *out_count = 0;
+    while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+    if (*p != '&') {
+        snprintf(err, err_size, "%s:%d: internal: not a dense line", path, line_no);
+        return -1;
+    }
+    p++;
+    while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+    if (strlen(p) >= sizeof buf) {
+        snprintf(err, err_size, "%s:%d: dense line too long", path, line_no);
+        return -1;
+    }
+    snprintf(buf, sizeof buf, "%s", p);
+    count = split_top_level_commas(buf, segments, max_out);
+    if (count < 0) {
+        snprintf(err, err_size, "%s:%d: too many dense segments", path, line_no);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        char *seg = segments[i];
+        size_t n;
+        while (*seg && flat_ascii_is_space((unsigned char)*seg)) seg++;
+        n = strlen(seg);
+        while (n > 0 && flat_ascii_is_space((unsigned char)seg[n - 1])) seg[--n] = '\0';
+        if (n == 0) {
+            snprintf(err, err_size, "%s:%d: empty dense segment", path, line_no);
+            return -1;
+        }
+        if (n + 2 >= FGIR_MAX_LINE) {
+            snprintf(err, err_size, "%s:%d: dense segment too long", path, line_no);
+            return -1;
+        }
+        if (seg[0] == '&') {
+            if (n >= FGIR_MAX_LINE) {
+                snprintf(err, err_size, "%s:%d: dense segment too long", path, line_no);
+                return -1;
+            }
+            memcpy(out_lines[i], seg, n + 1);
+        } else {
+            out_lines[i][0] = '&';
+            memcpy(out_lines[i] + 1, seg, n + 1);
+        }
+    }
+    *out_count = count;
+    return 0;
+}
+
 int flat_fb_dense_expand_line(const char *line, const FlatFbDenseCatalog *cat, char out_lines[][FGIR_MAX_LINE],
                               int max_out, int *out_count, const char *path, int line_no, char *err,
                               size_t err_size) {

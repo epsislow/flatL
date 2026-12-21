@@ -1739,6 +1739,8 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
             int dense_n = 0;
             int dense_i;
             const char *dense_src[FLAT_FB_DENSE_MAX_LINES];
+            char dense_fallback[FLAT_FB_DENSE_MAX_LINES][FGIR_MAX_LINE];
+            int dense_total = 0;
 
             if (p[0] == '&') {
                 char dense_work[FGIR_MAX_LINE + 8];
@@ -1753,7 +1755,20 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     fclose(f);
                     return -1;
                 }
-                dense_p = dense_work;
+                {
+                    char dense_segments[FLAT_FB_DENSE_MAX_LINES][FGIR_MAX_LINE];
+                    int dense_segment_count = 0;
+                    int dense_seg_i;
+                    if (flat_fb_dense_split_packet(dense_work, dense_segments,
+                                                   FLAT_FB_DENSE_MAX_LINES,
+                                                   &dense_segment_count, path, line_no,
+                                                   err, err_size) != 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    for (dense_seg_i = 0; dense_seg_i < dense_segment_count; dense_seg_i++) {
+                dense_n = 0;
+                dense_p = dense_segments[dense_seg_i];
                 FgirInstr dense_func_calls[FLAT_FB_DENSE_MAX_LINES];
                 int func_call_rc = flat_fb_dense_parse_func_call_line(
                     dense_p, &fb_cat, dense_func_calls, FLAT_FB_DENSE_MAX_LINES, &dense_n,
@@ -1780,7 +1795,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         }
                     }
                     fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                 }
                 FgirInstrKind terminal_kinds[FLAT_FB_DENSE_MAX_LINES];
@@ -1807,7 +1822,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         }
                     }
                     fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                 }
                 {
@@ -1831,7 +1846,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1856,7 +1871,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1883,7 +1898,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             parse_call_block_extras(call_ins);
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1910,7 +1925,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             parse_call_extras(call_ins);
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1936,7 +1951,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1962,7 +1977,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -1997,7 +2012,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 parse_loop_keyword_extras(loop_ins);
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -2024,7 +2039,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             parse_call_extras(jump_ins);
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
@@ -2052,18 +2067,33 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                             }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
-                                                      dense_line_label);
+                                                      dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
                     }
                 }
-                if (flat_fb_dense_expand_line(p, &fb_cat, dense_buf, FLAT_FB_DENSE_MAX_LINES,
-                                              &dense_n, path, line_no, err, err_size) != 0) {
-                    fclose(f);
-                    return -1;
+                {
+                    char expanded[FLAT_FB_DENSE_MAX_LINES][FGIR_MAX_LINE];
+                    int expanded_n = 0;
+                    if (flat_fb_dense_expand_line(dense_p, &fb_cat, expanded,
+                                                  FLAT_FB_DENSE_MAX_LINES, &expanded_n,
+                                                  path, line_no, err, err_size) != 0) {
+                        fclose(f);
+                        return -1;
+                    }
+                    for (dense_i = 0; dense_i < expanded_n; dense_i++) {
+                        if (dense_total >= FLAT_FB_DENSE_MAX_LINES) {
+                            snprintf(err, err_size, "%s:%d: too many dense instructions", path, line_no);
+                            fclose(f);
+                            return -1;
+                        }
+                        snprintf(dense_fallback[dense_total], FGIR_MAX_LINE, "%s", expanded[dense_i]);
+                        dense_src[dense_total] = dense_fallback[dense_total];
+                        dense_total++;
+                    }
                 }
-                for (dense_i = 0; dense_i < dense_n; dense_i++) {
-                    dense_src[dense_i] = dense_buf[dense_i];
+                    }
                 }
+                dense_n = dense_total;
             } else {
                 dense_n = 1;
                 dense_src[0] = p;

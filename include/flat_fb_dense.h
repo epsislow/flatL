@@ -101,6 +101,10 @@ int flat_fb_dense_parse_terminal_line(const char *line, FgirInstrKind *kinds, in
                                       int *kind_count, const char *path, int line_no,
                                       char *err, size_t err_size);
 
+int flat_fb_dense_split_packet(const char *line, char out_lines[][FGIR_MAX_LINE],
+                               int max_out, int *out_count, const char *path,
+                               int line_no, char *err, size_t err_size);
+
 int flat_fb_dense_expand_line(const char *line, const FlatFbDenseCatalog *cat, char out_lines[][FGIR_MAX_LINE],
                               int max_out, int *out_count, const char *path, int line_no, char *err,
                               size_t err_size);
