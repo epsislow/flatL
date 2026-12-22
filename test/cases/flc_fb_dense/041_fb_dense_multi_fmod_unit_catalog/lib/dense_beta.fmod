@@ -1,0 +1,13 @@
+mod('dense_beta')
+use "../../../../../blocks/executor.fl" as #fl_
+func:executor #fl_executor.global.scope
+export value
+
+@fb:pool
+  'dense-beta-catalog-ok'
+@fb:slots
+  r
+
+def value(x) -> r
+  &as s0 p0
+  return
