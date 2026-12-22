@@ -219,7 +219,7 @@ WASM_LDFLAGS = \
 
 STR_SRC = src/common/flat_str.c
 PORT_SRC = src/port/flat_port_posix.c
-FB_SRC = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c src/common/fb_v7_code.c
+FB_SRC = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c src/common/fb_v7_code.c src/common/fb_v7_values.c
 
 WASM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_math_mdim.c \
             src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c src/lib/mod_list_values_to.c \
