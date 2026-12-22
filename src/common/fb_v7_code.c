@@ -145,8 +145,38 @@ static int validate_v2_binding_lifecycle(const FlatFbV7Code *c) {
     return 0;
 }
 
+static int validate_cfg_v3(const FlatFbV7Code *c) {
+    uint32_t i, next_successor = 0;
+    if (!c || !c->block_cfg || (c->successor_count && !c->successors)) return -1;
+    for (i = 0; i < c->block_count; ++i) {
+        const FlatFbV7CodeBlock *b = &c->blocks[i];
+        const FlatFbV7CodeBlockCFG *g = &c->block_cfg[i];
+        uint32_t j;
+        uint32_t expected;
+        if (!b->instruction_count || g->reserved || g->first_successor != next_successor ||
+            g->successor_count > c->successor_count - next_successor) return -1;
+        switch (g->terminator) {
+        case FB7_CFG_TERM_FALLTHROUGH:
+        case FB7_CFG_TERM_JUMP: expected = 1; break;
+        case FB7_CFG_TERM_BRANCH: expected = 2; break;
+        case FB7_CFG_TERM_RETURN:
+        case FB7_CFG_TERM_HALT:
+        case FB7_CFG_TERM_UNREACHABLE: expected = 0; break;
+        default: return -1;
+        }
+        if (g->successor_count != expected) return -1;
+        for (j = 0; j < g->successor_count; ++j) {
+            uint32_t target = c->successors[next_successor + j];
+            if (target >= c->block_count) return -1;
+        }
+        next_successor += g->successor_count;
+    }
+    return next_successor == c->successor_count ? 0 : -1;
+}
+
 static int validate_model(const FlatFbV7Code *c, uint16_t version) {
     uint32_t i, next_instr = 0, next_operand = 0, next_value_id = 0;
+    uint16_t semantic_version = version == FLAT_FB_V7_CODE_VERSION_3 ? FLAT_FB_V7_CODE_VERSION_2 : version;
     if (!c || !c->blocks || !c->instructions || !c->block_count || !c->instruction_count ||
         c->block_count > UINT16_MAX || c->instruction_count > 1000000u ||
         c->operand_count > 4000000u || c->constant_count > 1000000u ||
@@ -161,12 +191,12 @@ static int validate_model(const FlatFbV7Code *c, uint16_t version) {
     for (i = 0; i < c->instruction_count; i++) {
         const FlatFbV7CodeInstruction *in = &c->instructions[i];
         uint32_t j;
-        if (!valid_opcode(in->opcode, version) || in->flags || in->reserved ||
+        if (!valid_opcode(in->opcode, semantic_version) || in->flags || in->reserved ||
             in->first_operand != next_operand || in->operand_count > c->operand_count - next_operand) return -1;
         for (j = 0; j < in->operand_count; j++) {
             const FlatFbV7CodeOperand *op = &c->operands[next_operand + j];
             if (!valid_operand(op->kind) || op->flags || op->reserved) return -1;
-            if (version == FLAT_FB_V7_CODE_VERSION &&
+            if (semantic_version == FLAT_FB_V7_CODE_VERSION &&
                 (op->kind == FB7_OPERAND_VALUE_ID || in->opcode >= FB7_OP_VALUE_DEF)) return -1;
             if ((op->kind == FB7_OPERAND_CONST || op->kind == FB7_OPERAND_NAME ||
                  op->kind == FB7_OPERAND_EXPR || op->kind == FB7_OPERAND_TAG) &&
@@ -179,7 +209,7 @@ static int validate_model(const FlatFbV7Code *c, uint16_t version) {
             if ((op->kind == FB7_OPERAND_NAME || op->kind == FB7_OPERAND_EXPR ||
                  op->kind == FB7_OPERAND_TAG) && c->constants[op->value].kind != FB7_CONST_UTF8) return -1;
         }
-        if (version == FLAT_FB_V7_CODE_VERSION_2) {
+        if (semantic_version == FLAT_FB_V7_CODE_VERSION_2) {
             const FlatFbV7CodeOperand *a = in->operand_count ? &c->operands[next_operand] : NULL;
             if (in->opcode == FB7_OP_VALUE_DEF) {
                 if (in->operand_count != 1 || a->kind != FB7_OPERAND_VALUE_ID ||
@@ -216,7 +246,7 @@ static int validate_model(const FlatFbV7Code *c, uint16_t version) {
         if (k->kind == FB7_CONST_BOOL && k->data[0] > 1) return -1;
         if (k->kind == FB7_CONST_UTF8 && !valid_utf8(k->data, k->length)) return -1;
     }
-    if (version == FLAT_FB_V7_CODE_VERSION_2 && validate_v2_binding_lifecycle(c) != 0) return -1;
+    if (semantic_version == FLAT_FB_V7_CODE_VERSION_2 && validate_v2_binding_lifecycle(c) != 0) return -1;
     return 0;
 }
 
@@ -362,8 +392,131 @@ int flat_fb_v7_parse_code_v2(const uint8_t *p, size_t len, FlatFbV7CodeView *out
     return parse_code_version(p, len, FLAT_FB_V7_CODE_VERSION_2, out);
 }
 
+static uint32_t code_v2_get32(const uint8_t *p) { return get32(p); }
+
+int flat_fb_v7_encode_code_v3(const FlatFbV7Code *c, uint8_t **out_data, size_t *out_len) {
+    uint8_t *v2 = NULL, *p = NULL;
+    size_t v2_len = 0;
+    uint32_t bc, ic, oc, cc, succ, i;
+    uint64_t blocks_off, instr_off, operands_off, constants_off, successors_off, data_off, total;
+    if (!out_data || !out_len) return -1;
+    *out_data = NULL; *out_len = 0;
+    if (validate_model(c, FLAT_FB_V7_CODE_VERSION_2) != 0 || validate_cfg_v3(c) != 0) return -1;
+    if (encode_code_version(c, FLAT_FB_V7_CODE_VERSION_2, &v2, &v2_len) != 0) return -1;
+    bc = c->block_count; ic = c->instruction_count; oc = c->operand_count; cc = c->constant_count; succ = c->successor_count;
+    blocks_off = FLAT_FB_V7_CODE_V3_HEADER_SIZE;
+    instr_off = blocks_off + (uint64_t)bc * FLAT_FB_V7_CODE_V3_BLOCK_SIZE;
+    operands_off = instr_off + (uint64_t)ic * FLAT_FB_V7_CODE_INSTR_SIZE;
+    constants_off = operands_off + (uint64_t)oc * FLAT_FB_V7_CODE_OPERAND_SIZE;
+    successors_off = constants_off + (uint64_t)cc * FLAT_FB_V7_CODE_CONST_SIZE;
+    data_off = successors_off + (uint64_t)succ * 4u;
+    total = data_off + (v2_len - (uint64_t)code_v2_get32(v2 + 40));
+    if (total > SIZE_MAX || total > UINT32_MAX) { free(v2); return -1; }
+    p = (uint8_t *)calloc(1, (size_t)total);
+    if (!p) { free(v2); return -1; }
+    memcpy(p, FLAT_FB_V7_CODE_MAGIC, 4);
+    put16(p + 4, FLAT_FB_V7_CODE_VERSION_3); put16(p + 6, FLAT_FB_V7_CODE_V3_HEADER_SIZE);
+    put32(p + 8, bc); put32(p + 12, ic); put32(p + 16, oc); put32(p + 20, cc);
+    put32(p + 24, (uint32_t)blocks_off); put32(p + 28, (uint32_t)instr_off);
+    put32(p + 32, (uint32_t)operands_off); put32(p + 36, (uint32_t)constants_off);
+    put32(p + 40, (uint32_t)data_off); put32(p + 44, succ);
+    put32(p + 48, (uint32_t)successors_off); put32(p + 52, 0);
+    for (i = 0; i < bc; ++i) {
+        uint8_t *r = p + (size_t)blocks_off + (size_t)i * FLAT_FB_V7_CODE_V3_BLOCK_SIZE;
+        const FlatFbV7CodeBlockCFG *g = &c->block_cfg[i];
+        put32(r, c->blocks[i].block_id); put32(r + 4, c->blocks[i].first_instruction);
+        put32(r + 8, c->blocks[i].instruction_count); put32(r + 12, c->blocks[i].flags);
+        put32(r + 16, g->first_successor); put16(r + 20, g->successor_count);
+        r[22] = g->terminator; r[23] = g->reserved;
+    }
+    /* The v2 encoder already serialized the remaining tables canonically. */
+    memcpy(p + (size_t)instr_off, v2 + get32(v2 + 28), (size_t)ic * FLAT_FB_V7_CODE_INSTR_SIZE);
+    memcpy(p + (size_t)operands_off, v2 + get32(v2 + 32), (size_t)oc * FLAT_FB_V7_CODE_OPERAND_SIZE);
+    memcpy(p + (size_t)constants_off, v2 + get32(v2 + 36), (size_t)cc * FLAT_FB_V7_CODE_CONST_SIZE);
+    for (i = 0; i < cc; ++i) {
+        uint8_t *r = p + (size_t)constants_off + (size_t)i * FLAT_FB_V7_CODE_CONST_SIZE;
+        uint32_t old_off = get32(r + 4);
+        uint32_t n = get32(r + 8);
+        put32(r + 4, (uint32_t)(data_off + (old_off - get32(v2 + 40))));
+        (void)n;
+    }
+    for (i = 0; i < succ; ++i) put32(p + (size_t)successors_off + (size_t)i * 4u, c->successors[i]);
+    memcpy(p + (size_t)data_off, v2 + get32(v2 + 40), v2_len - get32(v2 + 40));
+    free(v2);
+    *out_data = p; *out_len = (size_t)total;
+    return 0;
+}
+
+int flat_fb_v7_parse_code_v3(const uint8_t *p, size_t len, FlatFbV7CodeView *out) {
+    uint32_t bc, ic, oc, cc, succ, bo, io, oo, co, data_off, so, i;
+    uint64_t expected, cursor;
+    FlatFbV7CodeView v;
+    if (!out) return -1;
+    memset(out, 0, sizeof(*out)); memset(&v, 0, sizeof(v));
+    if (!p || len < FLAT_FB_V7_CODE_V3_HEADER_SIZE || memcmp(p, FLAT_FB_V7_CODE_MAGIC, 4) != 0 ||
+        get16(p + 4) != FLAT_FB_V7_CODE_VERSION_3 || get16(p + 6) != FLAT_FB_V7_CODE_V3_HEADER_SIZE ||
+        get32(p + 52) != 0) return -1;
+    bc = get32(p + 8); ic = get32(p + 12); oc = get32(p + 16); cc = get32(p + 20);
+    bo = get32(p + 24); io = get32(p + 28); oo = get32(p + 32); co = get32(p + 36);
+    data_off = get32(p + 40); succ = get32(p + 44); so = get32(p + 48);
+    if (!bc || !ic || bc > UINT16_MAX || ic > 1000000u || oc > 4000000u || cc > 1000000u ||
+        succ > 4000000u || bo != FLAT_FB_V7_CODE_V3_HEADER_SIZE) return -1;
+    expected = (uint64_t)bo + (uint64_t)bc * FLAT_FB_V7_CODE_V3_BLOCK_SIZE;
+    if (expected != io) return -1;
+    expected += (uint64_t)ic * FLAT_FB_V7_CODE_INSTR_SIZE; if (expected != oo) return -1;
+    expected += (uint64_t)oc * FLAT_FB_V7_CODE_OPERAND_SIZE; if (expected != co) return -1;
+    expected += (uint64_t)cc * FLAT_FB_V7_CODE_CONST_SIZE; if (expected != so) return -1;
+    expected += (uint64_t)succ * 4u; if (expected != data_off || data_off > len) return -1;
+    v.owned_blocks = (FlatFbV7CodeBlock *)calloc(bc, sizeof(*v.owned_blocks));
+    v.owned_instructions = (FlatFbV7CodeInstruction *)calloc(ic, sizeof(*v.owned_instructions));
+    if (oc) v.owned_operands = (FlatFbV7CodeOperand *)calloc(oc, sizeof(*v.owned_operands));
+    if (cc) v.owned_constants = (FlatFbV7CodeConstant *)calloc(cc, sizeof(*v.owned_constants));
+    v.owned_block_cfg = (FlatFbV7CodeBlockCFG *)calloc(bc, sizeof(*v.owned_block_cfg));
+    if (succ) v.owned_successors = (uint32_t *)calloc(succ, sizeof(*v.owned_successors));
+    if (!v.owned_blocks || !v.owned_instructions || (oc && !v.owned_operands) ||
+        (cc && !v.owned_constants) || !v.owned_block_cfg || (succ && !v.owned_successors)) goto fail;
+    for (i = 0; i < bc; ++i) {
+        const uint8_t *r = p + bo + (size_t)i * FLAT_FB_V7_CODE_V3_BLOCK_SIZE;
+        FlatFbV7CodeBlockCFG *g = &v.owned_block_cfg[i];
+        v.owned_blocks[i].block_id = get32(r); v.owned_blocks[i].first_instruction = get32(r + 4);
+        v.owned_blocks[i].instruction_count = get32(r + 8); v.owned_blocks[i].flags = get32(r + 12);
+        g->first_successor = get32(r + 16); g->successor_count = get16(r + 20); g->terminator = r[22]; g->reserved = r[23];
+    }
+    for (i = 0; i < ic; ++i) {
+        const uint8_t *r = p + io + (size_t)i * FLAT_FB_V7_CODE_INSTR_SIZE;
+        v.owned_instructions[i].opcode = get16(r); v.owned_instructions[i].flags = get16(r + 2);
+        v.owned_instructions[i].first_operand = get32(r + 4); v.owned_instructions[i].operand_count = get16(r + 8);
+        v.owned_instructions[i].reserved = get16(r + 10); v.owned_instructions[i].source_line = get32(r + 12);
+    }
+    for (i = 0; i < oc; ++i) {
+        const uint8_t *r = p + oo + (size_t)i * FLAT_FB_V7_CODE_OPERAND_SIZE;
+        v.owned_operands[i].kind = r[0]; v.owned_operands[i].flags = r[1]; v.owned_operands[i].reserved = get16(r + 2);
+        v.owned_operands[i].value = get64(r + 4); v.owned_operands[i].aux = get32(r + 12);
+    }
+    for (i = 0; i < succ; ++i) v.owned_successors[i] = get32(p + so + (size_t)i * 4u);
+    cursor = data_off;
+    for (i = 0; i < cc; ++i) {
+        const uint8_t *r = p + co + (size_t)i * FLAT_FB_V7_CODE_CONST_SIZE;
+        uint32_t off = get32(r + 4), n = get32(r + 8);
+        v.owned_constants[i].kind = r[0]; v.owned_constants[i].flags = r[1];
+        v.owned_constants[i].reserved = get16(r + 2); v.owned_constants[i].length = n;
+        if (get32(r + 12) || (uint64_t)off != cursor || (uint64_t)off + n > len) goto fail;
+        v.owned_constants[i].data = p + off; cursor += n;
+    }
+    if (cursor != len) goto fail;
+    v.code.block_count = bc; v.code.instruction_count = ic; v.code.operand_count = oc; v.code.constant_count = cc;
+    v.code.blocks = v.owned_blocks; v.code.instructions = v.owned_instructions;
+    v.code.operands = v.owned_operands; v.code.constants = v.owned_constants;
+    v.code.successor_count = succ; v.code.block_cfg = v.owned_block_cfg; v.code.successors = v.owned_successors;
+    if (validate_model(&v.code, FLAT_FB_V7_CODE_VERSION_2) != 0 || validate_cfg_v3(&v.code) != 0) goto fail;
+    *out = v; return 0;
+fail:
+    flat_fb_v7_free_code(&v); return -1;
+}
+
 void flat_fb_v7_free_code(FlatFbV7CodeView *v) {
     if (!v) return;
     free(v->owned_blocks); free(v->owned_instructions); free(v->owned_operands); free(v->owned_constants);
+    free(v->owned_block_cfg); free(v->owned_successors);
     memset(v, 0, sizeof(*v));
 }

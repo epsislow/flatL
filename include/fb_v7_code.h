@@ -7,6 +7,9 @@
 #define FLAT_FB_V7_CODE_MAGIC "C7OD"
 #define FLAT_FB_V7_CODE_VERSION 1u
 #define FLAT_FB_V7_CODE_VERSION_2 2u
+#define FLAT_FB_V7_CODE_VERSION_3 3u
+#define FLAT_FB_V7_CODE_V3_HEADER_SIZE 56u
+#define FLAT_FB_V7_CODE_V3_BLOCK_SIZE 24u
 #define FLAT_FB_V7_CODE_HEADER_SIZE 48u
 #define FLAT_FB_V7_CODE_BLOCK_SIZE 16u
 #define FLAT_FB_V7_CODE_INSTR_SIZE 16u
@@ -82,6 +85,22 @@ typedef struct {
     uint32_t length;
 } FlatFbV7CodeConstant;
 
+typedef enum {
+    FB7_CFG_TERM_FALLTHROUGH = 1, /* exactly one successor */
+    FB7_CFG_TERM_JUMP = 2,        /* exactly one successor */
+    FB7_CFG_TERM_BRANCH = 3,     /* exactly two successors, in true/false order */
+    FB7_CFG_TERM_RETURN = 4,     /* no successors */
+    FB7_CFG_TERM_HALT = 5,        /* no successors */
+    FB7_CFG_TERM_UNREACHABLE = 6 /* no successors */
+} FlatFbV7CfgTerminator;
+
+typedef struct {
+    uint32_t first_successor;
+    uint16_t successor_count;
+    uint8_t terminator;
+    uint8_t reserved;
+} FlatFbV7CodeBlockCFG;
+
 typedef struct {
     uint32_t block_count;
     uint32_t instruction_count;
@@ -91,6 +110,10 @@ typedef struct {
     const FlatFbV7CodeInstruction *instructions;
     const FlatFbV7CodeOperand *operands;
     const FlatFbV7CodeConstant *constants;
+    /* Present only in CODE v3; one CFG record per block. */
+    uint32_t successor_count;
+    const FlatFbV7CodeBlockCFG *block_cfg;
+    const uint32_t *successors;
 } FlatFbV7Code;
 
 typedef struct {
@@ -99,6 +122,8 @@ typedef struct {
     FlatFbV7CodeInstruction *owned_instructions;
     FlatFbV7CodeOperand *owned_operands;
     FlatFbV7CodeConstant *owned_constants;
+    FlatFbV7CodeBlockCFG *owned_block_cfg;
+    uint32_t *owned_successors;
 } FlatFbV7CodeView;
 
 /* Encode to a newly allocated CODE payload. Caller frees *out_data with free(). */
@@ -110,5 +135,8 @@ void flat_fb_v7_free_code(FlatFbV7CodeView *code);
 /* CODE v2 preserves the v1 record layout and adds explicit VALUE_ID semantics. */
 int flat_fb_v7_encode_code_v2(const FlatFbV7Code *code, uint8_t **out_data, size_t *out_len);
 int flat_fb_v7_parse_code_v2(const uint8_t *data, size_t len, FlatFbV7CodeView *out);
+/* CODE v3 adds explicit block terminators and ordered CFG successor lists. */
+int flat_fb_v7_encode_code_v3(const FlatFbV7Code *code, uint8_t **out_data, size_t *out_len);
+int flat_fb_v7_parse_code_v3(const uint8_t *data, size_t len, FlatFbV7CodeView *out);
 
 #endif

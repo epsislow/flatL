@@ -703,7 +703,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-container
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-code-v3 test-fb7-container
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -729,7 +729,12 @@ test-fb7-code-v2: $(BINDIR)/test_fb7_code_v2$(EXEEXT)
 	@./$(BINDIR)/test_fb7_code_v2$(EXEEXT)
 	@$(call step_end)
 
-test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2
+test-fb7-code-v3: $(BINDIR)/test_fb7_code_v3$(EXEEXT)
+	@$(call step_begin,test-fb7-code-v3)
+	@./$(BINDIR)/test_fb7_code_v3$(EXEEXT)
+	@$(call step_end)
+
+test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-code-v3
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)
@@ -3509,3 +3514,6 @@ test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + session ownership + admin close-all)
 	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call done_msg,test-dbmar-bridge-live)
+
+$(BINDIR)/test_fb7_code_v3$(EXEEXT): test/fb7/code_cfg_v3_smoke.c src/common/fb_v7_code.c | $(BINDIR)
+	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/code_cfg_v3_smoke.c src/common/fb_v7_code.c $(LDFLAGS)
