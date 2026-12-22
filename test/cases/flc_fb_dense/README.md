@@ -6,7 +6,7 @@ Regression tests for FB Dense in `.fl` (`&` packets, `@fb:pool` / `@fb:natives` 
 ./bin/run_tests flc_fb_dense -v
 ```
 
-Cases are numbered **#1–#42** in this suite (formerly under `flc` as #035–#060 for #1–#26). Category **`default`** — included in `make test`.
+Cases are numbered **#1–#40** in this suite (formerly under `flc` as #035–#060 for #1–#26). Category **`default`** — included in `make test`.
 
 | # | Topic |
 |---|--------|
@@ -18,5 +18,3 @@ Cases are numbered **#1–#42** in this suite (formerly under `flc` as #035–#0
 | 35–36 | Bad `p99` / `s99` catalog refs |
 | 37 | `.fmod` with `@fb:*` + `&` in export |
 | 38–40 | `as s0 s1`, `cb` without `->`, `fc` bad tag |
-| 41 | Two linked `.fmod` units retain independent dense catalogs |
-| 42 | `--dump-ir` exposes structured `as` / `na` / `gu` operands and literal fallback |

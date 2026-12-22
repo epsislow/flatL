@@ -24,7 +24,7 @@
 #define FGIR_SCHEMA_FIELD_MAX 128
 #define FGIR_SCHEMA_TYPE_SPEC_MAX 63
 #define FGIR_OBJ_KEY_MAX 127
-#define FGIR_DENSE_MAX_OPERANDS 8
+#define FGIR_DENSE_MAX_OPERANDS (1 + FGIR_MAX_FUNC_PARAMS + FGIR_MAX_FUNC_RETURNS)
 #define FGIR_DENSE_MAX_UNITS 33 /* main source plus up to FGIR_MAX_NATIVE_UNITS modules */
 #define FGIR_DENSE_MAX_ENTRY_LEN FGIR_MAX_LINE
 
@@ -117,8 +117,11 @@ typedef struct {
     /* Set only for Model-B dense instructions. Indices are scoped by the owning block's unit. */
     FgirDenseOp dense_op;
     uint8_t dense_operand_count;
+    /* FC partitions the operand vector as [DEF, args..., results...]. */
+    uint8_t dense_arg_count;
+    uint8_t dense_result_count;
     FgirDenseOperand dense_operands[FGIR_DENSE_MAX_OPERANDS];
-    /* Optional destination of a dense native call (`na ... -> sN`). */
+    /* Optional result binding for dense `na` and `cb` instructions. */
     uint8_t dense_has_bind;
     FgirDenseOperand dense_bind;
     /* Comparison token for dense GU (`==`, `!=`, `<`, `>`, `<=`, `>=`). */

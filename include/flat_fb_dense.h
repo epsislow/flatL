@@ -30,9 +30,9 @@ typedef struct {
 
 void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat);
 
-/* Populate Model-B operands for one already-validated dense `as`, `na`, or `gu` instruction.
- * Returns 1 when the instruction is fully representable, 0 when a legacy literal operand
- * prevents structural representation, and -1 on invalid input. */
+/* Populate Model-B operands for an already-parsed dense instruction.
+ * Returns 1 when fully represented, 0 when a legacy expression/literal requires the text path,
+ * and -1 on invalid input. */
 int flat_fb_dense_populate_structured(const char *line, const FlatFbDenseCatalog *cat,
                                       FgirInstr *instr, const char *path, int line_no,
                                       char *err, size_t err_size);

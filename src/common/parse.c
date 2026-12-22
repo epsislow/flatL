@@ -1809,6 +1809,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                 if (func_call_rc > 0) {
                     for (dense_i = 0; dense_i < dense_n; dense_i++) {
                         FgirInstr *dst = NULL;
+                        if (flat_fb_dense_populate_structured_packet(
+                                dense_p, &fb_cat, &dense_func_calls[dense_i], 1,
+                                path, line_no, err, err_size) != 0) {
+                            fclose(f);
+                            return -1;
+                        }
                         if (fgir_block_push_instr(&out->blocks[cur], dense_func_calls[dense_i].text,
                                                   FGIR_FUNC_CALL, FGIR_LINE_MOD_NONE,
                                                   NULL, 0, &dst) != 0 || !dst) {
@@ -1939,6 +1945,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                             parse_call_block_extras(call_ins);
+                            if (flat_fb_dense_populate_structured_packet(
+                                    dense_p, &fb_cat, call_ins, 1,
+                                    path, line_no, err, err_size) != 0) {
+                                fclose(f);
+                                return -1;
+                            }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
@@ -2009,12 +2021,19 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     }
                     if (panic_rc > 0) {
                         for (dense_i = 0; dense_i < dense_n; dense_i++) {
+                            FgirInstr *panic_ins = NULL;
                             if (fgir_block_push_instr(&out->blocks[cur], dense_buf[dense_i],
                                                       panic_kinds[dense_i], FGIR_LINE_MOD_NONE,
-                                                      NULL, 0, NULL) != 0) {
+                                                      NULL, 0, &panic_ins) != 0) {
                                 snprintf(err, err_size,
                                          "%s:%d: unable to append dense panic instruction",
                                          path, line_no);
+                                fclose(f);
+                                return -1;
+                            }
+                            if (flat_fb_dense_populate_structured_packet(
+                                    dense_p, &fb_cat, panic_ins, 1,
+                                    path, line_no, err, err_size) != 0) {
                                 fclose(f);
                                 return -1;
                             }
@@ -2053,6 +2072,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 parse_for_extras(loop_ins);
                             else
                                 parse_loop_keyword_extras(loop_ins);
+                            if (flat_fb_dense_populate_structured_packet(
+                                    dense_p, &fb_cat, loop_ins, 1,
+                                    path, line_no, err, err_size) != 0) {
+                                fclose(f);
+                                return -1;
+                            }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
@@ -2080,6 +2105,12 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                             parse_call_extras(jump_ins);
+                            if (flat_fb_dense_populate_structured_packet(
+                                    dense_p, &fb_cat, jump_ins, 1,
+                                    path, line_no, err, err_size) != 0) {
+                                fclose(f);
+                                return -1;
+                            }
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
