@@ -642,3 +642,32 @@ expansion succeeds but no direct parser matched — indicating a matrix gap in
 `flat_fb_dense_expand_line()` remains for equivalence tooling; direct parsers may
 still call `expand_segment()` to fill canonical `text` until v1b structural IR is
 complete. Full `flc` regression including `059`. No T0 or VM change.
+
+
+## FGD37 — arhitectura FGIR / FB vNext (decizie aprobată)
+
+FGD37 închide fork-ul de reprezentare: se alege **B — cataloage și operanzi
+structurați generici**, nu câmpuri dedicate per opcode în `FgirInstr`.
+
+Deciziile arhitecturale sunt documentate integral în
+[64_FGD37_V1B_COMPILE_REPRESENTATION_FORK.md](64_FGD37_V1B_COMPILE_REPRESENTATION_FORK.md).
+Punctele normative:
+
+- FGIR folosește `op2` și operanzi generici tipizați, cu cataloage scoped per
+  unitate `.fl` / `.fmod`; `text` nu este sursă obligatorie pentru compile.
+- FB vNext folosește identități imuabile `VALUE_ID`; reasignarea actualizează
+  legătura numelui la o valoare nouă, fără suprascrierea valorii vechi.
+- KPOOL păstrează subtipurile numerice exacte (`sX`, `uX`, `f32`, `f64` și
+  celelalte constante FlatL). Conversiile și comparațiile rămân implementate
+  central în runtime.
+- Definițiile `<schema>` sunt păstrate complet în secțiunea conceptuală
+  `SCHEMAS`, inclusiv câmpuri, liste, obiecte imbricate, referințe recursive
+  și constrângerile gramaticii reale. Inventarul descriptorilor se face din
+  parser, validator și suita `types` înainte de fixarea layout-ului binar.
+- Schemele sunt contracte statice; obiectele, listele, matricile/vectorii,
+  validarea, COW, reference counting și shape metadata rămân responsabilitatea
+  `flvm`. FB nu introduce un sistem paralel `VECTOR` / `MATRIX`.
+- FB v6 rămâne funcțional în paralel până la validarea completă a vNext.
+
+FGD37 este etapă de arhitectură și planificare; nu modifică parserul, FGIR
+executabil, formatul FB v6 sau VM-ul. Implementarea începe cu FGD38.

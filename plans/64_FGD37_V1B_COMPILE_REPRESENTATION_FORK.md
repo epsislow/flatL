@@ -1,179 +1,227 @@
-# FGD37 — v1b / „faza 3”: reprezentare FGIR fără `text` la compile
+# FGD37 — decizia arhitecturală pentru FGIR și FB vNext
 
-**Status:** decizie deschisă (ian 2026)  
-**Context conversație:** după închiderea podului expand→FGIR în `parse.c` (FGD35), dense acceptat merge pe **parsere directe**; `compile.c` încă re-parsează `FgirInstr.text` pentru `ASSIGN` / `IO` / `GUARD` etc.  
-**Premisă explicită:** nu există utilizatori fb_dense în producție; **nu** ne angajăm la compatibilitate înapoi pentru reprezentarea FGIR dense.
+**Status:** decizie arhitecturală aprobată; documentație/plan, fără modificări executabile.  
+**Bază:** arhiva FlatL furnizată la 2026-12-22.  
+**Scop:** închiderea fork-ului A/B pentru reprezentarea FGIR și stabilirea limitelor dintre compilator, formatul `.fb` și runtime-ul `flvm`.
 
-**Legături:** matrice parse [63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md](63_FGD31_DENSE_DIRECT_FGIR_FALLBACK_AUDIT.md) · apeluri / lower [62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md](62_FGD26_FUNCTION_CALL_DIRECT_FGIR_DESIGN.md) · roadmap [60_FB_DENSE_FL_OPCODE_SECTIONS.md](60_FB_DENSE_FL_OPCODE_SECTIONS.md)
+## Decizia principală
 
----
+Se alege **direcția B: FGIR cu cataloage și operanzi structurați**, nu câmpuri dedicate per opcode.
 
-## Ce e deja închis (nu redeschidem aici)
+Principiul de separare este:
 
-| Subiect | Stare |
-|---------|--------|
-| `expand_line` → `classify` → FGIR în `parse.c` | **Eliminat** (FGD35) |
-| Segment `&` fără parser direct | Eroare (eventual mesaj ajutat de `expand_line`, **fără** emit FGIR) |
-| `expand_segment` / `dense_emit_direct_op2` pe calea parse | Parsere directe; `dense_emit_direct_op2` produce încă **linie canonică în `text[]`** |
-| Teste milestone v1 | `flc_fb_dense` #1–#40; equiv anchor **#27** (`cmp -s` + run); fmod **#37** |
+- **Parser/FGIR:** păstrează structura instrucțiunilor și referințele compacte la operanzi.
+- **`.fb` vNext:** codifică programul, constantele, referințele și definițiile statice necesare execuției.
+- **`flvm`:** rămâne autoritatea pentru semantica valorilor și toate operațiile dinamice: construire, validare, ownership, COW, reference counting și shape metadata.
 
-**Invariant de regresie** pentru orice variantă v1b: aceeași emisie **T0** (și run) unde testele cer — în special **#27**.
+FB trebuie să ajute runtime-ul, nu să reproducă în formatul binar subsisteme de semantică deja implementate în FlatL.
 
----
+## 1. FGIR: cataloage și operanzi structurați
 
-## Problema de rezolvat la faza 3
+FGIR va avea o reprezentare compactă comună, cu:
 
-```text
-Azi:  &as s0 p0  →  parser direct  →  FGIR_ASSIGN + text="tag = '…'"
-                                    →  compile: flat_assign_split_line(text)  →  .fb T0
+- `op2` / familia instrucțiunii;
+- operanzi tipizați generic (`SLOT`, `POOL`, `NATIVE`, `DEF`, `LABEL` și alte categorii necesare);
+- indici stabili în cataloagele unității sursă;
+- metadata semantică existentă pentru linking și lowering, acolo unde este necesară.
 
-Țintă: compile nu mai depinde de text pentru instrucțiuni din dense;
-       text (sau echivalent lizibil) rămâne doar pentru --dump-ir / debug.
-```
+Nu adăugăm câmpuri `char[]` separate pentru fiecare opcode. Nu folosim `FgirInstr.text` ca intrare obligatorie în compile pentru instrucțiunile dense. Textul poate rămâne temporar pentru diagnostic/dump, dar nu este sursa de adevăr a compile path-ului structural.
 
-Liniile FlatL **clasice** (fără `&`) pot rămâne pe `text[]` pe termen scurt sau migra ulterior — decizia de mai jos vizează în principal **porțiunea dense**.
+Cataloagele trebuie să aibă scope explicit per unitate de compilare (`.fl` / `.fmod`). Linkerul nu trebuie să presupună că indexul `s0`, `p0` sau `d0` din două unități înseamnă aceeași entitate. Rezolvarea și relocarea referințelor între unități se fac prin mecanisme explicite.
 
-**Precedent existent:** bucle (`fe`/`wh`/`fo`), `ca`/`cb` (`call_target`), `fc` (`func_*`) folosesc deja câmpuri structurate la compile; `as`/`na`/`gu` nu.
+## 2. Modelul valorilor: ID-uri imuabile și legături de nume
 
----
+Modelul de bytecode urmărit este bazat pe valori identificate prin ID-uri, nu pe sloturi care suprascriu valoarea anterioară.
 
-## Două direcții (fork — una va fi aleasă)
-
-### Opțiunea A — câmpuri structurate pe `FgirInstr` (per familie opcode)
-
-**Idee:** extinde `FgirInstr` cu câmpuri dedicate (`assign_lhs`, `assign_rhs`, `guard_op`, `native_argc`, …) + flag (`fgir_operand_structured` sau similar).
-
-| Parsare dense | `text` |
-|---------------|--------|
-| Umple câmpurile; **`text` gol** | |
-| Compile | Ramură per `kind` care citește câmpurile; emit T0 ca azi |
-| `--dump-ir` | `flat_fgir_format_line(ins)` sintetizează linie FlatL din câmpuri |
-
-**Pro**
-
-- Incremental: primul PR poate fi doar `&as` (FGIR_ASSIGN).
-- Minimă schimbare conceptuală față de `kind` + extras deja folosite la loops/calls.
-- Nu obligă imediat un model de „catalog FGIR” la link.
-
-**Contra**
-
-- `FgirInstr` crește pe axe noi la fiecare op2 / extensie gramatică.
-- Duplicare conceptuală față de vocabularul `@fb:*` + `pN`/`sN`/`nN` din sursă.
-- Calea spre `.fb` cu payload indexat (v2) tot cere un pas de „traducere” din câmpuri disparate.
-
----
-
-### Opțiunea B — FGIR ca fb_dense: cataloage + op2 + operanzi indexați
-
-**Idee:** la nivel de `FgirProgram` (sau per **unitate** sursă: main, `.fmod`) tabele ca `@fb:pool`, `@fb:slots`, `@fb:natives`, `@fb:defs`; instrucțiunea dense e **op2 + operanzi** (`SLOT 0`, `POOL 1`, …), nu o linie FlatL rescrisă.
+- O instrucțiune care produce o valoare nouă alocă un `VALUE_ID`.
+- Numele FlatL (`i`, `a`, `result` etc.) are o legătură curentă către un `VALUE_ID`.
+- Reasignarea mută legătura numelui la noua valoare; nu modifică valoarea veche în loc.
+- O valoare veche poate fi eliberată când nu mai există referințe către ea, conform regulilor runtime.
+- Aliasurile și referințele partajate trebuie să păstreze semantica actuală de ownership/reference counting/COW.
 
 Exemplu conceptual:
 
 ```text
-FgirDenseCatalog (per unitate)
-  pool[], slots[], natives[], defs[]
+i = 0
+math.calc('i+1') -> i
+math.calc('i+1') -> i
 
-FgirInstr (variantă dense)
-  kind = FGIR_DENSE sau flag dense + op2 enum
-  op2 = AS | NA | GU | FC | …
-  operands[] = { tag, index } × N
-  text[] = gol la compile; dump reconstituie „&as s0 p0” sau linie FlatL
+VALUE_CONST       v0, k0
+BIND_NAME         name_i, v0
+CALL_NATIVE       v1, math.calc, expr(i)
+BIND_NAME         name_i, v1
+CALL_NATIVE       v2, math.calc, expr(i)
+BIND_NAME         name_i, v2
 ```
 
-| Compile | Rezolvă indici → nume/literale din catalog → payload T0 (ca azi) sau direct T1 (viitor) |
-| `--dump-ir` | Listează cataloage + mnemonic / segment `&…` |
+`v0`, `v1` și `v2` sunt identități distincte. `BIND_NAME` actualizează legătura curentă; nu suprascrie valoarea identificată de slotul vechi.
 
-**Pro**
+Acesta este modelul țintă pentru FB vNext. Nu se afirmă că FB v6 sau structurile sale actuale de variabile funcționează deja astfel.
 
-- Un singur vocabular sursă ↔ FGIR ↔ (viitor) bytecode dens.
-- Instrucțiune mică; nu explodează `FgirInstr` cu zeci de `char[]` per opcode.
-- Apropie **.fb** de fb_dense când emitterul T1 scrie indici în loc de stringuri.
+## 3. Constant pool: tipuri numerice exacte, nu semantică numerică duplicată
 
-**Contra**
+KPOOL va păstra reprezentarea exactă a constantelor, inclusiv subtipul numeric FlatL:
 
-- Model de **scope / link**: cataloage per fișier vs merge la link; `.fmod` + apel `m.bump` trebuie regândite explicit.
-- Migrare mai largă: loops/panic/`fc` pot rămâne hibride o perioadă (text + extras vs op2).
-- Mai mult design upfront înainte de primul PR.
+- `sX` — integer semnat;
+- `uX` — integer unsigned;
+- `f32`;
+- `f64`;
+- celelalte categorii de constante FlatL necesare, inclusiv text și valorile speciale `o`, `b`, `l`, conform inventarului real al limbajului.
 
----
+Nu convertim toate numerele la `double`. Codificarea trebuie să păstreze biții/valoarea și tipul sursă astfel încât `sX` și `uX` să nu fie confundate.
 
-### Opțiunea hibridă (menționată, nealesă)
+Regulile de conversie și comparație rămân în implementarea numerică centrală folosită de `flvm`:
 
-1. **A** pentru primul livrabilitate (`as` → compile fără text).  
-2. **Refactor spre B** când se atacă `na`/`gu`/T1 — risc de muncă dublă dacă B e ținta finală clară.
+- conversiile numerice sunt acceptate numai când valoarea este păstrată exact;
+- conversiile care pierd precizie sau domeniul produc eroarea FlatL corespunzătoare;
+- comparațiile între signed/unsigned și floating-point nu trebuie să treacă printr-un `double` intermediar dacă acesta pierde exactitatea.
 
-Utilă doar dacă vrem feedback rapid; **de evitat** dacă echipa e de acord că B e direcția strategică.
+KPOOL codifică datele; nu implementează regulile de conversie.
 
----
+## 4. Scheme: catalog complet de contracte recursive în FB
 
-## `--dump-ir` și debug (ambele opțiuni)
+Definițiile `<schema>` trebuie să existe în imaginea `.fb` atunci când programul le folosește. Runtime-ul trebuie să le poată rezolva după nume sau printr-un ID intern, inclusiv când un contract este referit din altă schemă.
 
-Principiu comun:
+Secțiunea conceptuală `SCHEMAS` păstrează **definițiile complete**, nu doar numele schemelor sau un hash. Ea trebuie să poată reprezenta recursiv toate formele acceptate de FlatL, inclusiv:
 
-- **Compile:** nu citește `text` pentru dense marcat.
-- **Dump:** un helper central (`flat_fgir_format_line` sau dump catalog + op2) produce ieșire lizibilă.
-- Opțional: păstrare `dense_segment[]` (segmentul sursă `&as s0 p0`) **doar** pentru debug, fără rol în compile.
+- câmpuri scalare cu tipurile exacte FlatL;
+- câmpuri de tip obiect care referă altă schemă;
+- liste de scalari;
+- liste de obiecte;
+- liste imbricate și combinații ale acestora;
+- matrici/vectori atunci când sunt exprimați prin contractele de tip FlatL;
+- constrângerile și opțiunile suplimentare ale gramaticii reale `<schema>`.
 
-Fără compat: dump-ul poate afișa preferențial forma dense (`&…` + tabele) în loc de linie FlatL sintetică.
+Exemplu schematic, ilustrativ:
 
----
+```text
+SCHEMAS
+  schema_0:
+    name = "product"
+    fields:
+      id      : U64
+      name    : T64
+      price   : F64
+      stock   : OBJECT(schema_1)
 
-## Relația cu `.fb` / v2 (T1)
+  schema_1:
+    name = "stock"
+    fields:
+      location : T32
+      quantity : U16
+      history  : LIST(F64)
 
-| Strat | Opțiunea A | Opțiunea B |
-|-------|----------|------------|
-| T0 imediat | Câmpuri → rezolvare la string în payload (ca azi) | Indici FGIR → rezolvare la string în payload (ca azi) |
-| T1 viitor | Trebuie mapat din câmpuri la opcodes indexate | Emitter natural: aceiași operanzi în bytecode |
+  schema_2:
+    name = "warehouse"
+    fields:
+      products  : LIST(OBJECT(schema_0))
+      matrix    : LIST(LIST(F64))
+      locations : LIST(OBJECT(schema_3))
 
-**Apropiere de fb_dense în fișierul `.fb`** = ales în **v2 emitter**, nu automat din A sau B; **B** minimizează duplicarea pe drum.
+  schema_3:
+    name = "location"
+    fields:
+      code        : T16
+      coordinates : LIST(F64)
+```
 
----
+Acest exemplu nu fixează încă sintaxa binară sau toate tipurile descriptorilor. Inventarul final trebuie derivat din parserul `<schema>`, implementarea validatorului și testele `test/cases/types/`.
 
-## Întrebări deschise (pentru decizie)
+### Separarea contractului de valoarea efectivă
 
-1. **Ținta strategică:** incremental A sau pivot direct B?  
-2. **Catalog FGIR:** un catalog per fișier sursă suficient (main + fiecare `.fmod` separat)?  
-3. **Linii text pure:** rămân indefinit pe `text[]` sau tot catalog (ex. pool global program)?  
-4. **`fc` / lower VM:** unificăm pe op2 dense sau păstrăm `func_*` + închidem gap-ul `ins->text`?  
-5. **Primul PR:** doar `as` + #27, sau scaffold B (catalog + un op2)?  
-6. **Teste dump-ir:** stdout exact vs extras structurate — ce preferăm după schimbare?
+- Definiția schemei și descriptorii săi sunt **statici** și se păstrează în `.fb`.
+- Obiectele și listele construite conform schemei sunt **valori dinamice** create de `flvm`.
+- Referințele între scheme sunt metadata de contract, nu copii ale obiectelor.
+- Modificările ulterioare ale obiectelor/listelor sunt validate de runtime conform contractului.
+- Nu serializăm în schemă dimensiunile efective ale unei liste sau matrici, decât dacă limbajul declară explicit o astfel de constrângere.
 
----
+## 5. Liste, vectori și matrici: responsabilitatea runtime-ului
 
-## Criterii de alegere (checklist)
+FB nu va introduce tipuri runtime paralele precum `VECTOR`, `MATRIX` sau `RECT_MATRIX` doar pentru a reproduce shape metadata existentă.
 
-| Criteriu | A | B |
-|----------|---|---|
-| Timp până la primul green `compile` fără text | Mai scurt | Mai lung |
-| Cost total până la T1 / `.fb` dens | Mai mare (refactor) | Mai mic |
-| Uniformitate cu `@fb:*` în sursă | Medie | Mare |
-| Risc regresie link fmod | Mai mic | De analizat |
-| Mărime `FgirInstr` pe termen lung | Crește | Stabilă (operanzi mici) |
+FB codifică instrucțiunile, constantele și contractele necesare. `flvm`:
 
----
+- construiește listele și listele imbricate;
+- validează elementele și contractele;
+- determină/actualizează rectangularitatea, rangul și dimensiunile efective;
+- gestionează metadata shape atașată valorilor listă;
+- păstrează comportamentul la operațiile de listă și la copy-on-write.
 
-## Pași implementare (indiferent de fork — de reordonat după decizie)
+`LIST(LIST(F64))` descrie structura contractului, dar nu implică automat că fiecare valoare este rectangulară. Shape-ul efectiv este stabilit de runtime, conform semanticii FlatL existente.
 
-1. Specificare în `include/fgir.h` (A sau B).  
-2. Parsere dense: nu mai popula `text` pentru op2 aleși.  
-3. `compile.c` + scan variabile (`varset`) + `native_use` validate: cale dense.  
-4. `flat_fgir_dump` / format line.  
-5. `flat_func_lower` pentru `fc` fără re-parse text compact.  
-6. Teste: #27 obligatoriu; extindere opțională #41+.
+## 6. Obiective de format FB vNext
 
----
+Secțiunile de mai jos sunt nume conceptuale; layout-ul binar, tag-urile și ordinea exactă se stabilesc în etapa de specificație:
 
-## Istoric notițe (rezumat discuție)
+```text
+HEADER
+SECTION_DIRECTORY
 
-- **„Am terminat cu expand?”** — La **parse**, da; la **compile**, încă nu (text în FGIR).  
-- **Fără backwards compat** — permis `text` gol pentru dense; testele suitei sunt contractul.  
-- **Îngrijorare mărime FGIR** — motivul principal pentru care **B** a fost propusă ca alternativă la câmpuri per opcode.  
-- **Decizie:** încă **nealternativă** între A și B; acest document o păstrează deschisă.
+KPOOL       # constante tipizate, inclusiv numerice exacte
+SCHEMAS     # definiții complete și referințe recursive
+NATV        # identificatori/referințe native
+FUNC        # metadata funcții necesară rezolvării
+BLKS        # blocuri și limite
+CODE        # instrucțiuni cu VALUE_ID / operand IDs
+DBUG        # opțional: nume sursă, nume sloturi și informații de debug
+```
 
----
+Niciun nume de secțiune sau opcode din această schiță nu este încă un contract binar final.
 
-## Următor pas după decizie
+## 7. Non-obiective și limite explicite
 
-- Bifă în acest fișier: `DECIZIE: A | B | hibrid (…)`.  
-- Actualizare secțiune „Pregătire v1b” din `plans/63` să pointeze la fork-ul ales (înlocuiește descrierea generică FGD37 cu câmpuri `assign_*` dacă se alege B).  
-- Primul PR conform ordinii de mai sus.
+FB vNext **nu**:
+
+- implementează validarea schemelor;
+- construiește obiecte/liste la încărcarea imaginii doar pentru că schema există;
+- calculează sau stochează shape metadata pentru valorile dinamice;
+- introduce un sistem nou de conversii/comparații numerice;
+- mută COW, reference counting sau garbage collection în compilator;
+- presupune că orice expresie dinamică poate fi evaluată la compile time.
+
+`flvm` rămâne runtime-ul care construiește valorile și aplică semantica limbajului.
+
+## 8. Pipeline și compatibilitate
+
+Tranziția este graduală:
+
+```text
+FlatL source
+  -> parser / FGIR structural cu cataloage
+  -> emitter FB vNext
+  -> loader FB vNext
+  -> flvm: construirea valorilor și semantica runtime
+```
+
+- FB v6/T0 rămâne funcțional în timpul dezvoltării.
+- FB vNext se introduce în paralel; nu se înlocuiește loaderul v6 înainte ca testele de echivalență să fie verzi.
+- Programele compilate în v6 și vNext trebuie să păstreze aceeași semantică observabilă.
+- Nu se schimbă `noSync`, durability LMDB sau comportamentul `dblm.set()` ca efect colateral al acestui proiect.
+
+## 9. Etape propuse după FGD37
+
+| Etapă | Obiectiv |
+|---|---|
+| **FGD38** | Model FGIR structural B: catalog per unitate, operand generic, scope și ownership clar |
+| **FGD39** | Migrări incrementale pentru `as`, `na`, `gu`; T0 identic și regresii dense |
+| **FGD40** | Funcții, overload/tag resolution, native IDs și relocări între unități |
+| **FGD41** | Inventar complet `<schema>` și specificația descriptorilor recursivi pe baza codului/testelor |
+| **FGD42** | Specificația binară FB vNext: KPOOL, SCHEMAS, CODE, secțiuni și versiune |
+| **FGD43** | Emitter și loader vNext în paralel cu v6 |
+| **FGD44** | VALUE_ID, name bindings și lifetime în `flvm` |
+| **FGD45** | Lowering/execuție expresii și instrucțiuni fără re-parse de string pe hot path |
+| **FGD46** | Teste de echivalență v6/vNext, round-trip, erori și portabilitate |
+| **FGD47** | Benchmark-uri (3 runde măsurate) și optimizări doar după corectitudine |
+
+Ordinea poate fi ajustată după auditul codului, dar schema completă trebuie inventariată înainte de a fixa descriptorii binari.
+
+## Decizii închise
+
+- [x] Direcția **B**: cataloage + operanzi generici, nu câmpuri per opcode.
+- [x] Valorile din bytecode au identități imuabile (`VALUE_ID`); numele au legături curente actualizabile.
+- [x] KPOOL păstrează subtipurile numerice exacte; nu convertește totul la `double`.
+- [x] Regulile de conversie și comparație rămân centralizate în runtime.
+- [x] Definițiile `<schema>` sunt păstrate complet în FB vNext și pot referi recursiv alte scheme.
+- [x] Schemele descriu contracte statice; valorile obiect/listă și shape-ul lor efectiv sunt dinamice în `flvm`.
+- [x] FB nu dublează validarea schemelor, COW, reference counting, garbage collection sau shape metadata.
+- [x] FB v6 rămâne suportat în paralel până la validarea vNext.
