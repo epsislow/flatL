@@ -114,6 +114,60 @@ int flat_fb_dense_lower_call_block(const FgirProgram *prog, const FgirBlock *blo
     return 1;
 }
 
+int flat_fb_dense_lower_bindings(const FgirProgram *prog, const FgirBlock *block,
+                                 const FgirInstr *instr,
+                                 char names[FGIR_MAX_FUNC_RETURNS][64], int *count) {
+    const FgirDenseUnit *unit;
+    const FgirDenseOperand *refs[FGIR_MAX_FUNC_RETURNS];
+    int n = 0;
+    int i;
+    if (!prog || !block || !instr || !names || !count) return -1;
+    *count = 0;
+    if (instr->dense_op == FGIR_DENSE_OP_NONE) return 0;
+    if (block->dense_unit_index < 0 || block->dense_unit_index >= prog->dense_unit_count)
+        return -1;
+    unit = &prog->dense_units[block->dense_unit_index];
+    switch (instr->dense_op) {
+    case FGIR_DENSE_OP_NA:
+    case FGIR_DENSE_OP_CB:
+        if (instr->dense_has_bind) {
+            if (instr->dense_bind.kind != FGIR_DENSE_REF_SLOT) return -1;
+            refs[n++] = &instr->dense_bind;
+        }
+        break;
+    case FGIR_DENSE_OP_FC:
+        if (instr->dense_result_count > FGIR_MAX_FUNC_RETURNS ||
+            instr->dense_operand_count != 1 + instr->dense_arg_count + instr->dense_result_count)
+            return -1;
+        for (i = 0; i < (int)instr->dense_result_count; i++) {
+            const FgirDenseOperand *ref = &instr->dense_operands[1 + instr->dense_arg_count + i];
+            if (ref->kind != FGIR_DENSE_REF_SLOT) return -1;
+            refs[n++] = ref;
+        }
+        break;
+    case FGIR_DENSE_OP_LOOP:
+        if (instr->kind == FGIR_FOREACH || instr->kind == FGIR_FOR) {
+            if (instr->dense_operand_count != 2 ||
+                instr->dense_operands[1].kind != FGIR_DENSE_REF_SLOT) return -1;
+            refs[n++] = &instr->dense_operands[1];
+        } else if (instr->kind == FGIR_WHILE || instr->kind == FGIR_DOWHILE) {
+            if (instr->dense_operand_count != 1) return -1;
+            if (instr->dense_operands[0].kind == FGIR_DENSE_REF_SLOT)
+                refs[n++] = &instr->dense_operands[0];
+        }
+        break;
+    default:
+        break;
+    }
+    for (i = 0; i < n; i++) {
+        const char *value = dense_unit_ref_value(unit, refs[i]);
+        if (!value || !value[0] || strlen(value) >= sizeof names[i]) return -1;
+        snprintf(names[i], sizeof names[i], "%s", value);
+    }
+    *count = n;
+    return 1;
+}
+
 int flat_fb_dense_lower_text(const FgirProgram *prog, const FgirBlock *block,
                              const FgirInstr *instr, char *out, size_t out_size) {
     const FgirDenseUnit *unit;

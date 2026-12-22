@@ -158,6 +158,23 @@ static int varset_has_name(const VarSet *vs, const char *name) {
     return 0;
 }
 
+static int varset_add_dense_bindings(VarSet *vs, const FgirProgram *prog,
+                                     const FgirBlock *block, const FgirInstr *ins) {
+    char names[FGIR_MAX_FUNC_RETURNS][64];
+    int count = 0;
+    int rc = flat_fb_dense_lower_bindings(prog, block, ins, names, &count);
+    int i;
+    if (rc < 0) return -1;
+    if (rc == 0) return 0;
+    for (i = 0; i < count; i++) {
+        if (!bind_name_forbidden(names[i])) {
+            rc = varset_add(vs, names[i]);
+            if (rc != 0) return rc;
+        }
+    }
+    return 0;
+}
+
 static int validate_free_in_program(const FgirProgram *prog,
                                     const FlatSchemaCatalog *schemas, char *err,
                                     size_t err_size) {
@@ -192,6 +209,8 @@ static int validate_free_in_program(const FgirProgram *prog,
                 break;
             }
             if (dense_rc > 0) ins_text = dense_text;
+            rc = varset_add_dense_bindings(&vs, prog, b, ins);
+            if (rc != 0) break;
             switch (ins->kind) {
             case FGIR_ASSIGN:
                 rc = varset_add_assign_lhs(&vs, ins_text, schemas);
@@ -199,20 +218,22 @@ static int validate_free_in_program(const FgirProgram *prog,
             case FGIR_IO:
             case FGIR_CALL:
             case FGIR_CALL_BLOCK:
-                if (ins->call_out[0] && !bind_name_forbidden(ins->call_out)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->call_out[0] &&
+                    !bind_name_forbidden(ins->call_out)) {
                     rc = varset_add(&vs, ins->call_out);
                 }
                 break;
             case FGIR_FOREACH:
             case FGIR_FOR:
-                if (ins->foreach_item[0] && !bind_name_forbidden(ins->foreach_item)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->foreach_item[0] &&
+                    !bind_name_forbidden(ins->foreach_item)) {
                     rc = varset_add(&vs, ins->foreach_item);
                 }
                 break;
             case FGIR_WHILE:
             case FGIR_DOWHILE:
-                if (ins->loop_cond_is_var && ins->loop_cond[0] &&
-                    !bind_name_forbidden(ins->loop_cond)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->loop_cond_is_var &&
+                    ins->loop_cond[0] && !bind_name_forbidden(ins->loop_cond)) {
                     rc = varset_add(&vs, ins->loop_cond);
                 }
                 break;
@@ -313,6 +334,8 @@ static int count_var_slots(const FgirProgram *prog, const FlatSchemaCatalog *sch
                 break;
             }
             if (dense_rc > 0) ins_text = dense_text;
+            rc = varset_add_dense_bindings(&vs, prog, b, ins);
+            if (rc != 0) break;
             switch (ins->kind) {
             case FGIR_ASSIGN:
                 rc = varset_add_assign_lhs(&vs, ins_text, schemas);
@@ -320,20 +343,22 @@ static int count_var_slots(const FgirProgram *prog, const FlatSchemaCatalog *sch
             case FGIR_IO:
             case FGIR_CALL:
             case FGIR_CALL_BLOCK:
-                if (ins->call_out[0] && !bind_name_forbidden(ins->call_out)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->call_out[0] &&
+                    !bind_name_forbidden(ins->call_out)) {
                     rc = varset_add(&vs, ins->call_out);
                 }
                 break;
             case FGIR_FOREACH:
             case FGIR_FOR:
-                if (ins->foreach_item[0] && !bind_name_forbidden(ins->foreach_item)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->foreach_item[0] &&
+                    !bind_name_forbidden(ins->foreach_item)) {
                     rc = varset_add(&vs, ins->foreach_item);
                 }
                 break;
             case FGIR_WHILE:
             case FGIR_DOWHILE:
-                if (ins->loop_cond_is_var && ins->loop_cond[0] &&
-                    !bind_name_forbidden(ins->loop_cond)) {
+                if (ins->dense_op == FGIR_DENSE_OP_NONE && ins->loop_cond_is_var &&
+                    ins->loop_cond[0] && !bind_name_forbidden(ins->loop_cond)) {
                     rc = varset_add(&vs, ins->loop_cond);
                 }
                 break;

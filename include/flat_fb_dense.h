@@ -41,6 +41,12 @@ int flat_fb_dense_lower_fc_operands(const FgirProgram *prog, const FgirBlock *bl
 int flat_fb_dense_lower_call_block(const FgirProgram *prog, const FgirBlock *block,
                                    const FgirInstr *instr, char *target, size_t target_size,
                                    char *bind, size_t bind_size);
+/* Return structured variable bindings created by dense instructions. `count` is zero
+ * for dense instructions that do not introduce a variable. Returns 1 for a valid
+ * structured instruction, 0 for a non-structured instruction, and -1 on invalid refs. */
+int flat_fb_dense_lower_bindings(const FgirProgram *prog, const FgirBlock *block,
+                                 const FgirInstr *instr,
+                                 char names[FGIR_MAX_FUNC_RETURNS][64], int *count);
 
 /* Populate Model-B operands for an already-parsed dense instruction.
  * Returns 1 when fully represented, 0 when a legacy expression/literal requires the text path,

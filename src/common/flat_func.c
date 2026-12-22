@@ -1273,6 +1273,8 @@ static int prepare_structured_fc_call(const FgirProgram *prog, const FgirBlock *
         return -1;
     }
     *storage = *call;
+    /* Structured FC lowering must not consult the compatibility source text. */
+    storage->text[0] = '\0';
     snprintf(storage->func_args, sizeof storage->func_args, "%s", args);
     storage->func_ret_count = ret_count;
     storage->func_ret[0] = '\0';
@@ -1295,6 +1297,8 @@ static int prepare_structured_fc_call(const FgirProgram *prog, const FgirBlock *
 
 static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const FgirInstr *call,
                                char *err, size_t err_size) {
+    char compatibility_text[FGIR_MAX_LINE];
+    snprintf(compatibility_text, sizeof compatibility_text, "%s", call->text);
     FgirInstr structured_call;
     int structured_rc = prepare_structured_fc_call(prog, b, call, &structured_call, err, err_size);
     if (structured_rc < 0) return -1;
@@ -1361,6 +1365,9 @@ static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const Fgir
                                             : flat_func_index(prog, fn->name));
     ins_init_assign(&expanded[n++], line);
     memcpy(&expanded[n], call, sizeof *call);
+    /* Preserve diagnostic text in the lowered IR, while the lowering logic above
+     * has operated on a structured copy with an empty compatibility text field. */
+    snprintf(expanded[n].text, sizeof expanded[n].text, "%s", compatibility_text);
     expanded[n].kind = FGIR_FUNC_CALL_VM;
     n++;
     if (fn->is_global_executor) {
@@ -1402,6 +1409,7 @@ static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const Fgir
 
 static int lower_one_call(FgirProgram *prog, FgirBlock *b, int at, const FgirInstr *call,
                           char *err, size_t err_size) {
+    const FgirInstr *source_call = call;
     FgirInstr structured_call;
     int structured_rc = prepare_structured_fc_call(prog, b, call, &structured_call, err, err_size);
     if (structured_rc < 0) return -1;
@@ -1437,7 +1445,7 @@ static int lower_one_call(FgirProgram *prog, FgirBlock *b, int at, const FgirIns
         return -1;
     }
     if (call_site_uses_vm(prog, b, fn)) {
-        return lower_one_call_vm(prog, b, at, call, err, err_size);
+        return lower_one_call_vm(prog, b, at, source_call, err, err_size);
     }
     if (vcx_prefix_for_block(prog, b, vcx_pfx, sizeof vcx_pfx, err, err_size) != 0) {
         return -1;
