@@ -703,7 +703,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-container
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-container
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -724,7 +724,12 @@ test-fb7-values: $(BINDIR)/test_fb7_values$(EXEEXT)
 	@./$(BINDIR)/test_fb7_values$(EXEEXT)
 	@$(call step_end)
 
-test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values
+test-fb7-code-v2: $(BINDIR)/test_fb7_code_v2$(EXEEXT)
+	@$(call step_begin,test-fb7-code-v2)
+	@./$(BINDIR)/test_fb7_code_v2$(EXEEXT)
+	@$(call step_end)
+
+test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)
@@ -737,6 +742,9 @@ $(BINDIR)/test_fb7_code$(EXEEXT): test/fb7/code_codec_smoke.c src/common/fb_v7_c
 
 $(BINDIR)/test_fb7_values$(EXEEXT): test/fb7/value_bindings_smoke.c src/common/fb_v7_values.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/value_bindings_smoke.c src/common/fb_v7_values.c $(LDFLAGS)
+
+$(BINDIR)/test_fb7_code_v2$(EXEEXT): test/fb7/code_values_v2_smoke.c src/common/fb_v7_code.c | $(BINDIR)
+	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/code_values_v2_smoke.c src/common/fb_v7_code.c $(LDFLAGS)
 
 fbdump: $(BINDIR)/fbdump$(EXEEXT)
 

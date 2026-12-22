@@ -15,8 +15,11 @@ static void put32(uint8_t *p, uint32_t v) {
 }
 static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)v); put32(p + 4, (uint32_t)(v >> 32)); }
 
-static int valid_opcode(uint16_t op) { return op >= FB7_OP_ASSIGN && op <= FB7_OP_LOOP; }
-static int valid_operand(uint8_t k) { return k >= FB7_OPERAND_CONST && k <= FB7_OPERAND_TAG; }
+static int valid_opcode(uint16_t op, uint16_t version) {
+    return op >= FB7_OP_ASSIGN && (op <= FB7_OP_LOOP ||
+        (version == FLAT_FB_V7_CODE_VERSION_2 && op >= FB7_OP_VALUE_DEF && op <= FB7_OP_UNBIND_NAME));
+}
+static int valid_operand(uint8_t k) { return k >= FB7_OPERAND_CONST && k <= FB7_OPERAND_VALUE_ID; }
 static int valid_constant(uint8_t k) { return k >= FB7_CONST_UTF8 && k <= FB7_CONST_BOOL; }
 static int valid_utf8(const uint8_t *s, uint32_t n) {
     uint32_t i = 0;
@@ -51,8 +54,8 @@ static int valid_const_length(uint8_t kind, uint32_t len) {
     }
 }
 
-static int validate_model(const FlatFbV7Code *c) {
-    uint32_t i, next_instr = 0, next_operand = 0;
+static int validate_model(const FlatFbV7Code *c, uint16_t version) {
+    uint32_t i, next_instr = 0, next_operand = 0, next_value_id = 0;
     if (!c || !c->blocks || !c->instructions || !c->block_count || !c->instruction_count ||
         c->block_count > UINT16_MAX || c->instruction_count > 1000000u ||
         c->operand_count > 4000000u || c->constant_count > 1000000u ||
@@ -67,11 +70,13 @@ static int validate_model(const FlatFbV7Code *c) {
     for (i = 0; i < c->instruction_count; i++) {
         const FlatFbV7CodeInstruction *in = &c->instructions[i];
         uint32_t j;
-        if (!valid_opcode(in->opcode) || in->flags || in->reserved ||
+        if (!valid_opcode(in->opcode, version) || in->flags || in->reserved ||
             in->first_operand != next_operand || in->operand_count > c->operand_count - next_operand) return -1;
         for (j = 0; j < in->operand_count; j++) {
             const FlatFbV7CodeOperand *op = &c->operands[next_operand + j];
             if (!valid_operand(op->kind) || op->flags || op->reserved) return -1;
+            if (version == FLAT_FB_V7_CODE_VERSION &&
+                (op->kind == FB7_OPERAND_VALUE_ID || in->opcode >= FB7_OP_VALUE_DEF)) return -1;
             if ((op->kind == FB7_OPERAND_CONST || op->kind == FB7_OPERAND_NAME ||
                  op->kind == FB7_OPERAND_EXPR || op->kind == FB7_OPERAND_TAG) &&
                 (op->value >= c->constant_count || op->aux != 0)) return -1;
@@ -82,6 +87,33 @@ static int validate_model(const FlatFbV7Code *c) {
                 op->kind != FB7_OPERAND_BOOL && op->aux != 0) return -1;
             if ((op->kind == FB7_OPERAND_NAME || op->kind == FB7_OPERAND_EXPR ||
                  op->kind == FB7_OPERAND_TAG) && c->constants[op->value].kind != FB7_CONST_UTF8) return -1;
+        }
+        if (version == FLAT_FB_V7_CODE_VERSION_2) {
+            const FlatFbV7CodeOperand *a = in->operand_count ? &c->operands[next_operand] : NULL;
+            if (in->opcode == FB7_OP_VALUE_DEF) {
+                if (in->operand_count != 1 || a->kind != FB7_OPERAND_VALUE_ID ||
+                    a->value != next_value_id || a->value >= UINT32_MAX) return -1;
+                next_value_id++;
+            } else if (in->opcode == FB7_OP_VALUE_USE) {
+                if (in->operand_count != 1 || a->kind != FB7_OPERAND_VALUE_ID ||
+                    a->value >= next_value_id) return -1;
+            } else if (in->opcode == FB7_OP_BIND_NAME) {
+                const FlatFbV7CodeOperand *v;
+                if (in->operand_count != 2 || a->kind != FB7_OPERAND_NAME) return -1;
+                v = &c->operands[next_operand + 1];
+                if (v->kind != FB7_OPERAND_VALUE_ID || v->value >= next_value_id ||
+                    c->constants[a->value].length == 0) return -1;
+            } else if (in->opcode == FB7_OP_UNBIND_NAME) {
+                if (in->operand_count != 1 || a->kind != FB7_OPERAND_NAME ||
+                    c->constants[a->value].length == 0) return -1;
+            } else {
+                uint32_t k;
+                for (k = 0; k < in->operand_count; k++) {
+                    const FlatFbV7CodeOperand *op = &c->operands[next_operand + k];
+                    if (op->kind == FB7_OPERAND_VALUE_ID && op->value >= next_value_id) return -1;
+                    if (op->kind == FB7_OPERAND_NAME && c->constants[op->value].length == 0) return -1;
+                }
+            }
         }
         next_operand += in->operand_count;
     }
@@ -96,13 +128,13 @@ static int validate_model(const FlatFbV7Code *c) {
     return 0;
 }
 
-int flat_fb_v7_encode_code(const FlatFbV7Code *c, uint8_t **out_data, size_t *out_len) {
+static int encode_code_version(const FlatFbV7Code *c, uint16_t version, uint8_t **out_data, size_t *out_len) {
     uint64_t blocks_off, instr_off, operands_off, constants_off, data_off, total;
     uint32_t i;
     uint8_t *p;
     if (!out_data || !out_len) return -1;
     *out_data = NULL; *out_len = 0;
-    if (validate_model(c) != 0) return -1;
+    if (validate_model(c, version) != 0) return -1;
     blocks_off = FLAT_FB_V7_CODE_HEADER_SIZE;
     instr_off = blocks_off + (uint64_t)c->block_count * FLAT_FB_V7_CODE_BLOCK_SIZE;
     operands_off = instr_off + (uint64_t)c->instruction_count * FLAT_FB_V7_CODE_INSTR_SIZE;
@@ -117,7 +149,7 @@ int flat_fb_v7_encode_code(const FlatFbV7Code *c, uint8_t **out_data, size_t *ou
     p = (uint8_t *)calloc(1, (size_t)total);
     if (!p) return -1;
     memcpy(p, FLAT_FB_V7_CODE_MAGIC, 4);
-    put16(p + 4, FLAT_FB_V7_CODE_VERSION); put16(p + 6, FLAT_FB_V7_CODE_HEADER_SIZE);
+    put16(p + 4, version); put16(p + 6, FLAT_FB_V7_CODE_HEADER_SIZE);
     put32(p + 8, c->block_count); put32(p + 12, c->instruction_count);
     put32(p + 16, c->operand_count); put32(p + 20, c->constant_count);
     put32(p + 24, (uint32_t)blocks_off); put32(p + 28, (uint32_t)instr_off);
@@ -153,14 +185,22 @@ int flat_fb_v7_encode_code(const FlatFbV7Code *c, uint8_t **out_data, size_t *ou
     return 0;
 }
 
-int flat_fb_v7_parse_code(const uint8_t *p, size_t len, FlatFbV7CodeView *out) {
+int flat_fb_v7_encode_code(const FlatFbV7Code *c, uint8_t **out_data, size_t *out_len) {
+    return encode_code_version(c, FLAT_FB_V7_CODE_VERSION, out_data, out_len);
+}
+
+int flat_fb_v7_encode_code_v2(const FlatFbV7Code *c, uint8_t **out_data, size_t *out_len) {
+    return encode_code_version(c, FLAT_FB_V7_CODE_VERSION_2, out_data, out_len);
+}
+
+static int parse_code_version(const uint8_t *p, size_t len, uint16_t version, FlatFbV7CodeView *out) {
     uint32_t bc, ic, oc, cc, bo, io, oo, co, data_off, i;
     uint64_t expected, total;
     FlatFbV7CodeView v;
     if (!out) return -1;
     memset(out, 0, sizeof(*out)); memset(&v, 0, sizeof(v));
     if (!p || len < FLAT_FB_V7_CODE_HEADER_SIZE || memcmp(p, FLAT_FB_V7_CODE_MAGIC, 4) != 0 ||
-        get16(p + 4) != FLAT_FB_V7_CODE_VERSION || get16(p + 6) != FLAT_FB_V7_CODE_HEADER_SIZE ||
+        get16(p + 4) != version || get16(p + 6) != FLAT_FB_V7_CODE_HEADER_SIZE ||
         get32(p + 44) != 0) return -1;
     bc = get32(p + 8); ic = get32(p + 12); oc = get32(p + 16); cc = get32(p + 20);
     bo = get32(p + 24); io = get32(p + 28); oo = get32(p + 32); co = get32(p + 36); data_off = get32(p + 40);
@@ -214,12 +254,20 @@ int flat_fb_v7_parse_code(const uint8_t *p, size_t len, FlatFbV7CodeView *out) {
     v.code.block_count = bc; v.code.instruction_count = ic; v.code.operand_count = oc; v.code.constant_count = cc;
     v.code.blocks = v.owned_blocks; v.code.instructions = v.owned_instructions;
     v.code.operands = v.owned_operands; v.code.constants = v.owned_constants;
-    if (validate_model(&v.code) != 0) goto fail;
+    if (validate_model(&v.code, version) != 0) goto fail;
     *out = v;
     return 0;
 fail:
     flat_fb_v7_free_code(&v);
     return -1;
+}
+
+int flat_fb_v7_parse_code(const uint8_t *p, size_t len, FlatFbV7CodeView *out) {
+    return parse_code_version(p, len, FLAT_FB_V7_CODE_VERSION, out);
+}
+
+int flat_fb_v7_parse_code_v2(const uint8_t *p, size_t len, FlatFbV7CodeView *out) {
+    return parse_code_version(p, len, FLAT_FB_V7_CODE_VERSION_2, out);
 }
 
 void flat_fb_v7_free_code(FlatFbV7CodeView *v) {

@@ -6,6 +6,7 @@
 
 #define FLAT_FB_V7_CODE_MAGIC "C7OD"
 #define FLAT_FB_V7_CODE_VERSION 1u
+#define FLAT_FB_V7_CODE_VERSION_2 2u
 #define FLAT_FB_V7_CODE_HEADER_SIZE 48u
 #define FLAT_FB_V7_CODE_BLOCK_SIZE 16u
 #define FLAT_FB_V7_CODE_INSTR_SIZE 16u
@@ -19,7 +20,9 @@ typedef enum {
     FB7_OP_NATIVE, FB7_OP_FREE, FB7_OP_FOR, FB7_OP_JUMP,
     FB7_OP_CALL_BLOCK, FB7_OP_NEXT, FB7_OP_CALL_FUNCTION,
     FB7_OP_PANIC_RESET, FB7_OP_PANIC_REASON, FB7_OP_FREEZE,
-    FB7_OP_PANIC_LOC, FB7_OP_WHILE, FB7_OP_DOWHILE, FB7_OP_LOOP
+    FB7_OP_PANIC_LOC, FB7_OP_WHILE, FB7_OP_DOWHILE, FB7_OP_LOOP,
+    /* CODE v2 value identity and name-binding operations. */
+    FB7_OP_VALUE_DEF = 24, FB7_OP_VALUE_USE, FB7_OP_BIND_NAME, FB7_OP_UNBIND_NAME
 } FlatFbV7Opcode;
 
 typedef enum {
@@ -34,7 +37,8 @@ typedef enum {
     FB7_OPERAND_BOOL = 8,        /* value is exactly 0 or 1 */
     FB7_OPERAND_NAME = 9,        /* value = UTF8 constant index */
     FB7_OPERAND_EXPR = 10,       /* value = UTF8 expression constant index */
-    FB7_OPERAND_TAG = 11         /* value = UTF8 tag-expression constant index */
+    FB7_OPERAND_TAG = 11,        /* value = UTF8 tag-expression constant index */
+    FB7_OPERAND_VALUE_ID = 12    /* value = immutable program-local VALUE_ID */
 } FlatFbV7OperandKind;
 
 typedef enum {
@@ -102,5 +106,9 @@ int flat_fb_v7_encode_code(const FlatFbV7Code *code, uint8_t **out_data, size_t 
 /* Parse a bounded CODE payload. Constant bytes are borrowed from data; arrays are owned. */
 int flat_fb_v7_parse_code(const uint8_t *data, size_t len, FlatFbV7CodeView *out);
 void flat_fb_v7_free_code(FlatFbV7CodeView *code);
+
+/* CODE v2 preserves the v1 record layout and adds explicit VALUE_ID semantics. */
+int flat_fb_v7_encode_code_v2(const FlatFbV7Code *code, uint8_t **out_data, size_t *out_len);
+int flat_fb_v7_parse_code_v2(const uint8_t *data, size_t len, FlatFbV7CodeView *out);
 
 #endif
