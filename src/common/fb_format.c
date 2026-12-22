@@ -1434,3 +1434,4 @@ int flat_fb_write_min_ok(const char *path) {
     return 0;
 }
 
+

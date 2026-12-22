@@ -12,6 +12,30 @@
 #define FLAT_FB_BLOCK_ID_MAIN 0u
 #define FLAT_FB_SENTINEL 0xffu
 #define FLAT_FB_FORMAT_VERSION 14u
+
+/* FB7 container v1 is an independent format path; legacy v14 remains default. */
+#define FLAT_FB_V7_FORMAT_VERSION 15u
+#define FLAT_FB_V7_HEADER_SIZE 40u
+#define FLAT_FB_V7_DIRECTORY_ENTRY_SIZE 24u
+#define FLAT_FB_V7_SECTION_REQUIRED 0x00000001u
+#define FLAT_FB_V7_SECTION_CODE "CODE"
+
+typedef struct {
+    char id[4];                 /* FourCC bytes, not a NUL-terminated string. */
+    uint32_t flags;
+    const uint8_t *data;
+    uint64_t length;
+} FlatFbV7Section;
+
+/*
+ * Writes a complete FB7-v1 container at the current start of a fresh FILE.
+ * The writer validates and canonicalizes the section directory before output.
+ * CODE is mandatory; optional known metadata sections may be supplied as raw
+ * payloads until their v7 payload schemas are implemented in later stages.
+ * The legacy v14 writer and FLAT_FB_FORMAT_VERSION are intentionally untouched.
+ */
+int flat_fb_v7_write_container(FILE *f, uint16_t block_count, uint32_t var_slots,
+                               const FlatFbV7Section *sections, uint16_t section_count);
 #define FLAT_FB_HEADER_SIZE_V11 36 /* v11: jbmx_off at bytes 32–35 */
 #define FLAT_FB_HEADER_SIZE_V13 40 /* v13: plin_off at bytes 36–39 */
 #define FLAT_FB_PLIN_MAGIC 0x4e494c50u /* 'PLIN' LE */
