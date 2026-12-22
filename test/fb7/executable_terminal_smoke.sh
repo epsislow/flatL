@@ -19,6 +19,30 @@ cat > "$TMP/return.fl" <<'FL'
 #main
   RETURN
 FL
+cat > "$TMP/assign-values.fl" <<'FL'
+#main
+  signed = -42
+  unsigned:u16 = 64
+  ratio = 3.125
+  enabled = true
+  disabled = false
+  message = 'FlatL FB7 assignment'
+  numbers = [1, 2, 3, 5, 8]
+  object = { name: 'FlatL', active: true, count: 8 }
+  object.name = 'FlatL FB7'
+  object.count = 9
+  copy = signed
+  signed = 99
+  const limit:u16 = 128
+  matrix:f64[][] = [[1, 2], [3, 4]]
+  OK
+FL
+cat > "$TMP/assign-invalid.fl" <<'FL'
+#main
+  const fixed:u16 = 7
+  fixed = 8
+  OK
+FL
 cat > "$TMP/guard-true.fl" <<'FL'
 #main
   3 == 3
@@ -76,9 +100,33 @@ set -e
     exit 1
 }
 
+
+# ASSIGN keeps the original VM implementation: typed scalars, booleans, strings,
+# lists, objects, reassignment, const and multidimensional typed lists.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/assign-values.fb" "$TMP/assign-values.fl"
+"$FLVM" "$TMP/assign-values.fb"
+FLAT_FB_VERSION=6 "$FLC" -o "$TMP/assign-values-fb6.fb" "$TMP/assign-values.fl"
+"$FLVM" "$TMP/assign-values-fb6.fb"
+
+# Runtime const protection remains the same as FB6.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/assign-invalid.fb" "$TMP/assign-invalid.fl"
+set +e
+"$FLVM" "$TMP/assign-invalid.fb" >/dev/null 2>&1
+fb7_rc=$?
+set -e
+FLAT_FB_VERSION=6 "$FLC" -o "$TMP/assign-invalid-fb6.fb" "$TMP/assign-invalid.fl"
+set +e
+"$FLVM" "$TMP/assign-invalid-fb6.fb" >/dev/null 2>&1
+fb6_rc=$?
+set -e
+[ "$fb7_rc" -eq "$fb6_rc" ] && [ "$fb7_rc" -ne 0 ] || {
+    echo "FAIL: FB7 ASSIGN const behavior differs from FB6 (FB7=$fb7_rc FB6=$fb6_rc)" >&2
+    exit 1
+}
+
 # Mapped #or handlers remain outside this deliberately narrow slice.
 if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-handler.fb" "$TMP/guard-handler.fl" 2>/dev/null; then
-    echo "FAIL: FB7-v14 unexpectedly accepted a mapped GUARD handler" >&2
+    echo "FAIL: FB7-v15 unexpectedly accepted a mapped GUARD handler" >&2
     exit 1
 fi
 [ ! -e "$TMP/guard-handler.fb" ] || {
@@ -96,4 +144,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7-v14 GUARD + terminal execution; mapped handlers and RETURN deferred; FB6 parity"
+echo "OK: FB7-v15 ASSIGN + GUARD + terminal execution; mapped handlers and RETURN deferred; FB6 parity"
