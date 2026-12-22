@@ -30,6 +30,17 @@ typedef struct {
 
 void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat);
 
+/* Populate Model-B operands for one already-validated dense `as`, `na`, or `gu` instruction.
+ * Returns 1 when the instruction is fully representable, 0 when a legacy literal operand
+ * prevents structural representation, and -1 on invalid input. */
+int flat_fb_dense_populate_structured(const char *line, const FlatFbDenseCatalog *cat,
+                                      FgirInstr *instr, const char *path, int line_no,
+                                      char *err, size_t err_size);
+int flat_fb_dense_populate_structured_packet(const char *line, const FlatFbDenseCatalog *cat,
+                                             FgirInstr *instrs, int instr_count,
+                                             const char *path, int line_no,
+                                             char *err, size_t err_size);
+
 /* Returns 1 if line opened an @fb:* section, 0 if not @fb, -1 on error. */
 int flat_fb_dense_parse_header_line(const char *line, FlatFbDenseCatalog *cat,
                                     FlatFbSectionKind *section_out, const char *path, int line_no,

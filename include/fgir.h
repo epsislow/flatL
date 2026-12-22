@@ -118,6 +118,11 @@ typedef struct {
     FgirDenseOp dense_op;
     uint8_t dense_operand_count;
     FgirDenseOperand dense_operands[FGIR_DENSE_MAX_OPERANDS];
+    /* Optional destination of a dense native call (`na ... -> sN`). */
+    uint8_t dense_has_bind;
+    FgirDenseOperand dense_bind;
+    /* Comparison token for dense GU (`==`, `!=`, `<`, `>`, `<=`, `>=`). */
+    char dense_operator[3];
     char text[FGIR_MAX_LINE];
     FgirLineMod line_mod;
     int index; /* 1-based within block */

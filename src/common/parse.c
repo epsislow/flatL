@@ -1874,6 +1874,13 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 return -1;
                             }
                         }
+                        if (flat_fb_dense_populate_structured_packet(
+                                dense_p, &fb_cat,
+                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                path, line_no, err, err_size) != 0) {
+                            fclose(f);
+                            return -1;
+                        }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
                     continue;
@@ -1898,6 +1905,13 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 fclose(f);
                                 return -1;
                             }
+                        }
+                        if (flat_fb_dense_populate_structured_packet(
+                                dense_p, &fb_cat,
+                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                path, line_no, err, err_size) != 0) {
+                            fclose(f);
+                            return -1;
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");
@@ -2094,6 +2108,13 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                                 fclose(f);
                                 return -1;
                             }
+                        }
+                        if (flat_fb_dense_populate_structured_packet(
+                                dense_p, &fb_cat,
+                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                path, line_no, err, err_size) != 0) {
+                            fclose(f);
+                            return -1;
                         }
                         fgir_block_apply_dense_line_label(&out->blocks[cur], dense_first_instr,
                                                       dense_seg_i == dense_segment_count - 1 ? dense_line_label : "");

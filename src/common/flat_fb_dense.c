@@ -372,6 +372,144 @@ static int resolve_slot_lhs(const char *tok, const FlatFbDenseCatalog *cat, char
     return -1;
 }
 
+
+static int dense_structured_ref(const char *tok, const FlatFbDenseCatalog *cat,
+                                FgirDenseOperand *out, const char *path, int line_no,
+                                char *err, size_t err_size) {
+    int idx = -1;
+    int rc;
+    if (!tok || !cat || !out) return -1;
+    rc = parse_index_ref(tok, 'p', cat->pool_count, &idx, path, line_no, err, err_size);
+    if (rc < 0) return -1;
+    if (rc > 0) {
+        out->kind = FGIR_DENSE_REF_POOL;
+        out->index = (uint32_t)idx;
+        return 1;
+    }
+    idx = -1;
+    rc = parse_index_ref(tok, 's', cat->slots_count, &idx, path, line_no, err, err_size);
+    if (rc < 0) return -1;
+    if (rc > 0) {
+        out->kind = FGIR_DENSE_REF_SLOT;
+        out->index = (uint32_t)idx;
+        return 1;
+    }
+    /* Raw literals remain supported by the legacy text representation only. */
+    return 0;
+}
+
+static int dense_structured_native_ref(const char *tok, const FlatFbDenseCatalog *cat,
+                                       FgirDenseOperand *out, const char *path, int line_no,
+                                       char *err, size_t err_size) {
+    int idx = -1;
+    int rc = parse_index_ref(tok, 'n', cat->natives_count, &idx, path, line_no, err, err_size);
+    if (rc < 0) return -1;
+    if (rc == 0) {
+        int i;
+        for (i = 0; i < cat->natives_count; i++) {
+            if (strcmp(tok, cat->natives[i]) == 0) { idx = i; break; }
+        }
+        if (idx < 0) return 0;
+    }
+    out->kind = FGIR_DENSE_REF_NATIVE;
+    out->index = (uint32_t)idx;
+    return 1;
+}
+
+int flat_fb_dense_populate_structured(const char *line, const FlatFbDenseCatalog *cat,
+                                      FgirInstr *instr, const char *path, int line_no,
+                                      char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE];
+    char *tok[20];
+    int count = 0;
+    char *p;
+    int rc;
+    if (!line || !cat || !instr || strlen(line) >= sizeof buf) return -1;
+    snprintf(buf, sizeof buf, "%s", line);
+    p = buf;
+    while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+    while (*p) {
+        while (*p && flat_ascii_is_space((unsigned char)*p)) p++;
+        if (!*p) break;
+        if (count >= (int)(sizeof tok / sizeof tok[0])) return 0;
+        tok[count++] = p;
+        while (*p && !flat_ascii_is_space((unsigned char)*p)) p++;
+        if (*p) *p++ = '\0';
+    }
+    if (count == 0) return -1;
+    instr->dense_op = FGIR_DENSE_OP_NONE;
+    instr->dense_operand_count = 0;
+    instr->dense_has_bind = 0;
+    instr->dense_operator[0] = '\0';
+    memset(instr->dense_operands, 0, sizeof instr->dense_operands);
+    memset(&instr->dense_bind, 0, sizeof instr->dense_bind);
+
+    if (strcmp(tok[0], "as") == 0) {
+        int lhs_idx = -1;
+        if (count != 3) return 0;
+        rc = parse_index_ref(tok[1], 's', cat->slots_count, &lhs_idx,
+                             path, line_no, err, err_size);
+        if (rc <= 0) return rc;
+        instr->dense_operands[0].kind = FGIR_DENSE_REF_SLOT;
+        instr->dense_operands[0].index = (uint32_t)lhs_idx;
+        rc = dense_structured_ref(tok[2], cat, &instr->dense_operands[1],
+                                  path, line_no, err, err_size);
+        if (rc <= 0) return rc;
+        instr->dense_op = FGIR_DENSE_OP_AS;
+        instr->dense_operand_count = 2;
+        return 1;
+    }
+    if (strcmp(tok[0], "gu") == 0) {
+        int lhs_idx = -1;
+        if (count != 4) return 0;
+        rc = parse_index_ref(tok[1], 's', cat->slots_count, &lhs_idx,
+                             path, line_no, err, err_size);
+        if (rc <= 0) return rc;
+        if (strcmp(tok[2], "==") && strcmp(tok[2], "!=") && strcmp(tok[2], "<") &&
+            strcmp(tok[2], ">") && strcmp(tok[2], "<=") && strcmp(tok[2], ">=")) return 0;
+        instr->dense_operands[0].kind = FGIR_DENSE_REF_SLOT;
+        instr->dense_operands[0].index = (uint32_t)lhs_idx;
+        rc = dense_structured_ref(tok[3], cat, &instr->dense_operands[1],
+                                  path, line_no, err, err_size);
+        if (rc <= 0) return rc;
+        instr->dense_op = FGIR_DENSE_OP_GU;
+        instr->dense_operand_count = 2;
+        snprintf(instr->dense_operator, sizeof instr->dense_operator, "%s", tok[2]);
+        return 1;
+    }
+    if (strcmp(tok[0], "na") == 0) {
+        int i, bind_at = -1;
+        rc = dense_structured_native_ref(tok[1], cat, &instr->dense_operands[0],
+                                         path, line_no, err, err_size);
+        if (rc <= 0) return rc;
+        for (i = 2; i < count; i++) {
+            if (strcmp(tok[i], "->") == 0) { bind_at = i; break; }
+        }
+        if (bind_at >= 0) {
+            int bind_idx = -1;
+            if (bind_at + 2 != count) return 0;
+            rc = parse_index_ref(tok[bind_at + 1], 's', cat->slots_count, &bind_idx,
+                                 path, line_no, err, err_size);
+            if (rc <= 0) return rc;
+            instr->dense_bind.kind = FGIR_DENSE_REF_SLOT;
+            instr->dense_bind.index = (uint32_t)bind_idx;
+            instr->dense_has_bind = 1;
+        }
+        if ((bind_at >= 0 ? bind_at : count) - 1 > FGIR_DENSE_MAX_OPERANDS - 1) return 0;
+        for (i = 2; i < (bind_at >= 0 ? bind_at : count); i++) {
+            rc = dense_structured_ref(tok[i], cat,
+                                      &instr->dense_operands[instr->dense_operand_count + 1],
+                                      path, line_no, err, err_size);
+            if (rc <= 0) return rc;
+            instr->dense_operand_count++;
+        }
+        instr->dense_operand_count++; /* native reference is operand zero */
+        instr->dense_op = FGIR_DENSE_OP_NA;
+        return 1;
+    }
+    return 0;
+}
+
 static int dense_emit_direct_op2(char *seg, const char *op, const FlatFbDenseCatalog *cat,
                                  char *out, size_t out_sz, const char *path, int line_no,
                                  char *err, size_t err_size);
@@ -1192,6 +1330,27 @@ int flat_fb_dense_parse_guard_line(const char *line, const FlatFbDenseCatalog *c
     }
     *out_count = count;
     return 1;
+}
+
+
+int flat_fb_dense_populate_structured_packet(const char *line, const FlatFbDenseCatalog *cat,
+                                             FgirInstr *instrs, int instr_count,
+                                             const char *path, int line_no,
+                                             char *err, size_t err_size) {
+    char buf[FGIR_MAX_LINE];
+    char *segments[FLAT_FB_DENSE_MAX_LINES];
+    int count, i;
+    if (!line || !cat || !instrs || instr_count < 0 || strlen(line) >= sizeof buf) return -1;
+    snprintf(buf, sizeof buf, "%s", line);
+    count = split_top_level_commas(buf, segments, FLAT_FB_DENSE_MAX_LINES);
+    if (count < 0 || count != instr_count) return -1;
+    for (i = 0; i < count; i++) {
+        int rc = flat_fb_dense_populate_structured(segments[i], cat, &instrs[i],
+                                                   path, line_no, err, err_size);
+        if (rc < 0) return -1;
+        /* A legacy literal is deliberately left on the text path. */
+    }
+    return 0;
 }
 
 static int dense_append_text(char *dst, size_t dst_sz, const char *src) {
