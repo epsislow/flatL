@@ -681,3 +681,19 @@ dense-op discriminator, and dense-unit ownership on blocks/programs. Lifecycle
 helpers release catalog strings and preserve unit scope when cloning blocks.
 No dense parser migration or T0/FB v6 output change is included; FGD39 begins
 the incremental `as` / `na` / `gu` migration.
+
+
+## FGD39-v1 — FGIR dense catalog ownership and unit scope
+
+The parser now transfers its per-source `@fb:*` catalog into the owning
+`FgirProgram` as an `FgirDenseUnit`, including the source path and the pool,
+slot, native, and definition tables. Blocks retain the local unit index `0`
+while parsing a source unit.
+
+During linking, each imported `.fmod` / module and the entry source contributes
+its dense catalog to the final program. Block `dense_unit_index` values are
+remapped to the appended catalog range, so identical local indices or names in
+different source units cannot alias. The no-import path retains its directly
+parsed unit catalog. This is ownership/scope plumbing only: dense instructions
+still use their existing compatibility text and no `as` / `na` / `gu` operand
+lowering or FB v6 format change is included.

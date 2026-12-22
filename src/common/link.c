@@ -887,6 +887,55 @@ static int append_block(FgirProgram *out, const FgirBlock *src, char *err, size_
     return 0;
 }
 
+static int append_dense_units(FgirProgram *out, FgirProgram *src, int *base_out,
+                              char *err, size_t err_size) {
+    int base, i, j;
+    if (!out || !src || !base_out) return -1;
+    base = out->dense_unit_count;
+    if (src->dense_unit_count < 0 || base + src->dense_unit_count > FGIR_DENSE_MAX_UNITS) {
+        snprintf(err, err_size, "too many dense source units after link");
+        return -1;
+    }
+    if (flat_fgir_reserve_dense_units(out, (size_t)(base + src->dense_unit_count)) != 0) {
+        snprintf(err, err_size, "out of memory while growing dense source units");
+        return -1;
+    }
+    for (i = 0; i < src->dense_unit_count; i++) {
+        FgirDenseUnit *dst = &out->dense_units[base + i];
+        const FgirDenseUnit *from = &src->dense_units[i];
+        memset(dst, 0, sizeof(*dst));
+        snprintf(dst->source_path, sizeof(dst->source_path), "%s", from->source_path);
+        for (j = 0; j < (int)from->pool.count; j++)
+            if (flat_fgir_dense_table_append(&dst->pool, from->pool.items[j]) != 0) goto oom;
+        for (j = 0; j < (int)from->slots.count; j++)
+            if (flat_fgir_dense_table_append(&dst->slots, from->slots.items[j]) != 0) goto oom;
+        for (j = 0; j < (int)from->natives.count; j++)
+            if (flat_fgir_dense_table_append(&dst->natives, from->natives.items[j]) != 0) goto oom;
+        for (j = 0; j < (int)from->defs.count; j++)
+            if (flat_fgir_dense_table_append(&dst->defs, from->defs.items[j]) != 0) goto oom;
+        out->dense_unit_count++;
+    }
+    *base_out = base;
+    return 0;
+oom:
+    {
+        FgirDenseUnit *dst = &out->dense_units[base + i];
+        flat_fgir_dense_table_free(&dst->pool);
+        flat_fgir_dense_table_free(&dst->slots);
+        flat_fgir_dense_table_free(&dst->natives);
+        flat_fgir_dense_table_free(&dst->defs);
+        memset(dst, 0, sizeof(*dst));
+    }
+    snprintf(err, err_size, "out of memory while copying dense source unit catalog");
+    return -1;
+}
+
+static void remap_dense_unit_indices(FgirProgram *mod, int base) {
+    int i;
+    if (!mod || base == 0) return;
+    for (i = 0; i < mod->block_count; i++) mod->blocks[i].dense_unit_index += base;
+}
+
 static int merge_module(FgirProgram *out, const FgirProgram *mod, const char *as_prefix, char *err,
                         size_t err_size) {
     char prefix_body[FGIR_MAX_LABEL];
@@ -1089,6 +1138,11 @@ int flat_link_program(const char *entry_path, const FlatLinkOptions *opts, FgirP
                 goto cleanup;
             }
             if (flat_parse_unit(canonical, 0, mod, err, err_size) != 0) goto cleanup;
+            {
+                int dense_base;
+                if (append_dense_units(out, mod, &dense_base, err, err_size) != 0) goto cleanup;
+                remap_dense_unit_indices(mod, dense_base);
+            }
             if (!mod->mod_id_set) {
                 snprintf(err, err_size, "%s: mod('id') missing in fmod unit", canonical);
                 goto cleanup;
@@ -1115,6 +1169,11 @@ int flat_link_program(const char *entry_path, const FlatLinkOptions *opts, FgirP
             memset(mod, 0, sizeof *mod);
             mod->main_index = -1;
             if (flat_parse_unit(mods[i].canonical, 0, mod, err, err_size) != 0) goto cleanup;
+            {
+                int dense_base;
+                if (append_dense_units(out, mod, &dense_base, err, err_size) != 0) goto cleanup;
+                remap_dense_unit_indices(mod, dense_base);
+            }
             if (prepare_unit_decls(mod, mods[i].canonical, &local_ui, err, err_size) != 0) goto cleanup;
             if (attach_unit_to_out(out, mod, &out_ui, err, err_size) != 0) goto cleanup;
             for (local_ui = 0; local_ui < mod->block_count; local_ui++) {
@@ -1129,6 +1188,11 @@ int flat_link_program(const char *entry_path, const FlatLinkOptions *opts, FgirP
         memset(mod, 0, sizeof *mod);
         mod->main_index = -1;
         if (flat_parse_unit(entry_path, 1, mod, err, err_size) != 0) goto cleanup;
+        {
+            int dense_base;
+            if (append_dense_units(out, mod, &dense_base, err, err_size) != 0) goto cleanup;
+            remap_dense_unit_indices(mod, dense_base);
+        }
         {
             int local_ui;
             int out_ui;

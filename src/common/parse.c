@@ -1254,6 +1254,35 @@ static int finish_open_def(FgirProgram *out, int open_fn_idx, const char *path, 
     return flat_func_finish_def(fn, impl, out->func_var_slots_manual, err, err_size);
 }
 
+static int fgir_dense_unit_copy_catalog(FgirProgram *out, const FlatFbDenseCatalog *cat,
+                                        const char *path, char *err, size_t err_size) {
+    FgirDenseUnit *unit;
+    int i;
+    if (!out || !cat || !path || out->dense_unit_count != 0) return -1;
+    if (flat_fgir_reserve_dense_units(out, 1u) != 0) goto oom;
+    unit = &out->dense_units[0];
+    memset(unit, 0, sizeof(*unit));
+    snprintf(unit->source_path, sizeof(unit->source_path), "%s", path);
+    for (i = 0; i < cat->pool_count; i++)
+        if (flat_fgir_dense_table_append(&unit->pool, cat->pool[i]) != 0) goto oom;
+    for (i = 0; i < cat->slots_count; i++)
+        if (flat_fgir_dense_table_append(&unit->slots, cat->slots[i]) != 0) goto oom;
+    for (i = 0; i < cat->natives_count; i++)
+        if (flat_fgir_dense_table_append(&unit->natives, cat->natives[i]) != 0) goto oom;
+    for (i = 0; i < cat->defs_count; i++)
+        if (flat_fgir_dense_table_append(&unit->defs, cat->defs[i]) != 0) goto oom;
+    out->dense_unit_count = 1;
+    return 0;
+oom:
+    flat_fgir_dense_table_free(&unit->pool);
+    flat_fgir_dense_table_free(&unit->slots);
+    flat_fgir_dense_table_free(&unit->natives);
+    flat_fgir_dense_table_free(&unit->defs);
+    memset(unit, 0, sizeof(*unit));
+    snprintf(err, err_size, "%s: out of memory while storing dense unit catalog", path);
+    return -1;
+}
+
 int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *err, size_t err_size) {
     FILE *f;
     char line[FGIR_MAX_LINE + 8];
@@ -2375,6 +2404,9 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
         return -1;
     }
     if (flat_fgir_expand_block_attrs(out, path, err, err_size) != 0) {
+        return -1;
+    }
+    if (fgir_dense_unit_copy_catalog(out, &fb_cat, path, err, err_size) != 0) {
         return -1;
     }
     return 0;
