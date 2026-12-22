@@ -1,0 +1,14 @@
+@fb:pool
+  'alpha'
+  'beta'
+@fb:natives
+  io.outln
+@fb:slots
+  left right result
+
+#main
+  &as s0 p0
+  &gu s0 != p1
+  &na n0 p0 p1 -> s2
+  &as s1 'literal'
+  OK

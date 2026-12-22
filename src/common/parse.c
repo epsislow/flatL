@@ -2491,6 +2491,47 @@ static const char *fgir_kind_name(FgirInstrKind kind) {
     }
 }
 
+static const char *fgir_dense_op_name(FgirDenseOp op) {
+    switch (op) {
+    case FGIR_DENSE_OP_AS: return "AS";
+    case FGIR_DENSE_OP_NA: return "NA";
+    case FGIR_DENSE_OP_GU: return "GU";
+    case FGIR_DENSE_OP_FC: return "FC";
+    case FGIR_DENSE_OP_CB: return "CB";
+    case FGIR_DENSE_OP_JP: return "JP";
+    case FGIR_DENSE_OP_LOOP: return "LOOP";
+    case FGIR_DENSE_OP_PANIC: return "PANIC";
+    default: return "NONE";
+    }
+}
+
+static const char *fgir_dense_ref_name(FgirDenseRefKind kind) {
+    switch (kind) {
+    case FGIR_DENSE_REF_POOL: return "pool";
+    case FGIR_DENSE_REF_SLOT: return "slot";
+    case FGIR_DENSE_REF_NATIVE: return "native";
+    case FGIR_DENSE_REF_DEF: return "def";
+    default: return "none";
+    }
+}
+
+static void fgir_dump_dense_operands(const FgirInstr *ins, FILE *out) {
+    int i;
+    if (!ins || ins->dense_op == FGIR_DENSE_OP_NONE) return;
+    fprintf(out, "  dense=%s operands=[", fgir_dense_op_name(ins->dense_op));
+    for (i = 0; i < (int)ins->dense_operand_count; i++) {
+        if (i) fputc(',', out);
+        fprintf(out, "%s:%u", fgir_dense_ref_name(ins->dense_operands[i].kind),
+                (unsigned)ins->dense_operands[i].index);
+    }
+    fputc(']', out);
+    if (ins->dense_operator[0]) fprintf(out, " operator=%s", ins->dense_operator);
+    if (ins->dense_has_bind) {
+        fprintf(out, " bind=%s:%u", fgir_dense_ref_name(ins->dense_bind.kind),
+                (unsigned)ins->dense_bind.index);
+    }
+}
+
 static void fgir_dump_instr_extras(const FgirInstr *ins, FILE *out) {
     switch (ins->kind) {
     case FGIR_FOREACH:
@@ -2549,6 +2590,7 @@ void flat_fgir_dump(const FgirProgram *prog, FILE *out) {
             const FgirInstr *ins = &b->instr[j];
             fprintf(out, "  %d: [%s] %s", ins->index, fgir_kind_name(ins->kind), ins->text);
             fgir_dump_instr_extras(ins, out);
+            fgir_dump_dense_operands(ins, out);
             fputc('\n', out);
         }
     }

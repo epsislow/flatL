@@ -1345,8 +1345,15 @@ int flat_fb_dense_populate_structured_packet(const char *line, const FlatFbDense
     count = split_top_level_commas(buf, segments, FLAT_FB_DENSE_MAX_LINES);
     if (count < 0 || count != instr_count) return -1;
     for (i = 0; i < count; i++) {
-        int rc = flat_fb_dense_populate_structured(segments[i], cat, &instrs[i],
-                                                   path, line_no, err, err_size);
+        char *segment = segments[i];
+        int rc;
+        while (*segment && flat_ascii_is_space((unsigned char)*segment)) segment++;
+        /* split_packet() preserves the leading '&' on each segment. The
+         * structured parser consumes the op2 token itself, without '&'. */
+        if (*segment == '&') segment++;
+        while (*segment && flat_ascii_is_space((unsigned char)*segment)) segment++;
+        rc = flat_fb_dense_populate_structured(segment, cat, &instrs[i],
+                                               path, line_no, err, err_size);
         if (rc < 0) return -1;
         /* A legacy literal is deliberately left on the text path. */
     }

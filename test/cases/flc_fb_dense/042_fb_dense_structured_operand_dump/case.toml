@@ -1,0 +1,11 @@
+suite = "flc_fb_dense"
+id = 42
+desc = "dump-ir exposes structured dense operands and preserves literal fallback"
+kind = "exec"
+
+cmd = "{root}/bin/flc --dump-ir {case}/program.fl"
+expect_exit = 0
+stdout_contains = "dense=AS operands=[slot:0,pool:0]"
+stdout_contains_2 = "dense=GU operands=[slot:0,pool:1] operator=!="
+stdout_contains_3 = "dense=NA operands=[native:0,pool:0,pool:1] bind=slot:2"
+stdout_contains_4 = "right = 'literal'"
