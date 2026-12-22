@@ -1256,7 +1256,7 @@ static int finish_open_def(FgirProgram *out, int open_fn_idx, const char *path, 
 
 static int fgir_dense_unit_copy_catalog(FgirProgram *out, const FlatFbDenseCatalog *cat,
                                         const char *path, char *err, size_t err_size) {
-    FgirDenseUnit *unit;
+    FgirDenseUnit *unit = NULL;
     int i;
     if (!out || !cat || !path || out->dense_unit_count != 0) return -1;
     if (flat_fgir_reserve_dense_units(out, 1u) != 0) goto oom;
@@ -1274,11 +1274,13 @@ static int fgir_dense_unit_copy_catalog(FgirProgram *out, const FlatFbDenseCatal
     out->dense_unit_count = 1;
     return 0;
 oom:
-    flat_fgir_dense_table_free(&unit->pool);
-    flat_fgir_dense_table_free(&unit->slots);
-    flat_fgir_dense_table_free(&unit->natives);
-    flat_fgir_dense_table_free(&unit->defs);
-    memset(unit, 0, sizeof(*unit));
+    if (unit) {
+        flat_fgir_dense_table_free(&unit->pool);
+        flat_fgir_dense_table_free(&unit->slots);
+        flat_fgir_dense_table_free(&unit->natives);
+        flat_fgir_dense_table_free(&unit->defs);
+        memset(unit, 0, sizeof(*unit));
+    }
     snprintf(err, err_size, "%s: out of memory while storing dense unit catalog", path);
     return -1;
 }

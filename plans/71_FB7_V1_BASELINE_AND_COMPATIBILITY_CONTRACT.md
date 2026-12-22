@@ -98,9 +98,9 @@ The approved FGD37 direction B and completed FGD39 work remain binding:
 | **FB7-v2** | Specify the exact v7 header, section directory, section IDs, alignment, lengths, bounds, and reserved-field rules | Independently reviewable binary specification with no ambiguous offsets |
 | **FB7-v3** | Implement v7 writer alongside v14 writer | v14 output remains byte-for-byte unchanged; v7 writer validates its own section layout |
 | **FB7-v4** | Implement v7 loader alongside v14 loader | malformed/truncated/overlapping sections rejected safely; v14 still loads |
-| **FB7-v5** | Add typed CODE operands and constant pool | dense instructions no longer need source-like payload strings in v7 |
-| **FB7-v6** | Add VALUE_ID and name-binding runtime model | rebinding, aliasing, ownership, and lifetime semantics match existing behavior |
-| **FB7-v7** | Complete dual-format functional equivalence and portability audit | existing functional suites pass on both paths; only intentional contract changes alter tests |
+| **FB7-v6** | Add typed CODE operands and constant pool | dense instructions no longer need source-like payload strings in v7 |
+| **FB7-v7** | Add VALUE_ID and name-binding runtime model | rebinding, aliasing, ownership, and lifetime semantics match existing behavior |
+| **FB7-v8** | Complete dual-format functional equivalence and portability audit | existing functional suites pass on both paths; only intentional contract changes alter tests |
 
 The order may be adjusted only when code inspection exposes a dependency; each change must remain isolated and deliver a full archive plus an incremental patch.
 

@@ -9,7 +9,7 @@
 
 Add a standalone parser for the FB7 container header and section directory. The parser returns bounded borrowed slices for each section and owns only the section-view array. The caller retains ownership of the input image and must keep it alive while using the views.
 
-This stage deliberately does not route format 15 through `flat_fb_load_buffer()` or construct `FlatBytecode`: the CODE payload schema is not defined until FB7-v5. The public `flat_fb_v7_parse_container()` API is the format-level loader entry point for this stage. The existing legacy loader remains untouched.
+This stage deliberately does not route format 15 through `flat_fb_load_buffer()` or construct `FlatBytecode`: the CODE payload schema is not defined until FB7-v6. The public `flat_fb_v7_parse_container()` API is the format-level loader entry point for this stage. The existing legacy loader remains untouched.
 
 ## 2. Validation
 
@@ -42,4 +42,4 @@ All offset/length arithmetic is checked before pointer formation. On any failure
 
 ## 5. Next
 
-FB7-v5 specifies and implements the CODE payload: block table, typed instruction records, operand vectors, and constant pool. Only after that schema exists can the general `FlatBytecode` loader dispatch format 15 into VM-ready structures.
+FB7-v6 specifies and implements the CODE payload: block table, typed instruction records, operand vectors, and constant pool. Only after that schema exists can the general `FlatBytecode` loader dispatch format 15 into VM-ready structures.

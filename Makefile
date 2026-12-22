@@ -705,10 +705,14 @@ mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
 .PHONY: test-fb7-writer test-fb7-loader test-fb7-container
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
-	$(BINDIR)/test_fb7_writer$(EXEEXT)
+	@$(call step_begin,test-fb7-writer)
+	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
+	@$(call step_end)
 
 test-fb7-loader: $(BINDIR)/test_fb7_loader$(EXEEXT)
-	$(BINDIR)/test_fb7_loader$(EXEEXT)
+	@$(call step_begin,test-fb7-loader)
+	@./$(BINDIR)/test_fb7_loader$(EXEEXT)
+	@$(call step_end)
 
 test-fb7-container: test-fb7-writer test-fb7-loader
 

@@ -64,7 +64,7 @@ FourCC bytes are written literally in ASCII order. Numeric values below are show
 
 | ID | Required presence | REQUIRED flag | Purpose |
 |---|---|---|---|
-| `CODE` | Yes | Yes | Block/code payload. Its internal typed instruction and block-table encoding is specified in FB7-v5; until then the v2 container treats its bytes as an opaque nonempty payload. |
+| `CODE` | Yes | Yes | Block/code payload. Its internal typed instruction and block-table encoding is specified in FB7-v6; until then the v2 container treats its bytes as an opaque nonempty payload. |
 | `BLBL` | No | No | Block labels. If present, its count and ordering must correspond to `block_count`. |
 | `FNUN` | No | No | Source-unit-scoped optional native declarations and block-to-unit mapping. |
 | `FFUN` | No | No | Function metadata and implementation/executor block IDs. |
@@ -75,7 +75,7 @@ FourCC bytes are written literally in ASCII order. Numeric values below are show
 
 The section payload schemas for metadata sections retain their existing logical fields where possible, but their v7 payload encodings are explicitly versioned and specified during the writer/loader stages. A v14 section blob must not be copied into v7 merely because its FourCC is the same. In particular, section-local magic/count framing and endian assumptions must be audited before reuse.
 
-`CODE` is the only section allocated as mandatory in this version. Constant-pool and name-binding sections are intentionally not allocated yet; FB7-v5/v6 will introduce their IDs and payload schemas after typed operand and VALUE_ID design is frozen. This avoids reserving identifiers without a finalized contract.
+`CODE` is the only section allocated as mandatory in this version. Constant-pool and name-binding sections are intentionally not allocated yet; FB7-v6/v7 will introduce their IDs and payload schemas after typed operand and VALUE_ID design is frozen. This avoids reserving identifiers without a finalized contract.
 
 ## 5. Alignment and padding
 
@@ -122,9 +122,9 @@ Any failure rejects the entire image. No partial `FlatBytecode` object may escap
 |---|---|
 | FB7-v3 | Add a v7 writer path that emits this exact header and directory; keep the v14 writer byte-for-byte unchanged. Initially emit a minimal valid `CODE` payload/container only for format-level tests. |
 | FB7-v4 | Add a v7 loader path that validates the container and exposes bounded section slices; keep v14 loading unchanged. |
-| FB7-v5 | Specify and implement the `CODE` payload's block table, typed instruction records, operand vectors, and constant pool. |
-| FB7-v6 | Add immutable VALUE_ID and name-binding semantics, including rebinding and alias lifetime behavior. |
-| FB7-v7 | Run existing functional tests unchanged on both formats, resolve behavioral mismatches in implementation, and complete portability/malformed-input audits. |
+| FB7-v6 | Specify and implement the `CODE` payload's block table, typed instruction records, operand vectors, and constant pool. |
+| FB7-v7 | Add immutable VALUE_ID and name-binding semantics, including rebinding and alias lifetime behavior. |
+| FB7-v8 | Run existing functional tests unchanged on both formats, resolve behavioral mismatches in implementation, and complete portability/malformed-input audits. |
 
 ## 10. FB7-v2 completion checklist
 
