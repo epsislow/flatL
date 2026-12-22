@@ -27,6 +27,29 @@ typedef struct {
     uint64_t length;
 } FlatFbV7Section;
 
+typedef struct {
+    char id[4];                 /* FourCC bytes, not NUL-terminated. */
+    uint32_t flags;
+    const uint8_t *data;        /* Borrowed slice into the input image. */
+    uint64_t length;
+    uint64_t offset;            /* Absolute file offset of data. */
+} FlatFbV7SectionView;
+
+typedef struct {
+    uint16_t block_count;
+    uint16_t section_count;
+    uint32_t var_slots;
+    uint64_t file_size;
+    FlatFbV7SectionView *sections; /* Owned array; section data remains borrowed. */
+} FlatFbV7Container;
+
+/* Parses and validates a complete FB7 container. The input buffer remains
+ * owned by the caller and must outlive the returned section views. */
+int flat_fb_v7_parse_container(const uint8_t *data, size_t len, FlatFbV7Container *out);
+void flat_fb_v7_free_container(FlatFbV7Container *container);
+const FlatFbV7SectionView *flat_fb_v7_find_section(const FlatFbV7Container *container,
+                                                   const char id[4]);
+
 /*
  * Writes a complete FB7-v1 container at the current start of a fresh FILE.
  * The writer validates and canonicalizes the section directory before output.
