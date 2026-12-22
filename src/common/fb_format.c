@@ -1,4 +1,5 @@
 #include "fb_format.h"
+#include "fb_v7_code.h"
 #include "flat.h"
 #include "flat_value.h"
 #include "flat_schema.h"
@@ -725,6 +726,65 @@ static int parse_plin_section(const uint8_t *sec, size_t sec_len, FlatPanicSite 
     return 0;
 }
 
+static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *out) {
+    FlatFbV7Container container;
+    FlatFbV7CodeView code_view;
+    const FlatFbV7SectionView *code_section;
+    const FlatFbV7Code *code;
+    int rc = -1;
+
+    memset(&container, 0, sizeof container);
+    memset(&code_view, 0, sizeof code_view);
+    if (flat_fb_v7_parse_container(buf, fsize, &container) != 0) {
+        fprintf(stderr, "flvm: invalid FB7 container\n");
+        goto done;
+    }
+    code_section = flat_fb_v7_find_section(&container, "CODE");
+    if (!code_section || code_section->length > (uint64_t)SIZE_MAX ||
+        flat_fb_v7_parse_code(code_section->data, (size_t)code_section->length,
+                              &code_view) != 0) {
+        fprintf(stderr, "flvm: invalid or unsupported FB7 CODE section\n");
+        goto done;
+    }
+    code = &code_view.code;
+    if (container.block_count != 1 || container.var_slots != 0 ||
+        code->block_count != 1 || code->instruction_count != 1 ||
+        code->operand_count != 0 || code->constant_count != 0 ||
+        code->blocks[0].block_id != 0 || code->blocks[0].first_instruction != 0 ||
+        code->blocks[0].instruction_count != 1 ||
+        (code->instructions[0].opcode != FB7_OP_OK &&
+         code->instructions[0].opcode != FB7_OP_FAIL)) {
+        fprintf(stderr, "flvm: FB7-v13 currently supports one OK or FAIL instruction in #main\n");
+        goto done;
+    }
+
+    out->data = (uint8_t *)calloc(50u, 1u);
+    out->blocks = (FlatBlockEntry *)calloc(1u, sizeof(*out->blocks));
+    out->block_labels = (char (*)[FGIR_MAX_LABEL])calloc(1u, sizeof(*out->block_labels));
+    if (!out->data || !out->blocks || !out->block_labels) {
+        fprintf(stderr, "flvm: out of memory loading FB7 terminal program\n");
+        goto done;
+    }
+    out->data[48] = code->instructions[0].opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
+    out->data[49] = 0;
+    out->size = 50;
+    out->code_size = 50;
+    out->format_version = FLAT_FB_V7_FORMAT_VERSION;
+    out->var_slots = 0;
+    out->block_count = 1;
+    out->blocks[0].block_id = 0;
+    out->blocks[0].offset = 48;
+    memcpy(out->block_labels[0], "#main", sizeof("#main"));
+    rc = 0;
+
+done:
+    flat_fb_v7_free_code(&code_view);
+    flat_fb_v7_free_container(&container);
+    free(buf);
+    if (rc != 0) flat_fb_free(out);
+    return rc;
+}
+
 static int flat_fb_parse_loaded(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     size_t dir_bytes;
     size_t header_size;
@@ -738,6 +798,10 @@ static int flat_fb_parse_loaded(uint8_t *buf, size_t fsize, FlatBytecode *out) {
         free(buf);
         fprintf(stderr, "flvm: bad magic (expected FLAT)\n");
         return -1;
+    }
+
+    if (buf[4] == FLAT_FB_SENTINEL && buf[5] == FLAT_FB_V7_FORMAT_VERSION) {
+        return flat_fb_parse_v7_terminal(buf, fsize, out);
     }
 
     if (buf[4] != FLAT_FB_SENTINEL) {

@@ -4,6 +4,7 @@
 #include "flat.h"
 #include "flat_value.h"
 #include "fb_format.h"
+#include "fb_v7_code.h"
 #include "fb_version.h"
 #include "flat_guard.h"
 #include "flat_line_label.h"
@@ -1199,6 +1200,80 @@ static size_t measure_block(FlatCompileContext *ctx, const FgirProgram *prog, in
     return n;
 }
 
+static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *out_path,
+                                         char *err, size_t err_size) {
+    FlatFbV7CodeBlock block;
+    FlatFbV7CodeInstruction instruction;
+    FlatFbV7Code code;
+    FlatFbV7Section section;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    FILE *f = NULL;
+    int rc = -1;
+
+    if (!prog || !prog->blocks || prog->block_count != 1 || prog->main_index != 0 ||
+        !prog->blocks[0].instr || prog->function_count != 0 || prog->native_unit_count > 1 ||
+        (prog->native_unit_count == 1 &&
+         (!prog->native_units || prog->native_units[0].decl_count != 0)) ||
+        prog->optional_native_count != 0 || prog->schema_count != 0 ||
+        prog->blocks[0].param_count != 0 || prog->blocks[0].instr_count != 1 ||
+        strcmp(prog->blocks[0].label, "#main") != 0 ||
+        (prog->blocks[0].instr[0].kind != FGIR_OK &&
+         prog->blocks[0].instr[0].kind != FGIR_FAIL)) {
+        snprintf(err, err_size,
+                 "FB7-v13 supports only a single #main block containing one OK or FAIL instruction");
+        return -1;
+    }
+
+    memset(&block, 0, sizeof block);
+    block.block_id = 0;
+    block.first_instruction = 0;
+    block.instruction_count = 1;
+
+    memset(&instruction, 0, sizeof instruction);
+    instruction.opcode = prog->blocks[0].instr[0].kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
+    instruction.first_operand = 0;
+    instruction.operand_count = 0;
+    instruction.source_line = (uint32_t)prog->blocks[0].instr[0].index;
+
+    memset(&code, 0, sizeof code);
+    code.block_count = 1;
+    code.instruction_count = 1;
+    code.blocks = &block;
+    code.instructions = &instruction;
+
+    if (flat_fb_v7_encode_code(&code, &payload, &payload_len) != 0) {
+        snprintf(err, err_size, "unable to encode FB7 CODE v1 terminal instruction");
+        return -1;
+    }
+
+    memset(&section, 0, sizeof section);
+    memcpy(section.id, "CODE", 4);
+    section.flags = FLAT_FB_V7_SECTION_REQUIRED;
+    section.data = payload;
+    section.length = payload_len;
+
+    f = fopen(out_path, "wb");
+    if (!f) {
+        snprintf(err, err_size, "unable to open output file '%s'", out_path);
+        goto done;
+    }
+    if (flat_fb_v7_write_container(f, 1, 0, &section, 1) != 0 || ferror(f)) {
+        snprintf(err, err_size, "unable to write FB7 container '%s'", out_path);
+        goto done;
+    }
+    rc = 0;
+
+done:
+    if (f && fclose(f) != 0 && rc == 0) {
+        snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path);
+        rc = -1;
+    }
+    free(payload);
+    if (rc != 0) remove(out_path);
+    return rc;
+}
+
 int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, size_t err_size) {
     BlockOff *offs = NULL;
     EmitBuf code = {0};
@@ -1218,9 +1293,7 @@ int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, 
         return -1;
     }
     if (fb_version == 7) {
-        snprintf(err, err_size,
-                 "FLAT_FB_VERSION=7 selected, but FB7 code generation is not integrated yet; no output was written");
-        return -1;
+        return flat_compile_fgir_v7_terminal(prog, out_path, err, err_size);
     }
     memset(&schema_catalog, 0, sizeof schema_catalog);
     memset(&compile_ctx, 0, sizeof compile_ctx);

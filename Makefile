@@ -236,7 +236,7 @@ RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mo
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
-MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
+MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) tls=$(tls) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
 	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm)
 
@@ -379,8 +379,9 @@ ifneq ($(findstring ucrt64,$(MINGW_PREFIX)),)
 ENSURE_LIBZ_1 = ensure-libz-1
 endif
 endif
+# flat_env.c is core VM/runtime infrastructure; only the language module is optional.
 ifeq ($(env),0)
-ENV_SRC =
+ENV_SRC = src/common/flat_env.c
 else
 ENV_SRC = src/lib/mod_env.c src/common/flat_env.c
 endif
@@ -467,7 +468,7 @@ endif
 FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS) $(DBMAR_CFLAGS) $(DBLM_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dbmar),$(dbmar_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|tls=$(tls)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dbmar),$(dbmar_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -539,7 +540,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-dblm-perf-cross-platform test-flatl fixtures tools flvm flc flatl mkfb fbdump test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-container run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-dbmar-sql-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native fleditor-wasm-dbmar-e2e
+.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-dblm-perf-cross-platform test-flatl fixtures tools flvm flvm-minimal flc flatl mkfb fbdump test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-container run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-dbmar-sql-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native fleditor-wasm-dbmar-e2e
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -547,6 +548,7 @@ help:
 	@echo "Build (compile only, no tests executed):"
 	@echo "  make              same as make all"
 	@echo "  make all          bin/flc, bin/flvm, bin/flatl, bin/run_tests, bin/port_check, … + fixtures"
+	@echo "  make flvm-minimal fast native flvm build with optional modules/transports disabled"
 	@echo "  make tools        bin/flc, bin/flvm, bin/flatl, bin/mkfb, bin/fbdump"
 	@echo "  make fbdump       bytecode disassembler only"
 	@echo "  dbsl=1            enable bundled native SQLite dependency (default)"
@@ -697,13 +699,20 @@ tools: $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $
 
 flvm: $(BINDIR)/flvm$(EXEEXT)
 
+# Fast native VM build for compiler/VM work: omit every independently optional
+# module and transport. Core VM infrastructure (including flat_env.c) remains.
+flvm-minimal:
+	$(MAKE) flvm http=0 dom=0 dom_compile=0 env=0 path=0 fs=0 enc=0 \
+		re=0 re_compile=0 hash=0 jwt=0 bytes=0 dbsl=0 dbsl_compile=0 \
+		dbmar=0 dbmar_compile=0 dblm=0 tls=0 UIWEB=0
+
 flc: $(BINDIR)/flc$(EXEEXT)
 
 flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container test-fb7-exec
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -736,6 +745,11 @@ test-fb7-version: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/test_fb_version$(EXEEXT)
 	@$(call step_end)
 
 test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version
+
+test-fb7-exec: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flvm$(EXEEXT)
+	@$(call step_begin,test-fb7-exec)
+	@sh test/fb7/executable_terminal_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
+	@$(call step_end)
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)
@@ -845,7 +859,10 @@ NATIVE_MODULE_CONFIG_STAMP = $(BINDIR)/.native-module-config
 $(shell mkdir -p "$(BINDIR)"; printf '%s\n' \
 	'dbmar=$(dbmar)' 'dbmar_compile=$(dbmar_compile)' \
 	'dbsl=$(dbsl)' 'dbsl_compile=$(dbsl_compile)' 'dblm=$(dblm)' \
-	'http=$(http)' 'dom=$(dom)' 're=$(re)' 're_compile=$(re_compile)' \
+	'http=$(http)' 'dom=$(dom)' 'dom_compile=$(dom_compile)' \
+	'env=$(env)' 'path=$(path)' 'fs=$(fs)' 'enc=$(enc)' \
+	're=$(re)' 're_compile=$(re_compile)' 'hash=$(hash)' 'jwt=$(jwt)' \
+	'bytes=$(bytes)' 'tls=$(tls)' \
 	> "$(NATIVE_MODULE_CONFIG_STAMP).tmp"; \
 	_new=$$(cat "$(NATIVE_MODULE_CONFIG_STAMP).tmp" 2>/dev/null); \
 	_old=$$(cat "$(NATIVE_MODULE_CONFIG_STAMP)" 2>/dev/null); \
