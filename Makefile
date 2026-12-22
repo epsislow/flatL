@@ -519,7 +519,7 @@ TEST_BIN ?= $(WSS_NATIVE_CLIENT_BIN)
 -include $(FLVM_TEST_COMMON_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_OBJ:.o=.d) $(WSS_NATIVE_CLIENT_TEST_OBJ:.o=.d) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.d $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.d $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.d
 
 FLAT_TIME_SRC = src/common/flat_time.c
-FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/flat_func.c \
+FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/common/link.c src/common/compile.c src/common/fb_version.c src/common/flat_func.c \
                src/common/flat_fb_dense.c src/common/flat_func_tag.c src/common/flat_assign.c src/common/flat_slot_type.c \
                src/common/flat_list_typed.c src/common/flat_list_shape.c src/common/flat_schema.c \
                src/common/flat_number.c src/common/flat_lit.c \
@@ -529,7 +529,7 @@ FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/com
            src/common/native_use.c src/common/flat_native_tag_validate.c \
            $(FLAT_TIME_SRC) \
            $(STR_SRC) $(NATIVE_FLC_SRC)
-FLATL_SRC = src/flatl/main.c src/common/fgir.c src/common/parse.c src/common/link.c src/common/compile.c \
+FLATL_SRC = src/flatl/main.c src/common/fgir.c src/common/parse.c src/common/link.c src/common/compile.c src/common/fb_version.c \
            src/common/flat_func.c src/common/flat_fb_dense.c src/common/line_label.c src/common/flat_jump_block.c \
            src/common/flat_block_attr.c \
            src/common/native_use.c src/common/flat_native_tag_validate.c $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -703,7 +703,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-code-v3 test-fb7-container
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -729,12 +729,13 @@ test-fb7-code-v2: $(BINDIR)/test_fb7_code_v2$(EXEEXT)
 	@./$(BINDIR)/test_fb7_code_v2$(EXEEXT)
 	@$(call step_end)
 
-test-fb7-code-v3: $(BINDIR)/test_fb7_code_v3$(EXEEXT)
-	@$(call step_begin,test-fb7-code-v3)
-	@./$(BINDIR)/test_fb7_code_v3$(EXEEXT)
+test-fb7-version: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/test_fb_version$(EXEEXT)
+	@$(call step_begin,test-fb7-version)
+	@./$(BINDIR)/test_fb_version$(EXEEXT)
+	@sh test/fb7/version_selector.sh ./$(BINDIR)/flc$(EXEEXT)
 	@$(call step_end)
 
-test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-code-v3
+test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)
@@ -750,6 +751,9 @@ $(BINDIR)/test_fb7_values$(EXEEXT): test/fb7/value_bindings_smoke.c src/common/f
 
 $(BINDIR)/test_fb7_code_v2$(EXEEXT): test/fb7/code_values_v2_smoke.c src/common/fb_v7_code.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/code_values_v2_smoke.c src/common/fb_v7_code.c $(LDFLAGS)
+
+$(BINDIR)/test_fb_version$(EXEEXT): test/fb7/version_parse_smoke.c src/common/fb_version.c include/fb_version.h | $(BINDIR)
+	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/version_parse_smoke.c src/common/fb_version.c $(LDFLAGS)
 
 fbdump: $(BINDIR)/fbdump$(EXEEXT)
 
@@ -3514,6 +3518,3 @@ test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + session ownership + admin close-all)
 	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call done_msg,test-dbmar-bridge-live)
-
-$(BINDIR)/test_fb7_code_v3$(EXEEXT): test/fb7/code_cfg_v3_smoke.c src/common/fb_v7_code.c | $(BINDIR)
-	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/code_cfg_v3_smoke.c src/common/fb_v7_code.c $(LDFLAGS)

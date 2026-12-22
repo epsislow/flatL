@@ -4,6 +4,7 @@
 #include "flat.h"
 #include "flat_value.h"
 #include "fb_format.h"
+#include "fb_version.h"
 #include "flat_guard.h"
 #include "flat_line_label.h"
 #include "flat_native.h"
@@ -1208,8 +1209,17 @@ int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, 
     int i;
     FlatSchemaCatalog schema_catalog;
     FlatCompileContext compile_ctx;
+    int fb_version = 6;
 
     if (!prog || !out_path) {
+        return -1;
+    }
+    if (flat_fb_version_from_env(&fb_version, err, err_size) != 0) {
+        return -1;
+    }
+    if (fb_version == 7) {
+        snprintf(err, err_size,
+                 "FLAT_FB_VERSION=7 selected, but FB7 code generation is not integrated yet; no output was written");
         return -1;
     }
     memset(&schema_catalog, 0, sizeof schema_catalog);

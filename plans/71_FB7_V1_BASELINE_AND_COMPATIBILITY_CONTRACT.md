@@ -102,6 +102,8 @@ The approved FGD37 direction B and completed FGD39 work remain binding:
 | **FB7-v7** | Add VALUE_ID and name-binding runtime model | rebinding, aliasing, ownership, and lifetime semantics match existing behavior |
 | **FB7-v8** | Define CODE v2 VALUE_DEF/VALUE_USE and name-binding records | CODE v1 remains strict; CODE v2 rejects malformed definitions/references |
 | **FB7-v9** | Validate CODE v2 name-binding lifecycle in serialized instruction order | rebinding is accepted; unbinding a non-active name is rejected; no CFG claims without CFG metadata |
+| **FB7-v10** | Experimental CODE v3 CFG metadata | withdrawn in FB7-v11 because its generic BRANCH/terminator model was not derived from FlatL semantics |
+| **FB7-v11** | Add `FLAT_FB_VERSION` environment selection while preserving FB6 as the default | unset/6 uses the legacy compiler path; 7 fails explicitly until FlatL-to-FB7 code generation and VM loading are integrated; invalid values are rejected |
 
 The order may be adjusted only when code inspection exposes a dependency; each change must remain isolated and deliver a full archive plus an incremental patch.
 
