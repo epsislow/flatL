@@ -318,7 +318,7 @@ else ifneq ($(UIWEB),0)
 endif
 STR_SRC = src/common/flat_str.c
 PORT_LIB = $(STR_SRC) $(PORT_SRC)
-FB_SRC  = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c
+FB_SRC  = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c src/common/fb_v7_code.c
 FB_TOOL_SRC = $(FB_SRC) src/common/flat_locale.c src/common/flat_assign.c src/common/flat_schema.c \
               src/common/flat_slot_type.c src/common/flat_list_typed.c src/common/flat_list_shape.c \
               src/common/flat_number.c \
@@ -539,7 +539,7 @@ MIN_OK_FB = test/cases/flvm/001_min_ok/min_ok.fb examples/min_ok.fb
 # Default: compile only (does not run tests)
 .DEFAULT_GOAL := all
 
-.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-dblm-perf-cross-platform test-flatl fixtures tools flvm flc flatl mkfb fbdump test-fb7-writer test-fb7-loader test-fb7-container run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-dbmar-sql-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native fleditor-wasm-dbmar-e2e
+.PHONY: all help clean clean-fb test test-mjs test-all test-bench test-perf test-dblm-perf-cross-platform test-flatl fixtures tools flvm flc flatl mkfb fbdump test-fb7-writer test-fb7-loader test-fb7-code test-fb7-container run_tests gen_doc_site docs io_generate_tests json_generate_tests date_generate_tests rebuild rebuild-native fleditor-wasm fleditor-node-check fleditor-serve fleditor-stop fleditor-serve-forced fleditor-smoke fleditor-dbmar-sql-smoke fleditor-layout-smoke fleditor-monitoring-smoke fleditor-monitoring-performance-smoke fleditor-monitoring-perf fleditor-shutdown-smoke fleditor-shutdown-diagnostics-smoke fleditor-task-lifecycle-diagnostics-smoke fleditor-theme-smoke fleditor-networking-smoke fleditor-project-smoke fleditor-project-archive-smoke fleditor-hex-smoke fleditor-csv-smoke fleditor-jsonl-smoke fleditor-jsonl-adv-filter-smoke fleditor-wasm-csv-smoke fleditor-wasm-api-smoke fleditor-wasm-test fleditor-wasm-dblm-smoke fleditor-examples-smoke fleditor-dbsl-docs-smoke fleditor-dblm-docs-smoke fleditor-block-map-smoke fleditor-wasm-smoke fleditor-wasm-jwt-smoke fleditor-wasm-jwt-interop fleditor-wasm-env-smoke fleditor-wasm-multifile-smoke fleditor-wasm-websocket-smoke fleditor-wasm-websocket-e2e fleditor-remote-tunnel-setup-smoke fleditor-uiweb-smoke test-remote-tunnel test-remote-tunnel-wasm raw-tcp-echo-demo raw-udp-request-reply-demo test-websocket-server-listener test-tcp-transport test-udp-transport test-runtime-tcp-event-bridge test-runtime-udp-event-bridge test-virtual-network-stats fleditor-rebuild ensure-libz-1 tf-psa-crypto-native fleditor-wasm-dbmar-e2e
 
 help:
 	@echo "flatL Makefile — run from repo root"
@@ -703,7 +703,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-container
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-container
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -714,13 +714,21 @@ test-fb7-loader: $(BINDIR)/test_fb7_loader$(EXEEXT)
 	@./$(BINDIR)/test_fb7_loader$(EXEEXT)
 	@$(call step_end)
 
-test-fb7-container: test-fb7-writer test-fb7-loader
+test-fb7-code: $(BINDIR)/test_fb7_code$(EXEEXT)
+	@$(call step_begin,test-fb7-code)
+	@./$(BINDIR)/test_fb7_code$(EXEEXT)
+	@$(call step_end)
+
+test-fb7-container: test-fb7-writer test-fb7-loader test-fb7-code
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)
 
 $(BINDIR)/test_fb7_loader$(EXEEXT): test/fb7/container_loader_smoke.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_loader_smoke.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c $(LDFLAGS)
+
+$(BINDIR)/test_fb7_code$(EXEEXT): test/fb7/code_codec_smoke.c src/common/fb_v7_code.c | $(BINDIR)
+	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/code_codec_smoke.c src/common/fb_v7_code.c $(LDFLAGS)
 
 fbdump: $(BINDIR)/fbdump$(EXEEXT)
 

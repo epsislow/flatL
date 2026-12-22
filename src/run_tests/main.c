@@ -644,11 +644,6 @@ static void catalog_emit_suite_indented(const char *indent, const char *suite, i
     }
 }
 
-static void catalog_emit_suite(const char *suite, int count, int min_id, int max_id, int *suite_count,
-                               int *case_total) {
-    catalog_emit_suite_indented("", suite, count, min_id, max_id, suite_count, case_total);
-}
-
 static void print_cases_for_suite(const FlatCase *cases, int ncases, const FilterList *fl,
                                   const CategFilter *categ, const char *suite,
                                   const char *categ_tag, const char *indent) {
