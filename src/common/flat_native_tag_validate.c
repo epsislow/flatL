@@ -2,6 +2,7 @@
 
 #include "flat_native_use.h"
 #include "flat_value.h"
+#include "flat_fb_dense.h"
 
 #include <stdio.h>
 
@@ -33,9 +34,14 @@ int flat_native_tag_validate_program(const FgirProgram *prog, char *err, size_t 
         const FgirBlock *b = &prog->blocks[bi];
         for (ii = 0; ii < b->instr_count; ii++) {
             const FgirInstr *ins = &b->instr[ii];
+            char dense_text[FGIR_MAX_LINE];
+            const char *ins_text = ins->text;
+            int dense_rc = flat_fb_dense_lower_text(prog, b, ins, dense_text, sizeof dense_text);
+            if (dense_rc < 0) return -1;
+            if (dense_rc > 0) ins_text = dense_text;
 
             if (ins->kind == FGIR_IO) {
-                if (validate_native_call_line(prog, b->native_unit_index, ins->text, err,
+                if (validate_native_call_line(prog, b->native_unit_index, ins_text, err,
                                               err_sz) != 0) {
                     return -1;
                 }
@@ -48,7 +54,7 @@ int flat_native_tag_validate_program(const FgirProgram *prog, char *err, size_t 
                 FlatAssignSplitForm form;
                 int is_const = 0;
 
-                snprintf(line_buf, sizeof line_buf, "%s", ins->text);
+                snprintf(line_buf, sizeof line_buf, "%s", ins_text);
                 if (flat_assign_strip_const_prefix(line_buf, &is_const) != 0) {
                     continue;
                 }

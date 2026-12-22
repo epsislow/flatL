@@ -30,6 +30,18 @@ typedef struct {
 
 void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat);
 
+/* Build the FB-v6 compatibility payload from structured FGIR operands. Returns
+ * 1 when the instruction has a structured dense representation, 0 otherwise,
+ * and -1 when its unit/catalog references are inconsistent. */
+int flat_fb_dense_lower_text(const FgirProgram *prog, const FgirBlock *block,
+                             const FgirInstr *instr, char *out, size_t out_size);
+int flat_fb_dense_lower_fc_operands(const FgirProgram *prog, const FgirBlock *block,
+                                    const FgirInstr *instr, char *args, size_t args_size,
+                                    char rets[FGIR_MAX_FUNC_RETURNS][64], int *ret_count);
+int flat_fb_dense_lower_call_block(const FgirProgram *prog, const FgirBlock *block,
+                                   const FgirInstr *instr, char *target, size_t target_size,
+                                   char *bind, size_t bind_size);
+
 /* Populate Model-B operands for an already-parsed dense instruction.
  * Returns 1 when fully represented, 0 when a legacy expression/literal requires the text path,
  * and -1 on invalid input. */

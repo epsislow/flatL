@@ -9,6 +9,7 @@
 #include "flat_slot_type.h"
 #include "flat_value.h"
 #include "flat_str.h"
+#include "flat_fb_dense.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -960,7 +961,8 @@ int flat_func_reclassify_program(FgirProgram *prog) {
         FgirBlock *b = &prog->blocks[bi];
         for (ii = 0; ii < b->instr_count; ii++) {
             FgirInstr *ins = &b->instr[ii];
-            if (ins->kind == FGIR_ASSIGN || ins->kind == FGIR_IO) {
+            if ((ins->kind == FGIR_ASSIGN || ins->kind == FGIR_IO) &&
+                ins->dense_op == FGIR_DENSE_OP_NONE) {
                 (void)flat_func_try_classify_call(ins->text, prog, ins);
             }
         }
@@ -1255,8 +1257,48 @@ static const FgirFunction *call_callee(const FgirProgram *prog, const FgirInstr 
     return flat_func_find(prog, call->func_name);
 }
 
+static int prepare_structured_fc_call(const FgirProgram *prog, const FgirBlock *block,
+                                      const FgirInstr *call, FgirInstr *storage,
+                                      char *err, size_t err_size) {
+    char args[FGIR_MAX_LINE];
+    char rets[FGIR_MAX_FUNC_RETURNS][64];
+    int ret_count = 0;
+    int rc;
+    int i;
+    if (!call || call->dense_op != FGIR_DENSE_OP_FC) return 0;
+    rc = flat_fb_dense_lower_fc_operands(prog, block, call, args, sizeof args, rets,
+                                         &ret_count);
+    if (rc <= 0) {
+        snprintf(err, err_size, "invalid structured function-call operands");
+        return -1;
+    }
+    *storage = *call;
+    snprintf(storage->func_args, sizeof storage->func_args, "%s", args);
+    storage->func_ret_count = ret_count;
+    storage->func_ret[0] = '\0';
+    for (i = 0; i < ret_count; i++) {
+        size_t used;
+        snprintf(storage->func_rets[i], sizeof storage->func_rets[i], "%s", rets[i]);
+        used = strlen(storage->func_ret);
+        if (used && used + 1 < sizeof storage->func_ret) {
+            storage->func_ret[used++] = ',';
+            storage->func_ret[used] = '\0';
+        }
+        if (strlen(rets[i]) >= sizeof storage->func_ret - used) {
+            snprintf(err, err_size, "structured function result list too long");
+            return -1;
+        }
+        memcpy(storage->func_ret + used, rets[i], strlen(rets[i]) + 1);
+    }
+    return 1;
+}
+
 static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const FgirInstr *call,
                                char *err, size_t err_size) {
+    FgirInstr structured_call;
+    int structured_rc = prepare_structured_fc_call(prog, b, call, &structured_call, err, err_size);
+    if (structured_rc < 0) return -1;
+    if (structured_rc > 0) call = &structured_call;
     const FgirFunction *fn = call_callee(prog, call, err, err_size);
     FgirInstr expanded[24];
     int n = 0;
@@ -1277,7 +1319,8 @@ static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const Fgir
         return -1;
     }
     snprintf(args_buf, sizeof args_buf, "%s", call->func_args);
-    if ((args_buf[0] == '\0' || strchr(args_buf, ',') == NULL) && call->text[0] != '\0' &&
+    if (call->dense_op != FGIR_DENSE_OP_FC &&
+        (args_buf[0] == '\0' || strchr(args_buf, ',') == NULL) && call->text[0] != '\0' &&
         fn->param_count > 1) {
         char name[FGIR_MAX_FUNC_NAME];
         char ret[64];
@@ -1359,6 +1402,10 @@ static int lower_one_call_vm(FgirProgram *prog, FgirBlock *b, int at, const Fgir
 
 static int lower_one_call(FgirProgram *prog, FgirBlock *b, int at, const FgirInstr *call,
                           char *err, size_t err_size) {
+    FgirInstr structured_call;
+    int structured_rc = prepare_structured_fc_call(prog, b, call, &structured_call, err, err_size);
+    if (structured_rc < 0) return -1;
+    if (structured_rc > 0) call = &structured_call;
     const FgirFunction *fn = call_callee(prog, call, err, err_size);
     FgirInstr expanded[48];
     char name[FGIR_MAX_FUNC_NAME];
@@ -1396,7 +1443,8 @@ static int lower_one_call(FgirProgram *prog, FgirBlock *b, int at, const FgirIns
         return -1;
     }
     snprintf(args_buf, sizeof args_buf, "%s", call->func_args);
-    if ((args_buf[0] == '\0' || strchr(args_buf, ',') == NULL) && call->text[0] != '\0' &&
+    if (call->dense_op != FGIR_DENSE_OP_FC &&
+        (args_buf[0] == '\0' || strchr(args_buf, ',') == NULL) && call->text[0] != '\0' &&
         fn->param_count > 1) {
         int arrow = 0;
         if (parse_call_inner(call->text, name, sizeof name, args_buf, sizeof args_buf, ret,

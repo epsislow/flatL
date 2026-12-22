@@ -13,6 +13,7 @@
 #include "flat_number.h"
 #include "flat_slot_type.h"
 #include "flat_schema.h"
+#include "flat_fb_dense.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -181,9 +182,19 @@ static int validate_free_in_program(const FgirProgram *prog,
         if (varset_add_block_params(&vs, b, err, err_size) != 0) rc = -1;
         for (ii = 0; ii < b->instr_count && rc == 0; ii++) {
             const FgirInstr *ins = &b->instr[ii];
+            char dense_text[FGIR_MAX_LINE];
+            const char *ins_text = ins->text;
+            int dense_rc = flat_fb_dense_lower_text(prog, b, ins, dense_text, sizeof dense_text);
+            if (dense_rc < 0) {
+                snprintf(err, err_size, "invalid structured dense operands in %s instruction %d",
+                         b->label, ins->index);
+                rc = -1;
+                break;
+            }
+            if (dense_rc > 0) ins_text = dense_text;
             switch (ins->kind) {
             case FGIR_ASSIGN:
-                rc = varset_add_assign_lhs(&vs, ins->text, schemas);
+                rc = varset_add_assign_lhs(&vs, ins_text, schemas);
                 break;
             case FGIR_IO:
             case FGIR_CALL:
@@ -207,14 +218,14 @@ static int validate_free_in_program(const FgirProgram *prog,
                 break;
             case FGIR_PANIC_REASON: {
                 char var[64];
-                if (flat_parse_panic_reason_bind(ins->text, var, sizeof var) == 0) {
+                if (flat_parse_panic_reason_bind(ins_text, var, sizeof var) == 0) {
                     rc = varset_add(&vs, var);
                 }
                 break;
             }
             case FGIR_PANIC_LOC: {
                 char var[64];
-                if (flat_parse_panic_loc_bind(ins->text, var, sizeof var) == 0) {
+                if (flat_parse_panic_loc_bind(ins_text, var, sizeof var) == 0) {
                     rc = varset_add(&vs, var);
                 }
                 break;
@@ -292,9 +303,19 @@ static int count_var_slots(const FgirProgram *prog, const FlatSchemaCatalog *sch
         if (varset_add_block_params(&vs, b, err, err_size) != 0) rc = -1;
         for (ii = 0; ii < b->instr_count && rc == 0; ii++) {
             const FgirInstr *ins = &b->instr[ii];
+            char dense_text[FGIR_MAX_LINE];
+            const char *ins_text = ins->text;
+            int dense_rc = flat_fb_dense_lower_text(prog, b, ins, dense_text, sizeof dense_text);
+            if (dense_rc < 0) {
+                snprintf(err, err_size, "invalid structured dense operands in %s instruction %d",
+                         b->label, ins->index);
+                rc = -1;
+                break;
+            }
+            if (dense_rc > 0) ins_text = dense_text;
             switch (ins->kind) {
             case FGIR_ASSIGN:
-                rc = varset_add_assign_lhs(&vs, ins->text, schemas);
+                rc = varset_add_assign_lhs(&vs, ins_text, schemas);
                 break;
             case FGIR_IO:
             case FGIR_CALL:
@@ -318,14 +339,14 @@ static int count_var_slots(const FgirProgram *prog, const FlatSchemaCatalog *sch
                 break;
             case FGIR_PANIC_REASON: {
                 char var[64];
-                if (flat_parse_panic_reason_bind(ins->text, var, sizeof var) == 0) {
+                if (flat_parse_panic_reason_bind(ins_text, var, sizeof var) == 0) {
                     rc = varset_add(&vs, var);
                 }
                 break;
             }
             case FGIR_PANIC_LOC: {
                 char var[64];
-                if (flat_parse_panic_loc_bind(ins->text, var, sizeof var) == 0) {
+                if (flat_parse_panic_loc_bind(ins_text, var, sizeof var) == 0) {
                     rc = varset_add(&vs, var);
                 }
                 break;
@@ -604,6 +625,16 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
     if (ctx) ctx->emit_panic_sites = panic_sites;
     for (j = 0; j < b->instr_count; j++) {
         const FgirInstr *ins = &b->instr[j];
+        char dense_text[FGIR_MAX_LINE];
+        const char *instr_text = ins->text;
+        int dense_text_rc = flat_fb_dense_lower_text(prog, b, ins, dense_text,
+                                                     sizeof dense_text);
+        if (dense_text_rc < 0) {
+            snprintf(err, err_size, "invalid structured dense operands in %s instruction %d",
+                     b->label, ins->index);
+            return -1;
+        }
+        if (dense_text_rc > 0) instr_text = dense_text;
         if (ctx) {
             ctx->emit_insn_ip = (uint32_t)(stream_base + code->len);
             flat_panic_loc_fmt(b, ins, ctx->emit_panic_loc, sizeof ctx->emit_panic_loc);
@@ -632,28 +663,28 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         case FGIR_ASSIGN: {
             uint8_t payload[1 + FGIR_MAX_LINE + 4];
             uint32_t or_off = 0;
-            size_t tlen = strlen(ins->text) + 1;
+            size_t tlen = strlen(instr_text) + 1;
             uint8_t plen;
             char assign_chk[FGIR_MAX_LINE];
             char *bind;
             char *value;
             FlatAssignSplitForm form;
 
-            snprintf(assign_chk, sizeof assign_chk, "%s", ins->text);
+            snprintf(assign_chk, sizeof assign_chk, "%s", instr_text);
             {
                 int is_const = 0;
 
                 if (flat_assign_strip_const_prefix(assign_chk, &is_const) != 0) {
-                    snprintf(err, err_size, "invalid assignment: %s", ins->text);
+                    snprintf(err, err_size, "invalid assignment: %s", instr_text);
                     return -1;
                 }
                 if (is_const && !flat_assign_lhs_has_type_in_bind(assign_chk)) {
-                    snprintf(err, err_size, "const bind requires :type: %s", ins->text);
+                    snprintf(err, err_size, "const bind requires :type: %s", instr_text);
                     return -1;
                 }
             }
             if (flat_assign_split_line(assign_chk, &bind, &value, &form) != 0) {
-                snprintf(err, err_size, "invalid assignment: %s", ins->text);
+                snprintf(err, err_size, "invalid assignment: %s", instr_text);
                 return -1;
             }
             if (flat_bind_validate_lhs(bind, ctx ? ctx->schemas : NULL, err, err_size) != 0) {
@@ -668,7 +699,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
                     char lit_why[64];
                     if (flat_lit_validate_blob_rhs(value, lit_why, sizeof lit_why) != 0) {
                         snprintf(err, err_size, "%s: %s",
-                                 lit_why[0] ? lit_why : "lit.hex", ins->text);
+                                 lit_why[0] ? lit_why : "lit.hex", instr_text);
                         return -1;
                     }
                 }
@@ -684,7 +715,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
                 }
             }
             payload[0] = (uint8_t)ins->line_mod;
-            memcpy(payload + 1, ins->text, tlen);
+            memcpy(payload + 1, instr_text, tlen);
             plen = (uint8_t)(1 + tlen);
             if (ins->line_mod == FGIR_LINE_MOD_TILDE) {
                 memcpy(payload + plen, &or_off, 4);
@@ -703,8 +734,8 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         case FGIR_FREE: {
             char var[64];
             uint8_t plen;
-            if (flat_parse_free_varname(ins->text, var, sizeof var) != 0) {
-                snprintf(err, err_size, "invalid free: %s", ins->text);
+            if (flat_parse_free_varname(instr_text, var, sizeof var) != 0) {
+                snprintf(err, err_size, "invalid free: %s", instr_text);
                 return -1;
             }
             plen = (uint8_t)(strlen(var) + 1);
@@ -716,8 +747,8 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         case FGIR_FREEZE: {
             char var[64];
             uint8_t plen;
-            if (flat_parse_freeze_varname(ins->text, var, sizeof var) != 0) {
-                snprintf(err, err_size, "invalid freeze: %s", ins->text);
+            if (flat_parse_freeze_varname(instr_text, var, sizeof var) != 0) {
+                snprintf(err, err_size, "invalid freeze: %s", instr_text);
                 return -1;
             }
             plen = (uint8_t)(strlen(var) + 1);
@@ -734,8 +765,8 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         case FGIR_PANIC_REASON: {
             char var[64];
             uint8_t plen;
-            if (flat_parse_panic_reason_bind(ins->text, var, sizeof var) != 0) {
-                snprintf(err, err_size, "invalid panicReason bind: %s", ins->text);
+            if (flat_parse_panic_reason_bind(instr_text, var, sizeof var) != 0) {
+                snprintf(err, err_size, "invalid panicReason bind: %s", instr_text);
                 return -1;
             }
             plen = (uint8_t)(strlen(var) + 1);
@@ -747,8 +778,8 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         case FGIR_PANIC_LOC: {
             char var[64];
             uint8_t plen;
-            if (flat_parse_panic_loc_bind(ins->text, var, sizeof var) != 0) {
-                snprintf(err, err_size, "invalid panicLoc bind: %s", ins->text);
+            if (flat_parse_panic_loc_bind(instr_text, var, sizeof var) != 0) {
+                snprintf(err, err_size, "invalid panicLoc bind: %s", instr_text);
                 return -1;
             }
             plen = (uint8_t)(strlen(var) + 1);
@@ -767,8 +798,8 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
                 off32 = (uint32_t)offs[bt_idx].abs_offset;
             }
             memcpy(payload, &off32, 4);
-            plen = (uint8_t)(4 + strlen(ins->text) + 1);
-            memcpy(payload + 4, ins->text, strlen(ins->text) + 1);
+            plen = (uint8_t)(4 + strlen(instr_text) + 1);
+            memcpy(payload + 4, instr_text, strlen(instr_text) + 1);
             if (emit_instr_site(ctx, code, OP_GUARD, payload, plen) != 0) {
                 return -1;
             }
@@ -794,15 +825,31 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
         }
         case FGIR_CALL_BLOCK: {
             uint8_t payload[FGIR_MAX_LABEL + 64];
-            size_t elen = strlen(ins->call_target) + 1;
-            size_t blen = strlen(ins->call_out) + 1;
+            char dense_target[FGIR_MAX_LABEL];
+            char dense_bind[64];
+            const char *target = ins->call_target;
+            const char *bind = ins->call_out;
+            size_t elen, blen;
             uint8_t plen;
+            int cb_rc = flat_fb_dense_lower_call_block(prog, b, ins, dense_target,
+                                                        sizeof dense_target, dense_bind,
+                                                        sizeof dense_bind);
+            if (cb_rc < 0) {
+                snprintf(err, err_size, "invalid structured dense call-block operands");
+                return -1;
+            }
+            if (cb_rc > 0) {
+                target = dense_target;
+                bind = dense_bind;
+            }
+            elen = strlen(target) + 1;
+            blen = strlen(bind) + 1;
             if (elen + blen > sizeof payload) {
                 snprintf(err, err_size, "call block expression too long");
                 return -1;
             }
-            memcpy(payload, ins->call_target, elen);
-            memcpy(payload + elen, ins->call_out, blen);
+            memcpy(payload, target, elen);
+            memcpy(payload + elen, bind, blen);
             plen = (uint8_t)(elen + blen);
             if (emit_instr_site(ctx, code, OP_CALL_BLOCK, payload, plen) != 0) {
                 return -1;
@@ -832,9 +879,9 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             uint8_t payload[4 + FGIR_MAX_LINE];
             int tgt = loop_block_compile_idx(prog, ins->foreach_block);
             uint32_t off32 = 0;
-            uint8_t plen = (uint8_t)(4 + strlen(ins->text) + 1);
+            uint8_t plen = (uint8_t)(4 + strlen(instr_text) + 1);
             if (ins->foreach_item[0] == '\0' || ins->foreach_block[0] == '\0') {
-                snprintf(err, err_size, "invalid foreach: %s", ins->text);
+                snprintf(err, err_size, "invalid foreach: %s", instr_text);
                 return -1;
             }
             if (tgt < 0) {
@@ -843,7 +890,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
                 off32 = (uint32_t)offs[tgt].abs_offset;
             }
             memcpy(payload, &off32, 4);
-            memcpy(payload + 4, ins->text, strlen(ins->text) + 1);
+            memcpy(payload + 4, instr_text, strlen(instr_text) + 1);
             if (emit_instr_site(ctx, code, OP_FOREACH, payload, plen) != 0) {
                 return -1;
             }
@@ -853,14 +900,14 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             uint8_t payload[4 + FGIR_MAX_LINE];
             int tgt = loop_block_compile_idx(prog, ins->foreach_block);
             uint32_t off32 = 0;
-            uint8_t plen = (uint8_t)(4 + strlen(ins->text) + 1);
+            uint8_t plen = (uint8_t)(4 + strlen(instr_text) + 1);
             if (ins->for_limit[0] == '\0' || ins->foreach_item[0] == '\0' ||
                 ins->foreach_block[0] == '\0') {
-                snprintf(err, err_size, "invalid for: %s", ins->text);
+                snprintf(err, err_size, "invalid for: %s", instr_text);
                 return -1;
             }
             if (flat_number_is_negative_literal_token(ins->for_limit)) {
-                snprintf(err, err_size, "for: negative ntimes literal: %s", ins->text);
+                snprintf(err, err_size, "for: negative ntimes literal: %s", instr_text);
                 return -1;
             }
             if (tgt < 0) {
@@ -869,7 +916,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
                 off32 = (uint32_t)offs[tgt].abs_offset;
             }
             memcpy(payload, &off32, 4);
-            memcpy(payload + 4, ins->text, strlen(ins->text) + 1);
+            memcpy(payload + 4, instr_text, strlen(instr_text) + 1);
             if (emit_instr_site(ctx, code, OP_FOR, payload, plen) != 0) {
                 return -1;
             }
@@ -885,7 +932,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             OpCode opc = (ins->kind == FGIR_DOWHILE) ? OP_DOWHILE : OP_WHILE;
 
             if (ins->loop_cond[0] == '\0' || ins->foreach_block[0] == '\0') {
-                snprintf(err, err_size, "invalid while/dowhile: %s", ins->text);
+                snprintf(err, err_size, "invalid while/dowhile: %s", instr_text);
                 return -1;
             }
             clen = strlen(ins->loop_cond);
@@ -913,7 +960,7 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             uint32_t off32 = 0;
 
             if (ins->foreach_block[0] == '\0') {
-                snprintf(err, err_size, "invalid loop: %s", ins->text);
+                snprintf(err, err_size, "invalid loop: %s", instr_text);
                 return -1;
             }
             if (tgt < 0) {
@@ -940,13 +987,13 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             {
                 char nerr[256];
                 nerr[0] = '\0';
-                if (flat_native_split_call_prog(ins->text, prog, prog->blocks[bi].native_unit_index,
+                if (flat_native_split_call_prog(instr_text, prog, prog->blocks[bi].native_unit_index,
                                                 &native_id, inner, sizeof inner, nerr,
                                                 sizeof nerr) != 0) {
                     if (nerr[0]) {
                         snprintf(err, err_size, "%s", nerr);
                     } else {
-                        snprintf(err, err_size, "unknown native call: %s", ins->text);
+                        snprintf(err, err_size, "unknown native call: %s", instr_text);
                     }
                     return -1;
                 }

@@ -15,6 +15,232 @@ void flat_fb_dense_catalog_init(FlatFbDenseCatalog *cat) {
     memset(cat, 0, sizeof *cat);
 }
 
+static const char *dense_unit_ref_value(const FgirDenseUnit *unit,
+                                        const FgirDenseOperand *ref) {
+    const FgirDenseTable *table = NULL;
+    if (!unit || !ref) return NULL;
+    switch (ref->kind) {
+    case FGIR_DENSE_REF_POOL: table = &unit->pool; break;
+    case FGIR_DENSE_REF_SLOT: table = &unit->slots; break;
+    case FGIR_DENSE_REF_NATIVE: table = &unit->natives; break;
+    case FGIR_DENSE_REF_DEF: table = &unit->defs; break;
+    default: return NULL;
+    }
+    if (ref->index >= table->count) return NULL;
+    return table->items[ref->index];
+}
+
+static int dense_text_append(char *out, size_t out_size, size_t *used,
+                             const char *value) {
+    size_t n;
+    if (!out || !used || !value || *used >= out_size) return -1;
+    n = strlen(value);
+    if (n >= out_size - *used) return -1;
+    memcpy(out + *used, value, n + 1);
+    *used += n;
+    return 0;
+}
+
+int flat_fb_dense_lower_fc_operands(const FgirProgram *prog, const FgirBlock *block,
+                                    const FgirInstr *instr, char *args, size_t args_size,
+                                    char rets[FGIR_MAX_FUNC_RETURNS][64], int *ret_count) {
+    const FgirDenseUnit *unit;
+    const char *tag = NULL;
+    size_t used = 0;
+    int i, total;
+    if (!prog || !block || !instr || !args || !args_size || !rets || !ret_count) return -1;
+    if (instr->dense_op != FGIR_DENSE_OP_FC) return 0;
+    if (block->dense_unit_index < 0 || block->dense_unit_index >= prog->dense_unit_count)
+        return -1;
+    unit = &prog->dense_units[block->dense_unit_index];
+    total = 1 + (int)instr->dense_arg_count + (int)instr->dense_result_count;
+    if (instr->dense_operand_count != total || total > FGIR_DENSE_MAX_OPERANDS ||
+        instr->dense_operands[0].kind != FGIR_DENSE_REF_DEF ||
+        !dense_unit_ref_value(unit, &instr->dense_operands[0]) ||
+        strcmp(dense_unit_ref_value(unit, &instr->dense_operands[0]), instr->func_name) != 0 ||
+        instr->dense_result_count > FGIR_MAX_FUNC_RETURNS ||
+        instr->dense_arg_count > FGIR_MAX_FUNC_PARAMS) return -1;
+    args[0] = '\0';
+    for (i = 0; i < (int)instr->dense_arg_count; i++) {
+        const FgirDenseOperand *ref = &instr->dense_operands[1 + i];
+        const char *value = dense_unit_ref_value(unit, ref);
+        if (ref->kind != FGIR_DENSE_REF_SLOT || !value) return -1;
+        if (i && dense_text_append(args, args_size, &used, ",") != 0) return -1;
+        if (dense_text_append(args, args_size, &used, value) != 0) return -1;
+    }
+    /* Preserve only the already-parsed dynamic tag expression; argument and
+     * result bindings are sourced exclusively from the structured operands. */
+    {
+        const char *semi = strchr(instr->func_args, ';');
+        if (semi) {
+            tag = semi + 1;
+            while (*tag && flat_ascii_is_space((unsigned char)*tag)) tag++;
+            if (*tag) {
+                if (dense_text_append(args, args_size, &used, " ; ") != 0 ||
+                    dense_text_append(args, args_size, &used, tag) != 0) return -1;
+            }
+        }
+    }
+    for (i = 0; i < (int)instr->dense_result_count; i++) {
+        const FgirDenseOperand *ref = &instr->dense_operands[1 + instr->dense_arg_count + i];
+        const char *value = dense_unit_ref_value(unit, ref);
+        if (ref->kind != FGIR_DENSE_REF_SLOT || !value || strlen(value) >= 64) return -1;
+        snprintf(rets[i], 64, "%s", value);
+    }
+    *ret_count = (int)instr->dense_result_count;
+    return 1;
+}
+
+int flat_fb_dense_lower_call_block(const FgirProgram *prog, const FgirBlock *block,
+                                   const FgirInstr *instr, char *target, size_t target_size,
+                                   char *bind, size_t bind_size) {
+    const FgirDenseUnit *unit;
+    const char *value;
+    if (!prog || !block || !instr || !target || !target_size || !bind || !bind_size) return -1;
+    if (instr->dense_op != FGIR_DENSE_OP_CB) return 0;
+    if (block->dense_unit_index < 0 || block->dense_unit_index >= prog->dense_unit_count ||
+        instr->dense_operand_count != 1) return -1;
+    unit = &prog->dense_units[block->dense_unit_index];
+    value = dense_unit_ref_value(unit, &instr->dense_operands[0]);
+    if (!value || strlen(value) >= target_size) return -1;
+    snprintf(target, target_size, "%s", value);
+    bind[0] = '\0';
+    if (instr->dense_has_bind) {
+        value = dense_unit_ref_value(unit, &instr->dense_bind);
+        if (!value || instr->dense_bind.kind != FGIR_DENSE_REF_SLOT ||
+            strlen(value) >= bind_size) return -1;
+        snprintf(bind, bind_size, "%s", value);
+    }
+    return 1;
+}
+
+int flat_fb_dense_lower_text(const FgirProgram *prog, const FgirBlock *block,
+                             const FgirInstr *instr, char *out, size_t out_size) {
+    const FgirDenseUnit *unit;
+    const char *a, *b;
+    size_t used = 0;
+    int i;
+    if (!prog || !block || !instr || !out || out_size == 0) return -1;
+    out[0] = '\0';
+    if (instr->dense_op == FGIR_DENSE_OP_NONE) return 0;
+    if (block->dense_unit_index < 0 || block->dense_unit_index >= prog->dense_unit_count)
+        return -1;
+    unit = &prog->dense_units[block->dense_unit_index];
+    switch (instr->dense_op) {
+    case FGIR_DENSE_OP_AS:
+        if (instr->dense_operand_count != 2 ||
+            instr->dense_operands[0].kind != FGIR_DENSE_REF_SLOT ||
+            !(a = dense_unit_ref_value(unit, &instr->dense_operands[0])) ||
+            !(b = dense_unit_ref_value(unit, &instr->dense_operands[1]))) return -1;
+        if (dense_text_append(out, out_size, &used, a) ||
+            dense_text_append(out, out_size, &used, " = ") ||
+            dense_text_append(out, out_size, &used, b)) return -1;
+        return 1;
+    case FGIR_DENSE_OP_GU:
+        if (instr->dense_operand_count != 2 || !instr->dense_operator[0] ||
+            !(a = dense_unit_ref_value(unit, &instr->dense_operands[0])) ||
+            !(b = dense_unit_ref_value(unit, &instr->dense_operands[1]))) return -1;
+        if (dense_text_append(out, out_size, &used, a) ||
+            dense_text_append(out, out_size, &used, " ") ||
+            dense_text_append(out, out_size, &used, instr->dense_operator) ||
+            dense_text_append(out, out_size, &used, " ") ||
+            dense_text_append(out, out_size, &used, b)) return -1;
+        return 1;
+    case FGIR_DENSE_OP_NA:
+        if (instr->dense_operand_count < 1 ||
+            instr->dense_operands[0].kind != FGIR_DENSE_REF_NATIVE ||
+            !(a = dense_unit_ref_value(unit, &instr->dense_operands[0]))) return -1;
+        if (dense_text_append(out, out_size, &used, a) ||
+            dense_text_append(out, out_size, &used, "(")) return -1;
+        for (i = 1; i < instr->dense_operand_count; i++) {
+            b = dense_unit_ref_value(unit, &instr->dense_operands[i]);
+            if (!b || (i > 1 && dense_text_append(out, out_size, &used, ", ")) ||
+                dense_text_append(out, out_size, &used, b)) return -1;
+        }
+        if (dense_text_append(out, out_size, &used, ")")) return -1;
+        if (instr->dense_has_bind) {
+            b = dense_unit_ref_value(unit, &instr->dense_bind);
+            if (!b || dense_text_append(out, out_size, &used, " -> ") ||
+                dense_text_append(out, out_size, &used, b)) return -1;
+        }
+        return 1;
+    case FGIR_DENSE_OP_CB:
+        if (instr->dense_operand_count != 1 ||
+            !(a = dense_unit_ref_value(unit, &instr->dense_operands[0]))) return -1;
+        if (dense_text_append(out, out_size, &used, "call block ") ||
+            dense_text_append(out, out_size, &used, a)) return -1;
+        if (instr->dense_has_bind) {
+            b = dense_unit_ref_value(unit, &instr->dense_bind);
+            if (!b || dense_text_append(out, out_size, &used, " -> ") ||
+                dense_text_append(out, out_size, &used, b)) return -1;
+        }
+        return 1;
+    case FGIR_DENSE_OP_JP:
+        if (!instr->call_target[0]) return -1;
+        if (dense_text_append(out, out_size, &used, "jump ") ||
+            dense_text_append(out, out_size, &used, instr->call_target)) return -1;
+        return 1;
+    case FGIR_DENSE_OP_LOOP:
+        if (instr->kind == FGIR_FOREACH || instr->kind == FGIR_FOR) {
+            if (instr->dense_operand_count != 2 ||
+                !(a = dense_unit_ref_value(unit, &instr->dense_operands[0])) ||
+                !(b = dense_unit_ref_value(unit, &instr->dense_operands[1])) ||
+                !instr->foreach_block[0]) return -1;
+            if (dense_text_append(out, out_size, &used,
+                                  instr->kind == FGIR_FOREACH ? "foreach(" : "for(") ||
+                dense_text_append(out, out_size, &used, a) ||
+                dense_text_append(out, out_size, &used, ", ") ||
+                dense_text_append(out, out_size, &used, b) ||
+                dense_text_append(out, out_size, &used, ", '") ||
+                dense_text_append(out, out_size, &used, instr->foreach_block) ||
+                dense_text_append(out, out_size, &used, "')")) return -1;
+            return 1;
+        }
+        if (instr->kind == FGIR_WHILE || instr->kind == FGIR_DOWHILE) {
+            if (instr->dense_operand_count != 1 ||
+                !(a = dense_unit_ref_value(unit, &instr->dense_operands[0])) ||
+                !instr->foreach_block[0]) return -1;
+            if (dense_text_append(out, out_size, &used,
+                                  instr->kind == FGIR_WHILE ? "while(" : "dowhile(") ||
+                dense_text_append(out, out_size, &used, a) ||
+                dense_text_append(out, out_size, &used, ", '") ||
+                dense_text_append(out, out_size, &used, instr->foreach_block) ||
+                dense_text_append(out, out_size, &used, "')")) return -1;
+            return 1;
+        }
+        if (instr->kind == FGIR_LOOP && instr->foreach_block[0]) {
+            if (dense_text_append(out, out_size, &used, "loop('") ||
+                dense_text_append(out, out_size, &used, instr->foreach_block) ||
+                dense_text_append(out, out_size, &used, "')")) return -1;
+            return 1;
+        }
+        return -1;
+    case FGIR_DENSE_OP_PANIC:
+        if (instr->kind == FGIR_RAISE_PANIC) {
+            if (dense_text_append(out, out_size, &used, "PANIC")) return -1;
+            return 1;
+        }
+        if (instr->kind == FGIR_PANIC_RESET) {
+            if (dense_text_append(out, out_size, &used, "panicReset()")) return -1;
+            return 1;
+        }
+        if (instr->kind == FGIR_PANIC_REASON || instr->kind == FGIR_PANIC_LOC) {
+            if (instr->dense_operand_count != 1 ||
+                instr->dense_operands[0].kind != FGIR_DENSE_REF_SLOT ||
+                !(a = dense_unit_ref_value(unit, &instr->dense_operands[0]))) return -1;
+            if (dense_text_append(out, out_size, &used,
+                                  instr->kind == FGIR_PANIC_REASON ? "panicReason() -> " : "panicLoc() -> ") ||
+                dense_text_append(out, out_size, &used, a)) return -1;
+            return 1;
+        }
+        return -1;
+    case FGIR_DENSE_OP_FC:
+        return 0;
+    default:
+        return 0;
+    }
+}
+
 static int append_pool_token(FlatFbDenseCatalog *cat, const char *tok, const char *path, int line_no,
                              char *err, size_t err_size) {
     if (!tok || tok[0] == '\0') {

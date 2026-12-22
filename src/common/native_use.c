@@ -5,6 +5,7 @@
 #include "flat_native.h"
 #include "flat_native_mods.h"
 #include "flat_native_util.h"
+#include "flat_fb_dense.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -626,8 +627,13 @@ int flat_native_use_validate_program(const FgirProgram *prog, char *err, size_t 
         }
         for (ii = 0; ii < b->instr_count; ii++) {
             const FgirInstr *ins = &b->instr[ii];
+            char dense_text[FGIR_MAX_LINE];
+            const char *ins_text = ins->text;
+            int dense_rc = flat_fb_dense_lower_text(prog, b, ins, dense_text, sizeof dense_text);
+            if (dense_rc < 0) return -1;
+            if (dense_rc > 0) ins_text = dense_text;
             if (ins->kind == FGIR_IO) {
-                if (validate_optional_native_call(prog, decls, decl_count, ins->text, err,
+                if (validate_optional_native_call(prog, decls, decl_count, ins_text, err,
                                                   err_size) != 0) {
                     return -1;
                 }
@@ -637,7 +643,7 @@ int flat_native_use_validate_program(const FgirProgram *prog, char *err, size_t 
                 char *value;
                 FlatAssignSplitForm form;
 
-                snprintf(buf, sizeof buf, "%s", ins->text);
+                snprintf(buf, sizeof buf, "%s", ins_text);
                 if (flat_assign_split_line(buf, &bind, &value, &form) != 0) {
                     continue;
                 }

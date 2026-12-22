@@ -1796,6 +1796,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         return -1;
                     }
                     for (dense_seg_i = 0; dense_seg_i < dense_segment_count; dense_seg_i++) {
+                int dense_segment_first_instr = out->blocks[cur].instr_count;
                 dense_n = 0;
                 dense_p = dense_segments[dense_seg_i];
                 FgirInstr dense_func_calls[FLAT_FB_DENSE_MAX_LINES];
@@ -1882,7 +1883,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         }
                         if (flat_fb_dense_populate_structured_packet(
                                 dense_p, &fb_cat,
-                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                &out->blocks[cur].instr[dense_segment_first_instr], dense_n,
                                 path, line_no, err, err_size) != 0) {
                             fclose(f);
                             return -1;
@@ -1914,7 +1915,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         }
                         if (flat_fb_dense_populate_structured_packet(
                                 dense_p, &fb_cat,
-                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                &out->blocks[cur].instr[dense_segment_first_instr], dense_n,
                                 path, line_no, err, err_size) != 0) {
                             fclose(f);
                             return -1;
@@ -2142,7 +2143,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                         }
                         if (flat_fb_dense_populate_structured_packet(
                                 dense_p, &fb_cat,
-                                &out->blocks[cur].instr[dense_first_instr], dense_n,
+                                &out->blocks[cur].instr[dense_segment_first_instr], dense_n,
                                 path, line_no, err, err_size) != 0) {
                             fclose(f);
                             return -1;
