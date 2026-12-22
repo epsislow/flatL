@@ -54,6 +54,97 @@ static int valid_const_length(uint8_t kind, uint32_t len) {
     }
 }
 
+typedef struct {
+    const uint8_t *name;
+    uint32_t length;
+    uint64_t hash;
+    uint32_t value_id;
+    uint8_t state; /* 0 empty, 1 active, 2 tombstone */
+} Fb7BindingSlot;
+
+static uint64_t binding_name_hash(const uint8_t *s, uint32_t n) {
+    uint64_t h = UINT64_C(1469598103934665603);
+    uint32_t i;
+    for (i = 0; i < n; ++i) {
+        h ^= s[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h ? h : 1;
+}
+
+static size_t binding_slot_find(Fb7BindingSlot *slots, size_t capacity,
+                                const uint8_t *name, uint32_t length,
+                                uint64_t hash, int *found) {
+    size_t at = (size_t)hash & (capacity - 1u);
+    size_t first_tombstone = SIZE_MAX;
+    for (;;) {
+        Fb7BindingSlot *slot = &slots[at];
+        if (slot->state == 0) {
+            *found = 0;
+            return first_tombstone != SIZE_MAX ? first_tombstone : at;
+        }
+        if (slot->state == 2) {
+            if (first_tombstone == SIZE_MAX) first_tombstone = at;
+        } else if (slot->hash == hash && slot->length == length &&
+                   memcmp(slot->name, name, length) == 0) {
+            *found = 1;
+            return at;
+        }
+        at = (at + 1u) & (capacity - 1u);
+    }
+}
+
+/* The current CODE v2 contract is a linear instruction stream. CFG-aware
+ * binding-state merges are intentionally deferred until explicit successor
+ * metadata is part of the schema. */
+static int validate_v2_binding_lifecycle(const FlatFbV7Code *c) {
+    Fb7BindingSlot *slots;
+    size_t capacity = 8u;
+    uint32_t i;
+    while (capacity < (size_t)c->instruction_count * 2u) {
+        if (capacity > SIZE_MAX / 2u) return -1;
+        capacity *= 2u;
+    }
+    if (capacity > SIZE_MAX / sizeof(*slots)) return -1;
+    slots = (Fb7BindingSlot *)calloc(capacity, sizeof(*slots));
+    if (!slots) return -1;
+    for (i = 0; i < c->instruction_count; ++i) {
+        const FlatFbV7CodeInstruction *in = &c->instructions[i];
+        const FlatFbV7CodeOperand *name_op;
+        const FlatFbV7CodeConstant *name_const;
+        uint64_t hash;
+        size_t at;
+        int found = 0;
+        if (in->opcode != FB7_OP_BIND_NAME && in->opcode != FB7_OP_UNBIND_NAME) continue;
+        name_op = &c->operands[in->first_operand];
+        name_const = &c->constants[name_op->value];
+        hash = binding_name_hash(name_const->data, name_const->length);
+        at = binding_slot_find(slots, capacity, name_const->data,
+                               name_const->length, hash, &found);
+        if (in->opcode == FB7_OP_BIND_NAME) {
+            const FlatFbV7CodeOperand *value_op = &c->operands[in->first_operand + 1u];
+            Fb7BindingSlot *slot = &slots[at];
+            slot->name = name_const->data;
+            slot->length = name_const->length;
+            slot->hash = hash;
+            slot->value_id = (uint32_t)value_op->value;
+            slot->state = 1;
+        } else {
+            if (!found) {
+                free(slots);
+                return -1;
+            }
+            slots[at].state = 2;
+            slots[at].name = NULL;
+            slots[at].length = 0;
+            slots[at].hash = 0;
+            slots[at].value_id = 0;
+        }
+    }
+    free(slots);
+    return 0;
+}
+
 static int validate_model(const FlatFbV7Code *c, uint16_t version) {
     uint32_t i, next_instr = 0, next_operand = 0, next_value_id = 0;
     if (!c || !c->blocks || !c->instructions || !c->block_count || !c->instruction_count ||
@@ -125,6 +216,7 @@ static int validate_model(const FlatFbV7Code *c, uint16_t version) {
         if (k->kind == FB7_CONST_BOOL && k->data[0] > 1) return -1;
         if (k->kind == FB7_CONST_UTF8 && !valid_utf8(k->data, k->length)) return -1;
     }
+    if (version == FLAT_FB_V7_CODE_VERSION_2 && validate_v2_binding_lifecycle(c) != 0) return -1;
     return 0;
 }
 

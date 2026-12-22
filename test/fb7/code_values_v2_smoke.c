@@ -69,6 +69,19 @@ int main(void) {
     ops[6].value = 1;
     constants[0].length = 0;
     assert(flat_fb_v7_encode_code_v2(&model, &bytes, &len) == -1);
+    constants[0].length = 1;
+
+    /* Rebinding an active name is legal; it replaces only that name mapping. */
+    ops[5].value = 0; /* bind x again instead of binding alias */
+    ops[7].value = 0; /* unbind x after the rebind */
+    assert(flat_fb_v7_encode_code_v2(&model, &bytes, &len) == 0);
+    free(bytes); bytes = NULL;
+
+    /* Unbinding a name that is not active is rejected. */
+    ops[7].value = 1; /* alias was never bound in this sequence */
+    assert(flat_fb_v7_encode_code_v2(&model, &bytes, &len) == -1);
+    ops[5].value = 1;
+    ops[7].value = 1;
 
     return 0;
 }

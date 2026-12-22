@@ -100,7 +100,8 @@ The approved FGD37 direction B and completed FGD39 work remain binding:
 | **FB7-v4** | Implement v7 loader alongside v14 loader | malformed/truncated/overlapping sections rejected safely; v14 still loads |
 | **FB7-v6** | Add typed CODE operands and constant pool | dense instructions no longer need source-like payload strings in v7 |
 | **FB7-v7** | Add VALUE_ID and name-binding runtime model | rebinding, aliasing, ownership, and lifetime semantics match existing behavior |
-| **FB7-v8** | Complete dual-format functional equivalence and portability audit | existing functional suites pass on both paths; only intentional contract changes alter tests |
+| **FB7-v8** | Define CODE v2 VALUE_DEF/VALUE_USE and name-binding records | CODE v1 remains strict; CODE v2 rejects malformed definitions/references |
+| **FB7-v9** | Validate CODE v2 name-binding lifecycle in serialized instruction order | rebinding is accepted; unbinding a non-active name is rejected; no CFG claims without CFG metadata |
 
 The order may be adjusted only when code inspection exposes a dependency; each change must remain isolated and deliver a full archive plus an incremental patch.
 
