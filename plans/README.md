@@ -604,3 +604,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [Stage 1097 – DBMAR WASM typed Bridge operations](stage1097-dbmar-wasm-typed-operations.md): adds C APIs for open/close/exec/prepare/bind/step/metadata/finalize/counters on top of the HTTP session and remote-handle registry; Native wrappers and WASM module registration remain deferred.
 
 - [Stage 1102 – DBMAR WASM open/exec/close integration](stage1102-dbmar-wasm-open-exec-close-integration.md): connects the first executable WASM DBMAR path to VM dispatch and lifecycle. `open`, `exec`, and `close` use the authenticated Bridge client; prepared statements and result operations remain explicitly unsupported by this first adapter slice.
+
+## FB7 — Binary Format v7
+
+- [FB7-v12 — GUARD Semantics Audit](82_FB7_V12_GUARD_SEMANTICS_AUDIT.md): audit al semanticii existente `guard`, pentru ca reprezentarea FB7 să păstreze comportamentul FlatL și să nu introducă o semantică generică IF/ELSE sau BRANCH.
