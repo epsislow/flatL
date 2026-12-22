@@ -3,7 +3,7 @@ set -eu
 
 FLC=${1:-./bin/flc}
 FLVM=${2:-./bin/flvm}
-TMP=${TMPDIR:-/tmp}/flatl-fb7-terminal-$$
+TMP=${TMPDIR:-/tmp}/flatl-fb7-exec-$$
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
@@ -18,6 +18,23 @@ FL
 cat > "$TMP/return.fl" <<'FL'
 #main
   RETURN
+FL
+cat > "$TMP/guard-true.fl" <<'FL'
+#main
+  3 == 3
+  OK
+FL
+cat > "$TMP/guard-false.fl" <<'FL'
+#main
+  3 == 4
+  OK
+FL
+cat > "$TMP/guard-handler.fl" <<'FL'
+#main
+  3 == 4 #.failed
+  OK
+#or.#main.failed
+  OK
 FL
 
 FLAT_FB_VERSION=7 "$FLC" -o "$TMP/ok.fb" "$TMP/ok.fl"
@@ -46,9 +63,32 @@ set -e
     exit 1
 }
 
-# RETURN is deliberately outside the v13 executable subset.
+# A single unmapped GUARD preserves sequential-true and logical-FAIL-false semantics.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-true.fb" "$TMP/guard-true.fl"
+"$FLVM" "$TMP/guard-true.fb"
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-false.fb" "$TMP/guard-false.fl"
+set +e
+"$FLVM" "$TMP/guard-false.fb"
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || {
+    echo "FAIL: false FB7 GUARD returned $rc (expected 2)" >&2
+    exit 1
+}
+
+# Mapped #or handlers remain outside this deliberately narrow slice.
+if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-handler.fb" "$TMP/guard-handler.fl" 2>/dev/null; then
+    echo "FAIL: FB7-v14 unexpectedly accepted a mapped GUARD handler" >&2
+    exit 1
+fi
+[ ! -e "$TMP/guard-handler.fb" ] || {
+    echo "FAIL: rejected mapped GUARD left an output file" >&2
+    exit 1
+}
+
+# RETURN is deliberately outside the v14 executable subset.
 if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/return.fb" "$TMP/return.fl" 2>/dev/null; then
-    echo "FAIL: FB7-v13 unexpectedly accepted RETURN" >&2
+    echo "FAIL: FB7-v14 unexpectedly accepted RETURN" >&2
     exit 1
 fi
 [ ! -e "$TMP/return.fb" ] || {
@@ -56,4 +96,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7-v13 terminal execution (OK/FAIL); RETURN deferred; FB6 parity"
+echo "OK: FB7-v14 GUARD + terminal execution; mapped handlers and RETURN deferred; FB6 parity"

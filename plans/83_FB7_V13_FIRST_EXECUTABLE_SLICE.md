@@ -36,6 +36,7 @@ For `FLAT_FB_VERSION=7`, the compiler builds a CODE v1 payload containing one bl
 ## Tests
 
 - `make test-fb7-exec`: compiles and executes FB7 `OK` and `FAIL`, checks their process results, compares equivalent FB6 behavior, and confirms `RETURN` is rejected without creating output.
+- `make test-fb7-exec-minimal`: runs the same executable smoke test while disabling optional native modules/transports.
 - `make test-fb7-container`: existing writer, loader, CODE v1, VALUE registry, CODE v2, and version-selector tests.
 
 The FB7 execution test is separate from the container-only aggregate because it requires both `flc` and `flvm`.

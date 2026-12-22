@@ -712,7 +712,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container test-fb7-exec
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container test-fb7-exec test-fb7-exec-minimal
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -750,6 +750,12 @@ test-fb7-exec: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flvm$(EXEEXT)
 	@$(call step_begin,test-fb7-exec)
 	@sh test/fb7/executable_terminal_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
 	@$(call step_end)
+
+# Run the executable FB7 smoke suite with optional native modules/transports disabled.
+test-fb7-exec-minimal:
+	$(MAKE) test-fb7-exec http=0 dom=0 dom_compile=0 env=0 path=0 fs=0 enc=0 \
+		re=0 re_compile=0 hash=0 jwt=0 bytes=0 dbsl=0 dbsl_compile=0 \
+		dbmar=0 dbmar_compile=0 dblm=0 tls=0 UIWEB=0
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
 	$(CC) $(CFLAGS) -Iinclude -o $@ test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c $(LDFLAGS)

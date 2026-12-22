@@ -609,3 +609,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [FB7-v12 — GUARD Semantics Audit](82_FB7_V12_GUARD_SEMANTICS_AUDIT.md): audit al semanticii existente `guard`, pentru ca reprezentarea FB7 să păstreze comportamentul FlatL și să nu introducă o semantică generică IF/ELSE sau BRANCH.
 - [FB7-v13 — First Executable Terminal Slice](83_FB7_V13_FIRST_EXECUTABLE_SLICE.md): adds the first compiler-to-CODE-to-container-to-`flvm` execution path for a single `#main` containing `OK` or `FAIL`; `RETURN` and all other instructions remain explicitly unsupported.
+- [FB7-v14 — Unmapped GUARD Execution](84_FB7_V14_UNMAPPED_GUARD_EXECUTION.md): extends the executable subset with one existing `GUARD` expression followed by `OK` or `FAIL`, preserving sequential success and unmapped false-guard failure; mapped `#or` handlers and `RETURN` remain deferred.

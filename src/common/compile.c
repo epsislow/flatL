@@ -1203,9 +1203,17 @@ static size_t measure_block(FlatCompileContext *ctx, const FgirProgram *prog, in
 static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *out_path,
                                          char *err, size_t err_size) {
     FlatFbV7CodeBlock block;
-    FlatFbV7CodeInstruction instruction;
+    FlatFbV7CodeInstruction instructions[2];
+    FlatFbV7CodeOperand operand;
+    FlatFbV7CodeConstant constant;
     FlatFbV7Code code;
     FlatFbV7Section section;
+    const FgirBlock *main_block;
+    const FgirInstr *terminal;
+    const char *guard_expr = NULL;
+    uint32_t instruction_count = 1;
+    uint32_t operand_count = 0;
+    uint32_t constant_count = 0;
     uint8_t *payload = NULL;
     size_t payload_len = 0;
     FILE *f = NULL;
@@ -1216,34 +1224,80 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
         (prog->native_unit_count == 1 &&
          (!prog->native_units || prog->native_units[0].decl_count != 0)) ||
         prog->optional_native_count != 0 || prog->schema_count != 0 ||
-        prog->blocks[0].param_count != 0 || prog->blocks[0].instr_count != 1 ||
-        strcmp(prog->blocks[0].label, "#main") != 0 ||
-        (prog->blocks[0].instr[0].kind != FGIR_OK &&
-         prog->blocks[0].instr[0].kind != FGIR_FAIL)) {
+        prog->blocks[0].param_count != 0 ||
+        strcmp(prog->blocks[0].label, "#main") != 0) {
         snprintf(err, err_size,
-                 "FB7-v13 supports only a single #main block containing one OK or FAIL instruction");
+                 "FB7-v14 supports only a single #main block without parameters, functions, or native declarations");
+        return -1;
+    }
+
+    main_block = &prog->blocks[0];
+    if (main_block->instr_count == 1 &&
+        (main_block->instr[0].kind == FGIR_OK || main_block->instr[0].kind == FGIR_FAIL)) {
+        terminal = &main_block->instr[0];
+    } else if (main_block->instr_count == 2 &&
+               main_block->instr[0].kind == FGIR_GUARD &&
+               main_block->instr[0].dense_op == FGIR_DENSE_OP_NONE &&
+               main_block->instr[0].line_label[0] == '\0' &&
+               main_block->instr[1].line_label[0] == '\0' &&
+               (main_block->instr[1].kind == FGIR_OK || main_block->instr[1].kind == FGIR_FAIL)) {
+        guard_expr = main_block->instr[0].text;
+        if (!guard_expr[0] || strlen(guard_expr) + 5u > UINT8_MAX) {
+            snprintf(err, err_size, "FB7-v14 GUARD expression is empty or exceeds the legacy VM payload limit");
+            return -1;
+        }
+        terminal = &main_block->instr[1];
+        instruction_count = 2;
+        operand_count = 1;
+        constant_count = 1;
+    } else {
+        snprintf(err, err_size,
+                 "FB7-v14 supports #main with OK/FAIL, or an unmapped GUARD followed by OK/FAIL");
         return -1;
     }
 
     memset(&block, 0, sizeof block);
     block.block_id = 0;
     block.first_instruction = 0;
-    block.instruction_count = 1;
+    block.instruction_count = instruction_count;
 
-    memset(&instruction, 0, sizeof instruction);
-    instruction.opcode = prog->blocks[0].instr[0].kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
-    instruction.first_operand = 0;
-    instruction.operand_count = 0;
-    instruction.source_line = (uint32_t)prog->blocks[0].instr[0].index;
+    memset(instructions, 0, sizeof instructions);
+    if (guard_expr) {
+        instructions[0].opcode = FB7_OP_GUARD;
+        instructions[0].first_operand = 0;
+        instructions[0].operand_count = 1;
+        instructions[0].source_line = (uint32_t)main_block->instr[0].index;
+        instructions[1].opcode = terminal->kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
+        instructions[1].first_operand = 1;
+        instructions[1].operand_count = 0;
+        instructions[1].source_line = (uint32_t)terminal->index;
+
+        memset(&operand, 0, sizeof operand);
+        operand.kind = FB7_OPERAND_EXPR;
+        operand.value = 0;
+        memset(&constant, 0, sizeof constant);
+        constant.kind = FB7_CONST_UTF8;
+        constant.data = (const uint8_t *)guard_expr;
+        constant.length = (uint32_t)strlen(guard_expr);
+    } else {
+        instructions[0].opcode = terminal->kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
+        instructions[0].first_operand = 0;
+        instructions[0].operand_count = 0;
+        instructions[0].source_line = (uint32_t)terminal->index;
+    }
 
     memset(&code, 0, sizeof code);
     code.block_count = 1;
-    code.instruction_count = 1;
+    code.instruction_count = instruction_count;
+    code.operand_count = operand_count;
+    code.constant_count = constant_count;
     code.blocks = &block;
-    code.instructions = &instruction;
+    code.instructions = instructions;
+    code.operands = operand_count ? &operand : NULL;
+    code.constants = constant_count ? &constant : NULL;
 
     if (flat_fb_v7_encode_code(&code, &payload, &payload_len) != 0) {
-        snprintf(err, err_size, "unable to encode FB7 CODE v1 terminal instruction");
+        snprintf(err, err_size, "unable to encode FB7 CODE v1 terminal/guard instructions");
         return -1;
     }
 
@@ -1259,7 +1313,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
         goto done;
     }
     if (flat_fb_v7_write_container(f, 1, 0, &section, 1) != 0 || ferror(f)) {
-        snprintf(err, err_size, "unable to write FB7 container '%s'", out_path);
+        snprintf(err, err_size, "unable to write FB7 output '%s'", out_path);
         goto done;
     }
     rc = 0;
