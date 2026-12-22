@@ -45,7 +45,6 @@ int flat_fb_dense_lower_fc_operands(const FgirProgram *prog, const FgirBlock *bl
                                     const FgirInstr *instr, char *args, size_t args_size,
                                     char rets[FGIR_MAX_FUNC_RETURNS][64], int *ret_count) {
     const FgirDenseUnit *unit;
-    const char *tag = NULL;
     size_t used = 0;
     int i, total;
     if (!prog || !block || !instr || !args || !args_size || !rets || !ret_count) return -1;
@@ -68,19 +67,8 @@ int flat_fb_dense_lower_fc_operands(const FgirProgram *prog, const FgirBlock *bl
         if (i && dense_text_append(args, args_size, &used, ",") != 0) return -1;
         if (dense_text_append(args, args_size, &used, value) != 0) return -1;
     }
-    /* Preserve only the already-parsed dynamic tag expression; argument and
-     * result bindings are sourced exclusively from the structured operands. */
-    {
-        const char *semi = strchr(instr->func_args, ';');
-        if (semi) {
-            tag = semi + 1;
-            while (*tag && flat_ascii_is_space((unsigned char)*tag)) tag++;
-            if (*tag) {
-                if (dense_text_append(args, args_size, &used, " ; ") != 0 ||
-                    dense_text_append(args, args_size, &used, tag) != 0) return -1;
-            }
-        }
-    }
+    /* The dynamic tag is stored separately in func_call_tag_expr. Keep the
+     * argument buffer limited to structured argument slots. */
     for (i = 0; i < (int)instr->dense_result_count; i++) {
         const FgirDenseOperand *ref = &instr->dense_operands[1 + instr->dense_arg_count + i];
         const char *value = dense_unit_ref_value(unit, ref);
@@ -1954,6 +1942,8 @@ int flat_fb_dense_parse_func_call_line(const char *line, const FlatFbDenseCatalo
                                       path, line_no, err, err_size) != 0) return -1;
                 snprintf(tag_expr, sizeof tag_expr, "%s", tag_slot);
             }
+            ins.func_call_has_tag_section = 1;
+            snprintf(ins.func_call_tag_expr, sizeof ins.func_call_tag_expr, "%s", tag_expr);
             if (snprintf(ins.func_args, sizeof ins.func_args, "%s ; %s", args, tag_expr) >= (int)sizeof ins.func_args) {
                 snprintf(err, err_size, "%s:%d: function arguments/tag too long", path, line_no); return -1;
             }

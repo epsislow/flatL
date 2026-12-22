@@ -428,12 +428,25 @@ static int resolve_one_call(const FgirProgram *prog, FgirInstr *ins, char *err, 
     int idx;
     int dynamic = 0;
 
-    if (split_call_args_tag(ins) != 0) {
-        return -1;
-    }
-    if (split_call_param_list(ins->func_args, arg_tokens, FGIR_MAX_FUNC_PARAMS, &argc) != 0) {
-        snprintf(err, err_sz, "too many arguments");
-        return -1;
+    if (ins->dense_op == FGIR_DENSE_OP_FC) {
+        /* Dense FC already carries its tag expression in a dedicated semantic
+         * field and its argument count in the structured operand vector. Do not
+         * split the compatibility func_args mirror to recover either value. */
+        argc = (int)ins->dense_arg_count;
+        if (argc > FGIR_MAX_FUNC_PARAMS ||
+            (ins->func_call_has_tag_section && !ins->func_call_tag_expr[0]) ||
+            (!ins->func_call_has_tag_section && ins->func_call_tag_expr[0])) {
+            snprintf(err, err_sz, "invalid structured function-call metadata");
+            return -1;
+        }
+    } else {
+        if (split_call_args_tag(ins) != 0) {
+            return -1;
+        }
+        if (split_call_param_list(ins->func_args, arg_tokens, FGIR_MAX_FUNC_PARAMS, &argc) != 0) {
+            snprintf(err, err_sz, "too many arguments");
+            return -1;
+        }
     }
     idx = flat_func_resolve_call_index(prog, ins->func_name, argc, ins->func_call_has_tag_section,
                                        ins->func_call_tag_expr, &dynamic, err, err_sz);
