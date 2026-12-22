@@ -671,3 +671,13 @@ Punctele normative:
 
 FGD37 este etapă de arhitectură și planificare; nu modifică parserul, FGIR
 executabil, formatul FB v6 sau VM-ul. Implementarea începe cu FGD38.
+
+
+## FGD38 — Structural FGIR Model B scaffold
+
+Added the generic in-memory representation selected in FGD37: per-source-unit
+dense catalogs with owned dynamic tables, tagged index operands, a generic
+dense-op discriminator, and dense-unit ownership on blocks/programs. Lifecycle
+helpers release catalog strings and preserve unit scope when cloning blocks.
+No dense parser migration or T0/FB v6 output change is included; FGD39 begins
+the incremental `as` / `na` / `gu` migration.

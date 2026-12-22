@@ -24,6 +24,49 @@
 #define FGIR_SCHEMA_FIELD_MAX 128
 #define FGIR_SCHEMA_TYPE_SPEC_MAX 63
 #define FGIR_OBJ_KEY_MAX 127
+#define FGIR_DENSE_MAX_OPERANDS 8
+#define FGIR_DENSE_MAX_UNITS 33 /* main source plus up to FGIR_MAX_NATIVE_UNITS modules */
+#define FGIR_DENSE_MAX_ENTRY_LEN FGIR_MAX_LINE
+
+/* Model B: dense references are typed indices into a catalog owned by one source unit. */
+typedef enum {
+    FGIR_DENSE_REF_NONE = 0,
+    FGIR_DENSE_REF_POOL,
+    FGIR_DENSE_REF_SLOT,
+    FGIR_DENSE_REF_NATIVE,
+    FGIR_DENSE_REF_DEF
+} FgirDenseRefKind;
+
+typedef enum {
+    FGIR_DENSE_OP_NONE = 0,
+    FGIR_DENSE_OP_AS,
+    FGIR_DENSE_OP_NA,
+    FGIR_DENSE_OP_GU,
+    FGIR_DENSE_OP_FC,
+    FGIR_DENSE_OP_CB,
+    FGIR_DENSE_OP_JP,
+    FGIR_DENSE_OP_LOOP,
+    FGIR_DENSE_OP_PANIC
+} FgirDenseOp;
+
+typedef struct {
+    FgirDenseRefKind kind;
+    uint32_t index;
+} FgirDenseOperand;
+
+typedef struct {
+    char **items;
+    size_t count;
+    size_t capacity;
+} FgirDenseTable;
+
+typedef struct {
+    char source_path[FGIR_MAX_LINE];
+    FgirDenseTable pool;
+    FgirDenseTable slots;
+    FgirDenseTable natives;
+    FgirDenseTable defs;
+} FgirDenseUnit;
 
 typedef struct {
     char name[FGIR_SCHEMA_NAME_MAX + 1];
@@ -71,6 +114,10 @@ typedef enum {
 
 typedef struct {
     FgirInstrKind kind;
+    /* Set only for Model-B dense instructions. Indices are scoped by the owning block's unit. */
+    FgirDenseOp dense_op;
+    uint8_t dense_operand_count;
+    FgirDenseOperand dense_operands[FGIR_DENSE_MAX_OPERANDS];
     char text[FGIR_MAX_LINE];
     FgirLineMod line_mod;
     int index; /* 1-based within block */
@@ -117,6 +164,7 @@ typedef struct {
     int instr_count;
     int instr_capacity;
     int native_unit_index;
+    int dense_unit_index; /* catalog index for dense operands; 0 is the main source unit */
     int32_t jump_block_max_override; /* -1 inherit global; 0+ per-block limit (0 = unlimited) */
     FgirBlockAttr attrs[FGIR_MAX_BLOCK_ATTRS];
     int attr_count;
@@ -167,6 +215,9 @@ typedef struct {
     int export_count;
     char (*exports)[FGIR_MAX_FUNC_NAME]; /* owned; capacity grows up to FGIR_MAX_FUNCTIONS */
     int export_capacity;
+    FgirDenseUnit *dense_units; /* owned; one catalog per source unit */
+    int dense_unit_count;
+    int dense_unit_capacity;
     FgirSchemaDecl *schemas; /* owned; capacity grows up to FGIR_SCHEMA_MAX */
     int schema_count;
     int schema_capacity;
@@ -180,6 +231,9 @@ void flat_fgir_free(FgirProgram *prog);
 int flat_fgir_reserve_blocks(FgirProgram *prog, size_t capacity);
 int flat_fgir_reserve_instr(FgirBlock *block, size_t capacity);
 int flat_fgir_reserve_schemas(FgirProgram *prog, size_t capacity);
+int flat_fgir_reserve_dense_units(FgirProgram *prog, size_t capacity);
+int flat_fgir_dense_table_append(FgirDenseTable *table, const char *value);
+void flat_fgir_dense_table_free(FgirDenseTable *table);
 int flat_fgir_reserve_functions(FgirProgram *prog, size_t capacity);
 int flat_fgir_reserve_native_units(FgirProgram *prog, size_t capacity);
 int flat_fgir_reserve_exports(FgirProgram *prog, size_t capacity);

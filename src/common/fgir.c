@@ -16,6 +16,15 @@ void flat_fgir_free(FgirProgram *prog) {
     free(prog->blocks);
     free(prog->functions);
     free(prog->schemas);
+    if (prog->dense_units) {
+        for (i = 0; i < prog->dense_unit_count; i++) {
+            flat_fgir_dense_table_free(&prog->dense_units[i].pool);
+            flat_fgir_dense_table_free(&prog->dense_units[i].slots);
+            flat_fgir_dense_table_free(&prog->dense_units[i].natives);
+            flat_fgir_dense_table_free(&prog->dense_units[i].defs);
+        }
+    }
+    free(prog->dense_units);
     free(prog->native_units);
     free(prog->exports);
     free(prog->optional_natives);
@@ -172,6 +181,53 @@ int flat_fgir_reserve_optional_natives(FgirProgram *prog, size_t capacity) {
     return 0;
 }
 
+
+void flat_fgir_dense_table_free(FgirDenseTable *table) {
+    size_t i;
+    if (!table) return;
+    for (i = 0; i < table->count; i++) free(table->items[i]);
+    free(table->items);
+    memset(table, 0, sizeof(*table));
+}
+
+int flat_fgir_dense_table_append(FgirDenseTable *table, const char *value) {
+    char **next;
+    char *copy;
+    size_t len, cap;
+    if (!table || !value) return -1;
+    len = strlen(value);
+    if (len >= FGIR_DENSE_MAX_ENTRY_LEN) return -1;
+    if (table->count == table->capacity) {
+        cap = table->capacity ? table->capacity * 2u : 8u;
+        if (cap < table->capacity || cap > SIZE_MAX / sizeof(*next)) return -1;
+        next = (char **)realloc(table->items, cap * sizeof(*next));
+        if (!next) return -1;
+        table->items = next;
+        table->capacity = cap;
+    }
+    copy = (char *)malloc(len + 1u);
+    if (!copy) return -1;
+    memcpy(copy, value, len + 1u);
+    table->items[table->count++] = copy;
+    return 0;
+}
+
+int flat_fgir_reserve_dense_units(FgirProgram *prog, size_t capacity) {
+    FgirDenseUnit *next;
+    size_t grown;
+    if (!prog || capacity > FGIR_DENSE_MAX_UNITS || prog->dense_unit_capacity < 0) return -1;
+    if (capacity <= (size_t)prog->dense_unit_capacity) return 0;
+    if (grow_capacity((size_t)prog->dense_unit_capacity, capacity, FGIR_DENSE_MAX_UNITS, &grown) != 0 ||
+        grown > SIZE_MAX / sizeof(*next)) return -1;
+    next = (FgirDenseUnit *)realloc(prog->dense_units, grown * sizeof(*next));
+    if (!next) return -1;
+    memset(next + prog->dense_unit_capacity, 0,
+           (grown - (size_t)prog->dense_unit_capacity) * sizeof(*next));
+    prog->dense_units = next;
+    prog->dense_unit_capacity = (int)grown;
+    return 0;
+}
+
 int flat_fgir_reserve_schemas(FgirProgram *prog, size_t capacity) {
     FgirSchemaDecl *next;
     size_t grown;
@@ -195,6 +251,7 @@ int flat_fgir_block_clone(FgirBlock *dst, const FgirBlock *src) {
     memcpy(dst->params, src->params, sizeof(dst->params));
     dst->param_count = src->param_count;
     dst->native_unit_index = src->native_unit_index;
+    dst->dense_unit_index = src->dense_unit_index;
     dst->jump_block_max_override = src->jump_block_max_override;
     if (src->instr_count > 0) {
         if (flat_fgir_reserve_instr(dst, (size_t)src->instr_count) != 0) return -1;

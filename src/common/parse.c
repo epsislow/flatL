@@ -129,6 +129,7 @@ static int append_local_block(FgirProgram *out, const char *label, int *index,
     *index = out->block_count++;
     memset(&out->blocks[*index], 0, sizeof out->blocks[*index]);
     out->blocks[*index].jump_block_max_override = -1;
+    out->blocks[*index].dense_unit_index = 0;
     snprintf(out->blocks[*index].label, sizeof out->blocks[*index].label, "%s", label);
     return 0;
 }

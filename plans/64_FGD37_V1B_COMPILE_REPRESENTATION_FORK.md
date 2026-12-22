@@ -225,3 +225,24 @@ Ordinea poate fi ajustată după auditul codului, dar schema completă trebuie i
 - [x] Schemele descriu contracte statice; valorile obiect/listă și shape-ul lor efectiv sunt dinamice în `flvm`.
 - [x] FB nu dublează validarea schemelor, COW, reference counting, garbage collection sau shape metadata.
 - [x] FB v6 rămâne suportat în paralel până la validarea vNext.
+
+
+## FGD38 — Structural FGIR Model B scaffold
+
+FGD38 introduces the in-memory types for Model B without migrating any dense
+parser or changing the FB v6 emitter:
+
+- `FgirDenseUnit` owns one source-unit catalog (`pool`, `slots`, `natives`,
+  `defs`); catalog tables own their strings and grow dynamically.
+- `FgirInstr` has a generic `dense_op` plus a bounded array of tagged
+  `{kind,index}` operands. The tags identify the catalog table; the index is
+  interpreted only in the owning block's `dense_unit_index` scope.
+- `FgirProgram` owns the dense-unit array; `flat_fgir_free()` releases nested
+  tables, and block cloning preserves the unit index.
+- The main source unit uses dense-unit index 0. Module-unit mapping and copying
+  catalog entries from the parser's temporary `FlatFbDenseCatalog` are deferred
+  to FGD39/FGD40; no parser currently emits these operands.
+
+This is a data-model scaffold only. Existing `text` parsing/compilation, T0
+output, FB v6, runtime value construction, schema validation, and VM semantics
+remain unchanged.
