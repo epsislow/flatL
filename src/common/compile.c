@@ -11,6 +11,7 @@
 #include "flat_native.h"
 #include "flat_native_tag.h"
 #include "flat_native_use.h"
+#include "flat_native_util.h"
 #include "flat_lit.h"
 #include "flat_number.h"
 #include "flat_slot_type.h"
@@ -1372,18 +1373,13 @@ static int flat_fb7_native_symbol_add(FlatFb7NativeSymbol **items, size_t *count
 static int flat_fb7_parse_native_call_parts(const char *line, char *module, size_t module_sz,
                                            char *function, size_t function_sz,
                                            char *args, size_t args_sz) {
-    const char *dot, *lp, *rp;
-    size_t ml, fl, al;
+    char inner[FGIR_MAX_LINE];
     if (!line || !module || !function || !args) return -1;
-    dot = strchr(line, '.');
-    lp = dot ? strchr(dot + 1, '(') : NULL;
-    rp = lp ? strrchr(lp + 1, ')') : NULL;
-    if (!dot || dot == line || !lp || !rp || rp[1] != '\0') return -1;
-    ml = (size_t)(dot - line); fl = (size_t)(lp - dot - 1); al = (size_t)(rp - lp - 1);
-    if (!ml || ml >= module_sz || !fl || fl >= function_sz || al >= args_sz) return -1;
-    memcpy(module, line, ml); module[ml] = '\0';
-    memcpy(function, dot + 1, fl); function[fl] = '\0';
-    memcpy(args, lp + 1, al); args[al] = '\0';
+  if (flat_native_parse_dotted_call(line, module, module_sz, function, function_sz, inner,
+                                    sizeof inner) != 0) {
+        return -1;
+    }
+    snprintf(args, args_sz, "%s", inner);
     return 0;
 }
 

@@ -73,11 +73,12 @@ int flat_slot_type_check_value(const FlatSlotType *contract, const FlatValue *va
 
 void flat_slot_type_clear(FlatSlotType *t);
 
-/* Guard eval: 1 = true, 0 = false, -1 = panic (type.compare.incompatible, …). */
+/* Guard eval: 1 = true, 0 = false, -1 = panic (type.compare.incompatible, …).
+ * native_ctx is an optional FlatNativeCtx* for native-call operands; pass NULL when unavailable. */
 int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count,
                           const char (*names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
                           const uint8_t *var_has_slot_type, const FlatSlotType *var_slot_types,
-                          char *panic, size_t panic_sz);
+                          char *panic, size_t panic_sz, void *native_ctx);
 
 int flat_slot_type_is_scalar(const FlatSlotType *t);
 

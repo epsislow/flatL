@@ -1,6 +1,7 @@
 #include "flat_list_typed.h"
 #include "flat_locale.h"
 #include "flat_lit.h"
+#include "flat_native.h"
 #include "flat_number.h"
 #include "flat_obj_path.h"
 #include "flat_schema.h"
@@ -1126,10 +1127,129 @@ static size_t guard_skip_schema_angle(const char *line, size_t i) {
     return i;
 }
 
+static const char *guard_native_call_close_paren(const char *operand) {
+    const char *lp;
+    const char *p;
+    int depth = 0;
+    int in_s = 0;
+    int in_d = 0;
+    int in_blob = 0;
+
+    if (!operand) {
+        return NULL;
+    }
+    lp = strchr(operand, '(');
+    if (!lp) {
+        return NULL;
+    }
+    for (p = lp; *p; p++) {
+        if (!in_s && !in_d && *p == '^') {
+            in_blob = !in_blob;
+            continue;
+        }
+        if (in_blob) {
+            continue;
+        }
+        if (*p == '\'' && !in_d) {
+            in_s = !in_s;
+            continue;
+        }
+        if (*p == '"' && !in_s) {
+            in_d = !in_d;
+            continue;
+        }
+        if (in_s || in_d) {
+            continue;
+        }
+        if (*p == '(') {
+            depth++;
+        } else if (*p == ')') {
+            depth--;
+            if (depth == 0) {
+                return p;
+            }
+        }
+    }
+    return NULL;
+}
+
+static int guard_eval_operand_expr(const char *expr_in, FlatValue *out, FlatStringPool *pool,
+                                   FlatCollectionPool *coll, FlatValue *vars, int var_count,
+                                   const char (*names)[64], FlatNativeCtx *native_ctx) {
+    char expr[FGIR_MAX_LINE];
+    const char *rp;
+    const char *tail;
+    size_t call_len;
+    char call_line[FGIR_MAX_LINE];
+    int vi;
+
+    if (!expr_in || !out) {
+        return -1;
+    }
+    snprintf(expr, sizeof expr, "%s", expr_in);
+    trim(expr);
+    if (flat_value_parse_assign_rhs(expr, out, pool, coll, vars, var_count, names) == 0) {
+        return 0;
+    }
+    vi = find_var_index(expr, var_count, names);
+    if (vi >= 0) {
+        *out = vars[vi];
+        return 0;
+    }
+    if (literal_to_value(expr, out) == 0) {
+        return 0;
+    }
+    if (!native_ctx || !strchr(expr, '(')) {
+        return -1;
+    }
+    rp = guard_native_call_close_paren(expr);
+    if (!rp) {
+        return -1;
+    }
+    call_len = (size_t)(rp - expr + 1u);
+    if (call_len >= sizeof call_line) {
+        return -1;
+    }
+    memcpy(call_line, expr, call_len);
+    call_line[call_len] = '\0';
+    tail = rp + 1;
+    while (*tail && isspace((unsigned char)*tail)) {
+        tail++;
+    }
+    if (!flat_native_is_call_line(call_line)) {
+        return -1;
+    }
+    if (flat_native_eval_call(native_ctx, call_line, out) != 0) {
+        return -1;
+    }
+    if (*tail == '\0') {
+        return 0;
+    }
+    if (*tail != '.') {
+        return -1;
+    }
+    {
+        const char *path = tail;
+        FlatPathErr perr = FLAT_PATH_OK;
+
+        if (flat_path_read_suffixes(&path, out, pool, coll, vars, var_count, names, &perr) != 0) {
+            return -1;
+        }
+        while (*path && isspace((unsigned char)*path)) {
+            path++;
+        }
+        if (*path != '\0') {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, const char (*names)[64],
                           FlatStringPool *pool, FlatCollectionPool *coll,
                           const uint8_t *var_has_slot_type, const FlatSlotType *var_slot_types,
-                          char *panic, size_t panic_sz) {
+                          char *panic, size_t panic_sz, void *native_ctx_in) {
+    FlatNativeCtx *native_ctx = (FlatNativeCtx *)native_ctx_in;
     char *buf = NULL;
     char *oppos = NULL;
     char *lhs;
@@ -1243,21 +1363,13 @@ int flat_value_eval_guard(const char *expr, FlatValue *vars, int var_count, cons
         li = find_var_index(left_expr, var_count, names);
         ri = find_var_index(right_expr, var_count, names);
 
-        if (flat_value_parse_assign_rhs(left_expr, &lv, pool, coll, vars, var_count, names) != 0) {
-            if (li >= 0) {
-                lv = vars[li];
-            } else if (literal_to_value(left_expr, &lv) != 0) {
-                goto done;
-            }
+        if (guard_eval_operand_expr(left_expr, &lv, pool, coll, vars, var_count, names,
+                                    native_ctx) != 0) {
+            goto done;
         }
-        if (flat_value_parse_assign_rhs(right_expr, &rv, pool, coll, vars, var_count, names) != 0) {
-            if (literal_to_value(right_expr, &rv) != 0) {
-                if (ri >= 0) {
-                    rv = vars[ri];
-                } else {
-                    goto done;
-                }
-            }
+        if (guard_eval_operand_expr(right_expr, &rv, pool, coll, vars, var_count, names,
+                                    native_ctx) != 0) {
+            goto done;
         }
     }
 

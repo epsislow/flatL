@@ -1717,7 +1717,7 @@ static int loop_eval_guard_frame(VmState *st, const ForeachFrame *fr, char *pani
         }
     }
     grc = flat_value_eval_guard(expr, vals, st->var_count, names, st->pool, st->coll, has_ty,
-                                slot_ty, panic_out, panic_sz);
+                                slot_ty, panic_out, panic_sz, NULL);
     free(names);
     free(vals);
     free(has_ty);
@@ -2563,6 +2563,81 @@ done:
     return rc;
 }
 
+static void vm_fill_native_expr_ctx(VmState *st, const FlatBytecode *bc, uint32_t ip,
+                                    FlatNativeCtx *ctx, FlatValue *vals, char (*names)[64],
+                                    FlatSlotType *slot_types, uint8_t *has_types,
+                                    uint8_t *frozen_flags, uint8_t *const_flags) {
+    int i;
+
+    memset(ctx, 0, sizeof *ctx);
+    var_names_table(st, names);
+    for (i = 0; i < st->var_count; i++) {
+        vals[i] = st->vars[i].val;
+        slot_types[i] = st->vars[i].slot_type;
+        has_types[i] = (uint8_t)st->vars[i].has_slot_type;
+        frozen_flags[i] = st->vars[i].slot_frozen;
+        const_flags[i] = st->vars[i].slot_const;
+    }
+    ctx->pool = st->pool;
+    ctx->coll = st->coll;
+    ctx->vars = vals;
+    ctx->var_count = st->var_count;
+    ctx->var_names = names;
+    ctx->mem_live = &st->live;
+    ctx->vars_max = st->var_slots_max;
+    ctx->bc = st->bc;
+    ctx->io_ctx = st->io_ctx;
+    ctx->file_tbl = &st->files;
+    ctx->vcx = st->vcx;
+    ctx->executor = &st->executor;
+    ctx->call_instr_id = vm_resolve_call_instr_ctx(st);
+    ctx->rng = &st->rng;
+    ctx->date = &st->date;
+    ctx->env = &st->env;
+    ctx->path = &st->path;
+    ctx->native_runtime = &st->native_runtime;
+    ctx->task_bridge = &st->task_bridge;
+#if FLAT_WITH_DBSL
+    ctx->dbsl = &st->dbsl;
+#else
+    ctx->dbsl = NULL;
+#endif
+#if FLAT_WITH_DBMAR
+    ctx->dbmar = &st->dbmar;
+#else
+    ctx->dbmar = NULL;
+#endif
+#if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
+    ctx->dbmar_backend = &st->dbmar_backend;
+#else
+    ctx->dbmar_backend = NULL;
+#endif
+#if FLAT_WITH_DBLM
+    ctx->dblm = &st->dblm;
+#else
+    ctx->dblm = NULL;
+#endif
+    ctx->external_error = &st->external_error;
+    ctx->csv = st->csv;
+    ctx->clock = &st->clock;
+#if FLAT_WITH_HTTP
+    ctx->http = &st->http;
+#else
+    ctx->http = NULL;
+#endif
+#if FLAT_WITH_DOM
+    ctx->dom = st->dom;
+#else
+    ctx->dom = NULL;
+#endif
+    ctx->var_slot_types = slot_types;
+    ctx->var_has_slot_type = has_types;
+    ctx->var_slot_frozen = frozen_flags;
+    ctx->var_slot_const = const_flags;
+    ctx->panic_detail[0] = '\0';
+    vm_native_decls_at_ip(bc, ip, &ctx->doc_decls, &ctx->doc_decl_count);
+}
+
 static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, uint16_t native_id,
                            const char *inner, const char *bind, uint8_t mod, uint32_t or_target,
                            int trace) {
@@ -3085,9 +3160,48 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
                         flat_slot_type_clear(&guard_slot_ty[gvi]);
                     }
                 }
+                FlatNativeCtx guard_native_ctx;
+                FlatIoStatus guard_native_ios = FLAT_IO_ERR;
+                FlatValue *guard_native_vals = NULL;
+                char (*guard_native_names)[64] = NULL;
+                FlatSlotType *guard_native_slot_ty = NULL;
+                uint8_t *guard_native_has_ty = NULL;
+                uint8_t *guard_native_frozen = NULL;
+                uint8_t *guard_native_const = NULL;
+                size_t guard_scratch_n =
+                    st.var_slots_max > 0 ? st.var_slots_max : 1u;
+
+                guard_native_vals = calloc(guard_scratch_n, sizeof *guard_native_vals);
+                guard_native_names = calloc(guard_scratch_n, 64);
+                guard_native_slot_ty = calloc(guard_scratch_n, sizeof *guard_native_slot_ty);
+                guard_native_has_ty = calloc(guard_scratch_n, sizeof *guard_native_has_ty);
+                guard_native_frozen = calloc(guard_scratch_n, sizeof *guard_native_frozen);
+                guard_native_const = calloc(guard_scratch_n, sizeof *guard_native_const);
+                if ((!guard_native_vals || !guard_native_names || !guard_native_slot_ty ||
+                     !guard_native_has_ty || !guard_native_frozen || !guard_native_const) &&
+                    guard_scratch_n > 0) {
+                    free(guard_native_vals);
+                    free(guard_native_names);
+                    free(guard_native_slot_ty);
+                    free(guard_native_has_ty);
+                    free(guard_native_frozen);
+                    free(guard_native_const);
+                    return vm_finish(&st, (char *)guard_names, guard_vals, 1, FLAT_TERM_ERROR, opts);
+                }
+                vm_fill_native_expr_ctx(&st, bc, ip, &guard_native_ctx, guard_native_vals,
+                                        guard_native_names, guard_native_slot_ty,
+                                        guard_native_has_ty, guard_native_frozen,
+                                        guard_native_const);
+                guard_native_ctx.io_status = &guard_native_ios;
                 grc = flat_value_eval_guard(expr, guard_vals, st.var_count, guard_names, st.pool,
-                                           st.coll, guard_has_ty, guard_slot_ty, guard_panic,
-                                           sizeof guard_panic);
+                                            st.coll, guard_has_ty, guard_slot_ty, guard_panic,
+                                            sizeof guard_panic, &guard_native_ctx);
+                free(guard_native_vals);
+                free(guard_native_names);
+                free(guard_native_slot_ty);
+                free(guard_native_has_ty);
+                free(guard_native_frozen);
+                free(guard_native_const);
                 if (grc < 0) {
                     return vm_jump_panic_any(&st, bc, &ip,
                                            guard_panic[0] ? guard_panic : "type.compare.incompatible",

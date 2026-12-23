@@ -81,7 +81,7 @@ static int guard_eval_to_bool(FlatNativeCtx *ctx, int invert) {
 
     grc = flat_value_eval_guard(
         flat_native_trim(expr_buf), ctx->vars, ctx->var_count, ctx->var_names, ctx->pool,
-        ctx->coll, has_ty, slot_ty, guard_panic, sizeof guard_panic);
+        ctx->coll, has_ty, slot_ty, guard_panic, sizeof guard_panic, (void *)ctx);
     free(has_ty);
     free(slot_ty);
 

@@ -757,6 +757,7 @@ static int guard_expr_needs_native_operand_sugar(const char *line, int fb_versio
     int left_whole;
     int right_whole;
 
+    (void)fb_version;
     if (strstr(line, "->") != NULL) {
         return 0;
     }
@@ -769,19 +770,8 @@ static int guard_expr_needs_native_operand_sugar(const char *line, int fb_versio
     }
     left_whole = guard_operand_is_whole_native_call(sp.left);
     right_whole = guard_operand_is_whole_native_call(sp.right);
-    if (!left_whole && !right_whole) {
-        return 0;
-    }
-    /*
-     * FB6 retains the historical FGIR_IO classification for a native call
-     * followed by a comparison. FB7 lowers native operands to temporaries
-     * before emitting the guard, so the comparison is evaluated by the
-     * existing guard machinery without teaching the VM a new expression form.
-     */
-    if (fb_version != 7 && flat_native_is_call_line(buf) && !(left_whole && right_whole)) {
-        return 0;
-    }
-    return 1;
+    /* guard_sugar applies only when both operands are whole native calls. */
+    return left_whole && right_whole;
 }
 
 static int fgir_block_push_instr(FgirBlock *b, const char *text, FgirInstrKind kind,
@@ -860,8 +850,8 @@ static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMo
     }
     left_native = guard_operand_is_whole_native_call(sp.left);
     right_native = guard_operand_is_whole_native_call(sp.right);
-    if (!left_native && !right_native) {
-        snprintf(err, err_size, "%s:%d: internal: emit guard operand sugar without native call",
+    if (!left_native || !right_native) {
+        snprintf(err, err_size, "%s:%d: internal: emit guard operand sugar without two native calls",
                  path, line_no);
         return -1;
     }
@@ -921,7 +911,8 @@ static int emit_guard_native_operand_sugar(FgirBlock *b, char *inner, FgirLineMo
     return 0;
 }
 
-static FgirInstrKind classify(const char *line) {
+static FgirInstrKind classify(const char *line, int fb_version) {
+    (void)fb_version;
     if (strcmp(line, "OK") == 0) {
         return FGIR_OK;
     }
@@ -973,14 +964,15 @@ static FgirInstrKind classify(const char *line) {
     if (strstr(line, "->") != NULL) {
         return FGIR_ASSIGN;
     }
-    if (flat_native_is_call_line(line)) {
-        return FGIR_IO;
-    }
     if (is_freeze_line(line)) {
         return FGIR_FREEZE;
     }
     if (is_free_line(line)) {
         return FGIR_FREE;
+    }
+    /* Native call lines stay FGIR_IO even when followed by == / != (FB6 parity). */
+    if (flat_native_is_call_line(line)) {
+        return FGIR_IO;
     }
     if (line_is_comparison_guard(line)) {
         return FGIR_GUARD;
@@ -2260,7 +2252,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     if (line_label[0]) {
                         snprintf(ins->line_label, sizeof ins->line_label, "%s", line_label);
                     }
-                    ins->kind = classify(ins->text);
+                    ins->kind = classify(ins->text, fb_version);
                     (void)flat_func_try_classify_call(ins->text, out, ins);
                     if (ins->line_mod != FGIR_LINE_MOD_NONE &&
                         !line_mod_allowed(ins->kind, ins->text)) {
