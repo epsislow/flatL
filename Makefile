@@ -712,7 +712,7 @@ flatl: $(BINDIR)/flatl$(EXEEXT)
 
 mkfb: $(BINDIR)/mkfb$(EXEEXT)
 
-.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container test-fb7-exec test-fb7-exec-minimal test-fb7-native
+.PHONY: test-fb7-writer test-fb7-loader test-fb7-code test-fb7-values test-fb7-code-v2 test-fb7-version test-fb7-container test-fb7-exec test-fb7-exec-minimal test-fb7-native test-fb7-native-calls test-fb7-native-calls-minimal
 test-fb7-writer: $(BINDIR)/test_fb7_writer$(EXEEXT)
 	@$(call step_begin,test-fb7-writer)
 	@./$(BINDIR)/test_fb7_writer$(EXEEXT)
@@ -760,6 +760,11 @@ test-fb7-exec-minimal:
 test-fb7-native: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/libflat_math.so
 	@$(call step_begin,test-fb7-native)
 	@sh test/fb7/native_assign_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
+	@$(call step_end)
+
+test-fb7-native-calls: $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/libflat_math.so
+	@$(call step_begin,test-fb7-native-calls)
+	@sh test/fb7/native_call_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
 	@$(call step_end)
 
 $(BINDIR)/test_fb7_writer$(EXEEXT): test/fb7/container_writer_smoke.c src/common/fb_v7_writer.c | $(BINDIR)
@@ -3546,3 +3551,15 @@ test-dbmar-bridge-live: $(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call announce,test-dbmar-bridge-live: protocol v1 lifecycle + concurrency + session ownership + admin close-all)
 	FLAT_DBMAR_DSN='$(FLAT_DBMAR_DSN)' sh test/dbmar/test_bridge_live.sh ./$(BINDIR)/dbmar_bridge_server$(EXEEXT)
 	@$(call done_msg,test-dbmar-bridge-live)
+
+# Native-call integration with the optional math plugin, while keeping flvm's
+# build configuration minimal to reduce local/Termux build time.
+test-fb7-native-calls-minimal:
+	$(MAKE) flc
+	$(MAKE) flvm-minimal http=0 dom=0 dom_compile=0 env=0 path=0 fs=0 enc=0 \
+		re=0 re_compile=0 hash=0 jwt=0 bytes=0 dbsl=0 dbsl_compile=0 \
+		dbmar=0 dbmar_compile=0 dblm=0 tls=0 UIWEB=0
+	$(MAKE) $(BINDIR)/libflat_math.so
+	@$(call step_begin,test-fb7-native-calls-minimal)
+	@sh test/fb7/native_call_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
+	@$(call step_end)

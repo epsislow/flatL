@@ -239,4 +239,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7-v17 ASSIGN + GUARD + terminal execution; FB6 parity"
+echo "OK: FB7 ASSIGN + GUARD + terminal execution; FB6 parity"

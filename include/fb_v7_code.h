@@ -30,7 +30,7 @@ typedef enum {
     FB7_OPERAND_CONST = 1,       /* value = constant index */
     FB7_OPERAND_BLOCK = 2,       /* value = block ID */
     FB7_OPERAND_FUNCTION = 3,    /* value = function ID */
-    FB7_OPERAND_NATIVE = 4,      /* value = native ID */
+    FB7_OPERAND_NATIVE = 4,      /* value = file-local NATV symbol index; never a runtime native ID */
     FB7_OPERAND_I64 = 5,         /* value = two's-complement bits */
     FB7_OPERAND_U64 = 6,
     FB7_OPERAND_F64 = 7,         /* IEEE-754 binary64 bits */
