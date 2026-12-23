@@ -1,5 +1,6 @@
 #include "flat_ffi_signature.h"
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,13 +19,14 @@ static void skip_ws(const char **p) {
 }
 static int parse_type(const char **p, FlatFfiType *out) {
     static const struct { const char *name; FlatFfiType type; } types[] = {
-        {"void", FLAT_FFI_TYPE_VOID}, {"bool", FLAT_FFI_TYPE_BOOL},
-        {"i8", FLAT_FFI_TYPE_I8}, {"u8", FLAT_FFI_TYPE_U8},
-        {"i16", FLAT_FFI_TYPE_I16}, {"u16", FLAT_FFI_TYPE_U16},
-        {"i32", FLAT_FFI_TYPE_I32}, {"u32", FLAT_FFI_TYPE_U32},
-        {"i64", FLAT_FFI_TYPE_I64}, {"u64", FLAT_FFI_TYPE_U64},
+        {"void", FLAT_FFI_TYPE_VOID}, {"b", FLAT_FFI_TYPE_BOOL},
+        {"s16", FLAT_FFI_TYPE_S16}, {"u16", FLAT_FFI_TYPE_U16},
+        {"s32", FLAT_FFI_TYPE_S32}, {"u32", FLAT_FFI_TYPE_U32},
+        {"s64", FLAT_FFI_TYPE_S64}, {"u64", FLAT_FFI_TYPE_U64},
+        {"sX", FLAT_FFI_TYPE_SX}, {"uX", FLAT_FFI_TYPE_UX},
         {"f32", FLAT_FFI_TYPE_F32}, {"f64", FLAT_FFI_TYPE_F64},
-        {"ptr", FLAT_FFI_TYPE_PTR}, {"cstr", FLAT_FFI_TYPE_CSTR}
+        {"ptr", FLAT_FFI_TYPE_PTR}, {"str", FLAT_FFI_TYPE_STR},
+        {"cstr", FLAT_FFI_TYPE_CSTR}
     };
     const char *start;
     size_t len, i;
@@ -93,17 +95,19 @@ int flat_ffi_signature_arg(const FlatFfiSignature *s, size_t i, FlatFfiType *out
     *out = s->args[i]; return 0;
 }
 const char *flat_ffi_type_name(FlatFfiType t) {
-    static const char *names[] = {"void", "bool", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64", "ptr", "cstr"};
+    static const char *names[] = {"void", "b", "s16", "u16", "s32", "u32", "s64", "u64", "sX", "uX", "f32", "f64", "ptr", "str", "cstr"};
     return (unsigned)t < sizeof(names)/sizeof(names[0]) ? names[t] : "<invalid>";
 }
 size_t flat_ffi_type_size(FlatFfiType t) {
     switch (t) {
         case FLAT_FFI_TYPE_VOID: return 0;
-        case FLAT_FFI_TYPE_BOOL: case FLAT_FFI_TYPE_I8: case FLAT_FFI_TYPE_U8: return 1;
-        case FLAT_FFI_TYPE_I16: case FLAT_FFI_TYPE_U16: return 2;
-        case FLAT_FFI_TYPE_I32: case FLAT_FFI_TYPE_U32: case FLAT_FFI_TYPE_F32: return 4;
-        case FLAT_FFI_TYPE_I64: case FLAT_FFI_TYPE_U64: case FLAT_FFI_TYPE_F64: return 8;
-        case FLAT_FFI_TYPE_PTR: case FLAT_FFI_TYPE_CSTR: return sizeof(void *);
+        case FLAT_FFI_TYPE_BOOL: return 1;
+        case FLAT_FFI_TYPE_S16: case FLAT_FFI_TYPE_U16: return 2;
+        case FLAT_FFI_TYPE_S32: case FLAT_FFI_TYPE_U32: case FLAT_FFI_TYPE_F32: return 4;
+        case FLAT_FFI_TYPE_S64: case FLAT_FFI_TYPE_U64: case FLAT_FFI_TYPE_F64: return 8;
+        case FLAT_FFI_TYPE_SX: return sizeof(intptr_t);
+        case FLAT_FFI_TYPE_UX: return sizeof(uintptr_t);
+        case FLAT_FFI_TYPE_PTR: case FLAT_FFI_TYPE_STR: case FLAT_FFI_TYPE_CSTR: return sizeof(void *);
         default: return 0;
     }
 }
