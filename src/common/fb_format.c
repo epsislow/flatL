@@ -998,6 +998,22 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 FREE name constant\n"); goto done;
                 }
                 payload_size = (size_t)name_k->length + 1u;
+            } else if (in->opcode == FB7_OP_FREEZE) {
+                const FlatFbV7CodeOperand *name_op;
+                const FlatFbV7CodeConstant *name_k;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 FREEZE operand shape\n"); goto done;
+                }
+                name_op = &code->operands[in->first_operand];
+                if (name_op->kind != FB7_OPERAND_CONST || name_op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 FREEZE name operand\n"); goto done;
+                }
+                name_k = &code->constants[name_op->value];
+                if (name_k->kind != FB7_CONST_UTF8 || name_k->length == 0 || name_k->length >= 64u ||
+                    memchr(name_k->data, 0, name_k->length) != NULL) {
+                    fprintf(stderr, "flvm: invalid FB7 FREEZE name constant\n"); goto done;
+                }
+                payload_size = (size_t)name_k->length + 1u;
             } else if (in->opcode == FB7_OP_FOREACH) {
                 const FlatFbV7CodeOperand *target_op, *line_op;
                 const FlatFbV7CodeConstant *line_k;
@@ -1101,6 +1117,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_FOREACH ? OP_FOREACH :
                         in->opcode == FB7_OP_NEXT ? OP_NEXT :
                         in->opcode == FB7_OP_FREE ? OP_FREE :
+                        in->opcode == FB7_OP_FREEZE ? OP_FREEZE :
                         in->opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
         if (in->opcode == FB7_OP_JUMP) {
             const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
@@ -1153,7 +1170,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             memcpy(payload, &target, 4u);
             memcpy(payload + 4u, line_k->data, line_k->length);
             payload[4u + line_k->length] = 0;
-        } else if (in->opcode == FB7_OP_FREE) {
+        } else if (in->opcode == FB7_OP_FREE || in->opcode == FB7_OP_FREEZE) {
             const FlatFbV7CodeOperand *name_op = &code->operands[in->first_operand];
             const FlatFbV7CodeConstant *name_k = &code->constants[name_op->value];
             if (name_k->length) memcpy(payload, name_k->data, name_k->length);

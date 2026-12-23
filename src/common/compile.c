@@ -1460,6 +1460,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                  "FB7-v21 supports #main and ordinary/handler blocks without parameters or functions; schemas remain unsupported");
         return -1;
     }
+    if (validate_free_in_program(prog, schemas, err, err_size) != 0) return -1;
     if (flat_native_use_validate_program(prog, err, err_size) != 0 ||
         flat_native_tag_validate_program(prog, err, err_size) != 0) return -1;
     if (count_var_slots(prog, schemas, &var_slots, err, err_size) != 0) return -1;
@@ -1702,6 +1703,26 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 if (n) memcpy(owned_const_data[constant_count], var, n);
                 name_k->data = owned_const_data[constant_count];
                 constant_count++;
+            } else if (ins->kind == FGIR_FREEZE) {
+                char var[64];
+                size_t n;
+                FlatFbV7CodeOperand *name_op = &operands[operand_count++];
+                FlatFbV7CodeConstant *name_k = &constants[constant_count];
+                if (flat_parse_freeze_varname(text, var, sizeof var) != 0) {
+                    snprintf(err, err_size, "invalid FB7 FREEZE: %s", text); goto done;
+                }
+                n = strlen(var);
+                out->opcode = FB7_OP_FREEZE;
+                out->operand_count = 1;
+                name_op->kind = FB7_OPERAND_CONST;
+                name_op->value = constant_count;
+                name_k->kind = FB7_CONST_UTF8;
+                name_k->length = (uint32_t)n;
+                owned_const_data[constant_count] = (uint8_t *)malloc(n ? n : 1u);
+                if (!owned_const_data[constant_count]) { snprintf(err, err_size, "out of memory"); goto done; }
+                if (n) memcpy(owned_const_data[constant_count], var, n);
+                name_k->data = owned_const_data[constant_count];
+                constant_count++;
             } else if (ins->kind == FGIR_ASSIGN) {
                 FlatFbV7CodeConstant *k = &constants[constant_count];
                 FlatFbV7CodeOperand *line_op = &operands[operand_count++];
@@ -1709,6 +1730,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 char chk[FGIR_MAX_LINE];
                 char *lhs, *rhs;
                 FlatAssignSplitForm form;
+                int is_const = 0;
                 size_t n = strlen(text);
                 int handler = -1;
                 if (n + 1u + 1u + (ins->line_mod == FGIR_LINE_MOD_TILDE ? 4u : 0u) > 225u) {
@@ -1716,10 +1738,12 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     goto done;
                 }
                 snprintf(chk, sizeof chk, "%s", text);
-                if (flat_assign_strip_const_prefix(chk, NULL) != 0 ||
+                if (flat_assign_strip_const_prefix(chk, &is_const) != 0 ||
+                    (is_const && !flat_assign_lhs_has_type_in_bind(chk)) ||
                     flat_assign_split_line(chk, &lhs, &rhs, &form) != 0 ||
                     flat_bind_validate_lhs(lhs, schemas, err, err_size) != 0) {
-                    if (!err[0]) snprintf(err, err_size, "invalid assignment: %s", text);
+                    if (!err[0]) snprintf(err, err_size, is_const && !flat_assign_lhs_has_type_in_bind(chk)
+                                              ? "const bind requires :type: %s" : "invalid assignment: %s", text);
                     goto done;
                 }
                 (void)rhs; (void)form;
@@ -1820,10 +1844,14 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 legacy_ip += 2u + 5u + n;
             } else if (out->opcode == FB7_OP_FOREACH) {
                 legacy_ip += 2u + 4u + strlen(text) + 1u;
-            } else if (out->opcode == FB7_OP_FREE) {
+            } else if (out->opcode == FB7_OP_FREE || out->opcode == FB7_OP_FREEZE) {
                 char var[64];
-                if (flat_parse_free_varname(text, var, sizeof var) != 0) {
-                    snprintf(err, err_size, "invalid FB7 FREE: %s", text); goto done;
+                int parse_rc = out->opcode == FB7_OP_FREE
+                    ? flat_parse_free_varname(text, var, sizeof var)
+                    : flat_parse_freeze_varname(text, var, sizeof var);
+                if (parse_rc != 0) {
+                    snprintf(err, err_size, "invalid FB7 %s: %s",
+                             out->opcode == FB7_OP_FREE ? "FREE" : "FREEZE", text); goto done;
                 }
                 legacy_ip += 2u + strlen(var) + 1u;
             } else {
