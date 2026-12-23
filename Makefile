@@ -980,9 +980,9 @@ $(BINDIR)/flatl$(EXEEXT): $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(FLATL_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
-$(BINDIR)/mkfb$(EXEEXT): src/mkfb/main.c $(FB_TOOL_SRC) | $(BINDIR)
+$(BINDIR)/mkfb$(EXEEXT): src/mkfb/main.c $(FB_TOOL_SRC) $(NATIVE_FLC_SRC) | $(BINDIR)
 	@$(call step_begin,mkfb)
-	$(CC) $(CFLAGS) -o $@ src/mkfb/main.c $(FB_TOOL_SRC) $(LDFLAGS) -lm
+	$(CC) $(CFLAGS) -o $@ src/mkfb/main.c $(FB_TOOL_SRC) $(NATIVE_FLC_SRC) $(LDFLAGS) -lm
 	@$(call step_end)
 
 $(BINDIR)/gen_doc_site$(EXEEXT): $(GEN_DOC_SITE_SRCS) include/gen_doc_index.h | $(BINDIR)
