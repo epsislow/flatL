@@ -768,8 +768,8 @@ static uint32_t flat_fb_v7_label_hash(const char *label) {
 static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section, *label_section, *bpar_section, *plin_section,
-        *fnun_section, *ffun_section, *fnat_section, *natv_section, *schm_section;
+    const FlatFbV7SectionView *code_section, *label_section, *bpar_section, *jbmx_section,
+        *plin_section, *fnun_section, *ffun_section, *fnat_section, *natv_section, *schm_section;
     const FlatFbV7Code *code;
     FlatFb7NativeSymbol *native_symbols = NULL;
     uint32_t native_symbol_count = 0;
@@ -788,6 +788,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     code_section = flat_fb_v7_find_section(&container, "CODE");
     label_section = flat_fb_v7_find_section(&container, "BLBL");
     bpar_section = flat_fb_v7_find_section(&container, "BPAR");
+    jbmx_section = flat_fb_v7_find_section(&container, "JBMX");
     plin_section = flat_fb_v7_find_section(&container, "PLIN");
     fnun_section = flat_fb_v7_find_section(&container, "FNUN");
     ffun_section = flat_fb_v7_find_section(&container, "FFUN");
@@ -861,6 +862,14 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             flat_fb_parse_block_params_section(bpar_section->data, (size_t)bpar_section->length,
                                                container.block_count, &out->block_params) != 0) {
             fprintf(stderr, "flvm: invalid FB7 BPAR section\n");
+            goto done;
+        }
+    }
+    if (jbmx_section) {
+        if (jbmx_section->length > (uint64_t)SIZE_MAX ||
+            flat_fb_parse_jbmx_section(jbmx_section->data, (size_t)jbmx_section->length,
+                                     container.block_count, &out->jump_block_entry_max) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 JBMX section\n");
             goto done;
         }
     }

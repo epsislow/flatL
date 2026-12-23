@@ -1516,6 +1516,9 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     char (*panic_locs)[FLAT_PANIC_LOC_MAX] = NULL;
     size_t *instr_legacy_ips = NULL;
     uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL, *schm_data = NULL, *ffun_data = NULL;
+    uint8_t *jbmx_data = NULL;
+    size_t jbmx_len = 0;
+    uint32_t *jbmx_limits = NULL;
     size_t fnun_len = 0, fnat_len = 0, natv_len = 0, schm_len = 0, ffun_len = 0;
     FlatFb7NativeSymbol *native_symbols = NULL;
     size_t native_symbol_count = 0, native_symbol_capacity = 0;
@@ -2360,6 +2363,39 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
         fclose(bf);
     }
 
+    jbmx_len = flat_fb_jbmx_section_size((uint16_t)prog->block_count);
+    jbmx_limits = (uint32_t *)calloc((size_t)prog->block_count, sizeof *jbmx_limits);
+    jbmx_data = (uint8_t *)malloc(jbmx_len ? jbmx_len : 1u);
+    if ((!jbmx_limits && prog->block_count > 0) || !jbmx_data) {
+        snprintf(err, err_size, "out of memory");
+        goto done;
+    }
+    for (bi = 0; bi < prog->block_count; ++bi) {
+        const FgirBlock *b = ordered[bi];
+        if (b->jump_block_max_override >= 0) {
+            jbmx_limits[bi] = (uint32_t)b->jump_block_max_override;
+        } else {
+            jbmx_limits[bi] = prog->jump_block_max_global;
+        }
+    }
+    {
+        FILE *jf = tmpfile();
+        long jsz;
+        if (!jf || flat_fb_write_jbmx_section(jf, (uint16_t)prog->block_count, jbmx_limits) != 0 ||
+            (jsz = ftell(jf)) < 0 || fseek(jf, 0, SEEK_SET) != 0) {
+            if (jf) fclose(jf);
+            snprintf(err, err_size, "failed to build FB7 JBMX section");
+            goto done;
+        }
+        jbmx_len = (size_t)jsz;
+        if (fread(jbmx_data, 1, jbmx_len, jf) != jbmx_len) {
+            fclose(jf);
+            snprintf(err, err_size, "failed to read FB7 JBMX section");
+            goto done;
+        }
+        fclose(jf);
+    }
+
     memset(sections, 0, sizeof sections);
     memcpy(sections[0].id, "BLBL", 4);
     sections[0].flags = 0;
@@ -2376,6 +2412,13 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             sections[si].flags = 0;
             sections[si].data = bpar_data;
             sections[si].length = bpar_len;
+            si++;
+        }
+        if (jbmx_data) {
+            memcpy(sections[si].id, "JBMX", 4);
+            sections[si].flags = 0;
+            sections[si].data = jbmx_data;
+            sections[si].length = jbmx_len;
             si++;
         }
         if (schm_data) {
@@ -2423,10 +2466,10 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     f = fopen(out_path, "wb");
     if (!f) { snprintf(err, err_size, "unable to open output file '%s'", out_path); goto done; }
     if (flat_fb_v7_write_container(f, (uint16_t)prog->block_count, var_slots, sections,
-                                   (uint16_t)(2 + (bpar_data ? 1 : 0) + (schm_data ? 1 : 0) +
-                                              (fnat_data ? 1 : 0) + (fnun_data ? 1 : 0) +
-                                              (ffun_data ? 1 : 0) + (natv_data ? 1 : 0) +
-                                              (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
+                                   (uint16_t)(2 + (bpar_data ? 1 : 0) + (jbmx_data ? 1 : 0) +
+                                              (schm_data ? 1 : 0) + (fnat_data ? 1 : 0) +
+                                              (fnun_data ? 1 : 0) + (ffun_data ? 1 : 0) +
+                                              (natv_data ? 1 : 0) + (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
     rc = 0;
@@ -2434,7 +2477,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
     free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data);
-    free(ffun_data); free(bpar_data); free(bpar);
+    free(ffun_data); free(bpar_data); free(jbmx_data); free(jbmx_limits); free(bpar);
     free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {

@@ -6,7 +6,17 @@
 #include "flat_value.h"
 #include <stdio.h>
 #include <string.h>
-static int dbsl_fail(FlatNativeCtx *ctx,const char *reason) { if(ctx&&ctx->io_status)*ctx->io_status=FLAT_IO_ERR; if(ctx&&reason)snprintf(ctx->panic_detail,sizeof(ctx->panic_detail),"%s",reason); return -1; }
+static int dbsl_fail(FlatNativeCtx *ctx, const char *reason) {
+    char detail[64];
+    if (ctx && ctx->io_status) {
+        *ctx->io_status = FLAT_IO_ERR;
+    }
+    if (ctx && reason) {
+        snprintf(detail, sizeof detail, "%s", reason);
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", detail);
+    }
+    return -1;
+}
 static sqlite3 *dbsl_db_for_connection(FlatNativeCtx *ctx, uint32_t id) {
  int i;
  if (!ctx || !ctx->dbsl) return NULL;

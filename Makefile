@@ -201,7 +201,7 @@ DBLM_CFLAGS =
 else ifeq ($(dblm),1)
 CFLAGS += -DFLAT_WITH_DBLM=1
 DBLM_SRC = external/lmdb/liblmdb/mdb.c external/lmdb/liblmdb/midl.c \
-           src/lib/flat_dblm_runtime.c src/lib/flat_dblm_catalog_cache.c src/lib/flat_dblm_binary_json.c src/lib/flat_dblm_key_query.c \
+           src/lib/flat_dblm_runtime.c src/lib/flat_dblm_wasm_paths.c src/lib/flat_dblm_catalog_cache.c src/lib/flat_dblm_binary_json.c src/lib/flat_dblm_key_query.c \
            src/lib/flat_dblm_key_segments.c src/lib/flat_dblm_key_match.c \
            src/lib/mod_dblm.c
 DBLM_CFLAGS = -Iexternal/lmdb/liblmdb
