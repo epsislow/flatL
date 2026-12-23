@@ -109,6 +109,63 @@ set -e
     exit 1
 }
 
+# Regression for json#31: preserve an explicit FAIL after a false GUARD.
+# The trailing OK is unreachable after FAIL but is present in the original source.
+cat > "$TMP/guard-null-fail.fl" <<'FL'
+#main
+  x = 1
+  x == null
+  FAIL
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-null-fail-v7.fb" "$TMP/guard-null-fail.fl"
+set +e
+"$FLVM" "$TMP/guard-null-fail-v7.fb" >/dev/null
+fb7_guard_null_rc=$?
+set -e
+[ "$fb7_guard_null_rc" -eq 2 ] || {
+    echo "FAIL: FB7 json#31 GUARD/null case returned $fb7_guard_null_rc (expected 2)" >&2
+    exit 1
+}
+FLAT_FB_VERSION=6 "$FLC" -o "$TMP/guard-null-fail-v6.fb" "$TMP/guard-null-fail.fl"
+set +e
+"$FLVM" "$TMP/guard-null-fail-v6.fb" >/dev/null
+fb6_guard_null_rc=$?
+set -e
+[ "$fb6_guard_null_rc" -eq "$fb7_guard_null_rc" ] || {
+    echo "FAIL: FB7/FB6 json#31 GUARD/null result differs (FB7=$fb7_guard_null_rc FB6=$fb6_guard_null_rc)" >&2
+    exit 1
+}
+
+# A side effect on the true path makes the null comparison observable: x == null
+# must fail before io.outln can run. Both paths otherwise end with FAIL.
+cat > "$TMP/guard-null-observable.fl" <<'FL'
+#main
+  x = 1
+  x == null
+  io.outln('guard unexpectedly passed')
+  FAIL
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-null-observable-v7.fb" "$TMP/guard-null-observable.fl"
+set +e
+"$FLVM" "$TMP/guard-null-observable-v7.fb" >"$TMP/guard-null-observable.out"
+fb7_guard_observable_rc=$?
+set -e
+[ "$fb7_guard_observable_rc" -eq 2 ] && [ ! -s "$TMP/guard-null-observable.out" ] || {
+    echo "FAIL: FB7 GUARD/null did not stop before the true-path side effect (rc=$fb7_guard_observable_rc)" >&2
+    exit 1
+}
+FLAT_FB_VERSION=6 "$FLC" -o "$TMP/guard-null-observable-v6.fb" "$TMP/guard-null-observable.fl"
+set +e
+"$FLVM" "$TMP/guard-null-observable-v6.fb" >"$TMP/guard-null-observable-fb6.out"
+fb6_guard_observable_rc=$?
+set -e
+[ "$fb6_guard_observable_rc" -eq "$fb7_guard_observable_rc" ] && cmp -s "$TMP/guard-null-observable.out" "$TMP/guard-null-observable-fb6.out" || {
+    echo "FAIL: FB7/FB6 observable GUARD/null behavior differs" >&2
+    exit 1
+}
+
 
 # ASSIGN keeps the original VM implementation: typed scalars, booleans, strings,
 # lists, objects, reassignment, const and multidimensional typed lists.
@@ -239,4 +296,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7 ASSIGN + GUARD + terminal execution; FB6 parity"
+echo "OK: FB7 ASSIGN + GUARD + terminal execution; GUARD/null regression; FB6 parity"

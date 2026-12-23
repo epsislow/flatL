@@ -893,7 +893,6 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
             size_t payload_size = 0;
             instr_ips[i] = legacy_size;
             instr_block_ids[i] = b;
-            if (terminal_seen) { fprintf(stderr, "flvm: FB7 instructions after block terminal\n"); goto done; }
             if (in->opcode == FB7_OP_ASSIGN) {
                 const FlatFbV7CodeOperand *line_op, *mod_op;
                 const FlatFbV7CodeConstant *line;
@@ -985,12 +984,13 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
                 payload_size = 2u + strlen(inner) + 1u + bind_k->length + 1u + 1u + 4u;
                 if (payload_size > UINT8_MAX) { fprintf(stderr, "flvm: FB7 NATIVE payload too large\n"); goto done; }
             } else if (in->opcode == FB7_OP_OK || in->opcode == FB7_OP_FAIL) {
-                if (in->operand_count != 0 || i + 1u != cb->first_instruction + cb->instruction_count) {
-                    fprintf(stderr, "flvm: each FB7 block must end with operand-free OK or FAIL\n"); goto done;
+                if (in->operand_count != 0) {
+                    fprintf(stderr, "flvm: FB7 OK/FAIL must be operand-free\n"); goto done;
                 }
-                terminal_seen = 1;
+                if (i + 1u == cb->first_instruction + cb->instruction_count)
+                    terminal_seen = 1;
             } else {
-                fprintf(stderr, "flvm: unsupported FB7 opcode %u in v18 execution slice\n", (unsigned)in->opcode);
+                fprintf(stderr, "flvm: unsupported FB7 opcode %u in v19 execution slice\n", (unsigned)in->opcode);
                 goto done;
             }
             if (payload_size > UINT8_MAX || legacy_size > SIZE_MAX - 2u - payload_size || legacy_size > UINT32_MAX) {
@@ -999,7 +999,7 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
             payload_sizes[i] = payload_size;
             legacy_size += 2u + payload_size;
         }
-        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing terminal OK/FAIL\n"); goto done; }
+        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing final terminal OK/FAIL\n"); goto done; }
     }
     if (legacy_size > UINT32_MAX) { fprintf(stderr, "flvm: FB7 bytecode offset exceeds 32-bit range\n"); goto done; }
 

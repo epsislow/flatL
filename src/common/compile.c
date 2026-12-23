@@ -1527,10 +1527,6 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 goto done;
             }
             if (dense_rc > 0) text = dense_text;
-            if (terminal_seen) {
-                snprintf(err, err_size, "FB7-v18 does not support instructions after OK/FAIL in %s", b->label);
-                goto done;
-            }
             out->first_operand = operand_count;
             out->source_line = (uint32_t)ins->index;
 
@@ -1685,13 +1681,13 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                     hop->kind = FB7_OPERAND_BLOCK; hop->value = fgir_to_code[handler];
                     out->operand_count++;
                 }
-            } else if ((ins->kind == FGIR_OK || ins->kind == FGIR_FAIL) && i == b->instr_count - 1) {
+            } else if (ins->kind == FGIR_OK || ins->kind == FGIR_FAIL) {
                 out->opcode = ins->kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
                 out->operand_count = 0;
-                terminal_seen = 1;
+                if (i == b->instr_count - 1) terminal_seen = 1;
             } else {
                 snprintf(err, err_size,
-                         "FB7-v18 supports ASSIGN/GUARD/NATIVE and final OK/FAIL in #main/#or/#panic blocks; unsupported instruction %d in %s",
+                         "FB7-v19 supports ASSIGN/GUARD/NATIVE and terminal OK/FAIL in #main/#or/#panic blocks; unsupported instruction %d in %s",
                          ins->kind, b->label);
                 goto done;
             }
@@ -1727,11 +1723,11 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
             } else {
                 legacy_ip += 2u;
             }
-            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v18 bytecode offset exceeds 32-bit range"); goto done; }
+            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v19 bytecode offset exceeds 32-bit range"); goto done; }
             instruction_count++;
         }
         if (!terminal_seen) {
-            snprintf(err, err_size, "FB7-v18 block %s must end with OK or FAIL", b->label);
+            snprintf(err, err_size, "FB7-v19 block %s must end with OK or FAIL", b->label);
             goto done;
         }
         blocks[bi].block_id = (uint32_t)bi;
