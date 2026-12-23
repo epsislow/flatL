@@ -1,7 +1,7 @@
-# FlatL FFI v1 — Architecture and Library Manager
+# FlatL FFI1 — Architecture and Library Manager
 
-**Status:** architecture decisions approved; implementation not started in this plan-only checkpoint.  
-**Baseline:** `flatL-fbd-v1b (5).zip`, supplied/available on 2026-12-23.  
+**Status:** FFI1 Library Manager implemented; focused host regression passed. Termux/Android validation pending.
+**Baseline:** merged `flatL-main` archive supplied on 2026-12-23.
 **Module:** `ffi` (Foreign Function Interface).
 
 ## 1. Purpose
@@ -121,15 +121,15 @@ The supported-platform matrix must be explicit in code, tests and documentation;
 
 ## 10. Implementation sequence
 
-1. **FFI v1 — Library Manager:** platform loader abstraction, opaque generation and Library Handle structures, registry, canonical identity, repeated-open sharing, independent handle close, RETIRED generations, refcounts, deferred unload, invalid/stale-handle checks, and C-level regression harness.
-2. **FFI v2 — Symbol Resolution:** `ffi.symbol(lib, name)` and generation-pinned symbol handles; symbol lifetime cannot outlive its Library Handle/call pin.
-3. **FFI v3 — Function Signatures:** explicit C ABI types, argument/result descriptors, validation, conversion and pointer ownership rules.
-4. **FFI v4 — Call Handles:** `ffi.start`, `ffi.wait`, graceful `ffi.close(call)`, call status/result/error and direct-execution semantics.
-5. **FFI v5 — Isolated Execution:** worker process, IPC, serialization contract, timeout, process termination and recovery behavior for non-cooperative native calls.
+1. **FFI1 — Library Manager:** platform loader abstraction, opaque generation and Library Handle structures, registry, canonical identity, repeated-open sharing, independent handle close, RETIRED generations, refcounts, deferred unload, invalid/stale-handle checks, and C-level regression harness.
+2. **FFI2 — Symbol Resolution:** `ffi.symbol(lib, name)` and generation-pinned symbol handles; symbol lifetime cannot outlive its Library Handle/call pin.
+3. **FFI3 — Function Signatures:** explicit C ABI types, argument/result descriptors, validation, conversion and pointer ownership rules.
+4. **FFI4 — Call Handles:** `ffi.start`, `ffi.wait`, graceful `ffi.close(call)`, call status/result/error and direct-execution semantics.
+5. **FFI5 — Isolated Execution:** worker process, IPC, serialization contract, timeout, process termination and recovery behavior for non-cooperative native calls.
 
 Each increment must include a complete updated archive and a stage patch. Do not combine unrelated Native Module refactors with FFI work.
 
-## 11. Acceptance criteria for FFI v1
+## 11. Implementation checkpoint (2026-12-23)
 
 - Repeated open of one canonical identity returns distinct handles backed by one `OPEN` generation.
 - Closing one of several handles leaves the remaining handles usable.
@@ -141,7 +141,7 @@ Each increment must include a complete updated archive and a stage patch. Do not
 - Unsupported platforms return a clear, deterministic error.
 - Focused tests run on the developer host; Termux validation is reported separately and is not claimed until the user runs it.
 
-## 12. Explicit non-goals for FFI v1
+## 12. Explicit non-goals for FFI1
 
 - No symbol lookup or function invocation yet.
 - No automatic C header parsing or signature inference.
@@ -149,3 +149,8 @@ Each increment must include a complete updated archive and a stage patch. Do not
 - No forced thread termination.
 - No change to existing `native` modules, Native Executor, plugin ABI or task cancellation semantics.
 - No dynamic library loading in WASM unless a separate supported mechanism is designed.
+
+
+## 14. Numbering
+
+Stages use the identifiers FFI1, FFI2, FFI3, FFI4 and FFI5. Do not use v-suffixes or letter suffixes for FFI stage names.

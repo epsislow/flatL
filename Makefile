@@ -3608,3 +3608,8 @@ test-fb7-for-minimal:
 	@$(call step_begin,test-fb7-for-minimal)
 	@sh test/fb7/for_smoke.sh ./$(BINDIR)/flc$(EXEEXT) ./$(BINDIR)/flvm$(EXEEXT)
 	@$(call step_end)
+
+# FFI v1: standalone Library Manager lifecycle regression (not yet a VM module).
+.PHONY: test-ffi-library-manager
+test-ffi-library-manager:
+	sh test/ffi/run_library_manager.sh
