@@ -1,4 +1,5 @@
 #include "fgir.h"
+#include "fb_version.h"
 #include "flat_ascii.h"
 #include "flat_value.h"
 #include "flat_func.h"
@@ -748,7 +749,7 @@ static int guard_operand_is_whole_native_call(const char *operand) {
     return *tail == '\0';
 }
 
-static int guard_expr_needs_native_operand_sugar(const char *line) {
+static int guard_expr_needs_native_operand_sugar(const char *line, int fb_version) {
     char buf[FGIR_MAX_LINE];
     GuardCmpSplit sp;
     int left_whole;
@@ -770,10 +771,12 @@ static int guard_expr_needs_native_operand_sugar(const char *line) {
         return 0;
     }
     /*
-     * Historically classify() treated "native(...)" + trailing " == rhs" as FGIR_IO
-     * (parse_dotted_call ignores the tail). Keep that path unless both sides need sugar.
+     * FB6 retains the historical FGIR_IO classification for a native call
+     * followed by a comparison. FB7 lowers native operands to temporaries
+     * before emitting the guard, so the comparison is evaluated by the
+     * existing guard machinery without teaching the VM a new expression form.
      */
-    if (flat_native_is_call_line(buf) && !(left_whole && right_whole)) {
+    if (fb_version != 7 && flat_native_is_call_line(buf) && !(left_whole && right_whole)) {
         return 0;
     }
     return 1;
@@ -1296,6 +1299,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     int open_fn_sugar_base = -1;
     int schema_cur = -1;
     int hdr;
+    int fb_version = 6;
     LocalBlockFrame local_frames[64];
     int local_depth = 0;
     int local_serial = 0;
@@ -1311,6 +1315,9 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
     FlatFbSectionKind fb_section = FLAT_FB_SECTION_NONE;
 
     if (!path || !out) {
+        return -1;
+    }
+    if (flat_fb_version_from_env(&fb_version, err, err_size) != 0) {
         return -1;
     }
     flat_fgir_free(out);
@@ -2202,7 +2209,7 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     fclose(f);
                     return -1;
                 }
-                if (guard_expr_needs_native_operand_sugar(work)) {
+                if (guard_expr_needs_native_operand_sugar(work, fb_version)) {
                     char sugar_inner[FGIR_MAX_LINE];
                     FgirInstr *guard_ins = NULL;
 
