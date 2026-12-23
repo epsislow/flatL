@@ -1422,7 +1422,7 @@ static int flat_fb7_build_natv(const FlatFb7NativeSymbol *items, size_t count,
     return 0;
 }
 
-static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *out_path,
+static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *out_path,
                                          const FlatSchemaCatalog *schemas,
                                          char *err, size_t err_size) {
     FlatFbV7CodeBlock *blocks = NULL;
@@ -1457,7 +1457,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
         prog->blocks[prog->main_index].param_count != 0 ||
         strcmp(prog->blocks[prog->main_index].label, "#main") != 0) {
         snprintf(err, err_size,
-                 "FB7-v18 supports #main, #or and #panic handler blocks without parameters or functions; schemas remain unsupported");
+                 "FB7-v20 supports #main and ordinary/handler blocks without parameters or functions; schemas remain unsupported");
         return -1;
     }
     if (flat_native_use_validate_program(prog, err, err_size) != 0 ||
@@ -1476,8 +1476,8 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
     for (bi = 0; bi < prog->block_count; ++bi) {
         const FgirBlock *b = &prog->blocks[bi];
         if (bi == prog->main_index) continue;
-        if ((!flat_label_is_or_handler(b->label) && strncmp(b->label, "#panic.", 7) != 0) || b->param_count != 0) {
-            snprintf(err, err_size, "FB7-v18 only supports additional #or/#panic handler blocks without parameters (got %s)", b->label);
+        if (b->label[0] != '#' || b->param_count != 0) {
+            snprintf(err, err_size, "FB7-v20 additional blocks must have a #label and no parameters (got %s)", b->label);
             goto done;
         }
         ordered[bi < prog->main_index ? bi + 1 : bi] = b;
@@ -1490,11 +1490,11 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
         fgir_to_code[original] = (uint32_t)bi;
         snprintf(labels[bi], FGIR_MAX_LABEL, "%s", ordered[bi]->label);
         if (!ordered[bi]->instr || ordered[bi]->instr_count < 1) {
-            snprintf(err, err_size, "FB7-v18 block %s is empty", ordered[bi]->label);
+            snprintf(err, err_size, "FB7-v20 block %s is empty", ordered[bi]->label);
             goto done;
         }
         if ((uint64_t)instruction_count + (uint32_t)ordered[bi]->instr_count > 1000000u) {
-            snprintf(err, err_size, "FB7-v18 instruction limit exceeded");
+            snprintf(err, err_size, "FB7-v20 instruction limit exceeded");
             goto done;
         }
         instruction_count += (uint32_t)ordered[bi]->instr_count;
@@ -1548,7 +1548,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 }
                 if (ins->line_mod != FGIR_LINE_MOD_NONE && ins->line_mod != FGIR_LINE_MOD_Q &&
                     ins->line_mod != FGIR_LINE_MOD_TILDE) {
-                    snprintf(err, err_size, "unsupported native line modifier in FB7-v18"); goto done;
+                    snprintf(err, err_size, "unsupported native line modifier in FB7-v20"); goto done;
                 }
                 if (flat_fb7_parse_native_call_parts(native_line, module, sizeof module,
                                                      function, sizeof function, args, sizeof args) != 0) {
@@ -1569,7 +1569,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 bind_len = strlen(bind_name); args_len = strlen(inner);
                 if (bind_len >= sizeof bind_name || args_len >= FGIR_MAX_LINE ||
                     2u + args_len + 1u + bind_len + 1u + 1u + 4u > UINT8_MAX) {
-                    snprintf(err, err_size, "FB7-v18 native call payload is too large"); goto done;
+                    snprintf(err, err_size, "FB7-v20 native call payload is too large"); goto done;
                 }
                 out->opcode = FB7_OP_NATIVE;
                 out->operand_count = 4;
@@ -1607,6 +1607,41 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                         out->operand_count++;
                     }
                 }
+            } else if (ins->kind == FGIR_CALL) {
+                int target = find_block_idx(prog, ins->call_target);
+                size_t bind_len = strlen(ins->call_out);
+                FlatFbV7CodeOperand *target_op, *bind_op;
+                FlatFbV7CodeConstant *bind_k;
+                if (target < 0 || (ins->call_target[0] != '#') || bind_len >= 64u) {
+                    snprintf(err, err_size, "invalid FB7 CALL target or result name in %s: %s",
+                             b->label, ins->text);
+                    goto done;
+                }
+                if (4u + bind_len + 1u > UINT8_MAX) {
+                    snprintf(err, err_size, "FB7 CALL payload exceeds the legacy VM limit");
+                    goto done;
+                }
+                out->opcode = FB7_OP_CALL;
+                out->operand_count = 2;
+                target_op = &operands[operand_count++];
+                target_op->kind = FB7_OPERAND_BLOCK;
+                target_op->value = fgir_to_code[target];
+                bind_op = &operands[operand_count++];
+                bind_op->kind = FB7_OPERAND_CONST;
+                bind_op->value = constant_count;
+                bind_k = &constants[constant_count];
+                bind_k->kind = FB7_CONST_UTF8;
+                bind_k->length = (uint32_t)bind_len;
+                if (bind_len) {
+                    owned_const_data[constant_count] = (uint8_t *)malloc(bind_len);
+                    if (!owned_const_data[constant_count]) { snprintf(err, err_size, "out of memory"); goto done; }
+                    memcpy(owned_const_data[constant_count], ins->call_out, bind_len);
+                    bind_k->data = owned_const_data[constant_count];
+                } else bind_k->data = (const uint8_t *)"";
+                constant_count++;
+            } else if (ins->kind == FGIR_RETURN) {
+                out->opcode = FB7_OP_RETURN;
+                out->operand_count = 0;
             } else if (ins->kind == FGIR_ASSIGN) {
                 FlatFbV7CodeConstant *k = &constants[constant_count];
                 FlatFbV7CodeOperand *line_op = &operands[operand_count++];
@@ -1617,7 +1652,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 size_t n = strlen(text);
                 int handler = -1;
                 if (n + 1u + 1u + (ins->line_mod == FGIR_LINE_MOD_TILDE ? 4u : 0u) > 225u) {
-                    snprintf(err, err_size, "FB7-v18 ASSIGN exceeds the existing VM OP_ASSIGN payload limit");
+                    snprintf(err, err_size, "FB7-v20 ASSIGN exceeds the existing VM OP_ASSIGN payload limit");
                     goto done;
                 }
                 snprintf(chk, sizeof chk, "%s", text);
@@ -1630,7 +1665,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 (void)rhs; (void)form;
                 if (ins->line_mod != FGIR_LINE_MOD_NONE && ins->line_mod != FGIR_LINE_MOD_Q &&
                     ins->line_mod != FGIR_LINE_MOD_TILDE) {
-                    snprintf(err, err_size, "unsupported ASSIGN line modifier in FB7-v18");
+                    snprintf(err, err_size, "unsupported ASSIGN line modifier in FB7-v20");
                     goto done;
                 }
                 out->opcode = FB7_OP_ASSIGN;
@@ -1662,7 +1697,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 FlatFbV7CodeOperand *op = &operands[operand_count++];
                 FlatFbV7CodeConstant *k = &constants[constant_count];
                 if (!n || n + 5u > UINT8_MAX) {
-                    snprintf(err, err_size, "FB7-v18 GUARD expression is empty or exceeds the legacy VM payload limit");
+                    snprintf(err, err_size, "FB7-v20 GUARD expression is empty or exceeds the legacy VM payload limit");
                     goto done;
                 }
                 out->opcode = FB7_OP_GUARD;
@@ -1687,12 +1722,14 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 if (i == b->instr_count - 1) terminal_seen = 1;
             } else {
                 snprintf(err, err_size,
-                         "FB7-v19 supports ASSIGN/GUARD/NATIVE and terminal OK/FAIL in #main/#or/#panic blocks; unsupported instruction %d in %s",
+                         "FB7-v20 supports ASSIGN/GUARD/NATIVE/CALL/RETURN and terminal OK/FAIL in #main/ordinary/handler blocks; unsupported instruction %d in %s",
                          ins->kind, b->label);
                 goto done;
             }
             instr_legacy_ips[instruction_count] = legacy_ip;
-            if (out->opcode == FB7_OP_NATIVE) {
+            if (out->opcode == FB7_OP_CALL) {
+                legacy_ip += 2u + 4u + strlen(ins->call_out) + 1u;
+            } else if (out->opcode == FB7_OP_NATIVE) {
                 char native_line[FGIR_MAX_LINE], inner[FGIR_MAX_LINE], nerr[256];
                 char *arrow;
                 uint16_t native_id;
@@ -1723,11 +1760,12 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
             } else {
                 legacy_ip += 2u;
             }
-            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v19 bytecode offset exceeds 32-bit range"); goto done; }
+            if (i == b->instr_count - 1 && ins->kind == FGIR_RETURN) terminal_seen = 1;
+            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v20 bytecode offset exceeds 32-bit range"); goto done; }
             instruction_count++;
         }
         if (!terminal_seen) {
-            snprintf(err, err_size, "FB7-v19 block %s must end with OK or FAIL", b->label);
+            snprintf(err, err_size, "FB7-v20 block %s must end with RETURN, OK, or FAIL", b->label);
             goto done;
         }
         blocks[bi].block_id = (uint32_t)bi;
@@ -1745,7 +1783,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
     code.operands = operand_count ? operands : NULL;
     code.constants = constant_count ? constants : NULL;
     if (flat_fb_v7_encode_code(&code, &payload, &payload_len) != 0) {
-        snprintf(err, err_size, "unable to encode FB7 CODE v1 ASSIGN/GUARD/NATIVE instructions");
+        snprintf(err, err_size, "unable to encode FB7 CODE v1 executable instructions");
         goto done;
     }
     if (flat_fb7_build_natv(native_symbols, native_symbol_count, &natv_data, &natv_len,
@@ -1904,7 +1942,7 @@ int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, 
     }
     compile_ctx.schemas = &schema_catalog;
     if (fb_version == 7) {
-        int v7_rc = flat_compile_fgir_v7_terminal(prog, out_path, compile_ctx.schemas,
+        int v7_rc = flat_compile_fgir_v7_executable(prog, out_path, compile_ctx.schemas,
                                                    err, err_size);
         return v7_rc;
     }

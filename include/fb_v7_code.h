@@ -13,7 +13,9 @@
 #define FLAT_FB_V7_CODE_OPERAND_SIZE 16u
 #define FLAT_FB_V7_CODE_CONST_SIZE 16u
 
-/* Semantic FB7 opcodes. These are deliberately independent of legacy OP_* bytes. */
+/* Semantic FB7 opcodes. These are deliberately independent of legacy OP_* bytes.
+ * Executable v20 contracts: CALL = [BLOCK target, CONST UTF8 result-name],
+ * RETURN = no operands. The loader adapts them to the existing OP_CALL/OP_RETURN. */
 typedef enum {
     FB7_OP_ASSIGN = 1, FB7_OP_GUARD, FB7_OP_CALL, FB7_OP_RETURN,
     FB7_OP_FOREACH, FB7_OP_OK, FB7_OP_FAIL, FB7_OP_PANIC,
