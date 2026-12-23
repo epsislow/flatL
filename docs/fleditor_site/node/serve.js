@@ -4,8 +4,8 @@
  *   /              → docs/index.html (redirect to fleditor)
  *   /fleditor_site → editor
  *   /doc_site      → offline HTML docs
- * Usage: node docs/fleditor_site/node/serve.js [port]
- * Default port: 8765
+ * Usage: node docs/fleditor_site/node/serve.js [port] [host]
+ * Defaults: 127.0.0.1:8765
  */
 'use strict';
 
@@ -17,6 +17,11 @@ const pagesRoot = path.resolve(__dirname, '..', '..');
 const fleditorRoot = path.join(pagesRoot, 'fleditor_site');
 const docRoot = path.join(pagesRoot, 'doc_site');
 const port = parseInt(process.argv[2] || '8765', 10);
+const host = process.argv[3] || '127.0.0.1';
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  process.stderr.write(`fleditor: invalid port '${process.argv[2] || ''}'\n`);
+  process.exit(2);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -98,7 +103,7 @@ const server = http.createServer((req, res) => {
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
     process.stderr.write(
-      `fleditor: port ${port} already in use (another serve.js running?).\n` +
+      `fleditor: ${host}:${port} is unavailable (another server may be running).\n` +
         `  Stop it: make fleditor-stop   or another port: node serve.js 8766\n`
     );
     process.exit(1);
@@ -106,10 +111,10 @@ server.on('error', (err) => {
   throw err;
 });
 
-server.listen(port, '127.0.0.1', () => {
-  process.stdout.write(`fleditor: http://127.0.0.1:${port}/\n`);
-  process.stdout.write(`fleditor: http://127.0.0.1:${port}/fleditor_site/\n`);
+server.listen(port, host, () => {
+  process.stdout.write(`fleditor: http://${host}:${port}/\n`);
+  process.stdout.write(`fleditor: http://${host}:${port}/fleditor_site/\n`);
   if (fs.existsSync(docRoot)) {
-    process.stdout.write(`fleditor: http://127.0.0.1:${port}/doc_site/index.html\n`);
+    process.stdout.write(`fleditor: http://${host}:${port}/doc_site/index.html\n`);
   }
 });

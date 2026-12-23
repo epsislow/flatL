@@ -26,3 +26,17 @@ source "$HOME/.nvm/nvm.sh"
 nvm install --lts
 make fleditor-node-check
 ```
+
+
+## Host and port overrides
+
+The Make targets use `FLEDITOR_HOST` and `FLEDITOR_PORT` (defaults: `127.0.0.1` and `8765`):
+
+```sh
+make fleditor-serve-forced
+make fleditor-serve-forced FLEDITOR_HOST=127.0.0.1 FLEDITOR_PORT=7000
+make fleditor-serve-forced FLEDITOR_HOST=0.0.0.0 FLEDITOR_PORT=7000
+```
+
+The server exposes both `/fleditor_site/` and `/doc_site/`. Termux uses its native
+`$PREFIX/bin/node`; it does not require `wslpath` or the Windows Node fallback.

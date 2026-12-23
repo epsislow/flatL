@@ -49,6 +49,19 @@ try_node() {
   return 1
 }
 
+# Termux native Node lives under $PREFIX/bin rather than /usr/bin. It is
+# suitable for the local FLEditor server and must not fall through to Windows.
+if [ -n "${TERMUX_VERSION:-}" ] || { [ -n "${PREFIX:-}" ] && case "$PREFIX" in */com.termux/*) true ;; *) false ;; esac; }; then
+  c="${PREFIX:-/data/data/com.termux/files/usr}/bin/node"
+  if [ -x "$c" ] && "$c" --version >/dev/null 2>&1; then
+    plat=$(node_platform "$c")
+    if [ "$plat" = "linux" ] || [ "$plat" = "android" ]; then
+      printf '%s\n' "$c"
+      exit 0
+    fi
+  fi
+fi
+
 # Prefer EMSDK’s bundled Node when active (newer LTS; avoids make direct-exec
 # hitting $EMSDK/node/ as a directory on PATH before a real node binary).
 if [ -n "${EMSDK_NODE:-}" ]; then

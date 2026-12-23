@@ -5,6 +5,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 SERVE_JS="$ROOT/docs/fleditor_site/node/serve.js"
 PORT=${1:-8765}
+HOST=${2:-127.0.0.1}
 
 if [ ! -f "$SERVE_JS" ]; then
   echo "fleditor: missing $SERVE_JS" >&2
@@ -18,8 +19,16 @@ try_linux() {
   if ! "$c" --version >/dev/null 2>&1; then
     return 1
   fi
-  exec "$c" "$SERVE_JS" "$PORT"
+  exec "$c" "$SERVE_JS" "$PORT" "$HOST"
 }
+
+# Termux has a native Linux/Android Node under $PREFIX/bin; prefer it before WSL fallback logic.
+if [ -n "${TERMUX_VERSION:-}" ] || { [ -n "${PREFIX:-}" ] && case "$PREFIX" in */com.termux/*) true ;; *) false ;; esac; }; then
+  TERMUX_NODE="${PREFIX:-/data/data/com.termux/files/usr}/bin/node"
+  if [ -x "$TERMUX_NODE" ] && "$TERMUX_NODE" --version >/dev/null 2>&1; then
+    exec "$TERMUX_NODE" "$SERVE_JS" "$PORT" "$HOST"
+  fi
+fi
 
 LINUX=$(sh "$ROOT/scripts/fleditor_linux_node.sh" 2>/dev/null || true)
 if try_linux "$LINUX"; then
@@ -57,7 +66,7 @@ if [ -n "$WIN_NODE" ]; then
     exit 1
   fi
   WIN_SERVE=$(wslpath -w "$SERVE_JS")
-  exec "$WIN_NODE" "$WIN_SERVE" "$PORT"
+  exec "$WIN_NODE" "$WIN_SERVE" "$PORT" "$HOST"
 fi
 
 cat >&2 <<'EOF'

@@ -611,9 +611,9 @@ help:
 	@echo "  make fleditor-wasm                 Emscripten → docs/fleditor_site/wasm/ (needs emcc)"
 	@echo "  make fleditor-rebuild              same as make rebuild (+ refresh browser tip)"
 	@echo "  make fleditor-node-check           diagnose Node (WSL1 / Windows node.exe fallback)"
-	@echo "  make fleditor-serve                static server 127.0.0.1:8765 (env FLEDITOR_PORT)"
-	@echo "  make fleditor-stop                 stop serve.js on that port"
-	@echo "  make fleditor-serve-forced         fleditor-stop, then serve"
+	@echo "  make fleditor-serve                static server (FLEDITOR_HOST=127.0.0.1 FLEDITOR_PORT=8765)"
+	@echo "  make fleditor-stop                 stop serve.js on FLEDITOR_PORT"
+	@echo "  make fleditor-serve-forced         stop, then serve (override FLEDITOR_HOST / FLEDITOR_PORT)"
 	@echo "  make fleditor-smoke                HTTP smoke (serve)"
 	@echo "  make fleditor-dbmar-sql-smoke      DBMAR SQL Console request contract (Node)"
 	@echo "  make fleditor-layout-smoke         layout smoke (Node)"
@@ -1217,6 +1217,7 @@ else
 WASM_NODE := $(_FLEDITOR_LINUX_NODE)
 endif
 endif
+FLEDITOR_HOST ?= 127.0.0.1
 FLEDITOR_PORT ?= 8765
 
 define FLEDITOR_NODE_HINT
@@ -1257,15 +1258,15 @@ fleditor-node-check:
 
 # Long-running servers: keep script output visible (no step_begin/end wrapper).
 fleditor-serve:
-	sh "$(CURDIR)/scripts/fleditor_run_serve.sh" $(FLEDITOR_PORT)
+	sh "$(CURDIR)/scripts/fleditor_run_serve.sh" "$(FLEDITOR_PORT)" "$(FLEDITOR_HOST)"
 
 fleditor-stop:
 	@$(call step_begin,fleditor-stop)
-	sh "$(CURDIR)/scripts/fleditor_stop.sh" $(FLEDITOR_PORT)
+	sh "$(CURDIR)/scripts/fleditor_stop.sh" "$(FLEDITOR_PORT)"
 	@$(call step_end)
 
 fleditor-serve-forced: fleditor-stop
-	sh "$(CURDIR)/scripts/fleditor_run_serve.sh" $(FLEDITOR_PORT)
+	sh "$(CURDIR)/scripts/fleditor_run_serve.sh" "$(FLEDITOR_PORT)" "$(FLEDITOR_HOST)"
 
 fleditor-smoke:
 	@$(call step_begin,fleditor-smoke)
