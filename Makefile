@@ -13,11 +13,13 @@ ifeq ($(strip $(FFI_LIBS)),)
 $(error ffi=1 requires libffi development files. Install libffi (Termux), libffi-dev (Debian/Ubuntu/WSL), or mingw-w64-ucrt-x86_64-libffi (MSYS2 UCRT64), or provide FFI_CFLAGS and FFI_LIBS)
 endif
 CFLAGS += $(FFI_CFLAGS) -DFLAT_WITH_FFI=1
-FFI_SRC = src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c
+FFI_SRC = src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c src/ffi/flat_ffi_runtime.c
+FFI_MOD_SRC = src/lib/mod_ffi.c
 FFI_LINK_LIBS = $(FFI_LIBS)
 else ifeq ($(ffi),0)
 CFLAGS += -DFLAT_WITH_FFI=0
 FFI_SRC =
+FFI_MOD_SRC =
 FFI_LINK_LIBS =
 else
 $(error ffi must be 0 or 1)
@@ -428,7 +430,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -3644,7 +3646,22 @@ test-ffi-symbol-pin:
 	sh test/ffi/run_library_manager.sh
 
 
-# FFI4: asynchronous native calls through libffi.
+# FFI5: VM-level FFI native module integration.
+
+.PHONY: test-ffi-vm
+ifeq ($(ffi),1)
+test-ffi-vm: flc flvm
+ifeq ($(OS),Windows_NT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -shared -o $(BINDIR)/libflat_ffi_test.so test/cases/mod_ffi/fixture.c
+else
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $(BINDIR)/libflat_ffi_test.so test/cases/mod_ffi/fixture.c
+endif
+	bin/run_tests mod_ffi
+else
+test-ffi-vm:
+	$(error test-ffi-vm requires make ffi=1)
+endif
+
 .PHONY: test-ffi-call
 ifeq ($(ffi),1)
 ifeq ($(OS),Windows_NT)

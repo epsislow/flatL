@@ -216,7 +216,11 @@ int flat_ffi_call_start(FlatFfiCallManager *m, FlatFfiSymbolHandle symbol,
         if (t == FLAT_FFI_TYPE_BOOL) c->args[i].b = c->args[i].b ? 1 : 0;
         if (t == FLAT_FFI_TYPE_STR) {
             if (!args[i].str.data && args[i].str.length) { seterr(error, cap, "ffi.call.invalid-string"); goto fail; }
-            c->args[i].ptr = (void *)args[i].str.data;
+            c->cstr_copies[i] = (char *)malloc(args[i].str.length ? args[i].str.length : 1);
+            if (!c->cstr_copies[i]) { seterr(error, cap, "ffi.out-of-memory"); goto fail; }
+            if (args[i].str.length) memcpy(c->cstr_copies[i], args[i].str.data, args[i].str.length);
+            c->args[i].str.data = c->cstr_copies[i];
+            c->args[i].ptr = c->cstr_copies[i];
         } else if (t == FLAT_FFI_TYPE_CSTR) {
             const char *s = args[i].cstr; size_t n;
             if (!s) { seterr(error, cap, "ffi.call.null-cstr"); goto fail; }
@@ -303,4 +307,15 @@ void flat_ffi_call_manager_destroy(FlatFfiCallManager *m) {
     pthread_cond_destroy(&m->cond); pthread_mutex_destroy(&m->mutex);
 #endif
     free(m);
+}
+
+int flat_ffi_call_result_type(FlatFfiCallManager *m, FlatFfiCallHandle id,
+                              FlatFfiType *out, char *error, size_t cap) {
+    FlatFfiCall *c;
+    if (!m || !id || !out) { seterr(error, cap, "ffi.call.invalid-handle"); return -1; }
+    c = call_lookup(m, id);
+    if (!c) { seterr(error, cap, "ffi.call.unknown-handle"); return -1; }
+    *out = c->result_type;
+    call_release(m, c);
+    return 0;
 }

@@ -1,0 +1,14 @@
+#main
+  lib = ffi.open('bin/libflat_ffi_test.so')
+  sym = ffi.symbol(lib, 'flat_test_add')
+  sig = ffi.signature('s32(s32, s32)')
+  call = ffi.start(sym, sig, [19, 23])
+  result = ffi.wait(call)
+  io.outln(result)
+  result2 = ffi.wait(call)
+  io.outln(result2)
+  ffi.close(call)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+  ffi.closeLibrary(lib)
+  OK

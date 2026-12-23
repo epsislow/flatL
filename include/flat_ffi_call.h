@@ -50,6 +50,8 @@ int flat_ffi_call_wait(FlatFfiCallManager *manager, FlatFfiCallHandle call,
 /* Removes the public handle, waits for completion, joins the worker and frees it. */
 int flat_ffi_call_close(FlatFfiCallManager *manager, FlatFfiCallHandle call,
                         char *error, size_t error_capacity);
+int flat_ffi_call_result_type(FlatFfiCallManager *manager, FlatFfiCallHandle call,
+                              FlatFfiType *out_type, char *error, size_t error_capacity);
 
 #ifdef __cplusplus
 }

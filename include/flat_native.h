@@ -619,6 +619,15 @@ typedef enum {
     FLAT_NATIVE_DBMAR_LAST_INSERT_ID,
     FLAT_NATIVE_DBSL_BINDS,
     FLAT_NATIVE_DBMAR_BINDS,
+    FLAT_NATIVE_FFI_OPEN,
+    FLAT_NATIVE_FFI_SYMBOL,
+    FLAT_NATIVE_FFI_SIGNATURE,
+    FLAT_NATIVE_FFI_START,
+    FLAT_NATIVE_FFI_WAIT,
+    FLAT_NATIVE_FFI_CLOSE,
+    FLAT_NATIVE_FFI_CLOSE_SYMBOL,
+    FLAT_NATIVE_FFI_CLOSE_LIBRARY,
+    FLAT_NATIVE_FFI_CLOSE_SIGNATURE,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -645,6 +654,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_DBSL "dbsl"
 #define FLAT_NATIVE_MODULE_DBMAR "dbmar"
 #define FLAT_NATIVE_MODULE_DBLM "dblm"
+#define FLAT_NATIVE_MODULE_FFI "ffi"
 
 #define FLAT_NATIVE_CORE_COUNT ((int)FLAT_NATIVE_MATH_TRIG_SIN)
 #define FLAT_NATIVE_MODULE_MATH_TRIG "math.trig"
@@ -671,6 +681,7 @@ struct FlatPathContext;
 struct FlatTaskNativeBridge;
 struct FlatDblmRuntime;
 struct FlatDbmarRuntime;
+struct FlatFfiRuntime;
 
 typedef struct FlatExternalError {
     char *message;
@@ -731,6 +742,7 @@ typedef struct {
     struct FlatDblmRuntime *dblm; /* per-VM LMDB handle registry */
     FlatExternalError *external_error; /* per-VM/task external dependency error */
     struct FlatDbmarBackend *dbmar_backend; /* backend-neutral DBMAR dispatch */
+    struct FlatFfiRuntime *ffi; /* per-VM FFI handles and call resources */
 } FlatNativeCtx;
 
 int flat_native_is_core_module(const char *mod);

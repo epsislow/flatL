@@ -629,6 +629,15 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("dbmar", "lastInsertId", "dbmar.lastInsertId(db)"),
     META_SIG("dbsl", "binds", "dbsl.binds(stmt, values)"),
     META_SIG("dbmar", "binds", "dbmar.binds(stmt, values)"),
+    META_SIG("ffi", "open", "ffi.open(path)"),
+    META_SIG("ffi", "symbol", "ffi.symbol(lib, name)"),
+    META_SIG("ffi", "signature", "ffi.signature(text)"),
+    META_SIG("ffi", "start", "ffi.start(sym, sig, args)"),
+    META_SIG("ffi", "wait", "ffi.wait(call)"),
+    META_SIG("ffi", "close", "ffi.close(call)"),
+    META_SIG("ffi", "closeSymbol", "ffi.closeSymbol(sym)"),
+    META_SIG("ffi", "closeLibrary", "ffi.closeLibrary(lib)"),
+    META_SIG("ffi", "closeSignature", "ffi.closeSignature(sig)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -671,6 +680,9 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_VCX,
         FLAT_NATIVE_MODULE_EXECUTOR,
         FLAT_NATIVE_MODULE_CSV,
+#if FLAT_WITH_FFI
+        FLAT_NATIVE_MODULE_FFI,
+#endif
 #if FLAT_WITH_DBSL
         FLAT_NATIVE_MODULE_DBSL,
 #endif
@@ -758,6 +770,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if (id >= (uint16_t)FLAT_NATIVE_DBMAR_OPEN && id <= (uint16_t)FLAT_NATIVE_DBMAR_BINDS)
         return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_GET_PATH_VAL) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_FFI_OPEN && id <= (uint16_t)FLAT_NATIVE_FFI_CLOSE_SIGNATURE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_GUARD_TRULY && id <= (uint16_t)FLAT_NATIVE_GUARD_FALSELY) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {

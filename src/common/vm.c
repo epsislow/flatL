@@ -42,6 +42,9 @@
 #if FLAT_WITH_HTTP
 #include "flat_http_runtime.h"
 #endif
+#if FLAT_WITH_FFI
+#include "flat_ffi_runtime.h"
+#endif
 #include "flat_vcx.h"
 #include "flat_executor.h"
 #include "flat_list_typed.h"
@@ -154,6 +157,9 @@ typedef struct {
     FlatDblmRuntime dblm;
 #endif
     FlatClockRuntime clock;
+#if FLAT_WITH_FFI
+    FlatFfiRuntime ffi;
+#endif
     int resources_active;
 #if FLAT_WITH_HTTP
     FlatHttpRuntime http;
@@ -1412,6 +1418,9 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
             ctx.dblm = NULL;
 #endif
             ctx.external_error = &st->external_error;
+#if FLAT_WITH_FFI
+            ctx.ffi = &st->ffi;
+#endif
             st->executor.call_instr_id = ctx.call_instr_id;
             ctx.csv = st->csv;
             ctx.clock = &st->clock;
@@ -1926,6 +1935,9 @@ static void vm_teardown(VmState *st, int rc) {
     free(st->guard_slot_ty);
     st->guard_slot_ty = NULL;
     flat_external_error_clear(&st->external_error);
+#if FLAT_WITH_FFI
+    flat_ffi_runtime_destroy(&st->ffi);
+#endif
     flat_executor_instr_stack_clear(&st->executor);
     flat_executor_context_reset(&st->executor);
     if (st->csv) {
@@ -2726,6 +2738,9 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
     ctx.dblm = NULL;
 #endif
     ctx.external_error = &st->external_error;
+#if FLAT_WITH_FFI
+    ctx.ffi = &st->ffi;
+#endif
     st->executor.call_instr_id = ctx.call_instr_id;
     ctx.csv = st->csv;
     ctx.clock = &st->clock;

@@ -59,6 +59,9 @@ static const FlatModEntry BUILT_MODS[] = {
 #if FLAT_WITH_DBMAR || FLAT_WITH_DBMAR_WASM
     {FLAT_NATIVE_MODULE_DBMAR, 1},
 #endif
+#if FLAT_WITH_FFI
+    {FLAT_NATIVE_MODULE_FFI, 1},
+#endif
 #if FLAT_WITH_DBLM
     {FLAT_NATIVE_MODULE_DBLM, 1},
 #endif

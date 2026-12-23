@@ -651,3 +651,13 @@ int flat_native_dblm_numeric_index_build_status(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_stats(FlatNativeCtx *ctx);
 int flat_native_dblm_keytag_prune(FlatNativeCtx *ctx);
 
+
+int flat_native_ffi_open(FlatNativeCtx *ctx);
+int flat_native_ffi_symbol(FlatNativeCtx *ctx);
+int flat_native_ffi_signature(FlatNativeCtx *ctx);
+int flat_native_ffi_start(FlatNativeCtx *ctx);
+int flat_native_ffi_wait(FlatNativeCtx *ctx);
+int flat_native_ffi_close(FlatNativeCtx *ctx);
+int flat_native_ffi_close_symbol(FlatNativeCtx *ctx);
+int flat_native_ffi_close_library(FlatNativeCtx *ctx);
+int flat_native_ffi_close_signature(FlatNativeCtx *ctx);
