@@ -647,7 +647,7 @@ help:
 	@echo "      Failed steps print FAIL (or the compiler error) — use V=1 for full cmds."
 	@echo ""
 	@echo "Test:"
-	@echo "  make test         all + run_tests --categ=default (excludes bench/slow)"
+	@echo "  make test         all + run_tests -v -s --categ=default (excludes bench/slow)"
 	@echo "  make test-mjs     all standalone FLEditor .mjs tests (Node + WASM; requires Emscripten)"
 	@echo "  make test-all     all + run_tests --categ=all"
 	@echo "  make test-bench   all + run_tests --categ=bench"
@@ -1160,8 +1160,8 @@ test-mjs: all
 	@$(call done_msg,test-mjs)
 
 test: all
-	@$(call announce,test: categ=default)
-	./$(BINDIR)/run_tests$(EXEEXT) --categ=default
+	@$(call announce,test: categ=default -v -s)
+	./$(BINDIR)/run_tests$(EXEEXT) --categ=default -v -s
 	@$(call done_msg,test)
 
 test-all: all

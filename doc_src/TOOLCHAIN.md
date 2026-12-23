@@ -472,7 +472,7 @@ Each case may set **`categ = "…"`** (single tag). Omitted → **`default`**.
 
 | `make` target | `run_tests` equivalent |
 |---------------|-------------------------|
-| **`make test`** | `--categ=default` (excludes `bench`, `slow`, …) |
+| **`make test`** | `-v -s --categ=default` (excludes `bench`, `slow`, …) |
 | **`make test-all`** | `--categ=all` |
 | **`make test-bench`** | `--categ=bench` |
 | **`make test-perf`** | `--each --categ=perf` (informational; prints each case output) |
