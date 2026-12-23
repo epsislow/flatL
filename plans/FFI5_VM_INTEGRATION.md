@@ -56,3 +56,8 @@ The FFI runtime is per VM. VM teardown waits for all outstanding calls through
 the call manager before releasing signatures and library generations. There is
 no `forceClose()` in this stage. In-process native code cannot safely be
 forcibly stopped; isolated execution is a later stage.
+
+
+## FFI7 correction — independent native dispatch
+
+The FFI native dispatch block must be guarded only by `FLAT_WITH_FFI`, not nested inside the DBMAR build guard. This allows FFI to work in builds where DBMAR is disabled. The VM API smoke test uses `callid` rather than the reserved `call` token.

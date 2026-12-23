@@ -60,6 +60,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_DBMAR_AFFECTED_ROWS) return flat_native_dbmar_affected_rows(ctx);
     if (id == FLAT_NATIVE_DBMAR_LAST_INSERT_ID) return flat_native_dbmar_last_insert_id(ctx);
     if (id == FLAT_NATIVE_DBMAR_BINDS) return flat_native_dbmar_binds(ctx);
+#endif
 #if FLAT_WITH_FFI
     if (id == FLAT_NATIVE_FFI_OPEN) return flat_native_ffi_open(ctx);
     if (id == FLAT_NATIVE_FFI_SYMBOL) return flat_native_ffi_symbol(ctx);
@@ -76,7 +77,6 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
         snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "ffi.disabled");
         return -1;
     }
-#endif
 #endif
 #if FLAT_WITH_DBLM
     if (id == FLAT_NATIVE_DBLM_OPEN) return flat_native_dblm_open(ctx);
