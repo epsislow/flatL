@@ -950,6 +950,18 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 GUARD expression constant\n"); goto done;
                 }
                 payload_size = 5u + expr->length;
+            } else if (in->opcode == FB7_OP_JUMP) {
+                const FlatFbV7CodeOperand *target_op;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 JUMP operand shape\n"); goto done;
+                }
+                target_op = &code->operands[in->first_operand];
+                if (target_op->kind != FB7_OPERAND_BLOCK || target_op->value >= code->block_count) {
+                    fprintf(stderr, "flvm: invalid FB7 JUMP target block\n"); goto done;
+                }
+                payload_size = 4u;
+                if (i + 1u == cb->first_instruction + cb->instruction_count)
+                    terminal_seen = 1;
             } else if (in->opcode == FB7_OP_CALL) {
                 const FlatFbV7CodeOperand *target_op, *bind_op;
                 const FlatFbV7CodeConstant *bind_k;
@@ -1062,7 +1074,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                 if (i + 1u == cb->first_instruction + cb->instruction_count)
                     terminal_seen = 1;
             } else {
-                fprintf(stderr, "flvm: unsupported FB7 opcode %u in v21 execution slice\n", (unsigned)in->opcode);
+                fprintf(stderr, "flvm: unsupported FB7 opcode %u in v22 execution slice\n", (unsigned)in->opcode);
                 goto done;
             }
             if (payload_size > UINT8_MAX || legacy_size > SIZE_MAX - 2u - payload_size || legacy_size > UINT32_MAX) {
@@ -1071,7 +1083,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             payload_sizes[i] = payload_size;
             legacy_size += 2u + payload_size;
         }
-        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing final RETURN/NEXT/OK/FAIL\n"); goto done; }
+        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing final RETURN/NEXT/JUMP/OK/FAIL\n"); goto done; }
     }
     if (legacy_size > UINT32_MAX) { fprintf(stderr, "flvm: FB7 bytecode offset exceeds 32-bit range\n"); goto done; }
 
@@ -1092,12 +1104,17 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_GUARD ? OP_GUARD :
                         in->opcode == FB7_OP_NATIVE ? OP_NATIVE :
                         in->opcode == FB7_OP_CALL ? OP_CALL :
+                        in->opcode == FB7_OP_JUMP ? OP_JUMP :
                         in->opcode == FB7_OP_RETURN ? OP_RETURN :
                         in->opcode == FB7_OP_FOREACH ? OP_FOREACH :
                         in->opcode == FB7_OP_NEXT ? OP_NEXT :
                         in->opcode == FB7_OP_FREE ? OP_FREE :
                         in->opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
-        if (in->opcode == FB7_OP_CALL) {
+        if (in->opcode == FB7_OP_JUMP) {
+            const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
+            uint32_t target = (uint32_t)block_offsets[target_op->value];
+            memcpy(payload, &target, 4u);
+        } else if (in->opcode == FB7_OP_CALL) {
             const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
             const FlatFbV7CodeOperand *bind_op = &code->operands[in->first_operand + 1u];
             const FlatFbV7CodeConstant *bind_k = &code->constants[bind_op->value];

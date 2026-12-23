@@ -1639,6 +1639,17 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     bind_k->data = owned_const_data[constant_count];
                 } else bind_k->data = (const uint8_t *)"";
                 constant_count++;
+            } else if (ins->kind == FGIR_JUMP) {
+                int target = find_block_idx(prog, ins->call_target);
+                FlatFbV7CodeOperand *target_op = &operands[operand_count++];
+                if (target < 0 || !ins->call_target[0] || ins->call_target[0] != '#') {
+                    snprintf(err, err_size, "invalid FB7 JUMP target in %s: %s", b->label, ins->call_target);
+                    goto done;
+                }
+                out->opcode = FB7_OP_JUMP;
+                out->operand_count = 1;
+                target_op->kind = FB7_OPERAND_BLOCK;
+                target_op->value = fgir_to_code[target];
             } else if (ins->kind == FGIR_RETURN) {
                 out->opcode = FB7_OP_RETURN;
                 out->operand_count = 0;
@@ -1772,13 +1783,15 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 if (i == b->instr_count - 1) terminal_seen = 1;
             } else {
                 snprintf(err, err_size,
-                         "FB7-v21 supports ASSIGN/GUARD/NATIVE/CALL/RETURN/FOREACH/NEXT/FREE and terminal OK/FAIL in #main/ordinary/handler blocks; unsupported instruction %d in %s",
+                         "FB7-v22 supports ASSIGN/GUARD/NATIVE/CALL/JUMP/RETURN/FOREACH/NEXT/FREE and terminal OK/FAIL in #main/ordinary/handler blocks; unsupported instruction %d in %s",
                          ins->kind, b->label);
                 goto done;
             }
             instr_legacy_ips[instruction_count] = legacy_ip;
             if (out->opcode == FB7_OP_CALL) {
                 legacy_ip += 2u + 4u + strlen(ins->call_out) + 1u;
+            } else if (out->opcode == FB7_OP_JUMP) {
+                legacy_ip += 2u + 4u;
             } else if (out->opcode == FB7_OP_NATIVE) {
                 char native_line[FGIR_MAX_LINE], inner[FGIR_MAX_LINE], nerr[256];
                 char *arrow;
@@ -1819,12 +1832,12 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 legacy_ip += 2u;
             }
             if (i == b->instr_count - 1 &&
-                (ins->kind == FGIR_RETURN || ins->kind == FGIR_NEXT)) terminal_seen = 1;
+                (ins->kind == FGIR_RETURN || ins->kind == FGIR_NEXT || ins->kind == FGIR_JUMP)) terminal_seen = 1;
             if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v21 bytecode offset exceeds 32-bit range"); goto done; }
             instruction_count++;
         }
         if (!terminal_seen) {
-            snprintf(err, err_size, "FB7-v21 block %s must end with RETURN, NEXT, OK, or FAIL", b->label);
+            snprintf(err, err_size, "FB7-v22 block %s must end with RETURN, NEXT, JUMP, OK, or FAIL", b->label);
             goto done;
         }
         blocks[bi].block_id = (uint32_t)bi;
