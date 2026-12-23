@@ -59,7 +59,26 @@ int main(int argc, char **argv) {
     mode = argv[1];
     if (!load_file(argv[2], &data, &len)) return 1;
     if (len < 32) { free(data); return 1; }
-    schm_off = read_u32_le(data + 28);
+    if (len >= 40 && memcmp(data, "FLAT", 4) == 0 && data[5] == 15) {
+        uint16_t section_count = (uint16_t)(data[14] | ((uint16_t)data[15] << 8));
+        uint64_t dir_off = (uint64_t)read_u32_le(data + 20) |
+                           ((uint64_t)read_u32_le(data + 24) << 32);
+        uint16_t si;
+        schm_off = 0;
+        for (si = 0; si < section_count; ++si) {
+            size_t ent = (size_t)dir_off + (size_t)si * 24u;
+            uint64_t off;
+            if (ent + 24u > len) { free(data); return 1; }
+            if (memcmp(data + ent, "SCHM", 4) != 0) continue;
+            off = (uint64_t)read_u32_le(data + ent + 8) |
+                  ((uint64_t)read_u32_le(data + ent + 12) << 32);
+            if (off >= len) { free(data); return 1; }
+            schm_off = (uint32_t)off;
+            break;
+        }
+    } else {
+        schm_off = read_u32_le(data + 28);
+    }
     if (schm_off == 0 || schm_off >= len) { free(data); return 1; }
 
     if (strcmp(mode, "bad-kind") == 0) {
@@ -75,9 +94,48 @@ int main(int argc, char **argv) {
         }
         if (i + 3 >= len) { free(data); return 1; }
     } else if (strcmp(mode, "truncate") == 0) {
-        size_t trunc = (size_t)schm_off + 8;
-        if (trunc >= len) { free(data); return 1; }
-        len = trunc;
+        if (len >= 40 && data[5] == 15) {
+            uint16_t section_count = (uint16_t)(data[14] | ((uint16_t)data[15] << 8));
+            uint64_t dir_off = (uint64_t)read_u32_le(data + 20) |
+                               ((uint64_t)read_u32_le(data + 24) << 32);
+            uint16_t si;
+            int found = 0;
+            for (si = 0; si < section_count; ++si) {
+                size_t ent = (size_t)dir_off + (size_t)si * 24u;
+                uint64_t off, slen;
+                if (memcmp(data + ent, "SCHM", 4) != 0) continue;
+                off = (uint64_t)read_u32_le(data + ent + 8) |
+                      ((uint64_t)read_u32_le(data + ent + 12) << 32);
+                slen = (uint64_t)read_u32_le(data + ent + 16) |
+                       ((uint64_t)read_u32_le(data + ent + 20) << 32);
+                if (off + slen != len || slen <= 6) { free(data); return 1; }
+                slen--;
+                data[ent + 16] = (unsigned char)slen;
+                data[ent + 17] = (unsigned char)(slen >> 8);
+                data[ent + 18] = (unsigned char)(slen >> 16);
+                data[ent + 19] = (unsigned char)(slen >> 24);
+                data[ent + 20] = (unsigned char)(slen >> 32);
+                data[ent + 21] = (unsigned char)(slen >> 40);
+                data[ent + 22] = (unsigned char)(slen >> 48);
+                data[ent + 23] = (unsigned char)(slen >> 56);
+                len--;
+                data[28] = (unsigned char)len;
+                data[29] = (unsigned char)(len >> 8);
+                data[30] = (unsigned char)(len >> 16);
+                data[31] = (unsigned char)(len >> 24);
+                data[32] = (unsigned char)((uint64_t)len >> 32);
+                data[33] = (unsigned char)((uint64_t)len >> 40);
+                data[34] = (unsigned char)((uint64_t)len >> 48);
+                data[35] = (unsigned char)((uint64_t)len >> 56);
+                found = 1;
+                break;
+            }
+            if (!found) { free(data); return 1; }
+        } else {
+            size_t trunc = (size_t)schm_off + 8;
+            if (trunc >= len) { free(data); return 1; }
+            len = trunc;
+        }
     } else {
         fprintf(stderr, "unknown mutation mode: %s\n", mode);
         free(data); return 2;

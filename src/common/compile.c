@@ -1431,14 +1431,14 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     FlatFbV7CodeConstant *constants = NULL;
     uint8_t **owned_const_data = NULL;
     FlatFbV7Code code;
-    FlatFbV7Section sections[6];
+    FlatFbV7Section sections[7];
     const FgirBlock **ordered = NULL;
     uint32_t *fgir_to_code = NULL;
     char (*labels)[FGIR_MAX_LABEL] = NULL;
     char (*panic_locs)[FLAT_PANIC_LOC_MAX] = NULL;
     size_t *instr_legacy_ips = NULL;
-    uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL;
-    size_t fnun_len = 0, fnat_len = 0, natv_len = 0;
+    uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL, *schm_data = NULL;
+    size_t fnun_len = 0, fnat_len = 0, natv_len = 0, schm_len = 0;
     FlatFb7NativeSymbol *native_symbols = NULL;
     size_t native_symbol_count = 0, native_symbol_capacity = 0;
     size_t label_len = 6u, plin_len = 8u, legacy_ip = 48u;
@@ -1453,11 +1453,11 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
         prog->block_count > FGIR_MAX_BLOCKS || prog->main_index < 0 ||
         prog->main_index >= prog->block_count || prog->function_count != 0 ||
         prog->native_unit_count < 0 || prog->native_unit_count > FGIR_MAX_NATIVE_UNITS ||
-        (prog->native_unit_count > 0 && !prog->native_units) || prog->schema_count != 0 ||
+        (prog->native_unit_count > 0 && !prog->native_units) ||
         prog->blocks[prog->main_index].param_count != 0 ||
         strcmp(prog->blocks[prog->main_index].label, "#main") != 0) {
         snprintf(err, err_size,
-                 "FB7-v21 supports #main and ordinary/handler blocks without parameters or functions; schemas remain unsupported");
+                 "FB7-v25 supports schemas with #main and ordinary/handler blocks without parameters or functions");
         return -1;
     }
     if (validate_free_in_program(prog, schemas, err, err_size) != 0) return -1;
@@ -1880,6 +1880,24 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     }
     if (flat_fb7_build_natv(native_symbols, native_symbol_count, &natv_data, &natv_len,
                             err, err_size) != 0) goto done;
+    if (schemas && schemas->count > 0) {
+        FILE *sf = tmpfile();
+        long sz;
+        if (!sf || flat_fb_write_schm_section(sf, schemas) != 0 ||
+            (sz = ftell(sf)) < 0 || fseek(sf, 0, SEEK_SET) != 0) {
+            if (sf) fclose(sf);
+            snprintf(err, err_size, "failed to build FB7 SCHM section");
+            goto done;
+        }
+        schm_len = (size_t)sz;
+        schm_data = (uint8_t *)malloc(schm_len ? schm_len : 1u);
+        if (!schm_data || fread(schm_data, 1, schm_len, sf) != schm_len) {
+            fclose(sf);
+            snprintf(err, err_size, "failed to read FB7 SCHM section");
+            goto done;
+        }
+        fclose(sf);
+    }
 
     for (bi = 0; bi < prog->block_count; ++bi) {
         size_t n = strlen(labels[bi]);
@@ -1957,6 +1975,13 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     sections[1].length = payload_len;
     {
         int si = 2;
+        if (schm_data) {
+            memcpy(sections[si].id, "SCHM", 4);
+            sections[si].flags = 0;
+            sections[si].data = schm_data;
+            sections[si].length = schm_len;
+            si++;
+        }
         if (fnat_data) {
             memcpy(sections[si].id, "FNAT", 4);
             sections[si].flags = 0;
@@ -1988,7 +2013,8 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     f = fopen(out_path, "wb");
     if (!f) { snprintf(err, err_size, "unable to open output file '%s'", out_path); goto done; }
     if (flat_fb_v7_write_container(f, (uint16_t)prog->block_count, var_slots, sections,
-                                   (uint16_t)(2 + (fnat_data ? 1 : 0) + (fnun_data ? 1 : 0) +
+                                   (uint16_t)(2 + (schm_data ? 1 : 0) + (fnat_data ? 1 : 0) +
+                                              (fnun_data ? 1 : 0) + (natv_data ? 1 : 0) +
                                               (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
@@ -1996,7 +2022,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
 
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
-    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data);
+    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data);
     free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {

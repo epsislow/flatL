@@ -768,7 +768,7 @@ static uint32_t flat_fb_v7_label_hash(const char *label) {
 static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *fnat_section, *natv_section;
+    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *fnat_section, *natv_section, *schm_section;
     const FlatFbV7Code *code;
     FlatFb7NativeSymbol *native_symbols = NULL;
     uint32_t native_symbol_count = 0;
@@ -790,6 +790,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     fnun_section = flat_fb_v7_find_section(&container, "FNUN");
     fnat_section = flat_fb_v7_find_section(&container, "FNAT");
     natv_section = flat_fb_v7_find_section(&container, "NATV");
+    schm_section = flat_fb_v7_find_section(&container, "SCHM");
     if (!code_section || !label_section || code_section->length > (uint64_t)SIZE_MAX ||
         label_section->length > (uint64_t)SIZE_MAX ||
         flat_fb_v7_parse_code(code_section->data, (size_t)code_section->length,
@@ -881,6 +882,15 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             flat_fb_v7_parse_natv(natv_section->data, (size_t)natv_section->length,
                                   &native_symbols, &native_symbol_count) != 0) {
             fprintf(stderr, "flvm: invalid FB7 NATV native symbol catalog\n"); goto done;
+        }
+    }
+    memset(&out->schemas, 0, sizeof out->schemas);
+    if (schm_section) {
+        if (schm_section->length > (uint64_t)SIZE_MAX ||
+            flat_fb_parse_schm_section(schm_section->data, (size_t)schm_section->length,
+                                       FLAT_FB_V7_FORMAT_VERSION, &out->schemas) != 0) {
+            memset(&out->schemas, 0, sizeof out->schemas);
+            fprintf(stderr, "flvm: invalid SCHM section\n"); goto done;
         }
     }
 
