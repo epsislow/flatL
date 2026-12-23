@@ -44,7 +44,7 @@ static int fb7_fourcc_cmp(const char a[4], const char b[4]) {
 static int fb7_section_known(const char id[4]) {
     static const char known[][4] = {
         {'B','P','A','R'}, {'B','L','B','L'}, {'C','O','D','E'},
-        {'F','F','U','N'}, {'F','N','U','N'}, {'J','B','M','X'},
+        {'F','F','U','N'}, {'F','N','A','T'}, {'F','N','U','N'}, {'J','B','M','X'},
         {'P','L','I','N'}, {'S','C','H','M'}
     };
     size_t i;

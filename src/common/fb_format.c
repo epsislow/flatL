@@ -4,6 +4,7 @@
 #include "flat_value.h"
 #include "flat_schema.h"
 #include "flat_slot_type.h"
+#include "flat_native.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -664,7 +665,9 @@ static int parse_fnun_section(const uint8_t *sec, size_t sec_len, uint16_t expec
             return -1;
         }
         for (i = 0; i < (size_t)bc; i++) {
-            (*out_block_unit)[i] = sec[pos++];
+            uint8_t unit_id = sec[pos++];
+            if (unit_id >= unit_count) return -1;
+            (*out_block_unit)[i] = unit_id;
         }
     }
     return pos == sec_len ? 0 : -1;
@@ -736,7 +739,7 @@ static uint32_t flat_fb_v7_label_hash(const char *label) {
 static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section, *label_section, *plin_section;
+    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *fnat_section;
     const FlatFbV7Code *code;
     size_t legacy_size = 48u;
     size_t *block_offsets = NULL, *instr_ips = NULL, *payload_sizes = NULL;
@@ -752,6 +755,8 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
     code_section = flat_fb_v7_find_section(&container, "CODE");
     label_section = flat_fb_v7_find_section(&container, "BLBL");
     plin_section = flat_fb_v7_find_section(&container, "PLIN");
+    fnun_section = flat_fb_v7_find_section(&container, "FNUN");
+    fnat_section = flat_fb_v7_find_section(&container, "FNAT");
     if (!code_section || !label_section || code_section->length > (uint64_t)SIZE_MAX ||
         label_section->length > (uint64_t)SIZE_MAX ||
         flat_fb_v7_parse_code(code_section->data, (size_t)code_section->length,
@@ -790,7 +795,7 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
             if ((b == 0 && strcmp(out->block_labels[b], "#main") != 0) ||
                 (b > 0 && strncmp(out->block_labels[b], "#or.", 4) != 0 &&
                  strncmp(out->block_labels[b], "#panic.", 7) != 0)) {
-                fprintf(stderr, "flvm: FB7-v16 only accepts #main, #or and #panic handler labels\n"); goto done;
+                fprintf(stderr, "flvm: FB7-v17 only accepts #main, #or and #panic handler labels\n"); goto done;
             }
             {
                 uint32_t prior;
@@ -808,6 +813,22 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
             parse_plin_section(plin_section->data, (size_t)plin_section->length,
                                &out->panic_sites, &out->panic_site_count) != 0) {
             fprintf(stderr, "flvm: invalid FB7 PLIN section\n"); goto done;
+        }
+    }
+    if (fnun_section) {
+        if (fnun_section->length > (uint64_t)SIZE_MAX ||
+            parse_fnun_section(fnun_section->data, (size_t)fnun_section->length,
+                               container.block_count, &out->native_units,
+                               &out->native_unit_count, &out->block_native_unit) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 FNUN native declaration section\n"); goto done;
+        }
+    }
+    if (fnat_section) {
+        if (fnat_section->length > (uint64_t)SIZE_MAX ||
+            flat_fb_parse_native_section(fnat_section->data, (size_t)fnat_section->length,
+                                         out->optional_natives, FGIR_MAX_OPTIONAL_NATIVES,
+                                         &out->optional_native_count) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 FNAT optional-native manifest section\n"); goto done;
         }
     }
 

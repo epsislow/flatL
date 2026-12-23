@@ -229,9 +229,9 @@ for name in guard-handler guard-variable guard-comparisons guard-local guard-nes
     "$FLVM" "$TMP/$name-fb6.fb"
 done
 
-# RETURN remains outside the FB7-v16 executable subset.
+# RETURN remains outside the FB7-v17 executable subset.
 if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/return.fb" "$TMP/return.fl" 2>/dev/null; then
-    echo "FAIL: FB7-v16 unexpectedly accepted RETURN" >&2
+    echo "FAIL: FB7-v17 unexpectedly accepted RETURN" >&2
     exit 1
 fi
 [ ! -e "$TMP/return.fb" ] || {
@@ -239,4 +239,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7-v16 ASSIGN + GUARD expressions/handlers + terminal execution; RETURN deferred; FB6 parity"
+echo "OK: FB7-v17 ASSIGN + GUARD + terminal execution; FB6 parity"

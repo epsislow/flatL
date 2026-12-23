@@ -1200,6 +1200,139 @@ static size_t measure_block(FlatCompileContext *ctx, const FgirProgram *prog, in
     return n;
 }
 
+static void fb7_store_u16le(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+/* FNUN keeps the existing FB6 declaration/alias scope model. The block map is
+ * reordered to match FB7's canonical #main-first block order. */
+static int flat_fb7_build_fnun(const FgirProgram *prog, const FgirBlock **ordered,
+                               uint8_t **data_out, size_t *len_out,
+                               char *err, size_t err_size) {
+    size_t len = 8u, pos = 0;
+    uint8_t *data;
+    int ui, di, bi;
+    *data_out = NULL;
+    *len_out = 0;
+    if (prog->native_unit_count == 0) return 0;
+    if (prog->native_unit_count < 0 || prog->native_unit_count > FGIR_MAX_NATIVE_UNITS ||
+        !prog->native_units || prog->block_count <= 0 || prog->block_count > UINT16_MAX) {
+        snprintf(err, err_size, "invalid FB7 native-unit catalog");
+        return -1;
+    }
+    for (ui = 0; ui < prog->native_unit_count; ++ui) {
+        const FgirNativeUnit *u = &prog->native_units[ui];
+        if (u->decl_count < 0 || u->decl_count > FGIR_MAX_OPTIONAL_NATIVES) {
+            snprintf(err, err_size, "invalid FB7 native declaration count in unit %d", ui);
+            return -1;
+        }
+        len += 1u;
+        for (di = 0; di < u->decl_count; ++di) {
+            size_t ml = strlen(u->decls[di].module), al = strlen(u->decls[di].alias);
+            if (ml == 0 || ml >= FGIR_NATIVE_MODULE_LEN || al >= FGIR_NATIVE_ALIAS_LEN ||
+                ml > UINT8_MAX || al > UINT8_MAX || len > SIZE_MAX - ml - al - 2u) {
+                snprintf(err, err_size, "invalid FB7 native declaration in unit %d", ui);
+                return -1;
+            }
+            len += ml + al + 2u;
+        }
+    }
+    if (len > SIZE_MAX - (size_t)prog->block_count) {
+        snprintf(err, err_size, "FB7 FNUN section size overflow");
+        return -1;
+    }
+    len += (size_t)prog->block_count;
+    data = (uint8_t *)calloc(len, 1u);
+    if (!data) {
+        snprintf(err, err_size, "out of memory building FB7 FNUN section");
+        return -1;
+    }
+    /* Existing FB6 FNUN wire representation: magic, unit count, declarations,
+     * block count, then one unit index per block. */
+    data[pos++] = (uint8_t)(FLAT_FB_FNUN_MAGIC & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_FNUN_MAGIC >> 8) & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_FNUN_MAGIC >> 16) & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_FNUN_MAGIC >> 24) & 0xffu);
+    fb7_store_u16le(data + pos, (uint16_t)prog->native_unit_count); pos += 2u;
+    for (ui = 0; ui < prog->native_unit_count; ++ui) {
+        const FgirNativeUnit *u = &prog->native_units[ui];
+        data[pos++] = (uint8_t)u->decl_count;
+        for (di = 0; di < u->decl_count; ++di) {
+            size_t ml = strlen(u->decls[di].module), al = strlen(u->decls[di].alias);
+            data[pos++] = (uint8_t)ml;
+            memcpy(data + pos, u->decls[di].module, ml); pos += ml;
+            data[pos++] = (uint8_t)al;
+            if (al) { memcpy(data + pos, u->decls[di].alias, al); pos += al; }
+        }
+    }
+    fb7_store_u16le(data + pos, (uint16_t)prog->block_count); pos += 2u;
+    for (bi = 0; bi < prog->block_count; ++bi) {
+        int original = (int)(ordered[bi] - prog->blocks);
+        int unit = prog->blocks[original].native_unit_index;
+        if (unit < 0 || unit >= prog->native_unit_count || unit > UINT8_MAX) {
+            free(data);
+            snprintf(err, err_size, "invalid native-unit mapping for FB7 block %s", ordered[bi]->label);
+            return -1;
+        }
+        data[pos++] = (uint8_t)unit;
+    }
+    if (pos != len) { free(data); snprintf(err, err_size, "internal FB7 FNUN size mismatch"); return -1; }
+    *data_out = data;
+    *len_out = len;
+    return 0;
+}
+
+/* FNAT is the process-independent authorization manifest consumed by the
+ * optional-native plugin host. It is the de-duplicated union of declared
+ * non-core modules; aliases remain exclusively in FNUN. */
+static int flat_fb7_build_fnat(const FgirProgram *prog, uint8_t **data_out,
+                               size_t *len_out, char *err, size_t err_size) {
+    char modules[FGIR_MAX_OPTIONAL_NATIVES][FGIR_NATIVE_MODULE_LEN];
+    int count = 0, ui, di, j;
+    size_t len = 6u, pos = 0;
+    uint8_t *data;
+    *data_out = NULL;
+    *len_out = 0;
+    for (ui = 0; ui < prog->native_unit_count; ++ui) {
+        for (di = 0; di < prog->native_units[ui].decl_count; ++di) {
+            const char *module = prog->native_units[ui].decls[di].module;
+            size_t ml = strlen(module);
+            if (!ml || ml >= FGIR_NATIVE_MODULE_LEN) {
+                snprintf(err, err_size, "invalid FB7 native module name");
+                return -1;
+            }
+            if (flat_native_is_core_module(module)) continue;
+            for (j = 0; j < count; ++j) if (strcmp(modules[j], module) == 0) break;
+            if (j != count) continue;
+            if (count >= FGIR_MAX_OPTIONAL_NATIVES || len > SIZE_MAX - ml - 2u) {
+                snprintf(err, err_size, "FB7 optional native manifest limit exceeded");
+                return -1;
+            }
+            snprintf(modules[count++], FGIR_NATIVE_MODULE_LEN, "%s", module);
+            len += ml + 2u; /* module length/name + empty alias length */
+        }
+    }
+    if (!count) return 0;
+    data = (uint8_t *)calloc(len, 1u);
+    if (!data) { snprintf(err, err_size, "out of memory building FB7 FNAT section"); return -1; }
+    fb7_store_u16le(data + pos, (uint16_t)count); pos += 2u;
+    for (j = 0; j < count; ++j) {
+        size_t ml = strlen(modules[j]);
+        data[pos++] = (uint8_t)ml;
+        memcpy(data + pos, modules[j], ml); pos += ml;
+        data[pos++] = 0; /* canonical union entries intentionally carry no alias */
+    }
+    data[pos++] = (uint8_t)(FLAT_FB_TAIL_MAGIC & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_TAIL_MAGIC >> 8) & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_TAIL_MAGIC >> 16) & 0xffu);
+    data[pos++] = (uint8_t)((FLAT_FB_TAIL_MAGIC >> 24) & 0xffu);
+    if (pos != len) { free(data); snprintf(err, err_size, "internal FB7 FNAT size mismatch"); return -1; }
+    *data_out = data;
+    *len_out = len;
+    return 0;
+}
+
 static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *out_path,
                                          const FlatSchemaCatalog *schemas,
                                          char *err, size_t err_size) {
@@ -1209,13 +1342,14 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
     FlatFbV7CodeConstant *constants = NULL;
     uint8_t **owned_const_data = NULL;
     FlatFbV7Code code;
-    FlatFbV7Section sections[3];
+    FlatFbV7Section sections[4];
     const FgirBlock **ordered = NULL;
     uint32_t *fgir_to_code = NULL;
     char (*labels)[FGIR_MAX_LABEL] = NULL;
     char (*panic_locs)[FLAT_PANIC_LOC_MAX] = NULL;
     size_t *instr_legacy_ips = NULL;
-    uint8_t *label_data = NULL, *plin_data = NULL;
+    uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL;
+    size_t fnun_len = 0, fnat_len = 0;
     size_t label_len = 6u, plin_len = 8u, legacy_ip = 48u;
     uint32_t panic_site_count = 0;
     uint32_t instruction_count = 0, operand_count = 0, constant_count = 0;
@@ -1227,16 +1361,16 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
     if (!prog || !prog->blocks || prog->block_count < 1 ||
         prog->block_count > FGIR_MAX_BLOCKS || prog->main_index < 0 ||
         prog->main_index >= prog->block_count || prog->function_count != 0 ||
-        prog->native_unit_count > 1 ||
-        (prog->native_unit_count == 1 &&
-         (!prog->native_units || prog->native_units[0].decl_count != 0)) ||
-        prog->optional_native_count != 0 || prog->schema_count != 0 ||
+        prog->native_unit_count < 0 || prog->native_unit_count > FGIR_MAX_NATIVE_UNITS ||
+        (prog->native_unit_count > 0 && !prog->native_units) || prog->schema_count != 0 ||
         prog->blocks[prog->main_index].param_count != 0 ||
         strcmp(prog->blocks[prog->main_index].label, "#main") != 0) {
         snprintf(err, err_size,
-                 "FB7-v16 supports #main, #or and #panic handler blocks without parameters, functions, native declarations, or schemas");
+                 "FB7-v17 supports #main, #or and #panic handler blocks without parameters or functions; schemas remain unsupported");
         return -1;
     }
+    if (flat_native_use_validate_program(prog, err, err_size) != 0 ||
+        flat_native_tag_validate_program(prog, err, err_size) != 0) return -1;
     if (count_var_slots(prog, schemas, &var_slots, err, err_size) != 0) return -1;
 
     ordered = (const FgirBlock **)calloc((size_t)prog->block_count, sizeof(*ordered));
@@ -1252,22 +1386,24 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
         const FgirBlock *b = &prog->blocks[bi];
         if (bi == prog->main_index) continue;
         if ((!flat_label_is_or_handler(b->label) && strncmp(b->label, "#panic.", 7) != 0) || b->param_count != 0) {
-            snprintf(err, err_size, "FB7-v16 only supports additional #or/#panic handler blocks without parameters (got %s)", b->label);
+            snprintf(err, err_size, "FB7-v17 only supports additional #or/#panic handler blocks without parameters (got %s)", b->label);
             goto done;
         }
         ordered[bi < prog->main_index ? bi + 1 : bi] = b;
     }
     /* The permutation above places #main first while preserving the other block order. */
+    if (flat_fb7_build_fnun(prog, ordered, &fnun_data, &fnun_len, err, err_size) != 0 ||
+        flat_fb7_build_fnat(prog, &fnat_data, &fnat_len, err, err_size) != 0) goto done;
     for (bi = 0; bi < prog->block_count; ++bi) {
         int original = (int)(ordered[bi] - prog->blocks);
         fgir_to_code[original] = (uint32_t)bi;
         snprintf(labels[bi], FGIR_MAX_LABEL, "%s", ordered[bi]->label);
         if (!ordered[bi]->instr || ordered[bi]->instr_count < 1) {
-            snprintf(err, err_size, "FB7-v16 block %s is empty", ordered[bi]->label);
+            snprintf(err, err_size, "FB7-v17 block %s is empty", ordered[bi]->label);
             goto done;
         }
         if ((uint64_t)instruction_count + (uint32_t)ordered[bi]->instr_count > 1000000u) {
-            snprintf(err, err_size, "FB7-v16 instruction limit exceeded");
+            snprintf(err, err_size, "FB7-v17 instruction limit exceeded");
             goto done;
         }
         instruction_count += (uint32_t)ordered[bi]->instr_count;
@@ -1301,7 +1437,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
             }
             if (dense_rc > 0) text = dense_text;
             if (terminal_seen) {
-                snprintf(err, err_size, "FB7-v16 does not support instructions after OK/FAIL in %s", b->label);
+                snprintf(err, err_size, "FB7-v17 does not support instructions after OK/FAIL in %s", b->label);
                 goto done;
             }
             out->first_operand = operand_count;
@@ -1317,7 +1453,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 size_t n = strlen(text);
                 int handler = -1;
                 if (n + 1u + 1u + (ins->line_mod == FGIR_LINE_MOD_TILDE ? 4u : 0u) > 225u) {
-                    snprintf(err, err_size, "FB7-v16 ASSIGN exceeds the existing VM OP_ASSIGN payload limit");
+                    snprintf(err, err_size, "FB7-v17 ASSIGN exceeds the existing VM OP_ASSIGN payload limit");
                     goto done;
                 }
                 snprintf(chk, sizeof chk, "%s", text);
@@ -1330,7 +1466,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 (void)rhs; (void)form;
                 if (ins->line_mod != FGIR_LINE_MOD_NONE && ins->line_mod != FGIR_LINE_MOD_Q &&
                     ins->line_mod != FGIR_LINE_MOD_TILDE) {
-                    snprintf(err, err_size, "unsupported ASSIGN line modifier in FB7-v16");
+                    snprintf(err, err_size, "unsupported ASSIGN line modifier in FB7-v17");
                     goto done;
                 }
                 out->opcode = FB7_OP_ASSIGN;
@@ -1362,7 +1498,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 FlatFbV7CodeOperand *op = &operands[operand_count++];
                 FlatFbV7CodeConstant *k = &constants[constant_count];
                 if (!n || n + 5u > UINT8_MAX) {
-                    snprintf(err, err_size, "FB7-v16 GUARD expression is empty or exceeds the legacy VM payload limit");
+                    snprintf(err, err_size, "FB7-v17 GUARD expression is empty or exceeds the legacy VM payload limit");
                     goto done;
                 }
                 out->opcode = FB7_OP_GUARD;
@@ -1387,7 +1523,7 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
                 terminal_seen = 1;
             } else {
                 snprintf(err, err_size,
-                         "FB7-v16 supports ASSIGN/GUARD and final OK/FAIL in #main/#or/#panic blocks; unsupported instruction %d in %s",
+                         "FB7-v17 supports ASSIGN/GUARD and final OK/FAIL in #main/#or/#panic blocks; unsupported instruction %d in %s",
                          ins->kind, b->label);
                 goto done;
             }
@@ -1406,11 +1542,11 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
             } else {
                 legacy_ip += 2u;
             }
-            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v16 bytecode offset exceeds 32-bit range"); goto done; }
+            if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v17 bytecode offset exceeds 32-bit range"); goto done; }
             instruction_count++;
         }
         if (!terminal_seen) {
-            snprintf(err, err_size, "FB7-v16 block %s must end with OK or FAIL", b->label);
+            snprintf(err, err_size, "FB7-v17 block %s must end with OK or FAIL", b->label);
             goto done;
         }
         blocks[bi].block_id = (uint32_t)bi;
@@ -1506,23 +1642,42 @@ static int flat_compile_fgir_v7_terminal(const FgirProgram *prog, const char *ou
     sections[1].flags = FLAT_FB_V7_SECTION_REQUIRED;
     sections[1].data = payload;
     sections[1].length = payload_len;
-    if (panic_site_count) {
-        memcpy(sections[2].id, "PLIN", 4);
-        sections[2].flags = 0;
-        sections[2].data = plin_data;
-        sections[2].length = plin_len;
+    {
+        int si = 2;
+        if (fnat_data) {
+            memcpy(sections[si].id, "FNAT", 4);
+            sections[si].flags = 0;
+            sections[si].data = fnat_data;
+            sections[si].length = fnat_len;
+            si++;
+        }
+        if (fnun_data) {
+            memcpy(sections[si].id, "FNUN", 4);
+            sections[si].flags = 0;
+            sections[si].data = fnun_data;
+            sections[si].length = fnun_len;
+            si++;
+        }
+        if (panic_site_count) {
+            memcpy(sections[si].id, "PLIN", 4);
+            sections[si].flags = 0;
+            sections[si].data = plin_data;
+            sections[si].length = plin_len;
+        }
     }
     f = fopen(out_path, "wb");
     if (!f) { snprintf(err, err_size, "unable to open output file '%s'", out_path); goto done; }
     if (flat_fb_v7_write_container(f, (uint16_t)prog->block_count, var_slots, sections,
-                                   (uint16_t)(panic_site_count ? 3 : 2)) != 0 || ferror(f)) {
+                                   (uint16_t)(2 + (fnat_data ? 1 : 0) + (fnun_data ? 1 : 0) +
+                                              (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
     rc = 0;
 
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
-    free(payload); free(label_data); free(plin_data); free(ordered); free(fgir_to_code); free(blocks);
+    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data);
+    free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {
         uint32_t ci;
