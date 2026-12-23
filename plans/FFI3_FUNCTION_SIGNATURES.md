@@ -12,7 +12,7 @@ A signature is written as `result-type(argument-type, ...)`, for example:
 s32(s32, f64)
 void()
 ptr(cstr, u64)
-bool(str, str, s32, s32)
+b(str, str, s32, s32)
 ```
 
 Whitespace around tokens is ignored. Signature names follow FlatL numeric subtype conventions, not C-style `i32`/`i64` aliases.
@@ -20,7 +20,7 @@ Whitespace around tokens is ignored. Signature names follow FlatL numeric subtyp
 Supported type vocabulary for the FFI design:
 
 - `void` — result only; no argument may have type `void`.
-- `bool`
+- `b`
 - `s16`, `s32`, `s64`, `sX`
 - `u16`, `u32`, `u64`, `uX`
 - `f32`, `f64`
@@ -43,7 +43,7 @@ The ABI is the platform's default C ABI. Variadic functions, structs/unions, cal
 ## Numeric conversion contract
 
 - Integer values must be range-checked before conversion to the declared ABI width. No silent truncation, sign reinterpretation or overflow.
-- `bool` is normalized to the C ABI boolean representation agreed by the invocation adapter (0 or 1).
+- `b` is normalized to the C ABI boolean (`b`) representation agreed by the invocation adapter (0 or 1).
 - `f32` and `f64` map to the corresponding C floating ABI types where supported.
 - `sX` and `uX` target-width semantics remain an explicit pre-FFI4 confirmation item.
 

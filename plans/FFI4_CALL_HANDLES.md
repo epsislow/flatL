@@ -11,7 +11,7 @@ The FlatL API uses numeric handle values, not first-class object values:
 ```flat
 lib = ffi.open("libexample.so")
 sym = ffi.symbol(lib, "login")
-sig = ffi.signature("bool(str, str, s32, s32)")
+sig = ffi.signature("b(str, str, s32, s32)")
 
 call = ffi.start(sym, sig, [name, password, sizeA, sizeB])
 result = ffi.wait(call)
@@ -41,7 +41,7 @@ result-type(argument-type, ...)
 
 Use FlatL numeric subtype names, not C-style `i32`/`i64` aliases:
 
-- `bool`
+- `b` (FlatL boolean subtype; do not use `bool`)
 - `s16`, `s32`, `s64`, `sX`
 - `u16`, `u32`, `u64`, `uX`
 - `f32`, `f64`
@@ -81,14 +81,14 @@ The default C ABI is used. Variadic functions, structs/unions, callbacks, arrays
 For a C function conceptually declared as:
 
 ```c
-bool login(const char *name, const char *password,
+b login(const char *name, const char *password,
            int32_t sizeA, int32_t sizeB);
 ```
 
 The FFI signature explicitly describes all four ABI arguments:
 
 ```flat
-bool(str, str, s32, s32)
+b(str, str, s32, s32)
 ```
 
 `sizeA` and `sizeB` are supplied by the FlatL caller. FFI does not synthesize either length or append hidden arguments. The caller is responsible for ensuring the lengths match the byte sequences expected by the C API.
@@ -98,7 +98,7 @@ bool(str, str, s32, s32)
 - A call pins the exact library generation for the full native invocation, even if the public Library Handle and Symbol Handle are closed after `ffi.start()`.
 - Symbol address acquisition and generation pinning must be atomic with respect to concurrent `ffi.close(sym)`; copying a raw function pointer and then releasing the symbol pin is not safe.
 - The call owns its marshalled argument storage until the worker has completed.
-- Numeric and boolean arguments are copied into call-owned ABI-aligned storage before the worker starts.
+- Numeric and boolean (`b`) arguments are copied into call-owned ABI-aligned storage before the worker starts.
 - `ptr` arguments are borrowed; the caller must keep the pointed-to memory valid for the entire call.
 - `str` and `cstr` backing storage is kept valid for the entire call as described above.
 - Pointer/string results are borrowed by default. FFI does not guess whether the native function allocated them or which deallocator to use.
@@ -130,7 +130,7 @@ bool(str, str, s32, s32)
 
 ## Tests
 
-- Correct calls for each supported scalar ABI type and return type.
+- Correct calls for each supported scalar ABI type and return type, including `b`.
 - Zero-argument and `void` functions.
 - `str` passes exactly the logical bytes and does not expose a trailing NUL as payload; explicit length parameters remain ordinary caller-supplied arguments.
 - `cstr` is always NUL-terminated during the call, including when source storage needs a temporary copy.
