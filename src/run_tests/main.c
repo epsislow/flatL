@@ -77,6 +77,8 @@ static void print_help(const char *prog) {
     printf("  -h, --help                 show help\n");
     printf("  -v, --verbose              print failure details\n");
     printf("  -e, --each                 per suite: #id (k/N) desc + . / F (N = selected in suite)\n");
+    printf("  -s, --suites               print suite name on its own line at each suite start (compact\n");
+    printf("                             progress only; ignored with -e; not used with --list*)\n");
     printf("  -t, --time                 per-case timings (use with -e; injects --time in toolchain)\n");
     printf("  -w, --progress-width N     max . / F characters per line (default: %d)\n",
            DEFAULT_PROGRESS_WIDTH);
@@ -218,6 +220,12 @@ static void progress_finish_line(Progress *p) {
         p->chars_on_line = 0;
         progress_flush();
     }
+}
+
+static void progress_emit_suite_name(Progress *p, const char *suite) {
+    progress_finish_line(p);
+    printf("%s%s%s\n", ANSI_YELLOW, suite, ANSI_RESET);
+    progress_flush();
 }
 
 static void progress_init(Progress *p, int total, int width) {
@@ -440,9 +448,9 @@ static int filter_push(FilterList *fl, const char *suite, const char *spec) {
 }
 
 static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ, int *verbose,
-                      int *each, int *help, int *progress_width, int *use_flatl, int *show_time,
-                      int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
-                      int *no_cc_cache, int *live_output) {
+                      int *each, int *show_suites, int *help, int *progress_width, int *use_flatl,
+                      int *show_time, int *list_only, int *listcat_only, int *list_cases,
+                      int *no_fb_cache, int *no_cc_cache, int *live_output) {
     int i;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -458,6 +466,8 @@ static int parse_args(int argc, char **argv, FilterList *fl, CategFilter *categ,
             *verbose = 1;
         } else if (strcmp(arg, "-e") == 0 || strcmp(arg, "--each") == 0) {
             *each = 1;
+        } else if (strcmp(arg, "-s") == 0 || strcmp(arg, "--suites") == 0) {
+            *show_suites = 1;
         } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--time") == 0) {
             *show_time = 1;
         } else if (strcmp(arg, "-b") == 0) {
@@ -885,6 +895,7 @@ int main(int argc, char **argv) {
     CategFilter categ = {0};
     int verbose = 0;
     int each = 0;
+    int show_suites = 0;
     int show_time = 0;
     int help = 0;
     int progress_width = DEFAULT_PROGRESS_WIDTH;
@@ -911,9 +922,9 @@ int main(int argc, char **argv) {
 
     categ_filter_init_default(&categ);
 
-    if (parse_args(argc, argv, &filters, &categ, &verbose, &each, &help, &progress_width, &use_flatl,
-                   &show_time, &list_only, &listcat_only, &list_cases, &no_fb_cache, &no_cc_cache,
-                   &live_output) != 0) {
+    if (parse_args(argc, argv, &filters, &categ, &verbose, &each, &show_suites, &help, &progress_width,
+                   &use_flatl, &show_time, &list_only, &listcat_only, &list_cases, &no_fb_cache,
+                   &no_cc_cache, &live_output) != 0) {
         return 2;
     }
     if (list_cases && !list_only && !listcat_only) {
@@ -1024,6 +1035,8 @@ int main(int argc, char **argv) {
                 progress.dot_color = (suite_color_index++ % 2 == 0) ? ANSI_GREEN : ANSI_CYAN;
                 if (each) {
                     printf("%s%s:%s\n", ANSI_YELLOW, c->suite, ANSI_RESET);
+                } else if (show_suites) {
+                    progress_emit_suite_name(&progress, c->suite);
                 }
             }
 
