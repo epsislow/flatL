@@ -1,0 +1,9 @@
+suite = "mod_ffi"
+id = 4
+desc = "FFI VM ptr argument and call pin survives public symbol/library close"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "true"

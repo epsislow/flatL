@@ -1,0 +1,20 @@
+use native ffi
+#main
+  lib = ffi.open('bin/libflat_ffi_test.so')
+  sym = ffi.symbol(lib, 'flat_test_str_sum')
+  sig = ffi.signature('s32(str, uX)')
+  callid = ffi.start(sym, sig, ['ABC', 3])
+  io.outln(ffi.wait(callid))
+  ffi.close(callid)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+
+  sym2 = ffi.symbol(lib, 'flat_test_cstr_len')
+  sig2 = ffi.signature('uX(cstr)')
+  callid2 = ffi.start(sym2, sig2, ['hello'])
+  io.outln(ffi.wait(callid2))
+  ffi.close(callid2)
+  ffi.closeSignature(sig2)
+  ffi.closeSymbol(sym2)
+  ffi.closeLibrary(lib)
+  OK

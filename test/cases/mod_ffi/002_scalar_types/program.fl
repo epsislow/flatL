@@ -1,0 +1,28 @@
+use native ffi
+#main
+  lib = ffi.open('bin/libflat_ffi_test.so')
+  sym = ffi.symbol(lib, 'flat_test_u32_add')
+  sig = ffi.signature('u32(u32, u32)')
+  callid = ffi.start(sym, sig, [100, 23])
+  io.outln(ffi.wait(callid))
+  ffi.close(callid)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+
+  sym2 = ffi.symbol(lib, 'flat_test_bool_not')
+  sig2 = ffi.signature('b(b)')
+  callid2 = ffi.start(sym2, sig2, [true])
+  io.outln(ffi.wait(callid2))
+  ffi.close(callid2)
+  ffi.closeSignature(sig2)
+  ffi.closeSymbol(sym2)
+
+  sym3 = ffi.symbol(lib, 'flat_test_f64_weighted')
+  sig3 = ffi.signature('f64(f64, f64)')
+  callid3 = ffi.start(sym3, sig3, [1.5, 2.0])
+  io.outln(ffi.wait(callid3))
+  ffi.close(callid3)
+  ffi.closeSignature(sig3)
+  ffi.closeSymbol(sym3)
+  ffi.closeLibrary(lib)
+  OK

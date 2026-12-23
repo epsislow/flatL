@@ -632,3 +632,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FlatL Shared Library Builder — Deferred](FLATL_SHARED_LIBRARY_BUILDER_DEFERRED.md): future `.so` / `.dll` generation from FlatL programs, initially embedding the runtime and generating C ABI wrappers. Explicitly deferred; not part of current FFI work.
 
 - [FFI5 — VM Integration](FFI5_VM_INTEGRATION.md)
+
+- [FFI8 — VM ABI coverage and lifecycle regression tests](FFI8_VM_ABI_COVERAGE.md)
