@@ -66,9 +66,20 @@ static int wait_peers(FlatRuntime *r, uint64_t listener, uint64_t **ids) {
     return -1;
 }
 static int expect_eof(int fd) {
-    unsigned char b; ssize_t n;
-    do { n = recv(fd, &b, 1, 0); } while (n < 0 && errno == EINTR);
-    return n == 0 ? 0 : -1;
+    unsigned char b;
+    ssize_t n;
+    for (;;) {
+        do {
+            n = recv(fd, &b, 1, 0);
+        } while (n < 0 && errno == EINTR);
+        if (n == 0) {
+            return 0;
+        }
+        if (n < 0) {
+            return -1;
+        }
+        /* Discard any flushed outbound frames before the server FIN. */
+    }
 }
 int main(void) {
     FlatRuntime *runtime = NULL;
