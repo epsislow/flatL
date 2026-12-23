@@ -968,6 +968,32 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 GUARD expression constant\n"); goto done;
                 }
                 payload_size = 5u + expr->length;
+            } else if (in->opcode == FB7_OP_PANIC) {
+                if (in->operand_count > 1 ||
+                    (in->operand_count == 1 &&
+                     (code->operands[in->first_operand].kind != FB7_OPERAND_BLOCK ||
+                      code->operands[in->first_operand].value >= code->block_count))) {
+                    fprintf(stderr, "flvm: invalid FB7 PANIC handler operand\n"); goto done;
+                }
+                payload_size = 4u;
+            } else if (in->opcode == FB7_OP_PANIC_RESET) {
+                if (in->operand_count != 0) { fprintf(stderr, "flvm: FB7 PANIC_RESET must be operand-free\n"); goto done; }
+            } else if (in->opcode == FB7_OP_PANIC_REASON || in->opcode == FB7_OP_PANIC_LOC) {
+                const FlatFbV7CodeOperand *name_op;
+                const FlatFbV7CodeConstant *name_k;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 panic-state operand shape\n"); goto done;
+                }
+                name_op = &code->operands[in->first_operand];
+                if (name_op->kind != FB7_OPERAND_CONST || name_op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 panic-state name operand\n"); goto done;
+                }
+                name_k = &code->constants[name_op->value];
+                if (name_k->kind != FB7_CONST_UTF8 || name_k->length == 0 || name_k->length >= 64u ||
+                    memchr(name_k->data, 0, name_k->length) != NULL) {
+                    fprintf(stderr, "flvm: invalid FB7 panic-state name constant\n"); goto done;
+                }
+                payload_size = (size_t)name_k->length + 1u;
             } else if (in->opcode == FB7_OP_JUMP) {
                 const FlatFbV7CodeOperand *target_op;
                 if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
@@ -1235,8 +1261,24 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_FREEZE ? OP_FREEZE :
                         in->opcode == FB7_OP_CALL_BLOCK ? OP_CALL_BLOCK :
                         in->opcode == FB7_OP_CALL_FUNCTION ? OP_CALL_FUNCTION :
+                        in->opcode == FB7_OP_PANIC ? OP_PANIC :
+                        in->opcode == FB7_OP_PANIC_RESET ? OP_PANIC_RESET :
+                        in->opcode == FB7_OP_PANIC_REASON ? OP_PANIC_REASON :
+                        in->opcode == FB7_OP_PANIC_LOC ? OP_PANIC_LOC :
                         in->opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
-        if (in->opcode == FB7_OP_JUMP) {
+        if (in->opcode == FB7_OP_PANIC) {
+            uint32_t handler_offset = 0;
+            if (in->operand_count == 1) {
+                const FlatFbV7CodeOperand *handler_op = &code->operands[in->first_operand];
+                handler_offset = (uint32_t)block_offsets[handler_op->value];
+            }
+            memcpy(payload, &handler_offset, 4u);
+        } else if (in->opcode == FB7_OP_PANIC_REASON || in->opcode == FB7_OP_PANIC_LOC) {
+            const FlatFbV7CodeOperand *name_op = &code->operands[in->first_operand];
+            const FlatFbV7CodeConstant *name_k = &code->constants[name_op->value];
+            if (name_k->length) memcpy(payload, name_k->data, name_k->length);
+            payload[name_k->length] = 0;
+        } else if (in->opcode == FB7_OP_JUMP) {
             const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
             uint32_t target = (uint32_t)block_offsets[target_op->value];
             memcpy(payload, &target, 4u);
@@ -1349,7 +1391,12 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
         if ((i > 0 && out->panic_sites[i - 1u].ip >= site_ip) ||
             (size_t)site_ip + 2u > legacy_size ||
             (out->data[site_ip] != OP_ASSIGN && out->data[site_ip] != OP_GUARD &&
-             out->data[site_ip] != OP_NATIVE && out->data[site_ip] != OP_CALL_FUNCTION)) {
+             out->data[site_ip] != OP_NATIVE && out->data[site_ip] != OP_CALL &&
+             out->data[site_ip] != OP_CALL_BLOCK && out->data[site_ip] != OP_CALL_FUNCTION &&
+             out->data[site_ip] != OP_JUMP &&
+             out->data[site_ip] != OP_FOREACH && out->data[site_ip] != OP_FOR &&
+             out->data[site_ip] != OP_WHILE && out->data[site_ip] != OP_DOWHILE &&
+             out->data[site_ip] != OP_LOOP && out->data[site_ip] != OP_PANIC)) {
             fprintf(stderr, "flvm: FB7 PLIN references a non-executable panic site\n"); goto done;
         }
     }

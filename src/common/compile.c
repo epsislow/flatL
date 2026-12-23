@@ -2022,6 +2022,43 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 if (n) memcpy(owned_const_data[constant_count], var, n);
                 name_k->data = owned_const_data[constant_count];
                 constant_count++;
+            } else if (ins->kind == FGIR_RAISE_PANIC) {
+                int handler = find_panic_handler(prog, b, ins);
+                FlatFbV7CodeOperand *handler_op = NULL;
+                out->opcode = FB7_OP_PANIC;
+                out->operand_count = 0;
+                if (handler >= 0) {
+                    handler_op = &operands[operand_count++];
+                    handler_op->kind = FB7_OPERAND_BLOCK;
+                    handler_op->value = fgir_to_code[handler];
+                    out->operand_count = 1;
+                }
+            } else if (ins->kind == FGIR_PANIC_RESET) {
+                out->opcode = FB7_OP_PANIC_RESET;
+                out->operand_count = 0;
+            } else if (ins->kind == FGIR_PANIC_REASON || ins->kind == FGIR_PANIC_LOC) {
+                char var[64];
+                size_t n;
+                FlatFbV7CodeOperand *name_op = &operands[operand_count++];
+                FlatFbV7CodeConstant *name_k = &constants[constant_count];
+                int parse_rc = ins->kind == FGIR_PANIC_REASON
+                    ? flat_parse_panic_reason_bind(text, var, sizeof var)
+                    : flat_parse_panic_loc_bind(text, var, sizeof var);
+                if (parse_rc != 0) {
+                    snprintf(err, err_size, "invalid FB7 panic state binding: %s", text); goto done;
+                }
+                n = strlen(var);
+                out->opcode = ins->kind == FGIR_PANIC_REASON ? FB7_OP_PANIC_REASON : FB7_OP_PANIC_LOC;
+                out->operand_count = 1;
+                name_op->kind = FB7_OPERAND_CONST;
+                name_op->value = constant_count;
+                name_k->kind = FB7_CONST_UTF8;
+                name_k->length = (uint32_t)n;
+                owned_const_data[constant_count] = (uint8_t *)malloc(n ? n : 1u);
+                if (!owned_const_data[constant_count]) { snprintf(err, err_size, "out of memory"); goto done; }
+                if (n) memcpy(owned_const_data[constant_count], var, n);
+                name_k->data = owned_const_data[constant_count];
+                constant_count++;
             } else if (ins->kind == FGIR_ASSIGN) {
                 FlatFbV7CodeConstant *k = &constants[constant_count];
                 FlatFbV7CodeOperand *line_op = &operands[operand_count++];
@@ -2110,16 +2147,18 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             }
             instr_legacy_ips[instruction_count] = legacy_ip;
             if (out->opcode == FB7_OP_CALL) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 4u + strlen(ins->call_out) + 1u;
             } else if (out->opcode == FB7_OP_JUMP) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 4u;
             } else if (out->opcode == FB7_OP_CALL_BLOCK || out->opcode == FB7_OP_CALL_FUNCTION) {
                 const FlatFbV7CodeOperand *payload_op = &operands[out->first_operand];
                 const FlatFbV7CodeConstant *payload_k = &constants[payload_op->value];
-                if (out->opcode == FB7_OP_CALL_FUNCTION) {
-                    flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
-                    if (panic_locs[instruction_count][0]) panic_site_count++;
-                }
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + payload_k->length;
             } else if (out->opcode == FB7_OP_NATIVE) {
                 char native_line[FGIR_MAX_LINE], inner[FGIR_MAX_LINE], nerr[256];
@@ -2150,11 +2189,25 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 5u + n;
             } else if (out->opcode == FB7_OP_FOREACH || out->opcode == FB7_OP_FOR) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 4u + strlen(text) + 1u;
             } else if (out->opcode == FB7_OP_WHILE || out->opcode == FB7_OP_DOWHILE) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 5u + strlen(ins->loop_cond) + 1u;
             } else if (out->opcode == FB7_OP_LOOP) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 4u;
+            } else if (out->opcode == FB7_OP_PANIC) {
+                flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                if (panic_locs[instruction_count][0]) panic_site_count++;
+                legacy_ip += 2u + 4u;
+            } else if (out->opcode == FB7_OP_PANIC_REASON || out->opcode == FB7_OP_PANIC_LOC) {
+                const FlatFbV7CodeOperand *name_op = &operands[out->first_operand];
+                const FlatFbV7CodeConstant *name_k = &constants[name_op->value];
+                legacy_ip += 2u + name_k->length + 1u;
             } else if (out->opcode == FB7_OP_FREE || out->opcode == FB7_OP_FREEZE) {
                 char var[64];
                 int parse_rc = out->opcode == FB7_OP_FREE
