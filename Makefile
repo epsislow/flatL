@@ -3656,7 +3656,7 @@ ifeq ($(OS),Windows_NT)
 else
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $(BINDIR)/libflat_ffi_test.so test/cases/mod_ffi/fixture.c
 endif
-	bin/run_tests mod_ffi
+	bin/run_tests -v mod_ffi
 else
 test-ffi-vm:
 	$(error test-ffi-vm requires make ffi=1)
