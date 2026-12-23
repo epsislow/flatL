@@ -1,4 +1,6 @@
-**FFI1 — Library Manager:** architecture and lifecycle contract for the new `ffi` module: distinct Library/Call Handles, shared open generations, RETIRED/refcount/deferred unload, and process isolation as the only general strong force-stop boundary. Details: [FFI1_LIBRARY_MANAGER.md](FFI1_LIBRARY_MANAGER.md). Implemented as a standalone C subsystem; host regression passed, Termux validation pending.
+**FFI1 — Library Manager:** architecture and lifecycle contract for the new `ffi` module: distinct Library/Call Handles, shared open generations, RETIRED/refcount/deferred unload, and process isolation as the only general strong force-stop boundary. Details: [FFI1_LIBRARY_MANAGER.md](FFI1_LIBRARY_MANAGER.md). Standalone C subsystem validated by the user on Termux.
+
+**FFI2 — Symbol Resolution:** adds opaque, generation-pinning Symbol Handles, POSIX `dlsym` / Windows `GetProcAddress`, explicit borrowed-address lifetime, and regression coverage for missing symbols and deferred unload. Details: [FFI2_SYMBOL_RESOLUTION.md](FFI2_SYMBOL_RESOLUTION.md). Standalone C subsystem; host tests pass, Termux validation pending.
 
 **Stage1005 — DBLM indexCheck Performance Optimization:** reduces repeated LMDB cursor work by using exact `MDB_GET_BOTH` posting lookup for non-unique indexes, reusing the primary cursor for reverse lookups, and hoisting max-key-size lookup. Both integrity passes and snapshot semantics remain. Details: [1005_DBLM_INDEXCHECK_PERFORMANCE.md](1005_DBLM_INDEXCHECK_PERFORMANCE.md). Runtime validation pending.
 

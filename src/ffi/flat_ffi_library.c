@@ -32,6 +32,13 @@ typedef struct FlatFfiGeneration {
     struct FlatFfiGeneration *next;
 } FlatFfiGeneration;
 
+typedef struct FlatFfiSymbolEntry {
+    FlatFfiSymbolHandle id;
+    FlatFfiGeneration *generation;
+    void *address;
+    struct FlatFfiSymbolEntry *next;
+} FlatFfiSymbolEntry;
+
 typedef struct FlatFfiHandleEntry {
     FlatFfiLibraryHandle id;
     FlatFfiGeneration *generation;
@@ -47,7 +54,9 @@ struct FlatFfiLibraryManager {
 #endif
     FlatFfiGeneration *generations;
     FlatFfiHandleEntry *handles;
+    FlatFfiSymbolEntry *symbols;
     uint64_t next_handle;
+    uint64_t next_symbol;
     uint64_t next_generation;
     int destroying;
 };
@@ -160,6 +169,7 @@ FlatFfiLibraryManager *flat_ffi_library_manager_create(void) {
     if (pthread_mutex_init(&m->mutex, NULL) != 0) { free(m); return NULL; }
 #endif
     m->next_handle = 1;
+    m->next_symbol = 1;
     m->next_generation = 1;
     return m;
 }
@@ -167,13 +177,16 @@ FlatFfiLibraryManager *flat_ffi_library_manager_create(void) {
 void flat_ffi_library_manager_destroy(FlatFfiLibraryManager *m) {
     FlatFfiGeneration *g, *gn;
     FlatFfiHandleEntry *h, *hn;
+    FlatFfiSymbolEntry *se, *sen;
     if (!m) return;
     manager_lock(m); m->destroying = 1;
     g = m->generations; m->generations = NULL;
     h = m->handles; m->handles = NULL;
+    se = m->symbols; m->symbols = NULL;
     manager_unlock(m);
     for (; g; g = gn) { gn = g->next; destroy_generation(g); }
     for (; h; h = hn) { hn = h->next; free(h); }
+    for (; se; se = sen) { sen = se->next; free(se); }
 #if defined(_WIN32)
     DeleteCriticalSection(&m->mutex);
 #else
@@ -281,6 +294,94 @@ void flat_ffi_library_unpin(FlatFfiLibraryPin *pin) {
     }
     destroy_generation(to_destroy);
     free(pin);
+}
+
+static FlatFfiSymbolEntry *find_symbol(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id) {
+    FlatFfiSymbolEntry *s;
+    for (s = m->symbols; s; s = s->next) if (s->id == id) return s;
+    return NULL;
+}
+
+int flat_ffi_symbol_open(FlatFfiLibraryManager *m, FlatFfiLibraryHandle library,
+                         const char *name, FlatFfiSymbolHandle *out,
+                         char *error, size_t cap) {
+    FlatFfiHandleEntry *h;
+    FlatFfiSymbolEntry *entry;
+    void *address = NULL;
+    if (out) *out = 0;
+    if (!m || !library || !name || !name[0] || !out) {
+        set_error(error, cap, "ffi.invalid-argument"); return -1;
+    }
+    entry = (FlatFfiSymbolEntry *)calloc(1, sizeof(*entry));
+    if (!entry) { set_error(error, cap, "ffi.out-of-memory"); return -1; }
+    if (manager_lock(m) != 0) { free(entry); set_error(error, cap, "ffi.manager-lock-failed"); return -1; }
+    h = find_handle(m, library);
+    if (!h || h->closed || !h->generation || h->generation->state != FLAT_FFI_GEN_OPEN) {
+        manager_unlock(m); free(entry); set_error(error, cap, "ffi.invalid-or-retired-handle"); return -1;
+    }
+    if (m->next_symbol == 0 || m->next_symbol == UINT64_MAX) {
+        manager_unlock(m); free(entry); set_error(error, cap, "ffi.symbol-handle-space-exhausted"); return -1;
+    }
+#if defined(_WIN32)
+    address = (void *)GetProcAddress((HMODULE)h->generation->loader_handle, name);
+    if (!address) {
+        DWORD e = GetLastError(); manager_unlock(m); free(entry);
+        if (error && cap) snprintf(error, cap, "ffi.symbol-not-found: Windows error %lu", (unsigned long)e);
+        return -1;
+    }
+#else
+    (void)dlerror();
+    address = dlsym(h->generation->loader_handle, name);
+    {
+        const char *loader_error = dlerror();
+        if (loader_error) { set_error(error, cap, loader_error); manager_unlock(m); free(entry); return -1; }
+    }
+#endif
+    entry->id = m->next_symbol++;
+    entry->generation = h->generation;
+    entry->address = address;
+    entry->next = m->symbols;
+    m->symbols = entry;
+    h->generation->active_pins++;
+    *out = entry->id;
+    manager_unlock(m);
+    return 0;
+}
+
+int flat_ffi_symbol_address(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id,
+                            void **out, char *error, size_t cap) {
+    FlatFfiSymbolEntry *s;
+    if (out) *out = NULL;
+    if (!m || !id || !out) { set_error(error, cap, "ffi.invalid-argument"); return -1; }
+    if (manager_lock(m) != 0) { set_error(error, cap, "ffi.manager-lock-failed"); return -1; }
+    s = find_symbol(m, id);
+    if (!s || !s->generation || !s->address) {
+        manager_unlock(m); set_error(error, cap, "ffi.invalid-or-closed-symbol"); return -1;
+    }
+    *out = s->address;
+    manager_unlock(m);
+    return 0;
+}
+
+int flat_ffi_symbol_close(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id,
+                          char *error, size_t cap) {
+    FlatFfiSymbolEntry *s, **p;
+    FlatFfiGeneration *g, *to_destroy = NULL;
+    if (!m || !id) { set_error(error, cap, "ffi.invalid-symbol"); return -1; }
+    if (manager_lock(m) != 0) { set_error(error, cap, "ffi.manager-lock-failed"); return -1; }
+    s = find_symbol(m, id);
+    if (!s) { manager_unlock(m); set_error(error, cap, "ffi.invalid-or-closed-symbol"); return -1; }
+    p = &m->symbols; while (*p && *p != s) p = &(*p)->next;
+    if (*p) *p = s->next;
+    g = s->generation;
+    free(s);
+    if (g->active_pins) g->active_pins--;
+    if (g->state == FLAT_FFI_GEN_RETIRED && g->public_handles == 0 && g->active_pins == 0) {
+        unlink_generation(m, g); to_destroy = g;
+    }
+    manager_unlock(m);
+    destroy_generation(to_destroy);
+    return 0;
 }
 
 int flat_ffi_library_stats(FlatFfiLibraryManager *m, FlatFfiLibraryStats *out) {

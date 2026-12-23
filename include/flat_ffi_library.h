@@ -11,13 +11,14 @@ extern "C" {
 typedef struct FlatFfiLibraryManager FlatFfiLibraryManager;
 typedef struct FlatFfiLibraryPin FlatFfiLibraryPin;
 typedef uint64_t FlatFfiLibraryHandle;
+typedef uint64_t FlatFfiSymbolHandle;
 
 #define FLAT_FFI_LIBRARY_OK 0
 #define FLAT_FFI_LIBRARY_ERROR (-1)
 
 /* A manager owns all public handles and library generations created through it. */
 FlatFfiLibraryManager *flat_ffi_library_manager_create(void);
-/* Destroy only after all FlatFfiLibraryPin values have been unpinned. */
+/* Destroy only after all Symbol Handles have been closed and all Pin values unpinned. */
 void flat_ffi_library_manager_destroy(FlatFfiLibraryManager *manager);
 
 /* Each successful open returns a distinct handle. Identical OPEN identities share a generation. */
@@ -40,6 +41,25 @@ int flat_ffi_library_pin(FlatFfiLibraryManager *manager,
                          char *error,
                          size_t error_capacity);
 void flat_ffi_library_unpin(FlatFfiLibraryPin *pin);
+
+/* Resolve a symbol from an OPEN library generation. Each symbol handle pins
+   that generation independently and must be released with symbol_close(). */
+int flat_ffi_symbol_open(FlatFfiLibraryManager *manager,
+                          FlatFfiLibraryHandle library,
+                          const char *name,
+                          FlatFfiSymbolHandle *out_symbol,
+                          char *error,
+                          size_t error_capacity);
+/* Returns the resolved address while the symbol handle remains open. */
+int flat_ffi_symbol_address(FlatFfiLibraryManager *manager,
+                             FlatFfiSymbolHandle symbol,
+                             void **out_address,
+                             char *error,
+                             size_t error_capacity);
+int flat_ffi_symbol_close(FlatFfiLibraryManager *manager,
+                          FlatFfiSymbolHandle symbol,
+                          char *error,
+                          size_t error_capacity);
 
 /* Diagnostic snapshot intended for tests and runtime observability. */
 typedef struct FlatFfiLibraryStats {
