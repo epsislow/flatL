@@ -1467,11 +1467,18 @@ static int flat_fb7_build_ffun(const FgirProgram *prog, uint8_t **data_out, size
             if (strcmp(prog->blocks[bi].label, fn->executor_label) == 0)
                 entries[fi].executor_block_id = (uint32_t)block_id_for(&prog->blocks[bi]);
         }
-        if (entries[fi].impl_block_id == UINT32_MAX || entries[fi].executor_block_id == UINT32_MAX) {
+        /* A function definition may be compiled as metadata before its executor
+         * is linked into this translation unit.  Keep the declared executor
+         * label's stable block ID in FFUN; invocation will still fail through
+         * the normal VM block lookup if the executor is genuinely unavailable.
+         * The implementation body, unlike the executor, must always exist. */
+        if (entries[fi].impl_block_id == UINT32_MAX) {
             free(entries);
-            snprintf(err, err_size, "FB7 function %s references a missing implementation or executor block", fn->name);
+            snprintf(err, err_size, "FB7 function %s references a missing implementation block", fn->name);
             return -1;
         }
+        if (entries[fi].executor_block_id == UINT32_MAX && fn->executor_label[0])
+            entries[fi].executor_block_id = hash_label_u32(fn->executor_label);
     }
     tmp = tmpfile();
     if (!tmp || flat_fb_write_ffun_section(tmp, (uint16_t)prog->function_count, entries) != 0 ||
@@ -1548,9 +1555,19 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     ordered[0] = &prog->blocks[prog->main_index];
     for (bi = 0; bi < prog->block_count; ++bi) {
         const FgirBlock *b = &prog->blocks[bi];
+        int is_function_impl = 0;
+        int fi;
         if (bi == prog->main_index) continue;
-        if (b->label[0] != '#' || b->param_count != 0) {
-            snprintf(err, err_size, "FB7-v21 additional blocks must have a #label and no parameters (got %s)", b->label);
+        for (fi = 0; fi < prog->function_count; ++fi) {
+            if (strcmp(b->label, prog->functions[fi].impl_label) == 0) {
+                is_function_impl = 1;
+                break;
+            }
+        }
+        if ((b->label[0] != '#' && !is_function_impl) || b->param_count != 0) {
+            snprintf(err, err_size,
+                     "FB7-v21 additional blocks must have a #label (or be a function implementation) and no parameters (got %s)",
+                     b->label);
             goto done;
         }
         ordered[bi < prog->main_index ? bi + 1 : bi] = b;
