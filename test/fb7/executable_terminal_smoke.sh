@@ -19,6 +19,10 @@ cat > "$TMP/return.fl" <<'FL'
 #main
   RETURN
 FL
+cat > "$TMP/implicit-end.fl" <<'FL'
+#main
+  completed = true
+FL
 cat > "$TMP/assign-values.fl" <<'FL'
 #main
   signed = -42
@@ -63,6 +67,10 @@ FL
 
 FLAT_FB_VERSION=7 "$FLC" -o "$TMP/ok.fb" "$TMP/ok.fl"
 "$FLVM" "$TMP/ok.fb"
+
+# Legacy-compatible implicit end: no synthetic OK/RETURN is appended.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/implicit-end.fb" "$TMP/implicit-end.fl"
+"$FLVM" "$TMP/implicit-end.fb"
 
 FLAT_FB_VERSION=7 "$FLC" -o "$TMP/fail.fb" "$TMP/fail.fl"
 set +e
@@ -296,4 +304,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7 ASSIGN + GUARD + terminal execution; GUARD/null regression; FB6 parity"
+echo "OK: FB7 ASSIGN + GUARD + explicit/implicit termination; GUARD/null regression; FB6 parity"

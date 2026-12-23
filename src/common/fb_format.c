@@ -892,7 +892,6 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
 
     for (b = 0; b < code->block_count; ++b) {
         const FlatFbV7CodeBlock *cb = &code->blocks[b];
-        int terminal_seen = 0;
         if (cb->block_id != b || cb->flags || cb->instruction_count == 0 ||
             cb->first_instruction > code->instruction_count ||
             cb->instruction_count > code->instruction_count - cb->first_instruction) {
@@ -960,8 +959,6 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 JUMP target block\n"); goto done;
                 }
                 payload_size = 4u;
-                if (i + 1u == cb->first_instruction + cb->instruction_count)
-                    terminal_seen = 1;
             } else if (in->opcode == FB7_OP_CALL) {
                 const FlatFbV7CodeOperand *target_op, *bind_op;
                 const FlatFbV7CodeConstant *bind_k;
@@ -985,8 +982,6 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                 if (in->operand_count != 0) {
                     fprintf(stderr, "flvm: FB7 RETURN/NEXT must be operand-free\n"); goto done;
                 }
-                if (i + 1u == cb->first_instruction + cb->instruction_count)
-                    terminal_seen = 1;
             } else if (in->opcode == FB7_OP_FREE) {
                 const FlatFbV7CodeOperand *name_op;
                 const FlatFbV7CodeConstant *name_k;
@@ -1071,8 +1066,6 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                 if (in->operand_count != 0) {
                     fprintf(stderr, "flvm: FB7 terminal instruction must be operand-free\n"); goto done;
                 }
-                if (i + 1u == cb->first_instruction + cb->instruction_count)
-                    terminal_seen = 1;
             } else {
                 fprintf(stderr, "flvm: unsupported FB7 opcode %u in v22 execution slice\n", (unsigned)in->opcode);
                 goto done;
@@ -1083,7 +1076,6 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             payload_sizes[i] = payload_size;
             legacy_size += 2u + payload_size;
         }
-        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing final RETURN/NEXT/JUMP/OK/FAIL\n"); goto done; }
     }
     if (legacy_size > UINT32_MAX) { fprintf(stderr, "flvm: FB7 bytecode offset exceeds 32-bit range\n"); goto done; }
 
