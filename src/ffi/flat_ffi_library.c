@@ -66,6 +66,11 @@ struct FlatFfiLibraryPin {
     FlatFfiGeneration *generation;
 };
 
+struct FlatFfiSymbolPin {
+    FlatFfiLibraryManager *manager;
+    FlatFfiGeneration *generation;
+};
+
 static int manager_lock(FlatFfiLibraryManager *m) {
 #if defined(_WIN32)
     EnterCriticalSection(&m->mutex); return 0;
@@ -361,6 +366,56 @@ int flat_ffi_symbol_address(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id,
     *out = s->address;
     manager_unlock(m);
     return 0;
+}
+
+int flat_ffi_symbol_pin(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id,
+                        FlatFfiSymbolPin **out_pin, void **out_address,
+                        char *error, size_t cap) {
+    FlatFfiSymbolEntry *s;
+    FlatFfiSymbolPin *pin;
+    if (out_pin) *out_pin = NULL;
+    if (out_address) *out_address = NULL;
+    if (!m || !id || !out_pin || !out_address) {
+        set_error(error, cap, "ffi.invalid-argument"); return -1;
+    }
+    pin = (FlatFfiSymbolPin *)calloc(1, sizeof(*pin));
+    if (!pin) { set_error(error, cap, "ffi.out-of-memory"); return -1; }
+    if (manager_lock(m) != 0) {
+        free(pin); set_error(error, cap, "ffi.manager-lock-failed"); return -1;
+    }
+    s = find_symbol(m, id);
+    if (!s || !s->generation || !s->address) {
+        manager_unlock(m); free(pin);
+        set_error(error, cap, "ffi.invalid-or-closed-symbol"); return -1;
+    }
+    /* The symbol entry and generation are protected until the extra pin is
+       committed, so concurrent symbol_close() cannot unload the library. */
+    s->generation->active_pins++;
+    pin->manager = m;
+    pin->generation = s->generation;
+    *out_address = s->address;
+    *out_pin = pin;
+    manager_unlock(m);
+    return 0;
+}
+
+void flat_ffi_symbol_unpin(FlatFfiSymbolPin *pin) {
+    FlatFfiLibraryManager *m;
+    FlatFfiGeneration *g, *to_destroy = NULL;
+    if (!pin) return;
+    m = pin->manager;
+    if (m && manager_lock(m) == 0) {
+        g = pin->generation;
+        if (g && g->active_pins) g->active_pins--;
+        if (g && g->state == FLAT_FFI_GEN_RETIRED &&
+            g->public_handles == 0 && g->active_pins == 0) {
+            unlink_generation(m, g);
+            to_destroy = g;
+        }
+        manager_unlock(m);
+    }
+    destroy_generation(to_destroy);
+    free(pin);
 }
 
 int flat_ffi_symbol_close(FlatFfiLibraryManager *m, FlatFfiSymbolHandle id,

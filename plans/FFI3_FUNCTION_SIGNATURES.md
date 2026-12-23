@@ -60,3 +60,14 @@ The ABI is the platform's default C ABI. Variadic functions, structs/unions, cal
 ## Checkpoint
 
 The signature parser and standalone host tests validate this grammar. Project-owner Termux validation is required before treating the updated FFI3 contract as validated.
+
+## FFI4 prerequisite: symbol pinning
+
+The library manager additionally exposes `flat_ffi_symbol_pin()` and
+`flat_ffi_symbol_unpin()`. Pin acquisition copies the symbol address and
+increments the owning generation's active pin count while the manager lock
+still protects the symbol entry. This closes the race where `symbol_close()`
+can otherwise free the symbol entry and unload its library after an invocation
+has copied only the raw function pointer. A call handle must hold this pin until
+the worker has completely returned, including when the public symbol handle is
+closed while the call is running.

@@ -3619,3 +3619,7 @@ test-ffi-library-manager:
 .PHONY: test-ffi-signature
 test-ffi-signature:
 	sh test/ffi/run_signature.sh
+
+.PHONY: test-ffi-symbol-pin
+test-ffi-symbol-pin:
+	sh test/ffi/run_library_manager.sh

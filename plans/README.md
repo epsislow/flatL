@@ -628,3 +628,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FFI1 — Library Manager](FFI1_LIBRARY_MANAGER.md): generation-aware library handles, retirement and deferred unload.
 - [FFI2 — Symbol Resolution](FFI2_SYMBOL_RESOLUTION.md): generation-pinned symbol handles and platform symbol lookup.
 - [FFI3 — Function Signatures](FFI3_FUNCTION_SIGNATURES.md): strict C signature grammar, fixed-width type descriptors and pointer ownership rules; invocation remains deferred to FFI4.
+- [FFI4 — Call Handles](FFI4_CALL_HANDLES.md): asynchronous call lifecycle, libffi ABI invocation, worker ownership, borrowed pointer semantics, and the requirement to pin a symbol generation until the native call returns. The atomic symbol-pin primitive is implemented as the FFI4 foundation; call execution remains the next implementation slice.

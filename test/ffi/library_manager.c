@@ -25,6 +25,7 @@ int main(void) {
     FlatFfiLibraryManager *m = flat_ffi_library_manager_create();
     FlatFfiLibraryHandle a = 0, b = 0, c = 0;
     FlatFfiLibraryPin *pin = NULL, *bad_pin = NULL;
+    FlatFfiSymbolPin *sym_pin = NULL;
     FlatFfiSymbolHandle sym = 0, bad_sym = 0;
     void *sym_addr = NULL;
     FlatFfiLibraryStats st;
@@ -65,6 +66,11 @@ int main(void) {
     assert(sym != 0);
     assert(flat_ffi_symbol_address(m, sym, &sym_addr, err, sizeof(err)) == 0);
     assert(sym_addr != NULL);
+    {
+        void *pinned_addr = NULL;
+        assert(flat_ffi_symbol_pin(m, sym, &sym_pin, &pinned_addr, err, sizeof(err)) == 0);
+        assert(sym_pin != NULL && pinned_addr == sym_addr);
+    }
 #if defined(_WIN32)
     assert(flat_ffi_symbol_open(m, a, "FlatL_Missing_FFI_Test_Symbol", &bad_sym, err, sizeof(err)) != 0);
 #else
@@ -76,7 +82,7 @@ int main(void) {
     assert(flat_ffi_library_pin(m, a, &bad_pin, err, sizeof(err)) != 0);
     assert(bad_pin == NULL);
     assert(flat_ffi_library_stats(m, &st) == 0);
-    assert(st.open_generations == 1 && st.public_handles == 1 && st.active_pins == 2);
+    assert(st.open_generations == 1 && st.public_handles == 1 && st.active_pins == 3);
 
     /* Closing the final public handle retires the pinned generation. */
     assert(flat_ffi_library_close(m, b, err, sizeof(err)) == 0);
@@ -84,9 +90,17 @@ int main(void) {
     assert(flat_ffi_symbol_address(m, sym, &sym_addr, err, sizeof(err)) == 0);
     assert(sym_addr != NULL);
     assert(flat_ffi_library_stats(m, &st) == 0);
-    assert(st.open_generations == 0 && st.retired_generations == 1 && st.active_pins == 2);
+    assert(st.open_generations == 0 && st.retired_generations == 1 && st.active_pins == 3);
     assert(flat_ffi_symbol_close(m, sym, err, sizeof(err)) == 0);
     assert(flat_ffi_symbol_close(m, sym, err, sizeof(err)) != 0);
+    /* The independent symbol pin keeps the address/library alive after the
+       public symbol handle is closed. This is the FFI4 call-start guarantee. */
+    assert(flat_ffi_library_stats(m, &st) == 0);
+    assert(st.retired_generations == 1 && st.active_pins == 2);
+    flat_ffi_symbol_unpin(sym_pin);
+    sym_pin = NULL;
+    assert(flat_ffi_library_stats(m, &st) == 0);
+    assert(st.retired_generations == 1 && st.active_pins == 1);
 
     /* Reopen creates a new generation while the retired one remains pinned. */
     assert(flat_ffi_library_open(m, path, &c, err, sizeof(err)) == 0);

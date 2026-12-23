@@ -10,6 +10,7 @@ extern "C" {
 
 typedef struct FlatFfiLibraryManager FlatFfiLibraryManager;
 typedef struct FlatFfiLibraryPin FlatFfiLibraryPin;
+typedef struct FlatFfiSymbolPin FlatFfiSymbolPin;
 typedef uint64_t FlatFfiLibraryHandle;
 typedef uint64_t FlatFfiSymbolHandle;
 
@@ -56,6 +57,16 @@ int flat_ffi_symbol_address(FlatFfiLibraryManager *manager,
                              void **out_address,
                              char *error,
                              size_t error_capacity);
+/* Atomically retain a symbol's library generation and copy its address.
+   The returned pin remains valid even if symbol_close() races or completes.
+   Release it with flat_ffi_symbol_unpin() after the native call has finished. */
+int flat_ffi_symbol_pin(FlatFfiLibraryManager *manager,
+                        FlatFfiSymbolHandle symbol,
+                        FlatFfiSymbolPin **out_pin,
+                        void **out_address,
+                        char *error,
+                        size_t error_capacity);
+void flat_ffi_symbol_unpin(FlatFfiSymbolPin *pin);
 int flat_ffi_symbol_close(FlatFfiLibraryManager *manager,
                           FlatFfiSymbolHandle symbol,
                           char *error,
