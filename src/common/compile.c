@@ -1934,6 +1934,36 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     line_k->data = owned_const_data[constant_count];
                 } else line_k->data = (const uint8_t *)text;
                 constant_count++;
+            } else if (ins->kind == FGIR_WHILE || ins->kind == FGIR_DOWHILE) {
+                int target = loop_block_compile_idx(prog, ins->foreach_block);
+                size_t n = strlen(ins->loop_cond);
+                FlatFbV7CodeOperand *target_op = &operands[operand_count++];
+                FlatFbV7CodeOperand *cond_op = &operands[operand_count++];
+                FlatFbV7CodeOperand *var_op = &operands[operand_count++];
+                FlatFbV7CodeConstant *cond_k = &constants[constant_count];
+                if (target < 0 || !ins->foreach_block[0] || n == 0 || n + 6u > UINT8_MAX) {
+                    snprintf(err, err_size, "invalid or oversized FB7 WHILE/DOWHILE in %s: %s", b->label, text);
+                    goto done;
+                }
+                out->opcode = ins->kind == FGIR_WHILE ? FB7_OP_WHILE : FB7_OP_DOWHILE;
+                out->operand_count = 3;
+                target_op->kind = FB7_OPERAND_BLOCK; target_op->value = fgir_to_code[target];
+                cond_op->kind = FB7_OPERAND_CONST; cond_op->value = constant_count;
+                var_op->kind = FB7_OPERAND_I64; var_op->value = ins->loop_cond_is_var ? 1u : 0u;
+                cond_k->kind = FB7_CONST_UTF8; cond_k->length = (uint32_t)n;
+                owned_const_data[constant_count] = (uint8_t *)malloc(n);
+                if (!owned_const_data[constant_count]) { snprintf(err, err_size, "out of memory"); goto done; }
+                memcpy(owned_const_data[constant_count], ins->loop_cond, n);
+                cond_k->data = owned_const_data[constant_count];
+                constant_count++;
+            } else if (ins->kind == FGIR_LOOP) {
+                int target = loop_block_compile_idx(prog, ins->foreach_block);
+                FlatFbV7CodeOperand *target_op = &operands[operand_count++];
+                if (target < 0 || !ins->foreach_block[0]) {
+                    snprintf(err, err_size, "invalid FB7 LOOP in %s: %s", b->label, text); goto done;
+                }
+                out->opcode = FB7_OP_LOOP; out->operand_count = 1;
+                target_op->kind = FB7_OPERAND_BLOCK; target_op->value = fgir_to_code[target];
             } else if (ins->kind == FGIR_FREE) {
                 char var[64];
                 size_t n;
@@ -2104,6 +2134,10 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 legacy_ip += 2u + 5u + n;
             } else if (out->opcode == FB7_OP_FOREACH || out->opcode == FB7_OP_FOR) {
                 legacy_ip += 2u + 4u + strlen(text) + 1u;
+            } else if (out->opcode == FB7_OP_WHILE || out->opcode == FB7_OP_DOWHILE) {
+                legacy_ip += 2u + 5u + strlen(ins->loop_cond) + 1u;
+            } else if (out->opcode == FB7_OP_LOOP) {
+                legacy_ip += 2u + 4u;
             } else if (out->opcode == FB7_OP_FREE || out->opcode == FB7_OP_FREEZE) {
                 char var[64];
                 int parse_rc = out->opcode == FB7_OP_FREE

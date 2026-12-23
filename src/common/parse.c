@@ -144,7 +144,9 @@ static int line_is_block_comment_close(const char *p) {
 }
 
 static int line_is_line_comment(const char *p) {
-    return line_starts_with(p, "--") && !line_is_block_comment_open(p);
+    /* `#name` is a block label; `# comment` is a line comment. */
+    return (line_starts_with(p, "--") && !line_is_block_comment_open(p)) ||
+           (p && p[0] == '#' && (p[1] == ' ' || p[1] == '\t'));
 }
 
 static int parse_schema_missing_colon_err(const char *path, int line_no, const char *line,

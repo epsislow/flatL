@@ -1113,6 +1113,37 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 FOR line constant\n"); goto done;
                 }
                 payload_size = 4u + (size_t)line_k->length + 1u;
+            } else if (in->opcode == FB7_OP_WHILE || in->opcode == FB7_OP_DOWHILE) {
+                const FlatFbV7CodeOperand *target_op, *cond_op, *var_op;
+                const FlatFbV7CodeConstant *cond_k;
+                if (in->operand_count != 3 || in->first_operand > code->operand_count ||
+                    in->operand_count > code->operand_count - in->first_operand) {
+                    fprintf(stderr, "flvm: invalid FB7 WHILE/DOWHILE operand shape\n"); goto done;
+                }
+                target_op = &code->operands[in->first_operand];
+                cond_op = &code->operands[in->first_operand + 1u];
+                var_op = &code->operands[in->first_operand + 2u];
+                if (target_op->kind != FB7_OPERAND_BLOCK || target_op->value >= code->block_count ||
+                    cond_op->kind != FB7_OPERAND_CONST || cond_op->value >= code->constant_count ||
+                    var_op->kind != FB7_OPERAND_I64 || var_op->value > 1u) {
+                    fprintf(stderr, "flvm: invalid FB7 WHILE/DOWHILE operands\n"); goto done;
+                }
+                cond_k = &code->constants[cond_op->value];
+                if (cond_k->kind != FB7_CONST_UTF8 || cond_k->length == 0 ||
+                    memchr(cond_k->data, 0, cond_k->length) != NULL || cond_k->length + 6u > UINT8_MAX) {
+                    fprintf(stderr, "flvm: invalid FB7 WHILE/DOWHILE condition\n"); goto done;
+                }
+                payload_size = 5u + (size_t)cond_k->length + 1u;
+            } else if (in->opcode == FB7_OP_LOOP) {
+                const FlatFbV7CodeOperand *target_op;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 LOOP operand shape\n"); goto done;
+                }
+                target_op = &code->operands[in->first_operand];
+                if (target_op->kind != FB7_OPERAND_BLOCK || target_op->value >= code->block_count) {
+                    fprintf(stderr, "flvm: invalid FB7 LOOP target\n"); goto done;
+                }
+                payload_size = 4u;
             } else if (in->opcode == FB7_OP_NATIVE) {
                 const FlatFbV7CodeOperand *native_op, *args_op, *mod_op, *bind_op;
                 const FlatFbV7CodeConstant *args_k, *bind_k;
@@ -1196,6 +1227,9 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_RETURN ? OP_RETURN :
                         in->opcode == FB7_OP_FOREACH ? OP_FOREACH :
                         in->opcode == FB7_OP_FOR ? OP_FOR :
+                        in->opcode == FB7_OP_WHILE ? OP_WHILE :
+                        in->opcode == FB7_OP_DOWHILE ? OP_DOWHILE :
+                        in->opcode == FB7_OP_LOOP ? OP_LOOP :
                         in->opcode == FB7_OP_NEXT ? OP_NEXT :
                         in->opcode == FB7_OP_FREE ? OP_FREE :
                         in->opcode == FB7_OP_FREEZE ? OP_FREEZE :
@@ -1269,6 +1303,20 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             memcpy(payload, &target, 4u);
             memcpy(payload + 4u, line_k->data, line_k->length);
             payload[4u + line_k->length] = 0;
+        } else if (in->opcode == FB7_OP_WHILE || in->opcode == FB7_OP_DOWHILE) {
+            const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
+            const FlatFbV7CodeOperand *cond_op = &code->operands[in->first_operand + 1u];
+            const FlatFbV7CodeOperand *var_op = &code->operands[in->first_operand + 2u];
+            const FlatFbV7CodeConstant *cond_k = &code->constants[cond_op->value];
+            uint32_t target = (uint32_t)block_offsets[target_op->value];
+            memcpy(payload, &target, 4u);
+            payload[4] = (uint8_t)var_op->value;
+            memcpy(payload + 5u, cond_k->data, cond_k->length);
+            payload[5u + cond_k->length] = 0;
+        } else if (in->opcode == FB7_OP_LOOP) {
+            const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
+            uint32_t target = (uint32_t)block_offsets[target_op->value];
+            memcpy(payload, &target, 4u);
         } else if (in->opcode == FB7_OP_FREE || in->opcode == FB7_OP_FREEZE) {
             const FlatFbV7CodeOperand *name_op = &code->operands[in->first_operand];
             const FlatFbV7CodeConstant *name_k = &code->constants[name_op->value];
