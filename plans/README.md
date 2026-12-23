@@ -621,3 +621,10 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FB7-v19 — Intermediate Terminal Instructions and GUARD/null Regression](89_FB7_V19_INTERMEDIATE_TERMINAL_GUARD_REGRESSION.md): permits existing `OK`/`FAIL` instructions before unreachable trailing source instructions, and adds exact plus observable regression coverage for `json#31` without changing GUARD evaluation.
 - [FB7-v20 — Ordinary Blocks, CALL and RETURN](90_FB7_V20_ORDINARY_BLOCKS_CALL_RETURN.md): enables ordinary and imported block labels, adapts typed block references to existing `OP_CALL`, and executes `RETURN` through the existing VM call stack; FNUN source-unit scope and `io.docs` enumeration are covered.
 - [FB7-v21 — FOREACH/NEXT and FREE](91_FB7_V21_FOREACH_NEXT_FREE.md): adapts typed collection-loop operands and FREE names to the existing `OP_FOREACH`, `OP_NEXT`, and `OP_FREE` instructions; covers variable, parsed-JSON, object-path and literal lists plus stale `io.ctxout` reference behavior.
+
+
+## FFI — Foreign Function Interface
+
+- [FFI1 — Library Manager](FFI1_LIBRARY_MANAGER.md): generation-aware library handles, retirement and deferred unload.
+- [FFI2 — Symbol Resolution](FFI2_SYMBOL_RESOLUTION.md): generation-pinned symbol handles and platform symbol lookup.
+- [FFI3 — Function Signatures](FFI3_FUNCTION_SIGNATURES.md): strict C signature grammar, fixed-width type descriptors and pointer ownership rules; invocation remains deferred to FFI4.

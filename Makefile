@@ -3613,3 +3613,8 @@ test-fb7-for-minimal:
 .PHONY: test-ffi-library-manager
 test-ffi-library-manager:
 	sh test/ffi/run_library_manager.sh
+
+# FFI3: standalone C signature parser and type descriptor regression.
+.PHONY: test-ffi-signature
+test-ffi-signature:
+	sh test/ffi/run_signature.sh
