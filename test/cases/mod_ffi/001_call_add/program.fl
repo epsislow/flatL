@@ -1,3 +1,4 @@
+use native ffi
 #main
   lib = ffi.open('bin/libflat_ffi_test.so')
   sym = ffi.symbol(lib, 'flat_test_add')
