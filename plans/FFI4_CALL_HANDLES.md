@@ -76,6 +76,32 @@ primitive before signalling completion. The call object remains valid until
 
 ## Dependency and validation
 
-Build requires libffi development headers and library (`pkg-config libffi`).
-Termux: `pkg install libffi`; Ubuntu: `sudo apt install libffi-dev`; MSYS2
-UCRT: `pacman -S mingw-w64-ucrt-x86_64-libffi`.
+Build requires libffi development headers and library. Use `make ffi=1`; the
+Makefile discovers the installation through `pkg-config libffi`. For unusual
+installations, override `FFI_CFLAGS` and `FFI_LIBS` on the make command line.
+Termux: `pkg install libffi`; Ubuntu/WSL: `sudo apt install libffi-dev`; MSYS2
+UCRT: `pacman -S mingw-w64-ucrt-x86_64-libffi`. The default `make ffi=0`
+build has no libffi dependency.
+
+## Implementation notes
+
+The standalone C call engine is implemented in `flat_ffi_call.h/.c`. It uses
+numeric `FlatFfiCallHandle` values, owns copied scalar argument frames, pins
+the resolved symbol generation before starting the worker, and retains that pin
+until `ffi.close()` releases the completed call. Concurrent `wait()` operations
+are protected against a racing `close()`; callers must not destroy the manager
+until all public call handles have been closed.
+
+The C-string marshaller makes a temporary NUL-terminated copy. `str` passes
+only the supplied data pointer and does not append a length parameter; the
+caller must keep its backing bytes alive until the call completes. Pointer
+arguments and pointer results are borrowed. `wait()` copies the stored result
+union; for pointer results, the pointed-to memory remains owned by the callee
+or its documented API.
+
+Build integration is optional: `make ffi=0` excludes the FFI sources and
+libffi dependency; `make ffi=1` adds the call engine and discovers libffi using
+`pkg-config`. `FFI_CFLAGS` and `FFI_LIBS` may be overridden for non-standard
+installations. The language-level `ffi` module registration and numeric
+signature-handle registry are separate runtime integration work; this slice
+provides the C call engine and does not yet expose the FlatL syntax directly.

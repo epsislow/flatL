@@ -4,6 +4,25 @@ endif
 CFLAGS  ?= -Wall -Wextra -std=c11 -Iinclude -D_GNU_SOURCE
 LDFLAGS ?=
 
+# Optional Foreign Function Interface (native libffi dependency).
+ffi ?= 0
+ifeq ($(ffi),1)
+FFI_CFLAGS ?= $(shell pkg-config --cflags libffi 2>/dev/null)
+FFI_LIBS ?= $(shell pkg-config --libs libffi 2>/dev/null)
+ifeq ($(strip $(FFI_LIBS)),)
+$(error ffi=1 requires libffi development files. Install libffi (Termux), libffi-dev (Debian/Ubuntu/WSL), or mingw-w64-ucrt-x86_64-libffi (MSYS2 UCRT64), or provide FFI_CFLAGS and FFI_LIBS)
+endif
+CFLAGS += $(FFI_CFLAGS) -DFLAT_WITH_FFI=1
+FFI_SRC = src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c
+FFI_LINK_LIBS = $(FFI_LIBS)
+else ifeq ($(ffi),0)
+CFLAGS += -DFLAT_WITH_FFI=0
+FFI_SRC =
+FFI_LINK_LIBS =
+else
+$(error ffi must be 0 or 1)
+endif
+
 # Optional modules (lowercase). Examples: make rebuild http=0 | dom_compile=0 | dom=0
 # Prefer `make rebuild http=0` (clean+build) when toggling — do not mix object caches.
 http ?= 1
@@ -332,12 +351,12 @@ NATIVE_VM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_ma
                  src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c \
                  src/lib/mod_list_values_to.c src/lib/mod_obj.c \
                  src/lib/mod_csv.c
-VM_EXTRA_LIBS = -lws2_32
+VM_EXTRA_LIBS = -lws2_32 $(FFI_LINK_LIBS)
 PLUGIN_TARGET =
 else
 CFLAGS += -pthread
 NATIVE_VM_MATH =
-VM_EXTRA_LIBS = -ldl -pthread
+VM_EXTRA_LIBS = -ldl -pthread $(FFI_LINK_LIBS)
 PLUGIN_TARGET = $(BINDIR)/libflat_math_trig.so $(BINDIR)/libflat_math_stats.so \
                 $(BINDIR)/libflat_math_mdim.so $(BINDIR)/libflat_math.so $(BINDIR)/libflat_list.so \
                 $(BINDIR)/libflat_obj.so $(BINDIR)/libflat_csv.so
@@ -411,7 +430,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
                 src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
-VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c \
+VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
@@ -3623,3 +3642,22 @@ test-ffi-signature:
 .PHONY: test-ffi-symbol-pin
 test-ffi-symbol-pin:
 	sh test/ffi/run_library_manager.sh
+
+
+# FFI4: asynchronous native calls through libffi.
+.PHONY: test-ffi-call
+ifeq ($(ffi),1)
+ifeq ($(OS),Windows_NT)
+FFI_TEST_THREAD_FLAGS =
+FFI_TEST_LOADER_LIBS =
+else
+FFI_TEST_THREAD_FLAGS = -pthread
+FFI_TEST_LOADER_LIBS = -ldl
+endif
+test-ffi-call:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_call test/ffi/call.c src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c $(LDFLAGS) $(FFI_LINK_LIBS) $(FFI_TEST_LOADER_LIBS) -lm
+	$(BINDIR)/test_ffi_call
+else
+test-ffi-call:
+	$(error test-ffi-call requires make ffi=1)
+endif
