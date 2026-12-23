@@ -99,6 +99,15 @@ set -e
     echo "FAIL: false FB7 GUARD returned $rc (expected 2)" >&2
     exit 1
 }
+FLAT_FB_VERSION=6 "$FLC" -o "$TMP/guard-false-fb6.fb" "$TMP/guard-false.fl"
+set +e
+"$FLVM" "$TMP/guard-false-fb6.fb"
+fb6_guard_rc=$?
+set -e
+[ "$fb6_guard_rc" -eq "$rc" ] || {
+    echo "FAIL: FB7/FB6 unmapped GUARD result differs (FB7=$rc FB6=$fb6_guard_rc)" >&2
+    exit 1
+}
 
 
 # ASSIGN keeps the original VM implementation: typed scalars, booleans, strings,
@@ -124,19 +133,105 @@ set -e
     exit 1
 }
 
-# Mapped #or handlers remain outside this deliberately narrow slice.
-if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-handler.fb" "$TMP/guard-handler.fl" 2>/dev/null; then
-    echo "FAIL: FB7-v15 unexpectedly accepted a mapped GUARD handler" >&2
-    exit 1
-fi
-[ ! -e "$TMP/guard-handler.fb" ] || {
-    echo "FAIL: rejected mapped GUARD left an output file" >&2
-    exit 1
-}
+# A mapped #or handler is a direct block target, not a call frame.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-handler.fb" "$TMP/guard-handler.fl"
+"$FLVM" "$TMP/guard-handler.fb"
 
-# RETURN is deliberately outside the v14 executable subset.
+cat > "$TMP/guard-variable.fl" <<'FL'
+#main
+  actual = 7
+  expected = 7
+  actual == expected
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-variable.fb" "$TMP/guard-variable.fl"
+"$FLVM" "$TMP/guard-variable.fb"
+
+cat > "$TMP/guard-comparisons.fl" <<'FL'
+#main
+  actual = 7
+  actual == 7
+  actual != 8
+  actual < 8
+  actual > 6
+  actual <= 7
+  actual >= 7
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-comparisons.fb" "$TMP/guard-comparisons.fl"
+"$FLVM" "$TMP/guard-comparisons.fb"
+
+cat > "$TMP/guard-local.fl" <<'FL'
+#main
+  actual = 7
+  actual == 8
+    OK
+  FAIL
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-local.fb" "$TMP/guard-local.fl"
+"$FLVM" "$TMP/guard-local.fb"
+
+cat > "$TMP/guard-nested.fl" <<'FL'
+#main
+  actual = 7
+  actual == 8 #.outer
+  FAIL
+#or.#main.outer
+  actual == 9 #.inner
+  FAIL
+#or.inner
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-nested.fb" "$TMP/guard-nested.fl"
+"$FLVM" "$TMP/guard-nested.fb"
+
+cat > "$TMP/guard-panic-any.fl" <<'FL'
+#main
+  flag:b = true
+  number:u16 = 1
+  flag == number
+  FAIL
+#panic.any
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-panic-any.fb" "$TMP/guard-panic-any.fl"
+"$FLVM" "$TMP/guard-panic-any.fb"
+
+cat > "$TMP/guard-panic-scoped.fl" <<'FL'
+#main
+  flag:b = true
+  number:u16 = 1
+  flag == number
+  FAIL
+#panic.#main.any
+  OK
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-panic-scoped.fb" "$TMP/guard-panic-scoped.fl"
+"$FLVM" "$TMP/guard-panic-scoped.fb"
+
+cat > "$TMP/guard-dense.fl" <<'FL'
+@fb:pool
+  7
+  8
+@fb:slots
+  value
+#main
+  &as s0 p0
+  &gu s0 < p1
+  &ok
+FL
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP/guard-dense.fb" "$TMP/guard-dense.fl"
+"$FLVM" "$TMP/guard-dense.fb"
+
+# Differential execution against the unchanged FB6 compiler/VM path.
+for name in guard-handler guard-variable guard-comparisons guard-local guard-nested guard-panic-any guard-panic-scoped guard-dense; do
+    FLAT_FB_VERSION=6 "$FLC" -o "$TMP/$name-fb6.fb" "$TMP/$name.fl"
+    "$FLVM" "$TMP/$name-fb6.fb"
+done
+
+# RETURN remains outside the FB7-v16 executable subset.
 if FLAT_FB_VERSION=7 "$FLC" -o "$TMP/return.fb" "$TMP/return.fl" 2>/dev/null; then
-    echo "FAIL: FB7-v14 unexpectedly accepted RETURN" >&2
+    echo "FAIL: FB7-v16 unexpectedly accepted RETURN" >&2
     exit 1
 fi
 [ ! -e "$TMP/return.fb" ] || {
@@ -144,4 +239,4 @@ fi
     exit 1
 }
 
-echo "OK: FB7-v15 ASSIGN + GUARD + terminal execution; mapped handlers and RETURN deferred; FB6 parity"
+echo "OK: FB7-v16 ASSIGN + GUARD expressions/handlers + terminal execution; RETURN deferred; FB6 parity"

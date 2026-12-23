@@ -726,14 +726,22 @@ static int parse_plin_section(const uint8_t *sec, size_t sec_len, FlatPanicSite 
     return 0;
 }
 
+static uint32_t flat_fb_v7_label_hash(const char *label) {
+    uint32_t h = 5381u;
+    const unsigned char *p;
+    for (p = (const unsigned char *)label; *p; ++p) h = h * 33u + *p;
+    return h;
+}
+
 static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section;
+    const FlatFbV7SectionView *code_section, *label_section, *plin_section;
     const FlatFbV7Code *code;
-    size_t legacy_size = 48u, ip = 48u;
-    uint32_t i;
-    int guard_seen = 0, terminal_seen = 0, rc = -1;
+    size_t legacy_size = 48u;
+    size_t *block_offsets = NULL, *instr_ips = NULL, *payload_sizes = NULL;
+    uint32_t i, b;
+    int rc = -1;
 
     memset(&container, 0, sizeof container);
     memset(&code_view, 0, sizeof code_view);
@@ -742,107 +750,164 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
         goto done;
     }
     code_section = flat_fb_v7_find_section(&container, "CODE");
-    if (!code_section || code_section->length > (uint64_t)SIZE_MAX ||
+    label_section = flat_fb_v7_find_section(&container, "BLBL");
+    plin_section = flat_fb_v7_find_section(&container, "PLIN");
+    if (!code_section || !label_section || code_section->length > (uint64_t)SIZE_MAX ||
+        label_section->length > (uint64_t)SIZE_MAX ||
         flat_fb_v7_parse_code(code_section->data, (size_t)code_section->length,
                               &code_view) != 0) {
-        fprintf(stderr, "flvm: invalid or unsupported FB7 CODE section\n");
+        fprintf(stderr, "flvm: invalid or unsupported FB7 CODE/BLBL section\n");
         goto done;
     }
     code = &code_view.code;
-    if (container.block_count != 1 || container.var_slots > (uint32_t)FLAT_MAX_VARS ||
-        code->block_count != 1 || code->blocks[0].block_id != 0 ||
-        code->blocks[0].first_instruction != 0 || code->blocks[0].flags != 0 ||
-        code->blocks[0].instruction_count == 0 ||
-        code->blocks[0].instruction_count != code->instruction_count) {
-        fprintf(stderr, "flvm: invalid FB7 single-main block or variable-slot count\n");
+    if (container.block_count == 0 || container.block_count > FGIR_MAX_BLOCKS ||
+        container.var_slots > (uint32_t)FLAT_MAX_VARS ||
+        code->block_count != container.block_count || code->blocks[0].block_id != 0 ||
+        code->blocks[0].first_instruction != 0 || code->blocks[0].instruction_count == 0) {
+        fprintf(stderr, "flvm: invalid FB7 block directory or variable-slot count\n");
         goto done;
     }
 
-    for (i = 0; i < code->instruction_count; ++i) {
-        const FlatFbV7CodeInstruction *in = &code->instructions[i];
-        size_t payload_size = 0;
-        if (terminal_seen) {
-            fprintf(stderr, "flvm: FB7 instructions after terminal are not supported\n");
-            goto done;
+    out->block_labels = (char (*)[FGIR_MAX_LABEL])calloc(container.block_count, sizeof(*out->block_labels));
+    if (!out->block_labels) { fprintf(stderr, "flvm: out of memory loading FB7 labels\n"); goto done; }
+    {
+        const uint8_t *p = label_section->data;
+        size_t n = (size_t)label_section->length, pos = 6u;
+        uint16_t count;
+        if (n < 6u || read_u32_le(p) != FLAT_FB_LABEL_MAGIC) {
+            fprintf(stderr, "flvm: invalid FB7 BLBL section\n"); goto done;
         }
-        if (in->opcode == FB7_OP_ASSIGN) {
-            const FlatFbV7CodeOperand *line_op, *mod_op;
-            const FlatFbV7CodeConstant *line;
-            uint64_t mod;
-            if (guard_seen || in->operand_count != 2) {
-                fprintf(stderr, "flvm: invalid FB7 ASSIGN operand shape\n");
-                goto done;
+        count = read_u16_le(p + 4);
+        if (count != container.block_count) { fprintf(stderr, "flvm: FB7 BLBL count mismatch\n"); goto done; }
+        for (b = 0; b < count; ++b) {
+            uint16_t len;
+            if (pos + 2u > n) { fprintf(stderr, "flvm: truncated FB7 BLBL section\n"); goto done; }
+            len = read_u16_le(p + pos); pos += 2u;
+            if (!len || len >= FGIR_MAX_LABEL || pos + len > n || memchr(p + pos, '\0', len) != NULL) {
+                fprintf(stderr, "flvm: invalid FB7 block label\n"); goto done;
             }
-            line_op = &code->operands[in->first_operand];
-            mod_op = &code->operands[in->first_operand + 1u];
-            if (line_op->kind != FB7_OPERAND_CONST || line_op->value >= code->constant_count ||
-                mod_op->kind != FB7_OPERAND_I64 || mod_op->value > FGIR_LINE_MOD_TILDE) {
-                fprintf(stderr, "flvm: invalid FB7 ASSIGN operands\n");
-                goto done;
+            memcpy(out->block_labels[b], p + pos, len); out->block_labels[b][len] = '\0'; pos += len;
+            if ((b == 0 && strcmp(out->block_labels[b], "#main") != 0) ||
+                (b > 0 && strncmp(out->block_labels[b], "#or.", 4) != 0 &&
+                 strncmp(out->block_labels[b], "#panic.", 7) != 0)) {
+                fprintf(stderr, "flvm: FB7-v16 only accepts #main, #or and #panic handler labels\n"); goto done;
             }
-            line = &code->constants[line_op->value];
-            mod = mod_op->value;
-            if (line->kind != FB7_CONST_UTF8 || line->length == 0 ||
-                memchr(line->data, '\0', line->length) != NULL ||
-                line->length + 1u + 1u + (mod == FGIR_LINE_MOD_TILDE ? 4u : 0u) > 225u) {
-                fprintf(stderr, "flvm: invalid or oversized FB7 ASSIGN text constant\n");
-                goto done;
+            {
+                uint32_t prior;
+                for (prior = 0; prior < b; ++prior) {
+                    if (strcmp(out->block_labels[prior], out->block_labels[b]) == 0) {
+                        fprintf(stderr, "flvm: duplicate FB7 block label\n"); goto done;
+                    }
+                }
             }
-            payload_size = 1u + line->length + 1u + (mod == FGIR_LINE_MOD_TILDE ? 4u : 0u);
-        } else if (in->opcode == FB7_OP_GUARD) {
-            const FlatFbV7CodeOperand *op;
-            const FlatFbV7CodeConstant *expr;
-            if (guard_seen || i + 2u != code->instruction_count || in->operand_count != 1) {
-                fprintf(stderr, "flvm: FB7 supports only one unmapped GUARD immediately before terminal\n");
-                goto done;
-            }
-            op = &code->operands[in->first_operand];
-            if (op->kind != FB7_OPERAND_EXPR || op->value >= code->constant_count) {
-                fprintf(stderr, "flvm: invalid FB7 GUARD operand\n");
-                goto done;
-            }
-            expr = &code->constants[op->value];
-            if (expr->kind != FB7_CONST_UTF8 || expr->length == 0 ||
-                expr->length + 5u > UINT8_MAX || memchr(expr->data, '\0', expr->length) != NULL) {
-                fprintf(stderr, "flvm: invalid FB7 GUARD expression constant\n");
-                goto done;
-            }
-            payload_size = 4u + expr->length + 1u;
-            guard_seen = 1;
-        } else if (in->opcode == FB7_OP_OK || in->opcode == FB7_OP_FAIL) {
-            if (in->operand_count != 0 || i + 1u != code->instruction_count) {
-                fprintf(stderr, "flvm: FB7 program must end with operand-free OK or FAIL\n");
-                goto done;
-            }
-            payload_size = 0;
-            terminal_seen = 1;
-        } else {
-            fprintf(stderr, "flvm: unsupported FB7 opcode %u in this execution slice\n",
-                    (unsigned)in->opcode);
-            goto done;
         }
-        if (payload_size > UINT8_MAX || legacy_size > SIZE_MAX - 2u - payload_size) {
-            fprintf(stderr, "flvm: FB7 adapted bytecode is too large\n");
-            goto done;
-        }
-        legacy_size += 2u + payload_size;
+        if (pos != n) { fprintf(stderr, "flvm: trailing bytes in FB7 BLBL section\n"); goto done; }
     }
-    if (!terminal_seen) {
-        fprintf(stderr, "flvm: FB7 program has no terminal instruction\n");
-        goto done;
+    if (plin_section) {
+        if (plin_section->length > (uint64_t)SIZE_MAX ||
+            parse_plin_section(plin_section->data, (size_t)plin_section->length,
+                               &out->panic_sites, &out->panic_site_count) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 PLIN section\n"); goto done;
+        }
     }
+
+    block_offsets = (size_t *)calloc(code->block_count, sizeof(*block_offsets));
+    instr_ips = (size_t *)calloc(code->instruction_count, sizeof(*instr_ips));
+    payload_sizes = (size_t *)calloc(code->instruction_count, sizeof(*payload_sizes));
+    if (!block_offsets || !instr_ips || !payload_sizes) { fprintf(stderr, "flvm: out of memory adapting FB7 code\n"); goto done; }
+
+    for (b = 0; b < code->block_count; ++b) {
+        const FlatFbV7CodeBlock *cb = &code->blocks[b];
+        int terminal_seen = 0;
+        if (cb->block_id != b || cb->flags || cb->instruction_count == 0 ||
+            cb->first_instruction > code->instruction_count ||
+            cb->instruction_count > code->instruction_count - cb->first_instruction) {
+            fprintf(stderr, "flvm: invalid FB7 CODE block record\n"); goto done;
+        }
+        block_offsets[b] = legacy_size;
+        for (i = cb->first_instruction; i < cb->first_instruction + cb->instruction_count; ++i) {
+            const FlatFbV7CodeInstruction *in = &code->instructions[i];
+            size_t payload_size = 0;
+            instr_ips[i] = legacy_size;
+            if (terminal_seen) { fprintf(stderr, "flvm: FB7 instructions after block terminal\n"); goto done; }
+            if (in->opcode == FB7_OP_ASSIGN) {
+                const FlatFbV7CodeOperand *line_op, *mod_op;
+                const FlatFbV7CodeConstant *line;
+                uint64_t mod;
+                if ((in->operand_count != 2 && in->operand_count != 3)) { fprintf(stderr, "flvm: invalid FB7 ASSIGN operand shape\n"); goto done; }
+                line_op = &code->operands[in->first_operand];
+                mod_op = &code->operands[in->first_operand + 1u];
+                if (line_op->kind != FB7_OPERAND_CONST || line_op->value >= code->constant_count ||
+                    mod_op->kind != FB7_OPERAND_I64 || mod_op->value > FGIR_LINE_MOD_TILDE) {
+                    fprintf(stderr, "flvm: invalid FB7 ASSIGN operands\n"); goto done;
+                }
+                mod = mod_op->value;
+                if (in->operand_count == 3 && (mod != FGIR_LINE_MOD_TILDE ||
+                    code->operands[in->first_operand + 2u].kind != FB7_OPERAND_BLOCK ||
+                    code->operands[in->first_operand + 2u].value >= code->block_count ||
+                    code->operands[in->first_operand + 2u].value == 0 ||
+                    strncmp(out->block_labels[code->operands[in->first_operand + 2u].value], "#or.", 4) != 0)) {
+                    fprintf(stderr, "flvm: invalid FB7 ASSIGN handler operand\n"); goto done;
+                }
+                line = &code->constants[line_op->value];
+                if (line->kind != FB7_CONST_UTF8 || line->length == 0 ||
+                    memchr(line->data, '\0', line->length) != NULL ||
+                    line->length + 1u + 1u + (mod == FGIR_LINE_MOD_TILDE ? 4u : 0u) > 225u) {
+                    fprintf(stderr, "flvm: invalid or oversized FB7 ASSIGN text constant\n"); goto done;
+                }
+                payload_size = 2u + line->length + (mod == FGIR_LINE_MOD_TILDE ? 4u : 0u);
+            } else if (in->opcode == FB7_OP_GUARD) {
+                const FlatFbV7CodeOperand *op;
+                const FlatFbV7CodeConstant *expr;
+                if (in->operand_count != 1 && in->operand_count != 2) { fprintf(stderr, "flvm: invalid FB7 GUARD operand shape\n"); goto done; }
+                op = &code->operands[in->first_operand];
+                if (op->kind != FB7_OPERAND_EXPR || op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 GUARD expression operand\n"); goto done;
+                }
+                if (in->operand_count == 2 && (code->operands[in->first_operand + 1u].kind != FB7_OPERAND_BLOCK ||
+                    code->operands[in->first_operand + 1u].value >= code->block_count ||
+                    code->operands[in->first_operand + 1u].value == 0 ||
+                    strncmp(out->block_labels[code->operands[in->first_operand + 1u].value], "#or.", 4) != 0)) {
+                    fprintf(stderr, "flvm: invalid FB7 GUARD handler block operand\n"); goto done;
+                }
+                expr = &code->constants[op->value];
+                if (expr->kind != FB7_CONST_UTF8 || expr->length == 0 ||
+                    expr->length + 5u > UINT8_MAX || memchr(expr->data, '\0', expr->length) != NULL) {
+                    fprintf(stderr, "flvm: invalid FB7 GUARD expression constant\n"); goto done;
+                }
+                payload_size = 5u + expr->length;
+            } else if (in->opcode == FB7_OP_OK || in->opcode == FB7_OP_FAIL) {
+                if (in->operand_count != 0 || i + 1u != cb->first_instruction + cb->instruction_count) {
+                    fprintf(stderr, "flvm: each FB7 block must end with operand-free OK or FAIL\n"); goto done;
+                }
+                terminal_seen = 1;
+            } else {
+                fprintf(stderr, "flvm: unsupported FB7 opcode %u in v16 execution slice\n", (unsigned)in->opcode);
+                goto done;
+            }
+            if (payload_size > UINT8_MAX || legacy_size > SIZE_MAX - 2u - payload_size || legacy_size > UINT32_MAX) {
+                fprintf(stderr, "flvm: FB7 adapted bytecode is too large\n"); goto done;
+            }
+            payload_sizes[i] = payload_size;
+            legacy_size += 2u + payload_size;
+        }
+        if (!terminal_seen) { fprintf(stderr, "flvm: FB7 block is missing terminal OK/FAIL\n"); goto done; }
+    }
+    if (legacy_size > UINT32_MAX) { fprintf(stderr, "flvm: FB7 bytecode offset exceeds 32-bit range\n"); goto done; }
 
     out->data = (uint8_t *)calloc(legacy_size, 1u);
-    out->blocks = (FlatBlockEntry *)calloc(1u, sizeof(*out->blocks));
-    out->block_labels = (char (*)[FGIR_MAX_LABEL])calloc(1u, sizeof(*out->block_labels));
-    if (!out->data || !out->blocks || !out->block_labels) {
-        fprintf(stderr, "flvm: out of memory loading FB7 program\n");
-        goto done;
+    out->blocks = (FlatBlockEntry *)calloc(code->block_count, sizeof(*out->blocks));
+    if (!out->data || !out->blocks) { fprintf(stderr, "flvm: out of memory loading FB7 bytecode\n"); goto done; }
+    for (b = 0; b < code->block_count; ++b) {
+        out->blocks[b].block_id = strcmp(out->block_labels[b], "#panic.any") == 0
+                                      ? flat_fb_v7_label_hash("#panic.any") : b;
+        out->blocks[b].offset = (uint32_t)block_offsets[b];
     }
     for (i = 0; i < code->instruction_count; ++i) {
         const FlatFbV7CodeInstruction *in = &code->instructions[i];
+        size_t ip = instr_ips[i], payload_size = payload_sizes[i];
         uint8_t *payload = out->data + ip + 2u;
-        size_t payload_size = 0;
+        uint32_t handler_offset = 0;
         out->data[ip] = in->opcode == FB7_OP_ASSIGN ? OP_ASSIGN :
                         in->opcode == FB7_OP_GUARD ? OP_GUARD :
                         in->opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
@@ -851,37 +916,40 @@ static int flat_fb_parse_v7_terminal(uint8_t *buf, size_t fsize, FlatBytecode *o
             const FlatFbV7CodeOperand *mod_op = &code->operands[in->first_operand + 1u];
             const FlatFbV7CodeConstant *line = &code->constants[line_op->value];
             uint8_t mod = (uint8_t)mod_op->value;
+            if (in->operand_count == 3) handler_offset = (uint32_t)block_offsets[code->operands[in->first_operand + 2u].value];
             payload[0] = mod;
             memcpy(payload + 1u, line->data, line->length);
             payload[1u + line->length] = 0;
-            payload_size = 2u + line->length;
             if (mod == FGIR_LINE_MOD_TILDE) {
-                memset(payload + payload_size, 0, 4u);
-                payload_size += 4u;
+                memcpy(payload + 2u + line->length, &handler_offset, 4u);
             }
         } else if (in->opcode == FB7_OP_GUARD) {
             const FlatFbV7CodeOperand *op = &code->operands[in->first_operand];
             const FlatFbV7CodeConstant *expr = &code->constants[op->value];
-            /* Zero handler offset retains the established unmapped-GUARD behavior. */
-            memset(payload, 0, 4u);
+            if (in->operand_count == 2) handler_offset = (uint32_t)block_offsets[code->operands[in->first_operand + 1u].value];
+            memcpy(payload, &handler_offset, 4u);
             memcpy(payload + 4u, expr->data, expr->length);
             payload[4u + expr->length] = 0;
-            payload_size = 5u + expr->length;
         }
         out->data[ip + 1u] = (uint8_t)payload_size;
-        ip += 2u + payload_size;
+    }
+    for (i = 0; i < out->panic_site_count; ++i) {
+        uint32_t site_ip = out->panic_sites[i].ip;
+        if ((i > 0 && out->panic_sites[i - 1u].ip >= site_ip) ||
+            (size_t)site_ip + 2u > legacy_size ||
+            (out->data[site_ip] != OP_ASSIGN && out->data[site_ip] != OP_GUARD)) {
+            fprintf(stderr, "flvm: FB7 PLIN references a non-executable panic site\n"); goto done;
+        }
     }
     out->size = legacy_size;
     out->code_size = legacy_size;
     out->format_version = FLAT_FB_V7_FORMAT_VERSION;
     out->var_slots = container.var_slots;
-    out->block_count = 1;
-    out->blocks[0].block_id = 0;
-    out->blocks[0].offset = 48;
-    memcpy(out->block_labels[0], "#main", sizeof("#main"));
+    out->block_count = code->block_count;
     rc = 0;
 
 done:
+    free(block_offsets); free(instr_ips); free(payload_sizes);
     flat_fb_v7_free_code(&code_view);
     flat_fb_v7_free_container(&container);
     free(buf);
