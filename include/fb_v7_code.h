@@ -18,9 +18,12 @@
  * RETURN = no operands. The loader adapts them to the existing OP_CALL/OP_RETURN. */
 typedef enum {
     FB7_OP_ASSIGN = 1, FB7_OP_GUARD, FB7_OP_CALL, FB7_OP_RETURN,
-    FB7_OP_FOREACH, FB7_OP_OK, FB7_OP_FAIL, FB7_OP_PANIC,
-    FB7_OP_NATIVE, FB7_OP_FREE, FB7_OP_FOR, FB7_OP_JUMP,
-    FB7_OP_CALL_BLOCK, FB7_OP_NEXT, FB7_OP_CALL_FUNCTION,
+    FB7_OP_FOREACH, /* BLOCK loop-body target + CONST original foreach(...) line. */
+    FB7_OP_OK, FB7_OP_FAIL, FB7_OP_PANIC,
+    FB7_OP_NATIVE, FB7_OP_FREE, /* CONST variable name; loader emits OP_FREE. */
+    FB7_OP_FOR, FB7_OP_JUMP,
+    FB7_OP_CALL_BLOCK, FB7_OP_NEXT, /* no operands; loader emits OP_NEXT. */
+    FB7_OP_CALL_FUNCTION,
     FB7_OP_PANIC_RESET, FB7_OP_PANIC_REASON, FB7_OP_FREEZE,
     FB7_OP_PANIC_LOC, FB7_OP_WHILE, FB7_OP_DOWHILE, FB7_OP_LOOP,
     /* CODE v2 value identity and name-binding operations. */
