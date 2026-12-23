@@ -1422,6 +1422,78 @@ static int flat_fb7_build_natv(const FlatFb7NativeSymbol *items, size_t count,
     return 0;
 }
 
+static int flat_fb7_build_ffun(const FgirProgram *prog, uint8_t **data_out, size_t *len_out,
+                               char *err, size_t err_size) {
+    FlatFbFunctionEntry *entries = NULL;
+    FILE *tmp = NULL;
+    long end_pos;
+    uint8_t *data = NULL;
+    int fi;
+    *data_out = NULL;
+    *len_out = 0;
+    if (!prog || prog->function_count <= 0) return 0;
+    if (prog->function_count > UINT16_MAX) {
+        snprintf(err, err_size, "invalid FB7 function catalog");
+        return -1;
+    }
+    entries = (FlatFbFunctionEntry *)calloc((size_t)prog->function_count, sizeof(*entries));
+    if (!entries) { snprintf(err, err_size, "out of memory building FB7 FFUN"); return -1; }
+    for (fi = 0; fi < prog->function_count; ++fi) {
+        const FgirFunction *fn = &prog->functions[fi];
+        int bi, pi, ri;
+        snprintf(entries[fi].name, sizeof entries[fi].name, "%s", fn->name);
+        entries[fi].return_count = (uint8_t)fn->return_count;
+        for (ri = 0; ri < fn->return_count; ++ri) {
+            snprintf(entries[fi].return_names[ri], sizeof entries[fi].return_names[ri], "%s", fn->return_names[ri]);
+            entries[fi].return_has_type_arr[ri] = fn->return_has_type_arr[ri];
+            snprintf(entries[fi].return_type_spec_arr[ri], sizeof entries[fi].return_type_spec_arr[ri], "%s", fn->return_type_spec_arr[ri]);
+        }
+        snprintf(entries[fi].return_name, sizeof entries[fi].return_name, "%s", fn->return_name);
+        entries[fi].param_count = (uint8_t)fn->param_count;
+        entries[fi].func_vcx_slots = fn->func_vcx_slots;
+        entries[fi].return_has_type = fn->return_has_type;
+        snprintf(entries[fi].return_type_spec, sizeof entries[fi].return_type_spec, "%s", fn->return_type_spec);
+        for (pi = 0; pi < fn->param_count; ++pi) {
+            entries[fi].param_has_type[pi] = fn->param_has_type[pi];
+            snprintf(entries[fi].param_type_spec[pi], sizeof entries[fi].param_type_spec[pi], "%s", fn->param_type_spec[pi]);
+        }
+        entries[fi].def_tag_has_section = fn->def_tag_has_section;
+        snprintf(entries[fi].def_tag_canonical, sizeof entries[fi].def_tag_canonical, "%s", fn->def_tag_canonical);
+        entries[fi].impl_block_id = UINT32_MAX;
+        entries[fi].executor_block_id = UINT32_MAX;
+        for (bi = 0; bi < prog->block_count; ++bi) {
+            if (strcmp(prog->blocks[bi].label, fn->impl_label) == 0)
+                entries[fi].impl_block_id = (uint32_t)block_id_for(&prog->blocks[bi]);
+            if (strcmp(prog->blocks[bi].label, fn->executor_label) == 0)
+                entries[fi].executor_block_id = (uint32_t)block_id_for(&prog->blocks[bi]);
+        }
+        if (entries[fi].impl_block_id == UINT32_MAX || entries[fi].executor_block_id == UINT32_MAX) {
+            free(entries);
+            snprintf(err, err_size, "FB7 function %s references a missing implementation or executor block", fn->name);
+            return -1;
+        }
+    }
+    tmp = tmpfile();
+    if (!tmp || flat_fb_write_ffun_section(tmp, (uint16_t)prog->function_count, entries) != 0 ||
+        (end_pos = ftell(tmp)) < 0 || fseek(tmp, 0, SEEK_SET) != 0) {
+        if (tmp) fclose(tmp);
+        free(entries);
+        snprintf(err, err_size, "unable to build FB7 FFUN section");
+        return -1;
+    }
+    data = (uint8_t *)malloc((size_t)end_pos);
+    if (!data || fread(data, 1u, (size_t)end_pos, tmp) != (size_t)end_pos) {
+        free(data); fclose(tmp); free(entries);
+        snprintf(err, err_size, "unable to read FB7 FFUN section");
+        return -1;
+    }
+    fclose(tmp);
+    free(entries);
+    *data_out = data;
+    *len_out = (size_t)end_pos;
+    return 0;
+}
+
 static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *out_path,
                                          const FlatSchemaCatalog *schemas,
                                          char *err, size_t err_size) {
@@ -1431,14 +1503,14 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     FlatFbV7CodeConstant *constants = NULL;
     uint8_t **owned_const_data = NULL;
     FlatFbV7Code code;
-    FlatFbV7Section sections[7];
+    FlatFbV7Section sections[8];
     const FgirBlock **ordered = NULL;
     uint32_t *fgir_to_code = NULL;
     char (*labels)[FGIR_MAX_LABEL] = NULL;
     char (*panic_locs)[FLAT_PANIC_LOC_MAX] = NULL;
     size_t *instr_legacy_ips = NULL;
-    uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL, *schm_data = NULL;
-    size_t fnun_len = 0, fnat_len = 0, natv_len = 0, schm_len = 0;
+    uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL, *schm_data = NULL, *ffun_data = NULL;
+    size_t fnun_len = 0, fnat_len = 0, natv_len = 0, schm_len = 0, ffun_len = 0;
     FlatFb7NativeSymbol *native_symbols = NULL;
     size_t native_symbol_count = 0, native_symbol_capacity = 0;
     size_t label_len = 6u, plin_len = 8u, legacy_ip = 48u;
@@ -1451,13 +1523,13 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     int bi, i, rc = -1;
     if (!prog || !prog->blocks || prog->block_count < 1 ||
         prog->block_count > FGIR_MAX_BLOCKS || prog->main_index < 0 ||
-        prog->main_index >= prog->block_count || prog->function_count != 0 ||
+        prog->main_index >= prog->block_count ||
         prog->native_unit_count < 0 || prog->native_unit_count > FGIR_MAX_NATIVE_UNITS ||
         (prog->native_unit_count > 0 && !prog->native_units) ||
         prog->blocks[prog->main_index].param_count != 0 ||
         strcmp(prog->blocks[prog->main_index].label, "#main") != 0) {
         snprintf(err, err_size,
-                 "FB7-v25 supports schemas with #main and ordinary/handler blocks without parameters or functions");
+                 "FB7 executable requires #main and blocks without direct block parameters");
         return -1;
     }
     if (validate_free_in_program(prog, schemas, err, err_size) != 0) return -1;
@@ -1500,6 +1572,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
         }
         instruction_count += (uint32_t)ordered[bi]->instr_count;
     }
+    if (flat_fb7_build_ffun(prog, &ffun_data, &ffun_len, err, err_size) != 0) goto done;
     instructions = (FlatFbV7CodeInstruction *)calloc(instruction_count, sizeof(*instructions));
     operands = (FlatFbV7CodeOperand *)calloc((size_t)instruction_count * 5u, sizeof(*operands));
     constants = (FlatFbV7CodeConstant *)calloc((size_t)instruction_count * 3u, sizeof(*constants));
@@ -1638,6 +1711,146 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     memcpy(owned_const_data[constant_count], ins->call_out, bind_len);
                     bind_k->data = owned_const_data[constant_count];
                 } else bind_k->data = (const uint8_t *)"";
+                constant_count++;
+            } else if (ins->kind == FGIR_CALL_BLOCK) {
+                char target_expr[FGIR_MAX_LABEL];
+                char bind_name[64];
+                size_t target_len, bind_len, total;
+                uint8_t call_block_payload[FGIR_MAX_LABEL + 64u];
+                int cb_rc = flat_fb_dense_lower_call_block(prog, b, ins, target_expr,
+                                                            sizeof target_expr, bind_name,
+                                                            sizeof bind_name);
+                FlatFbV7CodeOperand *payload_op;
+                FlatFbV7CodeConstant *payload_k;
+                if (cb_rc < 0) {
+                    snprintf(err, err_size, "invalid structured dense call-block operands");
+                    goto done;
+                }
+                if (cb_rc == 0) {
+                    snprintf(target_expr, sizeof target_expr, "%s", ins->call_target);
+                    snprintf(bind_name, sizeof bind_name, "%s", ins->call_out);
+                }
+                target_len = strlen(target_expr) + 1u;
+                bind_len = strlen(bind_name) + 1u;
+                total = target_len + bind_len;
+                if (!target_expr[0] || total > sizeof call_block_payload || total > UINT8_MAX) {
+                    snprintf(err, err_size, "call block expression too long");
+                    goto done;
+                }
+                memcpy(call_block_payload, target_expr, target_len);
+                memcpy(call_block_payload + target_len, bind_name, bind_len);
+                out->opcode = FB7_OP_CALL_BLOCK;
+                out->operand_count = 1;
+                payload_op = &operands[operand_count++];
+                payload_op->kind = FB7_OPERAND_CONST;
+                payload_op->value = constant_count;
+                payload_k = &constants[constant_count];
+                payload_k->kind = FB7_CONST_BYTES;
+                payload_k->length = (uint32_t)total;
+                owned_const_data[constant_count] = (uint8_t *)malloc(total);
+                if (!owned_const_data[constant_count]) {
+                    snprintf(err, err_size, "out of memory");
+                    goto done;
+                }
+                memcpy(owned_const_data[constant_count], call_block_payload, total);
+                payload_k->data = owned_const_data[constant_count];
+                constant_count++;
+            } else if (ins->kind == FGIR_FUNC_CALL_VM) {
+                const FgirFunction *fn = NULL;
+                uint8_t call_payload[255];
+                size_t pos = 0;
+                uint16_t fi;
+                uint8_t argc = 0;
+                int pi;
+                FlatFbV7CodeOperand *payload_op;
+                FlatFbV7CodeConstant *payload_k;
+
+                if (ins->func_resolved_index >= 0) {
+                    fn = flat_func_at(prog, ins->func_resolved_index);
+                } else if (!ins->func_call_dynamic_tag) {
+                    fn = flat_func_find(prog, ins->func_name);
+                }
+                if (ins->func_call_dynamic_tag) {
+                    char argbuf[FGIR_MAX_LINE];
+                    char argtok[FGIR_MAX_FUNC_PARAMS][64];
+                    int ac = 0;
+                    snprintf(argbuf, sizeof argbuf, "%s", ins->func_args);
+                    if (flat_func_split_param_list(argbuf, argtok, FGIR_MAX_FUNC_PARAMS, &ac) != 0) {
+                        snprintf(err, err_size, "call vm: too many arguments");
+                        goto done;
+                    }
+                    argc = (uint8_t)ac;
+                    for (pi = 0; pi < prog->function_count; pi++) {
+                        if (strcmp(prog->functions[pi].name, ins->func_name) == 0 &&
+                            prog->functions[pi].param_count == (int)argc) {
+                            fn = &prog->functions[pi];
+                            break;
+                        }
+                    }
+                    fi = (uint16_t)FLAT_FUNC_CALL_FI_DYNAMIC;
+                } else {
+                    if (!fn) {
+                        snprintf(err, err_size, "call vm: unknown function %s", ins->func_name);
+                        goto done;
+                    }
+                    fi = (uint16_t)(ins->func_resolved_index >= 0 ? ins->func_resolved_index
+                                                                 : flat_func_index(prog, ins->func_name));
+                    argc = (uint8_t)fn->param_count;
+                }
+                if (!fn || (fi != FLAT_FUNC_CALL_FI_DYNAMIC && fi >= (uint16_t)prog->function_count)) {
+                    snprintf(err, err_size, "call vm: invalid function reference %s", ins->func_name);
+                    goto done;
+                }
+                memcpy(call_payload + pos, &fi, 2u); pos += 2u;
+                call_payload[pos++] = argc;
+                call_payload[pos++] = (uint8_t)(fn->is_global_executor ? 1u : 0u);
+                if (fi == FLAT_FUNC_CALL_FI_DYNAMIC) {
+                    size_t nl = strlen(ins->func_name) + 1u;
+                    size_t tl = strlen(ins->func_call_tag_expr) + 1u;
+                    if (pos + nl + tl > sizeof call_payload) {
+                        snprintf(err, err_size, "call vm payload too long");
+                        goto done;
+                    }
+                    memcpy(call_payload + pos, ins->func_name, nl); pos += nl;
+                    memcpy(call_payload + pos, ins->func_call_tag_expr, tl); pos += tl;
+                }
+                for (pi = 0; pi < fn->return_count; pi++) {
+                    const char *ret_name = (pi < ins->func_ret_count) ? ins->func_rets[pi]
+                                                                      : fn->return_names[pi];
+                    size_t n = strlen(ret_name) + 1u;
+                    if (!ret_name[0] || pos + n > sizeof call_payload) {
+                        snprintf(err, err_size, "call vm: invalid or oversized return binding");
+                        goto done;
+                    }
+                    memcpy(call_payload + pos, ret_name, n); pos += n;
+                }
+                for (pi = 0; pi < fn->param_count; pi++) {
+                    size_t n = strlen(fn->params[pi]) + 1u;
+                    if (pos + n > sizeof call_payload) {
+                        snprintf(err, err_size, "call vm payload too long");
+                        goto done;
+                    }
+                    memcpy(call_payload + pos, fn->params[pi], n); pos += n;
+                }
+                if (pos == 0 || pos > UINT8_MAX) {
+                    snprintf(err, err_size, "call vm payload too long");
+                    goto done;
+                }
+                out->opcode = FB7_OP_CALL_FUNCTION;
+                out->operand_count = 1;
+                payload_op = &operands[operand_count++];
+                payload_op->kind = FB7_OPERAND_CONST;
+                payload_op->value = constant_count;
+                payload_k = &constants[constant_count];
+                payload_k->kind = FB7_CONST_BYTES;
+                payload_k->length = (uint32_t)pos;
+                owned_const_data[constant_count] = (uint8_t *)malloc(pos);
+                if (!owned_const_data[constant_count]) {
+                    snprintf(err, err_size, "out of memory");
+                    goto done;
+                }
+                memcpy(owned_const_data[constant_count], call_payload, pos);
+                payload_k->data = owned_const_data[constant_count];
                 constant_count++;
             } else if (ins->kind == FGIR_JUMP) {
                 int target = find_block_idx(prog, ins->call_target);
@@ -1844,7 +2057,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 out->operand_count = 0;
             } else {
                 snprintf(err, err_size,
-                         "FB7-v22 supports ASSIGN/GUARD/NATIVE/CALL/JUMP/RETURN/FOREACH/NEXT/FREE and terminal OK/FAIL in #main/ordinary/handler blocks; unsupported instruction %d in %s",
+                         "FB7 executable does not support instruction %d in block %s",
                          ins->kind, b->label);
                 goto done;
             }
@@ -1853,6 +2066,14 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 legacy_ip += 2u + 4u + strlen(ins->call_out) + 1u;
             } else if (out->opcode == FB7_OP_JUMP) {
                 legacy_ip += 2u + 4u;
+            } else if (out->opcode == FB7_OP_CALL_BLOCK || out->opcode == FB7_OP_CALL_FUNCTION) {
+                const FlatFbV7CodeOperand *payload_op = &operands[out->first_operand];
+                const FlatFbV7CodeConstant *payload_k = &constants[payload_op->value];
+                if (out->opcode == FB7_OP_CALL_FUNCTION) {
+                    flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
+                    if (panic_locs[instruction_count][0]) panic_site_count++;
+                }
+                legacy_ip += 2u + payload_k->length;
             } else if (out->opcode == FB7_OP_NATIVE) {
                 char native_line[FGIR_MAX_LINE], inner[FGIR_MAX_LINE], nerr[256];
                 char *arrow;
@@ -2035,6 +2256,13 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             sections[si].length = fnun_len;
             si++;
         }
+        if (ffun_data) {
+            memcpy(sections[si].id, "FFUN", 4);
+            sections[si].flags = 0;
+            sections[si].data = ffun_data;
+            sections[si].length = ffun_len;
+            si++;
+        }
         if (natv_data) {
             memcpy(sections[si].id, "NATV", 4);
             sections[si].flags = 0;
@@ -2053,7 +2281,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     if (!f) { snprintf(err, err_size, "unable to open output file '%s'", out_path); goto done; }
     if (flat_fb_v7_write_container(f, (uint16_t)prog->block_count, var_slots, sections,
                                    (uint16_t)(2 + (schm_data ? 1 : 0) + (fnat_data ? 1 : 0) +
-                                              (fnun_data ? 1 : 0) + (natv_data ? 1 : 0) +
+                                              (fnun_data ? 1 : 0) + (ffun_data ? 1 : 0) + (natv_data ? 1 : 0) +
                                               (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
@@ -2061,7 +2289,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
 
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
-    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data);
+    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data); free(ffun_data);
     free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {

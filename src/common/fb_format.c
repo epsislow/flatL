@@ -768,7 +768,7 @@ static uint32_t flat_fb_v7_label_hash(const char *label) {
 static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *fnat_section, *natv_section, *schm_section;
+    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *ffun_section, *fnat_section, *natv_section, *schm_section;
     const FlatFbV7Code *code;
     FlatFb7NativeSymbol *native_symbols = NULL;
     uint32_t native_symbol_count = 0;
@@ -788,6 +788,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     label_section = flat_fb_v7_find_section(&container, "BLBL");
     plin_section = flat_fb_v7_find_section(&container, "PLIN");
     fnun_section = flat_fb_v7_find_section(&container, "FNUN");
+    ffun_section = flat_fb_v7_find_section(&container, "FFUN");
     fnat_section = flat_fb_v7_find_section(&container, "FNAT");
     natv_section = flat_fb_v7_find_section(&container, "NATV");
     schm_section = flat_fb_v7_find_section(&container, "SCHM");
@@ -866,6 +867,14 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                                container.block_count, &out->native_units,
                                &out->native_unit_count, &out->block_native_unit) != 0) {
             fprintf(stderr, "flvm: invalid FB7 FNUN native declaration section\n"); goto done;
+        }
+    }
+    if (ffun_section) {
+        if (ffun_section->length > (uint64_t)SIZE_MAX ||
+            parse_ffun_section(ffun_section->data, (size_t)ffun_section->length,
+                               FLAT_FB_V7_FORMAT_VERSION, &out->functions,
+                               &out->function_count) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 FFUN function catalog section\n"); goto done;
         }
     }
     if (fnat_section) {
@@ -988,6 +997,46 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 CALL result-name constant\n"); goto done;
                 }
                 payload_size = 4u + bind_k->length + 1u;
+            } else if (in->opcode == FB7_OP_CALL_BLOCK) {
+                const FlatFbV7CodeOperand *payload_op;
+                const FlatFbV7CodeConstant *payload_k;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_BLOCK operand shape\n"); goto done;
+                }
+                payload_op = &code->operands[in->first_operand];
+                if (payload_op->kind != FB7_OPERAND_CONST || payload_op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_BLOCK payload operand\n"); goto done;
+                }
+                payload_k = &code->constants[payload_op->value];
+                if (payload_k->kind != FB7_CONST_BYTES || payload_k->length < 3u ||
+                    payload_k->length > UINT8_MAX) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_BLOCK payload constant\n"); goto done;
+                }
+                {
+                    const uint8_t *sep = (const uint8_t *)memchr(payload_k->data, 0, payload_k->length);
+                    const uint8_t *end = payload_k->data + payload_k->length;
+                    if (!sep || sep == payload_k->data || sep + 1 >= end ||
+                        memchr(sep + 1, 0, (size_t)(end - (sep + 1))) != end - 1) {
+                        fprintf(stderr, "flvm: malformed FB7 CALL_BLOCK payload\n"); goto done;
+                    }
+                }
+                payload_size = payload_k->length;
+            } else if (in->opcode == FB7_OP_CALL_FUNCTION) {
+                const FlatFbV7CodeOperand *payload_op;
+                const FlatFbV7CodeConstant *payload_k;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_FUNCTION operand shape\n"); goto done;
+                }
+                payload_op = &code->operands[in->first_operand];
+                if (payload_op->kind != FB7_OPERAND_CONST || payload_op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_FUNCTION payload operand\n"); goto done;
+                }
+                payload_k = &code->constants[payload_op->value];
+                if (payload_k->kind != FB7_CONST_BYTES || payload_k->length < 4u ||
+                    payload_k->length > UINT8_MAX) {
+                    fprintf(stderr, "flvm: invalid FB7 CALL_FUNCTION payload constant\n"); goto done;
+                }
+                payload_size = payload_k->length;
             } else if (in->opcode == FB7_OP_RETURN || in->opcode == FB7_OP_NEXT) {
                 if (in->operand_count != 0) {
                     fprintf(stderr, "flvm: FB7 RETURN/NEXT must be operand-free\n"); goto done;
@@ -1129,8 +1178,9 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     out->blocks = (FlatBlockEntry *)calloc(code->block_count, sizeof(*out->blocks));
     if (!out->data || !out->blocks) { fprintf(stderr, "flvm: out of memory loading FB7 bytecode\n"); goto done; }
     for (b = 0; b < code->block_count; ++b) {
-        out->blocks[b].block_id = strcmp(out->block_labels[b], "#panic.any") == 0
-                                      ? flat_fb_v7_label_hash("#panic.any") : b;
+        out->blocks[b].block_id = strcmp(out->block_labels[b], "#main") == 0
+                                      ? FLAT_FB_BLOCK_ID_MAIN
+                                      : flat_fb_v7_label_hash(out->block_labels[b]);
         out->blocks[b].offset = (uint32_t)block_offsets[b];
     }
     for (i = 0; i < code->instruction_count; ++i) {
@@ -1149,6 +1199,8 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_NEXT ? OP_NEXT :
                         in->opcode == FB7_OP_FREE ? OP_FREE :
                         in->opcode == FB7_OP_FREEZE ? OP_FREEZE :
+                        in->opcode == FB7_OP_CALL_BLOCK ? OP_CALL_BLOCK :
+                        in->opcode == FB7_OP_CALL_FUNCTION ? OP_CALL_FUNCTION :
                         in->opcode == FB7_OP_OK ? OP_OK : OP_FAIL;
         if (in->opcode == FB7_OP_JUMP) {
             const FlatFbV7CodeOperand *target_op = &code->operands[in->first_operand];
@@ -1162,6 +1214,14 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             memcpy(payload, &target, 4u);
             if (bind_k->length) memcpy(payload + 4u, bind_k->data, bind_k->length);
             payload[4u + bind_k->length] = 0;
+        } else if (in->opcode == FB7_OP_CALL_BLOCK) {
+            const FlatFbV7CodeOperand *payload_op = &code->operands[in->first_operand];
+            const FlatFbV7CodeConstant *payload_k = &code->constants[payload_op->value];
+            memcpy(payload, payload_k->data, payload_k->length);
+        } else if (in->opcode == FB7_OP_CALL_FUNCTION) {
+            const FlatFbV7CodeOperand *payload_op = &code->operands[in->first_operand];
+            const FlatFbV7CodeConstant *payload_k = &code->constants[payload_op->value];
+            memcpy(payload, payload_k->data, payload_k->length);
         } else if (in->opcode == FB7_OP_NATIVE) {
             const FlatFbV7CodeOperand *native_op = &code->operands[in->first_operand];
             const FlatFbV7CodeOperand *args_op = &code->operands[in->first_operand + 1u];
@@ -1241,7 +1301,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
         if ((i > 0 && out->panic_sites[i - 1u].ip >= site_ip) ||
             (size_t)site_ip + 2u > legacy_size ||
             (out->data[site_ip] != OP_ASSIGN && out->data[site_ip] != OP_GUARD &&
-             out->data[site_ip] != OP_NATIVE)) {
+             out->data[site_ip] != OP_NATIVE && out->data[site_ip] != OP_CALL_FUNCTION)) {
             fprintf(stderr, "flvm: FB7 PLIN references a non-executable panic site\n"); goto done;
         }
     }
