@@ -326,7 +326,7 @@ bin/flc -o /tmp/x.fb --dump-bc examples/order_flow.fl
 
 ### What gets printed
 
-1. **File header** — `FLAT` magic, format version, `block_count`, `var_slots`, and section offsets. The loader accepts v3–v14. Historical additions include **BLBL**, **FNUN**, **FFUN**, **SCHM**, typed/multi-return function metadata, **JBMX** per-block `jump:blockMax`, and **PLIN** panic-site metadata. New compiles use **v14**; v14 adds **BPAR**, the per-block named-parameter table, immediately after JBMX. Older v3–v13 bytecode remains loadable; its blocks have no serialized parameter metadata.  
+1. **File header** — `FLAT` magic, format version, `block_count`, `var_slots`, and section offsets. **`flc`** defaults to **FB7** (container format version **15**). Set **`FLAT_FB_VERSION=6`** for legacy emission (**v14** flat header layout). **`flvm`** still loads **v3–v14** and FB7. Historical v14 additions include **BPAR** after **JBMX**; older v3–v13 bytecode remains loadable.  
 2. **Block directory** — block id, code offset, resolved **BLBL** name when present (`#main` = id 0).  
 3. **Per-block bytecode** — for each instruction: IP, opcode name (`0xNN`), payload size, decoded payload per [SPECIFICATION.md §3](./SPECIFICATION.md#3-fb-binary-layout-v12).  
 4. **Optional native manifest** — FNUN units + FNAT (same as `flvm` lazy load metadata).  

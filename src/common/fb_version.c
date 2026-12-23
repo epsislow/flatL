@@ -7,7 +7,7 @@
 int flat_fb_version_parse(const char *value, int *out_version) {
     if (!out_version) return -1;
     if (!value) {
-        *out_version = 6;
+        *out_version = 7;
         return 0;
     }
     if (strcmp(value, "6") == 0) {

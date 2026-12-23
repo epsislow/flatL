@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 
-/* Parse FLAT_FB_VERSION. An unset value selects the legacy FB6 path. */
+/* Parse FLAT_FB_VERSION. Unset selects FB7; use 6 for legacy FB6 emission. */
 int flat_fb_version_parse(const char *value, int *out_version);
 int flat_fb_version_from_env(int *out_version, char *err, size_t err_size);
 

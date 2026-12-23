@@ -4,7 +4,7 @@
 
 int main(void) {
     int version = 0;
-    assert(flat_fb_version_parse(NULL, &version) == 0 && version == 6);
+    assert(flat_fb_version_parse(NULL, &version) == 0 && version == 7);
     assert(flat_fb_version_parse("6", &version) == 0 && version == 6);
     assert(flat_fb_version_parse("7", &version) == 0 && version == 7);
     assert(flat_fb_version_parse("", &version) == -1);

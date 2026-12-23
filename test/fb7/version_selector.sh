@@ -6,15 +6,19 @@ TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/flat-fb-version.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 SRC=examples/hello.fl
 
-# Unset selects FB6, preserving the existing legacy compiler output.
+# Unset selects FB7 (default compiler output).
 unset FLAT_FB_VERSION
 "$FLC" -o "$TMP_DIR/default.fb" "$SRC"
-[ "$(od -An -tu1 -j5 -N1 "$TMP_DIR/default.fb" | tr -d ' \n')" = "14" ]
+[ "$(od -An -tu1 -j5 -N1 "$TMP_DIR/default.fb" | tr -d ' \n')" = "15" ]
 
-# Explicit FB6 must be identical in format selection to the default path.
+# Explicit FB7 matches the default path for the same source.
+FLAT_FB_VERSION=7 "$FLC" -o "$TMP_DIR/fb7-explicit.fb" "$SRC"
+[ "$(od -An -tu1 -j5 -N1 "$TMP_DIR/fb7-explicit.fb" | tr -d ' \n')" = "15" ]
+cmp -s "$TMP_DIR/default.fb" "$TMP_DIR/fb7-explicit.fb"
+
+# Legacy FB6 remains available via FLAT_FB_VERSION=6.
 FLAT_FB_VERSION=6 "$FLC" -o "$TMP_DIR/fb6.fb" "$SRC"
 [ "$(od -An -tu1 -j5 -N1 "$TMP_DIR/fb6.fb" | tr -d ' \n')" = "14" ]
-cmp -s "$TMP_DIR/default.fb" "$TMP_DIR/fb6.fb"
 
 # The first executable FB7 slice accepts a single terminal instruction.
 cat > "$TMP_DIR/terminal.fl" <<'FL'

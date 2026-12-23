@@ -13,7 +13,7 @@
 #define FLAT_FB_SENTINEL 0xffu
 #define FLAT_FB_FORMAT_VERSION 14u
 
-/* FB7 container v1 is an independent format path; legacy v14 remains default. */
+/* FB7 container v1 is the default compiler output; legacy v14 via FLAT_FB_VERSION=6. */
 #define FLAT_FB_V7_FORMAT_VERSION 15u
 #define FLAT_FB_V7_HEADER_SIZE 40u
 #define FLAT_FB_V7_DIRECTORY_ENTRY_SIZE 24u
