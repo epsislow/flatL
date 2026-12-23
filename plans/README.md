@@ -627,4 +627,6 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [FFI1 — Library Manager](FFI1_LIBRARY_MANAGER.md): generation-aware library handles, retirement and deferred unload.
 - [FFI2 — Symbol Resolution](FFI2_SYMBOL_RESOLUTION.md): generation-pinned symbol handles and platform symbol lookup.
-- [FFI3 — Function Signatures](FFI3_FUNCTION_SIGNATURES.md): strict C signature grammar, fixed-width type descriptors and pointer ownership rules; invocation remains deferred to FFI4.
+- [FFI3 — Function Signatures](FFI3_FUNCTION_SIGNATURES.md): signature grammar using FlatL numeric subtype names, with explicit `ptr`/`str`/`cstr` ABI semantics.
+- [FFI4 — Call Handles](FFI4_CALL_HANDLES.md): numeric FlatL handles for symbols, signatures and calls; asynchronous invocation, string marshalling, result and lifecycle decisions.
+
