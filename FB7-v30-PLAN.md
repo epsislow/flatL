@@ -12,6 +12,11 @@ This stage fixes FB7 compilation of function catalogs whose definitions are vali
 - Compiler-generated function implementation blocks are admitted as internal code blocks. Other non-`#` blocks and all direct block parameters remain rejected.
 - No task, sync, scheduler, Channel, or worker-pool behavior is changed.
 
+## Prerequisites (WSL / fresh checkout)
+
+- `jwt=1` (default): harness-urile `task`/`sync` cer `make tf-psa-crypto-native` (sau `make flatl` / `make tools`, care o trag ca dependență). Makefile: target-urile `test-task-*` / `test-native-task-*` depind de `$(TF_PSA_CRYPTO_LIB)`.
+- Cazurile `task#102`–`#103` folosesc `bin/flatl` (`make flatl` în pasul `compile` al cazului).
+
 ## Local validation
 
 - `make flc -j2` – passed.

@@ -768,7 +768,8 @@ static uint32_t flat_fb_v7_label_hash(const char *label) {
 static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode *out) {
     FlatFbV7Container container;
     FlatFbV7CodeView code_view;
-    const FlatFbV7SectionView *code_section, *label_section, *plin_section, *fnun_section, *ffun_section, *fnat_section, *natv_section, *schm_section;
+    const FlatFbV7SectionView *code_section, *label_section, *bpar_section, *plin_section,
+        *fnun_section, *ffun_section, *fnat_section, *natv_section, *schm_section;
     const FlatFbV7Code *code;
     FlatFb7NativeSymbol *native_symbols = NULL;
     uint32_t native_symbol_count = 0;
@@ -786,6 +787,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     }
     code_section = flat_fb_v7_find_section(&container, "CODE");
     label_section = flat_fb_v7_find_section(&container, "BLBL");
+    bpar_section = flat_fb_v7_find_section(&container, "BPAR");
     plin_section = flat_fb_v7_find_section(&container, "PLIN");
     fnun_section = flat_fb_v7_find_section(&container, "FNUN");
     ffun_section = flat_fb_v7_find_section(&container, "FFUN");
@@ -853,6 +855,14 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             }
         }
         if (pos != n) { fprintf(stderr, "flvm: trailing bytes in FB7 BLBL section\n"); goto done; }
+    }
+    if (bpar_section) {
+        if (bpar_section->length > (uint64_t)SIZE_MAX ||
+            flat_fb_parse_block_params_section(bpar_section->data, (size_t)bpar_section->length,
+                                               container.block_count, &out->block_params) != 0) {
+            fprintf(stderr, "flvm: invalid FB7 BPAR section\n");
+            goto done;
+        }
     }
     if (plin_section) {
         if (plin_section->length > (uint64_t)SIZE_MAX ||
@@ -1929,6 +1939,111 @@ int flat_fb_panic_loc_at_ip(const FlatBytecode *bc, uint32_t ip, char *out, size
         snprintf(out, out_sz, "%s", best->loc);
     }
     return 0;
+}
+
+int flat_fb_clone(const FlatBytecode *src, FlatBytecode *dst) {
+    if (!src || !dst) {
+        return -1;
+    }
+    memset(dst, 0, sizeof *dst);
+    dst->format_version = src->format_version;
+    dst->size = src->size;
+    dst->code_size = src->code_size;
+    dst->block_count = src->block_count;
+    dst->var_slots = src->var_slots;
+    dst->optional_native_count = src->optional_native_count;
+    memcpy(dst->optional_natives, src->optional_natives, sizeof dst->optional_natives);
+    dst->native_unit_count = src->native_unit_count;
+    dst->function_count = src->function_count;
+    dst->panic_site_count = src->panic_site_count;
+    dst->schemas = src->schemas;
+
+    if (src->data && src->size > 0) {
+        dst->data = (uint8_t *)malloc(src->size);
+        if (!dst->data) {
+            return -1;
+        }
+        memcpy(dst->data, src->data, src->size);
+    }
+    if (src->block_count > 0 && src->blocks) {
+        size_t n = (size_t)src->block_count * sizeof(*src->blocks);
+        dst->blocks = (FlatBlockEntry *)malloc(n);
+        if (!dst->blocks) {
+            goto fail;
+        }
+        memcpy(dst->blocks, src->blocks, n);
+    }
+    if (src->block_count > 0 && src->block_labels) {
+        size_t n = (size_t)src->block_count * sizeof(*src->block_labels);
+        dst->block_labels = (char (*)[FGIR_MAX_LABEL])malloc(n);
+        if (!dst->block_labels) {
+            goto fail;
+        }
+        memcpy(dst->block_labels, src->block_labels, n);
+    }
+    if (src->block_count > 0 && src->block_params) {
+        size_t n = (size_t)src->block_count * sizeof(*src->block_params);
+        dst->block_params = (FlatFbBlockParams *)malloc(n);
+        if (!dst->block_params) {
+            goto fail;
+        }
+        memcpy(dst->block_params, src->block_params, n);
+    }
+    if (src->native_unit_count > 0 && src->native_units) {
+        size_t n = (size_t)src->native_unit_count * sizeof(*src->native_units);
+        dst->native_units = (FlatFbNativeUnit *)malloc(n);
+        if (!dst->native_units) {
+            goto fail;
+        }
+        memcpy(dst->native_units, src->native_units, n);
+    }
+    if (src->block_count > 0 && src->block_native_unit) {
+        size_t n = (size_t)src->block_count;
+        dst->block_native_unit = (uint8_t *)malloc(n);
+        if (!dst->block_native_unit) {
+            goto fail;
+        }
+        memcpy(dst->block_native_unit, src->block_native_unit, n);
+    }
+    if (src->function_count > 0 && src->functions) {
+        size_t n = (size_t)src->function_count * sizeof(*src->functions);
+        dst->functions = (FlatFbFunctionEntry *)malloc(n);
+        if (!dst->functions) {
+            goto fail;
+        }
+        memcpy(dst->functions, src->functions, n);
+    }
+    if (src->block_count > 0 && src->jump_block_entry_max) {
+        size_t n = (size_t)src->block_count * sizeof(*src->jump_block_entry_max);
+        dst->jump_block_entry_max = (uint32_t *)malloc(n);
+        if (!dst->jump_block_entry_max) {
+            goto fail;
+        }
+        memcpy(dst->jump_block_entry_max, src->jump_block_entry_max, n);
+    }
+    if (src->panic_site_count > 0 && src->panic_sites) {
+        size_t n = (size_t)src->panic_site_count * sizeof(*src->panic_sites);
+        dst->panic_sites = (FlatPanicSite *)malloc(n);
+        if (!dst->panic_sites) {
+            goto fail;
+        }
+        memcpy(dst->panic_sites, src->panic_sites, n);
+    }
+    return 0;
+fail:
+    flat_fb_free(dst);
+    return -1;
+}
+
+int flat_fb_duplicate(const FlatBytecode *src, FlatBytecode *dst) {
+    if (!src || !dst) {
+        return -1;
+    }
+    if (src->data && src->size >= 4 && src->format_version != (int)FLAT_FB_V7_FORMAT_VERSION &&
+        memcmp(src->data, FLAT_MAGIC, 4) == 0) {
+        return flat_fb_load_buffer(src->data, src->size, dst);
+    }
+    return flat_fb_clone(src, dst);
 }
 
 void flat_fb_free(FlatBytecode *bc) {

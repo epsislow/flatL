@@ -478,6 +478,11 @@ FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
 WASM_SYNC_TEST_VM_SRC = $(filter-out $(JWT_SRC) $(JWT_CRYPTO_SRC),$(VM_SRC))
 WASM_SYNC_TEST_LIBS = $(filter-out -pthread $(JWT_CRYPTO_LIBS) $(JWT_CRYPTO_PLATFORM_LIBS),$(VM_EXTRA_LIBS))
 FLVM_TEST_COMMON_OBJ = $(patsubst %.c,$(FLVM_TEST_OBJDIR)/%.o,$(FLVM_TEST_COMMON_SRC)) $(UIWEB_NATIVE_OBJ)
+ifneq ($(filter 1,$(jwt)),)
+FLVM_TEST_COMMON_PREREQS = $(FLVM_TEST_COMMON_OBJ) $(TF_PSA_CRYPTO_LIB)
+else
+FLVM_TEST_COMMON_PREREQS = $(FLVM_TEST_COMMON_OBJ)
+endif
 FLVM_TEST_COMMON_OBJ_TESTING = $(filter-out $(FLVM_TEST_OBJDIR)/src/common/flat_runtime.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener.o,$(FLVM_TEST_COMMON_OBJ)) $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o
 
 $(FLVM_TEST_OBJDIR):
@@ -1573,19 +1578,19 @@ test-cooperative-task-scheduler: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for cooperative task wait/wakeup and safe-point cancellation.
 .PHONY: test-task-wait-cancel
-test-task-wait-cancel: $(FLVM_TEST_COMMON_OBJ)
+test-task-wait-cancel: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/023_task_wait_cancel/task_wait_cancel_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for FlatL task.spawn / task.wait native calls.
 .PHONY: test-task-native-integration
-test-task-native-integration: $(FLVM_TEST_COMMON_OBJ)
+test-task-native-integration: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/024_task_native_integration/task_native_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for scheduler-managed task.sleep() and WebSocket request/ACK retries.
 .PHONY: test-task-sleep
-test-task-sleep: $(FLVM_TEST_COMMON_OBJ)
+test-task-sleep: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/101_task_sleep/task_sleep_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1597,13 +1602,13 @@ test-websocket-request-ack: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for block-scoped panic .any inside a spawned task VM.
 .PHONY: test-task-panic-any
-test-task-panic-any: $(FLVM_TEST_COMMON_OBJ)
+test-task-panic-any: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/057_task_panic_block_any/task_panic_any_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for task.spawn positional argument binding to named block parameters.
 .PHONY: test-task-spawn-args
-test-task-spawn-args: $(FLVM_TEST_COMMON_OBJ)
+test-task-spawn-args: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/025_task_spawn_arguments/task_spawn_arguments_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1647,7 +1652,7 @@ test-channel-lock-contention: $(FLVM_TEST_COMMON_OBJ)
 
 # Stress runtime task scheduling and independent Channel storage.
 .PHONY: test-runtime-task-stress
-test-runtime-task-stress: $(FLVM_TEST_COMMON_OBJ)
+test-runtime-task-stress: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/task/030_runtime_task_stress/runtime_task_stress_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1695,7 +1700,7 @@ test-runtime-scheduler-mutex: $(FLVM_TEST_COMMON_OBJ)
 
 # Verify request-only cancellation and scheduler-owned cleanup at safe points.
 .PHONY: test-task-cancel-request
-test-task-cancel-request: $(FLVM_TEST_COMMON_OBJ)
+test-task-cancel-request: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/040_task_cancel_request/task_cancel_request_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1886,13 +1891,13 @@ test-runtime-event-auto-dispatch: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for FlatL task.spawnFor()/task.stopFor() native event subscriptions.
 .PHONY: test-native-task-spawn-for
-test-native-task-spawn-for: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/062_native_task_spawn_for/native_task_spawn_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for graceful FlatL task.cancelFor() event subscription cancellation.
 .PHONY: test-native-task-cancel-for
-test-native-task-cancel-for: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-cancel-for: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/213_native_task_cancel_for/native_task_cancel_for_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1903,7 +1908,7 @@ test-runtime-event-serial-dispatch: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for FlatL task.spawnForMode() serial event subscriptions.
 .PHONY: test-native-task-spawn-for-mode
-test-native-task-spawn-for-mode: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-mode: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/064_native_task_spawn_for_mode/native_task_spawn_for_mode_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -1915,102 +1920,102 @@ test-runtime-event-max-active: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for FlatL task.spawnForLimit() bounded parallel subscriptions.
 .PHONY: test-native-task-spawn-for-limit
-test-native-task-spawn-for-limit: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-limit: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/066_native_task_spawn_for_limit/native_task_spawn_for_limit_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 # Integration test for the unified task.spawnFor() options object and queue overflow policies.
 .PHONY: test-native-task-spawn-for-options
-test-native-task-spawn-for-options: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-options: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/067_native_task_spawn_for_options/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-native-task-spawn-for-drop-newest
-test-native-task-spawn-for-drop-newest: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-drop-newest: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/068_native_task_spawn_for_options_dropnewest/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-native-task-spawn-for-overflow-wait
-test-native-task-spawn-for-overflow-wait: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-overflow-wait: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/069_native_task_spawn_for_overflow_wait/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-task-ude-basic-emit
-test-task-ude-basic-emit: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-basic-emit: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/001_basic_emit/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-task-ude-no-subscriber
-test-task-ude-no-subscriber: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-no-subscriber: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/002_emit_no_subscriber/runtime_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 TASK_UDE_LINK = $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
-test-task-ude-waits: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-waits: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_NEEDLE_A='"true\nfalse\ntrue\ntrue\ntrue\ntrue\n"' -DEXPECT_NEEDLE_B='""' -DHARNESS_CONTAINS_TAG='"task-ude-waits-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_stdout_contains.c $(TASK_UDE_LINK)
 
-test-task-ude-waits-watermark: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-waits-watermark: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_NEEDLE_A='"30\nsnapshot-ok"' -DEXPECT_NEEDLE_B='"5\nidle-ok"' -DHARNESS_CONTAINS_TAG='"task-ude-waits-watermark-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_stdout_contains.c $(TASK_UDE_LINK)
 
 .PHONY: test-task-ude-waits test-task-ude-waits-watermark test-task-ude-fan-out test-task-ude-channel-handoff test-task-ude-mutex-serial test-task-ude-close-graceful test-task-ude-duplicate-event test-task-ude-overflow-error test-task-ude-spawn-unknown test-task-ude-invalid-name test-task-ude-emit-closed test-task-ude-spawn-closed test-task-ude-close-event-graceful test-task-ude-topic-close-races test-task-ude-cancel-for
 
-test-task-ude-fan-out: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-fan-out: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_NEEDLE_A='"a\n"' -DEXPECT_NEEDLE_B='"b\n"' -DHARNESS_CONTAINS_TAG='"task-ude-fan-out-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_stdout_contains.c $(TASK_UDE_LINK)
 
-test-task-ude-channel-handoff: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-channel-handoff: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_STDOUT='"7\n"' -DHARNESS_OK_TAG='"task-ude-channel-handoff-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_ok.c $(TASK_UDE_LINK)
 
-test-task-ude-mutex-serial: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-mutex-serial: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_STDOUT='"3\n"' -DHARNESS_OK_TAG='"task-ude-mutex-serial-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_ok.c $(TASK_UDE_LINK)
 
-test-task-ude-close-graceful: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-close-graceful: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/006_close_topic_graceful/runtime_test.c $(TASK_UDE_LINK)
 
-test-task-ude-duplicate-event: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-duplicate-event: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.exists"' -DHARNESS_PANIC_TAG='"task-ude-duplicate-event-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-overflow-error: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-overflow-error: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.emit.overflow"' -DHARNESS_PANIC_TAG='"task-ude-overflow-error-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-spawn-unknown: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-spawn-unknown: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.unknown"' -DHARNESS_PANIC_TAG='"task-ude-spawn-unknown-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-invalid-name: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-invalid-name: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.createEvent.name"' -DHARNESS_PANIC_TAG='"task-ude-invalid-name-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-emit-closed: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-emit-closed: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.closed"' -DHARNESS_PANIC_TAG='"task-ude-emit-closed-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-spawn-closed: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-spawn-closed: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -DEXPECT_PANIC='"task.event.closed"' -DHARNESS_PANIC_TAG='"task-ude-spawn-closed-ok"' -o $(TEST_BIN) test/cases/task_ude/harness_panic.c $(TASK_UDE_LINK)
 
-test-task-ude-close-event-graceful: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-close-event-graceful: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/015_close_event_graceful/runtime_test.c $(TASK_UDE_LINK)
 
-test-task-ude-topic-close-races: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-topic-close-races: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/016_topic_close_races/runtime_test.c $(TASK_UDE_LINK)
 
-test-task-ude-cancel-for: $(FLVM_TEST_COMMON_OBJ)
+test-task-ude-cancel-for: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task_ude/011_cancel_for_subscription/runtime_test.c $(TASK_UDE_LINK)
 
 .PHONY: test-native-task-spawn-for-overflow-error
-test-native-task-spawn-for-overflow-error: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-spawn-for-overflow-error: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/070_native_task_spawn_for_overflow_error/native_task_spawn_for_options_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
@@ -2914,7 +2919,7 @@ test-memory-telemetry-core: $(FLVM_TEST_COMMON_OBJ)
 
 # Integration test for task.cancel(taskId) and graceful task.shutdown().
 .PHONY: test-native-task-lifecycle
-test-native-task-lifecycle: $(FLVM_TEST_COMMON_OBJ)
+test-native-task-lifecycle: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/task/214_native_task_lifecycle/native_task_lifecycle_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 

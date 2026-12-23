@@ -30,7 +30,7 @@ static FlatVm *flat_vm_create_internal(const FlatBytecode *bc, const FlatVmOptio
     if (!bc || !bc->data || bc->size == 0 || bc->block_count == 0) return NULL;
     vm = (FlatVm *)calloc(1, sizeof *vm);
     if (!vm) return NULL;
-    if (flat_fb_load_buffer(bc->data, bc->size, &vm->bytecode) != 0) {
+    if (flat_fb_duplicate(bc, &vm->bytecode) != 0) {
         free(vm);
         return NULL;
     }

@@ -3126,8 +3126,7 @@ int flat_runtime_event_subscribe_handler_config(FlatRuntime *runtime, uint64_t s
      * on this function's stack. The subscription itself is heap allocated. */
     sub = (FlatRuntimeEventSubscription *)calloc(1, sizeof *sub);
     if (!sub) return -1;
-    if (!bc->data || bc->size == 0 ||
-        flat_fb_load_buffer(bc->data, bc->size, &sub->handler_bytecode) != 0) {
+    if (!bc->data || bc->size == 0 || flat_fb_duplicate(bc, &sub->handler_bytecode) != 0) {
         free(sub);
         return -1;
     }

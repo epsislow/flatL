@@ -163,6 +163,10 @@ int flat_fb_parse_native_section(const uint8_t *sec, size_t sec_len,
 int flat_fb_load_file(const char *path, FlatBytecode *out);
 /* Takes ownership of a heap copy of data (same layout as flat_fb_load_file). */
 int flat_fb_load_buffer(const uint8_t *data, size_t len, FlatBytecode *out);
+/* Deep copy of an already-parsed bytecode (e.g. FB7 opcode stream in data). */
+int flat_fb_clone(const FlatBytecode *src, FlatBytecode *dst);
+/* Copy bytecode for a new VM/task: reload from a .fb file image or clone parsed form. */
+int flat_fb_duplicate(const FlatBytecode *src, FlatBytecode *dst);
 void flat_fb_free(FlatBytecode *bc);
 
 int flat_fb_write_min_ok(const char *path);

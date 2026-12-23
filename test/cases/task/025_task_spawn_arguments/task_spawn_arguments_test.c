@@ -101,7 +101,8 @@ int main(int argc, char **argv) {
     memset(&mismatch_bc, 0, sizeof mismatch_bc);
     if (flat_fb_load_file(argv[1], &bc) != 0) return 3;
     if (flat_fb_load_file(argv[2], &mismatch_bc) != 0) { flat_fb_free(&bc); return 4; }
-    if (!bc.block_params || bc.format_version != 14) {
+    if (!bc.block_params ||
+        (bc.format_version != 14 && bc.format_version != (int)FLAT_FB_V7_FORMAT_VERSION)) {
         flat_fb_free(&mismatch_bc); flat_fb_free(&bc); return 5;
     }
     for (block_index = 0; block_index < bc.block_count; block_index++) {
@@ -116,7 +117,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!found_worker) { flat_fb_free(&mismatch_bc); flat_fb_free(&bc); return 19; }
-    if (verify_v13_compatibility(&bc) != 0) {
+    if (bc.format_version == 14 && verify_v13_compatibility(&bc) != 0) {
         flat_fb_free(&mismatch_bc); flat_fb_free(&bc); return 20;
     }
     runtime = flat_runtime_create(NULL);

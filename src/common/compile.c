@@ -1510,7 +1510,10 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     FlatFbV7CodeConstant *constants = NULL;
     uint8_t **owned_const_data = NULL;
     FlatFbV7Code code;
-    FlatFbV7Section sections[8];
+    FlatFbV7Section sections[10];
+    FlatFbBlockParams *bpar = NULL;
+    uint8_t *bpar_data = NULL;
+    size_t bpar_len = 0;
     const FgirBlock **ordered = NULL;
     uint32_t *fgir_to_code = NULL;
     char (*labels)[FGIR_MAX_LABEL] = NULL;
@@ -1564,9 +1567,9 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 break;
             }
         }
-        if ((b->label[0] != '#' && !is_function_impl) || b->param_count != 0) {
+        if (b->label[0] != '#' && !is_function_impl) {
             snprintf(err, err_size,
-                     "FB7-v21 additional blocks must have a #label (or be a function implementation) and no parameters (got %s)",
+                     "FB7-v21 additional blocks must have a #label or be a function implementation (got %s)",
                      b->label);
             goto done;
         }
@@ -2328,6 +2331,39 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             }
         }
     }
+    bpar = (FlatFbBlockParams *)calloc((size_t)prog->block_count, sizeof *bpar);
+    if (!bpar) {
+        snprintf(err, err_size, "out of memory");
+        goto done;
+    }
+    for (bi = 0; bi < prog->block_count; ++bi) {
+        const FgirBlock *b = ordered[bi];
+        int pj;
+        bpar[bi].param_count = (uint8_t)b->param_count;
+        for (pj = 0; pj < b->param_count; ++pj) {
+            snprintf(bpar[bi].params[pj], sizeof bpar[bi].params[pj], "%s", b->params[pj]);
+        }
+    }
+    bpar_len = flat_fb_block_params_section_size((uint16_t)prog->block_count, bpar);
+    if (bpar_len > 0) {
+        FILE *bf = tmpfile();
+        long bsz;
+        if (!bf || flat_fb_write_block_params_section(bf, (uint16_t)prog->block_count, bpar) != 0 ||
+            (bsz = ftell(bf)) < 0 || fseek(bf, 0, SEEK_SET) != 0) {
+            if (bf) fclose(bf);
+            snprintf(err, err_size, "failed to build FB7 BPAR section");
+            goto done;
+        }
+        bpar_len = (size_t)bsz;
+        bpar_data = (uint8_t *)malloc(bpar_len ? bpar_len : 1u);
+        if (!bpar_data || fread(bpar_data, 1, bpar_len, bf) != bpar_len) {
+            fclose(bf);
+            snprintf(err, err_size, "failed to read FB7 BPAR section");
+            goto done;
+        }
+        fclose(bf);
+    }
+
     memset(sections, 0, sizeof sections);
     memcpy(sections[0].id, "BLBL", 4);
     sections[0].flags = 0;
@@ -2339,6 +2375,13 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     sections[1].length = payload_len;
     {
         int si = 2;
+        if (bpar_data) {
+            memcpy(sections[si].id, "BPAR", 4);
+            sections[si].flags = 0;
+            sections[si].data = bpar_data;
+            sections[si].length = bpar_len;
+            si++;
+        }
         if (schm_data) {
             memcpy(sections[si].id, "SCHM", 4);
             sections[si].flags = 0;
@@ -2384,8 +2427,9 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     f = fopen(out_path, "wb");
     if (!f) { snprintf(err, err_size, "unable to open output file '%s'", out_path); goto done; }
     if (flat_fb_v7_write_container(f, (uint16_t)prog->block_count, var_slots, sections,
-                                   (uint16_t)(2 + (schm_data ? 1 : 0) + (fnat_data ? 1 : 0) +
-                                              (fnun_data ? 1 : 0) + (ffun_data ? 1 : 0) + (natv_data ? 1 : 0) +
+                                   (uint16_t)(2 + (bpar_data ? 1 : 0) + (schm_data ? 1 : 0) +
+                                              (fnat_data ? 1 : 0) + (fnun_data ? 1 : 0) +
+                                              (ffun_data ? 1 : 0) + (natv_data ? 1 : 0) +
                                               (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
@@ -2393,7 +2437,8 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
 
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
-    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data); free(ffun_data);
+    free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data);
+    free(ffun_data); free(bpar_data); free(bpar);
     free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {
