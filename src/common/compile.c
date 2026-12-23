@@ -1682,6 +1682,36 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     line_k->data = owned_const_data[constant_count];
                 } else line_k->data = (const uint8_t *)text;
                 constant_count++;
+            } else if (ins->kind == FGIR_FOR) {
+                int target = loop_block_compile_idx(prog, ins->foreach_block);
+                size_t n = strlen(text);
+                FlatFbV7CodeOperand *target_op = &operands[operand_count++];
+                FlatFbV7CodeOperand *line_op = &operands[operand_count++];
+                FlatFbV7CodeConstant *line_k = &constants[constant_count];
+                if (target < 0 || !ins->for_limit[0] || !ins->foreach_item[0] ||
+                    !ins->foreach_block[0] || n == 0 || n + 1u + 4u > UINT8_MAX) {
+                    snprintf(err, err_size, "invalid or oversized FB7 FOR in %s: %s", b->label, text);
+                    goto done;
+                }
+                if (flat_number_is_negative_literal_token(ins->for_limit)) {
+                    snprintf(err, err_size, "for: negative ntimes literal: %s", text);
+                    goto done;
+                }
+                out->opcode = FB7_OP_FOR;
+                out->operand_count = 2;
+                target_op->kind = FB7_OPERAND_BLOCK;
+                target_op->value = fgir_to_code[target];
+                line_op->kind = FB7_OPERAND_CONST;
+                line_op->value = constant_count;
+                line_k->kind = FB7_CONST_UTF8;
+                line_k->length = (uint32_t)n;
+                if (dense_rc > 0) {
+                    owned_const_data[constant_count] = (uint8_t *)malloc(n);
+                    if (!owned_const_data[constant_count]) { snprintf(err, err_size, "out of memory"); goto done; }
+                    memcpy(owned_const_data[constant_count], text, n);
+                    line_k->data = owned_const_data[constant_count];
+                } else line_k->data = (const uint8_t *)text;
+                constant_count++;
             } else if (ins->kind == FGIR_FREE) {
                 char var[64];
                 size_t n;
@@ -1842,7 +1872,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 flat_panic_loc_fmt(b, ins, panic_locs[instruction_count], sizeof(panic_locs[instruction_count]));
                 if (panic_locs[instruction_count][0]) panic_site_count++;
                 legacy_ip += 2u + 5u + n;
-            } else if (out->opcode == FB7_OP_FOREACH) {
+            } else if (out->opcode == FB7_OP_FOREACH || out->opcode == FB7_OP_FOR) {
                 legacy_ip += 2u + 4u + strlen(text) + 1u;
             } else if (out->opcode == FB7_OP_FREE || out->opcode == FB7_OP_FREEZE) {
                 char var[64];
