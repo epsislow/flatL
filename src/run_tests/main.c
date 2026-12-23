@@ -200,14 +200,23 @@ static int load_built_mods(const char *repo, BuiltMods *out) {
     return 0;
 }
 
-static int progress_detect_color(void) {
+static int progress_ansi_suppressed(void) {
     const char *no_color = getenv("NO_COLOR");
     const char *term = getenv("TERM");
 
-    if (no_color != NULL || (term != NULL && strcmp(term, "dumb") == 0)) {
+    return no_color != NULL || (term != NULL && strcmp(term, "dumb") == 0);
+}
+
+static int progress_detect_color(void) {
+    if (progress_ansi_suppressed()) {
         return 0;
     }
     return RUN_TESTS_ISATTY(RUN_TESTS_FILENO(stdout)) != 0;
+}
+
+/* Suite headings with -s / -e: yellow even when stdout is not a TTY (respect NO_COLOR). */
+static int progress_suite_heading_color(void) {
+    return !progress_ansi_suppressed();
 }
 
 static void progress_flush(void) {
@@ -224,7 +233,11 @@ static void progress_finish_line(Progress *p) {
 
 static void progress_emit_suite_name(Progress *p, const char *suite) {
     progress_finish_line(p);
-    printf("%s%s%s\n", ANSI_YELLOW, suite, ANSI_RESET);
+    if (progress_suite_heading_color()) {
+        printf("\x1b[33m%s\x1b[0m\n", suite);
+    } else {
+        printf("%s\n", suite);
+    }
     progress_flush();
 }
 
@@ -1034,7 +1047,11 @@ int main(int argc, char **argv) {
                 }
                 progress.dot_color = (suite_color_index++ % 2 == 0) ? ANSI_GREEN : ANSI_CYAN;
                 if (each) {
-                    printf("%s%s:%s\n", ANSI_YELLOW, c->suite, ANSI_RESET);
+                    if (progress_suite_heading_color()) {
+                        printf("\x1b[33m%s:\x1b[0m\n", c->suite);
+                    } else {
+                        printf("%s:\n", c->suite);
+                    }
                 } else if (show_suites) {
                     progress_emit_suite_name(&progress, c->suite);
                 }
