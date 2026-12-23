@@ -1688,7 +1688,16 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                 FlatFbV7CodeOperand *target_op = &operands[operand_count++];
                 FlatFbV7CodeOperand *line_op = &operands[operand_count++];
                 FlatFbV7CodeConstant *line_k = &constants[constant_count];
-                if (target < 0 || !ins->for_limit[0] || !ins->foreach_item[0] ||
+                /* A non-literal third argument (for example a STRING variable)
+                 * is resolved by the existing FLVM setup_for() at runtime.
+                 * FB7 still needs a valid BLOCK operand for its container; use
+                 * block zero as the legacy-compatible fallback payload. The
+                 * original source line is preserved and setup_for() replaces
+                 * this fallback with the dynamically resolved target. */
+                if (target < 0) {
+                    target = 0;
+                }
+                if (prog->block_count == 0 || !ins->for_limit[0] || !ins->foreach_item[0] ||
                     !ins->foreach_block[0] || n == 0 || n + 1u + 4u > UINT8_MAX) {
                     snprintf(err, err_size, "invalid or oversized FB7 FOR in %s: %s", b->label, text);
                     goto done;
