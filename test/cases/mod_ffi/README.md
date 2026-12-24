@@ -80,3 +80,21 @@ slow native fixture while another thread closes the call handle; successful
 waiters must all observe the same result and type, while waiters that lose the
 lookup race must receive the ordinary unknown-handle error. The close operation
 must wait for the worker and any active waiters before releasing the call.
+
+
+FFI15-v5 adds an end-to-end race regression for `ffi.start()` against
+`ffi.closeSymbol()` and `ffi.closeLibrary()`. Across 96 synchronized rounds,
+start must either acquire its own generation pin and complete the delayed
+native call successfully, or fail with the normal closed-symbol error if
+closure wins. Every round checks that no generation, public handle, or active
+pin remains afterward. Run with `make ffi=1 test-ffi-start-close-races`.
+
+
+FFI15-v6 adds a teardown-order regression: a delayed native call is active when
+`flat_ffi_call_manager_destroy()` is invoked, while its Symbol Handle and public
+Library Handle remain open. Call-manager destruction must wait for the worker
+and release its generation pin; only then is the Library Manager destroyed.
+The test checks that teardown blocks long enough for the delayed fixture to
+finish. Run with `make ffi=1 test-ffi-destroy-active`. The caller must quiesce
+external API entry during manager destruction; concurrent calls into a manager
+being destroyed are outside the contract.

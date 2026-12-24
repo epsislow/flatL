@@ -3716,6 +3716,40 @@ test-ffi-call-races:
 	$(error test-ffi-call-races requires make ffi=1)
 endif
 
+# FFI15-v5: call start racing symbol and library handle closure.
+.PHONY: test-ffi-start-close-races
+ifeq ($(ffi),1)
+ifeq ($(OS),Windows_NT)
+test-ffi-start-close-races:
+	@echo "ffi start/close races: SKIP (POSIX pthread regression)"
+else
+test-ffi-start-close-races:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_start_close_races test/ffi/start_close_races.c src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c $(LDFLAGS) $(FFI_LINK_LIBS) $(FFI_TEST_LOADER_LIBS) -lm
+	$(BINDIR)/test_ffi_start_close_races
+endif
+else
+test-ffi-start-close-races:
+	$(error test-ffi-start-close-races requires make ffi=1)
+endif
+
+# FFI15-v6: orderly manager teardown with an active native call.
+.PHONY: test-ffi-destroy-active
+ifeq ($(ffi),1)
+ifeq ($(OS),Windows_NT)
+test-ffi-destroy-active:
+	@echo "ffi manager teardown: SKIP (POSIX fixture path in this regression)"
+else
+test-ffi-destroy-active:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_destroy_active test/ffi/destroy_active.c src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c $(LDFLAGS) $(FFI_LINK_LIBS) $(FFI_TEST_LOADER_LIBS) -lm
+	$(BINDIR)/test_ffi_destroy_active
+endif
+else
+test-ffi-destroy-active:
+	$(error test-ffi-destroy-active requires make ffi=1)
+endif
+
 # FFI10: concurrent call-handle stress against one shared symbol/signature.
 .PHONY: test-ffi-stress
 ifeq ($(ffi),1)

@@ -29,7 +29,8 @@ typedef union FlatFfiValue {
 #define FLAT_FFI_CALL_ERROR (-1)
 
 FlatFfiCallManager *flat_ffi_call_manager_create(FlatFfiLibraryManager *libraries);
-/* Destroy only after all public calls have been closed. */
+/* Waits for active workers and releases remaining public calls. The caller must
+   prevent concurrent API entry while the manager is being destroyed. */
 void flat_ffi_call_manager_destroy(FlatFfiCallManager *manager);
 
 /* Starts one asynchronous native call. Arguments are copied into call-owned

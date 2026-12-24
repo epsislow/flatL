@@ -19,7 +19,8 @@ typedef uint64_t FlatFfiSymbolHandle;
 
 /* A manager owns all public handles and library generations created through it. */
 FlatFfiLibraryManager *flat_ffi_library_manager_create(void);
-/* Destroy only after all Symbol Handles have been closed and all Pin values unpinned. */
+/* Releases remaining library/symbol handles and generations. Destroy the call
+   manager first; no external pins or concurrent API entry may remain. */
 void flat_ffi_library_manager_destroy(FlatFfiLibraryManager *manager);
 
 /* Each successful open returns a distinct handle. Identical OPEN identities share a generation. */
