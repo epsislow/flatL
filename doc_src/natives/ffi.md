@@ -112,6 +112,13 @@ Enumeration includes defined, externally visible global/weak dynamic symbols
 of supported addressable types. Undefined, local, hidden/internal, TLS, and
 other non-addressable entries are excluded. Results are sorted by symbol name.
 
+FlatL has no `if` / `end` syntax. A comparison used as a guard is followed by
+an indented local `#or` handler: the handler runs only when the guard is false;
+when the guard is true, execution skips that handler and continues in the
+containing block. `OK` and `FAIL` are terminal instructions for the block in
+which they execute. In the example below, `FAIL` belongs to the generated
+indented guard-handler block, while the final `OK` terminates `#main`.
+
 The ELF metadata tables are range-checked against the loaded object's mapped
 segments and symbol walks are bounded. FlatL collection capacity also applies:
 `ffi.exports()` and `ffi.find()` fail with `ffi.exports.too-many-symbols` rather
@@ -127,13 +134,16 @@ use native list
   entries = ffi.exports(lib)
   io.outln(list.len(entries))
 
-  if ffi.hasSymbol(lib, "example_add")
-    info = ffi.symbolInfo(lib, "example_add")
-    obj.get(info, "kind") -> kind
-    obj.get(info, "address") -> address
-    io.outln(kind)
-    io.outln(address)
-  end
+  ffi.hasSymbol(lib, "example_add") -> hasSym
+  hasSym != true
+    io.outln("example_add was not found")
+    FAIL
+
+  info = ffi.symbolInfo(lib, "example_add")
+  obj.get(info, "kind") -> kind
+  obj.get(info, "address") -> address
+  io.outln(kind)
+  io.outln(address)
 
   matches = ffi.find(lib, "example_")
   io.outln(list.len(matches))
