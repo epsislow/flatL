@@ -148,13 +148,28 @@ int flat_native_ffi_find(FlatNativeCtx *c){
     return rc;
 }
 int flat_native_ffi_has_symbol(FlatNativeCtx *c){
-    uint64_t lib;char *name=NULL;size_t nn=0,n=0,i;FlatValue v[2];FlatFfiExportInfo *items=NULL;int found=0;
+    FlatFfiRuntime *r;FlatFfiLibraryPin *pin=NULL;uint64_t lib,symbol=0;
+    char *name=NULL;size_t nn=0;FlatValue v[2];char error[256]={0};int found=0;
     if(ffi_two_string_args(c,&lib,&name,&nn,v))return -1;
-    if(ffi_get_exports(c,lib,&items,&n)==0){
-        for(i=0;i<n;i++)if(strcmp(items[i].name,name)==0){found=1;break;}
-        flat_ffi_library_exports_free(items,n);
-    }else{free(name);release_args(c,v,2);return -1;}
+    r=c->ffi;
+    if(flat_ffi_library_pin(r->libraries,lib,&pin,error,sizeof error)!=0){
+        free(name);release_args(c,v,2);
+        return ffi_fail(c,error[0]?error:"ffi.hasSymbol.library");
+    }
+    flat_ffi_library_unpin(pin);
+    /* Match the dynamic loader's exact lookup semantics used by ffi.symbol().
+       The temporary symbol handle pins the library while the lookup is tested. */
+    if(flat_ffi_symbol_open(r->libraries,lib,name,&symbol,error,sizeof error)==0){
+        found=1;
+        if(flat_ffi_symbol_close(r->libraries,symbol,error,sizeof error)!=0){
+            free(name);release_args(c,v,2);
+            return ffi_fail(c,error[0]?error:"ffi.hasSymbol.close-failed");
+        }
+    }else if(strncmp(error,"ffi.",4)==0){
+        free(name);release_args(c,v,2);
+        return ffi_fail(c,error);
+    }
     free(name);release_args(c,v,2);
-    if(flat_value_set_str_inline(c->out,found?"true":"false",found?4:5)!=0)return ffi_fail(c,"ffi.hasSymbol.result");
+    if(flat_value_set_bool(c->out,found)!=0)return ffi_fail(c,"ffi.hasSymbol.result");
     return ffi_ok(c);
 }
