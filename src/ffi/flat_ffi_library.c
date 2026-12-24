@@ -1,6 +1,12 @@
-#define _GNU_SOURCE
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+#ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
+#endif
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "flat_ffi_library.h"
 
 #include <stdio.h>
@@ -475,40 +481,52 @@ static int elf_range_contains(const FlatFfiElfRange *ranges, size_t n,
 }
 
 typedef struct FlatFfiPhdrLookup {
+    const char *identity;
     uintptr_t base;
     const ElfW(Phdr) *phdr;
     size_t phnum;
+    const ElfW(Dyn) *dynamic;
 } FlatFfiPhdrLookup;
+
+static const char *elf_basename(const char *path) {
+    const char *p;
+    if (!path) return "";
+    p = strrchr(path, '/');
+    return p ? p + 1 : path;
+}
 
 static int elf_find_phdr(struct dl_phdr_info *info, size_t info_size, void *opaque) {
     FlatFfiPhdrLookup *q=(FlatFfiPhdrLookup *)opaque;
+    const char *loaded = info->dlpi_name ? info->dlpi_name : "";
+    size_t i;
+    int match = 0;
     (void)info_size;
-    if ((uintptr_t)info->dlpi_addr != q->base) return 0;
+    if (!loaded[0]) return 0;
+    if (strcmp(loaded, q->identity) == 0) match = 1;
+    else if (!strchr(q->identity, '/') &&
+             strcmp(elf_basename(loaded), q->identity) == 0) match = 1;
+    if (!match) return 0;
+    q->base=(uintptr_t)info->dlpi_addr;
     q->phdr=info->dlpi_phdr;
     q->phnum=(size_t)info->dlpi_phnum;
+    for (i=0;i<q->phnum;i++) {
+        if (q->phdr[i].p_type == PT_DYNAMIC) {
+            uintptr_t v=(uintptr_t)q->phdr[i].p_vaddr;
+            if (v > UINTPTR_MAX-q->base) return 1;
+            q->dynamic=(const ElfW(Dyn) *)(q->base+v);
+            break;
+        }
+    }
     return 1;
 }
 
-static int elf_build_ranges(struct link_map *lm, FlatFfiElfRange *ranges,
-                            size_t cap, size_t *out_n, const ElfW(Phdr) **out_phdr,
-                            size_t *out_phnum) {
-    uintptr_t base = (uintptr_t)lm->l_addr;
-    const ElfW(Ehdr) *eh = (const ElfW(Ehdr) *)base;
-    FlatFfiPhdrLookup lookup;
-    const ElfW(Phdr) *ph;
-    size_t i, n = 0;
-    memset(&lookup,0,sizeof lookup);
-    lookup.base=base;
-    if (!eh || memcmp(eh->e_ident,ELFMAG,SELFMAG)!=0 ||
-        eh->e_ident[EI_CLASS] != (sizeof(void*)==8?ELFCLASS64:ELFCLASS32) ||
-        eh->e_phentsize != sizeof(ElfW(Phdr)) || !eh->e_phnum ||
-        eh->e_phnum > 4096 || eh->e_phoff > UINTPTR_MAX-base) return -1;
-    (void)dl_iterate_phdr(elf_find_phdr,&lookup);
-    if (!lookup.phdr || !lookup.phnum || lookup.phnum>4096 ||
-        lookup.phnum!=(size_t)eh->e_phnum) return -1;
-    ph=lookup.phdr;
-    if ((uintptr_t)ph != base+(uintptr_t)eh->e_phoff) return -1;
-    for (i=0;i<lookup.phnum;i++) {
+static int elf_build_ranges(const FlatFfiPhdrLookup *lookup,
+                            FlatFfiElfRange *ranges, size_t cap, size_t *out_n) {
+    const ElfW(Phdr) *ph=lookup->phdr;
+    uintptr_t base=lookup->base;
+    size_t i,n=0;
+    if (!ph || !lookup->phnum || lookup->phnum>4096) return -1;
+    for (i=0;i<lookup->phnum;i++) {
         uintptr_t lo,hi;
         if (ph[i].p_type!=PT_LOAD || !ph[i].p_memsz) continue;
         if ((uintptr_t)ph[i].p_vaddr>UINTPTR_MAX-base) return -1;
@@ -519,7 +537,7 @@ static int elf_build_ranges(struct link_map *lm, FlatFfiElfRange *ranges,
         ranges[n].lo=lo; ranges[n].hi=hi; ++n;
     }
     if (!n) return -1;
-    *out_n=n; *out_phdr=ph; *out_phnum=lookup.phnum;
+    *out_n=n;
     return 0;
 }
 
@@ -623,24 +641,25 @@ int flat_ffi_library_exports(FlatFfiLibraryManager *m, FlatFfiLibraryHandle id,
 #else
     {
         FlatFfiLibraryPin *pin=NULL;
-        struct link_map *lm=NULL;
+        FlatFfiPhdrLookup lookup;
         FlatFfiExportInfo *items=NULL;
-        size_t item_n=0,item_cap=0,i,nranges=0,phnum=0,dyn_count=0,sym_count=0,strsz=0;
+        size_t item_n=0,item_cap=0,i,nranges=0,dyn_count=0,sym_count=0,strsz=0;
         FlatFfiElfRange ranges[32];
-        const ElfW(Phdr) *phdr=NULL;
         const ElfW(Dyn) *dyn;
         const ElfW(Sym) *symtab=NULL;
         const char *strtab=NULL;
         int result=-1;
         if (flat_ffi_library_pin(m,id,&pin,error,cap)!=0) return -1;
-        if (dlinfo(pin->generation->loader_handle,RTLD_DI_LINKMAP,&lm)!=0 || !lm || !lm->l_ld) {
-            set_error(error,cap,"ffi.exports.elf-link-map-unavailable"); goto done;
+        memset(&lookup,0,sizeof lookup);
+        lookup.identity=pin->generation->identity;
+        (void)dl_iterate_phdr(elf_find_phdr,&lookup);
+        if (!lookup.phdr || !lookup.dynamic) {
+            set_error(error,cap,"ffi.exports.elf-program-headers-unavailable"); goto done;
         }
-        if (elf_build_ranges(lm,ranges,32,&nranges,&phdr,&phnum)!=0) {
+        if (elf_build_ranges(&lookup,ranges,32,&nranges)!=0) {
             set_error(error,cap,"ffi.exports.invalid-elf-program-headers"); goto done;
         }
-        (void)phdr; (void)phnum;
-        dyn=lm->l_ld;
+        dyn=lookup.dynamic;
         for (i=0;i<nranges;i++) if ((uintptr_t)dyn>=ranges[i].lo && (uintptr_t)dyn<ranges[i].hi) {
             dyn_count=(ranges[i].hi-(uintptr_t)dyn)/sizeof(*dyn); break;
         }
@@ -654,8 +673,8 @@ int flat_ffi_library_exports(FlatFfiLibraryManager *m, FlatFfiLibraryHandle id,
         if (!items) { set_error(error,cap,"ffi.out-of-memory"); goto done; }
         for (i=0;i<sym_count;i++) {
             const ElfW(Sym) *sym=&symtab[i];
-            unsigned bind=ELF64_ST_BIND(sym->st_info), type=ELF64_ST_TYPE(sym->st_info);
-            unsigned vis=ELF64_ST_VISIBILITY(sym->st_other);
+            unsigned bind=((unsigned)sym->st_info >> 4), type=((unsigned)sym->st_info & 0x0fu);
+            unsigned vis=((unsigned)sym->st_other & 0x03u);
             const char *name;
             size_t remain;
             if (sym->st_shndx==SHN_UNDEF ||
@@ -692,10 +711,10 @@ int flat_ffi_library_exports(FlatFfiLibraryManager *m, FlatFfiLibraryHandle id,
             if (sym->st_shndx==SHN_ABS) {
                 items[item_n].address=(uintptr_t)sym->st_value;
             } else {
-                if ((uintptr_t)sym->st_value>UINTPTR_MAX-(uintptr_t)lm->l_addr) {
+                if ((uintptr_t)sym->st_value>UINTPTR_MAX-lookup.base) {
                     free(items[item_n].name); items[item_n].name=NULL; continue;
                 }
-                items[item_n].address=(uintptr_t)lm->l_addr+(uintptr_t)sym->st_value;
+                items[item_n].address=lookup.base+(uintptr_t)sym->st_value;
             }
             items[item_n].size=(uint64_t)sym->st_size;
             ++item_n;
