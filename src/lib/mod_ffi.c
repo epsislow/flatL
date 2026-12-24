@@ -148,27 +148,21 @@ int flat_native_ffi_find(FlatNativeCtx *c){
     return rc;
 }
 int flat_native_ffi_has_symbol(FlatNativeCtx *c){
-    FlatFfiRuntime *r;FlatFfiLibraryPin *pin=NULL;uint64_t lib,symbol=0;
-    char *name=NULL;size_t nn=0;FlatValue v[2];char error[256]={0};int found=0;
+    uint64_t lib;char *name=NULL;size_t nn=0,n=0,i;
+    FlatValue v[2];FlatFfiExportInfo *items=NULL;int found=0;
     if(ffi_two_string_args(c,&lib,&name,&nn,v))return -1;
-    r=c->ffi;
-    if(flat_ffi_library_pin(r->libraries,lib,&pin,error,sizeof error)!=0){
-        free(name);release_args(c,v,2);
-        return ffi_fail(c,error[0]?error:"ffi.hasSymbol.library");
+    /* Keep hasSymbol() consistent with exports() and symbolInfo(): it tests
+       the library's enumerated exported dynamic symbols, rather than asking
+       the platform loader to resolve a symbol independently. This matters on
+       ELF platforms where loader lookup behavior can differ from the
+       validated export-table view used by the metadata APIs. */
+    if(ffi_get_exports(c,lib,&items,&n)!=0){
+        free(name);release_args(c,v,2);return -1;
     }
-    flat_ffi_library_unpin(pin);
-    /* Match the dynamic loader's exact lookup semantics used by ffi.symbol().
-       The temporary symbol handle pins the library while the lookup is tested. */
-    if(flat_ffi_symbol_open(r->libraries,lib,name,&symbol,error,sizeof error)==0){
-        found=1;
-        if(flat_ffi_symbol_close(r->libraries,symbol,error,sizeof error)!=0){
-            free(name);release_args(c,v,2);
-            return ffi_fail(c,error[0]?error:"ffi.hasSymbol.close-failed");
-        }
-    }else if(strncmp(error,"ffi.",4)==0){
-        free(name);release_args(c,v,2);
-        return ffi_fail(c,error);
+    for(i=0;i<n;i++){
+        if(strcmp(items[i].name,name)==0){found=1;break;}
     }
+    flat_ffi_library_exports_free(items,n);
     free(name);release_args(c,v,2);
     if(flat_value_set_bool(c->out,found)!=0)return ffi_fail(c,"ffi.hasSymbol.result");
     return ffi_ok(c);
