@@ -541,24 +541,64 @@ static int elf_build_ranges(const FlatFfiPhdrLookup *lookup,
     return 0;
 }
 
+/* Dynamic pointer tags contain ELF virtual addresses. Depending on the
+   loader/ABI they may already be relocated, or may still be relative to the
+   object's load bias. Accept either representation, but only when the
+   resulting address is inside a validated PT_LOAD range. */
+static int elf_resolve_dyn_ptr(uintptr_t raw, uintptr_t base,
+                               const FlatFfiElfRange *ranges, size_t nr,
+                               size_t minimum, uintptr_t *out) {
+    uintptr_t relocated;
+    if (elf_range_contains(ranges,nr,raw,minimum)) {
+        *out=raw;
+        return 0;
+    }
+    if (raw>UINTPTR_MAX-base) return -1;
+    relocated=base+raw;
+    if (!elf_range_contains(ranges,nr,relocated,minimum)) return -1;
+    *out=relocated;
+    return 0;
+}
+
 static int elf_symbol_count(const ElfW(Dyn) *dyn, size_t dyn_count,
+                            uintptr_t base,
                             const FlatFfiElfRange *ranges, size_t nr,
                             size_t *out_count, const ElfW(Sym) **out_symtab,
                             const char **out_strtab, size_t *out_strsz) {
+    uintptr_t symtab_raw=0, strtab_raw=0, hash_raw=0, gh_raw=0;
+    uintptr_t symtab_addr=0, strtab_addr=0, hash_addr=0, gh_addr=0;
     const ElfW(Sym) *symtab = NULL;
     const char *strtab = NULL;
     const uint32_t *hash = NULL, *gh = NULL;
     size_t strsz = 0, i, count = 0;
     for (i = 0; i < dyn_count && dyn[i].d_tag != DT_NULL; ++i) {
         uintptr_t ptr = (uintptr_t)dyn[i].d_un.d_ptr;
-        if (dyn[i].d_tag == DT_SYMTAB) symtab = (const ElfW(Sym) *)ptr;
-        else if (dyn[i].d_tag == DT_STRTAB) strtab = (const char *)ptr;
+        if (dyn[i].d_tag == DT_SYMTAB) symtab_raw = ptr;
+        else if (dyn[i].d_tag == DT_STRTAB) strtab_raw = ptr;
         else if (dyn[i].d_tag == DT_STRSZ) strsz = (size_t)dyn[i].d_un.d_val;
-        else if (dyn[i].d_tag == DT_HASH) hash = (const uint32_t *)ptr;
+        else if (dyn[i].d_tag == DT_HASH) hash_raw = ptr;
 #ifdef DT_GNU_HASH
-        else if (dyn[i].d_tag == DT_GNU_HASH) gh = (const uint32_t *)ptr;
+        else if (dyn[i].d_tag == DT_GNU_HASH) gh_raw = ptr;
 #endif
     }
+    if (!strsz ||
+        elf_resolve_dyn_ptr(strtab_raw,base,ranges,nr,strsz,&strtab_addr)!=0 ||
+        elf_resolve_dyn_ptr(symtab_raw,base,ranges,nr,sizeof(ElfW(Sym)),&symtab_addr)!=0)
+        return -1;
+    strtab=(const char *)strtab_addr;
+    symtab=(const ElfW(Sym) *)symtab_addr;
+    if (hash_raw) {
+        if (elf_resolve_dyn_ptr(hash_raw,base,ranges,nr,2*sizeof(uint32_t),&hash_addr)!=0)
+            return -1;
+        hash=(const uint32_t *)hash_addr;
+    }
+#ifdef DT_GNU_HASH
+    if (gh_raw) {
+        if (elf_resolve_dyn_ptr(gh_raw,base,ranges,nr,4*sizeof(uint32_t),&gh_addr)!=0)
+            return -1;
+        gh=(const uint32_t *)gh_addr;
+    }
+#endif
     if (!symtab || !strtab || !strsz ||
         !elf_range_contains(ranges,nr,(uintptr_t)strtab,strsz)) return -1;
     if (hash) {
@@ -666,7 +706,7 @@ int flat_ffi_library_exports(FlatFfiLibraryManager *m, FlatFfiLibraryHandle id,
         if (i==nranges || !dyn_count || dyn_count>65536) {
             set_error(error,cap,"ffi.exports.invalid-dynamic-table"); goto done;
         }
-        if (elf_symbol_count(dyn,dyn_count,ranges,nranges,&sym_count,&symtab,&strtab,&strsz)!=0) {
+        if (elf_symbol_count(dyn,dyn_count,lookup.base,ranges,nranges,&sym_count,&symtab,&strtab,&strsz)!=0) {
             set_error(error,cap,"ffi.exports.invalid-symbol-tables"); goto done;
         }
         items=(FlatFfiExportInfo *)calloc(sym_count,sizeof(*items));
