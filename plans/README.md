@@ -636,3 +636,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FFI8 — VM ABI coverage and lifecycle regression tests](FFI8_VM_ABI_COVERAGE.md)
 
 - [FFI9 — Error Handling and Resource Lifecycle](FFI9_ERROR_HANDLING_LIFECYCLE.md)
+- [FFI10 — Concurrency and Stress Regression](FFI10_CONCURRENCY_STRESS.md)

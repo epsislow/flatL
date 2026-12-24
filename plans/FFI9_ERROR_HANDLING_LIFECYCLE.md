@@ -29,3 +29,9 @@ its public FlatL API or introducing forceful thread cancellation.
 - No change to `str` / `cstr` ABI semantics.
 - No change to the numeric opaque-handle API.
 - No claim that arbitrary native faults can be recovered in-process.
+
+### FIX3 — Termux temporary executable path
+
+The standalone runtime test now creates its temporary executable under
+`$TMPDIR` (falling back to `$TMP`, then `/tmp`) using `mktemp`, and removes it
+on exit. This avoids assuming that `/tmp` is writable on Android/Termux.

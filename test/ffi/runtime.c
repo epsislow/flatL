@@ -7,7 +7,6 @@ int main(void) {
     FlatFfiRuntime runtime;
     FlatFfiLibraryHandle library = 0;
     FlatFfiSymbolHandle symbol = 0;
-    FlatFfiCallHandle call = 0;
     const FlatFfiSignature *signature;
     char error[256] = {0};
     uint64_t sig1 = 0, sig2 = 0;

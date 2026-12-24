@@ -3688,3 +3688,14 @@ else
 test-ffi-call:
 	$(error test-ffi-call requires make ffi=1)
 endif
+
+# FFI10: concurrent call-handle stress against one shared symbol/signature.
+.PHONY: test-ffi-stress
+ifeq ($(ffi),1)
+test-ffi-stress: test-ffi-vm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_stress test/ffi/stress.c src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c $(LDFLAGS) $(FFI_LINK_LIBS) $(FFI_TEST_LOADER_LIBS) -lm
+	$(BINDIR)/test_ffi_stress
+else
+test-ffi-stress:
+	$(error test-ffi-stress requires make ffi=1)
+endif
