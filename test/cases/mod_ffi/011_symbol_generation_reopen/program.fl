@@ -1,0 +1,27 @@
+use native env
+use native ffi
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+
+  # Keep a symbol from the first generation alive after retiring its public
+  # library handle. Reopening the same path must create a distinct generation.
+  oldLibrary = ffi.open(libraryPath)
+  oldSymbol = ffi.symbol(oldLibrary, 'flat_test_add')
+  ffi.closeLibrary(oldLibrary)
+
+  newLibrary = ffi.open(libraryPath)
+  newSymbol = ffi.symbol(newLibrary, 'flat_test_add')
+  ffi.closeLibrary(newLibrary)
+
+  sig = ffi.signature('s32(s32, s32)')
+  oldCall = ffi.start(oldSymbol, sig, [10, 20])
+  newCall = ffi.start(newSymbol, sig, [19, 23])
+  io.outln(ffi.wait(oldCall))
+  io.outln(ffi.wait(newCall))
+
+  ffi.close(oldCall)
+  ffi.close(newCall)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(oldSymbol)
+  ffi.closeSymbol(newSymbol)
+  OK

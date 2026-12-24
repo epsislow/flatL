@@ -53,3 +53,9 @@ one library generation produce independent public library handles; two
 resolved symbols pin the generation independently; closing one symbol and all
 library handles must not invalidate the other symbol, which remains callable
 until its own symbol handle is closed.
+
+
+FFI15 also adds `mod_ffi#11` for generation isolation across reopen: a symbol
+from a retired generation remains callable while the same library path is
+reopened into a new generation. Both symbol handles are called after their
+public library handles have closed, then released independently.
