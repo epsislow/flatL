@@ -98,3 +98,19 @@ This is the concurrency/continuation primitive only. It is not yet wired into `F
 - Integrate callback requests with the VM execution/continuation mechanism.
 - Ensure `ffi.wait()` and other blocking points can service synchronous callback requests without deadlock.
 - Define callback result/error transfer through a VM call frame before exposing `ffi.callback()` to FlatL.
+
+## Follow-up validation update — bridge lifecycle
+
+- The VM rendezvous bridge now tracks both waiting invocations and handlers currently executing in `pump()`.
+- `destroy()` closes admission, fails queued requests, and waits for active invocations and active pump handlers before releasing bridge synchronization state.
+- The bridge destroy/pump race is covered by `make test-ffi-callback-bridge-destroy`.
+- User validation in Termux: `test-ffi-callback-trampoline`, `test-ffi-callback-bridge`, and `test-ffi-callback-bridge-destroy` all passed.
+- This validates the standalone primitives only. It does **not** mean the bridge is connected to the VM instruction loop, worker wait path, or FlatL `ffi.callback()` API.
+
+## Remaining integration questions before exposing the synchronous API
+
+- Identify the correct VM-owned safe points for draining callback requests without running a handler while VM state is inconsistent.
+- Ensure worker wait paths can pump callback requests or reject callback-capable waits deterministically; a blind blocking wait is not acceptable.
+- Define how a callback request is associated with its owning VM/task and how it is cancelled when that VM/task terminates.
+- Convert callback arguments to owned FlatValues and marshal the handler's FlatValue result back to the exact C ABI result type.
+- Detect or explicitly constrain recursive callback entry until VM reentrancy guarantees are established.
