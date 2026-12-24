@@ -64,3 +64,14 @@ The first code increment isolates and tests the libffi closure/trampoline core a
 - `ffi.wait()` cannot deadlock when a worker is waiting for a synchronous callback.
 - Callback close/destroy waits for active trampoline invocations and releases all resources.
 - No optional third-party library is required by tests.
+
+## v1 implementation update — VM rendezvous primitive
+
+- Added `FlatFfiCallbackBridge`, a small synchronous request queue independent of FlatValue/VM internals.
+- Native callers copy a payload into a request and block on a per-request condition variable. The VM-owning thread calls `flat_ffi_callback_bridge_pump()`; the handler runs on that pumping thread and writes a bounded result buffer. The waiting caller receives the result only after the handler completes.
+- The bridge tracks active invocations. `destroy()` closes admission, fails queued requests, and waits for active invocations to leave before releasing synchronization primitives.
+- Added `make test-ffi-callback-bridge`; the standalone worker/VM-thread rendezvous test passes in the build container.
+
+### Important current boundary
+
+This is the concurrency/continuation primitive only. It is not yet wired into `FlatTaskNativeBridge`, the VM instruction loop, `ffi.wait()`, `ffi.callback()` or `FlatValue` conversion. The VM must pump requests at safe points, and any wait path that could wait on a worker must pump as well. Until that integration exists, do not expose synchronous callbacks to FlatL programs or claim the deadlock case is solved. The bridge destroy contract assumes the VM owner is no longer concurrently calling `pump()` while destruction begins; the caller must stop the pump loop before destroying the bridge.

@@ -3660,6 +3660,10 @@ test-ffi-symbol-pin:
 test-ffi-callback-trampoline:
 	sh test/ffi/run_callback_trampoline.sh
 
+.PHONY: test-ffi-callback-bridge
+test-ffi-callback-bridge:
+	sh test/ffi/run_callback_bridge.sh
+
 # FFI5: VM-level FFI native module integration.
 
 .PHONY: test-ffi-vm
