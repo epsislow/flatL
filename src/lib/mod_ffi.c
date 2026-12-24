@@ -92,31 +92,10 @@ static int ffi_read_library_arg(FlatNativeCtx *c,FlatFfiRuntime **r,uint64_t *li
     if(value_handle(&v[0],lib)){release_args(c,v,argc);return ffi_fail(c,"ffi.exports.library");}
     return 0;
 }
-static int ffi_debug_enabled(void){
-    const char *v=getenv("FLAT_FFI_DEBUG");
-    return v && *v && strcmp(v,"0")!=0;
-}
-static void ffi_debug_name(const char *label,const char *name,size_t n){
-    size_t i;
-    fprintf(stderr,"[ffi-debug] %s len=%zu text='%.*s' hex=",label,n,
-            (int)(n>256?256:n),name?name:"");
-    for(i=0;name && i<n && i<64;i++)fprintf(stderr,"%02x",(unsigned char)name[i]);
-    if(n>64)fprintf(stderr,"...");
-    fputc('\n',stderr);
-}
 static int ffi_get_exports(FlatNativeCtx *c,uint64_t lib,FlatFfiExportInfo **items,size_t *n){
     char e[256]={0};
     if(flat_ffi_library_exports(c->ffi->libraries,lib,items,n,e,sizeof e))
         return ffi_fail(c,e[0]?e:"ffi.exports.failed");
-    if(ffi_debug_enabled()){
-        size_t i;
-        fprintf(stderr,"[ffi-debug] ffi_get_exports lib=%" PRIu64 " count=%zu items=%p\n",
-                lib,*n,(void*)*items);
-        for(i=0;i<*n;i++){
-            size_t z=(*items)[i].name?strlen((*items)[i].name):0;
-            ffi_debug_name("export",(*items)[i].name,z);
-        }
-    }
     return 0;
 }
 int flat_native_ffi_exports(FlatNativeCtx *c){
@@ -177,25 +156,14 @@ int flat_native_ffi_has_symbol(FlatNativeCtx *c){
        the platform loader to resolve a symbol independently. This matters on
        ELF platforms where loader lookup behavior can differ from the
        validated export-table view used by the metadata APIs. */
-    if(ffi_debug_enabled()){
-        fprintf(stderr,"[ffi-debug] hasSymbol lib=%" PRIu64 " requested_len=%zu\n",lib,nn);
-        ffi_debug_name("requested",name,nn);
-    }
     if(ffi_get_exports(c,lib,&items,&n)!=0){
-        if(ffi_debug_enabled())fprintf(stderr,"[ffi-debug] ffi_get_exports failed\n");
         free(name);release_args(c,v,2);return -1;
     }
     for(i=0;i<n;i++){
-        size_t item_n=items[i].name?strlen(items[i].name):0;
-        if(ffi_debug_enabled())
-            fprintf(stderr,"[ffi-debug] compare[%zu] item_len=%zu strcmp=%d\n",
-                    i,item_n,items[i].name?strcmp(items[i].name,name):-999);
         if(items[i].name && strcmp(items[i].name,name)==0){found=1;break;}
     }
-    if(ffi_debug_enabled())fprintf(stderr,"[ffi-debug] hasSymbol found=%d count=%zu\n",found,n);
     flat_ffi_library_exports_free(items,n);
     free(name);release_args(c,v,2);
     if(flat_value_set_bool(c->out,found)!=0)return ffi_fail(c,"ffi.hasSymbol.result");
-    if(ffi_debug_enabled())fprintf(stderr,"[ffi-debug] hasSymbol bool stored=%d\n",found);
     return ffi_ok(c);
 }

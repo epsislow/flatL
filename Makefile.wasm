@@ -135,7 +135,7 @@ TF_PSA_CRYPTO_LIB = $(TF_PSA_CRYPTO_BUILD_DIR)/core/libtfpsacrypto.a
 TF_PSA_CRYPTO_SOURCE_FILES = $(shell find $(TF_PSA_CRYPTO_ROOT) -type f 2>/dev/null)
 JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
 	-I$(TF_PSA_CRYPTO_ROOT)/drivers/builtin/include \
-	-DTF_PSA_CRYPTO_CONFIG_FILE=\"$(TF_PSA_CRYPTO_CONFIG)\"
+	-DTF_PSA_CRYPTO_CONFIG_FILE='"$(TF_PSA_CRYPTO_CONFIG)"'
 JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
 endif
 # SQLite DB driver. The same amalgamation and runtime implementation are
