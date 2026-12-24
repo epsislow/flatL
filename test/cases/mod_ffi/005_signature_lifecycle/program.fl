@@ -1,0 +1,13 @@
+use native ffi
+#main
+  lib = ffi.open('bin/libflat_ffi_test.so')
+  sym = ffi.symbol(lib, 'flat_test_add')
+  sig = ffi.signature('s32(s32, s32)')
+  callid = ffi.start(sym, sig, [20, 22])
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+  ffi.closeLibrary(lib)
+  result = ffi.wait(callid)
+  io.outln(result)
+  ffi.close(callid)
+  OK

@@ -13,3 +13,13 @@ Coverage currently includes:
 
 The fixture target currently covers POSIX/Termux. Windows DLL fixture support
 remains a separate build-validation task.
+
+FFI9 adds:
+- closing a signature immediately after `ffi.start()` while the asynchronous call
+  is still in flight; the call must remain valid because its ABI call frame is
+  prepared and owned by the call handle;
+- standalone runtime checks for invalid signature text, independent signature
+  IDs, repeated/stale signature close, invalid library/symbol/call handles, and
+  cleanup after failed operations.
+
+Run the runtime-level regression with `make ffi=1 test-ffi-runtime`.

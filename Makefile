@@ -3641,6 +3641,16 @@ test-ffi-library-manager:
 test-ffi-signature:
 	sh test/ffi/run_signature.sh
 
+# FFI9: runtime error handling and independent signature-handle lifecycle.
+.PHONY: test-ffi-runtime
+ifeq ($(ffi),1)
+test-ffi-runtime:
+	sh test/ffi/run_runtime.sh
+else
+test-ffi-runtime:
+	$(error test-ffi-runtime requires make ffi=1)
+endif
+
 .PHONY: test-ffi-symbol-pin
 test-ffi-symbol-pin:
 	sh test/ffi/run_library_manager.sh
