@@ -19,6 +19,7 @@ struct FlatFfiCallbackBridge {
     pthread_mutex_t mutex;
     pthread_cond_t idle;
     size_t active;
+    size_t pump_active; /* handlers currently executing outside the mutex */
     CallbackRequest *head;
     CallbackRequest *tail;
     int closed;
@@ -44,7 +45,8 @@ void flat_ffi_callback_bridge_destroy(FlatFfiCallbackBridge *b) {
         pthread_cond_signal(&r->completed);
     }
     b->head = b->tail = NULL;
-    while (b->active != 0) pthread_cond_wait(&b->idle, &b->mutex);
+    while (b->active != 0 || b->pump_active != 0)
+        pthread_cond_wait(&b->idle, &b->mutex);
     pthread_mutex_unlock(&b->mutex);
     pthread_cond_destroy(&b->idle);
     pthread_mutex_destroy(&b->mutex);
@@ -102,6 +104,9 @@ int flat_ffi_callback_bridge_pump(FlatFfiCallbackBridge *b,
     if (!r) { int closed = b->closed; pthread_mutex_unlock(&b->mutex); return closed ? -1 : 0; }
     b->head = r->next;
     if (!b->head) b->tail = NULL;
+    /* Keep the bridge alive while the handler runs without the mutex.
+     * destroy() closes admission and waits for this count to reach zero. */
+    b->pump_active++;
     pthread_mutex_unlock(&b->mutex);
 
     status = handler(user, r->payload, r->payload_size, r->result, r->result_size);
@@ -109,6 +114,9 @@ int flat_ffi_callback_bridge_pump(FlatFfiCallbackBridge *b,
     r->status = status;
     r->done = 1;
     pthread_cond_signal(&r->completed);
+    if (b->pump_active) b->pump_active--;
+    if (b->pump_active == 0 && b->active == 0)
+        pthread_cond_broadcast(&b->idle);
     pthread_mutex_unlock(&b->mutex);
     return 1;
 }

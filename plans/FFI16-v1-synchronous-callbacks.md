@@ -75,3 +75,26 @@ The first code increment isolates and tests the libffi closure/trampoline core a
 ### Important current boundary
 
 This is the concurrency/continuation primitive only. It is not yet wired into `FlatTaskNativeBridge`, the VM instruction loop, `ffi.wait()`, `ffi.callback()` or `FlatValue` conversion. The VM must pump requests at safe points, and any wait path that could wait on a worker must pump as well. Until that integration exists, do not expose synchronous callbacks to FlatL programs or claim the deadlock case is solved. The bridge destroy contract assumes the VM owner is no longer concurrently calling `pump()` while destruction begins; the caller must stop the pump loop before destroying the bridge.
+
+## Increment FFI16-v2 — bridge pump/destroy lifecycle hardening
+
+### Decisions
+- A bridge pump handler is an active bridge operation even while it executes outside the bridge mutex.
+- `flat_ffi_callback_bridge_destroy()` closes admission, rejects queued requests, and waits for both waiting invocations and pump handlers already in progress.
+- The bridge must not be destroyed from inside its own pump handler; that would wait for the current handler and deadlock.
+- A bridge has one VM-side pump owner at a time. Concurrent pumping is not a supported way to execute FlatL handlers in parallel.
+
+### Implementation
+- Added `pump_active` accounting around the unlocked handler invocation.
+- Destruction now waits until both `active` and `pump_active` reach zero.
+- Added `test-ffi-callback-bridge-destroy`, which holds a handler open while another thread destroys the bridge and verifies destruction completes only after the handler is released.
+
+### Validation
+- `make test-ffi-callback-bridge` — PASS.
+- `make test-ffi-callback-bridge-destroy` — PASS.
+- The `ffi=1` Makefile path could not be exercised in this build environment because libffi development files are unavailable. This increment changes only the standalone bridge and its tests; the user previously validated the trampoline ABI in Termux.
+
+### Remaining work
+- Integrate callback requests with the VM execution/continuation mechanism.
+- Ensure `ffi.wait()` and other blocking points can service synchronous callback requests without deadlock.
+- Define callback result/error transfer through a VM call frame before exposing `ffi.callback()` to FlatL.

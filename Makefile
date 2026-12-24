@@ -3768,3 +3768,7 @@ else
 test-ffi-stress:
 	$(error test-ffi-stress requires make ffi=1)
 endif
+
+.PHONY: test-ffi-callback-bridge-destroy
+test-ffi-callback-bridge-destroy:
+	sh test/ffi/run_callback_bridge_destroy.sh
