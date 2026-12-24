@@ -71,8 +71,12 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_FFI_CLOSE_SYMBOL) return flat_native_ffi_close_symbol(ctx);
     if (id == FLAT_NATIVE_FFI_CLOSE_LIBRARY) return flat_native_ffi_close_library(ctx);
     if (id == FLAT_NATIVE_FFI_CLOSE_SIGNATURE) return flat_native_ffi_close_signature(ctx);
+    if (id == FLAT_NATIVE_FFI_EXPORTS) return flat_native_ffi_exports(ctx);
+    if (id == FLAT_NATIVE_FFI_SYMBOL_INFO) return flat_native_ffi_symbol_info(ctx);
+    if (id == FLAT_NATIVE_FFI_FIND) return flat_native_ffi_find(ctx);
+    if (id == FLAT_NATIVE_FFI_HAS_SYMBOL) return flat_native_ffi_has_symbol(ctx);
 #else
-    if (id >= FLAT_NATIVE_FFI_OPEN && id <= FLAT_NATIVE_FFI_CLOSE_SIGNATURE) {
+    if (id >= FLAT_NATIVE_FFI_OPEN && id <= FLAT_NATIVE_FFI_HAS_SYMBOL) {
         if (ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
         snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "ffi.disabled");
         return -1;

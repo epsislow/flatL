@@ -7,6 +7,8 @@
 #else
 #define FFI_EXPORT __attribute__((visibility("default")))
 #endif
+FFI_EXPORT int32_t flat_test_global_counter = 41;
+
 FFI_EXPORT int32_t flat_test_add(int32_t a, int32_t b) { return a + b; }
 FFI_EXPORT int32_t flat_test_sum_bytes(const char *p, int32_t n) {
     int32_t sum = 0, i;

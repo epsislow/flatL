@@ -1,0 +1,9 @@
+suite = "mod_ffi"
+id = 9
+desc = "FFI ELF exported symbol discovery, metadata and filtering"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "true\nfalse\nflat_test_add\nfunction\n0x\nobject\n4\n5\n0"

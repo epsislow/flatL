@@ -1,0 +1,34 @@
+use native env
+use native ffi
+use native list
+use native obj
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
+
+  exports = ffi.exports(lib)
+  io.outln(list.len(exports))
+  io.outln(ffi.hasSymbol(lib, 'flat_test_add'))
+  io.outln(ffi.hasSymbol(lib, 'flat_test_missing'))
+
+  info = ffi.symbolInfo(lib, 'flat_test_add')
+  obj.get(info, 'name') -> functionName
+  io.outln(functionName)
+  obj.get(info, 'kind') -> functionKind
+  obj.get(info, 'address') -> functionAddress
+  io.outln(functionKind)
+  io.outln(functionAddress)
+
+  globalInfo = ffi.symbolInfo(lib, 'flat_test_global_counter')
+  obj.get(globalInfo, 'kind') -> objectKind
+  obj.get(globalInfo, 'size') -> objectSize
+  io.outln(objectKind)
+  io.outln(objectSize)
+
+  matches = ffi.find(lib, 'flat_test_record_')
+  io.outln(list.len(matches))
+  noMatches = ffi.find(lib, 'flat_test_symbol_that_does_not_exist')
+  io.outln(list.len(noMatches))
+
+  ffi.closeLibrary(lib)
+  OK

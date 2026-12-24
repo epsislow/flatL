@@ -661,3 +661,7 @@ int flat_native_ffi_close(FlatNativeCtx *ctx);
 int flat_native_ffi_close_symbol(FlatNativeCtx *ctx);
 int flat_native_ffi_close_library(FlatNativeCtx *ctx);
 int flat_native_ffi_close_signature(FlatNativeCtx *ctx);
+int flat_native_ffi_exports(FlatNativeCtx *ctx);
+int flat_native_ffi_symbol_info(FlatNativeCtx *ctx);
+int flat_native_ffi_find(FlatNativeCtx *ctx);
+int flat_native_ffi_has_symbol(FlatNativeCtx *ctx);

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "flat_ffi_library.h"
@@ -15,6 +16,10 @@
 #include <dlfcn.h>
 #include <limits.h>
 #include <unistd.h>
+#if defined(__linux__) || defined(__ANDROID__)
+#include <link.h>
+#include <elf.h>
+#endif
 #endif
 
 typedef enum FlatFfiGenerationState {
@@ -452,4 +457,255 @@ int flat_ffi_library_stats(FlatFfiLibraryManager *m, FlatFfiLibraryStats *out) {
     for (h = m->handles; h; h = h->next) if (!h->closed) out->public_handles++;
     manager_unlock(m);
     return 0;
+}
+
+
+#if defined(__linux__) || defined(__ANDROID__)
+/* ELF dynamic-symbol inspection. All metadata pointers are checked against
+   PT_LOAD ranges before dereferencing; malformed tables fail closed. */
+typedef struct FlatFfiElfRange { uintptr_t lo, hi; } FlatFfiElfRange;
+
+static int elf_range_contains(const FlatFfiElfRange *ranges, size_t n,
+                              uintptr_t p, size_t bytes) {
+    size_t i;
+    if (bytes > UINTPTR_MAX - p) return 0;
+    for (i = 0; i < n; ++i)
+        if (p >= ranges[i].lo && p + bytes <= ranges[i].hi) return 1;
+    return 0;
+}
+
+typedef struct FlatFfiPhdrLookup {
+    uintptr_t base;
+    const ElfW(Phdr) *phdr;
+    size_t phnum;
+} FlatFfiPhdrLookup;
+
+static int elf_find_phdr(struct dl_phdr_info *info, size_t info_size, void *opaque) {
+    FlatFfiPhdrLookup *q=(FlatFfiPhdrLookup *)opaque;
+    (void)info_size;
+    if ((uintptr_t)info->dlpi_addr != q->base) return 0;
+    q->phdr=info->dlpi_phdr;
+    q->phnum=(size_t)info->dlpi_phnum;
+    return 1;
+}
+
+static int elf_build_ranges(struct link_map *lm, FlatFfiElfRange *ranges,
+                            size_t cap, size_t *out_n, const ElfW(Phdr) **out_phdr,
+                            size_t *out_phnum) {
+    uintptr_t base = (uintptr_t)lm->l_addr;
+    const ElfW(Ehdr) *eh = (const ElfW(Ehdr) *)base;
+    FlatFfiPhdrLookup lookup;
+    const ElfW(Phdr) *ph;
+    size_t i, n = 0;
+    memset(&lookup,0,sizeof lookup);
+    lookup.base=base;
+    if (!eh || memcmp(eh->e_ident,ELFMAG,SELFMAG)!=0 ||
+        eh->e_ident[EI_CLASS] != (sizeof(void*)==8?ELFCLASS64:ELFCLASS32) ||
+        eh->e_phentsize != sizeof(ElfW(Phdr)) || !eh->e_phnum ||
+        eh->e_phnum > 4096 || eh->e_phoff > UINTPTR_MAX-base) return -1;
+    (void)dl_iterate_phdr(elf_find_phdr,&lookup);
+    if (!lookup.phdr || !lookup.phnum || lookup.phnum>4096 ||
+        lookup.phnum!=(size_t)eh->e_phnum) return -1;
+    ph=lookup.phdr;
+    if ((uintptr_t)ph != base+(uintptr_t)eh->e_phoff) return -1;
+    for (i=0;i<lookup.phnum;i++) {
+        uintptr_t lo,hi;
+        if (ph[i].p_type!=PT_LOAD || !ph[i].p_memsz) continue;
+        if ((uintptr_t)ph[i].p_vaddr>UINTPTR_MAX-base) return -1;
+        lo=base+(uintptr_t)ph[i].p_vaddr;
+        if ((uintptr_t)ph[i].p_memsz>UINTPTR_MAX-lo) return -1;
+        hi=lo+(uintptr_t)ph[i].p_memsz;
+        if (n>=cap) return -1;
+        ranges[n].lo=lo; ranges[n].hi=hi; ++n;
+    }
+    if (!n) return -1;
+    *out_n=n; *out_phdr=ph; *out_phnum=lookup.phnum;
+    return 0;
+}
+
+static int elf_symbol_count(const ElfW(Dyn) *dyn, size_t dyn_count,
+                            const FlatFfiElfRange *ranges, size_t nr,
+                            size_t *out_count, const ElfW(Sym) **out_symtab,
+                            const char **out_strtab, size_t *out_strsz) {
+    const ElfW(Sym) *symtab = NULL;
+    const char *strtab = NULL;
+    const uint32_t *hash = NULL, *gh = NULL;
+    size_t strsz = 0, i, count = 0;
+    for (i = 0; i < dyn_count && dyn[i].d_tag != DT_NULL; ++i) {
+        uintptr_t ptr = (uintptr_t)dyn[i].d_un.d_ptr;
+        if (dyn[i].d_tag == DT_SYMTAB) symtab = (const ElfW(Sym) *)ptr;
+        else if (dyn[i].d_tag == DT_STRTAB) strtab = (const char *)ptr;
+        else if (dyn[i].d_tag == DT_STRSZ) strsz = (size_t)dyn[i].d_un.d_val;
+        else if (dyn[i].d_tag == DT_HASH) hash = (const uint32_t *)ptr;
+#ifdef DT_GNU_HASH
+        else if (dyn[i].d_tag == DT_GNU_HASH) gh = (const uint32_t *)ptr;
+#endif
+    }
+    if (!symtab || !strtab || !strsz ||
+        !elf_range_contains(ranges,nr,(uintptr_t)strtab,strsz)) return -1;
+    if (hash) {
+        uint32_t nchain;
+        if (!elf_range_contains(ranges,nr,(uintptr_t)hash,2*sizeof(uint32_t))) return -1;
+        nchain = hash[1];
+        if (!nchain || nchain > 1000000u ||
+            !elf_range_contains(ranges,nr,(uintptr_t)hash,
+                                ((size_t)2 + (size_t)hash[0] + (size_t)nchain)*sizeof(uint32_t))) return -1;
+        count = nchain;
+    } else if (gh) {
+        uint32_t nbuckets, symoffset, bloom_size, max_sym = 0;
+        const ElfW(Addr) *bloom;
+        const uint32_t *buckets, *chains;
+        size_t word = sizeof(ElfW(Addr)), chain_cap=0, b;
+        uintptr_t p = (uintptr_t)gh;
+        if (!elf_range_contains(ranges,nr,p,4*sizeof(uint32_t))) return -1;
+        nbuckets=gh[0]; symoffset=gh[1]; bloom_size=gh[2];
+        if (!nbuckets || !bloom_size || nbuckets>1000000u || bloom_size>1000000u ||
+            symoffset>1000000u) return -1;
+        if (p > UINTPTR_MAX - 4*sizeof(uint32_t)) return -1;
+        bloom=(const ElfW(Addr) *)(p+4*sizeof(uint32_t));
+        if ((size_t)bloom_size > (UINTPTR_MAX-(uintptr_t)bloom)/word) return -1;
+        buckets=(const uint32_t *)((uintptr_t)bloom+(size_t)bloom_size*word);
+        if (!elf_range_contains(ranges,nr,(uintptr_t)buckets,(size_t)nbuckets*sizeof(uint32_t))) return -1;
+        chains=buckets+nbuckets;
+        /* Bound chain walks by the containing readable PT_LOAD extent. */
+        for (b=0;b<nr;b++) if ((uintptr_t)chains>=ranges[b].lo && (uintptr_t)chains<ranges[b].hi) {
+            chain_cap=(ranges[b].hi-(uintptr_t)chains)/sizeof(uint32_t); break;
+        }
+        if (b==nr) return -1;
+        if (chain_cap>1000000u) chain_cap=1000000u;
+        for (b=0;b<nbuckets;b++) {
+            uint32_t idx=buckets[b];
+            size_t steps=0;
+            if (!idx) continue;
+            if (idx<symoffset) return -1;
+            while (steps<chain_cap && (size_t)(idx-symoffset)<chain_cap) {
+                uint32_t c=chains[idx-symoffset];
+                if (idx>max_sym) max_sym=idx;
+                if (c&1u) break;
+                if (idx==UINT32_MAX) return -1;
+                ++idx; ++steps;
+            }
+            if (steps>=chain_cap || (size_t)(idx-symoffset)>=chain_cap) return -1;
+        }
+        count=max_sym ? (size_t)max_sym+1 : (size_t)symoffset;
+        if (!count || count>1000000u) return -1;
+    } else return -1;
+    if (count > SIZE_MAX/sizeof(ElfW(Sym)) ||
+        !elf_range_contains(ranges,nr,(uintptr_t)symtab,count*sizeof(ElfW(Sym)))) return -1;
+    *out_count=count; *out_symtab=symtab; *out_strtab=strtab; *out_strsz=strsz;
+    return 0;
+}
+
+static int export_name_cmp(const void *a,const void *b) {
+    const FlatFfiExportInfo *x=(const FlatFfiExportInfo *)a;
+    const FlatFfiExportInfo *y=(const FlatFfiExportInfo *)b;
+    return strcmp(x->name,y->name);
+}
+#endif
+
+void flat_ffi_library_exports_free(FlatFfiExportInfo *exports, size_t count) {
+    size_t i;
+    if (!exports) return;
+    for (i=0;i<count;i++) free(exports[i].name);
+    free(exports);
+}
+
+int flat_ffi_library_exports(FlatFfiLibraryManager *m, FlatFfiLibraryHandle id,
+                             FlatFfiExportInfo **out, size_t *out_count,
+                             char *error, size_t cap) {
+    if (out) *out=NULL;
+    if (out_count) *out_count=0;
+    if (!m || !id || !out || !out_count) {
+        set_error(error,cap,"ffi.exports.invalid-argument"); return -1;
+    }
+#if !defined(__linux__) && !defined(__ANDROID__)
+    set_error(error,cap,"ffi.exports.unsupported-platform"); return -1;
+#else
+    {
+        FlatFfiLibraryPin *pin=NULL;
+        struct link_map *lm=NULL;
+        FlatFfiExportInfo *items=NULL;
+        size_t item_n=0,item_cap=0,i,nranges=0,phnum=0,dyn_count=0,sym_count=0,strsz=0;
+        FlatFfiElfRange ranges[32];
+        const ElfW(Phdr) *phdr=NULL;
+        const ElfW(Dyn) *dyn;
+        const ElfW(Sym) *symtab=NULL;
+        const char *strtab=NULL;
+        int result=-1;
+        if (flat_ffi_library_pin(m,id,&pin,error,cap)!=0) return -1;
+        if (dlinfo(pin->generation->loader_handle,RTLD_DI_LINKMAP,&lm)!=0 || !lm || !lm->l_ld) {
+            set_error(error,cap,"ffi.exports.elf-link-map-unavailable"); goto done;
+        }
+        if (elf_build_ranges(lm,ranges,32,&nranges,&phdr,&phnum)!=0) {
+            set_error(error,cap,"ffi.exports.invalid-elf-program-headers"); goto done;
+        }
+        (void)phdr; (void)phnum;
+        dyn=lm->l_ld;
+        for (i=0;i<nranges;i++) if ((uintptr_t)dyn>=ranges[i].lo && (uintptr_t)dyn<ranges[i].hi) {
+            dyn_count=(ranges[i].hi-(uintptr_t)dyn)/sizeof(*dyn); break;
+        }
+        if (i==nranges || !dyn_count || dyn_count>65536) {
+            set_error(error,cap,"ffi.exports.invalid-dynamic-table"); goto done;
+        }
+        if (elf_symbol_count(dyn,dyn_count,ranges,nranges,&sym_count,&symtab,&strtab,&strsz)!=0) {
+            set_error(error,cap,"ffi.exports.invalid-symbol-tables"); goto done;
+        }
+        items=(FlatFfiExportInfo *)calloc(sym_count,sizeof(*items));
+        if (!items) { set_error(error,cap,"ffi.out-of-memory"); goto done; }
+        for (i=0;i<sym_count;i++) {
+            const ElfW(Sym) *sym=&symtab[i];
+            unsigned bind=ELF64_ST_BIND(sym->st_info), type=ELF64_ST_TYPE(sym->st_info);
+            unsigned vis=ELF64_ST_VISIBILITY(sym->st_other);
+            const char *name;
+            size_t remain;
+            if (sym->st_shndx==SHN_UNDEF ||
+                (bind!=STB_GLOBAL && bind!=STB_WEAK
+#ifdef STB_GNU_UNIQUE
+                 && bind!=STB_GNU_UNIQUE
+#endif
+                ) || (vis!=STV_DEFAULT && vis!=STV_PROTECTED)) continue;
+            if (sym->st_name>=strsz) continue;
+            name=strtab+sym->st_name; remain=strsz-sym->st_name;
+            if (!remain || !memchr(name,0,remain) || !name[0]) continue;
+            if (type!=STT_FUNC && type!=STT_OBJECT && type!=STT_NOTYPE
+#ifdef STT_GNU_IFUNC
+                && type!=STT_GNU_IFUNC
+#endif
+               ) continue;
+            if (item_n==item_cap) {
+                size_t nc=item_cap?item_cap*2:64;
+                FlatFfiExportInfo *ni;
+                if (nc>sym_count) nc=sym_count;
+                ni=(FlatFfiExportInfo *)realloc(items,nc*sizeof(*items));
+                if (!ni) { set_error(error,cap,"ffi.out-of-memory"); goto done; }
+                items=ni; item_cap=nc;
+            }
+            memset(&items[item_n],0,sizeof(items[item_n]));
+            items[item_n].name=strdup(name);
+            if (!items[item_n].name) { set_error(error,cap,"ffi.out-of-memory"); goto done; }
+            snprintf(items[item_n].kind,sizeof(items[item_n].kind),"%s",
+                     (type==STT_FUNC
+#ifdef STT_GNU_IFUNC
+                      || type==STT_GNU_IFUNC
+#endif
+                     )?"function":type==STT_OBJECT?"object":"unknown");
+            if (sym->st_shndx==SHN_ABS) {
+                items[item_n].address=(uintptr_t)sym->st_value;
+            } else {
+                if ((uintptr_t)sym->st_value>UINTPTR_MAX-(uintptr_t)lm->l_addr) {
+                    free(items[item_n].name); items[item_n].name=NULL; continue;
+                }
+                items[item_n].address=(uintptr_t)lm->l_addr+(uintptr_t)sym->st_value;
+            }
+            items[item_n].size=(uint64_t)sym->st_size;
+            ++item_n;
+        }
+        qsort(items,item_n,sizeof(*items),export_name_cmp);
+        *out=items; *out_count=item_n; items=NULL; result=0;
+done:
+        flat_ffi_library_exports_free(items,item_n);
+        flat_ffi_library_unpin(pin);
+        return result;
+    }
+#endif
 }

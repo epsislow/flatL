@@ -36,6 +36,6 @@ public by-value aggregates.
 
 ## Validation
 
-Run `make ffi=1 test-ffi-vm`. The VM suite should report seven passing cases.
+Run `make ffi=1 test-ffi-vm`. The VM suite contains eight passing cases after the FFI14 directory-ID collision fix.
 The platform-specific shared-library fixture continues to be selected by the
 `FLAT_FFI_TEST_LIBRARY` environment variable.

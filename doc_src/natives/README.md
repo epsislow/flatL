@@ -43,7 +43,7 @@ Then use **`kit.push`**, **`kit.get`**, etc. If two modules expose the same func
 
 ## Reserved alias names
 
-The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `uiweb`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `dbsl`, `dblm`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`, `mq`. Example: `use native list with math` → error.
+The token after **`with`** must **not** equal any **module id**: `io`, `str`, `json`, `date`, `clock`, `http`, `uiweb`, `dom`, `env`, `path`, `fs`, `enc`, `re`, `hash`, `dbsl`, `dblm`, `mem`, `file`, `math`, `math.trig`, `math.stats`, `math.mdim`, `list`, `obj`, `vcx`, `executor`, `csv`, `task`, `channel`, `sync`, `mq`, `ffi`. Example: `use native list with math` → error.
 
 ## Core vs optional
 
@@ -73,6 +73,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 
 | Module | Doc |
 |--------|-----|
+| `ffi` | [ffi.md](./ffi.md) — native library loading, symbol calls, and ELF symbol discovery |
 | `http` | [http.md](./http.md) — synchronous HTTP/HTTPS requests |
 | `sockets` | [sockets.md](./sockets.md) — WebSocket client/server peer APIs, listener-wide graceful shutdown, lifecycle states, native listener, multi-client event handlers and platform behavior |
 | `dom` | [dom.md](./dom.md) — HTML5 parsing, DOM, CSS selectors |

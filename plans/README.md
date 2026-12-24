@@ -643,3 +643,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FFI12 — ABI Layout and Numeric Boundaries](FFI12_ABI_LAYOUT_NUMERIC_BOUNDARIES.md)
 
 - [FFI13 — Opaque C Struct Pointer Interoperability](FFI13_OPAQUE_STRUCT_POINTER_INTEROP.md): validates C-owned structure allocation, opaque pointer transport, accessor calls, and explicit destruction without introducing by-value aggregate ABI semantics.
+- [FFI14 — ELF Exported Symbol Discovery](FFI14_ELF_SYMBOL_DISCOVERY.md): adds bounds-checked Linux/Android ELF dynamic-symbol enumeration, metadata objects, exact lookup, substring filtering, and symbol existence checks.

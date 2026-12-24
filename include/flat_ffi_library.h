@@ -72,6 +72,24 @@ int flat_ffi_symbol_close(FlatFfiLibraryManager *manager,
                           char *error,
                           size_t error_capacity);
 
+
+typedef struct FlatFfiExportInfo {
+    char *name;
+    char kind[16]; /* function, object, unknown */
+    uintptr_t address;
+    uint64_t size;
+} FlatFfiExportInfo;
+
+/* Snapshot of defined, externally visible ELF dynamic symbols. The caller
+   owns the returned array and each name; release with exports_free(). */
+int flat_ffi_library_exports(FlatFfiLibraryManager *manager,
+                             FlatFfiLibraryHandle library,
+                             FlatFfiExportInfo **out_exports,
+                             size_t *out_count,
+                             char *error,
+                             size_t error_capacity);
+void flat_ffi_library_exports_free(FlatFfiExportInfo *exports, size_t count);
+
 /* Diagnostic snapshot intended for tests and runtime observability. */
 typedef struct FlatFfiLibraryStats {
     size_t open_generations;

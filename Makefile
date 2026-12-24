@@ -3676,6 +3676,7 @@ FFI_TEST_LIBRARY_PATH = $(BINDIR)/$(FFI_TEST_LIBRARY_NAME)
 test-ffi-vm: flc flvm
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
 	FLAT_FFI_TEST_LIBRARY='$(FFI_TEST_LIBRARY_PATH)' bin/run_tests -v mod_ffi
+	CC='$(CC)' CPPFLAGS='$(CPPFLAGS)' CFLAGS='$(CFLAGS)' sh test/ffi/run_exports.sh '$(FFI_TEST_LIBRARY_PATH)'
 else
 test-ffi-vm:
 	$(error test-ffi-vm requires make ffi=1)

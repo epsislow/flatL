@@ -35,7 +35,15 @@ FFI12 adds fixed-width integer boundary round-trips (`s16`, `u16`, `s32`,
 The VM conversion layer rejects `sX` / `uX` inputs outside the current process
 pointer width rather than silently narrowing them.
 
-FFI13 adds `mod_ffi#7` for opaque C structure pointers. C allocates and owns a
+FFI13 adds `mod_ffi#8` for opaque C structure pointers. C allocates and owns a
 private record, FlatL passes its address through the existing `ptr` type to
 independent accessors, then calls the C destructor. No C struct is passed or
 returned by value; aggregate ABI descriptors remain out of scope.
+
+FFI14 adds ELF/Linux/Android exported-symbol discovery through
+`ffi.exports(lib)`, `ffi.symbolInfo(lib, name)`, `ffi.find(lib, pattern)`,
+and `ffi.hasSymbol(lib, name)`. Discovery is metadata-only: it does not call
+symbols or infer signatures. Results use string fields `name`, `kind`,
+`address` (hexadecimal), and `size` (decimal). `mod_ffi#9` covers function and
+global-object entries, exact lookup, missing-symbol detection, and substring
+filtering. PE and Mach-O enumeration are not implemented in this stage.
