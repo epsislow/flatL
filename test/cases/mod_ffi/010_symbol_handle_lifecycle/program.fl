@@ -1,0 +1,25 @@
+use native env
+use native ffi
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+
+  lib1 = ffi.open(libraryPath)
+  lib2 = ffi.open(libraryPath)
+  sym1 = ffi.symbol(lib1, 'flat_test_add')
+  sym2 = ffi.symbol(lib2, 'flat_test_add')
+
+  # Each symbol handle owns an independent pin. Closing one must not affect
+  # another handle, and symbol handles remain usable after all library
+  # handles for their generation have been closed.
+  ffi.closeSymbol(sym1)
+  ffi.closeLibrary(lib1)
+  ffi.closeLibrary(lib2)
+
+  sig = ffi.signature('s32(s32, s32)')
+  callid = ffi.start(sym2, sig, [19, 23])
+  io.outln(ffi.wait(callid))
+
+  ffi.close(callid)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym2)
+  OK

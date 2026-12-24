@@ -47,3 +47,9 @@ symbols or infer signatures. Results use string fields `name`, `kind`,
 `address` (hexadecimal), and `size` (decimal). `mod_ffi#9` covers function and
 global-object entries, exact lookup, missing-symbol detection, and substring
 filtering. PE and Mach-O enumeration are not implemented in this stage.
+
+FFI15 adds `mod_ffi#10` for symbol-handle lifetime guarantees: two opens of
+one library generation produce independent public library handles; two
+resolved symbols pin the generation independently; closing one symbol and all
+library handles must not invalidate the other symbol, which remains callable
+until its own symbol handle is closed.
