@@ -69,3 +69,14 @@ or pins. The tests repeat each interleaving 96 times and verify manager counters
 return to zero after every iteration.
 
 Documentation: `doc_src/natives/ffi.md` (published in the offline documentation viewer via `doc_src/index.json`).
+
+
+FFI15-v4 hardens call-handle result retrieval: `ffi.wait()` now obtains the
+call result and its declared result type while holding one retained call-handle
+reference. This prevents a concurrent `ffi.close()` from removing the handle
+between result retrieval and type lookup. The standalone
+`make ffi=1 test-ffi-call-races` regression runs several waiters against a
+slow native fixture while another thread closes the call handle; successful
+waiters must all observe the same result and type, while waiters that lose the
+lookup race must receive the ordinary unknown-handle error. The close operation
+must wait for the worker and any active waiters before releasing the call.

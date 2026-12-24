@@ -3699,6 +3699,23 @@ test-ffi-call:
 	$(error test-ffi-call requires make ffi=1)
 endif
 
+# FFI15-v4: waiters racing call-handle close while the native worker is active.
+.PHONY: test-ffi-call-races
+ifeq ($(ffi),1)
+ifeq ($(OS),Windows_NT)
+test-ffi-call-races:
+	@echo "ffi call wait/close races: SKIP (POSIX pthread regression)"
+else
+test-ffi-call-races:
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_call_races test/ffi/call_races.c src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c $(LDFLAGS) $(FFI_LINK_LIBS) $(FFI_TEST_LOADER_LIBS) -lm
+	$(BINDIR)/test_ffi_call_races
+endif
+else
+test-ffi-call-races:
+	$(error test-ffi-call-races requires make ffi=1)
+endif
+
 # FFI10: concurrent call-handle stress against one shared symbol/signature.
 .PHONY: test-ffi-stress
 ifeq ($(ffi),1)

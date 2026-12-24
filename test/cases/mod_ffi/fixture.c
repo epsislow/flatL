@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -113,4 +114,26 @@ FFI_EXPORT uint32_t flat_test_record_label_len(const void *opaque) {
 
 FFI_EXPORT void flat_test_record_destroy(void *opaque) {
     free(opaque);
+}
+
+/* FFI15 call-lifecycle race fixture: keep the worker active long enough for
+   wait/close interleavings to be exercised by the standalone regression. */
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <time.h>
+#include <errno.h>
+#endif
+FFI_EXPORT int32_t flat_test_delayed_add(int32_t a, int32_t b, int32_t delay_ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)(delay_ms < 0 ? 0 : delay_ms));
+#else
+    struct timespec ts;
+    if (delay_ms > 0) {
+        ts.tv_sec = delay_ms / 1000;
+        ts.tv_nsec = (long)(delay_ms % 1000) * 1000000L;
+        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) { }
+    }
+#endif
+    return a + b;
 }

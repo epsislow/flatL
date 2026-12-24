@@ -47,6 +47,10 @@ int flat_ffi_call_start(FlatFfiCallManager *manager,
 int flat_ffi_call_wait(FlatFfiCallManager *manager, FlatFfiCallHandle call,
                        FlatFfiValue *out_result,
                        char *error, size_t error_capacity);
+/* Wait and retrieve the result type under one retained call-handle reference. */
+int flat_ffi_call_wait_typed(FlatFfiCallManager *manager, FlatFfiCallHandle call,
+                             FlatFfiValue *out_result, FlatFfiType *out_type,
+                             char *error, size_t error_capacity);
 /* Removes the public handle, waits for completion, joins the worker and frees it. */
 int flat_ffi_call_close(FlatFfiCallManager *manager, FlatFfiCallHandle call,
                         char *error, size_t error_capacity);

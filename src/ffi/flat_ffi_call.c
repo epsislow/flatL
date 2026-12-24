@@ -272,14 +272,21 @@ static int call_join(FlatFfiCall *c) {
 #endif
     c->joined = 1; return 0;
 }
-int flat_ffi_call_wait(FlatFfiCallManager *m, FlatFfiCallHandle id, FlatFfiValue *out,
-                       char *error, size_t cap) {
+int flat_ffi_call_wait_typed(FlatFfiCallManager *m, FlatFfiCallHandle id,
+                             FlatFfiValue *out, FlatFfiType *out_type,
+                             char *error, size_t cap) {
     FlatFfiCall *c;
     if (!m || !id || !out) { seterr(error, cap, "ffi.call.invalid-handle-or-result"); return -1; }
     c = call_lookup(m, id); if (!c) { seterr(error, cap, "ffi.call.unknown-handle"); return -1; }
     call_lock(c); while (!c->done) call_wait_cond(c);
     if (c->failed) { seterr(error, cap, c->error); call_unlock(c); call_release(m, c); return -1; }
-    *out = c->result; call_unlock(c); call_release(m, c); return 0;
+    *out = c->result;
+    if (out_type) *out_type = c->result_type;
+    call_unlock(c); call_release(m, c); return 0;
+}
+int flat_ffi_call_wait(FlatFfiCallManager *m, FlatFfiCallHandle id, FlatFfiValue *out,
+                       char *error, size_t cap) {
+    return flat_ffi_call_wait_typed(m, id, out, NULL, error, cap);
 }
 int flat_ffi_call_close(FlatFfiCallManager *m, FlatFfiCallHandle id, char *error, size_t cap) {
     FlatFfiCallEntry **p, *e; FlatFfiCall *c;
