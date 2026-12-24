@@ -1,0 +1,2 @@
+export PKG_CONFIG_PATH="$PREFIX/lib/aarch64-linux-android/pkgconfig"
+export LD_LIBRARY_PATH="$PREFIX/lib/aarch64-linux-android:$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
