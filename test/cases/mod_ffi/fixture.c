@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 #if defined(_WIN32)
 #define FFI_EXPORT __declspec(dllexport)
 #else
@@ -53,4 +55,60 @@ FFI_EXPORT intptr_t flat_test_sx_add(intptr_t a, intptr_t b) {
 }
 FFI_EXPORT uintptr_t flat_test_ux_add(uintptr_t a, uintptr_t b) {
     return a + b;
+}
+
+
+/* FFI12 fixed-width and native-width boundary fixtures. */
+FFI_EXPORT int16_t flat_test_s16_identity(int16_t value) { return value; }
+FFI_EXPORT uint16_t flat_test_u16_identity(uint16_t value) { return value; }
+FFI_EXPORT int32_t flat_test_s32_identity(int32_t value) { return value; }
+FFI_EXPORT uint32_t flat_test_u32_identity_boundary(uint32_t value) { return value; }
+FFI_EXPORT int64_t flat_test_s64_identity(int64_t value) { return value; }
+FFI_EXPORT uint64_t flat_test_u64_identity(uint64_t value) { return value; }
+FFI_EXPORT int64_t flat_test_sx_min(void) { return (int64_t)INTPTR_MIN; }
+FFI_EXPORT uint64_t flat_test_ux_max(void) { return (uint64_t)UINTPTR_MAX; }
+FFI_EXPORT int32_t flat_test_sx_is_min(intptr_t value) { return value == INTPTR_MIN ? 1 : 0; }
+FFI_EXPORT int32_t flat_test_ux_is_max(uintptr_t value) { return value == UINTPTR_MAX ? 1 : 0; }
+
+/* FFI13 opaque C-struct pointer interoperability. The struct layout remains
+   private to C; FlatL only transports the pointer as an opaque `ptr` value. */
+typedef struct FlatFfiTestRecord {
+    int32_t code;
+    double weight;
+    char label[32];
+} FlatFfiTestRecord;
+
+FFI_EXPORT void *flat_test_record_create(int32_t code, double weight,
+                                         const char *label) {
+    FlatFfiTestRecord *record;
+    size_t n;
+    if (!label) return NULL;
+    record = (FlatFfiTestRecord *)calloc(1, sizeof(*record));
+    if (!record) return NULL;
+    record->code = code;
+    record->weight = weight;
+    n = strlen(label);
+    if (n >= sizeof(record->label)) n = sizeof(record->label) - 1;
+    memcpy(record->label, label, n);
+    record->label[n] = '\0';
+    return record;
+}
+
+FFI_EXPORT int32_t flat_test_record_code(const void *opaque) {
+    const FlatFfiTestRecord *record = (const FlatFfiTestRecord *)opaque;
+    return record ? record->code : INT32_MIN;
+}
+
+FFI_EXPORT double flat_test_record_weight(const void *opaque) {
+    const FlatFfiTestRecord *record = (const FlatFfiTestRecord *)opaque;
+    return record ? record->weight : -1.0;
+}
+
+FFI_EXPORT uint32_t flat_test_record_label_len(const void *opaque) {
+    const FlatFfiTestRecord *record = (const FlatFfiTestRecord *)opaque;
+    return record ? (uint32_t)strlen(record->label) : UINT32_MAX;
+}
+
+FFI_EXPORT void flat_test_record_destroy(void *opaque) {
+    free(opaque);
 }

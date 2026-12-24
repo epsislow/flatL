@@ -1,0 +1,48 @@
+use native env
+use native ffi
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
+
+  createSym = ffi.symbol(lib, 'flat_test_record_create')
+  createSig = ffi.signature('ptr(s32, f64, cstr)')
+  createCall = ffi.start(createSym, createSig, [17, 2.5, 'record-alpha'])
+  record = ffi.wait(createCall)
+  ffi.close(createCall)
+  ffi.closeSignature(createSig)
+  ffi.closeSymbol(createSym)
+
+  codeSym = ffi.symbol(lib, 'flat_test_record_code')
+  codeSig = ffi.signature('s32(ptr)')
+  codeCall = ffi.start(codeSym, codeSig, [record])
+  io.outln(ffi.wait(codeCall))
+  ffi.close(codeCall)
+  ffi.closeSignature(codeSig)
+  ffi.closeSymbol(codeSym)
+
+  weightSym = ffi.symbol(lib, 'flat_test_record_weight')
+  weightSig = ffi.signature('f64(ptr)')
+  weightCall = ffi.start(weightSym, weightSig, [record])
+  io.outln(ffi.wait(weightCall))
+  ffi.close(weightCall)
+  ffi.closeSignature(weightSig)
+  ffi.closeSymbol(weightSym)
+
+  labelSym = ffi.symbol(lib, 'flat_test_record_label_len')
+  labelSig = ffi.signature('u32(ptr)')
+  labelCall = ffi.start(labelSym, labelSig, [record])
+  io.outln(ffi.wait(labelCall))
+  ffi.close(labelCall)
+  ffi.closeSignature(labelSig)
+  ffi.closeSymbol(labelSym)
+
+  freeSym = ffi.symbol(lib, 'flat_test_record_destroy')
+  freeSig = ffi.signature('void(ptr)')
+  freeCall = ffi.start(freeSym, freeSig, [record])
+  ffi.wait(freeCall)
+  ffi.close(freeCall)
+  ffi.closeSignature(freeSig)
+  ffi.closeSymbol(freeSym)
+
+  ffi.closeLibrary(lib)
+  OK

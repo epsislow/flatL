@@ -1,0 +1,9 @@
+suite = "mod_ffi"
+id = 7
+desc = "FFI opaque C struct pointer create, inspect and destroy"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "17\n2.5\n12"

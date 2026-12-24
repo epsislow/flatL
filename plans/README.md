@@ -639,3 +639,7 @@ Validation in this archive: `make fleditor-networking-smoke` and
 - [FFI10 — Concurrency and Stress Regression](FFI10_CONCURRENCY_STRESS.md)
 
 - [FFI11 — ABI and Platform Compatibility](FFI11_ABI_PLATFORM_COMPATIBILITY.md)
+
+- [FFI12 — ABI Layout and Numeric Boundaries](FFI12_ABI_LAYOUT_NUMERIC_BOUNDARIES.md)
+
+- [FFI13 — Opaque C Struct Pointer Interoperability](FFI13_OPAQUE_STRUCT_POINTER_INTEROP.md): validates C-owned structure allocation, opaque pointer transport, accessor calls, and explicit destruction without introducing by-value aggregate ABI semantics.

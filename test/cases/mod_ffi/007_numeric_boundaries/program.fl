@@ -1,0 +1,88 @@
+use native env
+use native ffi
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
+
+  sym = ffi.symbol(lib, 'flat_test_s16_identity')
+  sig = ffi.signature('s16(s16)')
+  callid = ffi.start(sym, sig, [-32768:s16])
+  io.outln(ffi.wait(callid))
+  ffi.close(callid)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+
+  sym2 = ffi.symbol(lib, 'flat_test_u16_identity')
+  sig2 = ffi.signature('u16(u16)')
+  callid2 = ffi.start(sym2, sig2, [65535:u16])
+  io.outln(ffi.wait(callid2))
+  ffi.close(callid2)
+  ffi.closeSignature(sig2)
+  ffi.closeSymbol(sym2)
+
+  sym3 = ffi.symbol(lib, 'flat_test_s32_identity')
+  sig3 = ffi.signature('s32(s32)')
+  callid3 = ffi.start(sym3, sig3, [-2147483648:s32])
+  io.outln(ffi.wait(callid3))
+  ffi.close(callid3)
+  ffi.closeSignature(sig3)
+  ffi.closeSymbol(sym3)
+
+  sym4 = ffi.symbol(lib, 'flat_test_u32_identity_boundary')
+  sig4 = ffi.signature('u32(u32)')
+  callid4 = ffi.start(sym4, sig4, [4294967295:u32])
+  io.outln(ffi.wait(callid4))
+  ffi.close(callid4)
+  ffi.closeSignature(sig4)
+  ffi.closeSymbol(sym4)
+
+  sym5 = ffi.symbol(lib, 'flat_test_s64_identity')
+  sig5 = ffi.signature('s64(s64)')
+  callid5 = ffi.start(sym5, sig5, [-9223372036854775808:s64])
+  io.outln(ffi.wait(callid5))
+  ffi.close(callid5)
+  ffi.closeSignature(sig5)
+  ffi.closeSymbol(sym5)
+
+  sym6 = ffi.symbol(lib, 'flat_test_u64_identity')
+  sig6 = ffi.signature('u64(u64)')
+  callid6 = ffi.start(sym6, sig6, [18446744073709551615:u64])
+  io.outln(ffi.wait(callid6))
+  ffi.close(callid6)
+  ffi.closeSignature(sig6)
+  ffi.closeSymbol(sym6)
+
+  sym7 = ffi.symbol(lib, 'flat_test_sx_min')
+  sig7 = ffi.signature('s64()')
+  callid7 = ffi.start(sym7, sig7, [])
+  nativeMin = ffi.wait(callid7)
+  ffi.close(callid7)
+  ffi.closeSignature(sig7)
+  ffi.closeSymbol(sym7)
+
+  sym8 = ffi.symbol(lib, 'flat_test_sx_is_min')
+  sig8 = ffi.signature('s32(sX)')
+  callid8 = ffi.start(sym8, sig8, [nativeMin])
+  io.outln(ffi.wait(callid8))
+  ffi.close(callid8)
+  ffi.closeSignature(sig8)
+  ffi.closeSymbol(sym8)
+
+  sym9 = ffi.symbol(lib, 'flat_test_ux_max')
+  sig9 = ffi.signature('u64()')
+  callid9 = ffi.start(sym9, sig9, [])
+  nativeMax = ffi.wait(callid9)
+  ffi.close(callid9)
+  ffi.closeSignature(sig9)
+  ffi.closeSymbol(sym9)
+
+  sym10 = ffi.symbol(lib, 'flat_test_ux_is_max')
+  sig10 = ffi.signature('s32(uX)')
+  callid10 = ffi.start(sym10, sig10, [nativeMax])
+  io.outln(ffi.wait(callid10))
+  ffi.close(callid10)
+  ffi.closeSignature(sig10)
+  ffi.closeSymbol(sym10)
+
+  ffi.closeLibrary(lib)
+  OK

@@ -29,3 +29,13 @@ FFI9 adds:
   cleanup after failed operations.
 
 Run the runtime-level regression with `make ffi=1 test-ffi-runtime`.
+
+FFI12 adds fixed-width integer boundary round-trips (`s16`, `u16`, `s32`,
+`u32`, `s64`, `u64`) and native-width `intptr_t` / `uintptr_t` boundary checks.
+The VM conversion layer rejects `sX` / `uX` inputs outside the current process
+pointer width rather than silently narrowing them.
+
+FFI13 adds `mod_ffi#7` for opaque C structure pointers. C allocates and owns a
+private record, FlatL passes its address through the existing `ptr` type to
+independent accessors, then calls the C destructor. No C struct is passed or
+returned by value; aggregate ABI descriptors remain out of scope.
