@@ -13,7 +13,7 @@ ifeq ($(strip $(FFI_LIBS)),)
 $(error ffi=1 requires libffi development files. Install libffi (Termux), libffi-dev (Debian/Ubuntu/WSL), or mingw-w64-ucrt-x86_64-libffi (MSYS2 UCRT64), or provide FFI_CFLAGS and FFI_LIBS)
 endif
 CFLAGS += $(FFI_CFLAGS) -DFLAT_WITH_FFI=1
-FFI_SRC = src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c src/ffi/flat_ffi_runtime.c
+FFI_SRC = src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c src/ffi/flat_ffi_call.c src/ffi/flat_ffi_callback.c src/ffi/flat_ffi_runtime.c
 FFI_MOD_SRC = src/lib/mod_ffi.c
 FFI_LINK_LIBS = $(FFI_LIBS)
 else ifeq ($(ffi),0)
@@ -3655,6 +3655,10 @@ endif
 test-ffi-symbol-pin:
 	sh test/ffi/run_library_manager.sh
 
+
+.PHONY: test-ffi-callback-trampoline
+test-ffi-callback-trampoline:
+	sh test/ffi/run_callback_trampoline.sh
 
 # FFI5: VM-level FFI native module integration.
 

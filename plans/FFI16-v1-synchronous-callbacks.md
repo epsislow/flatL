@@ -1,0 +1,66 @@
+# FFI16-v1 — Synchronous callbacks
+
+## Goal
+
+Add `ffi.callback(signature, handler)` so a C function invoked through FlatL can call a C-ABI callback trampoline and receive the handler's typed return value synchronously.
+
+This stage starts from the validated `flatL-FFI15-v6.zip` baseline. Existing `ffi.open`, symbol, signature, call, wait, close, and manager teardown behavior must remain compatible.
+
+## Decisions
+
+1. The public FlatL API is `ffi.callback("s32(s32, s32)", #handler)`.
+2. The callback's C ABI is described by the existing FFI signature grammar and `libffi`; struct-by-value arguments/returns are out of scope.
+3. The callback trampoline never executes FlatL bytecode on an arbitrary native worker thread.
+4. A callback made on the VM-owning thread may be dispatched through a VM-controlled callback path. A callback made by an `ffi.start()` worker must rendezvous with the owning VM execution context; the worker waits for the typed result.
+5. The existing `FlatTaskNativeBridge.call_block_requested` mechanism is a useful precedent for VM block continuations, but it is not itself the complete FFI callback protocol: callback arguments, return storage, worker wait/wakeup, cancellation, and errors need explicit ownership.
+6. The VM/scheduler must not block waiting for a worker while that worker is waiting for a synchronous callback. Any wait/poll path used with callbacks must pump callback requests, or the API must reject that wait mode until a safe pump exists. No silent deadlock.
+7. Callback errors cannot unwind through a C ABI boundary. They are captured as callback failure state, translated to a deterministic FFI error at the FlatL boundary, and the C trampoline returns a safe zero-initialized result.
+8. Callback and library/symbol lifetimes are independent public handles with internal pins. Closing a public handle must not free a trampoline still active in C.
+9. Recursive callbacks must be explicitly supported only where VM reentrancy is safe; otherwise detect and fail deterministically. No unbounded recursive VM entry.
+10. Tests use repository-owned C fixture libraries and standalone C harnesses. Do not make SQLite, LMDB, curl, or other optional libraries test dependencies.
+
+## Architecture
+
+- **Callback core:** owns `ffi_cif`, `ffi_closure`, executable trampoline address, signature copy/reference, dispatcher and opaque context. It converts no FlatValue itself.
+- **VM bridge:** receives raw ABI arguments, copies/converts them into VM-owned values, schedules the handler on the VM thread, and supplies a typed result to the waiting trampoline.
+- **Wait/rendezvous:** request object owns copied arguments, result storage, completion/error state, mutex/condition, and callback lifetime pin. Native worker waits without holding global FFI/VM locks.
+- **Scheduler integration:** VM execution services pending synchronous callback requests at safe points. Worker completion waits must service these requests rather than sleeping blindly.
+- **Errors:** callback panic/fail is recorded; no C++-style unwinding or longjmp across libffi/C frames.
+
+## Sub-stages
+
+### v1 — ABI trampoline foundation and VM bridge
+- Add an independently testable `libffi` closure core.
+- Add a C fixture that invokes callbacks and validates integer, floating-point, pointer, and void signatures supported by the current type grammar.
+- Add the FlatL `ffi.callback()` handle and handler binding.
+- Add VM-thread dispatch and worker-to-VM rendezvous with safe pumping.
+- Add lifecycle, recursive invocation, callback error, and close-while-active tests.
+
+### v2 — task callbacks
+- Add `ffi.callbackWithTask(topic, "task.topic", event, signature)`.
+- Copy callback payloads before returning to C; never publish transient C pointers.
+- Use existing task event/subscriber machinery; subscriber extra arguments remain owned by `task.spawnFor()`.
+
+### v3+ — worker/concurrency hardening
+- Native worker-thread stress, queue bounds/backpressure, cancellation, manager teardown, and cross-platform coverage.
+
+## Progress
+
+- **Foundation implemented:** `FlatFfiCallback` owns a `libffi` closure, C-ABI code pointer, argument type array, dispatcher, and opaque dispatcher context.
+- **Fixture implemented:** repository-owned C functions invoke integer, floating-point, and void callbacks.
+- **Standalone regression added:** `make test-ffi-callback-trampoline` / `test/ffi/run_callback_trampoline.sh`.
+- **Not yet implemented:** FlatL `ffi.callback()` handle, VM handler invocation, worker rendezvous/pumping, callback error propagation into FlatL, and active-invocation-safe close. The current destroy function requires the owner to ensure no invocation is active; lifecycle pinning is a required follow-up, not a completed guarantee.
+- **Validation limitation in this build environment:** the host container does not have libffi headers or `pkg-config` metadata, so the standalone test could not be compiled here. Run it in the user's Termux environment with `make ffi=1 test-ffi-callback-trampoline`.
+
+## Initial implementation boundary
+
+The first code increment isolates and tests the libffi closure/trampoline core and a repository-owned C callback fixture. It deliberately does not yet expose a FlatL callback handle or claim VM-thread rendezvous is complete. This keeps the ABI layer testable while the VM continuation protocol is implemented separately.
+
+## Acceptance criteria
+
+- Existing FFI15-v6 tests remain unchanged and passing.
+- Standalone callback-core tests validate trampoline ABI and return-value marshalling.
+- VM callbacks run only on a VM-owned execution context.
+- `ffi.wait()` cannot deadlock when a worker is waiting for a synchronous callback.
+- Callback close/destroy waits for active trampoline invocations and releases all resources.
+- No optional third-party library is required by tests.
