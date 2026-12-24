@@ -1,6 +1,8 @@
+use native env
 use native ffi
 #main
-  lib = ffi.open('bin/libflat_ffi_test.so')
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
   sym = ffi.symbol(lib, 'flat_test_add')
   sig = ffi.signature('s32(s32, s32)')
   callid = ffi.start(sym, sig, [20, 22])

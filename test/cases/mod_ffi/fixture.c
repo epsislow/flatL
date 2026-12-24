@@ -46,3 +46,11 @@ FFI_EXPORT size_t flat_test_cstr_len(const char *p) {
 FFI_EXPORT uint8_t flat_test_ptr_is_null(const void *p) {
     return p == NULL ? 1u : 0u;
 }
+
+/* FFI11 native-width integer ABI fixtures. */
+FFI_EXPORT intptr_t flat_test_sx_add(intptr_t a, intptr_t b) {
+    return a + b;
+}
+FFI_EXPORT uintptr_t flat_test_ux_add(uintptr_t a, uintptr_t b) {
+    return a + b;
+}

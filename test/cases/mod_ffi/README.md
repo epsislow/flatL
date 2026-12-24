@@ -1,7 +1,12 @@
 # FFI VM tests
 
 The VM-level suite is enabled with `make ffi=1 test-ffi-vm`. The target builds
-`bin/libflat_ffi_test.so` from `fixture.c` and then runs the `mod_ffi` suite.
+`fixture.c` using the platform library format and passes its path to FlatL through
+the `FLAT_FFI_TEST_LIBRARY` process environment variable. The test programs read
+that value with `env.get()`; they do not hardcode `.so`, `.dll`, or `.dylib`.
+
+Fixture names are `libflat_ffi_test.so` on Linux/Android, `flat_ffi_test.dll`
+on Windows, and `libflat_ffi_test.dylib` on macOS.
 
 Coverage currently includes:
 - `s32` arguments/results and repeatable `ffi.wait()`;
@@ -9,10 +14,11 @@ Coverage currently includes:
 - `str` as one pointer argument with an explicit length supplied separately;
 - `cstr` as one NUL-terminated pointer argument;
 - `ptr` arguments;
+- `sX` and `uX` native-width integer arguments/results;
 - call-owned library pinning after the public symbol and library handles close.
 
-The fixture target currently covers POSIX/Termux. Windows DLL fixture support
-remains a separate build-validation task.
+The fixture target selects the platform-specific shared-library format. Actual
+Windows and macOS execution still requires validation on those platforms.
 
 FFI9 adds:
 - closing a signature immediately after `ffi.start()` while the asynchronous call

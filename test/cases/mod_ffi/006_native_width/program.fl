@@ -1,0 +1,24 @@
+use native env
+use native ffi
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
+
+  sym = ffi.symbol(lib, 'flat_test_sx_add')
+  sig = ffi.signature('sX(sX, sX)')
+  callid = ffi.start(sym, sig, [-100, 23])
+  io.outln(ffi.wait(callid))
+  ffi.close(callid)
+  ffi.closeSignature(sig)
+  ffi.closeSymbol(sym)
+
+  sym2 = ffi.symbol(lib, 'flat_test_ux_add')
+  sig2 = ffi.signature('uX(uX, uX)')
+  callid2 = ffi.start(sym2, sig2, [100, 23])
+  io.outln(ffi.wait(callid2))
+  ffi.close(callid2)
+  ffi.closeSignature(sig2)
+  ffi.closeSymbol(sym2)
+
+  ffi.closeLibrary(lib)
+  OK

@@ -637,3 +637,5 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [FFI9 — Error Handling and Resource Lifecycle](FFI9_ERROR_HANDLING_LIFECYCLE.md)
 - [FFI10 — Concurrency and Stress Regression](FFI10_CONCURRENCY_STRESS.md)
+
+- [FFI11 — ABI and Platform Compatibility](FFI11_ABI_PLATFORM_COMPATIBILITY.md)

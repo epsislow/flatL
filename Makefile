@@ -3660,13 +3660,22 @@ test-ffi-symbol-pin:
 
 .PHONY: test-ffi-vm
 ifeq ($(ffi),1)
-test-ffi-vm: flc flvm
+# Platform-specific fixture name is passed to FlatL through FLAT_FFI_TEST_LIBRARY.
 ifeq ($(OS),Windows_NT)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -shared -o $(BINDIR)/libflat_ffi_test.so test/cases/mod_ffi/fixture.c
+FFI_TEST_LIBRARY_NAME = flat_ffi_test.dll
+FFI_TEST_LIBRARY_FLAGS = -shared
+else ifeq ($(shell uname -s 2>/dev/null),Darwin)
+FFI_TEST_LIBRARY_NAME = libflat_ffi_test.dylib
+FFI_TEST_LIBRARY_FLAGS = -dynamiclib
 else
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $(BINDIR)/libflat_ffi_test.so test/cases/mod_ffi/fixture.c
+FFI_TEST_LIBRARY_NAME = libflat_ffi_test.so
+FFI_TEST_LIBRARY_FLAGS = -fPIC -shared
 endif
-	bin/run_tests -v mod_ffi
+FFI_TEST_LIBRARY_PATH = $(BINDIR)/$(FFI_TEST_LIBRARY_NAME)
+
+test-ffi-vm: flc flvm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
+	FLAT_FFI_TEST_LIBRARY='$(FFI_TEST_LIBRARY_PATH)' bin/run_tests -v mod_ffi
 else
 test-ffi-vm:
 	$(error test-ffi-vm requires make ffi=1)
