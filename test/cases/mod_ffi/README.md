@@ -59,3 +59,13 @@ FFI15 also adds `mod_ffi#11` for generation isolation across reopen: a symbol
 from a retired generation remains callable while the same library path is
 reopened into a new generation. Both symbol handles are called after their
 public library handles have closed, then released independently.
+
+FFI15-v3 extends the standalone Library Manager regression with synchronized
+race tests for `symbol_pin()` versus `symbol_close()` plus `library_close()`,
+and for `symbol_open()` versus `library_close()`. Each race accepts only the
+mutex-serialized outcomes: either the pin/open wins and owns the generation
+until released, or close wins and the operation fails with no leaked handles
+or pins. The tests repeat each interleaving 96 times and verify manager counters
+return to zero after every iteration.
+
+Documentation: `doc_src/natives/ffi.md` (published in the offline documentation viewer via `doc_src/index.json`).

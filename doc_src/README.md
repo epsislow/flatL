@@ -12,6 +12,8 @@
 
 **GitHub Pages:** publish folder **`docs/`** on branch `main` (see FLEDITOR.md).
 
+- [Native FFI](natives/ffi.md) — native shared-library loading, explicit C ABI signatures/calls, handle lifecycle, pointer ownership, and ELF symbol discovery.
+
 - [Runtime WebSocket registry](RUNTIME_WEBSOCKET_REGISTRY.md)
 
 - [Tunnel Gateway Protocol](TUNNEL_GATEWAY_PROTOCOL.md)

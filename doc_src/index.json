@@ -431,6 +431,14 @@
       "searchExtra": "Native csv csv native natives csv Core natives"
     },
     {
+      "id": "ffi-native",
+      "label": "Native ffi",
+      "file": "natives/ffi.md",
+      "group": "Native & system",
+      "searchPrimary": "ffi",
+      "searchExtra": "Native ffi Foreign Function Interface FFI shared library dynamic loader C ABI libffi symbols native function calls ELF export discovery"
+    },
+    {
       "id": "http-native",
       "label": "Native http",
       "file": "natives/http.md",
