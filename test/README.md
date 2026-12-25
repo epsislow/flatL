@@ -298,4 +298,6 @@ Core shutdown coordinator smoke test:
 
 ```sh
 test/core/shutdown_coordinator_smoke.sh
+
+The shutdown coordinator smoke test also covers graceful DRAIN, forced CANCEL escalation, and repeat polling.
 ```

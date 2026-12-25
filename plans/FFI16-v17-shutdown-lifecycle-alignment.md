@@ -35,13 +35,14 @@ separate graceful and forced participant hooks, and runtime CANCEL currently
 begins/polls it synchronously once. Those limitations must be addressed before
 an asynchronous FFI manager is registered.
 
-## Required next integration
+## Follow-up after FFI16-v18
 
-1. Extend coordinator semantics to distinguish graceful admission closure/drain
-   from forced stop, without calling force-close hooks on DRAIN.
-2. Make participant polling progress until completion, without holding the
-   scheduler mutex; wake scheduler/host waiters when participant state changes.
-3. Register the FFI call/callback manager as a runtime participant.
+The coordinator mode split and repeated status polling are implemented in
+`FFI16-v18-shutdown-coordinator-modes.md`. Remaining work:
+
+1. Add participant progress notification/wakeup for asynchronous completion
+   rather than relying only on host status polling.
+2. Register the FFI call/callback manager as a runtime participant.
 4. DRAIN: reject new FFI calls/callback registrations, allow accepted native
    calls and callback requests to finish, dispatch their Task handlers, join
    workers, then release leases.

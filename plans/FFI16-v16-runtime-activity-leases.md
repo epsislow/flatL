@@ -85,3 +85,13 @@ admission/drain phase distinct from forced cancellation: raw transport close
 must not be invoked merely because DRAIN began. The FFI participant must be
 polled until quiescent; a single poll during CANCEL request is insufficient
 for an asynchronous participant.
+
+
+## Coordinator mode integration (FFI16-v18)
+
+The coordinator now receives DRAIN and CANCEL separately. DRAIN invokes only
+graceful participant callbacks and preserves accepted transport work. CANCEL
+escalates still-pending participants to their forced callback. Runtime shutdown
+status polls participants repeatedly, and STOPPED remains gated on coordinator
+completion as well as zero activity leases. See
+`FFI16-v18-shutdown-coordinator-modes.md`.

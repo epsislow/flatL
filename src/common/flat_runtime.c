@@ -2136,6 +2136,8 @@ static void runtime_refresh_lifecycle_locked(FlatRuntime *runtime) {
      * completion paths. Neither graceful nor forced shutdown may publish
      * STOPPED (or permit destroy) until every lease owner has quiesced. */
     if (runtime->activity_lease_count != 0) return;
+    if (runtime->shutdown_coordinator &&
+        !flat_shutdown_coordinator_complete(runtime->shutdown_coordinator)) return;
     if (runtime->lifecycle == FLAT_RUNTIME_DRAINING && waiting) return;
     if (runtime->lifecycle != FLAT_RUNTIME_STOPPED) {
         runtime->lifecycle = FLAT_RUNTIME_STOPPED;
@@ -3700,6 +3702,13 @@ int flat_runtime_event_next(FlatRuntime *runtime,
 static int runtime_ws_close_all_clients(FlatRuntime *runtime);
 #endif
 
+static int runtime_shutdown_raw_transport_drain(void *context) {
+    /* DRAIN has already closed runtime admission. Existing transports remain
+     * alive so accepted operations can finish naturally. */
+    (void)context;
+    return 0;
+}
+
 static int runtime_shutdown_raw_transport_request(void *context) {
     FlatRuntime *runtime = (FlatRuntime *)context;
     int tcp_rc = flat_runtime_tcp_close_all(runtime);
@@ -3713,6 +3722,12 @@ static int runtime_shutdown_raw_transport_request(void *context) {
 }
 
 static int runtime_shutdown_raw_transport_poll(void *context) {
+    (void)context;
+    return 0;
+}
+
+static int runtime_shutdown_http_drain(void *context) {
+    /* Let accepted requests finish; task/runtime lifecycle tracks them. */
     (void)context;
     return 0;
 }
@@ -3858,8 +3873,9 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     }
     {
         static const FlatShutdownParticipantOps raw_ops = {
-            runtime_shutdown_raw_transport_request,
-            runtime_shutdown_raw_transport_poll
+            NULL, runtime_shutdown_raw_transport_poll,
+            runtime_shutdown_raw_transport_drain,
+            runtime_shutdown_raw_transport_request
         };
         if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
                 "raw-transport", 10, &raw_ops, runtime) != 0) {
@@ -3882,8 +3898,9 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     }
     {
         static const FlatShutdownParticipantOps http_ops = {
-            runtime_shutdown_http_request,
-            runtime_shutdown_http_poll
+            NULL, runtime_shutdown_http_poll,
+            runtime_shutdown_http_drain,
+            runtime_shutdown_http_request
         };
         if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
                 "http", 20, &http_ops, runtime) != 0) {
@@ -4002,17 +4019,18 @@ int flat_runtime_shutdown_request(FlatRuntime *runtime, FlatRuntimeShutdownMode 
     runtime_refresh_lifecycle_locked(runtime);
     runtime_unlock(runtime);
 
-    /* A runtime-wide CANCEL must release transport waits before the scheduler
-     * is asked to make progress. Closing outside runtime->mutex is essential:
-     * close publishes socket terminal events back into this runtime. */
-    if (mode == FLAT_RUNTIME_SHUTDOWN_CANCEL) {
-        /* Core coordinates native cleanup through registered participants.
-         * begin/poll run outside scheduler_mutex because callbacks may publish
-         * socket close events back into this runtime. */
-        if (runtime->shutdown_coordinator) {
-            (void)flat_shutdown_coordinator_begin(runtime->shutdown_coordinator);
-            (void)flat_shutdown_coordinator_poll(runtime->shutdown_coordinator);
-        }
+    /* Participants receive both lifecycle modes. DRAIN stops admission while
+     * preserving accepted work; CANCEL escalates pending participants and
+     * releases transport waits. Callbacks run outside scheduler_mutex because
+     * they may publish socket terminal events back into this runtime. */
+    if (runtime->shutdown_coordinator) {
+        FlatShutdownCoordinatorMode coordinator_mode =
+            mode == FLAT_RUNTIME_SHUTDOWN_CANCEL
+                ? FLAT_SHUTDOWN_COORDINATOR_CANCEL
+                : FLAT_SHUTDOWN_COORDINATOR_DRAIN;
+        if (flat_shutdown_coordinator_begin(runtime->shutdown_coordinator,
+                coordinator_mode) != 0) return -1;
+        (void)flat_shutdown_coordinator_poll(runtime->shutdown_coordinator);
     }
 
     runtime_lock(runtime);
@@ -4025,7 +4043,11 @@ FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime) {
     FlatTaskRecord *task;
     int runnable = 0, waiting = 0, owned = 0, pending = 0;
     FlatRuntimeShutdownStatus status;
+    int coordinator_pending = 0;
     if (!runtime) return FLAT_RUNTIME_SHUTDOWN_BLOCKED;
+    /* Repeated polling is required for asynchronous native participants. */
+    if (runtime->shutdown_coordinator)
+        coordinator_pending = flat_shutdown_coordinator_poll(runtime->shutdown_coordinator) > 0;
     runtime_lock(runtime);
     runtime_refresh_lifecycle_locked(runtime);
     if (runtime->lifecycle == FLAT_RUNTIME_RUNNING) {
@@ -4040,12 +4062,13 @@ FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime) {
             else if (task->state == FLAT_TASK_RUNNABLE || task->state == FLAT_TASK_RUNNING) runnable = 1;
             else if (task->state == FLAT_TASK_WAITING) waiting = 1;
         }
-        if (owned || runnable || pending || runtime->schedule_active ||
+        if (owned || runnable || pending || coordinator_pending || runtime->schedule_active ||
             (runtime->lifecycle == FLAT_RUNTIME_CANCELLING &&
              runtime->activity_lease_count != 0))
             status = FLAT_RUNTIME_SHUTDOWN_IN_PROGRESS;
         else if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
-                 (waiting || runtime->activity_lease_count != 0))
+                 (waiting || runtime->activity_lease_count != 0 ||
+                  !flat_shutdown_coordinator_complete(runtime->shutdown_coordinator)))
             status = FLAT_RUNTIME_SHUTDOWN_BLOCKED;
         else
             status = FLAT_RUNTIME_SHUTDOWN_COMPLETE;

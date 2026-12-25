@@ -27,3 +27,11 @@ Superseded by `FFI16-v15-cooperative-task-callbacks.md`. The active design allow
 ## Supersession
 
 This historical same-thread direction was superseded by FFI16-v15 cooperative Task callbacks and FFI16-v16/v17 runtime external-activity leases and shutdown lifecycle alignment. Do not use direct same-thread VM re-entry for callback delivery. Callback workers must be owned by the FFI manager and participate in the existing FlatRuntime graceful/forced shutdown contract.
+
+
+## Current lifecycle direction
+
+The old same-thread callback scope remains superseded. The active design uses
+Task-dispatched callbacks and the existing FlatRuntime coordinator. DRAIN and
+CANCEL are distinct participant modes; see
+`plans/FFI16-v18-shutdown-coordinator-modes.md`.

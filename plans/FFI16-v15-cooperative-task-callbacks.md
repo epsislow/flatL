@@ -140,3 +140,12 @@ This design supersedes the initial same-thread callback direction in `FFI16-v1-s
 - The scheduler remains alive while pending FFI work can still produce callback or call-completion events.
 - Root-task and child-task callers both work under the managed runtime.
 - Existing FFI15 and FFI16 foundation tests remain green.
+
+
+## Shutdown integration update (FFI16-v18)
+
+The existing FlatRuntime shutdown coordinator now distinguishes DRAIN from
+CANCEL and is polled repeatedly by shutdown status. Callback worker ownership
+and leases must follow `plans/FFI16-v18-shutdown-coordinator-modes.md`; do not
+force-close accepted calls during DRAIN or release leases before native
+producers are quiescent.
