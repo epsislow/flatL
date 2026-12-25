@@ -73,7 +73,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 
 | Module | Doc |
 |--------|-----|
-| `ffi` | [ffi.md](./ffi.md) — native shared libraries, explicit C ABI calls, handles, and ELF symbol discovery |
+| `ffi` | [ffi.md](./ffi.md) — native shared libraries, explicit C ABI calls, asynchronous `void` callbacks, handles, and ELF symbol discovery |
 | `http` | [http.md](./http.md) — synchronous HTTP/HTTPS requests |
 | `sockets` | [sockets.md](./sockets.md) — WebSocket client/server peer APIs, listener-wide graceful shutdown, lifecycle states, native listener, multi-client event handlers and platform behavior |
 | `dom` | [dom.md](./dom.md) — HTML5 parsing, DOM, CSS selectors |
@@ -133,7 +133,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `bytes` | ✅ | ✅ | [bytes.md](./bytes.md) |
 | `dbsl` | ✅ | partial | SQLite bundled in WASM; FLEditor persists explicitly tagged project databases through IndexedDB at runtime boundaries — [dbsl.md](./dbsl.md) |
 | `dbmar` | ✅ | ❌ | Native MariaDB Connector/C; optional `make flvm dbmar=1` — [dbmar.md](./dbmar.md) |
-| `ffi` | optional (`make ffi=1`) | ❌ | Requires libffi development files; native shared-library loading only — [ffi.md](./ffi.md) |
+| `ffi` | optional (`make ffi=1`) | ❌ | Requires libffi development files; native shared-library loading and asynchronous `void` callbacks — [ffi.md](./ffi.md) |
 | `dblm` | ✅ | build integrated; browser persistence/export pending | same LMDB engine compiled in WASM; environment directories are not yet integrated with FLEditor IndexedDB — [dblm.md](./dblm.md) |
 | `math` / `math.trig` / `math.stats` / `math.mdim` | ✅ | ✅ | Linux plugins `.so`; embedded in WASM — [math.md](./math.md) |
 | `list` / `obj` | ✅ | ✅ | |

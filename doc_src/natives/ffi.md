@@ -251,53 +251,33 @@ unless that API explicitly documents otherwise.
 A common safe pattern is to let C allocate a private structure, pass its opaque
 pointer to C accessor functions, and call the library's own destructor when
 finished. Do not pass C structures by value: aggregate/struct-by-value ABI
-support, unions, bitfields, callbacks, and variadic calls are not provided.
+support, unions, bitfields, and variadic calls are not provided. Callback support
+is documented separately below and is limited to asynchronous `void` callbacks.
 
 Pointer and string-pointer return types (`ptr`, `str`, `cstr`) are returned to
 FlatL as numeric addresses. They are not converted into FlatL STRING values
 and are not automatically freed. The caller must follow the native library's
 ownership and lifetime contract.
 
-## Synchronous callbacks — planned, not yet available
+## Callback support policy
 
-The initial callback design is intentionally limited to callbacks made by a
-native function executing synchronously on the VM-owning thread. A synchronous
-`ffi.call(symbol, signature, args)` entry point is a prerequisite; it is not
-currently part of the public API. The existing `ffi.start()` runs native code
-on a worker thread, so callbacks originating from that worker will be rejected
-in the initial design rather than blocking on an unavailable VM pump.
+FFI supports **asynchronous `void` callbacks only**. The public callback API is
+`ffi.callbackWithTask(signature)`, which publishes copied callback arguments
+through the owning runtime's Event Broker and dispatches FlatL handlers through
+the existing `task.spawnFor()` scheduler integration.
 
-The planned registration form is:
+Synchronous callbacks and result-bearing callbacks are not supported. There is
+no `ffi.callback()` or `ffi.setReturn()` API. A native callback never executes
+FlatL VM code on the native producer thread, and the producer never waits for a
+FlatL handler or a callback result. Callback signatures with a non-`void`
+result are rejected.
 
-```flat
-callback = ffi.callback("s32(s32, s32)", #onCalculate)
-
-#onCalculate
-  c = math.calc('a + b')
-  ffi.setReturn(c)
-  log.write("Callback continues running")
-  d = math.calc('c * 2')
-  ffi.setReturn(d)
-```
-
-`ffi.setReturn(value)` sets or replaces the pending callback result; it does not
-terminate the handler. The last value set is converted using the callback's C
-return type when the handler completes. If the handler completes without
-calling `ffi.setReturn()`, the callback returns the type's zero value (integer
-or boolean `0`, floating-point `0.0`, pointer-like `NULL`; `void` has no
-result). Calling `ffi.setReturn()` outside a synchronous FFI callback handler
-is invalid.
-
-Struct-by-value support, recursive callback entry, and callbacks from
-`ffi.start()` workers are outside the initial scope. `ffi.callbackWithTask()` is implemented separately in FFI16-v30 and uses the
-existing task event/subscriber machinery.
-
-
-## Asynchronous callbacks (FFI16-v30)
+## Asynchronous callbacks
 
 `ffi.callbackWithTask(signature)` creates a `void` C callback. The signature
-must therefore have a `void` result, for example `void(s32, f64)`. The returned
-callback handle is also the numeric event source ID used with `task.spawnFor`:
+must therefore have a `void` result, for example `void(s32, f64)`; non-`void`
+callback signatures are rejected. The returned callback handle is also the
+numeric event source ID used with `task.spawnFor`:
 
 ```flat
 callback = ffi.callbackWithTask(sig)
@@ -325,9 +305,11 @@ ffi.closeCallback(callback)
 
 Between these calls, unregister the callback with the C library, stop its
 producer, and join it. Registering a callback against an owner runtime also
-holds an external-activity lease, independently of any `ffi.start()` worker. This keeps the runtime alive
-when native code retains the callback pointer and invokes it after the original
-call returns. Retirement cancels matching `ffi` subscriptions, prevents new
+holds an external-activity lease, independently of any `ffi.start()` worker.
+This keeps the runtime alive when native code retains the callback pointer and
+invokes it after the original call returns. DRAIN/CANCEL cannot finish while
+this lease remains held, so retire callbacks before initiating runtime
+shutdown. Retirement cancels matching `ffi` subscriptions, prevents new
 dispatches, waits for dispatches already admitted, and releases that activity
 lease. The executable trampoline remains allocated and becomes a safe no-op,
 so the native producer may continue calling the pointer while it is being
@@ -336,8 +318,8 @@ final close. Only call `ffi.closeCallback` after
 the C library can no longer start or continue calls through the pointer; close
 then destroys the closure. Direct `ffi.closeCallback` remains supported when
 the producer has already been stopped and joined. Using a pointer after final
-close is invalid. The callback is fire-and-forget and always returns `void`;
-synchronous result-producing callbacks remain a separate API concern.
+close is invalid. The callback is fire-and-forget and always returns `void`.
+Synchronous callbacks and result-bearing callbacks are not part of the FFI API.
 
 Callback argument mapping: integer and floating-point scalar types become FlatL
 numbers, `bool` becomes a boolean, `ptr` becomes an unsigned pointer-sized
