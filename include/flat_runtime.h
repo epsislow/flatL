@@ -192,9 +192,11 @@ int flat_runtime_wasm_virtual_net_get_stats(FlatVirtualNetStats *out_stats,
 
 /* External activity leases keep an unbounded cooperative scheduler alive while
  * native work may still publish events. Acquire before starting that work and
- * release exactly once after it can no longer publish. DRAIN waits for leases;
- * CANCEL may stop scheduling, but destroy remains rejected until all leases are
- * released. These APIs are thread-safe while runtime lifetime is externally held. */
+ * release exactly once after its producer is quiescent. DRAIN and CANCEL both
+ * keep the runtime from reaching STOPPED, and destroy remains rejected, until
+ * every lease is released. On CANCEL, the activity owner must stop/cancel its
+ * producer and release only after no further runtime entry is possible. These
+ * APIs are thread-safe while runtime lifetime is externally held. */
 int flat_runtime_activity_acquire(FlatRuntime *runtime, uint64_t *out_id);
 int flat_runtime_activity_release(FlatRuntime *runtime, uint64_t id);
 size_t flat_runtime_activity_pending(FlatRuntime *runtime);

@@ -59,3 +59,29 @@ liveness primitive for those later increments.
 
 Source changes and focused test are added. Build and runtime tests must be run
 on the target Termux environment before marking this increment validated.
+
+## Shutdown contract clarification (FFI16-v17)
+
+Activity leases are outstanding runtime ownership, not merely a scheduler-idle
+hint. They gate `STOPPED` and `flat_runtime_destroy()` in **both** shutdown
+modes:
+
+- DRAIN closes admission and lets accepted work/callback delivery finish. The
+  scheduler remains alive while a lease exists; shutdown status remains
+  BLOCKED once no runnable work remains.
+- CANCEL closes admission and asks the activity owner to cancel/quiesce its
+  producer. The scheduler may stop dispatching callback work, but the runtime
+  must remain CANCELLING and non-destroyable until the owner has made further
+  runtime entry impossible and released its lease.
+
+A lease is not forcibly freed by the runtime. Doing so could free runtime state
+while a native producer still holds a callback/context pointer. The FFI manager
+must become a shutdown participant and own producer cancellation, callback
+request completion/cancellation, worker joining, and lease release.
+
+The current coordinator has a force-stop `request_stop()` / `poll()` contract.
+Before registering FFI, the coordinator integration must provide a graceful
+admission/drain phase distinct from forced cancellation: raw transport close
+must not be invoked merely because DRAIN began. The FFI participant must be
+polled until quiescent; a single poll during CANCEL request is insufficient
+for an asynchronous participant.

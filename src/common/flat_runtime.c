@@ -2132,8 +2132,11 @@ static void runtime_refresh_lifecycle_locked(FlatRuntime *runtime) {
         /* CREATED tasks are not part of the accepted DRAIN workload. */
     }
     if (owned || runnable || pending_cancel) return;
-    if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
-        (waiting || runtime->activity_lease_count != 0)) return;
+    /* External activity owns resources and may still enter runtime-facing
+     * completion paths. Neither graceful nor forced shutdown may publish
+     * STOPPED (or permit destroy) until every lease owner has quiesced. */
+    if (runtime->activity_lease_count != 0) return;
+    if (runtime->lifecycle == FLAT_RUNTIME_DRAINING && waiting) return;
     if (runtime->lifecycle != FLAT_RUNTIME_STOPPED) {
         runtime->lifecycle = FLAT_RUNTIME_STOPPED;
         /* Wake idle workers so they can observe STOPPED and exit. */
@@ -4037,7 +4040,9 @@ FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime) {
             else if (task->state == FLAT_TASK_RUNNABLE || task->state == FLAT_TASK_RUNNING) runnable = 1;
             else if (task->state == FLAT_TASK_WAITING) waiting = 1;
         }
-        if (owned || runnable || pending || runtime->schedule_active)
+        if (owned || runnable || pending || runtime->schedule_active ||
+            (runtime->lifecycle == FLAT_RUNTIME_CANCELLING &&
+             runtime->activity_lease_count != 0))
             status = FLAT_RUNTIME_SHUTDOWN_IN_PROGRESS;
         else if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
                  (waiting || runtime->activity_lease_count != 0))

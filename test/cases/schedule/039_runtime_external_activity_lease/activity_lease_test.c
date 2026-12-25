@@ -1,4 +1,5 @@
 #include "flat_runtime.h"
+#include "flat_task.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>

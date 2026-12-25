@@ -79,6 +79,15 @@ A direct standalone VM invocation that bypasses the managed Task runtime cannot 
 
 ## Failure, lifecycle, and backpressure
 
+The callback manager participates in the existing `FlatShutdownCoordinator`;
+it does not own a parallel shutdown mechanism. Runtime activity leases gate
+STOPPED and destruction in both DRAIN and CANCEL. DRAIN rejects new calls but
+allows accepted callbacks to dispatch and finish. CANCEL rejects new work,
+cancels pending callback requests, wakes C threads waiting for results, stops
+native producers, and releases leases only after no callback can enter. The
+runtime must not forcibly discard leases or destroy callback contexts while a
+native producer may still hold their pointers.
+
 Before public API exposure, define and test:
 
 - bounded callback queue capacity and deterministic overflow behavior;
@@ -87,7 +96,9 @@ Before public API exposure, define and test:
 - external function failure while a callback is pending;
 - multiple callback invocations from one C call and from multiple C calls;
 - callback/library/runtime close while calls or callback requests are active;
-- shutdown while a C callback thread is waiting;
+- graceful DRAIN while a C callback thread is waiting;
+- forced CANCEL while a C callback thread is waiting, including wakeup and
+  native producer quiescence before lease release;
 - stale callback pointer entry after close (must follow the existing FFI callback lifecycle contract; close alone cannot revoke arbitrary stale C pointers);
 - pointer argument copying and ownership;
 - scheduler idle/wakeup races and lost-wakeup prevention.
@@ -118,7 +129,7 @@ This design supersedes the initial same-thread callback direction in `FFI16-v1-s
 - Source audit confirmed that callback/event payloads must be converted on a scheduler thread; the existing WebView event path follows this pattern by queueing native JSON and constructing FlatValues later.
 - Source audit found a required scheduler-liveness gap: in single-scheduler mode, `flat_runtime_schedule()` exits when no runnable task remains. Pending FFI work must keep the managed scheduling loop alive and provide a lost-wakeup-safe wake path.
 - No public callback API or FFI-to-Task runtime bridge is implemented in this increment.
-- Runtime liveness support is implemented in FFI16-v16; callback request enqueue/dispatch remains future work.
+- Runtime liveness support is implemented in FFI16-v16; FFI16-v17 aligns its lease lifetime with both DRAIN and CANCEL. Callback request enqueue/dispatch remains future work.
 
 ## Acceptance criteria
 

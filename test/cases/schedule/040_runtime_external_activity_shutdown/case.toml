@@ -1,0 +1,7 @@
+suite = "schedule"
+id = 40
+desc = "external activity leases participate in graceful and forced runtime shutdown"
+kind = "exec"
+cmd = "make -s test-runtime-activity-shutdown TEST_BIN={tmp}/runtime_activity_shutdown_test && {tmp}/runtime_activity_shutdown_test"
+expect_exit = 0
+stdout_contains = "runtime-activity-shutdown-ok drain=wait cancel=wait destroy=guarded"

@@ -3782,3 +3782,9 @@ test-ffi-callback-bridge-destroy:
 .PHONY: test-ffi-callback-bridge-split
 test-ffi-callback-bridge-split:
 	sh test/ffi/run_callback_bridge_split.sh
+
+# Verify external activity leases gate STOPPED and destruction in both shutdown modes.
+.PHONY: test-runtime-activity-shutdown
+test-runtime-activity-shutdown: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/schedule/040_runtime_external_activity_shutdown/activity_shutdown_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
