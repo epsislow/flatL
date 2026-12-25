@@ -4,16 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct CallbackRequest {
+struct FlatFfiCallbackRequest {
     unsigned char *payload;
     size_t payload_size;
     unsigned char *result;
     size_t result_size;
     int done;
+    int claimed;
     int status;
     pthread_cond_t completed;
-    struct CallbackRequest *next;
-} CallbackRequest;
+    struct FlatFfiCallbackRequest *next;
+};
+typedef FlatFfiCallbackRequest CallbackRequest;
 
 struct FlatFfiCallbackBridge {
     pthread_mutex_t mutex;
@@ -93,30 +95,79 @@ int flat_ffi_callback_bridge_invoke(FlatFfiCallbackBridge *b,
     return status;
 }
 
-int flat_ffi_callback_bridge_pump(FlatFfiCallbackBridge *b,
-                                  FlatFfiCallbackBridgeHandler handler,
-                                  void *user) {
+int flat_ffi_callback_bridge_take(FlatFfiCallbackBridge *b,
+                                  FlatFfiCallbackRequest **out_request) {
     CallbackRequest *r;
-    int status;
-    if (!b || !handler) return -1;
+    if (out_request) *out_request = NULL;
+    if (!b || !out_request) return -1;
     pthread_mutex_lock(&b->mutex);
     r = b->head;
-    if (!r) { int closed = b->closed; pthread_mutex_unlock(&b->mutex); return closed ? -1 : 0; }
+    if (!r) {
+        int closed = b->closed;
+        pthread_mutex_unlock(&b->mutex);
+        return closed ? -1 : 0;
+    }
     b->head = r->next;
     if (!b->head) b->tail = NULL;
-    /* Keep the bridge alive while the handler runs without the mutex.
-     * destroy() closes admission and waits for this count to reach zero. */
+    r->next = NULL;
+    r->claimed = 1;
     b->pump_active++;
+    *out_request = r;
     pthread_mutex_unlock(&b->mutex);
+    return 1;
+}
 
-    status = handler(user, r->payload, r->payload_size, r->result, r->result_size);
+const void *flat_ffi_callback_request_payload(const FlatFfiCallbackRequest *r,
+                                               size_t *out_size) {
+    if (out_size) *out_size = r ? r->payload_size : 0;
+    return r ? r->payload : NULL;
+}
+
+size_t flat_ffi_callback_request_result_size(const FlatFfiCallbackRequest *r) {
+    return r ? r->result_size : 0;
+}
+
+int flat_ffi_callback_bridge_complete(FlatFfiCallbackBridge *b,
+                                      FlatFfiCallbackRequest *r,
+                                      int status, const void *result,
+                                      size_t result_size) {
+    if (!b || !r || result_size != r->result_size ||
+        (result_size && !result)) return -1;
     pthread_mutex_lock(&b->mutex);
+    if (!r->claimed || r->done || b->pump_active == 0) {
+        pthread_mutex_unlock(&b->mutex);
+        return -1;
+    }
+    if (status == 0 && result_size) memcpy(r->result, result, result_size);
     r->status = status;
     r->done = 1;
     pthread_cond_signal(&r->completed);
-    if (b->pump_active) b->pump_active--;
+    b->pump_active--;
     if (b->pump_active == 0 && b->active == 0)
         pthread_cond_broadcast(&b->idle);
     pthread_mutex_unlock(&b->mutex);
-    return 1;
+    return 0;
+}
+
+int flat_ffi_callback_bridge_pump(FlatFfiCallbackBridge *b,
+                                  FlatFfiCallbackBridgeHandler handler,
+                                  void *user) {
+    FlatFfiCallbackRequest *r = NULL;
+    size_t payload_size, result_size;
+    const void *payload;
+    void *result;
+    int status, rc;
+    if (!b || !handler) return -1;
+    rc = flat_ffi_callback_bridge_take(b, &r);
+    if (rc <= 0) return rc;
+    payload = flat_ffi_callback_request_payload(r, &payload_size);
+    result_size = flat_ffi_callback_request_result_size(r);
+    /* The request's result storage is intentionally opaque. Use a temporary
+     * result buffer, then complete it through the public split-phase API. */
+    result = result_size ? calloc(1, result_size) : NULL;
+    if (result_size && !result) status = -1;
+    else status = handler(user, payload, payload_size, result, result_size);
+    rc = flat_ffi_callback_bridge_complete(b, r, status, result, result_size);
+    free(result);
+    return rc == 0 ? 1 : -1;
 }

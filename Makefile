@@ -3772,3 +3772,7 @@ endif
 .PHONY: test-ffi-callback-bridge-destroy
 test-ffi-callback-bridge-destroy:
 	sh test/ffi/run_callback_bridge_destroy.sh
+
+.PHONY: test-ffi-callback-bridge-split
+test-ffi-callback-bridge-split:
+	sh test/ffi/run_callback_bridge_split.sh

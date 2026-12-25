@@ -114,3 +114,30 @@ This is the concurrency/continuation primitive only. It is not yet wired into `F
 - Define how a callback request is associated with its owning VM/task and how it is cancelled when that VM/task terminates.
 - Convert callback arguments to owned FlatValues and marshal the handler's FlatValue result back to the exact C ABI result type.
 - Detect or explicitly constrain recursive callback entry until VM reentrancy guarantees are established.
+
+## Increment FFI16-v4 — split-phase callback request API
+
+### Motivation
+
+A FlatL handler may span multiple VM scheduling quanta. The original `pump(handler)` API executes the complete handler inside one C call and therefore cannot directly represent a VM continuation that is suspended and resumed later.
+
+### Decisions
+
+- Keep `invoke()` as the blocking native-side operation.
+- Add `take()` so the VM owner can dequeue a request and retain it while a VM continuation runs.
+- Add read-only payload/result-size accessors; the request's payload remains valid until completion.
+- Add `complete()` so the VM continuation can publish a status and result after any number of scheduler quanta.
+- A taken request pins the bridge (`pump_active`) until exactly one successful `complete()` call. `destroy()` waits for outstanding taken requests as well as native invocations.
+- Keep `pump(handler)` as a compatibility convenience implemented on top of `take()`/`complete()`.
+- The VM continuation must copy/marshal request bytes into VM-owned values before yielding; it must not retain raw request pointers after `complete()`.
+
+### Implementation and validation
+
+- Added `FlatFfiCallbackRequest` and split-phase `take()` / `complete()` API.
+- Added `test-ffi-callback-bridge-split`, which models a handler progressing through multiple scheduler phases before completing the native request.
+- Existing pump and destroy behavior remains covered by the original bridge tests.
+- Validation in build container: `test-ffi-callback-bridge`, `test-ffi-callback-bridge-split`, and `test-ffi-callback-bridge-destroy` all PASS.
+
+### Boundary
+
+This is the VM-continuation-compatible bridge API, not yet the VM integration itself. It is not connected to `FlatTaskNativeBridge`, VM call frames, `ffi.wait()`, or the FlatL `ffi.callback()` API. Do not claim callback support is exposed until those integrations and deadlock tests pass.
