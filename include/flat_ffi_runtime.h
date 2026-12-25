@@ -32,4 +32,8 @@ int flat_ffi_runtime_callback_add(FlatFfiRuntime *runtime, uint64_t signature_id
                                   uint64_t *out_id, char *error, size_t error_capacity);
 void *flat_ffi_runtime_callback_code(FlatFfiRuntime *runtime, uint64_t callback_id);
 int flat_ffi_runtime_callback_close(FlatFfiRuntime *runtime, uint64_t callback_id);
+/* Create a void callback whose native producer publishes a copied argument list
+   into the owner runtime event broker (sourceKind="ffi", eventName="callback"). */
+int flat_ffi_runtime_task_callback_add(FlatFfiRuntime *runtime, uint64_t signature_id,
+                                       uint64_t *out_id, char *error, size_t error_capacity);
 #endif

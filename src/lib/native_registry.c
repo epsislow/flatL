@@ -642,6 +642,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("ffi", "symbolInfo", "ffi.symbolInfo(lib, name)"),
     META_SIG("ffi", "find", "ffi.find(lib, pattern)"),
     META_SIG("ffi", "hasSymbol", "ffi.hasSymbol(lib, name)"),
+    META_SIG("ffi", "callbackWithTask", "ffi.callbackWithTask(signature)"),
+    META_SIG("ffi", "callbackCode", "ffi.callbackCode(callback)"),
+    META_SIG("ffi", "closeCallback", "ffi.closeCallback(callback)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -774,7 +777,7 @@ int flat_native_is_optional_id(uint16_t id) {
     if (id >= (uint16_t)FLAT_NATIVE_DBMAR_OPEN && id <= (uint16_t)FLAT_NATIVE_DBMAR_BINDS)
         return 0;
     if (id >= (uint16_t)FLAT_NATIVE_DBLM_OPEN && id <= (uint16_t)FLAT_NATIVE_DBLM_GET_PATH_VAL) return 0;
-    if (id >= (uint16_t)FLAT_NATIVE_FFI_OPEN && id <= (uint16_t)FLAT_NATIVE_FFI_HAS_SYMBOL) return 0;
+    if (id >= (uint16_t)FLAT_NATIVE_FFI_OPEN && id <= (uint16_t)FLAT_NATIVE_FFI_CLOSE_CALLBACK) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_PANIC_IS_EXT && id <= (uint16_t)FLAT_NATIVE_PANIC_EXT_ERR_SOURCE) return 0;
     if (id >= (uint16_t)FLAT_NATIVE_GUARD_TRULY && id <= (uint16_t)FLAT_NATIVE_GUARD_FALSELY) return 0;
     if (id == (uint16_t)FLAT_NATIVE_IO_DOCS) {

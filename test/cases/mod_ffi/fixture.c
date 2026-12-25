@@ -137,3 +137,11 @@ FFI_EXPORT int32_t flat_test_delayed_add(int32_t a, int32_t b, int32_t delay_ms)
 #endif
     return a + b;
 }
+
+
+/* FFI16-v30: invoke a void callback with scalar values from a native worker. */
+typedef void (*FlatFfiTestAsyncCallback)(int32_t, double);
+FFI_EXPORT void flat_test_invoke_async_callback(FlatFfiTestAsyncCallback callback,
+                                                int32_t code, double weight) {
+    if (callback) callback(code, weight);
+}

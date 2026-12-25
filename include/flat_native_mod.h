@@ -665,3 +665,6 @@ int flat_native_ffi_exports(FlatNativeCtx *ctx);
 int flat_native_ffi_symbol_info(FlatNativeCtx *ctx);
 int flat_native_ffi_find(FlatNativeCtx *ctx);
 int flat_native_ffi_has_symbol(FlatNativeCtx *ctx);
+int flat_native_ffi_callback_with_task(FlatNativeCtx *ctx);
+int flat_native_ffi_callback_code(FlatNativeCtx *ctx);
+int flat_native_ffi_close_callback(FlatNativeCtx *ctx);

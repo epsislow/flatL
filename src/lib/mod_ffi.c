@@ -1,6 +1,7 @@
 #include "flat_native.h"
 #include "flat_native_util.h"
 #include "flat_ffi_runtime.h"
+#include "flat_runtime_event.h"
 #include "flat_number.h"
 #include "flat_value.h"
 #include <math.h>
@@ -165,5 +166,57 @@ int flat_native_ffi_has_symbol(FlatNativeCtx *c){
     flat_ffi_library_exports_free(items,n);
     free(name);release_args(c,v,2);
     if(flat_value_set_bool(c->out,found)!=0)return ffi_fail(c,"ffi.hasSymbol.result");
+    return ffi_ok(c);
+}
+
+
+static int ffi_callback_handle_arg(FlatNativeCtx *c, uint64_t *id, const char *operation) {
+    FlatValue value;
+    char raw[4096], *args[1];
+    memset(&value, 0, sizeof(value));
+    snprintf(raw, sizeof(raw), "%s", c && c->inner ? c->inner : "");
+    if (split_args(raw, args, 1) != 1 || parse_args(c, args, 1, &value) != 0)
+        return ffi_fail(c, operation);
+    if (value_handle(&value, id) != 0) {
+        release_args(c, &value, 1);
+        return ffi_fail(c, operation);
+    }
+    release_args(c, &value, 1);
+    return 0;
+}
+
+int flat_native_ffi_callback_with_task(FlatNativeCtx *c) {
+    FlatFfiRuntime *r;
+    uint64_t signature_id, callback_id = 0;
+    char error[256] = {0};
+    if (get_runtime(c, &r) != 0) return -1;
+    if (ffi_callback_handle_arg(c, &signature_id, "ffi.callbackWithTask.args") != 0) return -1;
+    if (flat_ffi_runtime_task_callback_add(r, signature_id, &callback_id,
+                                           error, sizeof(error)) != 0)
+        return ffi_fail(c, error[0] ? error : "ffi.callbackWithTask.failed");
+    return out_handle(c, callback_id);
+}
+
+int flat_native_ffi_callback_code(FlatNativeCtx *c) {
+    FlatFfiRuntime *r;
+    uint64_t callback_id;
+    void *code;
+    if (get_runtime(c, &r) != 0) return -1;
+    if (ffi_callback_handle_arg(c, &callback_id, "ffi.callbackCode.args") != 0) return -1;
+    code = flat_ffi_runtime_callback_code(r, callback_id);
+    if (!code) return ffi_fail(c, "ffi.callbackCode.unknown-handle");
+    flat_number_set_whole_u64(c->out, (uint64_t)(uintptr_t)code);
+    return ffi_ok(c);
+}
+
+int flat_native_ffi_close_callback(FlatNativeCtx *c) {
+    FlatFfiRuntime *r;
+    uint64_t callback_id;
+    if (get_runtime(c, &r) != 0) return -1;
+    if (ffi_callback_handle_arg(c, &callback_id, "ffi.closeCallback.args") != 0) return -1;
+    if (r->owner_runtime)
+        (void)flat_runtime_event_cancel_matching(r->owner_runtime, callback_id, "ffi", NULL);
+    if (flat_ffi_runtime_callback_close(r, callback_id) != 0)
+        return ffi_fail(c, "ffi.closeCallback.unknown-handle");
     return ffi_ok(c);
 }

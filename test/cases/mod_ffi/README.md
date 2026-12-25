@@ -110,3 +110,11 @@ worker is launched and must not invoke release. Two accepted calls must each
 acquire a distinct lease and release it exactly once after the native function
 returns, including when their public Symbol and Library handles have already
 been closed. The test verifies that no lease remains outstanding.
+
+
+FFI16-v30 adds `mod_ffi#12`: a C worker invokes a `void(s32, f64)` callback;
+the trampoline publishes a copied argument list through the existing runtime
+event broker, and `task.spawnFor(callback, 'ffi', 'callback', #handler)` runs
+the FlatL handler on the scheduler. The callback handle is the event source ID;
+`ffi.callbackCode()` exposes the C function pointer and `ffi.closeCallback()`
+cancels its subscriptions before releasing the closure.

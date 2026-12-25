@@ -289,5 +289,42 @@ result). Calling `ffi.setReturn()` outside a synchronous FFI callback handler
 is invalid.
 
 Struct-by-value support, recursive callback entry, and callbacks from
-`ffi.start()` workers are outside the initial scope. `ffi.callbackWithTask()`
-is a separate future feature and will use the task event/subscriber machinery.
+`ffi.start()` workers are outside the initial scope. `ffi.callbackWithTask()` is implemented separately in FFI16-v30 and uses the
+existing task event/subscriber machinery.
+
+
+## Asynchronous callbacks (FFI16-v30)
+
+`ffi.callbackWithTask(signature)` creates a `void` C callback. The signature
+must therefore have a `void` result, for example `void(s32, f64)`. The returned
+callback handle is also the numeric event source ID used with `task.spawnFor`:
+
+```flat
+callback = ffi.callbackWithTask(sig)
+callbackPtr = ffi.callbackCode(callback)
+sub = task.spawnFor(callback, 'ffi', 'callback', #onCallback)
+```
+
+Pass `callbackPtr` to C as a `ptr` argument. When C invokes it, the trampoline
+copies the callback arguments into a FlatValue list and publishes that list
+through the existing runtime event broker. The broker deep-copies the payload;
+the native producer does not access VM variables, bytecode, or scheduler-owned
+pools. `task.spawnFor` dispatches the handler on the VM scheduler, with the
+argument list as its first parameter, followed by any bound arguments.
+
+`ffi.callbackCode(callback)` returns the native function pointer encoded as an
+unsigned integer suitable for a `ptr` argument. `ffi.closeCallback(callback)`
+cancels matching `ffi` subscriptions and destroys the closure after dispatches
+already inside the trampoline have drained. The embedding must first stop the C
+library from starting new calls through that function pointer; using a pointer
+after close is invalid. The callback is fire-and-forget and always returns
+`void`; synchronous result-producing callbacks remain a separate API concern.
+
+Callback argument mapping: integer and floating-point scalar types become FlatL
+numbers, `bool` becomes a boolean, `ptr` becomes an unsigned pointer-sized
+number, `cstr` is copied into a FlatL string (maximum 1 MiB), and `str` remains
+an opaque pointer number because callback ABI signatures do not carry a length.
+The producer never waits for a subscriber. If a subscriber queue rejects an
+event (for example due to `overflow: 'error'` or `'wait'`), that event is not
+delivered; `dropOldest` or `dropNewest` are appropriate for fire-and-forget
+sources.
