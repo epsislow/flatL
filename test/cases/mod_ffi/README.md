@@ -102,3 +102,11 @@ being destroyed are outside the contract.
 All cases declare `mods = "ffi"` in `case.toml`. The general test runner
 skips them automatically when `flvm --mods` does not include `ffi`; no
 FFI-specific skip code is needed.
+
+
+FFI16-v23 extends `make ffi=1 test-ffi-call` with runtime activity admission
+and lease accounting. A rejected acquire must fail `ffi.start()` before a
+worker is launched and must not invoke release. Two accepted calls must each
+acquire a distinct lease and release it exactly once after the native function
+returns, including when their public Symbol and Library handles have already
+been closed. The test verifies that no lease remains outstanding.
