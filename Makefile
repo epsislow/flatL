@@ -511,23 +511,23 @@ $(FLVM_TEST_OBJDIR):
 
 $(FLVM_TEST_OBJDIR)/%.o: %.c | $(FLVM_TEST_OBJDIR)
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
 $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_testing.o: src/common/flat_runtime.c | $(FLVM_TEST_OBJDIR)
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
 $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_tcp_testing.o: src/common/flat_runtime_tcp.c | $(FLVM_TEST_OBJDIR)
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
 $(FLVM_TEST_OBJDIR)/src/common/flat_runtime_udp_testing.o: src/common/flat_runtime_udp.c | $(FLVM_TEST_OBJDIR)
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
 $(FLVM_TEST_OBJDIR)/src/tls/flat_runtime_tls_listener_testing.o: src/tls/flat_runtime_tls_listener.c | $(FLVM_TEST_OBJDIR)
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLVM_TEST_EXTRA_CPPFLAGS) -DFLAT_RUNTIME_TESTING -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 
 # Persist compiled test bytecode under bin/ so repeated run_tests executions
 # do not recompile unchanged .fl programs. The source-relative layout is kept.
