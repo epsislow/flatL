@@ -18,6 +18,6 @@ trap 'rm -f "$TEST_BIN"' EXIT HUP INT TERM
 $CC ${CFLAGS:-} -Wall -Wextra -Werror -std=c11 -Iinclude $(pkg-config --cflags libffi) \
     -pthread -o "$TEST_BIN" test/ffi/runtime.c \
     src/ffi/flat_ffi_library.c src/ffi/flat_ffi_signature.c \
-    src/ffi/flat_ffi_call.c src/ffi/flat_ffi_runtime.c \
+    src/ffi/flat_ffi_call.c src/ffi/flat_ffi_callback.c src/ffi/flat_ffi_runtime.c \
     $(pkg-config --libs libffi) -ldl -lm
 "$TEST_BIN"

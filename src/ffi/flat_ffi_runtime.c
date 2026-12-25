@@ -1,7 +1,11 @@
 #include "flat_ffi_runtime.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
+
 struct FlatFfiSignatureEntry { uint64_t id; FlatFfiSignature *signature; struct FlatFfiSignatureEntry *next; };
+struct FlatFfiCallbackEntry { uint64_t id; FlatFfiCallback *callback; struct FlatFfiCallbackEntry *next; };
+
 int flat_ffi_runtime_init(FlatFfiRuntime *r) {
     if (!r) return -1;
     memset(r, 0, sizeof(*r));
@@ -10,11 +14,15 @@ int flat_ffi_runtime_init(FlatFfiRuntime *r) {
     r->calls = flat_ffi_call_manager_create(r->libraries);
     if (!r->calls) { flat_ffi_library_manager_destroy(r->libraries); memset(r,0,sizeof(*r)); return -1; }
     r->next_signature = 1;
+    r->next_callback = 1;
     return 0;
 }
 void flat_ffi_runtime_destroy(FlatFfiRuntime *r) {
     FlatFfiSignatureEntry *e, *n;
+    FlatFfiCallbackEntry *c, *cn;
     if (!r) return;
+    for (c = r->callbacks; c; c = cn) { cn=c->next; flat_ffi_callback_destroy(c->callback); free(c); }
+    r->callbacks = NULL;
     if (r->calls) flat_ffi_call_manager_destroy(r->calls);
     for (e = r->signatures; e; e = n) { n=e->next; flat_ffi_signature_destroy(e->signature); free(e); }
     if (r->libraries) flat_ffi_library_manager_destroy(r->libraries);
@@ -31,3 +39,45 @@ int flat_ffi_runtime_signature_add(FlatFfiRuntime *r, const char *text, uint64_t
 }
 const FlatFfiSignature *flat_ffi_runtime_signature_get(FlatFfiRuntime *r,uint64_t id){FlatFfiSignatureEntry *e;if(!r||!id)return NULL;for(e=r->signatures;e;e=e->next)if(e->id==id)return e->signature;return NULL;}
 int flat_ffi_runtime_signature_close(FlatFfiRuntime *r,uint64_t id){FlatFfiSignatureEntry **p,*e;if(!r||!id)return -1;for(p=&r->signatures;(e=*p)!=NULL;p=&e->next)if(e->id==id){*p=e->next;flat_ffi_signature_destroy(e->signature);free(e);return 0;}return -1;}
+int flat_ffi_runtime_callback_add(FlatFfiRuntime *r, uint64_t signature_id,
+                                  FlatFfiCallbackDispatch dispatch, void *user,
+                                  uint64_t *out_id, char *error, size_t error_capacity) {
+    FlatFfiCallbackEntry *entry;
+    const FlatFfiSignature *signature;
+    if (out_id) *out_id = 0;
+    if (!r || !out_id || !dispatch || !(signature = flat_ffi_runtime_signature_get(r, signature_id))) {
+        if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.callback.invalid-signature");
+        return -1;
+    }
+    entry = (FlatFfiCallbackEntry *)calloc(1, sizeof(*entry));
+    if (!entry) { if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.out-of-memory"); return -1; }
+    if (flat_ffi_callback_create(signature, dispatch, user, &entry->callback, error, error_capacity) != 0) { free(entry); return -1; }
+    entry->id = r->next_callback++;
+    if (!entry->id || entry->id > UINT64_C(9007199254740991)) {
+        flat_ffi_callback_destroy(entry->callback); free(entry);
+        if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.callback.handle-exhausted");
+        return -1;
+    }
+    entry->next = r->callbacks; r->callbacks = entry; *out_id = entry->id;
+    return 0;
+}
+void *flat_ffi_runtime_callback_code(FlatFfiRuntime *r, uint64_t id) {
+    FlatFfiCallbackEntry *entry;
+    if (!r || !id) return NULL;
+    for (entry = r->callbacks; entry; entry = entry->next)
+        if (entry->id == id) return flat_ffi_callback_code(entry->callback);
+    return NULL;
+}
+int flat_ffi_runtime_callback_close(FlatFfiRuntime *r, uint64_t id) {
+    FlatFfiCallbackEntry **p, *entry;
+    if (!r || !id) return -1;
+    for (p = &r->callbacks; (entry = *p) != NULL; p = &entry->next) {
+        if (entry->id == id) {
+            *p = entry->next;
+            flat_ffi_callback_destroy(entry->callback);
+            free(entry);
+            return 0;
+        }
+    }
+    return -1;
+}

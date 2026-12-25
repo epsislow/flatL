@@ -1,13 +1,17 @@
 #ifndef FLAT_FFI_RUNTIME_H
 #define FLAT_FFI_RUNTIME_H
 #include "flat_ffi_call.h"
+#include "flat_ffi_callback.h"
 #include <stdint.h>
 typedef struct FlatFfiSignatureEntry FlatFfiSignatureEntry;
+typedef struct FlatFfiCallbackEntry FlatFfiCallbackEntry;
 typedef struct FlatFfiRuntime {
     FlatFfiLibraryManager *libraries;
     FlatFfiCallManager *calls;
     FlatFfiSignatureEntry *signatures;
+    FlatFfiCallbackEntry *callbacks;
     uint64_t next_signature;
+    uint64_t next_callback;
 } FlatFfiRuntime;
 int flat_ffi_runtime_init(FlatFfiRuntime *runtime);
 void flat_ffi_runtime_destroy(FlatFfiRuntime *runtime);
@@ -15,4 +19,11 @@ int flat_ffi_runtime_signature_add(FlatFfiRuntime *runtime, const char *text, ui
                                    char *error, size_t error_capacity);
 const FlatFfiSignature *flat_ffi_runtime_signature_get(FlatFfiRuntime *runtime, uint64_t id);
 int flat_ffi_runtime_signature_close(FlatFfiRuntime *runtime, uint64_t id);
+/* Callback handles are runtime-owned. The caller must ensure native code can
+ * no longer enter the returned code pointer before closing its handle. */
+int flat_ffi_runtime_callback_add(FlatFfiRuntime *runtime, uint64_t signature_id,
+                                  FlatFfiCallbackDispatch dispatch, void *user,
+                                  uint64_t *out_id, char *error, size_t error_capacity);
+void *flat_ffi_runtime_callback_code(FlatFfiRuntime *runtime, uint64_t callback_id);
+int flat_ffi_runtime_callback_close(FlatFfiRuntime *runtime, uint64_t callback_id);
 #endif
