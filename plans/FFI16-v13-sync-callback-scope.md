@@ -16,4 +16,14 @@ No FFI callback request registry, request tokens, scheduler wakeups, callback-sp
 
 ## Implementation status
 
-This is a scope and cleanup decision, not a public callback implementation. The next step is a source audit of the native call boundary and VM re-entry safety. Do not expose `ffi.callback()` until that audit supports a safe implementation.
+This was a scope and cleanup decision, not a public callback implementation. The next step is a source audit of the native call boundary and VM re-entry safety. Do not expose `ffi.callback()` until that audit supports a safe implementation.
+
+
+## Status
+
+Superseded by `FFI16-v15-cooperative-task-callbacks.md`. The active design allows callback-capable calls from the managed root task or child tasks, with cooperative waiting and scheduler-dispatched callback handlers.
+
+
+## Supersession
+
+This historical same-thread direction was superseded by FFI16-v15 cooperative Task callbacks and FFI16-v16 runtime external-activity leases. Do not use direct same-thread VM re-entry for callback delivery.

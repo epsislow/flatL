@@ -1,0 +1,7 @@
+suite = "schedule"
+id = 39
+desc = "unbounded cooperative scheduler waits for and wakes on external activity leases"
+kind = "exec"
+cmd = "make -s test-runtime-activity-lease TEST_BIN={tmp}/runtime_activity_lease_test && {tmp}/runtime_activity_lease_test"
+expect_exit = 0
+stdout_contains = "runtime-activity-lease-ok idle-wait=woken release=once scheduler=returned"

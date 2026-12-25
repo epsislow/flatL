@@ -1697,6 +1697,12 @@ test-flat-thread-contract:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) $(THREAD_FLAGS) -o $(TEST_BIN) test/cases/flvm/055_flat_thread_contract/flat_thread_contract_test.c $(LDFLAGS)
 
+# Verify external activity leases keep the cooperative scheduler alive and wake it without lost notifications.
+.PHONY: test-runtime-activity-lease
+test-runtime-activity-lease: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/schedule/039_runtime_external_activity_lease/activity_lease_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Verify scheduler synchronization primitives, MPMC ready queue and dispatch ownership state.
 .PHONY: test-scheduler-sync-primitives
 test-scheduler-sync-primitives:

@@ -27,13 +27,17 @@ Add `ffi.callback(signature, handler)` and `ffi.setReturn(value)` for C callback
 
 The standalone `FlatFfiCallbackBridge` remains an independently testable primitive; it is not part of the initial same-thread callback path.
 
+## Status
+
+This initial same-thread design is superseded by `FFI16-v15-cooperative-task-callbacks.md`. The active direction uses a C-side rendezvous and cooperative Task Scheduler dispatch; do not implement direct same-thread VM re-entry from this historical plan.
+
 ## Progress
 
 - The libffi closure/trampoline foundation and repository-owned C callback fixture exist and are independently tested.
 - The VM rendezvous bridge and its lifecycle/split-phase tests exist as isolated primitives.
 - Runtime-owned callback handle storage and active-dispatch draining exist.
 - The first public FlatL callback API and safe direct VM re-entry are not implemented.
-- The next implementation step is to inspect the native invocation boundary and prove whether a synchronous `ffi.call()` can safely execute a callback handler on the VM-owning thread. If it cannot, stop and document the limitation rather than reintroducing a request/pump architecture without an explicit design decision.
+- The same-thread callback direction is superseded. Current implementation direction is the cooperative Task rendezvous in `FFI16-v15-cooperative-task-callbacks.md`, supported by the generic scheduler activity leases in `FFI16-v16-runtime-activity-leases.md`.
 
 ## Acceptance criteria
 

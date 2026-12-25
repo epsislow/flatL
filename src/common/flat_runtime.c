@@ -70,6 +70,11 @@ extern int flat_wasm_cancel_requested(void);
 #include <time.h>
 #endif
 
+typedef struct FlatRuntimeActivityLease {
+    uint64_t id;
+    struct FlatRuntimeActivityLease *next;
+} FlatRuntimeActivityLease;
+
 typedef struct FlatRuntimeWorker {
     FlatThread thread;
     struct FlatRuntime *runtime;
@@ -589,6 +594,9 @@ struct FlatRuntime {
     FlatReadyQueue ready_queue;
     unsigned active_runs;
     unsigned schedule_active;
+    FlatRuntimeActivityLease *activity_leases;
+    size_t activity_lease_count;
+    uint64_t next_activity_lease_id;
     FlatRuntimeWorker *workers;
     size_t worker_count;
     int workers_started;
@@ -2124,7 +2132,8 @@ static void runtime_refresh_lifecycle_locked(FlatRuntime *runtime) {
         /* CREATED tasks are not part of the accepted DRAIN workload. */
     }
     if (owned || runnable || pending_cancel) return;
-    if (runtime->lifecycle == FLAT_RUNTIME_DRAINING && waiting) return;
+    if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
+        (waiting || runtime->activity_lease_count != 0)) return;
     if (runtime->lifecycle != FLAT_RUNTIME_STOPPED) {
         runtime->lifecycle = FLAT_RUNTIME_STOPPED;
         /* Wake idle workers so they can observe STOPPED and exit. */
@@ -3774,6 +3783,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         return NULL;
     }
     runtime->next_task_id = 1;
+    runtime->next_activity_lease_id = 1;
     runtime->next_event_subscription_id = 1;
     runtime->lifecycle = FLAT_RUNTIME_RUNNING;
     runtime->next_channel_id = 1;
@@ -3912,6 +3922,54 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     return runtime;
 }
 
+int flat_runtime_activity_acquire(FlatRuntime *runtime, uint64_t *out_id) {
+    FlatRuntimeActivityLease *lease;
+    if (!runtime || !out_id) return -1;
+    lease = (FlatRuntimeActivityLease *)calloc(1, sizeof *lease);
+    if (!lease) return -1;
+    runtime_lock(runtime);
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING ||
+        runtime->next_activity_lease_id == 0 || runtime->activity_lease_count == SIZE_MAX) {
+        runtime_unlock(runtime);
+        free(lease);
+        return -1;
+    }
+    lease->id = runtime->next_activity_lease_id++;
+    lease->next = runtime->activity_leases;
+    runtime->activity_leases = lease;
+    runtime->activity_lease_count++;
+    *out_id = lease->id;
+    (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+int flat_runtime_activity_release(FlatRuntime *runtime, uint64_t id) {
+    FlatRuntimeActivityLease **link, *lease;
+    if (!runtime || id == 0) return -1;
+    runtime_lock(runtime);
+    for (link = &runtime->activity_leases; *link && (*link)->id != id;
+         link = &(*link)->next) {}
+    if (!*link) { runtime_unlock(runtime); return -1; }
+    lease = *link;
+    *link = lease->next;
+    if (runtime->activity_lease_count) runtime->activity_lease_count--;
+    free(lease);
+    runtime_refresh_lifecycle_locked(runtime);
+    (void)flat_ready_queue_wake_all(&runtime->ready_queue);
+    runtime_unlock(runtime);
+    return 0;
+}
+
+size_t flat_runtime_activity_pending(FlatRuntime *runtime) {
+    size_t count;
+    if (!runtime) return 0;
+    runtime_lock(runtime);
+    count = runtime->activity_lease_count;
+    runtime_unlock(runtime);
+    return count;
+}
+
 int flat_runtime_shutdown_request(FlatRuntime *runtime, FlatRuntimeShutdownMode mode) {
     FlatTaskRecord *task;
     if (!runtime || (mode != FLAT_RUNTIME_SHUTDOWN_DRAIN &&
@@ -3981,7 +4039,8 @@ FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime) {
         }
         if (owned || runnable || pending || runtime->schedule_active)
             status = FLAT_RUNTIME_SHUTDOWN_IN_PROGRESS;
-        else if (runtime->lifecycle == FLAT_RUNTIME_DRAINING && waiting)
+        else if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
+                 (waiting || runtime->activity_lease_count != 0))
             status = FLAT_RUNTIME_SHUTDOWN_BLOCKED;
         else
             status = FLAT_RUNTIME_SHUTDOWN_COMPLETE;
@@ -8462,6 +8521,7 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
     runtime_unlock(runtime);
 
     while (max_quanta == 0 || turns < max_quanta) {
+        uint64_t idle_wake_epoch = flat_ready_queue_wake_epoch(&runtime->ready_queue);
         FlatTaskRecord *task;
         FlatVmResult result;
         uint64_t dispatch_token = 0;
@@ -8566,8 +8626,21 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
             if (!scheduler_error && max_quanta == 0)
                 sleep_delay_ms = runtime_next_sleep_delay_locked(runtime,
                                                                  runtime_monotonic_ms());
-            runtime_unlock(runtime);
-            if (scheduler_error) break;
+            {
+                int wait_external = !scheduler_error && max_quanta == 0 &&
+                    runtime->activity_lease_count != 0 &&
+                    (runtime->lifecycle == FLAT_RUNTIME_RUNNING ||
+                     runtime->lifecycle == FLAT_RUNTIME_DRAINING);
+                runtime_unlock(runtime);
+                if (scheduler_error) break;
+                if (wait_external) {
+                    int wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue,
+                                                              idle_wake_epoch);
+                    if (wait_rc < 0) { scheduler_error = 1; break; }
+                    if (wait_rc == 0) break;
+                    continue;
+                }
+            }
             if (sleep_delay_ms != UINT64_MAX) {
                 /* There is no runnable work; sleep briefly and re-check the
                  * monotonic timer/ready queue. Other runnable tasks are never
@@ -11175,7 +11248,7 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
 #endif
     runtime_lock(runtime);
     runtime_refresh_lifecycle_locked(runtime);
-    busy = runtime->active_runs != 0 || runtime->task_count != 0 || runtime->channel_count != 0 || runtime->mq_count != 0 ||
+    busy = runtime->activity_lease_count != 0 || runtime->active_runs != 0 || runtime->task_count != 0 || runtime->channel_count != 0 || runtime->mq_count != 0 ||
            runtime->mutex_count != 0 || runtime->named_lock_count != 0 ||
            runtime->resource_lock_count != 0 || runtime->event_subscription_count != 0 ||
 #if FLAT_WITH_WEBSOCKET
