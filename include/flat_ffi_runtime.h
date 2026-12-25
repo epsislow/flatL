@@ -17,6 +17,9 @@ typedef struct FlatFfiRuntime {
 } FlatFfiRuntime;
 int flat_ffi_runtime_init(FlatFfiRuntime *runtime);
 int flat_ffi_runtime_init_for_runtime(FlatFfiRuntime *runtime, struct FlatRuntime *owner);
+/* Requires the embedding to prevent new API entry. Teardown joins native call
+   workers before freeing callback trampolines, then releases signatures and
+   the library manager. */
 void flat_ffi_runtime_destroy(FlatFfiRuntime *runtime);
 int flat_ffi_runtime_signature_add(FlatFfiRuntime *runtime, const char *text, uint64_t *out,
                                    char *error, size_t error_capacity);

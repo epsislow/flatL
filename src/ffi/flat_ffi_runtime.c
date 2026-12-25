@@ -39,9 +39,13 @@ void flat_ffi_runtime_destroy(FlatFfiRuntime *r) {
     FlatFfiSignatureEntry *e, *n;
     FlatFfiCallbackEntry *c, *cn;
     if (!r) return;
+    /* Native workers may still enter callback trampolines. Join every worker
+       before retiring callback closures; destroying callbacks first would
+       leave a live C function with a freed executable trampoline. */
+    if (r->calls) flat_ffi_call_manager_destroy(r->calls);
+    r->calls = NULL;
     for (c = r->callbacks; c; c = cn) { cn=c->next; flat_ffi_callback_destroy(c->callback); free(c); }
     r->callbacks = NULL;
-    if (r->calls) flat_ffi_call_manager_destroy(r->calls);
     for (e = r->signatures; e; e = n) { n=e->next; flat_ffi_signature_destroy(e->signature); free(e); }
     if (r->libraries) flat_ffi_library_manager_destroy(r->libraries);
     memset(r, 0, sizeof(*r));

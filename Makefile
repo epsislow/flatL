@@ -3657,6 +3657,16 @@ test-ffi-runtime:
 	$(error test-ffi-runtime requires make ffi=1)
 endif
 
+# FFI16-v29: runtime teardown must join native callback producers before freeing closures.
+.PHONY: test-ffi-runtime-destroy-callbacks
+ifeq ($(ffi),1)
+test-ffi-runtime-destroy-callbacks:
+	sh test/ffi/run_runtime_destroy_callbacks.sh
+else
+test-ffi-runtime-destroy-callbacks:
+	$(error test-ffi-runtime-destroy-callbacks requires make ffi=1)
+endif
+
 .PHONY: test-ffi-symbol-pin
 test-ffi-symbol-pin:
 	sh test/ffi/run_library_manager.sh
