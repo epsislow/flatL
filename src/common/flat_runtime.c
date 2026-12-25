@@ -4120,12 +4120,12 @@ FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime) {
             else if (task->state == FLAT_TASK_RUNNABLE || task->state == FLAT_TASK_RUNNING) runnable = 1;
             else if (task->state == FLAT_TASK_WAITING) waiting = 1;
         }
-        if (owned || runnable || pending || coordinator_pending || runtime->schedule_active ||
+        if (owned || runnable || pending || runtime->schedule_active ||
             (runtime->lifecycle == FLAT_RUNTIME_CANCELLING &&
-             runtime->activity_lease_count != 0))
+             (runtime->activity_lease_count != 0 || coordinator_pending)))
             status = FLAT_RUNTIME_SHUTDOWN_IN_PROGRESS;
         else if (runtime->lifecycle == FLAT_RUNTIME_DRAINING &&
-                 (waiting || runtime->activity_lease_count != 0 ||
+                 (waiting || runtime->activity_lease_count != 0 || coordinator_pending ||
                   !flat_shutdown_coordinator_complete(runtime->shutdown_coordinator)))
             status = FLAT_RUNTIME_SHUTDOWN_BLOCKED;
         else
