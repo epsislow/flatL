@@ -81,3 +81,5 @@ separate work because `FlatFfiRuntime` is currently VM-owned while the
 coordinator is FlatRuntime-owned; the integration must account for every VM
 instance without making FFI a core dependency. Termux and WASM validation
 pending.
+
+> FFI16-v20 note: participant registration lifetime is explicit. `unregister` is allowed before shutdown or after successful `poll()` completion, never while pending/failed.

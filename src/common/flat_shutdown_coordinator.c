@@ -54,6 +54,24 @@ int flat_shutdown_coordinator_register(FlatShutdownCoordinator *c, const char *n
     return 0;
 }
 
+int flat_shutdown_coordinator_unregister(FlatShutdownCoordinator *c, const char *name, void *ctx) {
+    Participant **link, *p;
+    if (!c || !name || !*name) return -1;
+    for (link = &c->head; (p = *link) != NULL; link = &p->next) {
+        if (strcmp(p->name, name) != 0) continue;
+        if (p->ctx != ctx) return -1;
+        /* Once shutdown starts, a pending or failed participant is still a
+         * live shutdown obligation. Its owner must not disappear before the
+         * coordinator has observed successful quiescence. */
+        if (c->begun && p->state != 2) return -1;
+        *link = p->next;
+        free(p->name);
+        free(p);
+        return 0;
+    }
+    return -1;
+}
+
 static int participant_request(Participant *p, FlatShutdownCoordinatorMode mode) {
     int (*fn)(void *) = NULL;
     if (mode == FLAT_SHUTDOWN_COORDINATOR_DRAIN) {

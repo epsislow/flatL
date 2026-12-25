@@ -40,3 +40,5 @@ objects, symbols, or dependencies in the core coordinator/runtime.
 
 This increment changes only shared coordinator failure semantics and its smoke
 test. It does not claim FFI manager registration is complete.
+
+> FFI16-v20 note: FAILED participants remain registered and block completion. The new unregister API cannot erase a failed shutdown obligation.

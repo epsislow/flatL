@@ -31,6 +31,7 @@ int main(void) {
     assert(transport.cancel_requested == 0 && consumer.cancel_requested == 0);
     assert(flat_shutdown_coordinator_register(c, "late", 30, &ops, &consumer) != 0);
     assert(!flat_shutdown_coordinator_complete(c));
+    assert(flat_shutdown_coordinator_unregister(c, "transport", &transport) != 0);
     assert(flat_shutdown_coordinator_poll(c) == 1);
 
     /* Escalation invokes the force hook for every participant: a completed
@@ -42,6 +43,18 @@ int main(void) {
     assert(flat_shutdown_coordinator_complete(c));
     assert(flat_shutdown_coordinator_begin(c, FLAT_SHUTDOWN_COORDINATOR_DRAIN) != 0);
     assert(flat_shutdown_coordinator_error_count(c) == 0);
+    /* A completed participant can be detached so its caller-owned context
+     * may be destroyed before the coordinator itself. */
+    assert(flat_shutdown_coordinator_unregister(c, "transport", &transport) == 0);
+    assert(flat_shutdown_coordinator_unregister(c, "transport", &transport) != 0);
+    flat_shutdown_coordinator_destroy(c);
+
+    /* Before shutdown, unregister is also safe and does not invoke hooks. */
+    c = flat_shutdown_coordinator_create();
+    assert(c);
+    assert(flat_shutdown_coordinator_register(c, "temporary", 1, &ops, &consumer) == 0);
+    assert(flat_shutdown_coordinator_unregister(c, "temporary", &consumer) == 0);
+    assert(consumer.drain_requested == 1);
     flat_shutdown_coordinator_destroy(c);
 
     /* A participant failure is terminal for this coordinator, but it is NOT

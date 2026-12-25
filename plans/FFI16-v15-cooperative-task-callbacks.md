@@ -158,3 +158,5 @@ owned by a runtime and must unregister safely before VM teardown. Do not
 register one assumed-global FFI pointer. Core runtime/coordinator builds must
 remain independent of libffi (`ffi=0`). A participant request or poll error
 is not successful quiescence and must keep runtime destruction blocked.
+
+> FFI16-v20 note: external callback work must be represented by a participant whose context outlives pending shutdown. Coordinator participants can be detached only before shutdown or after confirmed completion.

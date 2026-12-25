@@ -104,3 +104,5 @@ owned by a runtime and must unregister safely before VM teardown. Do not
 register one assumed-global FFI pointer. Core runtime/coordinator builds must
 remain independent of libffi (`ffi=0`). A participant request or poll error
 is not successful quiescence and must keep runtime destruction blocked.
+
+> FFI16-v20 note: activity leases and shutdown participant registrations have separate ownership. A lease does not authorize freeing a participant context; the coordinator must first observe participant completion.

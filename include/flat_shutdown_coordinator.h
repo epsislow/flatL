@@ -22,6 +22,9 @@ FlatShutdownCoordinator *flat_shutdown_coordinator_create(void);
 void flat_shutdown_coordinator_destroy(FlatShutdownCoordinator *coordinator);
 int flat_shutdown_coordinator_register(FlatShutdownCoordinator *, const char *, unsigned,
         const FlatShutdownParticipantOps *, void *);
+/* Remove a participant before shutdown begins, or after it is confirmed complete.
+ * The context remains caller-owned; unregister never frees it. */
+int flat_shutdown_coordinator_unregister(FlatShutdownCoordinator *, const char *, void *);
 int flat_shutdown_coordinator_begin(FlatShutdownCoordinator *, FlatShutdownCoordinatorMode);
 int flat_shutdown_coordinator_poll(FlatShutdownCoordinator *);
 int flat_shutdown_coordinator_complete(const FlatShutdownCoordinator *);
