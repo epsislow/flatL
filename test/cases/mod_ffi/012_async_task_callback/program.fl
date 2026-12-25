@@ -1,0 +1,30 @@
+use native env
+use native ffi
+use native task
+
+#main
+  env.get('FLAT_FFI_TEST_LIBRARY') -> libraryPath
+  lib = ffi.open(libraryPath)
+  sym = ffi.symbol(lib, 'flat_test_invoke_async_callback')
+  callbackSig = ffi.signature('void(s32, f64)')
+  callback = ffi.callbackWithTask(callbackSig)
+  callbackPtr = ffi.callbackCode(callback)
+  sub = task.spawnFor(callback, 'ffi', 'callback', #onCallback, {queueCapacity: 8, overflow: 'dropOldest'})
+  callSig = ffi.signature('void(ptr, s32, f64)')
+  call = ffi.start(sym, callSig, [callbackPtr, 37, 2.5])
+  ffi.wait(call)
+  task.waitForStarted(sub, 'task.sub', 1, 5000)
+  task.waitForCompleted(sub, 'task.sub', 1, 5000)
+  task.stopFor(sub)
+  ffi.closeCallback(callback)
+  ffi.close(call)
+  ffi.closeSignature(callSig)
+  ffi.closeSignature(callbackSig)
+  ffi.closeSymbol(sym)
+  ffi.closeLibrary(lib)
+  OK
+
+#onCallback(args)
+  io.outln(args[0])
+  io.outln(args[1])
+  OK

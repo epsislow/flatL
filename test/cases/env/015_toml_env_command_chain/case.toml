@@ -1,0 +1,10 @@
+suite = "env"
+id = 15
+desc = "TOML environment values expand root and remain exported across compound shell commands"
+kind = "exec"
+cmd = "cd {root} && test \"$FLAT_TEST_CHAIN\" = '{root}/env-chain' && test \"$PWD\" = '{root}' && printf 'toml-env-chain-ok\\n'"
+expect_exit = 0
+stdout_contains = "toml-env-chain-ok"
+
+[env]
+FLAT_TEST_CHAIN = "{root}/env-chain"

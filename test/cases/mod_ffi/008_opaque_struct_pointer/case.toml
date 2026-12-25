@@ -4,7 +4,10 @@ id = 8
 desc = "FFI opaque C struct pointer create, inspect and destroy"
 kind = "pipeline"
 source = "program.fl"
-compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
-run = "{root}/bin/flvm {tmp}/out.fb"
+compile = "cd {root} && make -s ffi=1 test-ffi-fixture && {root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {root} && {root}/bin/flvm {tmp}/out.fb"
 expect_exit = 0
 stdout_contains = "17\n2.5\n12"
+
+[env]
+FLAT_FFI_TEST_LIBRARY = "{root}/bin/libflat_ffi_test.so"

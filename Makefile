@@ -3689,19 +3689,7 @@ test-ffi-callback-bridge:
 
 # FFI16-v30: exercise the native callback trampoline through the existing
 # runtime event broker and task.spawnFor scheduler dispatch.
-ifeq ($(ffi),1)
-.PHONY: test-ffi-task-callback
-test-ffi-task-callback: $(FLVM_TEST_COMMON_PREREQS)
-	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
-	@mkdir -p "$(dir $(TEST_BIN))"
-	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mod_ffi/012_async_task_callback/async_task_callback_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -lm
-else
-.PHONY: test-ffi-task-callback
-test-ffi-task-callback:
-	$(error test-ffi-task-callback requires make ffi=1)
-endif
-
-.PHONY: test-ffi-vm
+.PHONY: test-ffi-vm test-ffi-fixture print-ffi-test-library-path print-ffi-task-callback-bin build-ffi-task-callback
 ifeq ($(ffi),1)
 # Platform-specific fixture name is passed to FlatL through FLAT_FFI_TEST_LIBRARY.
 ifeq ($(OS),Windows_NT)
@@ -3716,11 +3704,41 @@ FFI_TEST_LIBRARY_FLAGS = -fPIC -shared
 endif
 FFI_TEST_LIBRARY_PATH = $(BINDIR)/$(FFI_TEST_LIBRARY_NAME)
 
-test-ffi-vm: flc flvm
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_TEST_LIBRARY_PATH) test/cases/mod_ffi/fixture.c
-	FLAT_FFI_TEST_LIBRARY='$(FFI_TEST_LIBRARY_PATH)' bin/run_tests -v mod_ffi
+# Keep the fixture as a normal Make target so run_tests cases can prepare it
+# themselves and repeated runs reuse the up-to-date shared library.
+$(FFI_TEST_LIBRARY_PATH): test/cases/mod_ffi/fixture.c | $(BINDIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o "$@" "$<"
+
+test-ffi-fixture: $(FFI_TEST_LIBRARY_PATH)
+
+print-ffi-test-library-path:
+	@printf '%s\n' '$(FFI_TEST_LIBRARY_PATH)'
+
+print-ffi-task-callback-bin:
+	@printf '%s\n' '$(FFI_TASK_CALLBACK_BIN)'
+
+# This is a build helper used by case.toml. The default output lives in the
+# flag-specific test-cc cache; a caller may override it with a temp path.
+FFI_TASK_CALLBACK_BIN ?= $(BINDIR)/test-cc/$(FLVM_TEST_CONFIG_KEY)/mod_ffi/012_async_task_callback/async_task_callback_test$(EXEEXT)
+$(FFI_TASK_CALLBACK_BIN): test/cases/mod_ffi/012_async_task_callback/async_task_callback_test.c $(FLVM_TEST_COMMON_PREREQS)
+	@mkdir -p "$(dir $@)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o "$@" "$<" $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -lm
+
+build-ffi-task-callback: $(FFI_TASK_CALLBACK_BIN)
+
+# Public test target runs the real case through bin/run_tests and reports its
+# assertion result; it is not merely a silent C compilation target.
+.PHONY: test-ffi-task-callback
+test-ffi-task-callback: flc flvm test-ffi-fixture $(BINDIR)/run_tests$(EXEEXT)
+	@./$(BINDIR)/run_tests$(EXEEXT) -e 'mod_ffi[12]'
+
+test-ffi-vm: flc flvm test-ffi-fixture $(BINDIR)/run_tests$(EXEEXT)
+	FLAT_FFI_TEST_LIBRARY='$(FFI_TEST_LIBRARY_PATH)' ./$(BINDIR)/run_tests$(EXEEXT) -v mod_ffi
 	CC='$(CC)' CPPFLAGS='$(CPPFLAGS)' CFLAGS='$(CFLAGS)' sh test/ffi/run_exports.sh '$(FFI_TEST_LIBRARY_PATH)'
 else
+.PHONY: test-ffi-task-callback test-ffi-fixture build-ffi-task-callback print-ffi-test-library-path print-ffi-task-callback-bin
+test-ffi-task-callback test-ffi-fixture build-ffi-task-callback print-ffi-test-library-path print-ffi-task-callback-bin:
+	$(error $@ requires make ffi=1)
 test-ffi-vm:
 	$(error test-ffi-vm requires make ffi=1)
 endif

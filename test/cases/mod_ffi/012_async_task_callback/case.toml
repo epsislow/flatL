@@ -1,0 +1,12 @@
+suite = "mod_ffi"
+mods = "ffi,task"
+id = 12
+desc = "FFI async callback publishes copied arguments through the runtime event broker to task.spawnFor"
+kind = "exec"
+cmd = "cd {root} && make -s ffi=1 test-ffi-fixture && {root}/bin/flc -o {tmp}/out.fb {root}/test/cases/mod_ffi/012_async_task_callback/program.fl && make -s ffi=1 build-ffi-task-callback && \"$(make -s ffi=1 print-ffi-task-callback-bin)\" {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "ffi-async-task-callback-ok"
+show_output = true
+
+[env]
+FLAT_FFI_TEST_LIBRARY = "{root}/bin/libflat_ffi_test.so"

@@ -582,7 +582,17 @@ static void inject_http_mock(char *cmd, size_t cap, const FlatCase *c) {
     snprintf(cmd, cap, "%s%s", prefix, original);
 }
 
-static void inject_case_env(char *cmd, size_t cap, const FlatCase *c) {
+static void append_shell_env_export(char *prefix, size_t cap, size_t *o, const char *key,
+                                    const char *val) {
+    if (!prefix || !o || !key || !key[0]) return;
+    append_shell_env_assign(prefix, cap, o, key, val);
+    if (*o + strlen(key) + 10 < cap) {
+        *o += (size_t)snprintf(prefix + *o, cap - *o, "export %s; ", key);
+    }
+}
+
+static void inject_case_env(char *cmd, size_t cap, const FlatCase *c, const char *repo_root,
+                            const char *tmp, const char *src_path) {
     char prefix[FLAT_CASE_MAX_CMD];
     char original[FLAT_CASE_MAX_CMD];
     size_t o = 0;
@@ -590,7 +600,12 @@ static void inject_case_env(char *cmd, size_t cap, const FlatCase *c) {
     if (!cmd || !c || c->env_count <= 0) return;
     prefix[0] = '\0';
     for (i = 0; i < c->env_count; i++) {
-        append_shell_env_assign(prefix, sizeof prefix, &o, c->env_keys[i], c->env_vals[i]);
+        char value[FLAT_CASE_MAX_PATH];
+        if (expand_placeholders(value, sizeof value, repo_root, c->case_dir, tmp, src_path,
+                                c->env_vals[i]) != 0) {
+            snprintf(value, sizeof value, "%s", c->env_vals[i]);
+        }
+        append_shell_env_export(prefix, sizeof prefix, &o, c->env_keys[i], value);
     }
     if (!prefix[0]) return;
     snprintf(original, sizeof original, "%s", cmd);
@@ -604,10 +619,10 @@ static void inject_runner_cache_options(char *cmd, size_t cap, const FlatCaseRun
     if (!cmd || !opts || (!opts->no_fb_cache && !opts->no_cc_cache)) return;
     prefix[0] = '\0';
     if (opts->no_fb_cache) {
-        append_shell_env_assign(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_FB_CACHE", "1");
+        append_shell_env_export(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_FB_CACHE", "1");
     }
     if (opts->no_cc_cache) {
-        append_shell_env_assign(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_CC_CACHE", "1");
+        append_shell_env_export(prefix, sizeof prefix, &o, "FLAT_RUN_TESTS_NO_CC_CACHE", "1");
     }
     if (!prefix[0]) return;
     snprintf(original, sizeof original, "%s", cmd);
@@ -745,7 +760,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                            strstr(cmd, " python3 ") != NULL || strstr(cmd, " python ") != NULL ||
                            strstr(cmd, "&& python3 ") != NULL || strstr(cmd, "&& python ") != NULL);
             inject_http_mock(cmd, sizeof cmd, c);
-            inject_case_env(cmd, sizeof cmd, c);
+            inject_case_env(cmd, sizeof cmd, c, repo_root, NULL, NULL);
             inject_runner_cache_options(cmd, sizeof cmd, opts);
             if (inject) {
                 inject_tool_time(cmd, sizeof cmd);
@@ -879,7 +894,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 return -1;
             }
             inject_http_mock(compile_cmd, sizeof compile_cmd, c);
-            inject_case_env(compile_cmd, sizeof compile_cmd, c);
+            inject_case_env(compile_cmd, sizeof compile_cmd, c, repo_root, tmpdir, src_path);
             inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
             if (inject) {
                 inject_tool_time(compile_cmd, sizeof compile_cmd);
@@ -930,7 +945,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 return -1;
             }
             inject_http_mock(run_cmd, sizeof run_cmd, c);
-            inject_case_env(run_cmd, sizeof run_cmd, c);
+            inject_case_env(run_cmd, sizeof run_cmd, c, repo_root, tmpdir, src_path);
             inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
             inject_runner_cache_options(run_cmd, sizeof run_cmd, opts);
             if (inject) {
@@ -1012,7 +1027,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             return -1;
         }
         inject_http_mock(run_cmd, sizeof run_cmd, c);
-        inject_case_env(run_cmd, sizeof run_cmd, c);
+        inject_case_env(run_cmd, sizeof run_cmd, c, repo_root, tmpdir, src_path);
         inject_runner_cache_options(compile_cmd, sizeof compile_cmd, opts);
         inject_runner_cache_options(run_cmd, sizeof run_cmd, opts);
         if (use_flatl) {
