@@ -53,8 +53,11 @@ function returns, even if the FlatL program never calls `ffi.wait()`. This keeps
 the runtime alive while native code may still be executing and allows the
 existing scheduler wake-up path to observe completion. During runtime shutdown,
 new calls are rejected; already-started native calls are allowed to finish.
-Arbitrary C functions cannot be safely force-interrupted, so forced shutdown
-must still wait for their activity leases to drain. Standalone VMs that are not
+The runtime registers these leases as the generic `external-activity`
+participant in `FlatShutdownCoordinator`; its poll completes only after all
+accepted workers release their leases. DRAIN closes admission and waits.
+CANCEL escalates shutdown but does not claim to interrupt arbitrary C code, so
+it also waits for accepted leases to drain. Standalone VMs that are not
 owned by `FlatRuntime` retain standalone FFI behavior without a runtime lease.
 
 Repeated `ffi.open()` calls for the same canonical library identity while its

@@ -3752,6 +3752,31 @@ static int runtime_shutdown_http_poll(void *context) {
     return 0;
 }
 
+/* Generic external activity (including ffi.start workers) is a runtime-owned
+ * shutdown obligation. Admission is closed by changing lifecycle before the
+ * coordinator is entered. Neither DRAIN nor CANCEL may pretend it can
+ * interrupt arbitrary native code; both modes wait for the lease owner to
+ * report completion through flat_runtime_activity_release(). */
+static int runtime_shutdown_activity_drain(void *context) {
+    (void)context;
+    return 0;
+}
+
+static int runtime_shutdown_activity_cancel(void *context) {
+    (void)context;
+    return 0;
+}
+
+static int runtime_shutdown_activity_poll(void *context) {
+    FlatRuntime *runtime = (FlatRuntime *)context;
+    size_t pending;
+    if (!runtime) return -1;
+    runtime_lock(runtime);
+    pending = runtime->activity_lease_count;
+    runtime_unlock(runtime);
+    return pending ? 1 : 0;
+}
+
 FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
     FlatRuntime *runtime = (FlatRuntime *)calloc(1, sizeof *runtime);
     if (!runtime) return NULL;
@@ -3904,6 +3929,31 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         };
         if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
                 "http", 20, &http_ops, runtime) != 0) {
+            flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+            runtime->shutdown_coordinator = NULL;
+            flat_host_config_destroy(&runtime->host);
+            (void)flat_ready_queue_close(&runtime->ready_queue);
+            (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+            (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+            (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+            (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+            (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+            free(runtime);
+            return NULL;
+        }
+    }
+    {
+        static const FlatShutdownParticipantOps activity_ops = {
+            NULL, runtime_shutdown_activity_poll,
+            runtime_shutdown_activity_drain,
+            runtime_shutdown_activity_cancel
+        };
+        if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
+                "external-activity", 30, &activity_ops, runtime) != 0) {
             flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
             runtime->shutdown_coordinator = NULL;
             flat_host_config_destroy(&runtime->host);

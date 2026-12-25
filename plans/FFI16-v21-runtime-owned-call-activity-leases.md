@@ -54,7 +54,8 @@ is compiled only as part of the optional FFI sources under `ffi=1`.
 
 ## Non-goals
 
-- No FFI manager registration with `FlatShutdownCoordinator` yet.
+- No per-VM FFI manager registration with `FlatShutdownCoordinator`; the
+  runtime-owned generic activity participant covers the lifetime obligation.
 - No forced interruption of arbitrary native functions.
 - No callbackWithTask queue or `ffi.setReturn()` VM dispatch yet.
 - No changes to FLEditor/WASM FFI availability; FFI remains optional/native.
