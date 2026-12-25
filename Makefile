@@ -3693,6 +3693,7 @@ ifeq ($(ffi),1)
 .PHONY: test-ffi-task-callback
 test-ffi-task-callback: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/mod_ffi/012_async_task_callback/async_task_callback_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -lm
 else
 .PHONY: test-ffi-task-callback
