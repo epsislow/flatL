@@ -223,9 +223,11 @@ int flat_runtime_workers_start(FlatRuntime *runtime, size_t worker_count,
  * occurred (all successfully joined handles are still released). */
 int flat_runtime_workers_join(FlatRuntime *runtime);
 
-/* Inspect shutdown progress. IN_PROGRESS means workers/schedule may make progress;
- * BLOCKED means DRAIN has only unresolved WAITING tasks; COMPLETE means no started
- * work (DRAIN) or no nonterminal work (CANCEL) remains. COMPLETE is not a join. */
+/* Inspect shutdown progress. IN_PROGRESS means workers/schedule or CANCEL cleanup
+ * may make progress. BLOCKED means DRAIN has no runnable scheduler work and is
+ * waiting on unresolved WAITING tasks or external-activity participants/leases.
+ * COMPLETE means no started work (DRAIN) or no nonterminal work (CANCEL) remains.
+ * COMPLETE is not a worker join. */
 FlatRuntimeShutdownStatus flat_runtime_shutdown_status(FlatRuntime *runtime);
 FlatRuntimeLifecycle flat_runtime_lifecycle(FlatRuntime *runtime);
 /* Internal variant: caller must hold scheduler_mutex. */

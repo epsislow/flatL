@@ -3713,6 +3713,24 @@ test-ffi-call:
 	$(error test-ffi-call requires make ffi=1)
 endif
 
+# FFI16-v27: owner-runtime activity lease integration across DRAIN/CANCEL.
+FFI_ACTIVITY_FIXTURE_PATH = $(BINDIR)/flat_ffi_activity_fixture$(suffix $(FFI_TEST_LIBRARY_NAME))
+.PHONY: test-ffi-runtime-activity
+ifeq ($(ffi),1)
+ifeq ($(OS),Windows_NT)
+test-ffi-runtime-activity:
+	@echo "ffi runtime activity integration: SKIP (POSIX test fixture)"
+else
+test-ffi-runtime-activity: $(FLVM_TEST_COMMON_OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) $(FFI_TEST_LIBRARY_FLAGS) -o $(FFI_ACTIVITY_FIXTURE_PATH) test/ffi/call_manager_destroy_fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FFI_TEST_THREAD_FLAGS) -o $(BINDIR)/test_ffi_runtime_activity test/ffi/runtime_activity.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(BINDIR)/test_ffi_runtime_activity '$(FFI_ACTIVITY_FIXTURE_PATH)'
+endif
+else
+test-ffi-runtime-activity:
+	$(error test-ffi-runtime-activity requires make ffi=1)
+endif
+
 # FFI16-v25: manager destruction drains already-entered wait operations.
 .PHONY: test-ffi-call-manager-destroy
 ifeq ($(ffi),1)

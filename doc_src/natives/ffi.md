@@ -57,8 +57,11 @@ The runtime registers these leases as the generic `external-activity`
 participant in `FlatShutdownCoordinator`; its poll completes only after all
 accepted workers release their leases. DRAIN closes admission and waits.
 CANCEL escalates shutdown but does not claim to interrupt arbitrary C code, so
-it also waits for accepted leases to drain. Standalone VMs that are not
-owned by `FlatRuntime` retain standalone FFI behavior without a runtime lease.
+it also waits for accepted leases to drain. The runtime-owned `FlatFfiRuntime`
+keeps a non-owning pointer to its `FlatRuntime`; therefore the embedding must
+destroy the FFI runtime before destroying its owner runtime, even after the last
+worker lease has been released. Standalone VMs that are not owned by
+`FlatRuntime` retain standalone FFI behavior without a runtime lease.
 
 Repeated `ffi.open()` calls for the same canonical library identity while its
 generation is open return distinct public handles backed by that generation.
