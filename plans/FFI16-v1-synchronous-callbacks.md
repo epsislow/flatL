@@ -141,3 +141,16 @@ A FlatL handler may span multiple VM scheduling quanta. The original `pump(handl
 ### Boundary
 
 This is the VM-continuation-compatible bridge API, not yet the VM integration itself. It is not connected to `FlatTaskNativeBridge`, VM call frames, `ffi.wait()`, or the FlatL `ffi.callback()` API. Do not claim callback support is exposed until those integrations and deadlock tests pass.
+
+## VM integration source audit (after FFI16-v4)
+
+A source audit confirmed that FlatL already has a native-requested bytecode-block continuation path, currently used specifically by `sync.ocRun()`:
+
+- `FlatTaskNativeBridge` carries `call_block_requested`, `call_block_id`, and `call_block_token`.
+- `CallFrame` carries a continuation kind and opaque token.
+- `OP_NATIVE` and `OP_ASSIGN` push the requested block as a VM call frame.
+- Normal block fall-through and `OP_RETURN` currently complete only `FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE` through `sync_oc_complete`.
+
+This path cannot be reused unchanged for FFI. It has no callback payload ownership, typed callback result, failure completion, or callback-aware worker wait behavior. The detailed integration contract and implementation sequence are in `plans/FFI16-vm-continuation-integration.md`.
+
+The next implementation must add a distinct FFI callback continuation kind and terminal completion behavior, preserve `sync.once`, and integrate callback pumping with callback-capable wait paths. Until those changes and deadlock tests pass, `ffi.callback()` remains unavailable to FlatL programs.
