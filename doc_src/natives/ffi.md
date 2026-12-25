@@ -232,6 +232,37 @@ FlatL as numeric addresses. They are not converted into FlatL STRING values
 and are not automatically freed. The caller must follow the native library's
 ownership and lifetime contract.
 
+## Synchronous callbacks — planned, not yet available
+
+Synchronous C callbacks are being designed as a separate FFI capability. The
+planned registration form is:
+
+```flat
+callback = ffi.callback("s32(s32, s32)", #onCalculate)
+
+#onCalculate
+    c = math.calc('a + b')
+    ffi.setReturn(c)
+    log.write('Callback continues running')
+    d = math.calc('c * 2')
+    ffi.setReturn(d)
+```
+
+`ffi.setReturn(value)` will set or replace the callback's pending result; it
+will not terminate the handler. The handler continues until its block completes
+normally, and the last value supplied to `ffi.setReturn()` is then converted
+according to the callback's declared C return type. It may be called any number
+of times. If the handler completes without calling it, the callback returns
+the zero value for that C type: `0` for integer/boolean results, `0.0` for
+floating-point results, and `NULL` for pointer results. A `void` callback has
+no result value. `ffi.setReturn()` will be valid only inside a synchronous FFI
+callback handler.
+
+These semantics are part of the implementation plan; callback registration,
+VM dispatch, and callback-aware wait handling are not implemented yet. Do not
+use this example as an available API until a later release documents it as
+implemented.
+
 ## Starting and waiting for calls
 
 ### `ffi.start(sym, signature, args)`
@@ -363,7 +394,7 @@ verify every C declaration against the exact library version and target ABI.
 - In-process native functions cannot be safely force-terminated in general;
   `ffi.close(call)` waits for completion.
 - No automatic pointer/string-result ownership or freeing is provided.
-- No callbacks, variadic calls, struct-by-value, unions, or bitfield ABI support.
+- Callbacks are not yet available; see “Synchronous callbacks — planned, not yet available”. Variadic calls, struct-by-value, unions, and bitfield ABI support are also not provided.
 - Export enumeration is ELF-only on Linux/Android; it is not PE/Mach-O support.
 - FFI is not linked into the WASM/FlEditor runtime.
 

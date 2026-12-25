@@ -9,15 +9,17 @@ This stage starts from the validated `flatL-FFI15-v6.zip` baseline. Existing `ff
 ## Decisions
 
 1. The public FlatL API is `ffi.callback("s32(s32, s32)", #handler)`.
-2. The callback's C ABI is described by the existing FFI signature grammar and `libffi`; struct-by-value arguments/returns are out of scope.
-3. The callback trampoline never executes FlatL bytecode on an arbitrary native worker thread.
-4. A callback made on the VM-owning thread may be dispatched through a VM-controlled callback path. A callback made by an `ffi.start()` worker must rendezvous with the owning VM execution context; the worker waits for the typed result.
-5. The existing `FlatTaskNativeBridge.call_block_requested` mechanism is a useful precedent for VM block continuations, but it is not itself the complete FFI callback protocol: callback arguments, return storage, worker wait/wakeup, cancellation, and errors need explicit ownership.
-6. The VM/scheduler must not block waiting for a worker while that worker is waiting for a synchronous callback. Any wait/poll path used with callbacks must pump callback requests, or the API must reject that wait mode until a safe pump exists. No silent deadlock.
-7. Callback errors cannot unwind through a C ABI boundary. They are captured as callback failure state, translated to a deterministic FFI error at the FlatL boundary, and the C trampoline returns a safe zero-initialized result.
-8. Callback and library/symbol lifetimes are independent public handles with internal pins. Closing a public handle must not free a trampoline still active in C.
-9. Recursive callbacks must be explicitly supported only where VM reentrancy is safe; otherwise detect and fail deterministically. No unbounded recursive VM entry.
-10. Tests use repository-owned C fixture libraries and standalone C harnesses. Do not make SQLite, LMDB, curl, or other optional libraries test dependencies.
+2. A synchronous callback handler sets its pending result with `ffi.setReturn(value)`. This operation does not end the handler; execution continues normally until the block completes. It may be called repeatedly, and the last value wins.
+3. If the handler completes without calling `ffi.setReturn()`, the callback returns the zero value for its C return type: integer/boolean `0`, floating-point `0.0`, pointer-like `NULL`; `void` has no return value. `ffi.setReturn()` is invalid outside a synchronous FFI callback handler.
+4. The callback's C ABI is described by the existing FFI signature grammar and `libffi`; struct-by-value arguments/returns are out of scope.
+5. The callback trampoline never executes FlatL bytecode on an arbitrary native worker thread.
+6. A callback made on the VM-owning thread may be dispatched through a VM-controlled callback path. A callback made by an `ffi.start()` worker must rendezvous with the owning VM execution context; the worker waits for the typed result.
+7. The existing `FlatTaskNativeBridge.call_block_requested` mechanism is a useful precedent for VM block continuations, but it is not itself the complete FFI callback protocol: callback arguments, return storage, worker wait/wakeup, cancellation, and errors need explicit ownership.
+8. The VM/scheduler must not block waiting for a worker while that worker is waiting for a synchronous callback. Any wait/poll path used with callbacks must pump callback requests, or the API must reject that wait mode until a safe pump exists. No silent deadlock.
+9. Callback errors cannot unwind through a C ABI boundary. They are captured as callback failure state, translated to a deterministic FFI error at the FlatL boundary, and the C trampoline returns a safe zero-initialized result.
+10. Callback and library/symbol lifetimes are independent public handles with internal pins. Closing a public handle must not free a trampoline still active in C.
+11. Recursive callbacks must be explicitly supported only where VM reentrancy is safe; otherwise detect and fail deterministically. No unbounded recursive VM entry.
+12. Tests use repository-owned C fixture libraries and standalone C harnesses. Do not make SQLite, LMDB, curl, or other optional libraries test dependencies.
 
 ## Architecture
 
@@ -141,3 +143,16 @@ A FlatL handler may span multiple VM scheduling quanta. The original `pump(handl
 ### Boundary
 
 This is the VM-continuation-compatible bridge API, not yet the VM integration itself. It is not connected to `FlatTaskNativeBridge`, VM call frames, `ffi.wait()`, or the FlatL `ffi.callback()` API. Do not claim callback support is exposed until those integrations and deadlock tests pass.
+
+## VM integration source audit (after FFI16-v4)
+
+A source audit confirmed that FlatL already has a native-requested bytecode-block continuation path, currently used specifically by `sync.ocRun()`:
+
+- `FlatTaskNativeBridge` carries `call_block_requested`, `call_block_id`, and `call_block_token`.
+- `CallFrame` carries a continuation kind and opaque token.
+- `OP_NATIVE` and `OP_ASSIGN` push the requested block as a VM call frame.
+- Normal block fall-through and `OP_RETURN` currently complete only `FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE` through `sync_oc_complete`.
+
+This path cannot be reused unchanged for FFI. It has no callback payload ownership, typed callback result, failure completion, or callback-aware worker wait behavior. The detailed integration contract and implementation sequence are in `plans/FFI16-vm-continuation-integration.md`.
+
+The next implementation must add a distinct FFI callback continuation kind and terminal completion behavior, preserve `sync.once`, and integrate callback pumping with callback-capable wait paths. Until those changes and deadlock tests pass, `ffi.callback()` remains unavailable to FlatL programs.

@@ -169,6 +169,41 @@ typedef struct {
 #endif
 } VmState;
 
+/* Complete a native-requested bytecode continuation. Keep the existing
+ * sync.once contract separate from FFI callback rendezvous. */
+static int vm_complete_call_continuation(VmState *st, const CallFrame *frame) {
+    if (!st || !frame) return -1;
+    switch (frame->continuation_kind) {
+    case FLAT_TASK_NATIVE_CONTINUATION_NONE:
+        return 0;
+    case FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE:
+        return (!st->task_bridge.sync_oc_complete ||
+                st->task_bridge.sync_oc_complete(st->task_bridge.user,
+                    st->task_bridge.task_id, frame->continuation_token) != 0) ? -1 : 0;
+    case FLAT_TASK_NATIVE_CONTINUATION_FFI_CALLBACK:
+        return (!st->task_bridge.ffi_callback_complete ||
+                st->task_bridge.ffi_callback_complete(st->task_bridge.user,
+                    st->task_bridge.task_id, frame->continuation_token) != 0) ? -1 : 0;
+    default:
+        return -1;
+    }
+}
+
+/* Fail any callback continuation still owned by this VM before teardown.
+ * sync.once has no failure transition and retains its historical behavior. */
+static void vm_fail_pending_call_continuations(VmState *st, const char *reason) {
+    int i;
+    if (!st || !st->task_bridge.ffi_callback_fail) return;
+    for (i = st->call_sp - 1; i >= 0; --i) {
+        const CallFrame *frame = &st->calls[i];
+        if (frame->continuation_kind == FLAT_TASK_NATIVE_CONTINUATION_FFI_CALLBACK) {
+            (void)st->task_bridge.ffi_callback_fail(st->task_bridge.user,
+                st->task_bridge.task_id, frame->continuation_token,
+                reason && reason[0] ? reason : "ffi.callback.vm_terminated");
+        }
+    }
+}
+
 static void vm_write_stderr(const char *s) {
     size_t n;
 
@@ -275,6 +310,8 @@ static int vm_finish(VmState *st, char *guard_names, FlatValue *guard_vals, int 
         *opts->out_termination = (int)term;
     }
     vm_record_run_message(opts, st, term, exit_code);
+    if (st && st->call_sp > 0) vm_fail_pending_call_continuations(st,
+        st->panic_reason[0] ? st->panic_reason : "ffi.callback.vm_terminated");
     (void)guard_names;
     (void)guard_vals;
     vm_teardown(st, exit_code);
@@ -2974,11 +3011,8 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             }
             if (st.call_sp > 0) {
                 CallFrame frame = st.calls[--st.call_sp];
-                if (frame.continuation_kind == FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE &&
-                    (!st.task_bridge.sync_oc_complete ||
-                     st.task_bridge.sync_oc_complete(st.task_bridge.user,
-                         st.task_bridge.task_id, frame.continuation_token) != 0)) {
-                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.complete", trace) != 0)
+                if (vm_complete_call_continuation(&st, &frame) != 0) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "native.continuation.complete", trace) != 0)
                         return vm_finish(&st, (char *)guard_names, guard_vals, 1,
                                          FLAT_TERM_PANIC, opts);
                     continue;
@@ -2990,11 +3024,8 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
         case OP_RETURN:
             if (st.call_sp > 0) {
                 CallFrame frame = st.calls[--st.call_sp];
-                if (frame.continuation_kind == FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE &&
-                    (!st.task_bridge.sync_oc_complete ||
-                     st.task_bridge.sync_oc_complete(st.task_bridge.user,
-                         st.task_bridge.task_id, frame.continuation_token) != 0)) {
-                    if (vm_jump_panic_any(&st, bc, &ip, "sync.oc.complete", trace) != 0)
+                if (vm_complete_call_continuation(&st, &frame) != 0) {
+                    if (vm_jump_panic_any(&st, bc, &ip, "native.continuation.complete", trace) != 0)
                         return vm_finish(&st, (char *)guard_names, guard_vals, 1,
                                          FLAT_TERM_PANIC, opts);
                     continue;
