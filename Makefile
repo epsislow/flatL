@@ -3647,11 +3647,16 @@ test-ffi-library-manager:
 test-ffi-signature:
 	sh test/ffi/run_signature.sh
 
-# FFI9: runtime error handling and independent signature-handle lifecycle.
+# FFI9/v30: runtime error handling and independent signature-handle lifecycle.
+# The runtime adapter now contains the task-callback dispatcher, which uses
+# FlatValue pools and the Runtime Event Broker.  Link the shared VM/runtime
+# objects so those real implementations are present; a standalone FFI-only
+# link would leave the dispatcher dependencies unresolved.
 .PHONY: test-ffi-runtime
 ifeq ($(ffi),1)
-test-ffi-runtime:
-	sh test/ffi/run_runtime.sh
+test-ffi-runtime: $(FLVM_TEST_COMMON_PREREQS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(BINDIR)/test_ffi_runtime test/ffi/runtime.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(BINDIR)/test_ffi_runtime
 else
 test-ffi-runtime:
 	$(error test-ffi-runtime requires make ffi=1)
