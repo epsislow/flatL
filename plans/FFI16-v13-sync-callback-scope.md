@@ -35,3 +35,12 @@ The old same-thread callback scope remains superseded. The active design uses
 Task-dispatched callbacks and the existing FlatRuntime coordinator. DRAIN and
 CANCEL are distinct participant modes; see
 `plans/FFI16-v18-shutdown-coordinator-modes.md`.
+
+## Shutdown coordinator ownership note
+
+`FlatShutdownCoordinator` is owned by `FlatRuntime`, while `FlatFfiRuntime`
+is owned per `VmState`. Future FFI participation must account for every VM
+owned by a runtime and must unregister safely before VM teardown. Do not
+register one assumed-global FFI pointer. Core runtime/coordinator builds must
+remain independent of libffi (`ffi=0`). A participant request or poll error
+is not successful quiescence and must keep runtime destruction blocked.

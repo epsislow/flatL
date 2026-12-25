@@ -19,6 +19,9 @@ parallel FFI shutdown path.
   fallback for either mode to preserve existing registrations.
 - `poll()` is repeatable and is called outside `scheduler_mutex`. A return of
   1 means pending, 0 means complete, and a negative result records an error.
+- A participant request/poll failure is NOT treated as successful quiescence.
+  The coordinator remains incomplete and the runtime must not publish STOPPED
+  or destroy resources based on that failed participant.
 - DRAIN may be escalated to CANCEL once. CANCEL cannot be downgraded.
 - Participants are registered before shutdown begins; late registration is
   rejected.
@@ -52,7 +55,8 @@ its participant callbacks with these rules:
 
 `test/core/shutdown_coordinator_smoke.c` covers phase order, graceful callback,
 repeat polling, DRAIN-to-CANCEL escalation, no duplicate cancellation for a
-completed participant, and prohibition on downgrade/late registration.
+completed participant, prohibition on downgrade/late registration, and failure-safe completion
+  (a failed participant keeps the coordinator incomplete).
 
 Run:
 
@@ -71,4 +75,9 @@ is platform-neutral; WASM participants must not assume native worker threads.
 
 ## Status
 
-Implementation added. Termux and WASM validation pending.
+The v19 follow-up hardens failure semantics: request or poll errors remain
+visible and prevent coordinator completion. FFI manager registration remains
+separate work because `FlatFfiRuntime` is currently VM-owned while the
+coordinator is FlatRuntime-owned; the integration must account for every VM
+instance without making FFI a core dependency. Termux and WASM validation
+pending.

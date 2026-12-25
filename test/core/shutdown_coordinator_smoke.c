@@ -14,6 +14,8 @@ static int poll(void *p) {
     if (x->pending) { x->pending--; return 1; }
     return 0;
 }
+static int fail_drain(void *p) { (void)p; return -1; }
+static int fail_poll(void *p) { (void)p; return -1; }
 int main(void) {
     FlatShutdownCoordinator *c = flat_shutdown_coordinator_create();
     Probe transport = {0, 0, 0, 2}, consumer = {0, 0, 0, 0};
@@ -40,6 +42,20 @@ int main(void) {
     assert(flat_shutdown_coordinator_complete(c));
     assert(flat_shutdown_coordinator_begin(c, FLAT_SHUTDOWN_COORDINATOR_DRAIN) != 0);
     assert(flat_shutdown_coordinator_error_count(c) == 0);
+    flat_shutdown_coordinator_destroy(c);
+
+    /* A participant failure is terminal for this coordinator, but it is NOT
+     * equivalent to successful quiescence: runtime destruction must remain blocked. */
+    c = flat_shutdown_coordinator_create();
+    assert(c);
+    {
+        FlatShutdownParticipantOps failed_ops = {NULL, fail_poll, fail_drain, NULL};
+        assert(flat_shutdown_coordinator_register(c, "failed", 1, &failed_ops, NULL) == 0);
+        assert(flat_shutdown_coordinator_begin(c, FLAT_SHUTDOWN_COORDINATOR_DRAIN) == 0);
+        assert(flat_shutdown_coordinator_poll(c) == -1);
+        assert(flat_shutdown_coordinator_error_count(c) == 1);
+        assert(!flat_shutdown_coordinator_complete(c));
+    }
     flat_shutdown_coordinator_destroy(c);
     return 0;
 }

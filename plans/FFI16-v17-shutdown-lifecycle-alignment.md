@@ -71,3 +71,12 @@ The coordinator mode split and repeated status polling are implemented in
 
 Not yet validated on Termux. Run the focused schedule tests and broader suites
 on the target environment before accepting this increment.
+
+## Shutdown coordinator ownership note
+
+`FlatShutdownCoordinator` is owned by `FlatRuntime`, while `FlatFfiRuntime`
+is owned per `VmState`. Future FFI participation must account for every VM
+owned by a runtime and must unregister safely before VM teardown. Do not
+register one assumed-global FFI pointer. Core runtime/coordinator builds must
+remain independent of libffi (`ffi=0`). A participant request or poll error
+is not successful quiescence and must keep runtime destruction blocked.

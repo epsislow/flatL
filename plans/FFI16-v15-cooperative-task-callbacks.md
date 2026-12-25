@@ -149,3 +149,12 @@ CANCEL and is polled repeatedly by shutdown status. Callback worker ownership
 and leases must follow `plans/FFI16-v18-shutdown-coordinator-modes.md`; do not
 force-close accepted calls during DRAIN or release leases before native
 producers are quiescent.
+
+## Shutdown coordinator ownership note
+
+`FlatShutdownCoordinator` is owned by `FlatRuntime`, while `FlatFfiRuntime`
+is owned per `VmState`. Future FFI participation must account for every VM
+owned by a runtime and must unregister safely before VM teardown. Do not
+register one assumed-global FFI pointer. Core runtime/coordinator builds must
+remain independent of libffi (`ffi=0`). A participant request or poll error
+is not successful quiescence and must keep runtime destruction blocked.

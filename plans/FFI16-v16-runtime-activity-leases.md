@@ -95,3 +95,12 @@ escalates still-pending participants to their forced callback. Runtime shutdown
 status polls participants repeatedly, and STOPPED remains gated on coordinator
 completion as well as zero activity leases. See
 `FFI16-v18-shutdown-coordinator-modes.md`.
+
+## Shutdown coordinator ownership note
+
+`FlatShutdownCoordinator` is owned by `FlatRuntime`, while `FlatFfiRuntime`
+is owned per `VmState`. Future FFI participation must account for every VM
+owned by a runtime and must unregister safely before VM teardown. Do not
+register one assumed-global FFI pointer. Core runtime/coordinator builds must
+remain independent of libffi (`ffi=0`). A participant request or poll error
+is not successful quiescence and must keep runtime destruction blocked.

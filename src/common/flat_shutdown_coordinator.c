@@ -104,22 +104,28 @@ int flat_shutdown_coordinator_begin(FlatShutdownCoordinator *c,
 
 int flat_shutdown_coordinator_poll(FlatShutdownCoordinator *c) {
     Participant *p;
-    int pending = 0;
+    int pending = 0, failed = 0;
     if (!c) return -1;
     if (!c->begun) return 1;
-    for (p = c->head; p; p = p->next) if (p->state == 1) {
-        int rc = p->ops.poll(p->ctx);
-        if (rc == 0) p->state = 2;
-        else if (rc < 0) { p->state = 3; c->errors++; }
-        else pending = 1;
+    for (p = c->head; p; p = p->next) {
+        if (p->state == 3) { failed = 1; continue; }
+        if (p->state != 1) continue;
+        {
+            int rc = p->ops.poll(p->ctx);
+            if (rc == 0) p->state = 2;
+            else if (rc < 0) { p->state = 3; c->errors++; failed = 1; }
+            else pending = 1;
+        }
     }
-    return pending;
+    /* A failed participant is not quiescent. Keep the runtime from publishing
+     * STOPPED or destroying resources whose shutdown could not be confirmed. */
+    return failed ? -1 : pending;
 }
 
 int flat_shutdown_coordinator_complete(const FlatShutdownCoordinator *c) {
     const Participant *p;
     if (!c || !c->begun) return 0;
-    for (p = c->head; p; p = p->next) if (p->state == 0 || p->state == 1) return 0;
+    for (p = c->head; p; p = p->next) if (p->state != 2) return 0;
     return 1;
 }
 
