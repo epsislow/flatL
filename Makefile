@@ -3662,11 +3662,17 @@ test-ffi-runtime:
 	$(error test-ffi-runtime requires make ffi=1)
 endif
 
-# FFI16-v29: runtime teardown must join native callback producers before freeing closures.
+# FFI16-v31: runtime teardown must join native callback producers before freeing closures.
+# Link the same cached VM/runtime objects as test-ffi-runtime: the FFI runtime
+# adapter now contains task-callback dispatch code that references FlatValue
+# pools and the Runtime Event Broker, even when this test uses a standalone
+# (non-FlatRuntime-owned) FFI runtime.
 .PHONY: test-ffi-runtime-destroy-callbacks
 ifeq ($(ffi),1)
-test-ffi-runtime-destroy-callbacks:
-	sh test/ffi/run_runtime_destroy_callbacks.sh
+test-ffi-runtime-destroy-callbacks: $(FLVM_TEST_COMMON_PREREQS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $(BINDIR)/libffi_runtime_destroy_fixture.so test/ffi/runtime_destroy_fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(BINDIR)/test_ffi_runtime_destroy_callbacks test/ffi/runtime_destroy_callbacks.c $(FFI_SRC) $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -ldl -lm
+	$(BINDIR)/test_ffi_runtime_destroy_callbacks $(BINDIR)/libffi_runtime_destroy_fixture.so
 else
 test-ffi-runtime-destroy-callbacks:
 	$(error test-ffi-runtime-destroy-callbacks requires make ffi=1)
