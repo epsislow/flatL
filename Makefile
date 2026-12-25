@@ -3671,7 +3671,7 @@ endif
 ifeq ($(ffi),1)
 test-ffi-runtime-destroy-callbacks: $(FLVM_TEST_COMMON_PREREQS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -o $(BINDIR)/libffi_runtime_destroy_fixture.so test/ffi/runtime_destroy_fixture.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(BINDIR)/test_ffi_runtime_destroy_callbacks test/ffi/runtime_destroy_callbacks.c $(FFI_SRC) $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -ldl -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $(BINDIR)/test_ffi_runtime_destroy_callbacks test/ffi/runtime_destroy_callbacks.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(FFI_LINK_LIBS) -ldl -lm
 	$(BINDIR)/test_ffi_runtime_destroy_callbacks $(BINDIR)/libffi_runtime_destroy_fixture.so
 else
 test-ffi-runtime-destroy-callbacks:
