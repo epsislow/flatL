@@ -3,6 +3,18 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef struct ActivityProbe { int acquired; int released; uint64_t id; } ActivityProbe;
+static int activity_acquire(void *context, uint64_t *out_id) {
+    ActivityProbe *p = (ActivityProbe *)context;
+    if (!p || !out_id || p->acquired || p->released) return -1;
+    p->acquired++; p->id = 77; *out_id = p->id; return 0;
+}
+static void activity_release(void *context, uint64_t id) {
+    ActivityProbe *p = (ActivityProbe *)context;
+    assert(p && p->acquired == 1 && p->released == 0 && id == p->id);
+    p->released++;
+}
+
 int main(void) {
     FlatFfiLibraryManager *libraries = flat_ffi_library_manager_create();
     FlatFfiCallManager *calls;
@@ -13,6 +25,7 @@ int main(void) {
     FlatFfiValue args[1], result1, result2;
     FlatFfiLibraryStats stats;
     char error[512] = {0};
+    ActivityProbe activity = {0, 0, 0};
 #if defined(_WIN32)
     const char *path = "kernel32.dll";
     const char *symbol_name = "GetCurrentProcessId";
@@ -29,6 +42,7 @@ int main(void) {
     assert(libraries != NULL);
     calls = flat_ffi_call_manager_create(libraries);
     assert(calls != NULL);
+    assert(flat_ffi_call_manager_set_activity_hooks(calls, activity_acquire, activity_release, &activity) == 0);
     assert(flat_ffi_library_open(libraries, path, &library, error, sizeof(error)) == 0);
     assert(flat_ffi_symbol_open(libraries, library, symbol_name, &symbol, error, sizeof(error)) == 0);
 #if defined(_WIN32)
@@ -46,6 +60,7 @@ int main(void) {
     flat_ffi_signature_destroy(signature);
     signature = NULL;
     assert(flat_ffi_call_wait(calls, call, &result1, error, sizeof(error)) == 0);
+    assert(activity.acquired == 1 && activity.released == 1);
     assert(flat_ffi_call_wait(calls, call, &result2, error, sizeof(error)) == 0);
 #if defined(_WIN32)
     assert(result1.u32 == result2.u32);

@@ -12,6 +12,8 @@ extern "C" {
 
 typedef uint64_t FlatFfiCallHandle;
 typedef struct FlatFfiCallManager FlatFfiCallManager;
+typedef int (*FlatFfiActivityAcquire)(void *context, uint64_t *out_id);
+typedef void (*FlatFfiActivityRelease)(void *context, uint64_t id);
 
 typedef union FlatFfiValue {
     uint8_t b;
@@ -29,6 +31,10 @@ typedef union FlatFfiValue {
 #define FLAT_FFI_CALL_ERROR (-1)
 
 FlatFfiCallManager *flat_ffi_call_manager_create(FlatFfiLibraryManager *libraries);
+/* Optional owner-runtime activity hooks. A lease is acquired before the worker
+   starts and released by that worker only after the native function returns. */
+int flat_ffi_call_manager_set_activity_hooks(FlatFfiCallManager *manager,
+        FlatFfiActivityAcquire acquire, FlatFfiActivityRelease release, void *context);
 /* Waits for active workers and releases remaining public calls. The caller must
    prevent concurrent API entry while the manager is being destroyed. */
 void flat_ffi_call_manager_destroy(FlatFfiCallManager *manager);

@@ -1,4 +1,5 @@
 #include "flat_ffi_runtime.h"
+#include "flat_runtime.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -6,16 +7,33 @@
 struct FlatFfiSignatureEntry { uint64_t id; FlatFfiSignature *signature; struct FlatFfiSignatureEntry *next; };
 struct FlatFfiCallbackEntry { uint64_t id; FlatFfiCallback *callback; struct FlatFfiCallbackEntry *next; };
 
-int flat_ffi_runtime_init(FlatFfiRuntime *r) {
+static int ffi_activity_acquire(void *context, uint64_t *out_id) {
+    return flat_runtime_activity_acquire((FlatRuntime *)context, out_id);
+}
+static void ffi_activity_release(void *context, uint64_t id) {
+    (void)flat_runtime_activity_release((FlatRuntime *)context, id);
+}
+int flat_ffi_runtime_init_for_runtime(FlatFfiRuntime *r, struct FlatRuntime *owner) {
     if (!r) return -1;
     memset(r, 0, sizeof(*r));
     r->libraries = flat_ffi_library_manager_create();
     if (!r->libraries) return -1;
     r->calls = flat_ffi_call_manager_create(r->libraries);
     if (!r->calls) { flat_ffi_library_manager_destroy(r->libraries); memset(r,0,sizeof(*r)); return -1; }
+    r->owner_runtime = owner;
+    if (owner && flat_ffi_call_manager_set_activity_hooks(r->calls, ffi_activity_acquire,
+            ffi_activity_release, owner) != 0) {
+        flat_ffi_call_manager_destroy(r->calls);
+        flat_ffi_library_manager_destroy(r->libraries);
+        memset(r, 0, sizeof(*r));
+        return -1;
+    }
     r->next_signature = 1;
     r->next_callback = 1;
     return 0;
+}
+int flat_ffi_runtime_init(FlatFfiRuntime *r) {
+    return flat_ffi_runtime_init_for_runtime(r, NULL);
 }
 void flat_ffi_runtime_destroy(FlatFfiRuntime *r) {
     FlatFfiSignatureEntry *e, *n;

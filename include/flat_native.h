@@ -686,6 +686,7 @@ struct FlatTaskNativeBridge;
 struct FlatDblmRuntime;
 struct FlatDbmarRuntime;
 struct FlatFfiRuntime;
+struct FlatRuntime;
 
 typedef struct FlatExternalError {
     char *message;
@@ -747,6 +748,7 @@ typedef struct {
     FlatExternalError *external_error; /* per-VM/task external dependency error */
     struct FlatDbmarBackend *dbmar_backend; /* backend-neutral DBMAR dispatch */
     struct FlatFfiRuntime *ffi; /* per-VM FFI handles and call resources */
+    struct FlatRuntime *runtime_context; /* owner runtime; NULL for standalone VMs */
 } FlatNativeCtx;
 
 int flat_native_is_core_module(const char *mod);

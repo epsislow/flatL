@@ -106,6 +106,7 @@ typedef struct {
 
 typedef struct {
     const FlatBytecode *bc;
+    struct FlatRuntime *runtime_context;
     FlatNativeRuntimeContext native_runtime;
     FlatTaskNativeBridge task_bridge;
     FlatStringPool *pool;
@@ -318,6 +319,7 @@ static int vm_state_initialize(VmState *st, const FlatBytecode *bc,
     size_t scratch_n;
 
     memset(st, 0, sizeof *st);
+    st->runtime_context = opts ? opts->runtime_context : NULL;
     st->native_runtime.manifest = bc->optional_natives;
     st->native_runtime.manifest_count = bc->optional_native_count;
     flat_native_runtime_init();
@@ -1412,6 +1414,7 @@ static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
             ctx.path = &st->path;
             ctx.native_runtime = &st->native_runtime;
             ctx.task_bridge = &st->task_bridge;
+            ctx.runtime_context = st->runtime_context;
 #if FLAT_WITH_DBSL
             ctx.dbsl = &st->dbsl;
 #else
@@ -2624,6 +2627,7 @@ static void vm_fill_native_expr_ctx(VmState *st, const FlatBytecode *bc, uint32_
     ctx->path = &st->path;
     ctx->native_runtime = &st->native_runtime;
     ctx->task_bridge = &st->task_bridge;
+    ctx->runtime_context = st->runtime_context;
 #if FLAT_WITH_DBSL
     ctx->dbsl = &st->dbsl;
 #else
@@ -2732,6 +2736,7 @@ static int run_native_call(VmState *st, const FlatBytecode *bc, uint32_t *ip, ui
     ctx.path = &st->path;
     ctx.native_runtime = &st->native_runtime;
     ctx.task_bridge = &st->task_bridge;
+    ctx.runtime_context = st->runtime_context;
 #if FLAT_WITH_DBSL
     ctx.dbsl = &st->dbsl;
 #else

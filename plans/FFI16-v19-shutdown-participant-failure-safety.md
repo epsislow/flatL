@@ -42,3 +42,13 @@ This increment changes only shared coordinator failure semantics and its smoke
 test. It does not claim FFI manager registration is complete.
 
 > FFI16-v20 note: FAILED participants remain registered and block completion. The new unregister API cannot erase a failed shutdown obligation.
+
+## FFI16-v21 follow-up
+
+The runtime/VM ownership bridge is now present: runtime-created VMs receive a
+non-owning owner pointer, and asynchronous FFI calls acquire/release generic
+runtime activity leases. This is the first actual FFI use of the scheduler's
+external-activity mechanism. The FFI manager is not yet a registered shutdown
+coordinator participant; arbitrary native calls cannot be force-interrupted,
+so CANCEL remains blocked until their leases drain. See
+`FFI16-v21-runtime-owned-call-activity-leases.md`.

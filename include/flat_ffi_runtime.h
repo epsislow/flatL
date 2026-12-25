@@ -5,6 +5,7 @@
 #include <stdint.h>
 typedef struct FlatFfiSignatureEntry FlatFfiSignatureEntry;
 typedef struct FlatFfiCallbackEntry FlatFfiCallbackEntry;
+struct FlatRuntime;
 typedef struct FlatFfiRuntime {
     FlatFfiLibraryManager *libraries;
     FlatFfiCallManager *calls;
@@ -12,8 +13,10 @@ typedef struct FlatFfiRuntime {
     FlatFfiCallbackEntry *callbacks;
     uint64_t next_signature;
     uint64_t next_callback;
+    struct FlatRuntime *owner_runtime; /* non-owning; activity hooks require owner lifetime */
 } FlatFfiRuntime;
 int flat_ffi_runtime_init(FlatFfiRuntime *runtime);
+int flat_ffi_runtime_init_for_runtime(FlatFfiRuntime *runtime, struct FlatRuntime *owner);
 void flat_ffi_runtime_destroy(FlatFfiRuntime *runtime);
 int flat_ffi_runtime_signature_add(FlatFfiRuntime *runtime, const char *text, uint64_t *out,
                                    char *error, size_t error_capacity);

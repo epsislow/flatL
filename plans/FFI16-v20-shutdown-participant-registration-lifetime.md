@@ -35,3 +35,25 @@ This stage adds the coordinator detach primitive and tests its context-lifetime 
 - No forced release of active leases.
 - No runtime destruction while participants are pending or failed.
 - No FFI dependency in the coordinator or base runtime.
+
+## FFI16-v21 update — runtime owner and call activity leases
+
+The VM now receives a non-owning `runtime_context` through `FlatVmOptions` when
+created by `flat_runtime_run()` or the runtime task factory. The pointer is
+copied into each `VmState` and exposed to native dispatch as an opaque owner
+pointer. Standalone VMs leave it NULL.
+
+The FFI runtime is initialized with that owner when first used. Its call manager
+uses generic acquire/release hooks: each native call acquires a runtime activity
+lease before its worker starts, and the worker releases that exact lease only
+after the C function returns (so it can no longer issue callbacks). Completion
+is published to waiters after lease release. If the runtime is already draining
+or cancelling, lease acquisition fails and the new native call is rejected.
+
+This increment deliberately does not yet register the per-VM FFI manager as a
+shutdown-coordinator participant. DRAIN is currently enforced at call admission
+through the runtime lease API; active native calls are allowed to finish. Forced
+cancellation of a running C function is not safe or generally possible, so
+CANCEL continues to wait for its lease unless a later FFI participant can use a
+library-specific cancellation contract. No native thread is allowed to touch
+FlatValue or VM state through the activity hooks.

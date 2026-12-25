@@ -41,6 +41,9 @@ struct FlatFfiCall {
     char **cstr_copies;
     FlatFfiType result_type;
     FlatFfiValue result;
+    FlatFfiActivityRelease activity_release;
+    void *activity_context;
+    uint64_t activity_id;
 };
 
 struct FlatFfiCallManager {
@@ -54,6 +57,9 @@ struct FlatFfiCallManager {
     FlatFfiLibraryManager *libraries;
     FlatFfiCallEntry *entries;
     uint64_t next_id;
+    FlatFfiActivityAcquire activity_acquire;
+    FlatFfiActivityRelease activity_release;
+    void *activity_context;
 };
 
 static void seterr(char *e, size_t n, const char *s) { if (e && n) snprintf(e, n, "%s", s ? s : "ffi.call.error"); }
@@ -160,8 +166,14 @@ static void call_free(FlatFfiCall *c) {
 }
 static void call_execute(FlatFfiCall *c) {
     FlatFfiValue result;
+    FlatFfiActivityRelease release_activity = c->activity_release;
+    void *activity_context = c->activity_context;
+    uint64_t activity_id = c->activity_id;
     memset(&result, 0, sizeof(result));
     ffi_call(&c->cif, FFI_FN(c->function), c->result_type == FLAT_FFI_TYPE_VOID ? NULL : &result, c->ffi_values);
+    /* The native function can no longer issue callbacks. Release its runtime
+       lease before publishing completion to waiters. */
+    if (release_activity && activity_id) release_activity(activity_context, activity_id);
     call_lock(c); c->result = result; c->done = 1; call_signal(c); call_unlock(c);
 }
 #if defined(_WIN32)
@@ -181,6 +193,18 @@ FlatFfiCallManager *flat_ffi_call_manager_create(FlatFfiLibraryManager *librarie
     if (pthread_cond_init(&m->cond, NULL) != 0) { pthread_mutex_destroy(&m->mutex); free(m); return NULL; }
 #endif
     m->libraries = libraries; m->next_id = 1; return m;
+}
+
+int flat_ffi_call_manager_set_activity_hooks(FlatFfiCallManager *m,
+        FlatFfiActivityAcquire acquire, FlatFfiActivityRelease release, void *context) {
+    if (!m || (!!acquire != !!release)) return -1;
+    mgr_lock(m);
+    if (m->entries) { mgr_unlock(m); return -1; }
+    m->activity_acquire = acquire;
+    m->activity_release = release;
+    m->activity_context = context;
+    mgr_unlock(m);
+    return 0;
 }
 
 int flat_ffi_call_start(FlatFfiCallManager *m, FlatFfiSymbolHandle symbol,
@@ -234,6 +258,19 @@ int flat_ffi_call_start(FlatFfiCallManager *m, FlatFfiSymbolHandle symbol,
     fs = ffi_prep_cif(&c->cif, FFI_DEFAULT_ABI, (unsigned)argc,
                       ffi_type_for(c->result_type), c->ffi_args);
     if (fs != FFI_OK) { seterr(error, cap, "ffi.call.signature-not-supported-by-platform-abi"); goto fail; }
+    mgr_lock(m);
+    if (m->activity_acquire) {
+        c->activity_release = m->activity_release;
+        c->activity_context = m->activity_context;
+        if (c->activity_release && m->activity_acquire(m->activity_context, &c->activity_id) != 0) {
+            c->activity_release = NULL;
+            c->activity_context = NULL;
+            mgr_unlock(m);
+            seterr(error, cap, "ffi.call.runtime-not-accepting-activity");
+            goto fail;
+        }
+    }
+    mgr_unlock(m);
 #if defined(_WIN32)
     c->thread = CreateThread(NULL, 0, call_worker, c, 0, NULL);
     if (!c->thread) { seterr(error, cap, "ffi.call.thread-create-failed"); goto fail; }
@@ -246,6 +283,9 @@ int flat_ffi_call_start(FlatFfiCallManager *m, FlatFfiSymbolHandle symbol,
 fail:
     if (c) {
         /* A thread is only created after every fallible preparation step. */
+        if (c->activity_release && c->activity_id)
+            c->activity_release(c->activity_context, c->activity_id);
+        c->activity_id = 0;
         call_free(c);
     }
     free(entry); return -1;

@@ -47,6 +47,16 @@ There are four handle kinds:
 - **Signature Handle** — a parsed C ABI signature.
 - **Call Handle** — one asynchronous native invocation and its stored result.
 
+When an FFI call is started from a VM owned by `FlatRuntime`, the call worker
+holds a generic runtime activity lease. The lease is released after the native
+function returns, even if the FlatL program never calls `ffi.wait()`. This keeps
+the runtime alive while native code may still be executing and allows the
+existing scheduler wake-up path to observe completion. During runtime shutdown,
+new calls are rejected; already-started native calls are allowed to finish.
+Arbitrary C functions cannot be safely force-interrupted, so forced shutdown
+must still wait for their activity leases to drain. Standalone VMs that are not
+owned by `FlatRuntime` retain standalone FFI behavior without a runtime lease.
+
 Repeated `ffi.open()` calls for the same canonical library identity while its
 generation is open return distinct public handles backed by that generation.
 Closing one handle does not close the others. When the final public library

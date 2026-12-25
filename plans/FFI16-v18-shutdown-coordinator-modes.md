@@ -83,3 +83,13 @@ instance without making FFI a core dependency. Termux and WASM validation
 pending.
 
 > FFI16-v20 note: participant registration lifetime is explicit. `unregister` is allowed before shutdown or after successful `poll()` completion, never while pending/failed.
+
+## FFI16-v21 follow-up
+
+The runtime/VM ownership bridge is now present: runtime-created VMs receive a
+non-owning owner pointer, and asynchronous FFI calls acquire/release generic
+runtime activity leases. This is the first actual FFI use of the scheduler's
+external-activity mechanism. The FFI manager is not yet a registered shutdown
+coordinator participant; arbitrary native calls cannot be force-interrupted,
+so CANCEL remains blocked until their leases drain. See
+`FFI16-v21-runtime-owned-call-activity-leases.md`.

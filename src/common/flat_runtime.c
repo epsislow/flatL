@@ -4119,6 +4119,7 @@ int flat_runtime_run(FlatRuntime *runtime, const FlatBytecode *bc,
     if (opts) run_opts = *opts;
     else memset(&run_opts, 0, sizeof run_opts);
     run_opts.host_config = &runtime->host;
+    run_opts.runtime_context = runtime;
     rc = flat_vm_run_opts(bc, &run_opts);
 
     runtime_lock(runtime);
@@ -4148,6 +4149,7 @@ static int runtime_task_create_internal(FlatRuntime *runtime, const FlatBytecode
     if (opts) task_opts = *opts;
     else memset(&task_opts, 0, sizeof task_opts);
     task_opts.host_config = &runtime->host;
+    task_opts.runtime_context = runtime;
     task->vm = entry_label ? flat_vm_create_at_label(bc, &task_opts, entry_label)
                            : flat_vm_create(bc, &task_opts);
     if (!task->vm) {

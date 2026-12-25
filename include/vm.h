@@ -7,6 +7,7 @@
 
 struct FlatHostConfig;
 struct FlatMemAllocatorStats;
+struct FlatRuntime;
 
 typedef enum FlatTermination {
     FLAT_TERM_UNKNOWN = 0,
@@ -32,6 +33,7 @@ typedef struct FlatVmOptions {
     int no_jump_limit;  /* ignore jump budget (tests / long runs) */
     const struct FlatHostConfig *host_config; /* optional immutable host snapshot */
     struct FlatMemAllocatorStats *memory_stats; /* optional allocator telemetry; NULL means OFF */
+    struct FlatRuntime *runtime_context; /* non-owning runtime owner for runtime-backed VMs */
 } FlatVmOptions;
 
 /* Opaque, heap-stable VM owner with cooperative instruction-budget stepping. */

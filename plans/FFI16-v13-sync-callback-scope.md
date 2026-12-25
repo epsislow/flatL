@@ -46,3 +46,13 @@ remain independent of libffi (`ffi=0`). A participant request or poll error
 is not successful quiescence and must keep runtime destruction blocked.
 
 > FFI16-v20 note: shutdown participant contexts are caller-owned. A VM-owned FFI runtime must not be registered by borrowing its embedded address unless coordinator completion is guaranteed before VM teardown. See `FFI16-v20-shutdown-participant-registration-lifetime.md`.
+
+## FFI16-v21 follow-up
+
+The runtime/VM ownership bridge is now present: runtime-created VMs receive a
+non-owning owner pointer, and asynchronous FFI calls acquire/release generic
+runtime activity leases. This is the first actual FFI use of the scheduler's
+external-activity mechanism. The FFI manager is not yet a registered shutdown
+coordinator participant; arbitrary native calls cannot be force-interrupted,
+so CANCEL remains blocked until their leases drain. See
+`FFI16-v21-runtime-owned-call-activity-leases.md`.
