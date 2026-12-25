@@ -19,8 +19,8 @@ int flat_ffi_runtime_signature_add(FlatFfiRuntime *runtime, const char *text, ui
                                    char *error, size_t error_capacity);
 const FlatFfiSignature *flat_ffi_runtime_signature_get(FlatFfiRuntime *runtime, uint64_t id);
 int flat_ffi_runtime_signature_close(FlatFfiRuntime *runtime, uint64_t id);
-/* Callback handles are runtime-owned. The caller must ensure native code can
- * no longer enter the returned code pointer before closing its handle. */
+/* Callback handles are runtime-owned. Close drains dispatches already admitted,
+ * but the caller must stop new native entries through the code pointer first. */
 int flat_ffi_runtime_callback_add(FlatFfiRuntime *runtime, uint64_t signature_id,
                                   FlatFfiCallbackDispatch dispatch, void *user,
                                   uint64_t *out_id, char *error, size_t error_capacity);

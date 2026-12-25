@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <pthread.h>
 
 struct FlatFfiCallback {
     ffi_cif cif;
@@ -14,6 +15,10 @@ struct FlatFfiCallback {
     FlatFfiType result_type;
     FlatFfiCallbackDispatch dispatch;
     void *user;
+    pthread_mutex_t lifecycle_mutex;
+    pthread_cond_t lifecycle_idle;
+    size_t active_dispatches;
+    int closing;
 };
 
 static void callback_error(char *error, size_t capacity, const char *message) {
@@ -41,15 +46,35 @@ static ffi_type *callback_ffi_type(FlatFfiType type) {
 
 static void callback_entry(ffi_cif *cif, void *result, void **arguments, void *user_data) {
     FlatFfiCallback *callback = (FlatFfiCallback *)user_data;
+    int dispatch_status = -1;
     (void)cif;
     if (result && callback->result_type != FLAT_FFI_TYPE_VOID)
         memset(result, 0, flat_ffi_type_size(callback->result_type));
-    if (!callback->dispatch || callback->dispatch(callback->user, result, arguments) != 0) {
-        /* Errors are reported through the dispatcher-owned state. Never unwind
-         * through a native C ABI frame. */
-        if (result && callback->result_type != FLAT_FFI_TYPE_VOID)
-            memset(result, 0, flat_ffi_type_size(callback->result_type));
+
+    /* The embedding must stop admitting new native calls before destroy.
+     * This gate drains callbacks that have entered the dispatcher already. */
+    pthread_mutex_lock(&callback->lifecycle_mutex);
+    if (callback->closing) {
+        pthread_mutex_unlock(&callback->lifecycle_mutex);
+        return;
     }
+    callback->active_dispatches++;
+    pthread_mutex_unlock(&callback->lifecycle_mutex);
+
+    if (callback->dispatch)
+        dispatch_status = callback->dispatch(callback->user, result, arguments);
+    if (dispatch_status != 0 && result && callback->result_type != FLAT_FFI_TYPE_VOID) {
+        /* Errors are reported through dispatcher-owned state. Never unwind
+         * through a native C ABI frame. */
+        memset(result, 0, flat_ffi_type_size(callback->result_type));
+    }
+
+    pthread_mutex_lock(&callback->lifecycle_mutex);
+    if (callback->active_dispatches)
+        callback->active_dispatches--;
+    if (callback->active_dispatches == 0)
+        pthread_cond_broadcast(&callback->lifecycle_idle);
+    pthread_mutex_unlock(&callback->lifecycle_mutex);
 }
 
 int flat_ffi_callback_create(const FlatFfiSignature *signature,
@@ -66,6 +91,17 @@ int flat_ffi_callback_create(const FlatFfiSignature *signature,
     callback = (FlatFfiCallback *)calloc(1, sizeof(*callback));
     if (!callback) {
         callback_error(error, error_capacity, "ffi.out-of-memory");
+        return -1;
+    }
+    if (pthread_mutex_init(&callback->lifecycle_mutex, NULL) != 0) {
+        callback_error(error, error_capacity, "ffi.callback.lifecycle-init-failed");
+        free(callback);
+        return -1;
+    }
+    if (pthread_cond_init(&callback->lifecycle_idle, NULL) != 0) {
+        callback_error(error, error_capacity, "ffi.callback.lifecycle-init-failed");
+        pthread_mutex_destroy(&callback->lifecycle_mutex);
+        free(callback);
         return -1;
     }
     callback->argument_count = flat_ffi_signature_arg_count(signature);
@@ -126,7 +162,14 @@ void *flat_ffi_callback_code(FlatFfiCallback *callback) {
 
 void flat_ffi_callback_destroy(FlatFfiCallback *callback) {
     if (!callback) return;
+    pthread_mutex_lock(&callback->lifecycle_mutex);
+    callback->closing = 1;
+    while (callback->active_dispatches != 0)
+        pthread_cond_wait(&callback->lifecycle_idle, &callback->lifecycle_mutex);
+    pthread_mutex_unlock(&callback->lifecycle_mutex);
     if (callback->closure) ffi_closure_free(callback->closure);
     free(callback->argument_types);
+    pthread_cond_destroy(&callback->lifecycle_idle);
+    pthread_mutex_destroy(&callback->lifecycle_mutex);
     free(callback);
 }

@@ -408,3 +408,8 @@ verify every C declaration against the exact library version and target ABI.
 - Build/test commands: `make ffi=1 test-ffi-vm`,
   `make ffi=1 test-ffi-runtime`, `make ffi=1 test-ffi-call`, and
   `make ffi=1 test-ffi-stress`.
+
+
+## Callback close and active dispatches
+
+Callback close waits for dispatches already admitted to finish. The embedding must stop new native calls through the executable pointer before close; the wait does not revoke stale pointers.
