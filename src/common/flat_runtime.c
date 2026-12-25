@@ -3999,6 +3999,14 @@ int flat_runtime_shutdown_request(FlatRuntime *runtime, FlatRuntimeShutdownMode 
         runtime_unlock(runtime);
         return -1;
     }
+    /* CANCEL is terminal with respect to shutdown mode. A later DRAIN request
+     * is an idempotent no-op, not an error and never a downgrade. Keep the
+     * coordinator's stricter mode-transition contract unchanged. */
+    if (runtime->lifecycle == FLAT_RUNTIME_CANCELLING &&
+        mode == FLAT_RUNTIME_SHUTDOWN_DRAIN) {
+        runtime_unlock(runtime);
+        return 0;
+    }
     if (runtime->lifecycle == FLAT_RUNTIME_STOPPED && mode == FLAT_RUNTIME_SHUTDOWN_DRAIN) {
         runtime_unlock(runtime);
         return 0;
