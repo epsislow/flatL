@@ -98,3 +98,7 @@ The test checks that teardown blocks long enough for the delayed fixture to
 finish. Run with `make ffi=1 test-ffi-destroy-active`. The caller must quiesce
 external API entry during manager destruction; concurrent calls into a manager
 being destroyed are outside the contract.
+
+All cases declare `mods = "ffi"` in `case.toml`. The general test runner
+skips them automatically when `flvm --mods` does not include `ffi`; no
+FFI-specific skip code is needed.

@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 8
 desc = "FFI opaque C struct pointer create, inspect and destroy"
 kind = "pipeline"

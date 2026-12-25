@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 7
 desc = "FFI fixed-width integer boundaries and native-width limits"
 kind = "pipeline"

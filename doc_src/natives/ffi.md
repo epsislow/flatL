@@ -234,182 +234,34 @@ ownership and lifetime contract.
 
 ## Synchronous callbacks — planned, not yet available
 
-Synchronous C callbacks are being designed as a separate FFI capability. The
-planned registration form is:
+The initial callback design is intentionally limited to callbacks made by a
+native function executing synchronously on the VM-owning thread. A synchronous
+`ffi.call(symbol, signature, args)` entry point is a prerequisite; it is not
+currently part of the public API. The existing `ffi.start()` runs native code
+on a worker thread, so callbacks originating from that worker will be rejected
+in the initial design rather than blocking on an unavailable VM pump.
+
+The planned registration form is:
 
 ```flat
 callback = ffi.callback("s32(s32, s32)", #onCalculate)
 
 #onCalculate
-    c = math.calc('a + b')
-    ffi.setReturn(c)
-    log.write('Callback continues running')
-    d = math.calc('c * 2')
-    ffi.setReturn(d)
+  c = math.calc('a + b')
+  ffi.setReturn(c)
+  log.write("Callback continues running")
+  d = math.calc('c * 2')
+  ffi.setReturn(d)
 ```
 
-`ffi.setReturn(value)` will set or replace the callback's pending result; it
-will not terminate the handler. The handler continues until its block completes
-normally, and the last value supplied to `ffi.setReturn()` is then converted
-according to the callback's declared C return type. It may be called any number
-of times. If the handler completes without calling it, the callback returns
-the zero value for that C type: `0` for integer/boolean results, `0.0` for
-floating-point results, and `NULL` for pointer results. A `void` callback has
-no result value. `ffi.setReturn()` will be valid only inside a synchronous FFI
-callback handler.
+`ffi.setReturn(value)` sets or replaces the pending callback result; it does not
+terminate the handler. The last value set is converted using the callback's C
+return type when the handler completes. If the handler completes without
+calling `ffi.setReturn()`, the callback returns the type's zero value (integer
+or boolean `0`, floating-point `0.0`, pointer-like `NULL`; `void` has no
+result). Calling `ffi.setReturn()` outside a synchronous FFI callback handler
+is invalid.
 
-These semantics are part of the implementation plan; callback registration,
-VM dispatch, and callback-aware wait handling are not implemented yet. Do not
-use this example as an available API until a later release documents it as
-implemented.
-
-## Starting and waiting for calls
-
-### `ffi.start(sym, signature, args)`
-
-Prepares and starts a native call on a worker thread, returning a Call Handle.
-`args` must be a FlatL LIST whose length and values match the signature exactly.
-Argument count, type, numeric range, and ABI support are checked before the
-worker is created.
-
-```flat
-sym = ffi.symbol(lib, "example_add")
-sig = ffi.signature("s32(s32, s32)")
-call = ffi.start(sym, sig, [19, 23])
-```
-
-A native call runs outside the FlatL scheduler's ability to forcibly interrupt
-its native stack. Do not assume that task cancellation stops a function that is
-already executing inside a foreign library.
-
-### `ffi.wait(call)`
-
-Waits until the native function returns and returns the stored result. Calling
-`ffi.wait()` more than once is supported and returns the same result. Result
-mapping is:
-
-- `void` → FlatL NULL;
-- `b` → BOOL;
-- integer types → whole NUMBER;
-- `f32` / `f64` → NUMBER;
-- `ptr`, `str`, `cstr` → numeric pointer address.
-
-The call remains allocated until `ffi.close(call)` is called. Waiting does not
-replace explicit close.
-
-### `ffi.close(call)`
-
-Closes a Call Handle. If the function is still running, close waits for it to
-finish, joins the worker, and releases call-owned memory and its symbol/library
-pin. It does not terminate the native function.
-
-## Releasing handles
-
-Use the matching close function for each handle kind:
-
-| Function | Handle released |
-|---|---|
-| `ffi.close(call)` | Call Handle; waits for a running call to finish |
-| `ffi.closeSymbol(sym)` | Symbol Handle |
-| `ffi.closeLibrary(lib)` | Public Library Handle |
-| `ffi.closeSignature(sig)` | Signature Handle |
-
-Closing a Signature Handle after `ffi.start()` does not invalidate the call:
-the call owns its prepared ABI frame. Closing a Symbol Handle or Library
-Handle after `ffi.start()` likewise does not unload code while the call is
-active.
-
-Close resources in a predictable order after use:
-
-```flat
-ffi.close(call)
-ffi.closeSignature(sig)
-ffi.closeSymbol(sym)
-ffi.closeLibrary(lib)
-```
-
-If a call has already completed, it still needs `ffi.close()` to release its
-Call Handle. Invalid, stale, or already-closed handles produce an FFI error;
-closing a handle twice is not a no-op.
-
-## Complete example
-
-This example assumes a C shared library exports:
-
-```c
-int32_t example_add(int32_t left, int32_t right);
-```
-
-FlatL program:
-
-```flat
-use native env
-use native ffi
-
-#main
-  env.get("EXAMPLE_LIBRARY") -> libraryPath
-  lib = ffi.open(libraryPath)
-  sym = ffi.symbol(lib, "example_add")
-  sig = ffi.signature("s32(s32, s32)")
-
-  call = ffi.start(sym, sig, [19, 23])
-  result = ffi.wait(call)
-  io.outln(result) -- 42
-
-  ffi.close(call)
-  ffi.closeSignature(sig)
-  ffi.closeSymbol(sym)
-  ffi.closeLibrary(lib)
-  OK
-```
-
-The library path is supplied through the environment so the same FlatL source
-can use the platform-specific fixture name/path without hardcoding `.so`,
-`.dll`, or `.dylib`.
-
-## Errors and diagnostics
-
-FFI reports errors through the normal native error/PANIC path. Examples include
-invalid argument counts or types, invalid/stale handles, unsupported signature
-ABIs, failed library loads, missing symbols, unsupported export-enumeration
-platforms, and oversized export lists. Error details use the `ffi.*` namespace;
-exact loader text may include a platform-specific message.
-
-Useful discovery-specific errors include:
-
-- `ffi.symbol-not-found` — exact name absent from the ELF export snapshot;
-- `ffi.exports.unsupported-platform` — export enumeration is not implemented
-  for the current object format/platform;
-- `ffi.exports.too-many-symbols` — the FlatL collection capacity would be
-  exceeded.
-
-## Safety notes and limitations
-
-FFI crosses the process trust boundary. A wrong signature, invalid pointer,
-incorrect ownership assumption, or buggy native function can corrupt memory,
-crash the VM, or compromise the process. Use only libraries you trust and
-verify every C declaration against the exact library version and target ABI.
-
-- FFI does not parse C headers, infer signatures, or validate C prototypes.
-- In-process native functions cannot be safely force-terminated in general;
-  `ffi.close(call)` waits for completion.
-- No automatic pointer/string-result ownership or freeing is provided.
-- Callbacks are not yet available; see “Synchronous callbacks — planned, not yet available”. Variadic calls, struct-by-value, unions, and bitfield ABI support are also not provided.
-- Export enumeration is ELF-only on Linux/Android; it is not PE/Mach-O support.
-- FFI is not linked into the WASM/FlEditor runtime.
-
-## Related implementation and tests
-
-- Architecture and lifecycle plans: `plans/FFI1_LIBRARY_MANAGER.md` through
-  `plans/FFI14_ELF_SYMBOL_DISCOVERY.md`.
-- VM integration tests: `test/cases/mod_ffi/`.
-- Standalone library manager, signature, runtime, call, and stress tests:
-  `test/ffi/`.
-- Build/test commands: `make ffi=1 test-ffi-vm`,
-  `make ffi=1 test-ffi-runtime`, `make ffi=1 test-ffi-call`, and
-  `make ffi=1 test-ffi-stress`.
-
-
-## Callback close and active dispatches
-
-Callback close waits for dispatches already admitted to finish. The embedding must stop new native calls through the executable pointer before close; the wait does not revoke stale pointers.
+Struct-by-value support, recursive callback entry, and callbacks from
+`ffi.start()` workers are outside the initial scope. `ffi.callbackWithTask()`
+is a separate future feature and will use the task event/subscriber machinery.

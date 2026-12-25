@@ -40,8 +40,6 @@ typedef enum FlatTaskEventWaitKind {
 typedef enum FlatTaskNativeContinuationKind {
     FLAT_TASK_NATIVE_CONTINUATION_NONE = 0,
     FLAT_TASK_NATIVE_CONTINUATION_SYNC_ONCE = 1,
-    /* Synchronous FFI callback; token identifies one pending invocation. */
-    FLAT_TASK_NATIVE_CONTINUATION_FFI_CALLBACK = 2
 } FlatTaskNativeContinuationKind;
 
 typedef struct FlatTaskDblmResizeSnapshot {
@@ -232,11 +230,6 @@ typedef struct FlatTaskNativeBridge {
     int (*sync_oc_create)(void *user, uint64_t task_id, uint64_t *out_once_id);
     int (*sync_oc_enter)(void *user, uint64_t task_id, uint64_t once_id);
     int (*sync_oc_complete)(void *user, uint64_t task_id, uint64_t once_id);
-    /* FFI callback continuation completion/failure hooks. The VM calls exactly
-     * one terminal hook for a claimed callback request. */
-    int (*ffi_callback_complete)(void *user, uint64_t task_id, uint64_t request_token);
-    int (*ffi_callback_fail)(void *user, uint64_t task_id, uint64_t request_token,
-                             const char *reason);
     int (*sync_oc_close)(void *user, uint64_t task_id, uint64_t once_id);
     /* Atomic values are signed 64-bit integers. All operations are linearized
      * under the runtime scheduler mutex (sequentially consistent order). */

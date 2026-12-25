@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 6
 desc = "FFI VM native-width signed and unsigned integer ABI types"
 kind = "pipeline"

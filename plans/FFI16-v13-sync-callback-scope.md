@@ -1,0 +1,19 @@
+# FFI16-v13 — Simplify synchronous callback scope
+
+## Decision
+
+The initial synchronous callback implementation will use direct same-thread execution only, and only after the native invocation boundary is proven safe for VM re-entry.
+
+A synchronous `ffi.call()` entry point is a prerequisite. `ffi.start()` remains worker-thread execution; callback attempts from that path are rejected deterministically.
+
+## Excluded
+
+No FFI callback request registry, request tokens, scheduler wakeups, callback-specific VM continuations, condition-variable rendezvous, or pump loop in the initial synchronous path. Recursive callback entry is rejected initially. `callbackWithTask()` remains a separate future feature.
+
+## Return semantics
+
+`ffi.setReturn(value)` sets/replaces the pending typed result without ending the handler. The last value wins. Natural handler completion without a setReturn returns the C type's zero value: integer/boolean 0, float 0.0, pointer NULL, and no value for void.
+
+## Implementation status
+
+This is a scope and cleanup decision, not a public callback implementation. The next step is a source audit of the native call boundary and VM re-entry safety. Do not expose `ffi.callback()` until that audit supports a safe implementation.

@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 9
 desc = "FFI ELF exported symbol discovery, metadata and filtering"
 kind = "pipeline"

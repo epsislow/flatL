@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 4
 desc = "FFI VM ptr argument and call pin survives public symbol/library close"
 kind = "pipeline"

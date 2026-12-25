@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 5
 desc = "FFI call remains valid after signature and public library handles close"
 kind = "pipeline"

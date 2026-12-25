@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 1
 desc = "FFI native call through VM and repeatable wait"
 kind = "pipeline"

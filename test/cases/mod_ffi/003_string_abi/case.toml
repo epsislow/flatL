@@ -1,4 +1,5 @@
 suite = "mod_ffi"
+mods = "ffi"
 id = 3
 desc = "FFI VM str pointer plus explicit length and NUL-terminated cstr"
 kind = "pipeline"
