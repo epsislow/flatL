@@ -41,6 +41,7 @@ static FlatVm *flat_vm_create_internal(const FlatBytecode *bc, const FlatVmOptio
         vm->options.max_jumps = opts->max_jumps;
         vm->options.no_jump_limit = opts->no_jump_limit;
         vm->options.memory_stats = opts->memory_stats;
+        vm->options.runtime_context = opts->runtime_context;
     }
     if (opts && opts->host_config) {
         if (flat_env_context_clone(&vm->host.env, &opts->host_config->env) != 0) {
