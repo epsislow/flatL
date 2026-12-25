@@ -167,6 +167,16 @@ use native list
 The metadata `address` is diagnostic information, not a safe dereferenceable
 FlatL pointer. Use `ffi.symbol()` to obtain a callable Symbol Handle.
 
+
+### Native call manager teardown
+
+The FFI call manager drains native workers and any `ffi.wait()` / result-query
+operations that already acquired a call reference before releasing its call
+records. The embedding must stop new FFI API entry and exclude concurrent
+`ffi.start()` / `ffi.close()` while destroying the manager. Runtime-owned FFI
+calls also retain their generic runtime activity leases until the native
+function returns; shutdown does not interrupt arbitrary C functions.
+
 ## C ABI signatures
 
 ### `ffi.signature(text)`

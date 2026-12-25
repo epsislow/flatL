@@ -3713,6 +3713,16 @@ test-ffi-call:
 	$(error test-ffi-call requires make ffi=1)
 endif
 
+# FFI16-v25: manager destruction drains already-entered wait operations.
+.PHONY: test-ffi-call-manager-destroy
+ifeq ($(ffi),1)
+test-ffi-call-manager-destroy:
+	sh test/ffi/run_call_manager_destroy.sh
+else
+test-ffi-call-manager-destroy:
+	$(error test-ffi-call-manager-destroy requires make ffi=1)
+endif
+
 # FFI15-v4: waiters racing call-handle close while the native worker is active.
 .PHONY: test-ffi-call-races
 ifeq ($(ffi),1)

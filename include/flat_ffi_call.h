@@ -35,8 +35,10 @@ FlatFfiCallManager *flat_ffi_call_manager_create(FlatFfiLibraryManager *librarie
    starts and released by that worker only after the native function returns. */
 int flat_ffi_call_manager_set_activity_hooks(FlatFfiCallManager *manager,
         FlatFfiActivityAcquire acquire, FlatFfiActivityRelease release, void *context);
-/* Waits for active workers and releases remaining public calls. The caller must
-   prevent concurrent API entry while the manager is being destroyed. */
+/* Stops publishing remaining handles, drains already-entered wait/result
+   operations, waits for active workers, and releases remaining calls. The
+   caller must prevent new API entry and concurrent start/close while destroying
+   the manager. Operations that already acquired a call reference are drained. */
 void flat_ffi_call_manager_destroy(FlatFfiCallManager *manager);
 
 /* Starts one asynchronous native call. Arguments are copied into call-owned

@@ -341,8 +341,19 @@ int flat_ffi_call_close(FlatFfiCallManager *m, FlatFfiCallHandle id, char *error
     call_free(c); return 0;
 }
 void flat_ffi_call_manager_destroy(FlatFfiCallManager *m) {
-    FlatFfiCallEntry *e, *next; if (!m) return;
-    mgr_lock(m); e = m->entries; m->entries = NULL; mgr_unlock(m);
+    FlatFfiCallEntry *e, *next;
+    if (!m) return;
+    /* Detach public handles first, then drain operations that already looked
+       them up.  A waiter owns a call reference until it has copied its result
+       and no longer needs either the call or manager mutex. */
+    mgr_lock(m);
+    e = m->entries;
+    m->entries = NULL;
+    for (next = e; next; next = next->next) {
+        while (next->call->references != 0)
+            mgr_cond_wait(m);
+    }
+    mgr_unlock(m);
     while (e) {
         next = e->next;
         call_lock(e->call); while (!e->call->done) call_wait_cond(e->call); call_unlock(e->call);
