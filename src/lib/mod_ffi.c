@@ -1,7 +1,6 @@
 #include "flat_native.h"
 #include "flat_native_util.h"
 #include "flat_ffi_runtime.h"
-#include "flat_runtime_event.h"
 #include "flat_number.h"
 #include "flat_value.h"
 #include <math.h>
@@ -209,13 +208,21 @@ int flat_native_ffi_callback_code(FlatNativeCtx *c) {
     return ffi_ok(c);
 }
 
+int flat_native_ffi_retire_callback(FlatNativeCtx *c) {
+    FlatFfiRuntime *r;
+    uint64_t callback_id;
+    if (get_runtime(c, &r) != 0) return -1;
+    if (ffi_callback_handle_arg(c, &callback_id, "ffi.retireCallback.args") != 0) return -1;
+    if (flat_ffi_runtime_callback_retire(r, callback_id) != 0)
+        return ffi_fail(c, "ffi.retireCallback.unknown-handle");
+    return ffi_ok(c);
+}
+
 int flat_native_ffi_close_callback(FlatNativeCtx *c) {
     FlatFfiRuntime *r;
     uint64_t callback_id;
     if (get_runtime(c, &r) != 0) return -1;
     if (ffi_callback_handle_arg(c, &callback_id, "ffi.closeCallback.args") != 0) return -1;
-    if (r->owner_runtime)
-        (void)flat_runtime_event_cancel_matching(r->owner_runtime, callback_id, "ffi", NULL);
     if (flat_ffi_runtime_callback_close(r, callback_id) != 0)
         return ffi_fail(c, "ffi.closeCallback.unknown-handle");
     return ffi_ok(c);

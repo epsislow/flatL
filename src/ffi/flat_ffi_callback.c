@@ -160,13 +160,22 @@ void *flat_ffi_callback_code(FlatFfiCallback *callback) {
     return callback ? callback->code : NULL;
 }
 
-void flat_ffi_callback_destroy(FlatFfiCallback *callback) {
-    if (!callback) return;
+int flat_ffi_callback_retire(FlatFfiCallback *callback) {
+    if (!callback) return -1;
     pthread_mutex_lock(&callback->lifecycle_mutex);
     callback->closing = 1;
     while (callback->active_dispatches != 0)
         pthread_cond_wait(&callback->lifecycle_idle, &callback->lifecycle_mutex);
     pthread_mutex_unlock(&callback->lifecycle_mutex);
+    return 0;
+}
+
+void flat_ffi_callback_destroy(FlatFfiCallback *callback) {
+    if (!callback) return;
+    /* The embedding must first stop/join every producer that can still call
+       callback->code. Retire alone is safe while producers remain active;
+       destroy is the final reclamation step after producer quiescence. */
+    (void)flat_ffi_callback_retire(callback);
     if (callback->closure) ffi_closure_free(callback->closure);
     free(callback->argument_types);
     pthread_cond_destroy(&callback->lifecycle_idle);

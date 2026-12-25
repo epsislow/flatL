@@ -78,8 +78,9 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_FFI_CALLBACK_WITH_TASK) return flat_native_ffi_callback_with_task(ctx);
     if (id == FLAT_NATIVE_FFI_CALLBACK_CODE) return flat_native_ffi_callback_code(ctx);
     if (id == FLAT_NATIVE_FFI_CLOSE_CALLBACK) return flat_native_ffi_close_callback(ctx);
+    if (id == FLAT_NATIVE_FFI_RETIRE_CALLBACK) return flat_native_ffi_retire_callback(ctx);
 #else
-    if (id >= FLAT_NATIVE_FFI_OPEN && id <= FLAT_NATIVE_FFI_CLOSE_CALLBACK) {
+    if (id >= FLAT_NATIVE_FFI_OPEN && id <= FLAT_NATIVE_FFI_RETIRE_CALLBACK) {
         if (ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
         snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "ffi.disabled");
         return -1;

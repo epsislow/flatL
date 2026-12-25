@@ -312,13 +312,32 @@ the native producer does not access VM variables, bytecode, or scheduler-owned
 pools. `task.spawnFor` dispatches the handler on the VM scheduler, with the
 argument list as its first parameter, followed by any bound arguments.
 
+## Callback lifecycle hardening (FFI16-v31)
+
 `ffi.callbackCode(callback)` returns the native function pointer encoded as an
-unsigned integer suitable for a `ptr` argument. `ffi.closeCallback(callback)`
-cancels matching `ffi` subscriptions and destroys the closure after dispatches
-already inside the trampoline have drained. The embedding must first stop the C
-library from starting new calls through that function pointer; using a pointer
-after close is invalid. The callback is fire-and-forget and always returns
-`void`; synchronous result-producing callbacks remain a separate API concern.
+unsigned integer suitable for a `ptr` argument. For a producer that may still
+be calling the pointer while it is being shut down, use the two-phase lifecycle:
+
+```flat
+ffi.retireCallback(callback)
+ffi.closeCallback(callback)
+```
+
+Between these calls, unregister the callback with the C library, stop its
+producer, and join it. Registering a callback against an owner runtime also
+holds an external-activity lease, independently of any `ffi.start()` worker. This keeps the runtime alive
+when native code retains the callback pointer and invokes it after the original
+call returns. Retirement cancels matching `ffi` subscriptions, prevents new
+dispatches, waits for dispatches already admitted, and releases that activity
+lease. The executable trampoline remains allocated and becomes a safe no-op,
+so the native producer may continue calling the pointer while it is being
+stopped. `ffi.callbackCode(callback)` remains valid between retirement and
+final close. Only call `ffi.closeCallback` after
+the C library can no longer start or continue calls through the pointer; close
+then destroys the closure. Direct `ffi.closeCallback` remains supported when
+the producer has already been stopped and joined. Using a pointer after final
+close is invalid. The callback is fire-and-forget and always returns `void`;
+synchronous result-producing callbacks remain a separate API concern.
 
 Callback argument mapping: integer and floating-point scalar types become FlatL
 numbers, `bool` becomes a boolean, `ptr` becomes an unsigned pointer-sized

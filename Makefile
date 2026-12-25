@@ -3647,7 +3647,7 @@ test-ffi-library-manager:
 test-ffi-signature:
 	sh test/ffi/run_signature.sh
 
-# FFI9/v30: runtime error handling and independent signature-handle lifecycle.
+# FFI9/v31: runtime errors, callback retirement, and independent signature-handle lifecycle.
 # The runtime adapter now contains the task-callback dispatcher, which uses
 # FlatValue pools and the Runtime Event Broker.  Link the shared VM/runtime
 # objects so those real implementations are present; a standalone FFI-only
@@ -3760,7 +3760,7 @@ test-ffi-call:
 	$(error test-ffi-call requires make ffi=1)
 endif
 
-# FFI16-v27: owner-runtime activity lease integration across DRAIN/CANCEL.
+# FFI16-v31: call and retained-callback activity leases across DRAIN/CANCEL.
 FFI_ACTIVITY_FIXTURE_PATH = $(BINDIR)/flat_ffi_activity_fixture$(suffix $(FFI_TEST_LIBRARY_NAME))
 .PHONY: test-ffi-runtime-activity
 ifeq ($(ffi),1)

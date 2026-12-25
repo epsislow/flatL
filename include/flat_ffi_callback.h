@@ -19,6 +19,11 @@ int flat_ffi_callback_create(const FlatFfiSignature *signature,
                              FlatFfiCallbackDispatch dispatch, void *user,
                              FlatFfiCallback **out, char *error, size_t error_capacity);
 void *flat_ffi_callback_code(FlatFfiCallback *callback);
+/* Close callback admission and wait for dispatches already admitted. The
+   executable trampoline remains allocated and becomes a safe no-op until the
+   native producer is stopped and flat_ffi_callback_destroy() is called. */
+int flat_ffi_callback_retire(FlatFfiCallback *callback);
+/* Final reclamation; the embedding must have stopped/joined all producers. */
 void flat_ffi_callback_destroy(FlatFfiCallback *callback);
 
 #ifdef __cplusplus

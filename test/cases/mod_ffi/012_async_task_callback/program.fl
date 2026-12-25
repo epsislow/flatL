@@ -16,6 +16,7 @@ use native task
   task.waitForStarted(sub, 'task.sub', 1, 5000)
   task.waitForCompleted(sub, 'task.sub', 1, 5000)
   task.stopFor(sub)
+  ffi.retireCallback(callback)
   ffi.closeCallback(callback)
   ffi.close(callid)
   ffi.closeSignature(callSig)

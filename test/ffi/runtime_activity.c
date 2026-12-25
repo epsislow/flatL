@@ -5,6 +5,16 @@
 #include <stdio.h>
 #include <string.h>
 
+static int count_callback(void *user, void *result, void **arguments) {
+    int *calls = (int *)user;
+    (void)result;
+    (void)arguments;
+    (*calls)++;
+    return 0;
+}
+
+typedef void (*VoidIntCallback)(int);
+
 static void run_mode(const char *fixture, FlatRuntimeShutdownMode mode,
                      FlatRuntimeShutdownStatus expected_status) {
     FlatRuntime *runtime;
@@ -12,8 +22,11 @@ static void run_mode(const char *fixture, FlatRuntimeShutdownMode mode,
     FlatFfiLibraryHandle library = 0;
     FlatFfiSymbolHandle symbol = 0;
     FlatFfiCallHandle call = 0, rejected_call = 0;
-    uint64_t signature_id = 0;
-    const FlatFfiSignature *signature;
+    uint64_t signature_id = 0, callback_signature_id = 0, callback_id = 0;
+    uint64_t rejected_callback_id = 0;
+    const FlatFfiSignature *signature, *callback_signature;
+    VoidIntCallback callback_code;
+    int callback_calls = 0;
     FlatFfiValue argument, result;
     char error[256] = {0};
 
@@ -25,6 +38,18 @@ static void run_mode(const char *fixture, FlatRuntimeShutdownMode mode,
                                           error, sizeof(error)) == 0);
     signature = flat_ffi_runtime_signature_get(&ffi, signature_id);
     assert(signature != NULL);
+    assert(flat_ffi_runtime_signature_add(&ffi, "void(s32)", &callback_signature_id,
+                                          error, sizeof(error)) == 0);
+    callback_signature = flat_ffi_runtime_signature_get(&ffi, callback_signature_id);
+    assert(callback_signature != NULL);
+    assert(flat_ffi_runtime_callback_add(&ffi, callback_signature_id,
+                                         count_callback, &callback_calls, &callback_id,
+                                         error, sizeof(error)) == 0);
+    callback_code = (VoidIntCallback)flat_ffi_runtime_callback_code(&ffi, callback_id);
+    assert(callback_code != NULL);
+    /* A callback registration pins its owner runtime independently of any
+       ffi.start() worker, because native code may retain the pointer. */
+    assert(flat_runtime_activity_pending(runtime) == 1);
     assert(flat_ffi_library_open(ffi.libraries, fixture, &library,
                                  error, sizeof(error)) == 0);
     assert(flat_ffi_symbol_open(ffi.libraries, library,
@@ -34,12 +59,18 @@ static void run_mode(const char *fixture, FlatRuntimeShutdownMode mode,
     argument.s32 = 250;
     assert(flat_ffi_call_start(ffi.calls, symbol, signature, &argument, 1,
                                &call, error, sizeof(error)) == 0);
-    assert(flat_runtime_activity_pending(runtime) == 1);
+    assert(flat_runtime_activity_pending(runtime) == 2);
     assert(flat_runtime_shutdown_request(runtime, mode) == 0);
     assert(flat_runtime_shutdown_status(runtime) == expected_status);
+    assert(flat_ffi_runtime_callback_add(&ffi, callback_signature_id,
+                                         count_callback, &callback_calls,
+                                         &rejected_callback_id,
+                                         error, sizeof(error)) != 0);
+    assert(rejected_callback_id == 0);
 
-    /* Admission is closed in both shutdown modes. Existing native work remains
-       valid and keeps the owner runtime alive until its worker releases its lease. */
+    /* Admission is closed in both shutdown modes. Existing native work and
+       the retained callback keep the owner runtime alive until their leases
+       are released. */
     assert(flat_ffi_call_start(ffi.calls, symbol, signature, &argument, 1,
                                &rejected_call, error, sizeof(error)) != 0);
     assert(rejected_call == 0);
@@ -47,8 +78,20 @@ static void run_mode(const char *fixture, FlatRuntimeShutdownMode mode,
 
     assert(flat_ffi_call_wait(ffi.calls, call, &result, error, sizeof(error)) == 0);
     assert(result.s32 == 73);
+    /* The call worker has completed, but the retained callback pointer still
+       owns one activity lease until explicit retirement. */
+    assert(flat_runtime_activity_pending(runtime) == 1);
+    /* The original native call has returned, but the callback remains valid
+       and keeps the owner runtime alive until it is explicitly retired. */
+    callback_code(19);
+    assert(callback_calls == 1);
+    assert(flat_ffi_runtime_callback_retire(&ffi, callback_id) == 0);
     assert(flat_runtime_activity_pending(runtime) == 0);
+    callback_code(23); /* retired trampoline is still a safe no-op */
+    assert(callback_calls == 1);
+    assert(flat_ffi_runtime_callback_close(&ffi, callback_id) == 0);
     assert(flat_ffi_call_close(ffi.calls, call, error, sizeof(error)) == 0);
+    assert(flat_ffi_runtime_signature_close(&ffi, callback_signature_id) == 0);
     assert(flat_ffi_runtime_signature_close(&ffi, signature_id) == 0);
     assert(flat_ffi_symbol_close(ffi.libraries, symbol, error, sizeof(error)) == 0);
     assert(flat_ffi_library_close(ffi.libraries, library, error, sizeof(error)) == 0);

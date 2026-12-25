@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <errno.h>
+#include <stdatomic.h>
 
 static int callback_add(void *user, void *result, void **arguments) {
     int *calls = (int *)user;
@@ -19,11 +20,11 @@ typedef struct BlockingCallbackState {
     pthread_cond_t cond;
     int entered;
     int release_dispatch;
-    int close_started;
-    int close_done;
+    int retire_started;
+    int retire_done;
     FlatFfiRuntime *runtime;
     uint64_t callback_id;
-    int close_status;
+    int retire_status;
 } BlockingCallbackState;
 
 static int callback_blocking_add(void *user, void *result, void **arguments) {
@@ -47,23 +48,93 @@ static void *callback_worker(void *user) {
     return NULL;
 }
 
-static void *callback_close_worker(void *user) {
+static void *callback_retire_worker(void *user) {
     BlockingCallbackState *state = (BlockingCallbackState *)user;
     pthread_mutex_lock(&state->mutex);
-    state->close_started = 1;
+    state->retire_started = 1;
     pthread_cond_broadcast(&state->cond);
     pthread_mutex_unlock(&state->mutex);
-    state->close_status = flat_ffi_runtime_callback_close(state->runtime,
-                                                           state->callback_id);
+    state->retire_status = flat_ffi_runtime_callback_retire(state->runtime,
+                                                            state->callback_id);
     pthread_mutex_lock(&state->mutex);
-    state->close_done = 1;
+    state->retire_done = 1;
     pthread_cond_broadcast(&state->cond);
     pthread_mutex_unlock(&state->mutex);
     return NULL;
 }
 
-static void test_callback_close_waits_for_active_dispatch(FlatFfiRuntime *runtime,
-                                                           uint64_t signature_id) {
+
+typedef int (*RetireCallbackFn)(int, int);
+typedef struct RetireWorkerState {
+    RetireCallbackFn callback;
+    atomic_int stop;
+    atomic_int dispatches;
+} RetireWorkerState;
+
+static int callback_count_dispatch(void *user, void *result, void **arguments) {
+    RetireWorkerState *state = (RetireWorkerState *)user;
+    int a = *(int *)arguments[0];
+    int b = *(int *)arguments[1];
+    atomic_fetch_add_explicit(&state->dispatches, 1, memory_order_relaxed);
+    *(int *)result = a + b;
+    return 0;
+}
+
+static void *retire_callback_worker(void *user) {
+    RetireWorkerState *state = (RetireWorkerState *)user;
+    const struct timespec pause = {0, 100000L};
+    while (!atomic_load_explicit(&state->stop, memory_order_relaxed)) {
+        (void)state->callback(7, 11);
+        nanosleep(&pause, NULL);
+    }
+    return NULL;
+}
+
+static void test_callback_retire_keeps_trampoline_safe(FlatFfiRuntime *runtime,
+                                                        uint64_t signature_id) {
+    RetireWorkerState state;
+    pthread_t producer;
+    uint64_t callback_id = 0;
+    char error[128] = {0};
+    void *code;
+    int before, after, spins = 0;
+    const struct timespec startup_pause = {0, 100000L};
+    const struct timespec pause = {0, 20000000L};
+    memset(&state, 0, sizeof(state));
+    atomic_init(&state.stop, 0);
+    atomic_init(&state.dispatches, 0);
+    assert(flat_ffi_runtime_callback_add(runtime, signature_id,
+                                         callback_count_dispatch, &state,
+                                         &callback_id, error, sizeof(error)) == 0);
+    code = flat_ffi_runtime_callback_code(runtime, callback_id);
+    assert(code != NULL);
+    state.callback = (RetireCallbackFn)code;
+    assert(pthread_create(&producer, NULL, retire_callback_worker, &state) == 0);
+
+    /* Ensure the producer has entered the trampoline before retirement. */
+    while (atomic_load_explicit(&state.dispatches, memory_order_relaxed) < 10 && spins++ < 10000)
+        nanosleep(&startup_pause, NULL);
+    assert(atomic_load_explicit(&state.dispatches, memory_order_relaxed) >= 10);
+    assert(flat_ffi_runtime_callback_retire(runtime, callback_id) == 0);
+    assert(flat_ffi_runtime_callback_retire(runtime, callback_id) == 0);
+    before = atomic_load_explicit(&state.dispatches, memory_order_relaxed);
+
+    /* The producer deliberately continues calling the same code pointer.
+     * Retire must leave an executable no-op trampoline until it is stopped. */
+    assert(state.callback(3, 4) == 0);
+    nanosleep(&pause, NULL);
+    after = atomic_load_explicit(&state.dispatches, memory_order_relaxed);
+    assert(after == before);
+    assert(flat_ffi_runtime_callback_code(runtime, callback_id) == code);
+
+    atomic_store_explicit(&state.stop, 1, memory_order_relaxed);
+    assert(pthread_join(producer, NULL) == 0);
+    assert(flat_ffi_runtime_callback_close(runtime, callback_id) == 0);
+    assert(flat_ffi_runtime_callback_code(runtime, callback_id) == NULL);
+}
+
+static void test_callback_retire_waits_for_active_dispatch(FlatFfiRuntime *runtime,
+                                                            uint64_t signature_id) {
     BlockingCallbackState state;
     pthread_t caller, closer;
     uint64_t callback_id = 0;
@@ -89,9 +160,9 @@ static void test_callback_close_waits_for_active_dispatch(FlatFfiRuntime *runtim
         pthread_cond_wait(&state.cond, &state.mutex);
     pthread_mutex_unlock(&state.mutex);
 
-    assert(pthread_create(&closer, NULL, callback_close_worker, &state) == 0);
+    assert(pthread_create(&closer, NULL, callback_retire_worker, &state) == 0);
     pthread_mutex_lock(&state.mutex);
-    while (!state.close_started)
+    while (!state.retire_started)
         pthread_cond_wait(&state.cond, &state.mutex);
     clock_gettime(CLOCK_REALTIME, &deadline);
     deadline.tv_nsec += 100 * 1000 * 1000;
@@ -99,18 +170,21 @@ static void test_callback_close_waits_for_active_dispatch(FlatFfiRuntime *runtim
         deadline.tv_sec++;
         deadline.tv_nsec -= 1000 * 1000 * 1000;
     }
-    while (!state.close_done && wait_status == 0)
+    while (!state.retire_done && wait_status == 0)
         wait_status = pthread_cond_timedwait(&state.cond, &state.mutex, &deadline);
     assert(wait_status == ETIMEDOUT);
-    assert(!state.close_done);
+    assert(!state.retire_done);
     state.release_dispatch = 1;
     pthread_cond_broadcast(&state.cond);
     pthread_mutex_unlock(&state.mutex);
 
     assert(pthread_join(caller, NULL) == 0);
     assert(pthread_join(closer, NULL) == 0);
-    assert(state.close_status == 0);
-    assert(state.close_done);
+    assert(state.retire_status == 0);
+    assert(state.retire_done);
+    assert(flat_ffi_runtime_callback_code(runtime, callback_id) != NULL);
+    assert(fn(3, 4) == 0);
+    assert(flat_ffi_runtime_callback_close(runtime, callback_id) == 0);
     assert(flat_ffi_runtime_callback_code(runtime, callback_id) == NULL);
     pthread_cond_destroy(&state.cond);
     pthread_mutex_destroy(&state.mutex);
@@ -165,7 +239,8 @@ int main(void) {
     assert(flat_ffi_runtime_signature_get(&runtime, sig1) == NULL);
     assert(flat_ffi_runtime_signature_close(&runtime, sig1) != 0);
     assert(flat_ffi_runtime_signature_get(&runtime, sig2) != NULL);
-    test_callback_close_waits_for_active_dispatch(&runtime, sig2);
+    test_callback_retire_waits_for_active_dispatch(&runtime, sig2);
+    test_callback_retire_keeps_trampoline_safe(&runtime, sig2);
     assert(flat_ffi_runtime_callback_close(&runtime, callback_id) == 0);
     assert(flat_ffi_runtime_callback_close(&runtime, callback_id) != 0);
     assert(flat_ffi_runtime_callback_code(&runtime, callback_id) == NULL);

@@ -7,7 +7,15 @@
 #include <string.h>
 
 struct FlatFfiSignatureEntry { uint64_t id; FlatFfiSignature *signature; struct FlatFfiSignatureEntry *next; };
-struct FlatFfiCallbackEntry { uint64_t id; FlatFfiCallback *callback; void *owned_user; struct FlatFfiCallbackEntry *next; };
+struct FlatFfiCallbackEntry {
+    uint64_t id;
+    FlatFfiCallback *callback;
+    void *owned_user;
+    FlatRuntime *activity_runtime;
+    uint64_t activity_id;
+    int activity_active;
+    struct FlatFfiCallbackEntry *next;
+};
 
 typedef struct FlatFfiTaskCallbackContext {
     FlatRuntime *runtime;
@@ -128,17 +136,36 @@ int flat_ffi_runtime_init_for_runtime(FlatFfiRuntime *r, struct FlatRuntime *own
 int flat_ffi_runtime_init(FlatFfiRuntime *r) {
     return flat_ffi_runtime_init_for_runtime(r, NULL);
 }
+
+static int ffi_callback_release_activity(FlatFfiCallbackEntry *entry) {
+    int rc;
+    if (!entry || !entry->activity_active) return 0;
+    rc = flat_runtime_activity_release(entry->activity_runtime, entry->activity_id);
+    if (rc == 0) {
+        entry->activity_active = 0;
+        entry->activity_id = 0;
+        entry->activity_runtime = NULL;
+    }
+    return rc;
+}
+
 void flat_ffi_runtime_destroy(FlatFfiRuntime *r) {
     FlatFfiSignatureEntry *e, *n;
     FlatFfiCallbackEntry *c, *cn;
     if (!r) return;
-    /* Native workers may still enter callback trampolines. Join every worker
-       before retiring callback closures; destroying callbacks first would
-       leave a live C function with a freed executable trampoline. */
+    /* Join managed native workers before retiring callback closures. External
+       producers retaining callback pointers must already be quiesced by the
+       embedding before runtime destruction; retirement alone keeps a no-op
+       trampoline safe, but final closure reclamation requires producer join. */
     if (r->calls) flat_ffi_call_manager_destroy(r->calls);
     r->calls = NULL;
-    for (c = r->callbacks; c; c = cn) { cn=c->next; flat_ffi_callback_destroy(c->callback);
-        ffi_task_callback_context_destroy(c->owned_user); free(c); }
+    for (c = r->callbacks; c; c = cn) {
+        cn = c->next;
+        (void)flat_ffi_runtime_callback_retire(r, c->id);
+        flat_ffi_callback_destroy(c->callback);
+        ffi_task_callback_context_destroy(c->owned_user);
+        free(c);
+    }
     r->callbacks = NULL;
     for (e = r->signatures; e; e = n) { n=e->next; flat_ffi_signature_destroy(e->signature); free(e); }
     if (r->libraries) flat_ffi_library_manager_destroy(r->libraries);
@@ -167,10 +194,27 @@ int flat_ffi_runtime_callback_add(FlatFfiRuntime *r, uint64_t signature_id,
     }
     entry = (FlatFfiCallbackEntry *)calloc(1, sizeof(*entry));
     if (!entry) { if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.out-of-memory"); return -1; }
-    if (flat_ffi_callback_create(signature, dispatch, user, &entry->callback, error, error_capacity) != 0) { free(entry); return -1; }
+    /* A registered callback is an outstanding external activity: native code
+       may retain its pointer and invoke it after the ffi.start() worker exits. */
+    if (r->owner_runtime) {
+        if (flat_runtime_activity_acquire(r->owner_runtime, &entry->activity_id) != 0) {
+            if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.callback.runtime-not-accepting-activity");
+            free(entry);
+            return -1;
+        }
+        entry->activity_runtime = r->owner_runtime;
+        entry->activity_active = 1;
+    }
+    if (flat_ffi_callback_create(signature, dispatch, user, &entry->callback, error, error_capacity) != 0) {
+        (void)ffi_callback_release_activity(entry);
+        free(entry);
+        return -1;
+    }
     entry->id = r->next_callback++;
     if (!entry->id || entry->id > UINT64_C(9007199254740991)) {
-        flat_ffi_callback_destroy(entry->callback); free(entry);
+        flat_ffi_callback_destroy(entry->callback);
+        (void)ffi_callback_release_activity(entry);
+        free(entry);
         if (error && error_capacity) snprintf(error, error_capacity, "%s", "ffi.callback.handle-exhausted");
         return -1;
     }
@@ -184,11 +228,26 @@ void *flat_ffi_runtime_callback_code(FlatFfiRuntime *r, uint64_t id) {
         if (entry->id == id) return flat_ffi_callback_code(entry->callback);
     return NULL;
 }
+int flat_ffi_runtime_callback_retire(FlatFfiRuntime *r, uint64_t id) {
+    FlatFfiCallbackEntry *entry;
+    if (!r || !id) return -1;
+    for (entry = r->callbacks; entry; entry = entry->next) {
+        if (entry->id == id) {
+            if (flat_ffi_callback_retire(entry->callback) != 0) return -1;
+            if (r->owner_runtime)
+                (void)flat_runtime_event_cancel_matching(r->owner_runtime, id, "ffi", NULL);
+            return ffi_callback_release_activity(entry);
+        }
+    }
+    return -1;
+}
+
 int flat_ffi_runtime_callback_close(FlatFfiRuntime *r, uint64_t id) {
     FlatFfiCallbackEntry **p, *entry;
     if (!r || !id) return -1;
     for (p = &r->callbacks; (entry = *p) != NULL; p = &entry->next) {
         if (entry->id == id) {
+            if (flat_ffi_runtime_callback_retire(r, id) != 0) return -1;
             *p = entry->next;
             flat_ffi_callback_destroy(entry->callback);
             ffi_task_callback_context_destroy(entry->owned_user);
