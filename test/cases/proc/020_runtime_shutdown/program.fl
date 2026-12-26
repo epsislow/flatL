@@ -3,8 +3,9 @@ use native proc
 #main
   p = proc.create()
   proc.setExecutable(p, 'sh')
-  proc.setArgs(p, ['-c', 'trap \'printf graceful > "$PROC_TEST_MARKER"; exit 23\' TERM; while :; do :; done'])
+  proc.setArgs(p, ['-c', 'trap \'printf graceful > "$PROC_TEST_MARKER"; exit 23\' TERM; : > "$PROC_TEST_READY"; while :; do :; done'])
   proc.setEnv(p, 'PROC_TEST_MARKER', 'proc-shutdown.marker')
+  proc.setEnv(p, 'PROC_TEST_READY', 'proc-shutdown.ready')
   proc.run(p)
   io.outln(proc.pid(p))
   OK

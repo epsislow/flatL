@@ -16,6 +16,8 @@ typedef struct ShutdownRequest {
     FlatRuntime *runtime;
     FlatTaskId root;
     FlatRuntimeShutdownMode mode;
+    const char *ready_a;
+    const char *ready_b;
     int rc;
 } ShutdownRequest;
 
@@ -34,6 +36,19 @@ static void *request_shutdown(void *arg) {
         pause_ms();
     if (flat_runtime_task_state(request->runtime, request->root) != FLAT_TASK_COMPLETED) {
         request->rc = -1;
+        return NULL;
+    }
+
+    /* execve() completion does not mean the child has installed its TERM
+     * handler. Wait for an explicit readiness marker written after trap. */
+    for (i = 0; i < WAIT_LIMIT; ++i) {
+        if (access(request->ready_a, F_OK) == 0 &&
+            (!request->ready_b || access(request->ready_b, F_OK) == 0))
+            break;
+        pause_ms();
+    }
+    if (i == WAIT_LIMIT) {
+        request->rc = -2;
         return NULL;
     }
     request->rc = flat_runtime_shutdown_request(request->runtime, request->mode);
@@ -70,6 +85,7 @@ static int capture_end(Capture *c, char *out, size_t cap) {
 
 static int run_case(const FlatBytecode *bc, FlatRuntimeShutdownMode mode,
                     const char *marker_a, const char *marker_b,
+                    const char *ready_a, const char *ready_b,
                     int expect_graceful_marker) {
     FlatRuntime *runtime = NULL;
     FlatTaskId root = 0;
@@ -87,6 +103,8 @@ static int run_case(const FlatBytecode *bc, FlatRuntimeShutdownMode mode,
     capture.saved = -1;
     unlink(marker_a);
     if (marker_b) unlink(marker_b);
+    unlink(ready_a);
+    if (ready_b) unlink(ready_b);
 
     runtime = flat_runtime_create(NULL);
     if (!runtime || flat_runtime_task_create(runtime, bc, NULL, &root) != 0 ||
@@ -96,6 +114,8 @@ static int run_case(const FlatBytecode *bc, FlatRuntimeShutdownMode mode,
     request.runtime = runtime;
     request.root = root;
     request.mode = mode;
+    request.ready_a = ready_a;
+    request.ready_b = ready_b;
     if (pthread_create(&shutdown_thread, NULL, request_shutdown, &request) != 0) goto done;
     shutdown_thread_started = 1;
     if (flat_runtime_schedule(runtime, 256, 0, &turns) != 0 || turns == 0 ||
@@ -158,6 +178,8 @@ done:
     }
     unlink(marker_a);
     if (marker_b) unlink(marker_b);
+    unlink(ready_a);
+    if (ready_b) unlink(ready_b);
     return rc;
 }
 
@@ -170,13 +192,17 @@ int main(int argc, char **argv) {
         flat_fb_load_file(argv[2], &group_bc) != 0) return 2;
 
     rc = run_case(&individual_bc, FLAT_RUNTIME_SHUTDOWN_DRAIN,
-                  "proc-shutdown.marker", NULL, 1);
+                  "proc-shutdown.marker", NULL,
+                  "proc-shutdown.ready", NULL, 1);
     if (!rc) rc = run_case(&individual_bc, FLAT_RUNTIME_SHUTDOWN_CANCEL,
-                           "proc-shutdown.marker", NULL, 0);
+                           "proc-shutdown.marker", NULL,
+                           "proc-shutdown.ready", NULL, 0);
     if (!rc) rc = run_case(&group_bc, FLAT_RUNTIME_SHUTDOWN_DRAIN,
-                           "proc-group-a.marker", "proc-group-b.marker", 1);
+                           "proc-group-a.marker", "proc-group-b.marker",
+                           "proc-group-a.ready", "proc-group-b.ready", 1);
     if (!rc) rc = run_case(&group_bc, FLAT_RUNTIME_SHUTDOWN_CANCEL,
-                           "proc-group-a.marker", "proc-group-b.marker", 0);
+                           "proc-group-a.marker", "proc-group-b.marker",
+                           "proc-group-a.ready", "proc-group-b.ready", 0);
 
     flat_fb_free(&group_bc);
     flat_fb_free(&individual_bc);
