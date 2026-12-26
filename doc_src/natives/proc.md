@@ -60,6 +60,9 @@ use native proc
 | `proc.waitPipe(pg)` | Pipe-group ID | BOOL | Blocks until every member that successfully started has terminated. Repeated calls are safe. |
 | `proc.pipeExitCode(pg)` | Pipe-group ID | LIST of NUMBER or NULL | Returns one entry per member, in pipeline order. Entries are `null` until that member has terminated, and remain `null` for members that never started. |
 | `proc.closePipe(pg)` | Pipe-group ID | BOOL | Releases the group and detaches its members. Fails while any member is starting/running or while a group wait is active; does not terminate processes or close their individual stream descriptors. |
+| `proc.read(processId, stream, maxBytes)` | ID, `stdout` or `stderr`, positive integer byte limit | STRING or NULL | Performs a blocking read and returns up to `maxBytes` raw bytes. Returns `null` at EOF. |
+| `proc.write(processId, data)` | ID, STRING byte buffer | NUMBER | Writes the entire byte buffer to the process stdin pipe and returns its byte length. |
+| `proc.closeStream(processId, stream)` | ID, `stdin`, `stdout`, or `stderr` | BOOL | Closes the parent-side stream descriptor. Closing stdin sends EOF to the child after buffered data is written. |
 
 All three streams default to `inherit`. Setters replace configuration and return
 `true` on success. Unknown IDs, malformed arguments, invalid stream modes, and
@@ -114,8 +117,24 @@ to be configured or launched individually afterward. Closing a group never
 kills a process and does not close the process-level stdin/stdout/stderr
 descriptors; those remain owned by their process IDs.
 
-The `pipe` mode creates and retains the parent-side stream descriptor. The
-separate stream read/write API is introduced in a later stage.
+The `pipe` mode creates and retains the parent-side stream descriptor. `read()`
+accepts only `stdout` and `stderr`; it blocks until at least one byte is
+available or EOF is reached. The returned STRING is a byte buffer: its length
+is authoritative, embedded NUL bytes are preserved, and no UTF-8 conversion is
+performed. `maxBytes` must be between 1 and 16 MiB.
+
+`write()` sends the complete STRING byte buffer to stdin and returns its byte
+length. It blocks as needed and reports a broken pipe as a native error rather
+than allowing SIGPIPE to terminate the FlatL process. Operations on the same
+stream are serialized, so concurrent writes do not interleave. `closeStream()`
+explicitly closes a parent-side endpoint; in particular, closing stdin is how
+the caller sends EOF to a child that reads until end-of-input. Closing a stream
+waits for any in-flight operation on that endpoint to finish. A stream
+belonging to an internal pipe-group edge is not exposed as a parent-side
+endpoint. Streams are not closed automatically by `wait()`; callers should
+close them when finished. When a child writes to both stdout and stderr, callers
+should drain both streams concurrently (or redirect one) to avoid the child
+blocking on a full pipe.
 
 ## Build and tests
 

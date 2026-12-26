@@ -669,6 +669,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "waitPipe", "proc.waitPipe(pipeGroupId)"),
     META_SIG("proc", "pipeExitCode", "proc.pipeExitCode(pipeGroupId)"),
     META_SIG("proc", "closePipe", "proc.closePipe(pipeGroupId)"),
+    META_SIG("proc", "read", "proc.read(processId, stream, maxBytes)"),
+    META_SIG("proc", "write", "proc.write(processId, data)"),
+    META_SIG("proc", "closeStream", "proc.closeStream(processId, stream)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

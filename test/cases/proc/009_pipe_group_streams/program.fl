@@ -1,0 +1,24 @@
+use native proc
+
+#main
+  a = proc.create()
+  b = proc.create()
+  proc.setExecutable(a, 'cat')
+  proc.setStdin(a, 'pipe')
+  proc.setExecutable(b, 'tr')
+  proc.setArgs(b, ['a-z', 'A-Z'])
+  proc.setStdout(b, 'pipe')
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  proc.write(a, 'pipeline-stream') == 15
+  proc.closeStream(a, 'stdin')
+  data = proc.read(b, 'stdout', 4096)
+  data == 'PIPELINE-STREAM'
+  eof = proc.read(b, 'stdout', 4096)
+  eof == null
+  proc.waitPipe(pg)
+  proc.closeStream(b, 'stdout')
+  proc.pipeExitCode(pg) == [0, 0]
+  proc.closePipe(pg)
+  io.outln('proc-pipe-group-streams-ok')
+  OK

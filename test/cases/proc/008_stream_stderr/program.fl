@@ -1,0 +1,19 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'printf output; printf problem >&2'])
+  proc.setStdout(p, 'pipe')
+  proc.setStderr(p, 'pipe')
+  proc.run(p)
+  out = proc.read(p, 'stdout', 4096)
+  err = proc.read(p, 'stderr', 4096)
+  out == 'output'
+  err == 'problem'
+  proc.wait(p)
+  proc.closeStream(p, 'stdout')
+  proc.closeStream(p, 'stderr')
+  proc.exitCode(p) == 0
+  io.outln('proc-stream-stderr-ok')
+  OK

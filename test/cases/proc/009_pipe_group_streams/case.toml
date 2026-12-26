@@ -1,0 +1,10 @@
+suite = "proc"
+id = 9
+desc = "read and write parent-side streams at pipeline boundaries"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc-pipe-group-streams-ok"

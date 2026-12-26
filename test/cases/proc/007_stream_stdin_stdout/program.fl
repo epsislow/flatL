@@ -1,0 +1,20 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'cat')
+  proc.setStdin(p, 'pipe')
+  proc.setStdout(p, 'pipe')
+  proc.run(p)
+  payload = 'stream-roundtrip'
+  proc.write(p, payload) == 16
+  proc.closeStream(p, 'stdin')
+  data = proc.read(p, 'stdout', 4096)
+  data == payload
+  eof = proc.read(p, 'stdout', 4096)
+  eof == null
+  proc.closeStream(p, 'stdout')
+  proc.wait(p)
+  proc.exitCode(p) == 0
+  io.outln('proc-stream-stdin-stdout-ok')
+  OK

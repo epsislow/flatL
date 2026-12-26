@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -41,6 +42,8 @@ typedef struct ProcConfig {
     int exit_valid;
     int exit_code;
     int stream_fd[3]; /* parent side: stdin write, stdout/stderr read */
+    unsigned int stream_users[3];
+    int stream_closing[3];
     uint64_t pipe_group_id;
     struct ProcConfig *next;
 } ProcConfig;
@@ -1220,6 +1223,191 @@ int flat_native_proc_close_pipe(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+
+static int proc_stream_index(const FlatValue *v, const FlatStringPool *pool, int allow_stdin) {
+    if (flat_value_str_equal_cstr(v, pool, "stdin", 5)) return allow_stdin ? 0 : -1;
+    if (flat_value_str_equal_cstr(v, pool, "stdout", 6)) return 1;
+    if (flat_value_str_equal_cstr(v, pool, "stderr", 6)) return 2;
+    return -1;
+}
+
+static int proc_value_bytes(FlatNativeCtx *ctx, const FlatValue *v,
+                            const uint8_t **bytes, size_t *len) {
+    if (!ctx || !v || !bytes || !len) return -1;
+    if (v->tag == VAL_STR_INLINE) {
+        *bytes = (const uint8_t *)v->u.ins.bytes;
+        *len = v->u.ins.len;
+        return 0;
+    }
+    if (v->tag == VAL_STR_REF) {
+        *bytes = flat_pool_read(ctx->pool, v->u.ref_id, len);
+        return *bytes ? 0 : -1;
+    }
+    return -1;
+}
+
+static int proc_stream_acquire(FlatNativeCtx *ctx, uint64_t id, int stream, int *fd) {
+    ProcRegistry *r;
+    ProcConfig *p;
+    pthread_mutex_lock(&proc_registry_lock);
+    r = proc_registry_get(ctx, 0);
+    p = proc_find(r, id);
+    if (!p) { pthread_mutex_unlock(&proc_registry_lock); return -1; }
+    while (p->stream_users[stream] && !p->stream_closing[stream]) {
+        pthread_cond_wait(&proc_registry_cond, &proc_registry_lock);
+        r = proc_registry_get(ctx, 0);
+        p = proc_find(r, id);
+        if (!p) { pthread_mutex_unlock(&proc_registry_lock); return -1; }
+    }
+    if (!p->has_run || p->stream_fd[stream] < 0 || p->stream_closing[stream]) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return -1;
+    }
+    /* Serialize operations per stream so concurrent writers cannot interleave. */
+    p->stream_users[stream] = 1;
+    *fd = p->stream_fd[stream];
+    pthread_mutex_unlock(&proc_registry_lock);
+    return 0;
+}
+
+static void proc_stream_release(FlatNativeCtx *ctx, uint64_t id, int stream) {
+    ProcConfig *p;
+    pthread_mutex_lock(&proc_registry_lock);
+    p = proc_find(proc_registry_get(ctx, 0), id);
+    if (p && p->stream_users[stream]) p->stream_users[stream]--;
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+}
+
+static int proc_stream_result_string(FlatNativeCtx *ctx, const uint8_t *data, size_t len) {
+    uint32_t ref;
+    if (len <= FLAT_INLINE_STR_MAX)
+        return flat_value_set_str_inline(ctx->out, (const char *)data, len);
+    if (flat_pool_alloc_copy(ctx->pool, data, len, &ref) != 0) return -1;
+    return flat_value_set_str_ref(ctx->out, ref);
+}
+
+int flat_native_proc_read(FlatNativeCtx *ctx) {
+    uint64_t id;
+    FlatValue v[3];
+    int n = 0, stream, fd, rc;
+    double max_num;
+    size_t cap;
+    uint8_t *buf;
+    ssize_t got;
+    char raw[FGIR_MAX_LINE];
+    if (!ctx || !ctx->inner) return proc_fail(ctx, "proc.read.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (proc_parse_values(ctx, raw, v, 3, &n) != 0 || n != 3 ||
+        proc_value_id(&v[0], &id) != 0 ||
+        (stream = proc_stream_index(&v[1], ctx->pool, 0)) < 1 ||
+        v[2].tag != VAL_NUMBER) {
+        if (n) proc_release_values(ctx, v, n);
+        return proc_fail(ctx, "proc.read.args");
+    }
+    max_num = flat_number_as_f64(&v[2]);
+    proc_release_values(ctx, v, n);
+    if (!(max_num >= 1.0) || max_num > (double)FLAT_POOL_MAX_CHUNK ||
+        max_num != (double)(size_t)max_num) return proc_fail(ctx, "proc.read.max-bytes");
+    cap = (size_t)max_num;
+    if (proc_stream_acquire(ctx, id, stream, &fd) != 0)
+        return proc_fail(ctx, "proc.stream.not-open");
+    buf = (uint8_t *)malloc(cap);
+    if (!buf) { proc_stream_release(ctx, id, stream); return proc_fail(ctx, "proc.memory"); }
+    do { got = read(fd, buf, cap); } while (got < 0 && errno == EINTR);
+    if (got < 0) rc = -1;
+    else if (got == 0) rc = flat_value_set_null(ctx->out);
+    else rc = proc_stream_result_string(ctx, buf, (size_t)got);
+    free(buf);
+    proc_stream_release(ctx, id, stream);
+    if (rc != 0) return proc_fail(ctx, "proc.read.failed");
+    proc_ok(ctx);
+    return 0;
+}
+
+static int proc_write_no_sigpipe(int fd, const uint8_t *data, size_t len, int *error_out) {
+    sigset_t set, old, pending;
+    struct timespec zero = {0, 0};
+    int had_pending = 0, result = 0, saved_error = 0, mask_error;
+    size_t off = 0;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    mask_error = pthread_sigmask(SIG_BLOCK, &set, &old);
+    if (mask_error != 0) { if (error_out) *error_out = mask_error; return -1; }
+    if (sigpending(&pending) == 0) had_pending = sigismember(&pending, SIGPIPE);
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n > 0) off += (size_t)n;
+        else if (n < 0 && errno == EINTR) continue;
+        else { result = -1; saved_error = errno; break; }
+    }
+    if (result != 0 && saved_error == EPIPE && !had_pending)
+        (void)sigtimedwait(&set, NULL, &zero);
+    (void)pthread_sigmask(SIG_SETMASK, &old, NULL);
+    if (error_out) *error_out = saved_error;
+    return result;
+}
+
+int flat_native_proc_write(FlatNativeCtx *ctx) {
+    uint64_t id;
+    FlatValue v[2];
+    int n = 0, fd, rc, write_error = 0;
+    const uint8_t *data;
+    size_t len;
+    char raw[FGIR_MAX_LINE];
+    if (!ctx || !ctx->inner) return proc_fail(ctx, "proc.write.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (proc_parse_values(ctx, raw, v, 2, &n) != 0 || n != 2 ||
+        proc_value_id(&v[0], &id) != 0 || proc_value_bytes(ctx, &v[1], &data, &len) != 0) {
+        if (n) proc_release_values(ctx, v, n);
+        return proc_fail(ctx, "proc.write.args");
+    }
+    if (proc_stream_acquire(ctx, id, 0, &fd) != 0) {
+        proc_release_values(ctx, v, n);
+        return proc_fail(ctx, "proc.stream.not-open");
+    }
+    rc = proc_write_no_sigpipe(fd, data, len, &write_error);
+    proc_stream_release(ctx, id, 0);
+    proc_release_values(ctx, v, n);
+    if (rc != 0) return proc_fail(ctx, write_error == EPIPE ? "proc.write.broken-pipe" : "proc.write.failed");
+    proc_ok(ctx);
+    return flat_value_set_number(ctx->out, (double)len);
+}
+
+int flat_native_proc_close_stream(FlatNativeCtx *ctx) {
+    uint64_t id;
+    FlatValue v[2];
+    int n = 0, stream, fd;
+    ProcConfig *p;
+    char raw[FGIR_MAX_LINE];
+    if (!ctx || !ctx->inner) return proc_fail(ctx, "proc.closeStream.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (proc_parse_values(ctx, raw, v, 2, &n) != 0 || n != 2 ||
+        proc_value_id(&v[0], &id) != 0 ||
+        (stream = proc_stream_index(&v[1], ctx->pool, 1)) < 0) {
+        if (n) proc_release_values(ctx, v, n);
+        return proc_fail(ctx, "proc.closeStream.args");
+    }
+    proc_release_values(ctx, v, n);
+    pthread_mutex_lock(&proc_registry_lock);
+    p = proc_find(proc_registry_get(ctx, 0), id);
+    if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.process.unknown"); }
+    if (p->stream_fd[stream] < 0 || p->stream_closing[stream]) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.stream.not-open");
+    }
+    p->stream_closing[stream] = 1;
+    while (p->stream_users[stream] != 0)
+        pthread_cond_wait(&proc_registry_cond, &proc_registry_lock);
+    fd = p->stream_fd[stream];
+    p->stream_fd[stream] = -1;
+    p->stream_closing[stream] = 0;
+    pthread_mutex_unlock(&proc_registry_lock);
+    if (close(fd) != 0) return proc_fail(ctx, "proc.closeStream.failed");
+    proc_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 #else
 void flat_native_proc_owner_destroy(void *owner) { (void)owner; }
 int flat_native_proc_create(FlatNativeCtx *ctx) { (void)ctx; return -1; }
@@ -1245,4 +1433,7 @@ int flat_native_proc_run_pipe(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_wait_pipe(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_pipe_exit_code(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_close_pipe(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_read(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_write(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_close_stream(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 #endif
