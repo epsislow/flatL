@@ -396,3 +396,25 @@ remain deferred to later UIB1 stages.
   automatic host-loop polling, and EOF lifecycle policy remain future work.
 - Add FlatL API coverage for the empty-FIFO `null` result; retain the PTY/Event
   Broker integration coverage for the poll/decode/publish path.
+
+
+### UIB1-v12 — first-class input subscriptions
+
+- Add `uibash.on(termId, 'key', #handler, ...)` as a convenience wrapper over
+  the existing runtime `spawn_for` bridge and Event Broker.
+- Force SERIAL dispatch, one active handler, and a one-event queue so the
+  coalesced readiness edge is not expanded into one task per key.
+- Bind the terminal ID as the first handler argument after the Event Broker's
+  readiness payload; additional arguments are copied using the task bridge's
+  normal bound-argument semantics.
+- Add `uibash.off(subscriptionId)` using the existing graceful stop semantics.
+- Associate subscriptions with their terminal session. `destroyTerm()` marks
+  the session closing, cancels its subscriptions, waits for already-dispatched
+  handlers using the existing `event_wait` retry/yield continuation, and only
+  then destroys the session.
+- Add FlatL integration coverage for registration, explicit unsubscribe, and
+  automatic cancellation during session destruction.
+- Limitation: only the `'key'` event is exposed; host-driven polling remains
+  required and no persistent parked consumer is introduced. An input handler
+  must not synchronously destroy its own session because destruction waits for
+  that subscription's active handlers to settle.

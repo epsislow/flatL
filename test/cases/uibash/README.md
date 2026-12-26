@@ -114,5 +114,32 @@ existing `task.spawnForMode(..., 'serial', ...)` API. SERIAL dispatch guarantees
 that only one handler for that subscription runs at a time. The handler drains
 keys with `nextKey()` and acknowledges with `inputFinish()`; if acknowledgement
 returns true, it drains again before returning. This is serialized event-handler
-execution, not a permanently parked task. A later UIBASH stage may add a
-first-class `uibash.on()` wrapper.
+execution, not a permanently parked task. UIB1-v12 adds the first-class `uibash.on()` wrapper documented below.
+
+
+## First-class input subscriptions (UIB1-v12)
+
+- `uibash.on(termId, 'key', #handler, ...)` registers a handler for the
+  session's coalesced `uibash/input` readiness event and returns a subscription
+  ID. The subscription uses SERIAL dispatch with one active handler and a
+  one-event queue. The event payload is a readiness marker; the terminal ID is
+  bound as the first handler argument, followed by any supplied arguments.
+  The handler drains keys with `uibash.nextKey(termId)` and acknowledges with
+  `uibash.inputFinish(termId)` until it returns false.
+- `uibash.off(subscriptionId)` stops the subscription and removes its session
+  association. Already-running handlers are allowed to finish, following the
+  existing `task.stopFor()` semantics.
+- `uibash.destroyTerm(termId)` marks the session as closing, cancels all
+  subscriptions associated with it using the existing task bridge, waits for
+  already-dispatched handlers through the existing `event_wait` continuation,
+  and only then destroys the session. The native call yields and retries while
+  handlers are still active. No separate event dispatcher or scheduler is added.
+- `uibash.on()` currently supports the `'key'` event only. Automatic terminal
+  polling and a permanently parked consumer remain outside this iteration.
+  A handler should not destroy its own terminal session: `destroyTerm()` waits
+  for the subscription's handlers to settle, so self-destruction from that
+  handler would be a wait-on-self condition. Stop/remove the subscription and
+  let an owning application task destroy the session after the handler returns.
+
+Test #13 covers registration, explicit unsubscribe, and automatic subscription
+cancellation when a terminal session is destroyed.

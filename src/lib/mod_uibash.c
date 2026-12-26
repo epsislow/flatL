@@ -7,6 +7,8 @@
 #include "flat_uibash_event.h"
 #include "flat_uibash_input.h"
 #include "flat_number.h"
+#include "flat_task_native.h"
+#include <stdlib.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -52,6 +54,141 @@ static int uibash_prepare(FlatNativeCtx *ctx, FlatRuntime **out_runtime,
     *out_runtime = runtime;
     *out_core = core;
     return 0;
+}
+
+
+static int uibash_split_args(char *buf, char **parts, int max_parts, int *out_count) {
+    int count = 0, depth = 0;
+    char quote = 0, *p, *start = buf;
+    if (!buf || !parts || max_parts <= 0 || !out_count) return -1;
+    for (p = buf; *p; ++p) {
+        if (quote) {
+            if (*p == quote && (p == buf || p[-1] != '\\')) quote = 0;
+            continue;
+        }
+        if (*p == '\'' || *p == '"') quote = *p;
+        else if (*p == '(' || *p == '[' || *p == '{') depth++;
+        else if ((*p == ')' || *p == ']' || *p == '}') && depth > 0) depth--;
+        else if (*p == ',' && depth == 0) {
+            *p = '\0';
+            if (count >= max_parts) return -1;
+            parts[count++] = flat_native_trim(start);
+            start = p + 1;
+        }
+    }
+    if (quote || depth != 0 || count >= max_parts) return -1;
+    if (*flat_native_trim(start) || count) parts[count++] = flat_native_trim(start);
+    *out_count = count;
+    return 0;
+}
+
+static int uibash_parse_event(FlatNativeCtx *ctx, const char *expr,
+                              char *out, size_t out_size) {
+    FlatValue value;
+    int rc;
+    memset(&value, 0, sizeof value);
+    if (flat_native_parse_rhs(ctx, expr, &value) != 0) return -1;
+    rc = flat_value_get_cstr(&value, ctx->pool, out, out_size);
+    flat_native_parse_rhs_release(ctx, &value);
+    return rc;
+}
+
+int flat_native_uibash_on(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[FGIR_MAX_PARAMS + 4];
+    char event_name[24], handler[FGIR_MAX_LABEL];
+    FlatValue values[FGIR_MAX_PARAMS];
+    FlatEventSubscriptionOptions options;
+    uint32_t term_id;
+    uint64_t subscription_id = 0;
+    int count = 0, arg_count, parsed = 0, i, rc;
+    memset(values, 0, sizeof values);
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->task_bridge || !ctx->task_bridge->spawn_for || !ctx->bc || !ctx->pool ||
+        !ctx->coll || !ctx->file_tbl || !ctx->inner) return uibash_fail(ctx, "uibash.on.context");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, FGIR_MAX_PARAMS + 4, &count) != 0 ||
+        count < 3 || count > FGIR_MAX_PARAMS + 3 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_event(ctx, parts[1], event_name, sizeof event_name) != 0 ||
+        strcmp(event_name, "key") != 0 || strlen(parts[2]) >= sizeof handler) {
+        return uibash_fail(ctx, "uibash.on.args");
+    }
+    snprintf(handler, sizeof handler, "%s", parts[2]);
+    if (handler[0] != '#' || !handler[1] || strpbrk(handler, " \t\r\n"))
+        return uibash_fail(ctx, "uibash.on.handler");
+    /* The event payload is a readiness marker. The terminal ID is bound as
+     * the first user argument so one handler can drain this session's FIFO. */
+    if (flat_native_parse_rhs(ctx, parts[0], &values[0]) != 0)
+        return uibash_fail(ctx, "uibash.on.term");
+    parsed = 1;
+    arg_count = count - 3;
+    if (arg_count + 1 >= FGIR_MAX_PARAMS) {
+        flat_native_parse_rhs_release(ctx, &values[0]);
+        return uibash_fail(ctx, "uibash.on.args");
+    }
+    for (i = 0; i < arg_count; ++i) {
+        if (flat_native_parse_rhs(ctx, parts[i + 3], &values[i + 1]) != 0) {
+            int j; for (j = 0; j < parsed; ++j) flat_native_parse_rhs_release(ctx, &values[j]);
+            return uibash_fail(ctx, "uibash.on.value");
+        }
+        parsed++;
+    }
+    options.mode = FLAT_EVENT_DISPATCH_SERIAL;
+    options.max_active = 1;
+    options.queue_capacity = 1;
+    options.overflow = FLAT_EVENT_OVERFLOW_ERROR;
+    rc = ctx->task_bridge->spawn_for(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                     ctx->bc, term_id, "uibash", "input", handler,
+                                     values, (size_t)(arg_count + 1), ctx->coll, ctx->pool,
+                                     ctx->file_tbl, &options, &subscription_id);
+    for (i = 0; i < parsed; ++i) flat_native_parse_rhs_release(ctx, &values[i]);
+    if (rc != 0 || !subscription_id) return uibash_fail(ctx, "uibash.on.subscribe");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_term_subscription_add(core, term_id, subscription_id);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc != 0) {
+        if (ctx->task_bridge->cancel_for)
+            (void)ctx->task_bridge->cancel_for(ctx->task_bridge->user,
+                                               ctx->task_bridge->task_id, subscription_id);
+        return uibash_fail(ctx, "uibash.on.session-closing");
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)subscription_id);
+}
+
+int flat_native_uibash_off(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint64_t subscription_id;
+    int rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->task_bridge || !ctx->task_bridge->stop_for || !ctx->inner)
+        return uibash_fail(ctx, "uibash.off.args");
+    {
+        FlatValue value;
+        double number;
+        memset(&value, 0, sizeof value);
+        if (flat_native_parse_rhs(ctx, ctx->inner, &value) != 0 || value.tag != VAL_NUMBER) {
+            flat_native_parse_rhs_release(ctx, &value);
+            return uibash_fail(ctx, "uibash.off.args");
+        }
+        number = flat_number_as_f64(&value);
+        flat_native_parse_rhs_release(ctx, &value);
+        if (!(number >= 1.0) || number > 9007199254740991.0 || number != (double)(uint64_t)number)
+            return uibash_fail(ctx, "uibash.off.id");
+        subscription_id = (uint64_t)number;
+    }
+    rc = ctx->task_bridge->stop_for(ctx->task_bridge->user, ctx->task_bridge->task_id,
+                                    subscription_id);
+    if (rc != 0) return uibash_fail(ctx, "uibash.off.subscription");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_term_subscription_remove(core, subscription_id);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc != 0) return uibash_fail(ctx, "uibash.off.ownership");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
 }
 
 int flat_native_uibash_create_term(FlatNativeCtx *ctx) {
@@ -105,14 +242,61 @@ int flat_native_uibash_destroy_term(FlatNativeCtx *ctx) {
         return uibash_fail(ctx, "uibash.destroyTerm.args");
     }
 
-    flat_runtime_scheduler_lock(runtime);
-    rc = flat_uibash_terminal_release(core, term_id);
-    if (rc < 0) {
+    {
+        uint64_t *subscriptions = NULL;
+        size_t subscription_count = 0, i;
+        int close_state;
+        flat_runtime_scheduler_lock(runtime);
+        if (!flat_uibash_term_exists(core, term_id)) {
+            flat_runtime_scheduler_unlock(runtime);
+            *ctx->io_status = FLAT_IO_OK;
+            return flat_value_set_bool(ctx->out, 0);
+        }
+        rc = flat_uibash_terminal_release(core, term_id);
+        close_state = rc < 0 ? -1 : flat_uibash_term_subscription_begin_close(
+            core, term_id, &subscriptions, &subscription_count);
         flat_runtime_scheduler_unlock(runtime);
-        return uibash_fail(ctx, "uibash.destroyTerm.terminal_restore");
+        if (close_state < 0) {
+            free(subscriptions);
+            return uibash_fail(ctx, "uibash.destroyTerm.terminal_restore");
+        }
+        if (subscription_count && (!ctx->task_bridge || !ctx->task_bridge->cancel_for ||
+                                   !ctx->task_bridge->event_wait)) {
+            free(subscriptions);
+            return uibash_fail(ctx, "uibash.destroyTerm.task-bridge");
+        }
+        if (close_state == 0) {
+            for (i = 0; i < subscription_count; ++i) {
+                if (ctx->task_bridge->cancel_for(ctx->task_bridge->user,
+                                                 ctx->task_bridge->task_id,
+                                                 subscriptions[i]) != 0) {
+                    free(subscriptions);
+                    return uibash_fail(ctx, "uibash.destroyTerm.subscriptions");
+                }
+            }
+        }
+        for (i = 0; i < subscription_count; ++i) {
+            rc = ctx->task_bridge->event_wait(ctx->task_bridge->user,
+                                              ctx->task_bridge->task_id,
+                                              subscriptions[i],
+                                              FLAT_TASK_EVENT_WAIT_ALL, 0, 0, 0);
+            if (rc == 1) {
+                ctx->task_bridge->yield_requested = 1;
+                ctx->task_bridge->retry_requested = 1;
+                free(subscriptions);
+                *ctx->io_status = FLAT_IO_OK;
+                return flat_value_set_bool(ctx->out, 0);
+            }
+            if (rc != 0) {
+                free(subscriptions);
+                return uibash_fail(ctx, "uibash.destroyTerm.handlers");
+            }
+        }
+        free(subscriptions);
+        flat_runtime_scheduler_lock(runtime);
+        destroyed = flat_uibash_term_destroy(core, term_id) == 0;
+        flat_runtime_scheduler_unlock(runtime);
     }
-    destroyed = flat_uibash_term_destroy(core, term_id) == 0;
-    flat_runtime_scheduler_unlock(runtime);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, destroyed);
 }

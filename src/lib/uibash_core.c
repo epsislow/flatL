@@ -12,6 +12,7 @@ FlatUibashCore *flat_uibash_core_create(void) {
 
 void flat_uibash_core_destroy(FlatUibashCore *core) {
     if (!core) return;
+    { size_t i; for (i = 0; i < core->term_count; ++i) free(core->terms[i].subscriptions); }
     free(core->terms);
     free(core);
 }
@@ -41,6 +42,7 @@ int flat_uibash_term_destroy(FlatUibashCore *core, uint32_t term_id) {
     if (!core || term_id == 0) return -1;
     for (i = 0; i < core->term_count; ++i) {
         if (core->terms[i].id == term_id) {
+            free(core->terms[i].subscriptions);
             if (i + 1 < core->term_count)
                 memmove(&core->terms[i], &core->terms[i + 1],
                         (core->term_count - i - 1) * sizeof(*core->terms));
@@ -83,4 +85,58 @@ int flat_uibash_term_exists(const FlatUibashCore *core, uint32_t term_id) {
 
 size_t flat_uibash_term_count(const FlatUibashCore *core) {
     return core ? core->term_count : 0;
+}
+
+int flat_uibash_term_subscription_add(FlatUibashCore *core, uint32_t term_id,
+                                       uint64_t subscription_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    uint64_t *grown;
+    size_t capacity;
+    if (!term || term->closing || !subscription_id) return -1;
+    if (term->subscription_count == term->subscription_capacity) {
+        capacity = term->subscription_capacity ? term->subscription_capacity * 2 : 4;
+        if (capacity < term->subscription_capacity || capacity > SIZE_MAX / sizeof(*grown)) return -1;
+        grown = (uint64_t *)realloc(term->subscriptions, capacity * sizeof(*grown));
+        if (!grown) return -1;
+        term->subscriptions = grown;
+        term->subscription_capacity = capacity;
+    }
+    term->subscriptions[term->subscription_count++] = subscription_id;
+    return 0;
+}
+
+int flat_uibash_term_subscription_remove(FlatUibashCore *core, uint64_t subscription_id) {
+    size_t i, j;
+    if (!core || !subscription_id) return -1;
+    for (i = 0; i < core->term_count; ++i) {
+        FlatUibashTerm *term = &core->terms[i];
+        for (j = 0; j < term->subscription_count; ++j) {
+            if (term->subscriptions[j] == subscription_id) {
+                if (j + 1 < term->subscription_count)
+                    memmove(&term->subscriptions[j], &term->subscriptions[j + 1],
+                            (term->subscription_count - j - 1) * sizeof(*term->subscriptions));
+                term->subscription_count--;
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+int flat_uibash_term_subscription_begin_close(FlatUibashCore *core, uint32_t term_id,
+                                                uint64_t **out_ids, size_t *out_count) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    uint64_t *ids = NULL;
+    int already_closing;
+    if (!term || !out_ids || !out_count) return -1;
+    already_closing = term->closing;
+    if (term->subscription_count) {
+        ids = (uint64_t *)malloc(term->subscription_count * sizeof(*ids));
+        if (!ids) return -1;
+        memcpy(ids, term->subscriptions, term->subscription_count * sizeof(*ids));
+    }
+    term->closing = 1;
+    *out_ids = ids;
+    *out_count = term->subscription_count;
+    return already_closing ? 1 : 0;
 }

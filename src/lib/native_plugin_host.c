@@ -129,6 +129,8 @@ static void register_embedded_uibash(void) {
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_POLL_INPUT, flat_native_uibash_poll_input);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_NEXT_KEY, flat_native_uibash_next_key);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_INPUT_FINISH, flat_native_uibash_input_finish);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_ON, flat_native_uibash_on);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_OFF, flat_native_uibash_off);
 }
 #endif
 

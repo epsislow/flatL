@@ -7,6 +7,10 @@
 typedef struct FlatUibashTerm {
     uint32_t id;
     int entered;
+    int closing;
+    uint64_t *subscriptions;
+    size_t subscription_count;
+    size_t subscription_capacity;
     FlatUibashKey input_fifo[FLAT_UIBASH_INPUT_FIFO_CAPACITY];
     size_t input_head;
     size_t input_count;

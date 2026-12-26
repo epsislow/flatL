@@ -28,6 +28,13 @@ int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id);
 int flat_uibash_term_exit(FlatUibashCore *core, uint32_t term_id);
 int flat_uibash_term_exists(const FlatUibashCore *core, uint32_t term_id);
 size_t flat_uibash_term_count(const FlatUibashCore *core);
+/* Runtime-owned SERIAL event subscriptions associated with a terminal session.
+ * These functions are not internally synchronized; use the runtime scheduler lock. */
+int flat_uibash_term_subscription_add(FlatUibashCore *core, uint32_t term_id,
+                                       uint64_t subscription_id);
+int flat_uibash_term_subscription_remove(FlatUibashCore *core, uint64_t subscription_id);
+int flat_uibash_term_subscription_begin_close(FlatUibashCore *core, uint32_t term_id,
+                                                uint64_t **out_ids, size_t *out_count);
 
 #ifdef __cplusplus
 }

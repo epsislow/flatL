@@ -1,0 +1,19 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  sub = uibash.on(term, 'key', #onKey, 'extra')
+  sub > 0
+  stopped = uibash.off(sub)
+  stopped == true
+  destroyed = uibash.destroyTerm(term)
+  destroyed == true
+  second = uibash.createTerm()
+  active = uibash.on(second, 'key', #onKey, 'active')
+  active > 0
+  secondDestroyed = uibash.destroyTerm(second)
+  secondDestroyed == true
+  OK
+
+#onKey(eventValue, termId, extra)
+  OK
