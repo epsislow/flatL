@@ -1,0 +1,24 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'trap "exit 0" TERM; printf ready >&2; while :; do :; done'])
+  proc.setStderr(a, 'pipe')
+  b = proc.create()
+  proc.setExecutable(b, 'sh')
+  proc.setArgs(b, ['-c', 'trap "exit 0" TERM; printf ready >&2; while :; do :; done'])
+  proc.setStderr(b, 'pipe')
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  proc.read(a, 'stderr', 5) -> a_ready
+  proc.read(b, 'stderr', 5) -> b_ready
+  proc.closePipe(pg, 2000)
+  proc.isRunning(a) == false
+  proc.isRunning(b) == false
+  proc.exitCode(a) == 0
+  proc.exitCode(b) == 0
+  proc.close(a)
+  proc.close(b)
+  io.outln('proc-pipe-close-graceful-ok')
+  OK

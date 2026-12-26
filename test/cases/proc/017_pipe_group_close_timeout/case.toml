@@ -1,0 +1,13 @@
+suite = "proc"
+id = 17
+desc = "closePipe uses one common timeout, panics without SIGKILL, and leaves the group force-closeable"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc.closePipe.timeout"
+stdout_contains_2 = "true"
+stdout_contains_3 = "true"
+stdout_contains_4 = "proc-pipe-close-timeout-recovered"

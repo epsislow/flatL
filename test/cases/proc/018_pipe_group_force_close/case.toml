@@ -1,0 +1,10 @@
+suite = "proc"
+id = 18
+desc = "forceClosePipe sends SIGKILL to all live members and detaches the group"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc-pipe-force-close-ok"

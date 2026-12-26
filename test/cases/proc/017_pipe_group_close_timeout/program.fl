@@ -1,0 +1,33 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'trap "" TERM; printf ready >&2; while :; do :; done'])
+  proc.setStderr(a, 'pipe')
+  b = proc.create()
+  proc.setExecutable(b, 'sh')
+  proc.setArgs(b, ['-c', 'trap "" TERM; printf ready >&2; while :; do :; done'])
+  proc.setStderr(b, 'pipe')
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  proc.read(a, 'stderr', 5) -> a_ready
+  proc.read(b, 'stderr', 5) -> b_ready
+  proc.closePipe(pg, 50)
+  io.outln('proc-pipe-close-should-panic')
+  OK
+
+#panic.any
+  panicReason() -> why
+  io.outln(why)
+  proc.isRunning(a) -> a_running
+  proc.isRunning(b) -> b_running
+  io.outln(a_running)
+  io.outln(b_running)
+  proc.forceClosePipe(pg)
+  proc.isRunning(a) == false
+  proc.isRunning(b) == false
+  proc.close(a)
+  proc.close(b)
+  io.outln('proc-pipe-close-timeout-recovered')
+  OK

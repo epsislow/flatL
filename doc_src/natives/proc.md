@@ -59,7 +59,8 @@ use native proc
 | `proc.runPipe(pg)` | Pipe-group ID | BOOL | Creates the OS pipes and starts every process in the group. |
 | `proc.waitPipe(pg)` | Pipe-group ID | BOOL | Blocks until every member that successfully started has terminated. Repeated calls are safe. |
 | `proc.pipeExitCode(pg)` | Pipe-group ID | LIST of NUMBER or NULL | Returns one entry per member, in pipeline order. Entries are `null` until that member has terminated, and remain `null` for members that never started. |
-| `proc.closePipe(pg)` | Pipe-group ID | BOOL | Releases the group and detaches its members. Fails while any member is starting/running or while a group wait is active; does not terminate processes or close their individual stream descriptors. |
+| `proc.closePipe(pg, timeoutMs?)` | Pipe-group ID, optional timeout in milliseconds (default 5000) | BOOL | Sends SIGTERM to all live members, waits using one shared deadline, then releases the group and detaches its members. Raises `proc.closePipe.timeout` if any member is still running; it does not send SIGKILL. Process IDs/configurations remain available after group closure. |
+| `proc.forceClosePipe(pg)` | Pipe-group ID | BOOL | Sends SIGKILL to all live members, waits until all are reaped, then releases the group and detaches its members. Process IDs/configurations remain available for inspection or individual cleanup. |
 | `proc.read(processId, stream, maxBytes)` | ID, `stdout` or `stderr`, positive integer byte limit | STRING or NULL | Performs a blocking read and returns up to `maxBytes` raw bytes. Returns `null` at EOF. |
 | `proc.write(processId, data)` | ID, STRING byte buffer | NUMBER | Writes the entire byte buffer to the process stdin pipe and returns its byte length. |
 | `proc.closeStream(processId, stream)` | ID, `stdin`, `stdout`, or `stderr` | BOOL | Closes the parent-side stream descriptor. Closing stdin sends EOF to the child after buffered data is written. |
@@ -150,12 +151,31 @@ double `waitpid()`. Calling it again after completion succeeds immediately.
 that has not started or has not yet exited has a `null` entry. A non-zero exit
 status is an ordinary process result, not a pipe-group error.
 
-`closePipe(pg)` rejects a group while it is starting, while any member is still
-running, or while `waitPipe()` is active. On success it removes the group and
-clears membership on its processes. This allows members of an unstarted group
-to be configured or launched individually afterward. Closing a group never
-kills a process and does not close the process-level stdin/stdout/stderr
-descriptors; those remain owned by their process IDs.
+`closePipe(pg, timeoutMs?)` gracefully closes an active group. It sends
+`SIGTERM` to every live member before waiting for any member, then waits against
+one shared monotonic deadline (default 5000 ms, range 0–86400000). If the
+deadline expires while at least one member is still running, it raises the
+recoverable native panic `proc.closePipe.timeout`; it does not send `SIGKILL`,
+does not detach the group, and leaves all process IDs and the group available
+for `forceClosePipe()` or another close attempt. The timeout is common to the
+whole group, not a separate timeout per process.
+
+`forceClosePipe(pg)` sends `SIGKILL` to all live members and waits until all
+started children are reaped. Both group-close operations then wait for existing
+event monitors to finish naturally (including draining subscribed output to
+EOF), remove the group topology, and clear membership on each process. They
+preserve the individual process IDs/configurations and exit statuses, allowing
+`exitCode()`, stream inspection, or a later individual `close()` after the
+group has been detached. They do not close process-level stream descriptors.
+
+If a group has never successfully started any member, `closePipe()` and
+`forceClosePipe()` simply release the group topology immediately: no signals,
+wait, timeout, or panic occur, and member process IDs/configurations remain
+available for individual use. A process cannot be closed individually while
+it still belongs to a pipe group. After successful group closure, members are
+detached and can be individually closed. Both group-close operations reject a
+group that is starting, already closing, has an active `waitPipe()`, or has
+members with an in-flight manual stream operation or individual wait.
 
 The `pipe` mode creates and retains the parent-side stream descriptor. `read()`
 accepts only `stdout` and `stderr`; it blocks until at least one byte is

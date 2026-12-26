@@ -8,5 +8,10 @@ use native proc
   proc.setExecutable(b, 'true')
   pg = proc.pipeTo(a, b)
   proc.runPipe(pg)
-  proc.closePipe(pg)
+  proc.closePipe(pg, 2000)
+  proc.isRunning(a) == false
+  proc.exitCode(a) != null
+  proc.close(a)
+  proc.close(b)
+  io.outln('proc-pipe-close-active-ok')
   OK

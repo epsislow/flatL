@@ -1,0 +1,18 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'sleep')
+  proc.setArgs(a, ['30'])
+  b = proc.create()
+  proc.setExecutable(b, 'sleep')
+  proc.setArgs(b, ['30'])
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  proc.forceClosePipe(pg)
+  proc.isRunning(a) == false
+  proc.isRunning(b) == false
+  proc.close(a)
+  proc.close(b)
+  io.outln('proc-pipe-force-close-ok')
+  OK
