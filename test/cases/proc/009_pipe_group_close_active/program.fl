@@ -1,0 +1,12 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'sleep')
+  proc.setArgs(a, ['30'])
+  b = proc.create()
+  proc.setExecutable(b, 'true')
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  proc.closePipe(pg)
+  OK

@@ -1,0 +1,13 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'true')
+  b = proc.create()
+  pg = proc.pipeTo(a, b)
+  proc.closePipe(pg)
+  proc.run(a)
+  proc.wait(a)
+  proc.exitCode(a) == 0
+  io.outln('proc-pipe-close-unstarted-ok')
+  OK

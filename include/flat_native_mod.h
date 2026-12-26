@@ -26,6 +26,9 @@ int flat_native_proc_set_stderr(FlatNativeCtx *ctx);
 int flat_native_proc_pipe_to(FlatNativeCtx *ctx);
 int flat_native_proc_add_pipe_to(FlatNativeCtx *ctx);
 int flat_native_proc_run_pipe(FlatNativeCtx *ctx);
+int flat_native_proc_wait_pipe(FlatNativeCtx *ctx);
+int flat_native_proc_pipe_exit_code(FlatNativeCtx *ctx);
+int flat_native_proc_close_pipe(FlatNativeCtx *ctx);
 
 int flat_native_io_outln(FlatNativeCtx *ctx);
 int flat_native_io_out(FlatNativeCtx *ctx);

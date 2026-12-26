@@ -1,0 +1,10 @@
+suite = "proc"
+id = 9
+desc = "closePipe rejects a group while a member is still running"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stderr_contains = "proc.pipe.active"

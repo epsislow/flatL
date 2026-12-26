@@ -57,6 +57,9 @@ use native proc
 | `proc.pipeTo(a, b, ...)` | At least two process IDs | NUMBER — pipe-group ID | Creates a linear pipeline in the supplied order. |
 | `proc.addPipeTo(pg, c, d, ...)` | Pipe-group ID and process IDs | BOOL | Appends new, ungrouped processes to the pipeline tail. |
 | `proc.runPipe(pg)` | Pipe-group ID | BOOL | Creates the OS pipes and starts every process in the group. |
+| `proc.waitPipe(pg)` | Pipe-group ID | BOOL | Blocks until every member that successfully started has terminated. Repeated calls are safe. |
+| `proc.pipeExitCode(pg)` | Pipe-group ID | LIST of NUMBER or NULL | Returns one entry per member, in pipeline order. Entries are `null` until that member has terminated, and remain `null` for members that never started. |
+| `proc.closePipe(pg)` | Pipe-group ID | BOOL | Releases the group and detaches its members. Fails while any member is starting/running or while a group wait is active; does not terminate processes or close their individual stream descriptors. |
 
 All three streams default to `inherit`. Setters replace configuration and return
 `true` on success. Unknown IDs, malformed arguments, invalid stream modes, and
@@ -96,6 +99,20 @@ before another member's exec failed, those members are still reported as
 having run and expose their resulting exit status. The failed member does not
 report `hasRun()`. A group cannot be started a second time after successful
 launch. A process assigned to a group cannot be started with `proc.run()`.
+
+`waitPipe(pg)` waits for all members that successfully passed `exec`; it also
+coordinates with an individual `proc.wait()` already in progress, avoiding a
+double `waitpid()`. Calling it again after completion succeeds immediately.
+`pipeExitCode(pg)` polls each member and returns an ordered list; a member
+that has not started or has not yet exited has a `null` entry. A non-zero exit
+status is an ordinary process result, not a pipe-group error.
+
+`closePipe(pg)` rejects a group while it is starting, while any member is still
+running, or while `waitPipe()` is active. On success it removes the group and
+clears membership on its processes. This allows members of an unstarted group
+to be configured or launched individually afterward. Closing a group never
+kills a process and does not close the process-level stdin/stdout/stderr
+descriptors; those remain owned by their process IDs.
 
 The `pipe` mode creates and retains the parent-side stream descriptor. The
 separate stream read/write API is introduced in a later stage.

@@ -1,0 +1,26 @@
+use native proc
+
+#main
+  a = proc.create()
+  b = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'exit 3'])
+  proc.setExecutable(b, 'sh')
+  proc.setArgs(b, ['-c', 'exit 7'])
+  pg = proc.pipeTo(a, b)
+  before = proc.pipeExitCode(pg)
+  before[0] == null
+  before[1] == null
+  proc.runPipe(pg)
+  proc.waitPipe(pg)
+  proc.waitPipe(pg)
+  proc.wait(a)
+  proc.wait(b)
+  codes = proc.pipeExitCode(pg)
+  codes[0] == 3
+  codes[1] == 7
+  proc.closePipe(pg)
+  proc.exitCode(a) == 3
+  proc.exitCode(b) == 7
+  io.outln('proc-pipe-wait-codes-ok')
+  OK

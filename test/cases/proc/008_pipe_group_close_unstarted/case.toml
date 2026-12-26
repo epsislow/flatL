@@ -1,0 +1,10 @@
+suite = "proc"
+id = 8
+desc = "closePipe detaches members of an unstarted group without starting or terminating them"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc-pipe-close-unstarted-ok"
