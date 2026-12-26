@@ -1,0 +1,9 @@
+suite = "uibash"
+mods = "uibash"
+id = 4
+desc = "Each FlatRuntime owns an independent UIBASH Core and destroys it with live sessions"
+kind = "exec"
+cmd = "cd {root} && make -s test-uibash-runtime TEST_BIN={tmp}/uibash_runtime_ownership uibash=1 jwt=0 dbsl=0 dblm=0 http=0 dom=0 re=0 hash=0 && {tmp}/uibash_runtime_ownership"
+expect_exit = 0
+stdout_contains = "uibash-runtime-ownership-ok"
+show_output = true

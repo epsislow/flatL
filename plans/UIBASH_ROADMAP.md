@@ -228,3 +228,15 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 - Preserve terminal state on every exit path.
 - Keep native and WASM host-specific code behind a shared conceptual API.
 - Do not begin widget implementation before the terminal core and widget lifecycle contracts are documented and testable.
+
+
+## UIB1-v3 — Runtime lifecycle ownership
+
+- Each `FlatRuntime` owns one independent `FlatUibashCore`.
+- The Core is created during successful runtime initialization and destroyed
+  during runtime teardown, including when terminal-session records remain.
+- An internal C accessor exposes the runtime-owned Core to future UIBASH
+  integration; this does not add public FlatL `uibash.*` functions.
+- Regression coverage verifies Core isolation, independent ID sequences,
+  monotonic IDs within one runtime, and cleanup with live session records.
+- No terminal backend, input handling, rendering, or widget API is added.

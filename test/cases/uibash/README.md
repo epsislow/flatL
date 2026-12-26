@@ -8,3 +8,9 @@ when they are later exercised by the WASM host.
 
 UIB1-v2 adds the first executable Core session-registry test. The session
 registry is host-neutral and does not acquire or manipulate a terminal.
+
+
+UIB1-v3 adds runtime ownership coverage: every `FlatRuntime` receives an
+independent Core, and runtime teardown releases its Core even when sessions
+remain registered. The runtime exposes an internal C accessor for the owning
+Core; no public FlatL `uibash.*` functions are introduced in this iteration.

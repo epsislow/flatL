@@ -11,6 +11,9 @@
 #include "flat_runtime_virtual_udp.h"
 #include "flat_runtime_virtual_tcp.h"
 #include "flat_native_mods.h"
+#if FLAT_WITH_UIBASH
+#include "flat_uibash_core.h"
+#endif
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_TLS
 #include "flat_runtime_tls.h"
@@ -646,6 +649,9 @@ struct FlatRuntime {
     FlatTaskId ui_task_id;
     int ui_task_claimed;
     void *topic_registry;
+#if FLAT_WITH_UIBASH
+    FlatUibashCore *uibash_core;
+#endif
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
     FlatShutdownCoordinator *shutdown_coordinator;
@@ -4017,7 +4023,38 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         free(runtime);
         return NULL;
     }
+#if FLAT_WITH_UIBASH
+    runtime->uibash_core = flat_uibash_core_create();
+    if (!runtime->uibash_core) {
+        flat_runtime_topic_destroy_all(runtime);
+        runtime->topic_registry = NULL;
+        flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+        runtime->shutdown_coordinator = NULL;
+        flat_host_config_destroy(&runtime->host);
+        (void)flat_ready_queue_close(&runtime->ready_queue);
+        (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+        (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+        (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+        (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+        (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+        free(runtime);
+        return NULL;
+    }
+#endif
     return runtime;
+}
+
+struct FlatUibashCore *flat_runtime_uibash_core(FlatRuntime *runtime) {
+    if (!runtime) return NULL;
+#if FLAT_WITH_UIBASH
+    return runtime->uibash_core;
+#else
+    return NULL;
+#endif
 }
 
 int flat_runtime_activity_acquire(FlatRuntime *runtime, uint64_t *out_id) {
@@ -11548,6 +11585,10 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     }
     runtime->atomic_count = 0;
     flat_runtime_topic_destroy_all(runtime);
+#if FLAT_WITH_UIBASH
+    flat_uibash_core_destroy(runtime->uibash_core);
+    runtime->uibash_core = NULL;
+#endif
     flat_host_config_destroy(&runtime->host);
 #if FLAT_WITH_WEBSOCKET
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;
