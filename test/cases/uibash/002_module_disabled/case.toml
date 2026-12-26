@@ -1,0 +1,8 @@
+suite = "uibash"
+id = 2
+desc = "UIBASH optional build switch omits the module when disabled"
+kind = "exec"
+cmd = "cd {root} && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=0 -Iinclude test/cases/uibash/002_module_disabled/module_disabled_test.c src/lib/native_mods.c -o {tmp}/uibash_module_disabled && {tmp}/uibash_module_disabled"
+expect_exit = 0
+stdout_contains = "uibash-module-disabled-ok"
+show_output = true

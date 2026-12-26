@@ -46,6 +46,9 @@
 #ifndef FLAT_WITH_BYTES
 #define FLAT_WITH_BYTES 1
 #endif
+#ifndef FLAT_WITH_UIBASH
+#define FLAT_WITH_UIBASH 1
+#endif
 #ifndef FLAT_WITH_DBSL
 #define FLAT_WITH_DBSL 0
 #endif

@@ -1,0 +1,33 @@
+#ifndef FLAT_UIBASH_CORE_H
+#define FLAT_UIBASH_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct FlatUibashCore FlatUibashCore;
+
+/*
+ * Minimal host-neutral UIBASH session registry.
+ *
+ * The object is owned by its caller and is not internally synchronized.
+ * Calls must be serialized by the owning runtime/task context.
+ */
+FlatUibashCore *flat_uibash_core_create(void);
+void flat_uibash_core_destroy(FlatUibashCore *core);
+
+/* IDs are positive, monotonically increasing, and never reused by one core. */
+int flat_uibash_term_create(FlatUibashCore *core, uint32_t *out_term_id);
+/* Returns 0 when an existing session is destroyed; -1 for an invalid ID. */
+int flat_uibash_term_destroy(FlatUibashCore *core, uint32_t term_id);
+int flat_uibash_term_exists(const FlatUibashCore *core, uint32_t term_id);
+size_t flat_uibash_term_count(const FlatUibashCore *core);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FLAT_UIBASH_CORE_H */

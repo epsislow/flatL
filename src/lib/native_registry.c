@@ -1,4 +1,5 @@
 #include "flat_native.h"
+#include "flat_native_mods.h"
 #include "flat_native_util.h"
 #include "fgir.h"
 
@@ -734,6 +735,9 @@ int flat_native_is_module_id(const char *mod) {
 #endif
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
         FLAT_NATIVE_MODULE_PROC,
+#endif
+#if FLAT_WITH_UIBASH
+        FLAT_NATIVE_MODULE_UIBASH,
 #endif
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,

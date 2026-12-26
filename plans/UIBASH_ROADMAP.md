@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v1 audit checkpoint completed; no UIBASH runtime implementation is included yet.**
+**UIB1-v2 minimal Core/session registry implemented; terminal I/O and rendering are not yet implemented.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -151,9 +151,19 @@ Each archive should be a complete source snapshot based on the immediately prece
 
 Completed as a documentation/test-layout checkpoint. See `plans/UIB1-v1_CORE_BOUNDARY.md`. The audit confirms the existing optional native-module pattern, the available task/UDE primitives, the distinction between line-oriented `io.in*` and interactive terminal input, and the current FLEditor xterm.js host path. It reserves `test/cases/uibash/` and `test/cases/uibash_wasm/`; executable cases are added with the behaviors they test. No runtime code or public UIBASH API is introduced in UIB1-v1.
 
-### Next: UIB1-v2 — Optional module and minimal Core/session skeleton
+### UIB1-v2 — Optional module and minimal Core/session skeleton
 
-Keep this increment deliberately small: optional build registration plus a minimal Core/session object with deterministic create/destroy behavior and focused `uibash` tests. Do not combine terminal raw mode, key decoding, redraw scheduling, or widgets into this increment.
+Implemented in this checkpoint:
+
+- Added the `uibash` build switch (`uibash=1` by default; `uibash=0` omits it) to both native and WASM build configurations.
+- Registered `uibash` as a built native module when enabled.
+- Added a host-neutral internal Core object and session registry. Session IDs are positive, monotonically increasing, and not reused within one Core.
+- Added deterministic session create/destroy, existence and count operations. Destroying an unknown/previously destroyed ID fails without changing state. Destroying the Core releases all remaining session storage.
+- Added the first executable test in `test/cases/uibash/001_core_session/`.
+
+The Core registry is caller-owned and not internally synchronized; its owner must serialize access. No public FlatL `uibash.*` functions are exposed yet. No terminal acquisition, raw mode, key decoding, redraw scheduling, widgets, or FLEditor bridge changes are included.
+
+Validation is recorded in `plans/UIB1-v2_CHANGELOG.md`.
 
 ## 6. Initial implementation sequence
 

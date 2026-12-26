@@ -25,7 +25,7 @@ else
 $(error ffi must be 0 or 1)
 endif
 
-# Optional modules (lowercase). Examples: make rebuild http=0 | dom_compile=0 | dom=0
+# Optional modules (lowercase). Examples: make rebuild http=0 | dom_compile=0 | dom=0 | uibash=0
 # Prefer `make rebuild http=0` (clean+build) when toggling — do not mix object caches.
 http ?= 1
 # Default: bundle Lexbor from external/lexbor (already in repo).
@@ -136,6 +136,16 @@ JWT_CRYPTO_CFLAGS = -I$(TF_PSA_CRYPTO_ROOT)/include \
 	-DTF_PSA_CRYPTO_CONFIG_FILE='"$(TF_PSA_CRYPTO_CONFIG)"'
 JWT_CRYPTO_LIBS = $(TF_PSA_CRYPTO_LIB)
 CPPFLAGS += $(JWT_CRYPTO_CFLAGS)
+endif
+uibash ?= 1
+ifeq ($(uibash),0)
+CFLAGS += -DFLAT_WITH_UIBASH=0
+UIBASH_SRC =
+else ifeq ($(uibash),1)
+CFLAGS += -DFLAT_WITH_UIBASH=1
+UIBASH_SRC = src/lib/uibash_core.c
+else
+$(error uibash must be 0 or 1)
 endif
 bytes ?= 1
 ifeq ($(bytes),0)
@@ -250,16 +260,17 @@ _mod_enc := $(if $(filter 1,$(enc)),enc+)
 _mod_re := $(if $(filter 1,$(re)),$(if $(filter 1,$(re_compile)),re+,re*))
 _mod_hash := $(if $(filter 1,$(hash)),hash+)
 _mod_bytes := $(if $(filter 1,$(bytes)),bytes)
+_mod_uibash := $(if $(filter 1,$(uibash)),uibash)
 _mod_dbsl := $(if $(filter 1,$(dbsl)),$(if $(filter 1,$(dbsl_compile)),dbsl+,dbsl*))
 _mod_dbmar := $(if $(filter 1,$(dbmar)),$(if $(filter 1,$(dbmar_compile)),dbmar+,dbmar*))
 _mod_dblm := $(if $(filter 1,$(dblm)),dblm+)
-RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_dbsl) $(_mod_dbmar) $(_mod_dblm))
+RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_uibash) $(_mod_dbsl) $(_mod_dbmar) $(_mod_dblm))
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
 MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) tls=$(tls) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm)
+	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) uibash=$(uibash) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm)
 
 ifeq ($(V),1)
 step_begin = :
@@ -439,7 +450,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(UIBASH_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -863,9 +874,9 @@ rebuild-native:
 fleditor-wasm-optional:
 	@if command -v emcc >/dev/null 2>&1; then \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) fleditor-wasm-clean; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) uibash=$(uibash) fleditor-wasm-clean; \
 		$(MAKE) -f Makefile.wasm V=$(V) http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) fleditor-wasm; \
+			env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) jwt=$(jwt) bytes=$(bytes) dbsl=$(dbsl) dblm=$(dblm) dblm_trace=$(dblm_trace) dbmar=$(dbmar) uibash=$(uibash) fleditor-wasm; \
 	else \
 		if [ "$(V)" = "1" ]; then echo "skipped fleditor-wasm — no emcc on PATH"; \
 		else printf '  %-20s ' "fleditor-wasm"; echo SKIP; fi; \

@@ -1,0 +1,9 @@
+suite = "uibash"
+mods = "uibash"
+id = 1
+desc = "UIBASH Core creates and destroys session records with monotonic IDs"
+kind = "exec"
+cmd = "cd {root} && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=1 -Iinclude test/cases/uibash/001_core_session/core_session_test.c src/lib/uibash_core.c src/lib/native_mods.c -o {tmp}/uibash_core_session && {tmp}/uibash_core_session"
+expect_exit = 0
+stdout_contains = "uibash-core-session-ok"
+show_output = true

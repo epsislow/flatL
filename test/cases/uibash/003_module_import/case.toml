@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 3
+desc = "FlatL compiler accepts the optional UIBASH native module when enabled"
+kind = "exec"
+cmd = "cd {root} && {root}/bin/flc --check test/cases/uibash/003_module_import/program.fl"
+expect_exit = 0
+show_output = true
