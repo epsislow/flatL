@@ -3,8 +3,10 @@
 #include "flat_native_util.h"
 #include "flat_number.h"
 #include "flat_value.h"
+#include "flat_runtime_event.h"
 
 #include <pthread.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +27,9 @@ typedef struct ProcEnvEntry {
     struct ProcEnvEntry *next;
 } ProcEnvEntry;
 
+typedef struct ProcRegistry ProcRegistry;
 typedef struct ProcConfig {
+    ProcRegistry *registry;
     uint64_t id;
     char *executable;
     char **args;
@@ -44,6 +48,14 @@ typedef struct ProcConfig {
     int stream_fd[3]; /* parent side: stdin write, stdout/stderr read */
     unsigned int stream_users[3];
     int stream_closing[3];
+    int stream_consumer[3]; /* stdout/stderr: 0 undecided, 1 proc.read, 2 event broker */
+    FlatRuntime *event_runtime;
+    pthread_t event_thread;
+    int event_thread_started;
+    int event_thread_done;
+    int event_stop;
+    int event_exit_published;
+    uint64_t event_activity_id;
     uint64_t pipe_group_id;
     struct ProcConfig *next;
 } ProcConfig;
@@ -57,21 +69,24 @@ typedef struct ProcPipeGroup {
     int has_run;
     int start_failed;
     unsigned int waiters;
+    int event_exit_published;
     struct ProcPipeGroup *next;
 } ProcPipeGroup;
 
-typedef struct ProcRegistry {
+struct ProcRegistry {
     void *owner;
     uint64_t next_id;
     uint64_t next_pipe_id;
     ProcConfig *processes;
     ProcPipeGroup *pipe_groups;
     struct ProcRegistry *next;
-} ProcRegistry;
+};
 
 static pthread_mutex_t proc_registry_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t proc_registry_cond = PTHREAD_COND_INITIALIZER;
 static ProcRegistry *proc_registries;
+static int proc_reap(ProcConfig *p, int block, int *done);
+static int proc_event_worker_start(FlatNativeCtx *ctx, ProcConfig *p);
 
 static int proc_fail(FlatNativeCtx *ctx, const char *reason) {
     if (ctx && ctx->io_status) *ctx->io_status = FLAT_IO_ERR;
@@ -128,8 +143,14 @@ void flat_native_proc_owner_destroy(void *owner) {
             *link = r->next;
             {
                 ProcConfig *p;
-                for (p = r->processes; p; p = p->next) if (p->running && p->os_pid > 0) kill(p->os_pid, SIGKILL);
+                for (p = r->processes; p; p = p->next) {
+                    p->event_stop = 1;
+                    if (p->running && p->os_pid > 0) kill(p->os_pid, SIGKILL);
+                }
+                pthread_cond_broadcast(&proc_registry_cond);
                 pthread_mutex_unlock(&proc_registry_lock);
+                for (p = r->processes; p; p = p->next)
+                    if (p->event_thread_started) pthread_join(p->event_thread, NULL);
                 for (p = r->processes; p; p = p->next) {
                     if (p->running && p->os_pid > 0) {
                         int st; while (waitpid(p->os_pid, &st, 0) < 0 && errno == EINTR) {}
@@ -259,6 +280,7 @@ static ProcConfig *proc_config_new(void) {
 
 static int proc_publish_id(FlatNativeCtx *ctx, ProcRegistry *r, ProcConfig *p) {
     if (!r || !p || r->next_id == 0 || r->next_id > 9007199254740991ULL) return proc_fail(ctx, "proc.id.exhausted");
+    p->registry = r;
     p->id = r->next_id++;
     p->next = r->processes;
     r->processes = p;
@@ -646,6 +668,271 @@ static int proc_reap(ProcConfig *p, int block, int *done) {
     *done = 1; return 0;
 }
 
+static int proc_event_publish_string(FlatRuntime *runtime, uint64_t source_id,
+                                     const char *kind, const char *name,
+                                     const void *bytes, size_t length) {
+    FlatCollectionPool *coll = flat_coll_create();
+    FlatStringPool *pool = flat_pool_create();
+    FlatValue value;
+    uint32_t sid;
+    int rc;
+    if (!coll || !pool) { if (coll) flat_coll_destroy(coll); if (pool) flat_pool_destroy(pool); return -1; }
+    memset(&value, 0, sizeof value);
+    if (flat_pool_alloc_copy(pool, bytes, length, &sid) != 0 ||
+        flat_value_set_str_ref(&value, sid) != 0) {
+        flat_coll_destroy(coll); flat_pool_destroy(pool); return -1;
+    }
+    flat_value_retain(coll, pool, &value);
+    rc = flat_runtime_event_publish(runtime, source_id, kind, name, &value, coll, pool, NULL);
+    flat_value_release(coll, pool, &value);
+    flat_coll_destroy(coll); flat_pool_destroy(pool);
+    return rc;
+}
+
+static int proc_event_publish_number(FlatRuntime *runtime, uint64_t source_id,
+                                     const char *kind, const char *name, double number) {
+    FlatCollectionPool *coll = flat_coll_create();
+    FlatStringPool *pool = flat_pool_create();
+    FlatValue value;
+    int rc;
+    if (!coll || !pool) { if (coll) flat_coll_destroy(coll); if (pool) flat_pool_destroy(pool); return -1; }
+    memset(&value, 0, sizeof value);
+    flat_value_set_number(&value, number);
+    rc = flat_runtime_event_publish(runtime, source_id, kind, name, &value, coll, pool, NULL);
+    while (rc == -2) {
+        struct timespec pause = {0, 10000000};
+        nanosleep(&pause, NULL);
+        rc = flat_runtime_event_publish(runtime, source_id, kind, name, &value, coll, pool, NULL);
+    }
+    flat_coll_destroy(coll); flat_pool_destroy(pool);
+    return rc;
+}
+
+static int proc_event_publish_group_exit(ProcConfig *p) {
+    ProcRegistry *r = p ? p->registry : NULL;
+    ProcPipeGroup *g;
+    FlatCollectionPool *coll = NULL;
+    FlatStringPool *pool = NULL;
+    FlatValue *items = NULL, payload;
+    uint64_t gid;
+    size_t i, n;
+    uint32_t list_id;
+    int rc = -1;
+    if (!r || !p->event_runtime || !p->pipe_group_id) return 0;
+    pthread_mutex_lock(&proc_registry_lock);
+    gid = p->pipe_group_id;
+    for (g = r->pipe_groups; g && g->id != gid; g = g->next) {}
+    if (!g || g->event_exit_published) { pthread_mutex_unlock(&proc_registry_lock); return 0; }
+    n = g->count;
+    for (i = 0; i < n; ++i) {
+        ProcConfig *member = proc_find(r, g->members[i]);
+        if (member && member->has_run && !member->exit_valid) {
+            pthread_mutex_unlock(&proc_registry_lock);
+            return 0;
+        }
+    }
+    g->event_exit_published = 1;
+    items = (FlatValue *)calloc(n ? n : 1, sizeof(*items));
+    if (!items) { pthread_mutex_unlock(&proc_registry_lock); return -1; }
+    for (i = 0; i < n; ++i) {
+        ProcConfig *member = proc_find(r, g->members[i]);
+        if (member && member->has_run && member->exit_valid) flat_value_set_number(&items[i], (double)member->exit_code);
+        else flat_value_set_null(&items[i]);
+    }
+    pthread_mutex_unlock(&proc_registry_lock);
+    coll = flat_coll_create(); pool = flat_pool_create();
+    if (!coll || !pool) goto done;
+    memset(&payload, 0, sizeof payload);
+    if (flat_list_build(coll, pool, items, (int)n, &list_id) != 0 ||
+        flat_value_set_list(&payload, list_id) != 0) goto done;
+    flat_value_retain(coll, pool, &payload);
+    rc = flat_runtime_event_publish(p->event_runtime, gid, "proc.pipe", "exit",
+                                    &payload, coll, pool, NULL);
+    while (rc == -2) {
+        struct timespec pause = {0, 10000000};
+        nanosleep(&pause, NULL);
+        rc = flat_runtime_event_publish(p->event_runtime, gid, "proc.pipe", "exit",
+                                        &payload, coll, pool, NULL);
+    }
+    flat_value_release(coll, pool, &payload);
+done:
+    free(items);
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
+    return rc;
+}
+
+static void *proc_event_worker(void *arg) {
+    ProcConfig *p = (ProcConfig *)arg;
+    FlatRuntime *runtime = p->event_runtime;
+    int exit_code = 0, publish_exit = 0;
+    for (;;) {
+        struct pollfd pfds[2];
+        int streams[2] = {1, 2};
+        int poll_streams[2] = {-1, -1};
+        nfds_t nfds = 0;
+        int should_stop = 0, done = 0, i;
+        if (flat_runtime_lifecycle(runtime) == FLAT_RUNTIME_CANCELLING) {
+            ProcConfig *member;
+            pthread_mutex_lock(&proc_registry_lock);
+            for (member = p->registry ? p->registry->processes : NULL; member; member = member->next) {
+                member->event_stop = 1;
+                if (member->running && member->os_pid > 0) (void)kill(member->os_pid, SIGKILL);
+            }
+            pthread_cond_broadcast(&proc_registry_cond);
+            pthread_mutex_unlock(&proc_registry_lock);
+            break;
+        }
+        pthread_mutex_lock(&proc_registry_lock);
+        if (p->event_stop) should_stop = 1;
+        if (!should_stop && p->running && !p->exit_valid) {
+            if (proc_reap(p, 0, &done) == 0 && done) {
+                /* The event is emitted below after dropping the registry lock. */
+            }
+        }
+        if (!should_stop && p->exit_valid && !p->event_exit_published) {
+            p->event_exit_published = 1;
+            exit_code = p->exit_code;
+            publish_exit = 1;
+        }
+        if (!should_stop) {
+            for (i = 0; i < 2; ++i) {
+                int stream = streams[i];
+                const char *event_name = stream == 1 ? "stdout" : "stderr";
+                if (p->stream_fd[stream] >= 0 && p->stream_consumer[stream] == 0 &&
+                    flat_runtime_event_count_subscriptions(runtime, p->id, "proc.proc", event_name) > 0)
+                    p->stream_consumer[stream] = 2;
+                if (p->stream_fd[stream] >= 0 && p->stream_consumer[stream] == 2 &&
+                    !p->stream_closing[stream] && p->stream_users[stream] == 0) {
+                    p->stream_users[stream] = 1;
+                    pfds[nfds].fd = p->stream_fd[stream];
+                    pfds[nfds].events = POLLIN | POLLHUP | POLLERR;
+                    pfds[nfds].revents = 0;
+                    poll_streams[nfds] = stream;
+                    nfds++;
+                }
+            }
+            if (p->exit_valid) {
+                int event_stream_open = 0;
+                for (i = 1; i <= 2; ++i)
+                    if (p->stream_consumer[i] == 2 && p->stream_fd[i] >= 0) event_stream_open = 1;
+                if (!event_stream_open) should_stop = 1;
+            }
+        }
+        pthread_mutex_unlock(&proc_registry_lock);
+
+        if (publish_exit) {
+            (void)proc_event_publish_number(runtime, p->id, "proc.proc", "exit", (double)exit_code);
+            (void)proc_event_publish_group_exit(p);
+            publish_exit = 0;
+        }
+        if (should_stop) break;
+        if (nfds == 0) {
+            struct timespec pause = {0, 20000000};
+            nanosleep(&pause, NULL);
+            continue;
+        }
+        {
+            int pr;
+            do { pr = poll(pfds, nfds, 50); } while (pr < 0 && errno == EINTR);
+            for (i = 0; i < (int)nfds; ++i) {
+                int stream = poll_streams[i];
+                if (stream < 0) continue;
+                if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
+                    uint8_t bytes[4096];
+                    ssize_t got;
+                    do { got = read(pfds[i].fd, bytes, sizeof bytes); } while (got < 0 && errno == EINTR);
+                    if (got > 0) {
+                        const char *event_name = stream == 1 ? "stdout" : "stderr";
+                        int pub = proc_event_publish_string(runtime, p->id, "proc.proc", event_name, bytes, (size_t)got);
+                        while (pub == -2) {
+                            struct timespec pause = {0, 10000000};
+                            nanosleep(&pause, NULL);
+                            pub = proc_event_publish_string(runtime, p->id, "proc.proc", event_name, bytes, (size_t)got);
+                        }
+                        if (pub < 0) {
+                            (void)proc_event_publish_string(runtime, p->id, "proc.proc", "error",
+                                                            "event-publish-failed", 20);
+                            if (p->pipe_group_id)
+                                (void)proc_event_publish_string(runtime, p->pipe_group_id, "proc.pipe", "error",
+                                                                "member-event-publish-failed", 27);
+                        }
+                    } else if (got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                        pthread_mutex_lock(&proc_registry_lock);
+                        if (p->stream_fd[stream] == pfds[i].fd && !p->stream_closing[stream]) {
+                            close(p->stream_fd[stream]);
+                            p->stream_fd[stream] = -1;
+                        }
+                        if (p->stream_users[stream]) p->stream_users[stream]--;
+                        pthread_cond_broadcast(&proc_registry_cond);
+                        pthread_mutex_unlock(&proc_registry_lock);
+                        if (got < 0) {
+                            (void)proc_event_publish_string(runtime, p->id, "proc.proc", "error",
+                                                            "stream-read-failed", 18);
+                            if (p->pipe_group_id)
+                                (void)proc_event_publish_string(runtime, p->pipe_group_id, "proc.pipe", "error",
+                                                                "member-stream-read-failed", 25);
+                        }
+                        continue;
+                    }
+                }
+                pthread_mutex_lock(&proc_registry_lock);
+                if (p->stream_users[stream]) p->stream_users[stream]--;
+                pthread_cond_broadcast(&proc_registry_cond);
+                pthread_mutex_unlock(&proc_registry_lock);
+            }
+        }
+    }
+    pthread_mutex_lock(&proc_registry_lock);
+    p->event_thread_done = 1;
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+    (void)flat_runtime_activity_release(runtime, p->event_activity_id);
+    return NULL;
+}
+
+static int proc_event_worker_start(FlatNativeCtx *ctx, ProcConfig *p) {
+    uint64_t activity_id = 0;
+    FlatRuntime *runtime;
+    int rc;
+    if (!ctx || !p || !(runtime = ctx->runtime_context)) return 0;
+    pthread_mutex_lock(&proc_registry_lock);
+    if (p->event_thread_started) { pthread_mutex_unlock(&proc_registry_lock); return 0; }
+    p->event_runtime = runtime;
+    if (p->stream_fd[1] >= 0 && p->stream_consumer[1] == 0 &&
+        flat_runtime_event_count_subscriptions(runtime, p->id, "proc.proc", "stdout") > 0)
+        p->stream_consumer[1] = 2;
+    if (p->stream_fd[2] >= 0 && p->stream_consumer[2] == 0 &&
+        flat_runtime_event_count_subscriptions(runtime, p->id, "proc.proc", "stderr") > 0)
+        p->stream_consumer[2] = 2;
+    pthread_mutex_unlock(&proc_registry_lock);
+    if (flat_runtime_activity_acquire(runtime, &activity_id) != 0) {
+        pthread_mutex_lock(&proc_registry_lock);
+        if (p->stream_consumer[1] == 2) p->stream_consumer[1] = 0;
+        if (p->stream_consumer[2] == 2) p->stream_consumer[2] = 0;
+        p->event_runtime = NULL;
+        pthread_mutex_unlock(&proc_registry_lock);
+        return -1;
+    }
+    pthread_mutex_lock(&proc_registry_lock);
+    p->event_activity_id = activity_id;
+    p->event_thread_done = 0;
+    p->event_stop = 0;
+    rc = pthread_create(&p->event_thread, NULL, proc_event_worker, p);
+    if (rc == 0) p->event_thread_started = 1;
+    else {
+        if (p->stream_consumer[1] == 2) p->stream_consumer[1] = 0;
+        if (p->stream_consumer[2] == 2) p->stream_consumer[2] = 0;
+        p->event_runtime = NULL;
+    }
+    pthread_mutex_unlock(&proc_registry_lock);
+    if (rc != 0) {
+        (void)flat_runtime_activity_release(runtime, activity_id);
+        return -1;
+    }
+    return 0;
+}
+
 static int proc_parse_one_id(FlatNativeCtx *ctx, uint64_t *id) {
     char raw[FGIR_MAX_LINE]; FlatValue v[1]; int n=0;
     if (!ctx || !ctx->inner) return -1;
@@ -714,6 +1001,8 @@ child_error:
     pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
     if (p) { p->starting=0; p->os_pid=pid; p->has_run=1; p->running=1; }
     pthread_mutex_unlock(&proc_registry_lock);
+    if (p && proc_event_worker_start(ctx, p) != 0)
+        return proc_fail(ctx, "proc.events.worker-start-failed");
     proc_ok(ctx); return flat_value_set_bool(ctx->out,1);
 setup_fail_locked:
     pthread_mutex_unlock(&proc_registry_lock); proc_close_pair(in); proc_close_pair(out); proc_close_pair(err); proc_close_pair(ep);
@@ -970,6 +1259,14 @@ pipe_child_error:
     g->starting = 0; g->has_run = 1;
     pthread_mutex_unlock(&proc_registry_lock);
 
+    for (i = 0; i < n; ++i) {
+        if (proc_event_worker_start(ctx, items[i].process) != 0) {
+            /* Launch succeeded; preserve process state and surface the monitor failure. */
+            proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
+            free(edges); free(items);
+            return proc_fail(ctx, "proc.events.worker-start-failed");
+        }
+    }
     proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
     free(edges); free(items);
     proc_ok(ctx);
@@ -1206,6 +1503,7 @@ int flat_native_proc_close_pipe(FlatNativeCtx *ctx) {
         ProcConfig *p = proc_find(r, g->members[i]);
         int done = 0;
         if (!p || p->starting || p->wait_in_progress ||
+            (p->event_thread_started && !p->event_thread_done) ||
             (p->running && (proc_reap(p, 0, &done) != 0 || !done))) {
             pthread_mutex_unlock(&proc_registry_lock);
             return proc_fail(ctx, "proc.pipe.active");
@@ -1262,6 +1560,13 @@ static int proc_stream_acquire(FlatNativeCtx *ctx, uint64_t id, int stream, int 
     if (!p->has_run || p->stream_fd[stream] < 0 || p->stream_closing[stream]) {
         pthread_mutex_unlock(&proc_registry_lock);
         return -1;
+    }
+    if (stream > 0) {
+        if (p->stream_consumer[stream] == 2) {
+            pthread_mutex_unlock(&proc_registry_lock);
+            return -1;
+        }
+        p->stream_consumer[stream] = 1;
     }
     /* Serialize operations per stream so concurrent writers cannot interleave. */
     p->stream_users[stream] = 1;

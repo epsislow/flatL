@@ -146,3 +146,53 @@ bin/run_tests proc
 ```
 
 The first implementation stages deliberately exclude Windows and WASM.
+
+## Asynchronous events
+
+`proc` publishes process events through the existing Runtime Event Broker. Register
+handlers with `task.spawnFor()` before starting the process whenever possible:
+
+```flat
+use native proc
+use native task
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'printf hello; printf warning >&2'])
+  proc.setStdout(p, 'pipe')
+  proc.setStderr(p, 'pipe')
+  task.spawnFor(p, 'proc.proc', 'stdout', #onStdout)
+  task.spawnFor(p, 'proc.proc', 'stderr', #onStderr)
+  task.spawnFor(p, 'proc.proc', 'exit', #onExit)
+  task.spawnFor(p, 'proc.proc', 'error', #onError)
+  proc.run(p)
+  OK
+
+#onStdout(bytes)
+  io.outln(bytes)
+  OK
+```
+
+The `proc.proc` events are `stdout`, `stderr`, `exit`, and `error`. Output events
+carry raw byte STRING chunks; `exit` carries the numeric exit code. A nonzero exit
+is a normal process result, not an `error` event. `error` carries a diagnostic
+STRING for asynchronous stream-read or event-publication failures.
+
+For a pipe group, `task.spawnFor(pg, 'proc.pipe', 'exit', #handler)` receives one
+LIST containing member exit codes in pipeline order (with `null` for members
+that never started). The `proc.pipe` `error` event reports asynchronous member
+stream errors. A process's stdout connected to the next pipeline member is an
+internal edge and does not produce a stdout event; only exposed parent-side
+stdout/stderr endpoints can produce output events.
+
+For each stdout/stderr endpoint, event delivery and `proc.read()` are mutually
+exclusive consumers. If an event subscription is present when monitoring starts,
+that endpoint is reserved for event delivery. If `proc.read()` claims it first,
+no output events are emitted for that endpoint. Subscribe before `run()` or
+`runPipe()` to avoid this race. Event handlers execute as ordinary FlatL tasks;
+native monitor threads only read bytes and publish to the broker. They never
+execute VM code. Runtime activity leases keep the scheduler alive while a
+started process can still publish events. A `task.spawnFor()` subscription with
+`overflow: 'wait'` applies backpressure to the native reader rather than dropping
+that chunk.

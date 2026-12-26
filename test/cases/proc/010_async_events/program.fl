@@ -1,0 +1,54 @@
+use native proc
+use native task
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'printf proc-event-stdout; printf proc-event-stderr >&2; exit 7'])
+  proc.setStdout(p, 'pipe')
+  proc.setStderr(p, 'pipe')
+  pOutSub = task.spawnFor(p, 'proc.proc', 'stdout', #onStdout)
+  pErrSub = task.spawnFor(p, 'proc.proc', 'stderr', #onStderr)
+  pExitSub = task.spawnFor(p, 'proc.proc', 'exit', #onExit)
+  proc.run(p)
+  proc.wait(p)
+
+  a = proc.create()
+  b = proc.create()
+  proc.setExecutable(a, 'printf')
+  proc.setArgs(a, ['proc-pipe-event-output'])
+  proc.setExecutable(b, 'cat')
+  proc.setStdout(b, 'pipe')
+  pg = proc.pipeTo(a, b)
+  pipeOutSub = task.spawnFor(b, 'proc.proc', 'stdout', #onPipeStdout)
+  pipeExitSub = task.spawnFor(pg, 'proc.pipe', 'exit', #onPipeExit)
+  proc.runPipe(pg)
+  proc.waitPipe(pg)
+  task.sleep(100)
+  task.stopFor(pOutSub)
+  task.stopFor(pErrSub)
+  task.stopFor(pExitSub)
+  task.stopFor(pipeOutSub)
+  task.stopFor(pipeExitSub)
+  io.outln('proc-async-events-ok')
+  OK
+
+#onStdout(event)
+  io.outln(event)
+  OK
+
+#onStderr(event)
+  io.outln(event)
+  OK
+
+#onExit(code)
+  io.outln(code)
+  OK
+
+#onPipeStdout(event)
+  io.outln(event)
+  OK
+
+#onPipeExit(codes)
+  io.outln(codes)
+  OK

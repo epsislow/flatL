@@ -1,0 +1,10 @@
+use native proc
+use native task
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sleep')
+  proc.setArgs(p, ['30'])
+  proc.run(p)
+  task.sleep(10000)
+  OK

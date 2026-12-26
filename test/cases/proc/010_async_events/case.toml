@@ -1,0 +1,7 @@
+suite = "proc"
+id = 10
+desc = "proc stdout stderr process exit and pipe exit events use task.spawnFor"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/proc_events.fb {root}/test/cases/proc/010_async_events/program.fl && {root}/bin/flc -o {tmp}/proc_cancel.fb {root}/test/cases/proc/010_async_events/cancel_program.fl && make -s test-proc-async-events TEST_BIN={tmp}/proc_async_events_test dbsl=0 && {tmp}/proc_async_events_test {tmp}/proc_events.fb {tmp}/proc_cancel.fb"
+expect_exit = 0
+stdout_contains = "proc-async-events-ok"
