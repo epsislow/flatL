@@ -2,6 +2,8 @@
 
 #include "flat_runtime_event.h"
 #include "flat_uibash_input.h"
+#include "flat_uibash_terminal.h"
+#include "flat_time.h"
 
 int flat_uibash_event_publish_input_ready(FlatRuntime *runtime,
                                           FlatUibashCore *core,
@@ -51,4 +53,56 @@ int flat_uibash_event_input_consumer_finish(FlatRuntime *runtime,
     rc = flat_uibash_input_notification_finish(core, term_id);
     flat_runtime_scheduler_unlock(runtime);
     return rc;
+}
+
+
+static uint64_t uibash_event_monotonic_ms(void) {
+    double now = flat_time_monotonic_ms();
+    return now > 0.0 ? (uint64_t)now : 0;
+}
+
+int flat_uibash_event_poll_input(FlatRuntime *runtime,
+                                FlatUibashCore *core,
+                                uint32_t term_id,
+                                FlatCollectionPool *source_coll,
+                                FlatStringPool *source_pool,
+                                struct FlatFileTable *source_files,
+                                unsigned *out_terminal_events,
+                                size_t *out_bytes_read) {
+    unsigned char bytes[256];
+    unsigned terminal_events = 0, rows = 0, columns = 0;
+    size_t byte_count = 0;
+    uint64_t now_ms;
+    int rc;
+
+    if (!runtime || !core || !term_id || !source_coll || !source_pool ||
+        !out_terminal_events || !out_bytes_read) return -1;
+    *out_terminal_events = 0;
+    *out_bytes_read = 0;
+    rc = flat_uibash_terminal_poll(core, term_id, 0, bytes, sizeof(bytes),
+                                   &byte_count, &terminal_events, &rows, &columns);
+    if (rc != 0) return -1;
+    now_ms = uibash_event_monotonic_ms();
+    flat_runtime_scheduler_lock(runtime);
+    if (byte_count) {
+        int feed_rc = flat_uibash_input_feed(core, term_id, bytes, byte_count, now_ms);
+        /* -2 means newest keys were dropped because the FIFO was full; the
+         * remaining queued keys are still valid and must be notified. */
+        if (feed_rc == -1) {
+            flat_runtime_scheduler_unlock(runtime);
+            return -1;
+        }
+    }
+    if (flat_uibash_input_tick(core, term_id, now_ms) < 0) {
+        flat_runtime_scheduler_unlock(runtime);
+        return -1;
+    }
+    flat_runtime_scheduler_unlock(runtime);
+
+    if (flat_uibash_event_publish_input_ready(runtime, core, term_id,
+                                               source_coll, source_pool,
+                                               source_files) < 0) return -1;
+    *out_terminal_events = terminal_events;
+    *out_bytes_read = byte_count;
+    return 0;
 }

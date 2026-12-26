@@ -88,3 +88,5 @@ it atomically only after the FIFO is empty. A later input burst must then produc
 a new broker event. The test deliberately uses a direct Event Broker
 subscription; public FlatL input-consumer APIs and the persistent consumer task
 are not part of this iteration.
+
+- `011_input_pump`: nonblocking terminal polling feeds the shared decoder/FIFO and emits one coalesced UDE `uibash/input` edge.

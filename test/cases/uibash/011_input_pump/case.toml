@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 11
+desc = "UIBASH nonblocking terminal pump decodes input and publishes one UDE edge"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && make -s test-uibash-input-pump TEST_BIN={tmp}/uibash_input_pump uibash=1 jwt=0 dbsl=0 dblm=0 http=0 dom=0 re=0 hash=0 -j2 && {tmp}/uibash_input_pump"
+expect_exit = 0

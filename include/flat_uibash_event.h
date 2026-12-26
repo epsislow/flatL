@@ -1,6 +1,7 @@
 #ifndef FLAT_UIBASH_EVENT_H
 #define FLAT_UIBASH_EVENT_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "flat_runtime.h"
@@ -35,6 +36,21 @@ int flat_uibash_event_publish_input_ready(FlatRuntime *runtime,
 int flat_uibash_event_input_consumer_finish(FlatRuntime *runtime,
                                             struct FlatUibashCore *core,
                                             uint32_t term_id);
+
+/* Nonblocking POSIX input pump: poll the entered terminal once, feed raw bytes
+ * through the decoder, resolve an expired ESC prefix, then publish one
+ * coalesced UDE input-ready edge if decoded keys are queued. The caller owns
+ * the cadence (normally an existing runtime/UI I/O pump); this function never
+ * creates tasks and never blocks waiting for terminal input. Returns 0 on a
+ * successful pump, -1 on invalid state/backend failure. */
+int flat_uibash_event_poll_input(FlatRuntime *runtime,
+                                struct FlatUibashCore *core,
+                                uint32_t term_id,
+                                FlatCollectionPool *source_coll,
+                                FlatStringPool *source_pool,
+                                struct FlatFileTable *source_files,
+                                unsigned *out_terminal_events,
+                                size_t *out_bytes_read);
 
 #ifdef __cplusplus
 }

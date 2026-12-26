@@ -365,3 +365,12 @@ remain deferred to later UIB1 stages.
 - This stage does not yet create a persistent FlatL input-consumer task or add
   public `uibash.on()` / `uibash.nextKey()` APIs. The actual poller-to-adapter
   call site and persistent task wait/wake lifecycle remain the next step.
+
+
+### UIB1-v10 — nonblocking terminal input pump
+
+- Connect the existing POSIX terminal poller to the shared key decoder/FIFO.
+- Add a nonblocking pump that feeds bytes, advances the ESC timeout, and publishes the existing coalesced UDE input-ready edge.
+- Keep task creation and dispatch outside the pump; it creates no task and never waits for input.
+- Validate PTY input through the real runtime Event Broker.
+- Remaining: schedule the pump from the runtime/UI I/O loop and attach the one-per-session SERIAL consumer; this iteration does not yet expose `uibash.on()` or `uibash.nextKey()`.
