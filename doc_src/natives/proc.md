@@ -196,3 +196,14 @@ execute VM code. Runtime activity leases keep the scheduler alive while a
 started process can still publish events. A `task.spawnFor()` subscription with
 `overflow: 'wait'` applies backpressure to the native reader rather than dropping
 that chunk.
+
+### Event backpressure and shutdown
+
+When a `task.spawnFor()` subscription uses `overflow: 'wait'`, the native
+monitor thread retries publication while the runtime is running and the process
+monitor remains active. If runtime cancellation begins, or owner teardown asks
+the monitor to stop, a blocked publication attempt is abandoned. This ensures
+that a full subscriber queue cannot prevent process-monitor threads from
+exiting and releasing their runtime activity leases. During cancellation,
+remaining child processes are terminated by the existing process teardown path;
+no FlatL code is executed on the monitor thread.

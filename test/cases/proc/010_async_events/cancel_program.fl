@@ -3,8 +3,14 @@ use native task
 
 #main
   p = proc.create()
-  proc.setExecutable(p, 'sleep')
-  proc.setArgs(p, ['30'])
+  proc.setExecutable(p, 'yes')
+  proc.setArgs(p, ['proc-event-flood'])
+  proc.setStdout(p, 'pipe')
+  sub = task.spawnFor(p, 'proc.proc', 'stdout', #onOutput, { mode: 'serial', queueCapacity: 1, overflow: 'wait' })
   proc.run(p)
+  task.sleep(10000)
+  OK
+
+#onOutput(bytes)
   task.sleep(10000)
   OK

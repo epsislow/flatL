@@ -1,5 +1,6 @@
 #include "fb_format.h"
 #include "flat_runtime.h"
+#include "flat_runtime_event.h"
 #include "flat_task.h"
 #include <pthread.h>
 #include <time.h>
@@ -103,7 +104,10 @@ done:
 cancel_done:
     if (cancel_thread_started) pthread_join(cancel_thread, NULL);
     if (cancel_runtime_owner) {
+        uint64_t id;
         if (cancel_root) (void)flat_runtime_task_destroy(cancel_runtime_owner, cancel_root);
+        for (id = 2; id <= 6; ++id) (void)flat_runtime_task_destroy(cancel_runtime_owner, id);
+        (void)flat_runtime_event_unsubscribe(cancel_runtime_owner, 1);
         /* Re-evaluate the terminal lifecycle after removing the cancelled task. */
         if (flat_runtime_shutdown_request(cancel_runtime_owner, FLAT_RUNTIME_SHUTDOWN_CANCEL) != 0 && !rc) rc = 13;
         if (flat_runtime_destroy(cancel_runtime_owner) != 0 && !rc) rc = 14;
