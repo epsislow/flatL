@@ -1,19 +1,7 @@
-#include "flat_uibash_core.h"
+#include "uibash_core_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct FlatUibashTerm {
-    uint32_t id;
-    int entered;
-} FlatUibashTerm;
-
-struct FlatUibashCore {
-    FlatUibashTerm *terms;
-    size_t term_count;
-    size_t term_capacity;
-    uint32_t next_term_id;
-};
 
 FlatUibashCore *flat_uibash_core_create(void) {
     FlatUibashCore *core = (FlatUibashCore *)calloc(1, sizeof(*core));
@@ -63,7 +51,7 @@ int flat_uibash_term_destroy(FlatUibashCore *core, uint32_t term_id) {
     return -1;
 }
 
-static FlatUibashTerm *flat_uibash_find_term(FlatUibashCore *core, uint32_t term_id) {
+FlatUibashTerm *flat_uibash_find_term_internal(FlatUibashCore *core, uint32_t term_id) {
     size_t i;
     if (!core || term_id == 0) return NULL;
     for (i = 0; i < core->term_count; ++i)
@@ -72,14 +60,14 @@ static FlatUibashTerm *flat_uibash_find_term(FlatUibashCore *core, uint32_t term
 }
 
 int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id) {
-    FlatUibashTerm *term = flat_uibash_find_term(core, term_id);
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
     if (!term || term->entered) return -1;
     term->entered = 1;
     return 0;
 }
 
 int flat_uibash_term_exit(FlatUibashCore *core, uint32_t term_id) {
-    FlatUibashTerm *term = flat_uibash_find_term(core, term_id);
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
     if (!term || !term->entered) return -1;
     term->entered = 0;
     return 0;

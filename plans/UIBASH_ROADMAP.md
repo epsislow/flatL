@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v5 public session lifecycle transitions implemented; host terminal acquisition, input and rendering are not yet implemented.**
+**UIB1-v8 key decoding and per-session input FIFO implemented; UDE delivery, output and redraw remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -194,7 +194,7 @@ Important boundary: these functions currently manage the Core lifecycle state on
 1. Audit existing `io`, task/UI-task, UDE, native module registration and FLEditor xterm.js integration points in the supplied source tree.
 2. Define terminal ownership and lifecycle (`createTerm`, `enter`, `wait`, `stop`, `exit`) without duplicating scheduler/UI-task infrastructure. (The host-neutral session transitions are implemented in UIB1-v5.)
 3. Implement native terminal acquisition/restoration and safe cleanup on normal exit, stop, errors and runtime shutdown.
-4. Implement key decoding and a session-owned FIFO input buffer. Handle partial escape sequences and distinguish key decoding from UDE delivery.
+4. Implement key decoding and a session-owned FIFO input buffer. Handle partial escape sequences and distinguish key decoding from UDE delivery. (Decoder/FIFO foundation implemented in UIB1-v8; see its changelog.)
 5. Implement ANSI output batching, terminal dimensions and a dirty/coalesced redraw scheduler.
 6. Add focused native tests for lifecycle, key decoding/buffering, resize, redraw coalescing/rate limiting and cleanup.
 
@@ -234,13 +234,37 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 
 - Mouse and touch input (V2).
 - Exact default redraw interval and whether zero disables throttling.
-- Exact public key naming/normalization and escape-sequence timeout policy.
-- Input buffer capacity and overflow/backpressure policy.
+- UTF-8 key decoding and modified-key CSI normalization.
+- Whether the 50 ms ESC timeout and 256-key FIFO capacity need configuration; current values are implementation defaults.
+- Input FIFO overflow currently drops newest keys and exposes a dropped counter; alternate backpressure policies remain unresolved.
 - Exact callback argument/result conventions and whether widget IDs are returned synchronously for all widget constructors.
 - Whether and how application `draw` handlers coexist with widget draw registrations in the final API.
 - Exact focus fallback when no prior focus remains.
 - Exact style configuration API; named styles such as `style1`/`style2` are illustrative only.
 - Exact terminal behavior for resize, suspend/resume and unsupported terminal capabilities.
+
+## UIB1-v8 — Key decoder and per-session input FIFO
+
+Implemented a host-neutral decoder/FIFO layer in `src/lib/uibash_input.c`:
+
+- ASCII bytes are delivered as individual key codes; CR/LF normalize to Enter,
+  Tab to Tab, and DEL/BS to Backspace.
+- Recognizes fragmented CSI arrow, Home/End and Delete sequences, plus SS3
+  Home/End sequences.
+- A standalone ESC is held for a 50 ms ambiguity timeout and emitted by
+  `flat_uibash_input_tick()`; incomplete CSI/SS3 sequences time out and are
+  preserved as ESC plus their literal bytes.
+- Unknown completed escape sequences are preserved rather than silently lost.
+- Each session has a 256-entry FIFO. On overflow, newest keys are dropped and
+  counted; feed returns `-2`, and `flat_uibash_input_take_dropped()` retrieves
+  and clears the drop count.
+- Decoder state and FIFO are session-owned and disappear with the session.
+
+The layer is internal C infrastructure only. It is not yet exposed as a public
+FlatL API, does not create tasks or emit UDE events, and does not decode UTF-8
+into Unicode code points or normalize modified-key CSI sequences. The test
+`009_key_decoder_fifo` covers controls, fragmented sequences, timeout, unknown
+sequences, FIFO ordering and overflow.
 
 ## 8. Engineering constraints
 

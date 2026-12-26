@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 9
+desc = "UIBASH key decoder handles ASCII, controls, fragmented ANSI sequences, ESC timeout and FIFO overflow"
+kind = "command"
+show_output = true
+cmd = "cd {root} && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=1 -Iinclude test/cases/uibash/009_key_decoder_fifo/key_decoder_fifo_test.c src/lib/uibash_core.c src/lib/uibash_input.c -o {tmp}/uibash_key_decoder_fifo && ({tmp}/uibash_key_decoder_fifo >{tmp}/uibash_key_decoder_fifo.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_key_decoder_fifo.log; fi; exit $rc)"
+expect_exit = 0

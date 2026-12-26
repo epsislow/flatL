@@ -1,0 +1,30 @@
+#ifndef FLAT_UIBASH_CORE_INTERNAL_H
+#define FLAT_UIBASH_CORE_INTERNAL_H
+
+#include "flat_uibash_core.h"
+#include "flat_uibash_input.h"
+
+typedef struct FlatUibashTerm {
+    uint32_t id;
+    int entered;
+    FlatUibashKey input_fifo[FLAT_UIBASH_INPUT_FIFO_CAPACITY];
+    size_t input_head;
+    size_t input_count;
+    size_t input_dropped;
+    unsigned char escape_buffer[16];
+    size_t escape_length;
+    uint64_t escape_started_ms;
+    int escape_state; /* 0 normal, 1 ESC pending, 2 CSI, 3 SS3 */
+} FlatUibashTerm;
+
+struct FlatUibashCore {
+    FlatUibashTerm *terms;
+    size_t term_count;
+    size_t term_capacity;
+    uint32_t next_term_id;
+};
+
+FlatUibashTerm *flat_uibash_find_term_internal(FlatUibashCore *core,
+                                               uint32_t term_id);
+
+#endif /* FLAT_UIBASH_CORE_INTERNAL_H */

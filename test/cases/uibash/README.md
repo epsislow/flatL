@@ -64,3 +64,16 @@ returns raw bytes unchanged, and reports resize and EOF separately. It does
 not decode keys, assemble escape sequences, enqueue a session FIFO, emit UDE
 events, or create tasks. The POSIX PTY case `008_terminal_input` covers timeout,
 fragmented input, resize, EOF, and cleanup when the PTY disappears.
+
+
+## Key decoding and input FIFO (UIB1-v8)
+
+`flat_uibash_input_feed()` incrementally decodes ASCII/control input and common
+ANSI/VT cursor/navigation sequences into a fixed-capacity FIFO owned by each
+session. `flat_uibash_input_tick()` resolves a standalone ESC after the 50 ms
+ambiguity timeout and flushes incomplete escape sequences as literal input.
+Unknown completed sequences are also preserved as ESC plus literal bytes.
+The FIFO capacity is 256 keys; overflow drops newest keys, returns `-2` from
+feed, and increments a counter retrieved with
+`flat_uibash_input_take_dropped()`. The decoder is internal and does not yet
+emit UDE events or expose a public FlatL key-reading function.
