@@ -33,25 +33,26 @@ int main(void) {
         rc = 5; goto done;
     }
 
-    /* Runtime destruction must release the Core even with live sessions. */
-    if (flat_runtime_destroy(runtime_a) != 0) { rc = 6; goto done; }
+    /* Runtime destruction must release the Core even with a live entered session. */
+    if (flat_uibash_term_enter(core_a, a2) != 0) { rc = 6; goto done; }
+    if (flat_runtime_destroy(runtime_a) != 0) { rc = 7; goto done; }
     runtime_a = NULL;
     if (flat_uibash_term_count(core_b) != 1 ||
-        flat_uibash_term_exists(core_b, b1) != 1) { rc = 7; goto done; }
+        flat_uibash_term_exists(core_b, b1) != 1) { rc = 8; goto done; }
 
     runtime_c = flat_runtime_create(NULL);
-    if (!runtime_c) { rc = 8; goto done; }
+    if (!runtime_c) { rc = 9; goto done; }
     core_c = flat_runtime_uibash_core(runtime_c);
     if (!core_c || core_c == core_b ||
         flat_uibash_term_create(core_c, &c1) != 0 || c1 != 1 ||
         flat_uibash_term_count(core_c) != 1) {
-        rc = 9; goto done;
+        rc = 10; goto done;
     }
 
  done:
-    if (runtime_a && flat_runtime_destroy(runtime_a) != 0 && !rc) rc = 10;
-    if (runtime_b && flat_runtime_destroy(runtime_b) != 0 && !rc) rc = 11;
-    if (runtime_c && flat_runtime_destroy(runtime_c) != 0 && !rc) rc = 12;
+    if (runtime_a && flat_runtime_destroy(runtime_a) != 0 && !rc) rc = 11;
+    if (runtime_b && flat_runtime_destroy(runtime_b) != 0 && !rc) rc = 12;
+    if (runtime_c && flat_runtime_destroy(runtime_c) != 0 && !rc) rc = 13;
     if (rc) {
         fprintf(stderr, "uibash runtime ownership test failed: %d\n", rc);
         return rc;

@@ -107,3 +107,30 @@ int flat_native_uibash_destroy_term(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, destroyed);
 }
+
+static int uibash_term_transition(FlatNativeCtx *ctx, int entering) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    int rc;
+
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0) {
+        return uibash_fail(ctx, entering ? "uibash.enter.args" : "uibash.exit.args");
+    }
+
+    flat_runtime_scheduler_lock(runtime);
+    rc = entering ? flat_uibash_term_enter(core, term_id)
+                  : flat_uibash_term_exit(core, term_id);
+    flat_runtime_scheduler_unlock(runtime);
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc == 0);
+}
+
+int flat_native_uibash_enter(FlatNativeCtx *ctx) {
+    return uibash_term_transition(ctx, 1);
+}
+
+int flat_native_uibash_exit(FlatNativeCtx *ctx) {
+    return uibash_term_transition(ctx, 0);
+}

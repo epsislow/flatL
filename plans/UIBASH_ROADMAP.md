@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v4 public session API implemented; terminal I/O and rendering are not yet implemented.**
+**UIB1-v5 public session lifecycle transitions implemented; host terminal acquisition, input and rendering are not yet implemented.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -173,12 +173,26 @@ The Core registry is caller-owned and not internally synchronized; its owner mus
 
 Validation is recorded in `plans/UIB1-v2_CHANGELOG.md`.
 
+### UIB1-v5 — Session lifecycle transitions
+
+Implemented:
+
+- Added `uibash.enter(termId)` and `uibash.exit(termId)`.
+- Each session has a host-neutral `created`/`entered` lifecycle state.
+- `enter` succeeds only for an existing session that is not already entered; `exit` succeeds only for an entered session. Repeated or unknown transitions return `false`.
+- Session destruction removes the lifecycle state as part of releasing the session.
+- Operations are serialized with the owning runtime scheduler mutex.
+- Added FlatL integration coverage in both single-threaded and four-worker execution.
+
+Important boundary: these functions currently manage the Core lifecycle state only. They do not yet acquire a TTY, change termios/raw mode, read input, or write terminal output. OS terminal ownership and guaranteed terminal restoration remain a separate backend milestone.
+
+
 ## 6. Initial implementation sequence
 
 ### UIB1 — terminal foundation
 
 1. Audit existing `io`, task/UI-task, UDE, native module registration and FLEditor xterm.js integration points in the supplied source tree.
-2. Define terminal ownership and lifecycle (`createTerm`, `enter`, `wait`, `stop`, `exit`) without duplicating scheduler/UI-task infrastructure.
+2. Define terminal ownership and lifecycle (`createTerm`, `enter`, `wait`, `stop`, `exit`) without duplicating scheduler/UI-task infrastructure. (The host-neutral session transitions are implemented in UIB1-v5.)
 3. Implement native terminal acquisition/restoration and safe cleanup on normal exit, stop, errors and runtime shutdown.
 4. Implement key decoding and a session-owned FIFO input buffer. Handle partial escape sequences and distinguish key decoding from UDE delivery.
 5. Implement ANSI output batching, terminal dimensions and a dirty/coalesced redraw scheduler.

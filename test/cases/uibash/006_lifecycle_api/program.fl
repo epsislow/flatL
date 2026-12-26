@@ -1,0 +1,41 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+
+  entered = uibash.enter(term)
+  entered == true
+
+  enteredAgain = uibash.enter(term)
+  enteredAgain == false
+
+  stillExists = uibash.termExists(term)
+  stillExists == true
+
+  exited = uibash.exit(term)
+  exited == true
+
+  exitedAgain = uibash.exit(term)
+  exitedAgain == false
+
+  unknownEnter = uibash.enter(999999)
+  unknownEnter == false
+
+  unknownExit = uibash.exit(999999)
+  unknownExit == false
+
+  destroyed = uibash.destroyTerm(term)
+  destroyed == true
+
+  enterDestroyed = uibash.enter(term)
+  enterDestroyed == false
+
+  activeTerm = uibash.createTerm()
+  activeEntered = uibash.enter(activeTerm)
+  activeEntered == true
+  activeDestroyed = uibash.destroyTerm(activeTerm)
+  activeDestroyed == true
+  activeStillExists = uibash.termExists(activeTerm)
+  activeStillExists == false
+
+  OK

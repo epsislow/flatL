@@ -36,3 +36,8 @@ These operations require a runtime-owned VM. The Core is shared by tasks in
 one runtime and isolated between runtimes. Access is serialized with the
 runtime scheduler lock. This checkpoint does not acquire or manipulate a
 terminal and does not add `enter`, `wait`, `stop`, or `exit` operations.
+
+
+## Session lifecycle
+
+`006_lifecycle_api` verifies the host-neutral `enter`/`exit` state transitions, including duplicate transitions, unknown IDs, and destroyed sessions. These operations do not yet acquire or modify the operating-system terminal; that belongs to the native terminal backend milestone.

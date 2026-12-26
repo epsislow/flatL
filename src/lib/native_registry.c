@@ -682,6 +682,8 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "createTerm", "uibash.createTerm() -> termId"),
     META_SIG("uibash", "termExists", "uibash.termExists(termId) -> BOOL"),
     META_SIG("uibash", "destroyTerm", "uibash.destroyTerm(termId) -> BOOL"),
+    META_SIG("uibash", "enter", "uibash.enter(termId) -> BOOL"),
+    META_SIG("uibash", "exit", "uibash.exit(termId) -> BOOL"),
 };
 
 int flat_native_is_core_module(const char *mod) {

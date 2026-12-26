@@ -124,6 +124,8 @@ static void register_embedded_uibash(void) {
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CREATE_TERM, flat_native_uibash_create_term);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_TERM_EXISTS, flat_native_uibash_term_exists);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_DESTROY_TERM, flat_native_uibash_destroy_term);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_ENTER, flat_native_uibash_enter);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_EXIT, flat_native_uibash_exit);
 }
 #endif
 

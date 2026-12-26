@@ -34,6 +34,8 @@ int flat_native_proc_force_close_pipe(FlatNativeCtx *ctx);
 int flat_native_uibash_create_term(FlatNativeCtx *ctx);
 int flat_native_uibash_term_exists(FlatNativeCtx *ctx);
 int flat_native_uibash_destroy_term(FlatNativeCtx *ctx);
+int flat_native_uibash_enter(FlatNativeCtx *ctx);
+int flat_native_uibash_exit(FlatNativeCtx *ctx);
 int flat_native_proc_read(FlatNativeCtx *ctx);
 int flat_native_proc_write(FlatNativeCtx *ctx);
 int flat_native_proc_close_stream(FlatNativeCtx *ctx);
