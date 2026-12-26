@@ -1,0 +1,5 @@
+use native proc
+
+#main
+  io.outln('proc-module-ok')
+  OK

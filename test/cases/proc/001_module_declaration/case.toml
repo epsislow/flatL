@@ -1,0 +1,6 @@
+suite = "proc"
+id = 1
+desc = "Linux native proc module declaration is accepted by the compiler"
+kind = "exec"
+cmd = "{root}/bin/flc -o {tmp}/proc_module.fb {root}/test/cases/proc/001_module_declaration/program.fl"
+expect_exit = 0

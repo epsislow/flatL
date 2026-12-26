@@ -663,6 +663,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_DBMAR "dbmar"
 #define FLAT_NATIVE_MODULE_DBLM "dblm"
 #define FLAT_NATIVE_MODULE_FFI "ffi"
+#define FLAT_NATIVE_MODULE_PROC "proc"
 
 #define FLAT_NATIVE_CORE_COUNT ((int)FLAT_NATIVE_MATH_TRIG_SIN)
 #define FLAT_NATIVE_MODULE_MATH_TRIG "math.trig"

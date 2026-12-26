@@ -700,6 +700,9 @@ int flat_native_is_module_id(const char *mod) {
 #if FLAT_WITH_DBLM
         FLAT_NATIVE_MODULE_DBLM,
 #endif
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+        FLAT_NATIVE_MODULE_PROC,
+#endif
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,
         FLAT_NATIVE_MODULE_SYNC,
