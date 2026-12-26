@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design in progress. No UIBASH implementation is included in this baseline.**
+**UIB1-v1 audit checkpoint completed; no UIBASH runtime implementation is included yet.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -145,7 +145,17 @@ These are planning buckets, not a requirement to finish every family before begi
 
 Each archive should be a complete source snapshot based on the immediately preceding agreed baseline, with a short change note and validation results. The roadmap remains in `plans/` and is updated as decisions or implementation status change.
 
-## 5. Initial implementation sequence
+## 5. Implementation checkpoints
+
+### UIB1-v1 — Core boundary and integration audit
+
+Completed as a documentation/test-layout checkpoint. See `plans/UIB1-v1_CORE_BOUNDARY.md`. The audit confirms the existing optional native-module pattern, the available task/UDE primitives, the distinction between line-oriented `io.in*` and interactive terminal input, and the current FLEditor xterm.js host path. It reserves `test/cases/uibash/` and `test/cases/uibash_wasm/`; executable cases are added with the behaviors they test. No runtime code or public UIBASH API is introduced in UIB1-v1.
+
+### Next: UIB1-v2 — Optional module and minimal Core/session skeleton
+
+Keep this increment deliberately small: optional build registration plus a minimal Core/session object with deterministic create/destroy behavior and focused `uibash` tests. Do not combine terminal raw mode, key decoding, redraw scheduling, or widgets into this increment.
+
+## 6. Initial implementation sequence
 
 ### UIB1 — terminal foundation
 
@@ -188,7 +198,7 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 - Additional widgets and styles after the first widget contracts are stable.
 - xterm.js backend parity and browser-host integration according to the host audit.
 
-## 6. Explicitly deferred / unresolved
+## 7. Explicitly deferred / unresolved
 
 - Mouse and touch input (V2).
 - Exact default redraw interval and whether zero disables throttling.
@@ -200,7 +210,7 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 - Exact style configuration API; named styles such as `style1`/`style2` are illustrative only.
 - Exact terminal behavior for resize, suspend/resume and unsupported terminal capabilities.
 
-## 7. Engineering constraints
+## 8. Engineering constraints
 
 - Do not invent FlatL syntax or native APIs; verify all examples against the current compiler/runtime conventions.
 - Reuse existing scheduler, UI Task and UDE mechanisms. Avoid a parallel event dispatcher or a per-key task explosion.
