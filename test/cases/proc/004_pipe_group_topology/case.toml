@@ -1,0 +1,10 @@
+suite = "proc"
+id = 4
+desc = "build a linear pipe group and append new processes at its tail"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc-pipe-topology-ok"

@@ -1,0 +1,16 @@
+use native proc
+
+#main
+  a = proc.create()
+  b = proc.create()
+  c = proc.create()
+  d = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setExecutable(b, 'sh')
+  proc.setExecutable(c, 'sh')
+  proc.setExecutable(d, 'sh')
+  pg = proc.pipeTo(a, b)
+  proc.addPipeTo(pg, c, d)
+  pg > 0
+  io.outln('proc-pipe-topology-ok')
+  OK

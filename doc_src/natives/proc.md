@@ -1,9 +1,9 @@
 # proc — native process configuration
 
 `proc` is an optional native module for Linux and Android (including Termux).
-It is not available on Windows or WASM. This stage provides numeric process IDs
-and pre-start configuration only; it does not create an operating-system
-process yet.
+It is not available on Windows or WASM. It provides numeric process IDs,
+pre-start configuration, individual process execution, and linear pipe-group
+topology. Pipe-group OS execution is added in a later stage.
 
 ```flat
 use native proc
@@ -18,6 +18,11 @@ use native proc
   proc.setStdout(p, 'pipe')
   proc.setStderr(p, 'inherit')
   copy = proc.clone(p)
+  a = proc.create()
+  b = proc.create()
+  c = proc.create()
+  pg = proc.pipeTo(a, b)
+  proc.addPipeTo(pg, c)
   OK
 ```
 
@@ -48,6 +53,20 @@ process do not affect the other. The clone is unstarted and receives a new ID.
 The executable is configured separately from the argument list. The argument
 list contains arguments passed to that executable; it does not include a shell
 command string. Shell execution is not implicit.
+
+## Linear pipe groups
+
+`pipeTo(a, b, ...)` creates a runtime-local numeric pipe-group ID and records
+the ordered topology `a.stdout -> b.stdin -> ...`. `addPipeTo(pg, c, d, ...)`
+appends only new processes to the tail. A group can contain at most 64 processes.
+The topology is linear: no branching, fan-out, or process reuse. A process may
+belong to only one group. `clone()` never copies group membership.
+
+This stage records and validates topology only. The OS pipes are created and
+the group is launched by `proc.runPipe()` in the following implementation
+stage. Until then, a process assigned to a group cannot be started with
+`proc.run()`; this prevents bypassing the declared pipeline topology. Process
+configuration setters remain available until a process is started.
 
 ## Build and tests
 

@@ -138,6 +138,8 @@ static void register_embedded_proc(void) {
     flat_native_plugin_register(FLAT_NATIVE_PROC_EXIT_CODE, flat_native_proc_exit_code);
     flat_native_plugin_register(FLAT_NATIVE_PROC_IS_RUNNING, flat_native_proc_is_running);
     flat_native_plugin_register(FLAT_NATIVE_PROC_HAS_RUN, flat_native_proc_has_run);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_PIPE_TO, flat_native_proc_pipe_to);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_ADD_PIPE_TO, flat_native_proc_add_pipe_to);
 }
 #endif
 

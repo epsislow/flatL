@@ -41,13 +41,24 @@ typedef struct ProcConfig {
     int exit_valid;
     int exit_code;
     int stream_fd[3]; /* parent side: stdin write, stdout/stderr read */
+    uint64_t pipe_group_id;
     struct ProcConfig *next;
 } ProcConfig;
+
+typedef struct ProcPipeGroup {
+    uint64_t id;
+    uint64_t *members;
+    size_t count;
+    size_t capacity;
+    struct ProcPipeGroup *next;
+} ProcPipeGroup;
 
 typedef struct ProcRegistry {
     void *owner;
     uint64_t next_id;
+    uint64_t next_pipe_id;
     ProcConfig *processes;
+    ProcPipeGroup *pipe_groups;
     struct ProcRegistry *next;
 } ProcRegistry;
 
@@ -87,9 +98,15 @@ static void proc_config_free(ProcConfig *p) {
 static void proc_registry_free(ProcRegistry *r) {
     ProcConfig *p, *next;
     if (!r) return;
+    ProcPipeGroup *g, *gnext;
     for (p = r->processes; p; p = next) {
         next = p->next;
         proc_config_free(p);
+    }
+    for (g = r->pipe_groups; g; g = gnext) {
+        gnext = g->next;
+        free(g->members);
+        free(g);
     }
     free(r);
 }
@@ -132,6 +149,7 @@ static ProcRegistry *proc_registry_get(FlatNativeCtx *ctx, int create) {
     if (!r) return NULL;
     r->owner = owner;
     r->next_id = 1;
+    r->next_pipe_id = 1;
     r->next = proc_registries;
     proc_registries = r;
     return r;
@@ -428,6 +446,99 @@ int flat_native_proc_set_stdout(FlatNativeCtx *ctx) { return proc_set_stream(ctx
 int flat_native_proc_set_stderr(FlatNativeCtx *ctx) { return proc_set_stream(ctx,2); }
 
 
+
+static ProcPipeGroup *proc_pipe_find(ProcRegistry *r, uint64_t id) {
+    ProcPipeGroup *g;
+    for (g = r ? r->pipe_groups : NULL; g; g = g->next) if (g->id == id) return g;
+    return NULL;
+}
+
+static int proc_pipe_reserve(ProcPipeGroup *g, size_t additional) {
+    uint64_t *next;
+    size_t need, cap;
+    if (!g || additional > 64 || g->count > 64 - additional) return -1;
+    need = g->count + additional;
+    if (need <= g->capacity) return 0;
+    cap = g->capacity ? g->capacity : 4;
+    while (cap < need) { cap *= 2; if (cap > 64) cap = 64; }
+    next = (uint64_t *)realloc(g->members, cap * sizeof *next);
+    if (!next) return -1;
+    g->members = next; g->capacity = cap;
+    return 0;
+}
+
+static int proc_pipe_append(ProcPipeGroup *g, uint64_t id) {
+    if (proc_pipe_reserve(g, 1) != 0) return -1;
+    g->members[g->count++] = id;
+    return 0;
+}
+
+static int proc_pipe_parse_ids(FlatNativeCtx *ctx, uint64_t *ids, int max, int *count) {
+    char raw[FGIR_MAX_LINE]; FlatValue vals[8]; int n = 0, i;
+    if (!ctx || !ctx->inner || max > 8) return -1;
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (proc_parse_values(ctx, raw, vals, max, &n) != 0 || n < 2) {
+        if (n) proc_release_values(ctx, vals, n);
+        return -1;
+    }
+    for (i = 0; i < n; ++i) {
+        if (proc_value_id(&vals[i], &ids[i]) != 0) {
+            proc_release_values(ctx, vals, n); return -1;
+        }
+    }
+    proc_release_values(ctx, vals, n); *count = n; return 0;
+}
+
+int flat_native_proc_pipe_to(FlatNativeCtx *ctx) {
+    uint64_t ids[8]; int n = 0, i; ProcRegistry *r; ProcPipeGroup *g = NULL; ProcConfig *p;
+    if (!ctx || !ctx->out || proc_pipe_parse_ids(ctx, ids, 8, &n) != 0)
+        return proc_fail(ctx, "proc.pipeTo.args");
+    pthread_mutex_lock(&proc_registry_lock);
+    r = proc_registry_get(ctx, 1);
+    if (!r) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.memory"); }
+    for (i = 0; i < n; ++i) {
+        int j;
+        p = proc_find(r, ids[i]);
+        if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.process.unknown"); }
+        if (p->pipe_group_id || p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.process-unavailable"); }
+        for (j = 0; j < i; ++j) if (ids[j] == ids[i]) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.duplicate-process"); }
+    }
+    if (!r->next_pipe_id || r->next_pipe_id > 9007199254740991ULL) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.id-exhausted"); }
+    g = (ProcPipeGroup *)calloc(1, sizeof *g);
+    if (!g) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.memory"); }
+    g->id = r->next_pipe_id++;
+    for (i = 0; i < n; ++i) {
+        if (proc_pipe_append(g, ids[i]) != 0) { free(g->members); free(g); pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.memory"); }
+    }
+    g->next = r->pipe_groups; r->pipe_groups = g;
+    for (i = 0; i < n; ++i) proc_find(r, ids[i])->pipe_group_id = g->id;
+    pthread_mutex_unlock(&proc_registry_lock);
+    proc_ok(ctx); return flat_value_set_number(ctx->out, (double)g->id);
+}
+
+int flat_native_proc_add_pipe_to(FlatNativeCtx *ctx) {
+    uint64_t ids[8]; int n = 0, i; ProcRegistry *r; ProcPipeGroup *g; ProcConfig *p;
+    if (!ctx || !ctx->out || proc_pipe_parse_ids(ctx, ids, 8, &n) != 0)
+        return proc_fail(ctx, "proc.addPipeTo.args");
+    pthread_mutex_lock(&proc_registry_lock);
+    r = proc_registry_get(ctx, 0); g = r ? proc_pipe_find(r, ids[0]) : NULL;
+    if (!g) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.unknown"); }
+    if (g->count + (size_t)(n - 1) > 64) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.too-many-processes"); }
+    for (i = 1; i < n; ++i) {
+        int j;
+        p = proc_find(r, ids[i]);
+        if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.process.unknown"); }
+        if (p->pipe_group_id || p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.process-unavailable"); }
+        for (j = 1; j < i; ++j) if (ids[j] == ids[i]) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.duplicate-process"); }
+    }
+    if (proc_pipe_reserve(g, (size_t)(n - 1)) != 0) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.memory"); }
+    for (i = 1; i < n; ++i) {
+        g->members[g->count++] = ids[i];
+        proc_find(r, ids[i])->pipe_group_id = g->id;
+    }
+    pthread_mutex_unlock(&proc_registry_lock); proc_ok(ctx); return flat_value_set_bool(ctx->out, 1);
+}
+
 static char *proc_env_lookup(char **envp, const char *name) {
     size_t n = strlen(name); int i;
     for (i = 0; envp && envp[i]; ++i) if (strncmp(envp[i], name, n) == 0 && envp[i][n] == '=') return envp[i] + n + 1;
@@ -543,6 +654,7 @@ int flat_native_proc_run(FlatNativeCtx *ctx) {
     pthread_mutex_lock(&proc_registry_lock); r=proc_registry_get(ctx,0); p=proc_find(r,id);
     if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.unknown"); }
     if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.already-started"); }
+    if (p->pipe_group_id) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.in-pipe-group"); }
     if (!p->executable || !p->executable[0]) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.executable.required"); }
     envp=proc_build_env(p); argv=(char **)calloc(p->argc+2,sizeof(char *));
     if (!envp || !argv) goto setup_fail_locked;
@@ -667,4 +779,6 @@ int flat_native_proc_has_run(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_is_running(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_exit_code(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_pid(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_pipe_to(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_add_pipe_to(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 #endif
