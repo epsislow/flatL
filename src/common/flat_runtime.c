@@ -3947,6 +3947,33 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
             return NULL;
         }
     }
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+    {
+        static const FlatShutdownParticipantOps proc_ops = {
+            NULL, flat_native_proc_runtime_poll,
+            flat_native_proc_runtime_drain,
+            flat_native_proc_runtime_cancel
+        };
+        if (flat_shutdown_coordinator_register(runtime->shutdown_coordinator,
+                "proc", 25, &proc_ops, runtime) != 0) {
+            flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
+            runtime->shutdown_coordinator = NULL;
+            flat_host_config_destroy(&runtime->host);
+            (void)flat_ready_queue_close(&runtime->ready_queue);
+            (void)flat_ready_queue_destroy(&runtime->ready_queue);
+#if FLAT_WITH_WS_SERVER
+            (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
+            (void)flat_io_service_destroy(runtime->io_service);
+#endif
+#if FLAT_WITH_WEBSOCKET
+            (void)flat_mutex_destroy(&runtime->socket_mutex);
+#endif
+            (void)flat_mutex_destroy(&runtime->scheduler_mutex);
+            free(runtime);
+            return NULL;
+        }
+    }
+#endif
     {
         static const FlatShutdownParticipantOps activity_ops = {
             NULL, runtime_shutdown_activity_poll,

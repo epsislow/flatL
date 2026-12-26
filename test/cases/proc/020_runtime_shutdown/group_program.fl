@@ -1,0 +1,18 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'trap \'printf graceful > "$PROC_TEST_MARKER"; exit 23\' TERM; while :; do :; done'])
+  proc.setEnv(a, 'PROC_TEST_MARKER', 'proc-group-a.marker')
+
+  b = proc.create()
+  proc.setExecutable(b, 'sh')
+  proc.setArgs(b, ['-c', 'trap \'printf graceful > "$PROC_TEST_MARKER"; exit 23\' TERM; while :; do :; done'])
+  proc.setEnv(b, 'PROC_TEST_MARKER', 'proc-group-b.marker')
+
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  io.outln(proc.pid(a))
+  io.outln(proc.pid(b))
+  OK

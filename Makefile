@@ -1926,6 +1926,12 @@ test-proc-async-events: $(FLVM_TEST_COMMON_PREREQS)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/proc/010_async_events/proc_async_events_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
+# Integration test for proc child lifecycle during the existing runtime DRAIN/CANCEL coordinator.
+.PHONY: test-proc-runtime-shutdown
+test-proc-runtime-shutdown: $(FLVM_TEST_COMMON_PREREQS)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/proc/020_runtime_shutdown/proc_runtime_shutdown_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # Integration test for persistent event subscriptions automatically dispatched by the scheduler.
 .PHONY: test-runtime-event-auto-dispatch
 test-runtime-event-auto-dispatch: $(FLVM_TEST_COMMON_OBJ)

@@ -789,6 +789,10 @@ typedef struct {
 } FlatNativeCtx;
 
 void flat_native_proc_owner_destroy(void *owner);
+/* POSIX proc integration with the existing runtime shutdown coordinator. */
+int flat_native_proc_runtime_drain(void *runtime);
+int flat_native_proc_runtime_cancel(void *runtime);
+int flat_native_proc_runtime_poll(void *runtime);
 int flat_native_proc_run(FlatNativeCtx *ctx);
 int flat_native_proc_pid(FlatNativeCtx *ctx);
 int flat_native_proc_wait(FlatNativeCtx *ctx);

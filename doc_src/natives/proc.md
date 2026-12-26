@@ -86,6 +86,26 @@ their name are resolved through the configured child `PATH` (or `/bin:/usr/bin`
 when no PATH is present).
 
 
+## Runtime shutdown
+
+Processes owned by a runtime participate in the runtime's existing shutdown
+coordinator. No separate proc shutdown worker or timeout is introduced.
+
+- During `DRAIN`, FlatL sends `SIGTERM` to every running child process and
+  waits for children to exit and for existing proc event-monitor threads to
+  finish. There is no automatic timeout and no automatic `SIGKILL`.
+- During `CANCEL`, FlatL sends `SIGKILL` to running child processes and asks
+  existing proc event-monitor threads to stop. Runtime shutdown waits until
+  children have been reaped and monitor threads have finished.
+- New child processes cannot be started after the owning runtime has entered
+  `DRAIN` or `CANCEL`.
+- The existing runtime cleanup remains responsible for joining native threads,
+  releasing activity leases, and destroying the Event Broker/runtime state.
+
+These rules apply to individual processes and to every process in a pipeGroup.
+The runtime does not change the process-level `close()` timeout behavior: an
+explicit `proc.close()` timeout raises panic and never escalates to `SIGKILL`.
+
 ## Signals and process cleanup
 
 `terminate()` sends `SIGTERM`; `kill()` sends `SIGKILL`. Both return after the

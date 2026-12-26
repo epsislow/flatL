@@ -4,6 +4,7 @@
 #include "flat_number.h"
 #include "flat_value.h"
 #include "flat_runtime_event.h"
+#include "flat_runtime.h"
 
 #include <pthread.h>
 #include <poll.h>
@@ -176,6 +177,72 @@ void flat_native_proc_owner_destroy(void *owner) {
     }
     proc_registry_free(r);
 }
+
+/* Runtime shutdown participation uses the coordinator already owned by
+ * FlatRuntime. DRAIN asks every live child to stop gracefully; CANCEL kills
+ * children immediately and asks existing event monitors to leave. The poll
+ * callback only confirms that children have been reaped and monitors have
+ * finished; it does not introduce another thread or cleanup mechanism. */
+int flat_native_proc_runtime_drain(void *runtime) {
+    ProcRegistry *r;
+    ProcConfig *p;
+    int failed = 0;
+    if (!runtime) return -1;
+    pthread_mutex_lock(&proc_registry_lock);
+    for (r = proc_registries; r && r->owner != runtime; r = r->next) {}
+    if (!r) { pthread_mutex_unlock(&proc_registry_lock); return 0; }
+    for (p = r->processes; p; p = p->next) {
+        if (p->running && p->os_pid > 0 && kill(p->os_pid, SIGTERM) != 0 && errno != ESRCH)
+            failed = 1;
+    }
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+    return failed ? -1 : 0;
+}
+
+int flat_native_proc_runtime_cancel(void *runtime) {
+    ProcRegistry *r;
+    ProcConfig *p;
+    int failed = 0;
+    if (!runtime) return -1;
+    pthread_mutex_lock(&proc_registry_lock);
+    for (r = proc_registries; r && r->owner != runtime; r = r->next) {}
+    if (!r) { pthread_mutex_unlock(&proc_registry_lock); return 0; }
+    for (p = r->processes; p; p = p->next) {
+        p->event_stop = 1;
+        if (p->running && p->os_pid > 0 && kill(p->os_pid, SIGKILL) != 0 && errno != ESRCH)
+            failed = 1;
+    }
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+    return failed ? -1 : 0;
+}
+
+int flat_native_proc_runtime_poll(void *runtime) {
+    ProcRegistry *r;
+    ProcConfig *p;
+    int pending = 0, failed = 0;
+    if (!runtime) return -1;
+    pthread_mutex_lock(&proc_registry_lock);
+    for (r = proc_registries; r && r->owner != runtime; r = r->next) {}
+    if (!r) { pthread_mutex_unlock(&proc_registry_lock); return 0; }
+    for (p = r->processes; p; p = p->next) {
+        int done = 0;
+        if (p->starting) {
+            pending = 1;
+        } else if (p->running) {
+            if (p->has_run && !p->wait_in_progress) {
+                if (proc_reap(p, 0, &done) != 0) failed = 1;
+            }
+            if (p->running) pending = 1;
+        }
+        if (p->event_thread_started && !p->event_thread_done) pending = 1;
+    }
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+    return failed ? -1 : pending;
+}
+
 static ProcRegistry *proc_registry_get(FlatNativeCtx *ctx, int create) {
     void *owner;
     ProcRegistry *r;
@@ -962,6 +1029,18 @@ static int proc_event_worker_start(FlatNativeCtx *ctx, ProcConfig *p) {
     return 0;
 }
 
+static int proc_event_worker_start_after_run(FlatNativeCtx *ctx, ProcConfig *p) {
+    if (proc_event_worker_start(ctx, p) == 0) return 0;
+    /* If shutdown won the race after fork/exec, its participant already owns
+     * child termination and event publication is no longer accepted. Do not
+     * turn a successfully launched child into a task failure just because a
+     * new monitor lease can no longer be acquired. */
+    if (ctx && ctx->runtime_context &&
+        flat_runtime_lifecycle(ctx->runtime_context) != FLAT_RUNTIME_RUNNING)
+        return 0;
+    return -1;
+}
+
 static int proc_parse_one_id(FlatNativeCtx *ctx, uint64_t *id) {
     char raw[FGIR_MAX_LINE]; FlatValue v[1]; int n=0;
     if (!ctx || !ctx->inner) return -1;
@@ -975,7 +1054,12 @@ int flat_native_proc_run(FlatNativeCtx *ctx) {
     int in[2]={-1,-1}, out[2]={-1,-1}, err[2]={-1,-1}, ep[2]={-1,-1};
     int nullin=-1, nullout=-1, execerr=0; pid_t pid; ssize_t got;
     if (proc_parse_one_id(ctx,&id)!=0) return proc_fail(ctx,"proc.run.args");
-    pthread_mutex_lock(&proc_registry_lock); r=proc_registry_get(ctx,0); p=proc_find(r,id);
+    pthread_mutex_lock(&proc_registry_lock);
+    if (ctx->runtime_context && flat_runtime_lifecycle(ctx->runtime_context) != FLAT_RUNTIME_RUNNING) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.runtime.shutting-down");
+    }
+    r=proc_registry_get(ctx,0); p=proc_find(r,id);
     if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.unknown"); }
     if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.already-started"); }
     if (p->pipe_group_id) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.in-pipe-group"); }
@@ -1014,6 +1098,10 @@ child_error:
         e=errno; (void)write(ep[1],&e,sizeof e); _exit(127);
     }
     close(ep[1]); ep[1]=-1;
+    /* Publish the child PID before dropping the registry lock for the exec
+       handshake, so a concurrent DRAIN/CANCEL cannot miss a starting child. */
+    p->os_pid = pid;
+    p->running = 1;
     if(in[0]>=0){close(in[0]);in[0]=-1;p->stream_fd[0]=in[1];in[1]=-1;}
     if(out[1]>=0){close(out[1]);out[1]=-1;p->stream_fd[1]=out[0];out[0]=-1;}
     if(err[1]>=0){close(err[1]);err[1]=-1;p->stream_fd[2]=err[0];err[0]=-1;}
@@ -1021,16 +1109,27 @@ child_error:
     pthread_mutex_unlock(&proc_registry_lock);
     do { got=read(ep[0],&execerr,sizeof execerr); } while(got<0 && errno==EINTR);
     close(ep[0]); ep[0]=-1; proc_free_envp(envp); proc_free_candidates(candidates); free(argv);
-    if(got<0) { kill(pid,SIGKILL); { int st; while(waitpid(pid,&st,0)<0 && errno==EINTR){} } return proc_fail(ctx,"proc.exec-status.failed"); }
+    if(got<0) {
+        int st; kill(pid,SIGKILL); while(waitpid(pid,&st,0)<0 && errno==EINTR){}
+        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
+        if(p) {
+            int k;
+            p->starting=0; p->running=0; p->os_pid=0; p->start_failed=1;
+            for(k=0;k<3;k++) if(p->stream_fd[k]>=0){close(p->stream_fd[k]);p->stream_fd[k]=-1;}
+        }
+        pthread_cond_broadcast(&proc_registry_cond); pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx,"proc.exec-status.failed");
+    }
     if(got>0) {
         int st; while(waitpid(pid,&st,0)<0 && errno==EINTR){}
-        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id); if(p) { int k; p->starting=0; p->start_failed=1; for(k=0;k<3;k++) if(p->stream_fd[k]>=0){close(p->stream_fd[k]);p->stream_fd[k]=-1;} } pthread_mutex_unlock(&proc_registry_lock);
+        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id); if(p) { int k; p->starting=0; p->running=0; p->os_pid=0; p->start_failed=1; for(k=0;k<3;k++) if(p->stream_fd[k]>=0){close(p->stream_fd[k]);p->stream_fd[k]=-1;} } pthread_cond_broadcast(&proc_registry_cond); pthread_mutex_unlock(&proc_registry_lock);
         return proc_fail(ctx, execerr==ENOENT?"proc.exec.not-found":execerr==EACCES?"proc.exec.permission":"proc.exec.failed");
     }
     pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
     if (p) { p->starting=0; p->os_pid=pid; p->has_run=1; p->running=1; }
+    pthread_cond_broadcast(&proc_registry_cond);
     pthread_mutex_unlock(&proc_registry_lock);
-    if (p && proc_event_worker_start(ctx, p) != 0)
+    if (p && proc_event_worker_start_after_run(ctx, p) != 0)
         return proc_fail(ctx, "proc.events.worker-start-failed");
     proc_ok(ctx); return flat_value_set_bool(ctx->out,1);
 setup_fail_locked:
@@ -1094,6 +1193,10 @@ int flat_native_proc_run_pipe(FlatNativeCtx *ctx) {
         return proc_fail(ctx, "proc.runPipe.args");
 
     pthread_mutex_lock(&proc_registry_lock);
+    if (ctx->runtime_context && flat_runtime_lifecycle(ctx->runtime_context) != FLAT_RUNTIME_RUNNING) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.runtime.shutting-down");
+    }
     r = proc_registry_get(ctx, 0);
     g = r ? proc_pipe_find(r, group_id) : NULL;
     if (!g) {
@@ -1289,7 +1392,7 @@ pipe_child_error:
     pthread_mutex_unlock(&proc_registry_lock);
 
     for (i = 0; i < n; ++i) {
-        if (proc_event_worker_start(ctx, items[i].process) != 0) {
+        if (proc_event_worker_start_after_run(ctx, items[i].process) != 0) {
             /* Launch succeeded; preserve process state and surface the monitor failure. */
             proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
             free(edges); free(items);
@@ -2227,6 +2330,9 @@ int flat_native_proc_force_close(FlatNativeCtx *ctx) { return proc_close_common(
 
 #else
 void flat_native_proc_owner_destroy(void *owner) { (void)owner; }
+int flat_native_proc_runtime_drain(void *runtime) { (void)runtime; return 0; }
+int flat_native_proc_runtime_cancel(void *runtime) { (void)runtime; return 0; }
+int flat_native_proc_runtime_poll(void *runtime) { (void)runtime; return 0; }
 int flat_native_proc_create(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_clone(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_set_executable(FlatNativeCtx *ctx) { (void)ctx; return -1; }
