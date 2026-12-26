@@ -119,6 +119,14 @@ static int g_loaded_vcx;
 static int g_loaded_executor;
 static int g_loaded_csv;
 
+#if FLAT_WITH_UIBASH
+static void register_embedded_uibash(void) {
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_CREATE_TERM, flat_native_uibash_create_term);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_TERM_EXISTS, flat_native_uibash_term_exists);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_DESTROY_TERM, flat_native_uibash_destroy_term);
+}
+#endif
+
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
 static void register_embedded_proc(void) {
     flat_native_plugin_register(FLAT_NATIVE_PROC_CREATE, flat_native_proc_create);
@@ -962,6 +970,9 @@ static void flat_native_runtime_init_locked(void) {
 #endif
     register_embedded_vcx();
     register_embedded_executor();
+#if FLAT_WITH_UIBASH
+    register_embedded_uibash();
+#endif
     register_embedded_str_extras();
     g_registering_embedded = 0;
 }

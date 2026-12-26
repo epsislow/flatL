@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v2 minimal Core/session registry implemented; terminal I/O and rendering are not yet implemented.**
+**UIB1-v4 public session API implemented; terminal I/O and rendering are not yet implemented.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -248,3 +248,20 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 - Regression coverage verifies Core isolation, independent ID sequences,
   monotonic IDs within one runtime, and cleanup with live session records.
 - No terminal backend, input handling, rendering, or widget API is added.
+
+
+## UIB1-v4 — Minimal public session API
+
+- Added `uibash.createTerm()`, returning a positive numeric session ID from
+  the Core owned by the current runtime.
+- Added `uibash.termExists(termId)`, returning a BOOL for current registration.
+- Added `uibash.destroyTerm(termId)`, returning `true` when an existing
+  session is removed and `false` for an unknown/already removed numeric ID.
+- Calls require a runtime-backed VM; standalone VMs fail with a native context
+  error rather than accessing a process-global registry.
+- Core operations are serialized with the owning runtime scheduler mutex, so
+  concurrent task workers cannot race the registry.
+- Added a FlatL integration test for creation, lookup, destruction, repeated
+  destruction and monotonic/non-reused IDs.
+- No terminal acquisition, terminal modes, input, output, rendering, or widget
+  functionality is introduced.

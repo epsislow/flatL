@@ -679,6 +679,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "close", "proc.close(processId, timeoutMs?)"),
     META_SIG("proc", "forceClose", "proc.forceClose(processId)"),
     META_SIG("proc", "forceClosePipe", "proc.forceClosePipe(pipeGroupId)"),
+    META_SIG("uibash", "createTerm", "uibash.createTerm() -> termId"),
+    META_SIG("uibash", "termExists", "uibash.termExists(termId) -> BOOL"),
+    META_SIG("uibash", "destroyTerm", "uibash.destroyTerm(termId) -> BOOL"),
 };
 
 int flat_native_is_core_module(const char *mod) {

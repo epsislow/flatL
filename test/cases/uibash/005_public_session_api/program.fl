@@ -1,0 +1,43 @@
+use native uibash
+use native task
+
+#main
+  first = uibash.createTerm()
+  second = uibash.createTerm()
+
+  first == 1
+  second == 2
+
+  uibash.termExists(first) -> firstExists
+  uibash.termExists(second) -> secondExists
+  firstExists == true
+  secondExists == true
+
+  uibash.destroyTerm(first) -> firstDestroyed
+  firstDestroyed == true
+  uibash.termExists(first) -> firstExistsAfterDestroy
+  firstExistsAfterDestroy == false
+
+  uibash.destroyTerm(first) -> firstDestroyedAgain
+  firstDestroyedAgain == false
+
+  third = uibash.createTerm()
+  third == 3
+
+  uibash.destroyTerm(second) -> secondDestroyed
+  uibash.destroyTerm(third) -> thirdDestroyed
+  secondDestroyed == true
+  thirdDestroyed == true
+
+  workerOne = task.spawn(#workerSession)
+  workerTwo = task.spawn(#workerSession)
+  task.wait(workerOne)
+  task.wait(workerTwo)
+  OK
+
+#workerSession
+  workerTerm = uibash.createTerm()
+  workerExists = uibash.termExists(workerTerm)
+  workerExists == true
+  workerDestroyed = uibash.destroyTerm(workerTerm)
+  workerDestroyed == true

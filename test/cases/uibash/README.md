@@ -20,3 +20,19 @@ per-test success markers. Cases that use `show_output = true` must capture
 program output and replay it from the command only when the tested process
 fails. This preserves compiler/assertion diagnostics without replaying success
 output. This is a test-case convention only; do not change `bin/run_tests`.
+
+
+## Public session API (UIB1-v4)
+
+The first runtime-backed public functions are available when the optional
+`uibash` module is enabled:
+
+- `uibash.createTerm()` returns a positive numeric session ID.
+- `uibash.termExists(termId)` returns whether that ID is currently registered.
+- `uibash.destroyTerm(termId)` returns `true` when an existing session is
+  destroyed and `false` when the ID is unknown or already destroyed.
+
+These operations require a runtime-owned VM. The Core is shared by tasks in
+one runtime and isolated between runtimes. Access is serialized with the
+runtime scheduler lock. This checkpoint does not acquire or manipulate a
+terminal and does not add `enter`, `wait`, `stop`, or `exit` operations.
