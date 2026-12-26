@@ -1,0 +1,210 @@
+# UIBASH — Terminal UI Framework Roadmap
+
+## Status
+
+**Design in progress. No UIBASH implementation is included in this baseline.**
+
+This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
+
+## 1. Goals
+
+- Add an optional FlatL native module named `uibash` for terminal text user interfaces.
+- Reuse the existing FlatL task scheduler and User Defined Events (UDE) infrastructure; do not introduce a parallel task/event system.
+- Support Linux/Android Termux terminals first, with an architecture that can later use the FLEditor xterm.js terminal host.
+- Keep terminal input, rendering, widget lifecycle, focus and Z-order internally coordinated. Application code should register handlers and use widgets rather than implement a terminal loop or per-widget draw/key loops.
+- V1 is keyboard-only. Mouse/touch support is deferred to V2.
+
+## 2. Architecture
+
+### 2.1 Terminal core
+
+The low-level terminal loop is internal. It owns terminal lifecycle, input acquisition, key decoding/buffering, output batching, terminal dimensions and redraw scheduling.
+
+Conceptual lifecycle points:
+
+- `TerminalLoopStarted`
+- `TerminalDraw`
+- `TerminalHandleKey`
+
+These are internal execution zones, not necessarily public FlatL event names or APIs.
+
+### 2.2 Draw and input paths
+
+The same registered widget instances participate in two independent paths:
+
+- `TerminalDraw`: registered widget draw operations plus the application draw task where configured.
+- `TerminalHandleKey`: registered widget key handlers plus application key handlers.
+
+A widget is an active component with both rendering and input behavior where appropriate. Widgets must not require the application to call them from a `draw` function and separately implement their key processing.
+
+### 2.3 Existing UDE integration
+
+`uibash.on(...)` should create and manage the required topic/subscription internally. Reuse existing `task.createTopic`, `task.createEvent`, `task.spawnFor`, `task.emit` and their established queue/execution semantics where applicable. Do not expose internal topic IDs as a requirement for ordinary UIBASH use.
+
+Verify exact signatures and lifecycle semantics against the current `task_ude` implementation during UIB1 implementation; this roadmap is not a substitute for source audit.
+
+### 2.4 Render manager
+
+- The render manager invokes the registered draw operations, including the application's `draw` handler when one is registered.
+- Widget invalidations are coalesced: multiple changes before the next render produce one redraw.
+- Redraw is rate-limited by a configurable interval; the initial target/default is to be selected during implementation and validated on native and xterm.js hosts.
+- Input delivery must not be throttled by the redraw interval.
+- Output should be batched rather than issuing unnecessary terminal writes for every small drawing operation.
+
+### 2.5 Widget registry and lifecycle
+
+Each widget is an independently registered instance with a stable numeric ID. Its registration connects its draw and input behavior to the relevant internal paths.
+
+- All registered widgets are drawn; unfocused widgets remain visible and are styled in a muted/grey appearance.
+- The focused widget is visually emphasized with brighter text/colours.
+- A widget that produces its final result is automatically removed unless its widget contract explicitly provides persistent behavior.
+- Persistent widgets such as `wxTable` remain until explicitly removed.
+- Removing a widget unregisters its draw/input participation and updates focus and Z-order state.
+
+### 2.6 Focus
+
+Focus and Z-order are independent.
+
+- The newest widget registration receives focus by default.
+- `uibash.wxFocus(wxId)` explicitly changes focus without changing drawing order.
+- When the focused widget is removed, restore the previous still-valid focus where possible; otherwise choose a deterministic remaining widget.
+- V1 has no mouse/touch focus. Application code can change focus with `wxFocus`.
+
+### 2.7 Z-order
+
+Z-order controls drawing order only; it does not change focus.
+
+- Z-order values are consecutive integers `1..N`.
+- `1` is drawn first (back); `N` is drawn last (front).
+- New widgets are appended at the front of the drawing order unless implementation/design refinement specifies otherwise.
+- Removal compacts the sequence so there are no gaps.
+
+V1.5 additions:
+
+```flat
+uibash.wxOrderSet(wxId, position)
+uibash.wxOrderSwitch(wxId1, wxId2)
+```
+
+`wxOrderSet` moves one widget to a target position and shifts the intervening widgets while preserving a consecutive `1..N` sequence. `wxOrderSwitch` exchanges the two widgets' positions. Neither operation changes focus.
+
+### 2.8 Terminal backends
+
+- Native Linux/Android: terminal mode management, nonblocking/poll-based input, terminal size detection and ANSI/VT output.
+- FLEditor/WASM: xterm.js remains the terminal emulator; the host forwards input/resize and consumes ANSI output. Do not implement a second terminal emulator or glyph renderer inside FlatL.
+- Public API and widget semantics should be shared; host-specific mechanics remain internal.
+
+## 3. Agreed public API direction
+
+The following is the current API direction, not yet a finalized signature contract:
+
+```flat
+termId = uibash.createTerm({ withWx: 1 })
+uibash.on(termId, 'key', #handleKey, termId, uiFlags)
+uibash.enter(termId)
+uibash.wait(termId)
+uibash.exit(termId)
+uibash.stop(termId)
+
+wxId = uibash.wxConfirm(...)
+wxId = uibash.wxChoice(...)
+wxId = uibash.wxTable(...)
+uibash.wxFocus(wxId)
+uibash.wxRemove(wxId)
+```
+
+The `withWx` option enables the widget framework for the terminal session. Exact `createTerm` return/lifecycle semantics, `on` event signatures, and the callback result contract must be finalized before implementation.
+
+Widget callback examples:
+
+```flat
+uibash.wxConfirm(x, y, 'You want to quit?', '#quitYes', '#quitNo', 'style1')
+```
+
+A terminal confirm is text-oriented, for example:
+
+```text
+[ You want to quit? ]
+[ y/n: _ ]
+```
+
+Do not assume graphical cards, browser layout, or mouse interaction in V1.
+
+## 4. Version families and archive naming
+
+Use separate UIB families for major subsystems and versioned snapshots within each family:
+
+- `UIB1-vN`: terminal core, lifecycle, input/output backend and redraw foundation.
+- `UIB2-vN`: widget registry, internal draw/input integration, lifecycle and focus.
+- `UIB3-vN`: first interactive widgets (`wxConfirm`, `wxChoice`) and callback/result semantics.
+- `UIB4-vN`: persistent/data widgets, starting with `wxTable`, explicit removal and practical navigation.
+- `UIB5-vN`: styling, layout, widget composition and additional terminal controls.
+- `UIB6-vN`: host parity, hardening, portability and broader integration/validation (including xterm.js where scheduled).
+
+These are planning buckets, not a requirement to finish every family before beginning design work in another. Each archive is named `<family>-v<iteration>`, for example `UIB1-v1.zip`, `UIB1-v2.zip`, `UIB2-v1.zip`. Iteration numbers increase monotonically within each family; never overwrite or reuse an earlier archive identifier. If an already-reserved iteration number is chosen (for example `UIB2-v3`), preserve that numbering and do not silently renumber it.
+
+Each archive should be a complete source snapshot based on the immediately preceding agreed baseline, with a short change note and validation results. The roadmap remains in `plans/` and is updated as decisions or implementation status change.
+
+## 5. Initial implementation sequence
+
+### UIB1 — terminal foundation
+
+1. Audit existing `io`, task/UI-task, UDE, native module registration and FLEditor xterm.js integration points in the supplied source tree.
+2. Define terminal ownership and lifecycle (`createTerm`, `enter`, `wait`, `stop`, `exit`) without duplicating scheduler/UI-task infrastructure.
+3. Implement native terminal acquisition/restoration and safe cleanup on normal exit, stop, errors and runtime shutdown.
+4. Implement key decoding and a session-owned FIFO input buffer. Handle partial escape sequences and distinguish key decoding from UDE delivery.
+5. Implement ANSI output batching, terminal dimensions and a dirty/coalesced redraw scheduler.
+6. Add focused native tests for lifecycle, key decoding/buffering, resize, redraw coalescing/rate limiting and cleanup.
+
+### UIB2 — widget runtime
+
+1. Implement widget IDs and registry lifecycle.
+2. Integrate widget draw and key paths with the terminal loop.
+3. Reuse UDE/task subscriptions for application handlers.
+4. Implement focus stack/default focus and automatic focus restoration after removal.
+5. Implement always-visible widgets with focused/unfocused terminal styling.
+6. Validate that focus changes do not alter Z-order.
+
+### UIB3 — first interactive widgets
+
+1. Implement `wxConfirm` with terminal text rendering and keyboard behavior.
+2. Implement `wxChoice` with selection and callback behavior.
+3. Define final-result semantics and automatic removal after result delivery.
+4. Test overlapping widgets, focus, callback ordering and cleanup.
+
+### UIB4 — persistent widgets
+
+1. Implement `wxTable` as a persistent widget.
+2. Implement `wxRemove` and deterministic registry/focus/Z-order compaction.
+3. Add practical keyboard navigation and selection behavior.
+
+### UIB1.5 / UIB2+ ordering milestone
+
+Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exists. These operations are planned for V1.5 and must preserve consecutive Z-order values without changing focus.
+
+### Later work
+
+- V2: mouse/touch input and pointer-based focus/interaction.
+- Additional widgets and styles after the first widget contracts are stable.
+- xterm.js backend parity and browser-host integration according to the host audit.
+
+## 6. Explicitly deferred / unresolved
+
+- Mouse and touch input (V2).
+- Exact default redraw interval and whether zero disables throttling.
+- Exact public key naming/normalization and escape-sequence timeout policy.
+- Input buffer capacity and overflow/backpressure policy.
+- Exact callback argument/result conventions and whether widget IDs are returned synchronously for all widget constructors.
+- Whether and how application `draw` handlers coexist with widget draw registrations in the final API.
+- Exact focus fallback when no prior focus remains.
+- Exact style configuration API; named styles such as `style1`/`style2` are illustrative only.
+- Exact terminal behavior for resize, suspend/resume and unsupported terminal capabilities.
+
+## 7. Engineering constraints
+
+- Do not invent FlatL syntax or native APIs; verify all examples against the current compiler/runtime conventions.
+- Reuse existing scheduler, UI Task and UDE mechanisms. Avoid a parallel event dispatcher or a per-key task explosion.
+- Keep input acquisition/decoding, UDE event delivery and widget input dispatch as distinct layers.
+- Preserve terminal state on every exit path.
+- Keep native and WASM host-specific code behind a shared conceptual API.
+- Do not begin widget implementation before the terminal core and widget lifecycle contracts are documented and testable.
