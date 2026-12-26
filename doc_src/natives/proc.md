@@ -63,6 +63,11 @@ use native proc
 | `proc.read(processId, stream, maxBytes)` | ID, `stdout` or `stderr`, positive integer byte limit | STRING or NULL | Performs a blocking read and returns up to `maxBytes` raw bytes. Returns `null` at EOF. |
 | `proc.write(processId, data)` | ID, STRING byte buffer | NUMBER | Writes the entire byte buffer to the process stdin pipe and returns its byte length. |
 | `proc.closeStream(processId, stream)` | ID, `stdin`, `stdout`, or `stderr` | BOOL | Closes the parent-side stream descriptor. Closing stdin sends EOF to the child after buffered data is written. |
+| `proc.terminate(processId)` | Process ID | BOOL | Sends `SIGTERM` to a running process. Does not wait for termination. |
+| `proc.kill(processId)` | Process ID | BOOL | Sends `SIGKILL` to a running process. Does not wait for termination. |
+| `proc.signal(processId, signal)` | Process ID, signal number or symbolic name | BOOL | Sends a POSIX signal. Symbolic names are uppercase, with or without the `SIG` prefix (for example `TERM` or `SIGTERM`). |
+| `proc.close(processId, timeoutMs?)` | Process ID, optional timeout in milliseconds (default 5000, range 0–86400000) | BOOL | Sends SIGTERM, waits for exit, then releases the process. Raises `proc.close.timeout` if the timeout expires; it does not send SIGKILL. |
+| `proc.forceClose(processId)` | Process ID | BOOL | Sends SIGKILL to a running process, waits until it is reaped, then releases its resources. Also releases an unstarted or already-exited process. |
 
 All three streams default to `inherit`. Setters replace configuration and return
 `true` on success. Unknown IDs, malformed arguments, invalid stream modes, and
@@ -78,6 +83,41 @@ list contains arguments passed to that executable; it does not include a shell
 command string. Shell execution is not implicit. Executables without `/` in
 their name are resolved through the configured child `PATH` (or `/bin:/usr/bin`
 when no PATH is present).
+
+
+## Signals and process cleanup
+
+`terminate()` sends `SIGTERM`; `kill()` sends `SIGKILL`. Both return after the
+signal has been sent and do not wait for the process to exit. Use `wait()` or
+`tryWait()` to observe completion. `signal()` accepts a numeric POSIX signal
+number or an uppercase symbolic name such as `TERM`, `SIGTERM`, `KILL`, or
+`SIGUSR1`. Signal `0` may be supplied numerically for the POSIX existence and
+permission check.
+
+These operations target one process at a time, including a member of a pipe
+group. They do not automatically signal the other members of that group.
+
+`close(processId, timeoutMs?)` requests graceful process termination. For a
+running process it sends `SIGTERM` and waits up to the supplied timeout (default
+5000 ms). If the process exits in time, `close()` joins its event monitor,
+closes remaining parent-side stream descriptors, removes the runtime-local
+process ID, and returns `true`. If the timeout expires, it raises the recoverable
+native panic `proc.close.timeout`; it does not send `SIGKILL` and does not release
+the process configuration. The process remains registered and can be inspected,
+waited on, closed again, or passed to `forceClose()` from a panic handler.
+Timeout values are integer milliseconds from 0 through 86400000. A zero timeout
+sends `SIGTERM` and performs an immediate completion check.
+
+`forceClose(processId)` sends `SIGKILL` if the process is still running, waits
+until the child has actually been reaped, then joins its event monitor and
+releases its stream descriptors and process ID. It also releases an unstarted
+or already-exited process. Neither close operation accepts a process that
+belongs to a pipe group; use the group-level close operation for those members.
+Both operations reject a process while it is starting or has an explicit
+`wait()` or manual stream operation in progress. If an asynchronous event
+monitor exists, it is stopped and joined before its `ProcConfig` is freed; any
+not-yet-delivered output events may be discarded. After a successful close,
+the ID is no longer valid.
 
 ## Linear pipe groups
 

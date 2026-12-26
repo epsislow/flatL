@@ -672,6 +672,11 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "read", "proc.read(processId, stream, maxBytes)"),
     META_SIG("proc", "write", "proc.write(processId, data)"),
     META_SIG("proc", "closeStream", "proc.closeStream(processId, stream)"),
+    META_SIG("proc", "terminate", "proc.terminate(processId)"),
+    META_SIG("proc", "kill", "proc.kill(processId)"),
+    META_SIG("proc", "signal", "proc.signal(processId, signal)"),
+    META_SIG("proc", "close", "proc.close(processId, timeoutMs?)"),
+    META_SIG("proc", "forceClose", "proc.forceClose(processId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

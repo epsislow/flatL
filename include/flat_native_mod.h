@@ -32,6 +32,11 @@ int flat_native_proc_close_pipe(FlatNativeCtx *ctx);
 int flat_native_proc_read(FlatNativeCtx *ctx);
 int flat_native_proc_write(FlatNativeCtx *ctx);
 int flat_native_proc_close_stream(FlatNativeCtx *ctx);
+int flat_native_proc_terminate(FlatNativeCtx *ctx);
+int flat_native_proc_kill(FlatNativeCtx *ctx);
+int flat_native_proc_signal(FlatNativeCtx *ctx);
+int flat_native_proc_close(FlatNativeCtx *ctx);
+int flat_native_proc_force_close(FlatNativeCtx *ctx);
 
 int flat_native_io_outln(FlatNativeCtx *ctx);
 int flat_native_io_out(FlatNativeCtx *ctx);

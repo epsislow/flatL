@@ -43,6 +43,7 @@ typedef struct ProcConfig {
     int wait_in_progress;
     int running;
     int start_failed;
+    int closing;
     int exit_valid;
     int exit_code;
     int stream_fd[3]; /* parent side: stdin write, stdout/stderr read */
@@ -137,34 +138,41 @@ void flat_native_proc_owner_destroy(void *owner) {
     ProcRegistry **link, *r;
     if (!owner) return;
     pthread_mutex_lock(&proc_registry_lock);
-    for (link = &proc_registries; *link; link = &(*link)->next) {
-        if ((*link)->owner == owner) {
-            r = *link;
-            *link = r->next;
-            {
-                ProcConfig *p;
-                for (p = r->processes; p; p = p->next) {
-                    p->event_stop = 1;
-                    if (p->running && p->os_pid > 0) kill(p->os_pid, SIGKILL);
-                }
-                pthread_cond_broadcast(&proc_registry_cond);
-                pthread_mutex_unlock(&proc_registry_lock);
-                for (p = r->processes; p; p = p->next)
-                    if (p->event_thread_started) pthread_join(p->event_thread, NULL);
-                for (p = r->processes; p; p = p->next) {
-                    if (p->running && p->os_pid > 0) {
-                        int st; while (waitpid(p->os_pid, &st, 0) < 0 && errno == EINTR) {}
-                        p->running = 0;
-                    }
-                }
-            }
-            proc_registry_free(r);
+    for (;;) {
+        ProcConfig *scan;
+        int closing = 0;
+        for (link = &proc_registries; *link && (*link)->owner != owner; link = &(*link)->next) {}
+        if (!*link) {
+            pthread_mutex_unlock(&proc_registry_lock);
             return;
         }
+        r = *link;
+        for (scan = r->processes; scan; scan = scan->next)
+            if (scan->closing) { closing = 1; break; }
+        if (!closing) break;
+        /* proc.close() is joining its monitor outside the registry lock. */
+        pthread_cond_wait(&proc_registry_cond, &proc_registry_lock);
     }
-    pthread_mutex_unlock(&proc_registry_lock);
+    *link = r->next;
+    {
+        ProcConfig *p;
+        for (p = r->processes; p; p = p->next) {
+            p->event_stop = 1;
+            if (p->running && p->os_pid > 0) kill(p->os_pid, SIGKILL);
+        }
+        pthread_cond_broadcast(&proc_registry_cond);
+        pthread_mutex_unlock(&proc_registry_lock);
+        for (p = r->processes; p; p = p->next)
+            if (p->event_thread_started) pthread_join(p->event_thread, NULL);
+        for (p = r->processes; p; p = p->next) {
+            if (p->running && p->os_pid > 0) {
+                int st; while (waitpid(p->os_pid, &st, 0) < 0 && errno == EINTR) {}
+                p->running = 0;
+            }
+        }
+    }
+    proc_registry_free(r);
 }
-
 static ProcRegistry *proc_registry_get(FlatNativeCtx *ctx, int create) {
     void *owner;
     ProcRegistry *r;
@@ -268,7 +276,8 @@ static int proc_value_id(const FlatValue *v, uint64_t *id) {
 
 static ProcConfig *proc_find(ProcRegistry *r, uint64_t id) {
     ProcConfig *p;
-    for (p = r ? r->processes : NULL; p; p = p->next) if (p->id == id) return p;
+    for (p = r ? r->processes : NULL; p; p = p->next)
+        if (p->id == id && !p->closing) return p;
     return NULL;
 }
 
@@ -1725,6 +1734,287 @@ int flat_native_proc_close_stream(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+
+static int proc_signal_from_value(FlatNativeCtx *ctx, const FlatValue *v, int *out) {
+    double number;
+    char *name = NULL;
+    const char *n;
+    if (!ctx || !v || !out) return -1;
+    if (v->tag == VAL_NUMBER) {
+        number = flat_number_as_f64(v);
+        if (!(number >= 0.0) || number > 64.0 || number != (double)(int)number) return -1;
+#ifdef NSIG
+        if (number >= (double)NSIG) return -1;
+#endif
+        *out = (int)number;
+        return 0;
+    }
+    if (proc_value_string(ctx, v, &name) != 0) return -1;
+    n = name;
+    if (strncmp(n, "SIG", 3) == 0) n += 3;
+#define PROC_SIG_NAME(text, value) if (strcmp(n, text) == 0) { *out = value; free(name); return 0; }
+    PROC_SIG_NAME("HUP", SIGHUP)
+    PROC_SIG_NAME("INT", SIGINT)
+    PROC_SIG_NAME("QUIT", SIGQUIT)
+    PROC_SIG_NAME("ILL", SIGILL)
+    PROC_SIG_NAME("ABRT", SIGABRT)
+    PROC_SIG_NAME("FPE", SIGFPE)
+    PROC_SIG_NAME("KILL", SIGKILL)
+    PROC_SIG_NAME("SEGV", SIGSEGV)
+    PROC_SIG_NAME("PIPE", SIGPIPE)
+    PROC_SIG_NAME("ALRM", SIGALRM)
+    PROC_SIG_NAME("TERM", SIGTERM)
+#ifdef SIGUSR1
+    PROC_SIG_NAME("USR1", SIGUSR1)
+#endif
+#ifdef SIGUSR2
+    PROC_SIG_NAME("USR2", SIGUSR2)
+#endif
+#ifdef SIGCHLD
+    PROC_SIG_NAME("CHLD", SIGCHLD)
+#endif
+#ifdef SIGCONT
+    PROC_SIG_NAME("CONT", SIGCONT)
+#endif
+#ifdef SIGSTOP
+    PROC_SIG_NAME("STOP", SIGSTOP)
+#endif
+#ifdef SIGTSTP
+    PROC_SIG_NAME("TSTP", SIGTSTP)
+#endif
+#ifdef SIGTTIN
+    PROC_SIG_NAME("TTIN", SIGTTIN)
+#endif
+#ifdef SIGTTOU
+    PROC_SIG_NAME("TTOU", SIGTTOU)
+#endif
+#undef PROC_SIG_NAME
+    free(name);
+    return -1;
+}
+
+static int proc_send_signal(FlatNativeCtx *ctx, int fixed_signal) {
+    uint64_t id;
+    int sig = fixed_signal, done = 0, rc;
+    ProcConfig *p;
+    if (fixed_signal < 0) {
+        FlatValue v[2];
+        int n = 0;
+        char raw[FGIR_MAX_LINE];
+        if (!ctx || !ctx->inner) return proc_fail(ctx, "proc.signal.args");
+        snprintf(raw, sizeof raw, "%s", ctx->inner);
+        if (proc_parse_values(ctx, raw, v, 2, &n) != 0 || n != 2 ||
+            proc_value_id(&v[0], &id) != 0 || proc_signal_from_value(ctx, &v[1], &sig) != 0) {
+            if (n) proc_release_values(ctx, v, n);
+            return proc_fail(ctx, "proc.signal.args");
+        }
+        proc_release_values(ctx, v, n);
+    } else if (proc_parse_one_id(ctx, &id) != 0) {
+        return proc_fail(ctx, "proc.signal.args");
+    }
+
+    pthread_mutex_lock(&proc_registry_lock);
+    p = proc_find(proc_registry_get(ctx, 0), id);
+    if (!p) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.unknown");
+    }
+    if (p->starting || !p->has_run) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.not-started");
+    }
+    if (p->wait_in_progress || proc_reap(p, 0, &done) != 0) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.signal.status-failed");
+    }
+    if (done || !p->running || p->os_pid <= 0) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.not-running");
+    }
+    rc = kill(p->os_pid, sig);
+    pthread_mutex_unlock(&proc_registry_lock);
+    if (rc != 0) return proc_fail(ctx, errno == ESRCH ? "proc.process.not-running" :
+                                  errno == EPERM ? "proc.signal.permission" : "proc.signal.failed");
+    proc_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_proc_terminate(FlatNativeCtx *ctx) { return proc_send_signal(ctx, SIGTERM); }
+int flat_native_proc_kill(FlatNativeCtx *ctx) { return proc_send_signal(ctx, SIGKILL); }
+int flat_native_proc_signal(FlatNativeCtx *ctx) { return proc_send_signal(ctx, -1); }
+
+static uint64_t proc_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static void proc_pause_10ms(void) {
+    struct timespec pause = {0, 10000000};
+    while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+}
+
+static int proc_close_common(FlatNativeCtx *ctx, int forced) {
+    uint64_t id, timeout_ms = 5000, deadline = 0;
+    ProcRegistry *r;
+    ProcConfig **link, *p;
+    FlatValue values[2];
+    int n = 0, done = 0, join_thread = 0, signal_rc = 0;
+    char raw[FGIR_MAX_LINE];
+
+    if (!ctx || !ctx->inner) return proc_fail(ctx, forced ? "proc.forceClose.args" : "proc.close.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (proc_parse_values(ctx, raw, values, 2, &n) != 0 ||
+        n < 1 || n > (forced ? 1 : 2) ||
+        proc_value_id(&values[0], &id) != 0) {
+        if (n) proc_release_values(ctx, values, n);
+        return proc_fail(ctx, forced ? "proc.forceClose.args" : "proc.close.args");
+    }
+    if (!forced && n == 2) {
+        double number;
+        if (values[1].tag != VAL_NUMBER) {
+            proc_release_values(ctx, values, n);
+            return proc_fail(ctx, "proc.close.timeout.args");
+        }
+        number = flat_number_as_f64(&values[1]);
+        if (!(number >= 0.0) || number > 86400000.0 || number != (double)(uint64_t)number) {
+            proc_release_values(ctx, values, n);
+            return proc_fail(ctx, "proc.close.timeout.range");
+        }
+        timeout_ms = (uint64_t)number;
+    }
+    proc_release_values(ctx, values, n);
+
+    pthread_mutex_lock(&proc_registry_lock);
+    r = proc_registry_get(ctx, 0);
+    if (!r) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.unknown");
+    }
+    for (link = &r->processes; *link && (*link)->id != id; link = &(*link)->next) {}
+    p = *link;
+    if (!p || p->closing) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.unknown");
+    }
+    if (p->pipe_group_id) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.in-pipe-group");
+    }
+    if (p->starting || p->wait_in_progress || p->stream_users[0] ||
+        p->stream_closing[0] ||
+        (p->stream_consumer[1] == 1 && p->stream_users[1]) ||
+        (p->stream_consumer[2] == 1 && p->stream_users[2]) ||
+        p->stream_closing[1] || p->stream_closing[2]) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.process.active");
+    }
+
+    if (p->has_run) {
+        if (proc_reap(p, 0, &done) != 0) {
+            pthread_mutex_unlock(&proc_registry_lock);
+            return proc_fail(ctx, "proc.close.status-failed");
+        }
+    } else {
+        done = 1;
+    }
+
+    p->closing = 1;
+    if (p->has_run && !done && p->running) {
+        signal_rc = kill(p->os_pid, forced ? SIGKILL : SIGTERM);
+        if (signal_rc != 0 && errno != ESRCH) {
+            p->closing = 0;
+            pthread_cond_broadcast(&proc_registry_cond);
+            pthread_mutex_unlock(&proc_registry_lock);
+            return proc_fail(ctx, forced ? "proc.forceClose.signal-failed" : "proc.close.signal-failed");
+        }
+    }
+    if (!forced && !done) {
+        uint64_t now = proc_monotonic_ms();
+        if (!now) {
+            p->closing = 0;
+            pthread_cond_broadcast(&proc_registry_cond);
+            pthread_mutex_unlock(&proc_registry_lock);
+            return proc_fail(ctx, "proc.close.clock-failed");
+        }
+        deadline = now + timeout_ms;
+        pthread_mutex_unlock(&proc_registry_lock);
+
+        for (;;) {
+            pthread_mutex_lock(&proc_registry_lock);
+            if (p->exit_valid) done = 1;
+            else if (proc_reap(p, 0, &done) != 0) {
+                p->closing = 0;
+                pthread_cond_broadcast(&proc_registry_cond);
+                pthread_mutex_unlock(&proc_registry_lock);
+                return proc_fail(ctx, "proc.close.wait-failed");
+            }
+            pthread_mutex_unlock(&proc_registry_lock);
+            if (done) break;
+            now = proc_monotonic_ms();
+            if (!now || now >= deadline) {
+                pthread_mutex_lock(&proc_registry_lock);
+                p->closing = 0;
+                pthread_cond_broadcast(&proc_registry_cond);
+                pthread_mutex_unlock(&proc_registry_lock);
+                return proc_fail(ctx, "proc.close.timeout");
+            }
+            proc_pause_10ms();
+        }
+        pthread_mutex_lock(&proc_registry_lock);
+    } else if (forced && !done) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        for (;;) {
+            pthread_mutex_lock(&proc_registry_lock);
+            if (p->exit_valid) done = 1;
+            else if (proc_reap(p, 0, &done) != 0) {
+                p->closing = 0;
+                pthread_cond_broadcast(&proc_registry_cond);
+                pthread_mutex_unlock(&proc_registry_lock);
+                return proc_fail(ctx, "proc.forceClose.wait-failed");
+            }
+            pthread_mutex_unlock(&proc_registry_lock);
+            if (done) break;
+            proc_pause_10ms();
+        }
+        pthread_mutex_lock(&proc_registry_lock);
+    }
+
+    /* The child is now reaped (or was never started). Stop the monitor before
+       releasing its ProcConfig and any parent-side stream descriptors. */
+    p->event_stop = 1;
+    pthread_cond_broadcast(&proc_registry_cond);
+    join_thread = p->event_thread_started;
+    pthread_mutex_unlock(&proc_registry_lock);
+
+    if (join_thread && pthread_join(p->event_thread, NULL) != 0) {
+        pthread_mutex_lock(&proc_registry_lock);
+        p->closing = 0;
+        pthread_cond_broadcast(&proc_registry_cond);
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, forced ? "proc.forceClose.event-join-failed" : "proc.close.event-join-failed");
+    }
+
+    pthread_mutex_lock(&proc_registry_lock);
+    if (join_thread) p->event_thread_started = 0;
+    for (link = &r->processes; *link && *link != p; link = &(*link)->next) {}
+    if (*link != p || p->stream_users[0] || p->stream_users[1] || p->stream_users[2]) {
+        p->closing = 0;
+        pthread_cond_broadcast(&proc_registry_cond);
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, forced ? "proc.forceClose.active" : "proc.close.active");
+    }
+    *link = p->next;
+    pthread_cond_broadcast(&proc_registry_cond);
+    pthread_mutex_unlock(&proc_registry_lock);
+    proc_config_free(p);
+    proc_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_proc_close(FlatNativeCtx *ctx) { return proc_close_common(ctx, 0); }
+int flat_native_proc_force_close(FlatNativeCtx *ctx) { return proc_close_common(ctx, 1); }
+
 #else
 void flat_native_proc_owner_destroy(void *owner) { (void)owner; }
 int flat_native_proc_create(FlatNativeCtx *ctx) { (void)ctx; return -1; }
@@ -1753,4 +2043,9 @@ int flat_native_proc_close_pipe(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_read(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_write(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_close_stream(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_terminate(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_kill(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_signal(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_close(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_force_close(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 #endif

@@ -147,6 +147,11 @@ static void register_embedded_proc(void) {
     flat_native_plugin_register(FLAT_NATIVE_PROC_READ, flat_native_proc_read);
     flat_native_plugin_register(FLAT_NATIVE_PROC_WRITE, flat_native_proc_write);
     flat_native_plugin_register(FLAT_NATIVE_PROC_CLOSE_STREAM, flat_native_proc_close_stream);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_TERMINATE, flat_native_proc_terminate);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_KILL, flat_native_proc_kill);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SIGNAL, flat_native_proc_signal);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_CLOSE, flat_native_proc_close);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_FORCE_CLOSE, flat_native_proc_force_close);
 }
 #endif
 

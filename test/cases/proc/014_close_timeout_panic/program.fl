@@ -1,0 +1,21 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'printf ready; trap "" TERM; while :; do :; done'])
+  proc.setStdout(p, 'pipe')
+  proc.run(p)
+  proc.read(p, 'stdout', 5) -> ready
+  proc.close(p, 50)
+  io.outln('proc-close-should-have-panicked')
+  OK
+
+#panic.any
+  panicReason() -> why
+  io.outln(why)
+  proc.isRunning(p) -> still_running
+  io.outln(still_running)
+  proc.forceClose(p)
+  io.outln('proc-close-timeout-recovered')
+  OK

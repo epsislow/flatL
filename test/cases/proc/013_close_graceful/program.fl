@@ -1,0 +1,12 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'printf ready; trap "exit 7" TERM; while :; do sleep 0.02; done'])
+  proc.setStdout(p, 'pipe')
+  proc.run(p)
+  proc.read(p, 'stdout', 5) -> ready
+  proc.close(p)
+  io.outln('proc-close-graceful-ok')
+  OK

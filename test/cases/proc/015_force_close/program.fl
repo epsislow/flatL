@@ -1,0 +1,13 @@
+use native proc
+
+#main
+  unstarted = proc.create()
+  proc.forceClose(unstarted)
+
+  p = proc.create()
+  proc.setExecutable(p, 'sleep')
+  proc.setArgs(p, ['30'])
+  proc.run(p)
+  proc.forceClose(p)
+  io.outln('proc-force-close-ok')
+  OK

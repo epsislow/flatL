@@ -1,0 +1,10 @@
+suite = "proc"
+id = 13
+desc = "close sends SIGTERM and waits for graceful process exit"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc-close-graceful-ok"

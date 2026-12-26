@@ -1,0 +1,12 @@
+suite = "proc"
+id = 14
+desc = "close timeout raises a recoverable panic and leaves process available for forceClose"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "proc.close.timeout"
+stdout_contains_2 = "true"
+stdout_contains_3 = "proc-close-timeout-recovered"

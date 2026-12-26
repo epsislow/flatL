@@ -1,0 +1,14 @@
+use native proc
+
+#main
+  unstarted = proc.create()
+  proc.close(unstarted)
+
+  finished = proc.create()
+  proc.setExecutable(finished, 'true')
+  proc.run(finished)
+  proc.wait(finished)
+  proc.exitCode(finished) == 0
+  proc.close(finished)
+  io.outln('proc-close-ok')
+  OK

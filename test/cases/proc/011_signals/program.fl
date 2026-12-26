@@ -1,0 +1,40 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'exec sleep 30'])
+  proc.run(p)
+  proc.terminate(p)
+  proc.wait(p)
+  proc.exitCode(p) == 143
+  proc.close(p)
+
+  q = proc.create()
+  proc.setExecutable(q, 'sh')
+  proc.setArgs(q, ['-c', 'exec sleep 30'])
+  proc.run(q)
+  proc.signal(q, 'SIGTERM')
+  proc.wait(q)
+  proc.exitCode(q) == 143
+  proc.close(q)
+
+  r = proc.create()
+  proc.setExecutable(r, 'sh')
+  proc.setArgs(r, ['-c', 'exec sleep 30'])
+  proc.run(r)
+  proc.signal(r, 15)
+  proc.wait(r)
+  proc.exitCode(r) == 143
+  proc.close(r)
+
+  s = proc.create()
+  proc.setExecutable(s, 'sh')
+  proc.setArgs(s, ['-c', 'exec sleep 30'])
+  proc.run(s)
+  proc.kill(s)
+  proc.wait(s)
+  proc.exitCode(s) == 137
+  proc.close(s)
+  io.outln('proc-signals-ok')
+  OK
