@@ -1,0 +1,11 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  key = uibash.nextKey(term)
+  key == null
+  exists = uibash.termExists(term)
+  exists == true
+  destroyed = uibash.destroyTerm(term)
+  destroyed == true
+  OK

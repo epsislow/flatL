@@ -90,3 +90,29 @@ subscription; public FlatL input-consumer APIs and the persistent consumer task
 are not part of this iteration.
 
 - `011_input_pump`: nonblocking terminal polling feeds the shared decoder/FIFO and emits one coalesced UDE `uibash/input` edge.
+
+
+## Public input bridge (UIB1-v11)
+
+The public input bridge is intentionally split into three operations:
+
+- `uibash.pollInput(termId)` performs one nonblocking terminal poll and returns
+  an event bitmask: `1` = input data, `2` = resize, `4` = EOF. It publishes
+  the coalesced `uibash/input` event when decoded keys are available. Call it
+  from the host/UI pump or a cooperative polling loop; it does not wait.
+- `uibash.nextKey(termId)` removes one decoded key code from the FIFO and
+  returns `null` when the FIFO is empty. ASCII/control keys retain their code;
+  normalized special keys use the `0x110000` range defined in
+  `flat_uibash_input.h`.
+- `uibash.inputFinish(termId)` acknowledges the current `uibash/input` edge.
+  It returns `true` when keys remain and the handler must continue draining;
+  it returns `false` when the FIFO is empty and the edge has been cleared. It
+  must be called by the event consumer, not as a general queue query.
+
+A consumer should subscribe to `(termId, 'uibash', 'input')` using the
+existing `task.spawnForMode(..., 'serial', ...)` API. SERIAL dispatch guarantees
+that only one handler for that subscription runs at a time. The handler drains
+keys with `nextKey()` and acknowledges with `inputFinish()`; if acknowledgement
+returns true, it drains again before returning. This is serialized event-handler
+execution, not a permanently parked task. A later UIBASH stage may add a
+first-class `uibash.on()` wrapper.

@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 12
+desc = "UIBASH public nextKey API returns null when the decoded input FIFO is empty"
+kind = "exec"
+cmd = "cd {root} && bin/flc -o {tmp}/uibash_public_input_api.fb test/cases/uibash/012_public_input_api/program.fl && bin/flvm -r {tmp}/uibash_public_input_api.fb"
+expect_exit = 0
+show_output = false

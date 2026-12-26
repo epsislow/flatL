@@ -374,3 +374,25 @@ remain deferred to later UIB1 stages.
 - Keep task creation and dispatch outside the pump; it creates no task and never waits for input.
 - Validate PTY input through the real runtime Event Broker.
 - Remaining: schedule the pump from the runtime/UI I/O loop and attach the one-per-session SERIAL consumer; this iteration does not yet expose `uibash.on()` or `uibash.nextKey()`.
+
+### UIB1-v11 — public input bridge and serialized consumer contract
+
+- Expose `uibash.pollInput(termId)` as one nonblocking poll step. It returns the
+  terminal event bitmask (`1` data, `2` resize, `4` EOF); backend errors remain
+  native errors. Decoded input is published through the existing coalesced
+  `uibash/input` Event Broker source.
+- Expose `uibash.nextKey(termId)` to pop one normalized key code, returning
+  `null` when the FIFO is empty.
+- Expose `uibash.inputFinish(termId)` to atomically acknowledge the current
+  input edge. `true` means more keys remain and the handler must continue
+  draining; `false` means the FIFO was empty and the edge was cleared.
+- Document the intended consumer as an existing
+  `task.spawnForMode(termId, 'uibash', 'input', handler, 'serial', ...)`
+  subscription. SERIAL dispatch prevents overlapping handler executions for
+  that subscription and keeps dispatch in the existing Event Broker/task
+  scheduler.
+- This is not a permanently parked task: the event handler is invoked for
+  ready edges and drains all queued keys. A first-class `uibash.on()` wrapper,
+  automatic host-loop polling, and EOF lifecycle policy remain future work.
+- Add FlatL API coverage for the empty-FIFO `null` result; retain the PTY/Event
+  Broker integration coverage for the poll/decode/publish path.
