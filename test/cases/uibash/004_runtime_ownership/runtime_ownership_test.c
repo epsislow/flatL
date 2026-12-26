@@ -56,6 +56,5 @@ int main(void) {
         fprintf(stderr, "uibash runtime ownership test failed: %d\n", rc);
         return rc;
     }
-    puts("uibash-runtime-ownership-ok");
     return 0;
 }

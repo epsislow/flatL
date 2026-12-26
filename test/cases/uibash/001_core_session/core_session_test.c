@@ -3,7 +3,6 @@
 
 #include <assert.h>
 #include <stdint.h>
-#include <stdio.h>
 
 int main(void) {
     FlatUibashCore *core = flat_uibash_core_create();
@@ -28,6 +27,5 @@ int main(void) {
     assert(flat_uibash_term_destroy(core, 0) == -1);
     flat_uibash_core_destroy(core);
     flat_uibash_core_destroy(NULL);
-    puts("uibash-core-session-ok");
     return 0;
 }

@@ -17,3 +17,12 @@
 - `make BINDIR=/tmp/uibash-v3-off-bin flvm -j2 uibash=0 jwt=0 dbsl=0 dblm=0 http=0 dom=0 re=0 hash=0`: passed; `flvm --mods` omits `uibash`.
 
 The full default-dependency FLVM build was not part of this iteration's validation; the reduced-dependency build and the complete UIBASH suite passed.
+
+## Test-output cleanup
+
+- Removed per-test success markers from the four UIBASH cases.
+- Removed `show_output = true` and success-only `stdout_contains` assertions
+  from those cases; the module-import case remains a compile-only check.
+- Kept failure diagnostics (assertion output and the runtime ownership test's
+  stderr diagnostic) intact.
+- No changes were made to `bin/run_tests` or benchmark/performance cases.

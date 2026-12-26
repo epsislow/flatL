@@ -1,5 +1,4 @@
 use native uibash with U
 
 #main
-  io.outln("uibash-module-import-ok")
   OK

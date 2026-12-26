@@ -94,6 +94,14 @@ uibash.wxOrderSwitch(wxId1, wxId2)
 - FLEditor/WASM: xterm.js remains the terminal emulator; the host forwards input/resize and consumes ANSI output. Do not implement a second terminal emulator or glyph renderer inside FlatL.
 - Public API and widget semantics should be shared; host-specific mechanics remain internal.
 
+## UIBASH test-output convention
+
+Successful UIBASH functional regression cases should not emit per-test success
+text or replay captured output. Keep `bin/run_tests` unchanged; its progress
+markers and summary remain the runner's responsibility. Failure diagnostics
+should remain available. Performance tests and benchmarks may emit successful
+measurements and reports.
+
 ## 3. Agreed public API direction
 
 The following is the current API direction, not yet a finalized signature contract:
