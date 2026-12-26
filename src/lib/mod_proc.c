@@ -9,6 +9,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
 
@@ -26,6 +32,15 @@ typedef struct ProcConfig {
     char *cwd;
     ProcEnvEntry *env;
     int stream_mode[3]; /* stdin, stdout, stderr: pipe=0, inherit=1, ignore=2 */
+    pid_t os_pid;
+    int has_run;
+    int starting;
+    int wait_in_progress;
+    int running;
+    int start_failed;
+    int exit_valid;
+    int exit_code;
+    int stream_fd[3]; /* parent side: stdin write, stdout/stderr read */
     struct ProcConfig *next;
 } ProcConfig;
 
@@ -37,6 +52,7 @@ typedef struct ProcRegistry {
 } ProcRegistry;
 
 static pthread_mutex_t proc_registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t proc_registry_cond = PTHREAD_COND_INITIALIZER;
 static ProcRegistry *proc_registries;
 
 static int proc_fail(FlatNativeCtx *ctx, const char *reason) {
@@ -54,6 +70,7 @@ static void proc_config_free(ProcConfig *p) {
     size_t i;
     ProcEnvEntry *e, *next;
     if (!p) return;
+    { int k; for (k = 0; k < 3; ++k) if (p->stream_fd[k] >= 0) close(p->stream_fd[k]); }
     free(p->executable);
     free(p->cwd);
     for (i = 0; i < p->argc; ++i) free(p->args[i]);
@@ -85,7 +102,17 @@ void flat_native_proc_owner_destroy(void *owner) {
         if ((*link)->owner == owner) {
             r = *link;
             *link = r->next;
-            pthread_mutex_unlock(&proc_registry_lock);
+            {
+                ProcConfig *p;
+                for (p = r->processes; p; p = p->next) if (p->running && p->os_pid > 0) kill(p->os_pid, SIGKILL);
+                pthread_mutex_unlock(&proc_registry_lock);
+                for (p = r->processes; p; p = p->next) {
+                    if (p->running && p->os_pid > 0) {
+                        int st; while (waitpid(p->os_pid, &st, 0) < 0 && errno == EINTR) {}
+                        p->running = 0;
+                    }
+                }
+            }
             proc_registry_free(r);
             return;
         }
@@ -201,7 +228,7 @@ static ProcConfig *proc_find(ProcRegistry *r, uint64_t id) {
 
 static ProcConfig *proc_config_new(void) {
     ProcConfig *p = (ProcConfig *)calloc(1, sizeof *p);
-    if (p) p->stream_mode[0] = p->stream_mode[1] = p->stream_mode[2] = 1;
+    if (p) { p->stream_mode[0] = p->stream_mode[1] = p->stream_mode[2] = 1; p->stream_fd[0] = p->stream_fd[1] = p->stream_fd[2] = -1; }
     return p;
 }
 
@@ -332,6 +359,7 @@ int flat_native_proc_set_args(FlatNativeCtx *ctx) {
     pthread_mutex_lock(&proc_registry_lock);
     r = proc_registry_get(ctx, 0); p = proc_find(r, id);
     if (!p) { pthread_mutex_unlock(&proc_registry_lock); for (i=0;i<len;i++) free(args[i]); free(args); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.unknown"); }
+    if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); for (i=0;i<len;i++) free(args[i]); free(args); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.already-started"); }
     for (i = 0; i < (int)p->argc; ++i) free(p->args[i]);
     free(p->args); p->args = args; p->argc = (size_t)len;
     pthread_mutex_unlock(&proc_registry_lock);
@@ -355,6 +383,7 @@ static int proc_set_env_common(FlatNativeCtx *ctx, int unset) {
     pthread_mutex_lock(&proc_registry_lock);
     r = proc_registry_get(ctx, 0); p = proc_find(r, id);
     if (!p) { pthread_mutex_unlock(&proc_registry_lock); free(name); free(value); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.unknown"); }
+    if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); free(name); free(value); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.already-started"); }
     for (link = &p->env; *link && strcmp((*link)->name, name) != 0; link = &(*link)->next) {}
     e = *link;
     if (e) {
@@ -390,12 +419,234 @@ static int proc_set_stream(FlatNativeCtx *ctx, int stream) {
     free(mode);
     pthread_mutex_lock(&proc_registry_lock); r=proc_registry_get(ctx,0); p=proc_find(r,id);
     if (!p) { pthread_mutex_unlock(&proc_registry_lock); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.unknown"); }
+    if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); proc_release_values(ctx,v,n); return proc_fail(ctx,"proc.process.already-started"); }
     p->stream_mode[stream]=m;
     pthread_mutex_unlock(&proc_registry_lock); proc_release_values(ctx,v,n); proc_ok(ctx); return flat_value_set_bool(ctx->out,1);
 }
 int flat_native_proc_set_stdin(FlatNativeCtx *ctx) { return proc_set_stream(ctx,0); }
 int flat_native_proc_set_stdout(FlatNativeCtx *ctx) { return proc_set_stream(ctx,1); }
 int flat_native_proc_set_stderr(FlatNativeCtx *ctx) { return proc_set_stream(ctx,2); }
+
+
+static char *proc_env_lookup(char **envp, const char *name) {
+    size_t n = strlen(name); int i;
+    for (i = 0; envp && envp[i]; ++i) if (strncmp(envp[i], name, n) == 0 && envp[i][n] == '=') return envp[i] + n + 1;
+    return NULL;
+}
+
+static char **proc_build_env(ProcConfig *p) {
+    extern char **environ;
+    size_t base = 0, overrides = 0, i, out = 0;
+    char **envp;
+    ProcEnvEntry *e;
+    while (environ && environ[base]) base++;
+    for (e = p->env; e; e = e->next) overrides++;
+    envp = (char **)calloc(base + overrides + 1, sizeof(char *));
+    if (!envp) return NULL;
+    for (i = 0; i < base; ++i) {
+        char *eq = strchr(environ[i], '='); size_t n = eq ? (size_t)(eq - environ[i]) : 0;
+        int replaced = 0;
+        for (e = p->env; e; e = e->next) if (strlen(e->name) == n && memcmp(e->name, environ[i], n) == 0) { replaced = 1; break; }
+        if (!replaced && !(envp[out++] = strdup(environ[i]))) goto fail;
+    }
+    for (e = p->env; e; e = e->next) if (e->value) {
+        size_t n = strlen(e->name) + strlen(e->value) + 2;
+        envp[out] = (char *)malloc(n);
+        if (!envp[out]) goto fail;
+        snprintf(envp[out++], n, "%s=%s", e->name, e->value);
+    }
+    envp[out] = NULL;
+    return envp;
+fail:
+    for (i = 0; i < out; ++i) free(envp[i]);
+    free(envp); return NULL;
+}
+
+static void proc_free_envp(char **envp) { size_t i; if (!envp) return; for (i=0; envp[i]; ++i) free(envp[i]); free(envp); }
+
+static void proc_close_pair(int f[2]) { if (f[0] >= 0) close(f[0]); if (f[1] >= 0) close(f[1]); f[0] = f[1] = -1; }
+static int proc_make_pipe(int f[2]) {
+    if (pipe(f) != 0) return -1;
+    (void)fcntl(f[0], F_SETFD, FD_CLOEXEC); (void)fcntl(f[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+}
+
+static char **proc_exec_candidates(const char *exe, char **envp) {
+    char *path, *cursor, *part;
+    char **items;
+    size_t count = 0, cap = 8, i;
+    if (strchr(exe, '/')) {
+        items = (char **)calloc(2, sizeof(char *));
+        if (!items || !(items[0] = strdup(exe))) { free(items); return NULL; }
+        return items;
+    }
+    path = proc_env_lookup(envp, "PATH");
+    if (!path) path = "/bin:/usr/bin";
+    cursor = strdup(path);
+    if (!cursor) return NULL;
+    items = (char **)calloc(cap, sizeof(char *));
+    if (!items) { free(cursor); return NULL; }
+    part = cursor;
+    for (;;) {
+        char *colon = strchr(part, ':');
+        size_t dn, n;
+        if (colon) *colon = '\0';
+        dn = strlen(part); n = dn + strlen(exe) + 2;
+        if (count + 2 > cap) {
+            char **grown; cap *= 2; grown = (char **)realloc(items, cap * sizeof(char *));
+            if (!grown) goto fail;
+            items = grown;
+        }
+        items[count] = (char *)malloc(n);
+        if (!items[count]) goto fail;
+        snprintf(items[count], n, "%s%s%s", dn ? part : ".", dn ? "/" : "/", exe);
+        count++;
+        if (!colon) break;
+        part = colon + 1;
+    }
+    free(cursor); items[count] = NULL; return items;
+fail:
+    free(cursor); for (i=0;i<count;i++) free(items[i]); free(items); return NULL;
+}
+static void proc_free_candidates(char **items) { size_t i; if(!items)return; for(i=0;items[i];i++)free(items[i]); free(items); }
+
+static int proc_reap(ProcConfig *p, int block, int *done) {
+    int st; pid_t rc;
+    if (!p || !done) return -1;
+    *done = p->exit_valid;
+    if (p->exit_valid) return 0;
+    if (p->wait_in_progress) { *done = 0; return 0; }
+    if (!p->has_run || !p->running || p->os_pid <= 0) { *done = 0; return 0; }
+    do { rc = waitpid(p->os_pid, &st, block ? 0 : WNOHANG); } while (rc < 0 && errno == EINTR);
+    if (rc == 0) { *done = 0; return 0; }
+    if (rc < 0) return -1;
+    p->running = 0; p->exit_valid = 1;
+    if (WIFEXITED(st)) p->exit_code = WEXITSTATUS(st);
+    else if (WIFSIGNALED(st)) p->exit_code = 128 + WTERMSIG(st);
+    else p->exit_code = 255;
+    *done = 1; return 0;
+}
+
+static int proc_parse_one_id(FlatNativeCtx *ctx, uint64_t *id) {
+    char raw[FGIR_MAX_LINE]; FlatValue v[1]; int n=0;
+    if (!ctx || !ctx->inner) return -1;
+    snprintf(raw,sizeof raw,"%s",ctx->inner);
+    if (proc_parse_values(ctx,raw,v,1,&n)!=0 || n!=1 || proc_value_id(&v[0],id)!=0) { if(n) proc_release_values(ctx,v,n); return -1; }
+    proc_release_values(ctx,v,n); return 0;
+}
+
+int flat_native_proc_run(FlatNativeCtx *ctx) {
+    uint64_t id; ProcRegistry *r; ProcConfig *p; char **envp=NULL, **argv=NULL, **candidates=NULL; size_t i;
+    int in[2]={-1,-1}, out[2]={-1,-1}, err[2]={-1,-1}, ep[2]={-1,-1};
+    int nullin=-1, nullout=-1, execerr=0; pid_t pid; ssize_t got;
+    if (proc_parse_one_id(ctx,&id)!=0) return proc_fail(ctx,"proc.run.args");
+    pthread_mutex_lock(&proc_registry_lock); r=proc_registry_get(ctx,0); p=proc_find(r,id);
+    if (!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.unknown"); }
+    if (p->has_run || p->starting) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.already-started"); }
+    if (!p->executable || !p->executable[0]) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.executable.required"); }
+    envp=proc_build_env(p); argv=(char **)calloc(p->argc+2,sizeof(char *));
+    if (!envp || !argv) goto setup_fail_locked;
+    candidates=proc_exec_candidates(p->executable,envp); if(!candidates) goto setup_fail_locked;
+    argv[0]=p->executable; for(i=0;i<p->argc;i++) argv[i+1]=p->args[i]; argv[p->argc+1]=NULL;
+    if ((p->stream_mode[0]==0 && proc_make_pipe(in)!=0) || (p->stream_mode[1]==0 && proc_make_pipe(out)!=0) || (p->stream_mode[2]==0 && proc_make_pipe(err)!=0) || proc_make_pipe(ep)!=0) goto setup_fail_locked;
+    if (p->stream_mode[0]==2 && (nullin=open("/dev/null",O_RDONLY))<0) goto setup_fail_locked;
+    if ((p->stream_mode[1]==2 || p->stream_mode[2]==2) && (nullout=open("/dev/null",O_WRONLY))<0) goto setup_fail_locked;
+    p->starting=1;
+    pid=fork();
+    if (pid<0) { p->starting=0; goto setup_fail_locked; }
+    if (pid==0) {
+        int e;
+        close(ep[0]);
+        if (p->cwd && chdir(p->cwd)!=0) { e=errno; (void)write(ep[1],&e,sizeof e); _exit(127); }
+        if (p->stream_mode[0]==0) { if(dup2(in[0],STDIN_FILENO)<0) goto child_error; }
+        else if(p->stream_mode[0]==2) { if(dup2(nullin,STDIN_FILENO)<0) goto child_error; }
+        if (p->stream_mode[1]==0) { if(dup2(out[1],STDOUT_FILENO)<0) goto child_error; }
+        else if(p->stream_mode[1]==2) { if(dup2(nullout,STDOUT_FILENO)<0) goto child_error; }
+        if (p->stream_mode[2]==0) { if(dup2(err[1],STDERR_FILENO)<0) goto child_error; }
+        else if(p->stream_mode[2]==2) { if(dup2(nullout,STDERR_FILENO)<0) goto child_error; }
+        proc_close_pair(in); proc_close_pair(out); proc_close_pair(err);
+        if (nullin >= 0) close(nullin);
+        if (nullout >= 0) close(nullout);
+        e=ENOENT;
+        for (i=0; candidates[i]; ++i) {
+            execve(candidates[i],argv,envp);
+            if(errno==EACCES) e=EACCES;
+            else if(errno!=ENOENT && errno!=ENOTDIR) e=errno;
+        }
+        (void)write(ep[1],&e,sizeof e); _exit(127);
+child_error:
+        e=errno; (void)write(ep[1],&e,sizeof e); _exit(127);
+    }
+    close(ep[1]); ep[1]=-1;
+    if(in[0]>=0){close(in[0]);in[0]=-1;p->stream_fd[0]=in[1];in[1]=-1;}
+    if(out[1]>=0){close(out[1]);out[1]=-1;p->stream_fd[1]=out[0];out[0]=-1;}
+    if(err[1]>=0){close(err[1]);err[1]=-1;p->stream_fd[2]=err[0];err[0]=-1;}
+    if(nullin>=0){close(nullin);nullin=-1;} if(nullout>=0){close(nullout);nullout=-1;}
+    pthread_mutex_unlock(&proc_registry_lock);
+    do { got=read(ep[0],&execerr,sizeof execerr); } while(got<0 && errno==EINTR);
+    close(ep[0]); ep[0]=-1; proc_free_envp(envp); proc_free_candidates(candidates); free(argv);
+    if(got<0) { kill(pid,SIGKILL); { int st; while(waitpid(pid,&st,0)<0 && errno==EINTR){} } return proc_fail(ctx,"proc.exec-status.failed"); }
+    if(got>0) {
+        int st; while(waitpid(pid,&st,0)<0 && errno==EINTR){}
+        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id); if(p) { int k; p->starting=0; p->start_failed=1; for(k=0;k<3;k++) if(p->stream_fd[k]>=0){close(p->stream_fd[k]);p->stream_fd[k]=-1;} } pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, execerr==ENOENT?"proc.exec.not-found":execerr==EACCES?"proc.exec.permission":"proc.exec.failed");
+    }
+    pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
+    if (p) { p->starting=0; p->os_pid=pid; p->has_run=1; p->running=1; }
+    pthread_mutex_unlock(&proc_registry_lock);
+    proc_ok(ctx); return flat_value_set_bool(ctx->out,1);
+setup_fail_locked:
+    pthread_mutex_unlock(&proc_registry_lock); proc_close_pair(in); proc_close_pair(out); proc_close_pair(err); proc_close_pair(ep);
+    if (nullin >= 0) close(nullin);
+    if (nullout >= 0) close(nullout);
+    proc_free_envp(envp); proc_free_candidates(candidates); free(argv);
+    return proc_fail(ctx,"proc.run.setup-failed");
+}
+
+static int proc_status_call(FlatNativeCtx *ctx, int kind) {
+    uint64_t id; ProcRegistry *r; ProcConfig *p; int done=0, rc=0; pid_t pid=0;
+    if(proc_parse_one_id(ctx,&id)!=0) return proc_fail(ctx,"proc.status.args");
+    pthread_mutex_lock(&proc_registry_lock); r=proc_registry_get(ctx,0); p=proc_find(r,id);
+    if(!p){pthread_mutex_unlock(&proc_registry_lock);return proc_fail(ctx,"proc.process.unknown");}
+    pid=p->os_pid;
+    if(kind==0) { if(!p->has_run){pthread_mutex_unlock(&proc_registry_lock);return proc_fail(ctx,"proc.process.not-started");} }
+    pthread_mutex_unlock(&proc_registry_lock);
+    if(kind==0) {
+        int st=0; pid_t w=0;
+        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
+        while(p && p->wait_in_progress && !p->exit_valid) pthread_cond_wait(&proc_registry_cond,&proc_registry_lock);
+        if(p && p->exit_valid) { pthread_mutex_unlock(&proc_registry_lock); proc_ok(ctx); return flat_value_set_bool(ctx->out,1); }
+        if(!p) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx,"proc.process.unknown"); }
+        p->wait_in_progress=1; pid=p->os_pid;
+        pthread_mutex_unlock(&proc_registry_lock);
+        do{w=waitpid(pid,&st,0);}while(w<0&&errno==EINTR);
+        pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
+        if(p) {
+            p->wait_in_progress=0;
+            if(w>0 && !p->exit_valid){p->running=0;p->exit_valid=1;p->exit_code=WIFEXITED(st)?WEXITSTATUS(st):(WIFSIGNALED(st)?128+WTERMSIG(st):255);}
+            pthread_cond_broadcast(&proc_registry_cond);
+        }
+        pthread_mutex_unlock(&proc_registry_lock);
+        if(w<0) return proc_fail(ctx,"proc.wait.failed");
+        proc_ok(ctx); return flat_value_set_bool(ctx->out,1);
+    }
+    pthread_mutex_lock(&proc_registry_lock); p=proc_find(proc_registry_get(ctx,0),id);
+    if(kind==1) { if(proc_reap(p,0,&done)!=0) rc=-1; }
+    else if(kind==2) { rc=flat_value_set_bool(ctx->out,p->has_run); }
+    else if(kind==3) { if(proc_reap(p,0,&done)!=0) rc=-1; else rc=flat_value_set_bool(ctx->out,p->running); }
+    else if(kind==4) { if(proc_reap(p,0,&done)!=0) rc=-1; else if(p->exit_valid) rc=flat_value_set_number(ctx->out,(double)p->exit_code); else rc=flat_value_set_null(ctx->out); }
+    else if(kind==5) { if(p->has_run) rc=flat_value_set_number(ctx->out,(double)p->os_pid); else rc=flat_value_set_null(ctx->out); }
+    pthread_mutex_unlock(&proc_registry_lock);
+    if(rc<0) return proc_fail(ctx,"proc.wait.failed");
+    if(kind==1) rc=flat_value_set_bool(ctx->out,done);
+    proc_ok(ctx); return rc;
+}
+int flat_native_proc_wait(FlatNativeCtx *ctx){return proc_status_call(ctx,0);}
+int flat_native_proc_try_wait(FlatNativeCtx *ctx){return proc_status_call(ctx,1);}
+int flat_native_proc_has_run(FlatNativeCtx *ctx){return proc_status_call(ctx,2);}
+int flat_native_proc_is_running(FlatNativeCtx *ctx){return proc_status_call(ctx,3);}
+int flat_native_proc_exit_code(FlatNativeCtx *ctx){return proc_status_call(ctx,4);}
+int flat_native_proc_pid(FlatNativeCtx *ctx){return proc_status_call(ctx,5);}
 
 #else
 void flat_native_proc_owner_destroy(void *owner) { (void)owner; }
@@ -409,4 +660,11 @@ int flat_native_proc_unset_env(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_set_stdin(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_set_stdout(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_set_stderr(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_run(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_wait(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_try_wait(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_has_run(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_is_running(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_exit_code(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_pid(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 #endif

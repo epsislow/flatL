@@ -131,6 +131,13 @@ static void register_embedded_proc(void) {
     flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDIN, flat_native_proc_set_stdin);
     flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDOUT, flat_native_proc_set_stdout);
     flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDERR, flat_native_proc_set_stderr);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_RUN, flat_native_proc_run);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_PID, flat_native_proc_pid);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_WAIT, flat_native_proc_wait);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_TRY_WAIT, flat_native_proc_try_wait);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_EXIT_CODE, flat_native_proc_exit_code);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_IS_RUNNING, flat_native_proc_is_running);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_HAS_RUN, flat_native_proc_has_run);
 }
 #endif
 

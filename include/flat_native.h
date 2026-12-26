@@ -646,6 +646,13 @@ typedef enum {
     FLAT_NATIVE_PROC_SET_STDIN,
     FLAT_NATIVE_PROC_SET_STDOUT,
     FLAT_NATIVE_PROC_SET_STDERR,
+    FLAT_NATIVE_PROC_RUN,
+    FLAT_NATIVE_PROC_PID,
+    FLAT_NATIVE_PROC_WAIT,
+    FLAT_NATIVE_PROC_TRY_WAIT,
+    FLAT_NATIVE_PROC_EXIT_CODE,
+    FLAT_NATIVE_PROC_IS_RUNNING,
+    FLAT_NATIVE_PROC_HAS_RUN,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -767,6 +774,13 @@ typedef struct {
 } FlatNativeCtx;
 
 void flat_native_proc_owner_destroy(void *owner);
+int flat_native_proc_run(FlatNativeCtx *ctx);
+int flat_native_proc_pid(FlatNativeCtx *ctx);
+int flat_native_proc_wait(FlatNativeCtx *ctx);
+int flat_native_proc_try_wait(FlatNativeCtx *ctx);
+int flat_native_proc_exit_code(FlatNativeCtx *ctx);
+int flat_native_proc_is_running(FlatNativeCtx *ctx);
+int flat_native_proc_has_run(FlatNativeCtx *ctx);
 
 int flat_native_is_core_module(const char *mod);
 int flat_native_is_module_id(const char *mod);

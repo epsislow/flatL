@@ -1,0 +1,38 @@
+use native proc
+
+#main
+  p = proc.create()
+  proc.setExecutable(p, 'sh')
+  proc.setArgs(p, ['-c', 'exit 7'])
+  proc.hasRun(p) == false
+  proc.isRunning(p) == false
+  proc.exitCode(p) == null
+  proc.run(p)
+  proc.hasRun(p) == true
+  proc.pid(p) != null
+  proc.wait(p)
+  proc.tryWait(p) == true
+  proc.isRunning(p) == false
+  proc.exitCode(p) == 7
+  q = proc.create()
+  proc.setExecutable(q, 'sh')
+  proc.setArgs(q, ['-c', 'sleep 1; exit 0'])
+  proc.run(q)
+  proc.tryWait(q) == false
+  proc.isRunning(q) == true
+  proc.wait(q)
+  proc.exitCode(q) == 0
+
+  r = proc.create()
+  proc.setExecutable(r, 'sh')
+  proc.setArgs(r, ['-c', 'kill -TERM $$'])
+  proc.run(r)
+  proc.wait(r)
+  proc.exitCode(r) == 143
+
+  survivor = proc.create()
+  proc.setExecutable(survivor, 'sh')
+  proc.setArgs(survivor, ['-c', 'exec sleep 30'])
+  proc.run(survivor)
+  io.outln('proc-lifecycle-ok')
+  OK

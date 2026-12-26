@@ -656,6 +656,13 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "setStdin", "proc.setStdin(processId, mode)"),
     META_SIG("proc", "setStdout", "proc.setStdout(processId, mode)"),
     META_SIG("proc", "setStderr", "proc.setStderr(processId, mode)"),
+    META_SIG("proc", "run", "proc.run(processId)"),
+    META_SIG("proc", "pid", "proc.pid(processId)"),
+    META_SIG("proc", "wait", "proc.wait(processId)"),
+    META_SIG("proc", "tryWait", "proc.tryWait(processId)"),
+    META_SIG("proc", "exitCode", "proc.exitCode(processId)"),
+    META_SIG("proc", "isRunning", "proc.isRunning(processId)"),
+    META_SIG("proc", "hasRun", "proc.hasRun(processId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
