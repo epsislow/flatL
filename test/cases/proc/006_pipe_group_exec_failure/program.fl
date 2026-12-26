@@ -1,0 +1,12 @@
+use native proc
+
+#main
+  a = proc.create()
+  b = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'exec sleep 30'])
+  proc.setExecutable(b, '/no/such/proc-v5-executable')
+  pg = proc.pipeTo(a, b)
+  proc.runPipe(pg)
+  io.outln('proc-pipe-failure-should-not-return')
+  OK

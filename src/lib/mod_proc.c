@@ -50,6 +50,9 @@ typedef struct ProcPipeGroup {
     uint64_t *members;
     size_t count;
     size_t capacity;
+    int starting;
+    int has_run;
+    int start_failed;
     struct ProcPipeGroup *next;
 } ProcPipeGroup;
 
@@ -523,6 +526,7 @@ int flat_native_proc_add_pipe_to(FlatNativeCtx *ctx) {
     pthread_mutex_lock(&proc_registry_lock);
     r = proc_registry_get(ctx, 0); g = r ? proc_pipe_find(r, ids[0]) : NULL;
     if (!g) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.unknown"); }
+    if (g->starting || g->has_run) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.already-started"); }
     if (g->count + (size_t)(n - 1) > 64) { pthread_mutex_unlock(&proc_registry_lock); return proc_fail(ctx, "proc.pipe.too-many-processes"); }
     for (i = 1; i < n; ++i) {
         int j;
@@ -715,6 +719,267 @@ setup_fail_locked:
     return proc_fail(ctx,"proc.run.setup-failed");
 }
 
+typedef struct ProcPipeLaunch {
+    ProcConfig *process;
+    char **envp;
+    char **argv;
+    char **candidates;
+    int exec_pipe[2];
+    int stderr_pipe[2];
+    pid_t pid;
+    int exec_errno;
+    int exec_ok;
+} ProcPipeLaunch;
+
+static void proc_pipe_launch_cleanup(ProcPipeLaunch *items, size_t count,
+                                     int (*edges)[2], size_t edge_count,
+                                     int first_in[2], int last_out[2],
+                                     int null_fd) {
+    size_t i;
+    if (items) {
+        for (i = 0; i < count; ++i) {
+            proc_close_pair(items[i].exec_pipe);
+            proc_close_pair(items[i].stderr_pipe);
+            proc_free_envp(items[i].envp);
+            proc_free_candidates(items[i].candidates);
+            free(items[i].argv);
+        }
+    }
+    if (edges) for (i = 0; i < edge_count; ++i) proc_close_pair(edges[i]);
+    proc_close_pair(first_in);
+    proc_close_pair(last_out);
+    if (null_fd >= 0) close(null_fd);
+}
+
+static int proc_wait_pid(pid_t pid, int *status) {
+    pid_t rc;
+    do { rc = waitpid(pid, status, 0); } while (rc < 0 && errno == EINTR);
+    return rc == pid ? 0 : -1;
+}
+
+int flat_native_proc_run_pipe(FlatNativeCtx *ctx) {
+    uint64_t group_id;
+    ProcRegistry *r;
+    ProcPipeGroup *g;
+    ProcPipeLaunch *items = NULL;
+    int (*edges)[2] = NULL;
+    int first_in[2] = {-1, -1}, last_out[2] = {-1, -1};
+    int null_fd = -1;
+    size_t n = 0, i, j, spawned = 0;
+    int failed = 0, failure_errno = 0;
+
+    if (proc_parse_one_id(ctx, &group_id) != 0)
+        return proc_fail(ctx, "proc.runPipe.args");
+
+    pthread_mutex_lock(&proc_registry_lock);
+    r = proc_registry_get(ctx, 0);
+    g = r ? proc_pipe_find(r, group_id) : NULL;
+    if (!g) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.pipe.unknown");
+    }
+    if (g->starting || g->has_run) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.pipe.already-started");
+    }
+    n = g->count;
+    if (n < 2 || n > 64) {
+        pthread_mutex_unlock(&proc_registry_lock);
+        return proc_fail(ctx, "proc.pipe.invalid-size");
+    }
+
+    items = (ProcPipeLaunch *)calloc(n, sizeof *items);
+    edges = (int (*)[2])malloc((n - 1) * sizeof *edges);
+    if (items) {
+        for (i = 0; i < n; ++i) {
+            items[i].exec_pipe[0] = items[i].exec_pipe[1] = -1;
+            items[i].stderr_pipe[0] = items[i].stderr_pipe[1] = -1;
+            items[i].pid = -1;
+        }
+    }
+    if (edges) for (i = 0; i + 1 < n; ++i) edges[i][0] = edges[i][1] = -1;
+    if (!items || !edges) goto setup_failed;
+    for (i = 0; i < n; ++i) {
+        items[i].process = proc_find(r, g->members[i]);
+        if (!items[i].process || items[i].process->has_run ||
+            items[i].process->starting || items[i].process->pipe_group_id != g->id ||
+            !items[i].process->executable || !items[i].process->executable[0]) {
+            pthread_mutex_unlock(&proc_registry_lock);
+            proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
+            free(edges); free(items);
+            return proc_fail(ctx, "proc.pipe.process-not-ready");
+        }
+    }
+
+    for (i = 0; i + 1 < n; ++i) {
+        edges[i][0] = edges[i][1] = -1;
+        if (proc_make_pipe(edges[i]) != 0) goto setup_failed;
+    }
+    if (items[0].process->stream_mode[0] == 0 && proc_make_pipe(first_in) != 0)
+        goto setup_failed;
+    if (items[n - 1].process->stream_mode[1] == 0 && proc_make_pipe(last_out) != 0)
+        goto setup_failed;
+
+    for (i = 0; i < n; ++i) {
+        ProcConfig *p = items[i].process;
+        if (p->stream_mode[2] == 0 && proc_make_pipe(items[i].stderr_pipe) != 0)
+            goto setup_failed;
+        if ((i == 0 && p->stream_mode[0] == 2) ||
+            (i + 1 == n && p->stream_mode[1] == 2) || p->stream_mode[2] == 2) {
+            if (null_fd < 0 && (null_fd = open("/dev/null", O_RDWR)) < 0)
+                goto setup_failed;
+        }
+        items[i].envp = proc_build_env(p);
+        items[i].argv = (char **)calloc(p->argc + 2, sizeof(char *));
+        if (!items[i].envp || !items[i].argv) goto setup_failed;
+        items[i].argv[0] = p->executable;
+        for (j = 0; j < p->argc; ++j) items[i].argv[j + 1] = p->args[j];
+        items[i].argv[p->argc + 1] = NULL;
+        items[i].candidates = proc_exec_candidates(p->executable, items[i].envp);
+        if (!items[i].candidates || proc_make_pipe(items[i].exec_pipe) != 0)
+            goto setup_failed;
+    }
+
+    g->starting = 1;
+    for (i = 0; i < n; ++i) items[i].process->starting = 1;
+
+    for (i = 0; i < n; ++i) {
+        pid_t pid = fork();
+        if (pid < 0) { failure_errno = errno; failed = 1; break; }
+        if (pid == 0) {
+            int e = 0;
+            /* Keep only this child's exec-status writer until exec succeeds. */
+            for (j = 0; j < n; ++j) {
+                close(items[j].exec_pipe[0]);
+                if (j != i) close(items[j].exec_pipe[1]);
+            }
+            if (items[i].process->cwd && chdir(items[i].process->cwd) != 0) {
+                e = errno; (void)write(items[i].exec_pipe[1], &e, sizeof e); _exit(127);
+            }
+            if (i > 0) {
+                if (dup2(edges[i - 1][0], STDIN_FILENO) < 0) goto pipe_child_error;
+            } else if (items[i].process->stream_mode[0] == 0) {
+                if (dup2(first_in[0], STDIN_FILENO) < 0) goto pipe_child_error;
+            } else if (items[i].process->stream_mode[0] == 2) {
+                if (dup2(null_fd, STDIN_FILENO) < 0) goto pipe_child_error;
+            }
+            if (i + 1 < n) {
+                if (dup2(edges[i][1], STDOUT_FILENO) < 0) goto pipe_child_error;
+            } else if (items[i].process->stream_mode[1] == 0) {
+                if (dup2(last_out[1], STDOUT_FILENO) < 0) goto pipe_child_error;
+            } else if (items[i].process->stream_mode[1] == 2) {
+                if (dup2(null_fd, STDOUT_FILENO) < 0) goto pipe_child_error;
+            }
+            if (items[i].process->stream_mode[2] == 0) {
+                if (dup2(items[i].stderr_pipe[1], STDERR_FILENO) < 0) goto pipe_child_error;
+            } else if (items[i].process->stream_mode[2] == 2) {
+                if (dup2(null_fd, STDERR_FILENO) < 0) goto pipe_child_error;
+            }
+            for (j = 0; j + 1 < n; ++j) {
+                close(edges[j][0]); close(edges[j][1]);
+            }
+            if (first_in[0] >= 0) close(first_in[0]);
+            if (first_in[1] >= 0) close(first_in[1]);
+            if (last_out[0] >= 0) close(last_out[0]);
+            if (last_out[1] >= 0) close(last_out[1]);
+            for (j = 0; j < n; ++j) {
+                if (items[j].stderr_pipe[0] >= 0) close(items[j].stderr_pipe[0]);
+                if (items[j].stderr_pipe[1] >= 0) close(items[j].stderr_pipe[1]);
+            }
+            if (null_fd >= 0) close(null_fd);
+            e = ENOENT;
+            for (j = 0; items[i].candidates[j]; ++j) {
+                execve(items[i].candidates[j], items[i].argv, items[i].envp);
+                if (errno == EACCES) e = EACCES;
+                else if (errno != ENOENT && errno != ENOTDIR) e = errno;
+            }
+            (void)write(items[i].exec_pipe[1], &e, sizeof e);
+            _exit(127);
+pipe_child_error:
+            e = errno;
+            (void)write(items[i].exec_pipe[1], &e, sizeof e);
+            _exit(127);
+        }
+        items[i].pid = pid;
+        spawned++;
+    }
+
+    if (failed) {
+        for (i = 0; i < spawned; ++i) (void)kill(items[i].pid, SIGKILL);
+        for (i = 0; i < spawned; ++i) { int st; (void)proc_wait_pid(items[i].pid, &st); }
+        for (i = 0; i < n; ++i) items[i].process->starting = 0;
+        g->starting = 0; g->start_failed = 1;
+        pthread_mutex_unlock(&proc_registry_lock);
+        proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
+        free(edges); free(items);
+        return proc_fail(ctx, failure_errno == EAGAIN ? "proc.fork.resource-limit" : "proc.fork.failed");
+    }
+
+    /* Parent closes every child-side endpoint before checking exec status. */
+    for (i = 0; i + 1 < n; ++i) { close(edges[i][0]); edges[i][0] = -1; close(edges[i][1]); edges[i][1] = -1; }
+    if (first_in[0] >= 0) { close(first_in[0]); first_in[0] = -1; }
+    if (last_out[1] >= 0) { close(last_out[1]); last_out[1] = -1; }
+    if (null_fd >= 0) { close(null_fd); null_fd = -1; }
+    for (i = 0; i < n; ++i) {
+        if (items[i].stderr_pipe[1] >= 0) { close(items[i].stderr_pipe[1]); items[i].stderr_pipe[1] = -1; }
+        close(items[i].exec_pipe[1]); items[i].exec_pipe[1] = -1;
+    }
+
+    for (i = 0; i < n; ++i) {
+        ssize_t got;
+        do { got = read(items[i].exec_pipe[0], &items[i].exec_errno, sizeof(int)); }
+        while (got < 0 && errno == EINTR);
+        if (got == 0) items[i].exec_ok = 1;
+        else { failed = 1; if (got < 0) failure_errno = errno; }
+        close(items[i].exec_pipe[0]); items[i].exec_pipe[0] = -1;
+    }
+
+    if (failed) {
+        for (i = 0; i < n; ++i) (void)kill(items[i].pid, SIGKILL);
+        for (i = 0; i < n; ++i) {
+            int st = 0;
+            if (proc_wait_pid(items[i].pid, &st) == 0 && items[i].exec_ok) {
+                ProcConfig *p = items[i].process;
+                p->has_run = 1; p->os_pid = items[i].pid; p->running = 0;
+                p->exit_valid = 1;
+                p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 255);
+            } else {
+                items[i].process->start_failed = 1;
+            }
+            items[i].process->starting = 0;
+        }
+        g->starting = 0; g->start_failed = 1;
+        pthread_mutex_unlock(&proc_registry_lock);
+        proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
+        free(edges); free(items);
+        return proc_fail(ctx, "proc.pipe.exec-failed");
+    }
+
+    /* Publish the complete group only after every exec succeeded. */
+    for (i = 0; i < n; ++i) {
+        ProcConfig *p = items[i].process;
+        p->starting = 0; p->has_run = 1; p->running = 1; p->os_pid = items[i].pid;
+        if (i == 0 && first_in[1] >= 0) { p->stream_fd[0] = first_in[1]; first_in[1] = -1; }
+        if (i + 1 == n && last_out[0] >= 0) { p->stream_fd[1] = last_out[0]; last_out[0] = -1; }
+        if (items[i].stderr_pipe[0] >= 0) { p->stream_fd[2] = items[i].stderr_pipe[0]; items[i].stderr_pipe[0] = -1; }
+    }
+    g->starting = 0; g->has_run = 1;
+    pthread_mutex_unlock(&proc_registry_lock);
+
+    proc_pipe_launch_cleanup(items, n, edges, n - 1, first_in, last_out, null_fd);
+    free(edges); free(items);
+    proc_ok(ctx);
+    return flat_value_set_bool(ctx->out, 1);
+
+setup_failed:
+    for (i = 0; i < n; ++i) if (items && items[i].process) items[i].process->starting = 0;
+    if (g) { g->starting = 0; g->start_failed = 1; }
+    pthread_mutex_unlock(&proc_registry_lock);
+    proc_pipe_launch_cleanup(items, n, edges, n ? n - 1 : 0, first_in, last_out, null_fd);
+    free(edges); free(items);
+    return proc_fail(ctx, "proc.runPipe.setup-failed");
+}
+
 static int proc_status_call(FlatNativeCtx *ctx, int kind) {
     uint64_t id; ProcRegistry *r; ProcConfig *p; int done=0, rc=0; pid_t pid=0;
     if(proc_parse_one_id(ctx,&id)!=0) return proc_fail(ctx,"proc.status.args");
@@ -781,4 +1046,5 @@ int flat_native_proc_exit_code(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_pid(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_pipe_to(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 int flat_native_proc_add_pipe_to(FlatNativeCtx *ctx) { (void)ctx; return -1; }
+int flat_native_proc_run_pipe(FlatNativeCtx *ctx) { (void)ctx; return -1; }
 #endif

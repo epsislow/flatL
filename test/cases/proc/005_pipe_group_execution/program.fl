@@ -1,0 +1,28 @@
+use native proc
+
+#main
+  a = proc.create()
+  b = proc.create()
+  c = proc.create()
+  proc.setExecutable(a, 'sh')
+  proc.setArgs(a, ['-c', 'printf alphabeta'])
+  proc.setExecutable(b, 'tr')
+  proc.setArgs(b, ['a-z', 'A-Z'])
+  proc.setExecutable(c, 'rev')
+  pg = proc.pipeTo(a, b)
+  proc.addPipeTo(pg, c)
+  proc.runPipe(pg)
+  proc.hasRun(a) == true
+  proc.hasRun(b) == true
+  proc.hasRun(c) == true
+  proc.pid(a) != null
+  proc.pid(b) != null
+  proc.pid(c) != null
+  proc.wait(a)
+  proc.wait(b)
+  proc.wait(c)
+  proc.exitCode(a) == 0
+  proc.exitCode(b) == 0
+  proc.exitCode(c) == 0
+  io.outln('proc-pipe-execution-ok')
+  OK

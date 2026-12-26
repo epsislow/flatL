@@ -1,28 +1,35 @@
-# proc — native process configuration
+# proc — native process management
 
 `proc` is an optional native module for Linux and Android (including Termux).
-It is not available on Windows or WASM. It provides numeric process IDs,
-pre-start configuration, individual process execution, and linear pipe-group
-topology. Pipe-group OS execution is added in a later stage.
+It is not available on Windows or WASM. It provides runtime-local numeric
+process IDs, pre-start configuration, individual process execution, and linear
+pipe groups backed by real OS pipes.
 
 ```flat
 use native proc
 
 #main
   p = proc.create()
-  proc.setExecutable(p, '/usr/bin/echo')
+  proc.setExecutable(p, 'echo')
   proc.setArgs(p, ['hello', 'world'])
-  proc.setCwd(p, '/')
-  proc.setEnv(p, 'APP_MODE', 'test')
-  proc.setStdin(p, 'inherit')
   proc.setStdout(p, 'pipe')
-  proc.setStderr(p, 'inherit')
-  copy = proc.clone(p)
+  proc.run(p)
+  proc.wait(p)
+
   a = proc.create()
   b = proc.create()
   c = proc.create()
+  proc.setExecutable(a, 'printf')
+  proc.setArgs(a, ['alphabeta'])
+  proc.setExecutable(b, 'tr')
+  proc.setArgs(b, ['a-z', 'A-Z'])
+  proc.setExecutable(c, 'rev')
   pg = proc.pipeTo(a, b)
   proc.addPipeTo(pg, c)
+  proc.runPipe(pg)
+  proc.wait(a)
+  proc.wait(b)
+  proc.wait(c)
   OK
 ```
 
@@ -40,11 +47,21 @@ use native proc
 | `proc.setStdin(processId, mode)` | ID, `pipe`, `inherit`, or `ignore` | BOOL | Selects stdin handling. |
 | `proc.setStdout(processId, mode)` | ID, `pipe`, `inherit`, or `ignore` | BOOL | Selects stdout handling. |
 | `proc.setStderr(processId, mode)` | ID, `pipe`, `inherit`, or `ignore` | BOOL | Selects stderr handling. |
+| `proc.run(processId)` | Process ID | BOOL | Starts one process that does not belong to a pipe group. |
+| `proc.pid(processId)` | Process ID | NUMBER or NULL | Returns the OS PID after successful start. |
+| `proc.wait(processId)` | Process ID | BOOL | Blocks until the process exits. |
+| `proc.tryWait(processId)` | Process ID | BOOL | Returns whether the process has exited, without blocking. |
+| `proc.exitCode(processId)` | Process ID | NUMBER or NULL | Returns the exit code after termination. A signal exit is represented as `128 + signal`. |
+| `proc.isRunning(processId)` | Process ID | BOOL | Reports whether the process is currently running. |
+| `proc.hasRun(processId)` | Process ID | BOOL | Reports whether OS execution successfully started at least once. |
+| `proc.pipeTo(a, b, ...)` | At least two process IDs | NUMBER — pipe-group ID | Creates a linear pipeline in the supplied order. |
+| `proc.addPipeTo(pg, c, d, ...)` | Pipe-group ID and process IDs | BOOL | Appends new, ungrouped processes to the pipeline tail. |
+| `proc.runPipe(pg)` | Pipe-group ID | BOOL | Creates the OS pipes and starts every process in the group. |
 
 All three streams default to `inherit`. Setters replace configuration and return
 `true` on success. Unknown IDs, malformed arguments, invalid stream modes, and
-allocation failures raise a `proc.*` native error. Process IDs are runtime-local
-numeric values, not OS PIDs or special FlatL value types.
+allocation failures raise a `proc.*` native error. Process and pipe-group IDs
+are runtime-local numeric values, not OS PIDs or special FlatL value types.
 
 `clone()` copies the executable, arguments, working directory, environment
 overrides, and stream modes at the moment it is called. Later changes to either
@@ -52,7 +69,9 @@ process do not affect the other. The clone is unstarted and receives a new ID.
 
 The executable is configured separately from the argument list. The argument
 list contains arguments passed to that executable; it does not include a shell
-command string. Shell execution is not implicit.
+command string. Shell execution is not implicit. Executables without `/` in
+their name are resolved through the configured child `PATH` (or `/bin:/usr/bin`
+when no PATH is present).
 
 ## Linear pipe groups
 
@@ -62,11 +81,24 @@ appends only new processes to the tail. A group can contain at most 64 processes
 The topology is linear: no branching, fan-out, or process reuse. A process may
 belong to only one group. `clone()` never copies group membership.
 
-This stage records and validates topology only. The OS pipes are created and
-the group is launched by `proc.runPipe()` in the following implementation
-stage. Until then, a process assigned to a group cannot be started with
-`proc.run()`; this prevents bypassing the declared pipeline topology. Process
-configuration setters remain available until a process is started.
+`runPipe(pg)` creates all inter-process OS pipes before launching any member,
+then starts the processes in pipeline order without waiting for an upstream
+process to finish. Parent-side copies of the internal pipe descriptors are
+closed after launch so EOF and broken-pipe behavior work normally. The first
+process's stdin and the last process's stdout use their configured stream
+modes; each intermediate connection overrides the corresponding member
+stdin/stdout modes. Each process's stderr remains independently configured.
+
+A successful call means every member passed its `exec` step. A fork/setup/exec
+failure causes already-created children to be terminated and reaped; no child
+is intentionally left running. If some members had already passed `exec`
+before another member's exec failed, those members are still reported as
+having run and expose their resulting exit status. The failed member does not
+report `hasRun()`. A group cannot be started a second time after successful
+launch. A process assigned to a group cannot be started with `proc.run()`.
+
+The `pipe` mode creates and retains the parent-side stream descriptor. The
+separate stream read/write API is introduced in a later stage.
 
 ## Build and tests
 

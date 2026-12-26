@@ -1,0 +1,10 @@
+suite = "proc"
+id = 6
+desc = "rollback already-launched pipeline members when a sibling exec fails"
+kind = "pipeline"
+mods = "proc"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 1
+stdout_contains = "unhandled PANIC: proc.pipe.exec-failed"

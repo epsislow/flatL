@@ -30,6 +30,7 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (id == FLAT_NATIVE_PROC_HAS_RUN) return flat_native_proc_has_run(ctx);
     if (id == FLAT_NATIVE_PROC_PIPE_TO) return flat_native_proc_pipe_to(ctx);
     if (id == FLAT_NATIVE_PROC_ADD_PIPE_TO) return flat_native_proc_add_pipe_to(ctx);
+    if (id == FLAT_NATIVE_PROC_RUN_PIPE) return flat_native_proc_run_pipe(ctx);
 #endif
     if (id == FLAT_NATIVE_TASK_SPAWN) return flat_native_task_spawn(ctx);
     if (id == FLAT_NATIVE_TASK_SPAWN_UI) return flat_native_task_spawn_ui(ctx);

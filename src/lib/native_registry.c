@@ -665,6 +665,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "hasRun", "proc.hasRun(processId)"),
     META_SIG("proc", "pipeTo", "proc.pipeTo(processId1, processId2, ...)") ,
     META_SIG("proc", "addPipeTo", "proc.addPipeTo(pipeGroupId, processId, ...)") ,
+    META_SIG("proc", "runPipe", "proc.runPipe(pipeGroupId)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
