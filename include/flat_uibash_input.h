@@ -53,6 +53,15 @@ int flat_uibash_input_next(FlatUibashCore *core, uint32_t term_id,
                            FlatUibashKey *out_key);
 /* Return and clear the number of keys dropped by FIFO overflow. */
 size_t flat_uibash_input_take_dropped(FlatUibashCore *core, uint32_t term_id);
+/* UDE edge-notification state. Call under the owning runtime scheduler mutex.
+ * begin: 1 when a notification must be published, 0 when empty/already pending.
+ * finish: 1 when the consumer must continue draining, 0 when it atomically
+ *         clears the pending edge because the FIFO is empty, -1 invalid state.
+ * abort: clear a pending edge after event publication fails.
+ */
+int flat_uibash_input_notification_begin(FlatUibashCore *core, uint32_t term_id);
+int flat_uibash_input_notification_finish(FlatUibashCore *core, uint32_t term_id);
+int flat_uibash_input_notification_abort(FlatUibashCore *core, uint32_t term_id);
 
 #ifdef __cplusplus
 }

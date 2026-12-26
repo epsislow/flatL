@@ -77,3 +77,14 @@ The FIFO capacity is 256 keys; overflow drops newest keys, returns `-2` from
 feed, and increments a counter retrieved with
 `flat_uibash_input_take_dropped()`. The decoder is internal and does not yet
 emit UDE events or expose a public FlatL key-reading function.
+
+
+## UIB1-v9 UDE input-ready notification
+
+Test #10 exercises the internal Event Broker adapter. A session's FIFO produces
+one `uibash` / `input` ready event per non-empty burst, not one event per key.
+The consumer acknowledgement keeps the edge active while keys remain and clears
+it atomically only after the FIFO is empty. A later input burst must then produce
+a new broker event. The test deliberately uses a direct Event Broker
+subscription; public FlatL input-consumer APIs and the persistent consumer task
+are not part of this iteration.

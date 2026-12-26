@@ -143,7 +143,7 @@ CFLAGS += -DFLAT_WITH_UIBASH=0
 UIBASH_SRC =
 else ifeq ($(uibash),1)
 CFLAGS += -DFLAT_WITH_UIBASH=1
-UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/mod_uibash.c
+UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/mod_uibash.c
 else
 $(error uibash must be 0 or 1)
 endif
@@ -1582,6 +1582,12 @@ test-dblm-cross-process-reset-writer: $(FLVM_TEST_COMMON_OBJ)
 test-uibash-runtime: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/004_runtime_ownership/runtime_ownership_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# UIBASH input-ready edge notification integration with the existing UDE broker.
+.PHONY: test-uibash-ude-input
+test-uibash-ude-input: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/010_ude_input_notification/ude_input_notification_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 
 .PHONY: test-runtime-run-integration
 test-runtime-run-integration: $(FLVM_TEST_COMMON_OBJ)

@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v8 key decoding and per-session input FIFO implemented; UDE delivery, output and redraw remain pending.**
+**UIB1-v9 coalesced UDE input-ready notification adapter implemented; scheduler-owned consumer lifecycle and public key retrieval remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -340,3 +340,28 @@ remain deferred to later UIB1 stages.
 - Added PTY coverage for empty timeout, raw input, fragmented writes across
   poll calls, resize detection, EOF, and release after terminal disappearance.
 - Windows and WASM remain explicit unsupported stubs in this iteration.
+
+
+## UIB1-v9 — Coalesced UDE input-ready notifications
+
+- Added a per-session input notification edge. The first transition from an
+  empty FIFO to a non-empty FIFO can publish one `uibash` / `input` event through
+  the existing FlatRuntime Event Broker; further keys coalesce behind that edge.
+- Added consumer acknowledgement semantics. A consumer that finds more keys
+  after draining a batch keeps the same notification and continues draining.
+  The notification is cleared only while the FIFO is empty under the runtime
+  scheduler mutex, so a later producer transition can publish a fresh wake-up
+  without a lost-wakeup window.
+- Added `flat_uibash_event_publish_input_ready()` and
+  `flat_uibash_event_input_consumer_finish()` as the internal adapter boundary.
+  Event payload is a numeric ready marker; actual keys remain in the session
+  FIFO and are not copied into per-key UDE tasks.
+- The adapter uses the existing UDE broker source tuple `source_kind="uibash"`,
+  `event_name="input"`; no parallel dispatcher or scheduler was introduced.
+- The integration test verifies notification coalescing, a key arriving while
+  the consumer is draining, atomic empty-edge acknowledgement, and a later
+  fresh notification. It uses a direct broker subscription to test the source
+  contract without creating one task per key.
+- This stage does not yet create a persistent FlatL input-consumer task or add
+  public `uibash.on()` / `uibash.nextKey()` APIs. The actual poller-to-adapter
+  call site and persistent task wait/wake lifecycle remain the next step.

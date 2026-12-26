@@ -11,6 +11,7 @@ typedef struct FlatUibashTerm {
     size_t input_head;
     size_t input_count;
     size_t input_dropped;
+    int input_notification_pending;
     unsigned char escape_buffer[16];
     size_t escape_length;
     uint64_t escape_started_ms;

@@ -177,3 +177,27 @@ size_t flat_uibash_input_take_dropped(FlatUibashCore *core, uint32_t term_id) {
     term->input_dropped = 0;
     return dropped;
 }
+
+
+int flat_uibash_input_notification_begin(FlatUibashCore *core, uint32_t term_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term) return -1;
+    if (term->input_count == 0 || term->input_notification_pending) return 0;
+    term->input_notification_pending = 1;
+    return 1;
+}
+
+int flat_uibash_input_notification_finish(FlatUibashCore *core, uint32_t term_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term || !term->input_notification_pending) return -1;
+    if (term->input_count != 0) return 1;
+    term->input_notification_pending = 0;
+    return 0;
+}
+
+int flat_uibash_input_notification_abort(FlatUibashCore *core, uint32_t term_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term) return -1;
+    term->input_notification_pending = 0;
+    return 0;
+}

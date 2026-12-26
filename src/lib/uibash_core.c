@@ -29,8 +29,8 @@ int flat_uibash_term_create(FlatUibashCore *core, uint32_t *out_term_id) {
         core->term_capacity = capacity;
     }
     *out_term_id = core->next_term_id;
+    memset(&core->terms[core->term_count], 0, sizeof(core->terms[core->term_count]));
     core->terms[core->term_count].id = core->next_term_id;
-    core->terms[core->term_count].entered = 0;
     core->term_count++;
     core->next_term_id = core->next_term_id == UINT32_MAX ? 0 : core->next_term_id + 1;
     return 0;
