@@ -636,6 +636,16 @@ typedef enum {
     FLAT_NATIVE_FFI_CALLBACK_CODE,
     FLAT_NATIVE_FFI_CLOSE_CALLBACK,
     FLAT_NATIVE_FFI_RETIRE_CALLBACK,
+    FLAT_NATIVE_PROC_CREATE,
+    FLAT_NATIVE_PROC_CLONE,
+    FLAT_NATIVE_PROC_SET_EXECUTABLE,
+    FLAT_NATIVE_PROC_SET_ARGS,
+    FLAT_NATIVE_PROC_SET_CWD,
+    FLAT_NATIVE_PROC_SET_ENV,
+    FLAT_NATIVE_PROC_UNSET_ENV,
+    FLAT_NATIVE_PROC_SET_STDIN,
+    FLAT_NATIVE_PROC_SET_STDOUT,
+    FLAT_NATIVE_PROC_SET_STDERR,
     FLAT_NATIVE_COUNT
 } FlatNativeId;
 
@@ -755,6 +765,8 @@ typedef struct {
     struct FlatFfiRuntime *ffi; /* per-VM FFI handles and call resources */
     struct FlatRuntime *runtime_context; /* owner runtime; NULL for standalone VMs */
 } FlatNativeCtx;
+
+void flat_native_proc_owner_destroy(void *owner);
 
 int flat_native_is_core_module(const char *mod);
 int flat_native_is_module_id(const char *mod);

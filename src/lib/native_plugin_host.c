@@ -119,6 +119,21 @@ static int g_loaded_vcx;
 static int g_loaded_executor;
 static int g_loaded_csv;
 
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+static void register_embedded_proc(void) {
+    flat_native_plugin_register(FLAT_NATIVE_PROC_CREATE, flat_native_proc_create);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_CLONE, flat_native_proc_clone);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_EXECUTABLE, flat_native_proc_set_executable);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_ARGS, flat_native_proc_set_args);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_CWD, flat_native_proc_set_cwd);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_ENV, flat_native_proc_set_env);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_UNSET_ENV, flat_native_proc_unset_env);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDIN, flat_native_proc_set_stdin);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDOUT, flat_native_proc_set_stdout);
+    flat_native_plugin_register(FLAT_NATIVE_PROC_SET_STDERR, flat_native_proc_set_stderr);
+}
+#endif
+
 static void register_embedded_mem(void) {
     flat_native_plugin_register(FLAT_NATIVE_MEM_VARS_MAX, flat_native_mem_vars_max);
     flat_native_plugin_register(FLAT_NATIVE_MEM_VARS_USED, flat_native_mem_vars_used);
@@ -886,6 +901,9 @@ static void flat_native_runtime_init_locked(void) {
     g_registry_initialized = 1;
     g_registering_embedded = 1;
     register_embedded_mem();
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+    register_embedded_proc();
+#endif
     register_embedded_file();
     register_embedded_date();
     register_embedded_clock();

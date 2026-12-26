@@ -1,0 +1,17 @@
+use native proc
+
+#main
+  a = proc.create()
+  proc.setExecutable(a, '/bin/echo')
+  proc.setArgs(a, ['hello', 'world'])
+  proc.setCwd(a, '/')
+  proc.setEnv(a, 'PROC_TEST', 'one')
+  proc.setEnv(a, 'PROC_TEST', 'two')
+  proc.unsetEnv(a, 'PROC_TEST')
+  proc.setStdin(a, 'pipe')
+  proc.setStdout(a, 'inherit')
+  proc.setStderr(a, 'ignore')
+  b = proc.clone(a)
+  proc.setArgs(b, ['different'])
+  io.outln('proc-config-registry-ok')
+  OK

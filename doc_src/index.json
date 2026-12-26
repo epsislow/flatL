@@ -439,6 +439,14 @@
       "searchExtra": "Native ffi Foreign Function Interface FFI shared library dynamic loader C ABI libffi symbols native function calls ELF export discovery"
     },
     {
+      "id": "proc-native",
+      "label": "Native proc",
+      "file": "natives/proc.md",
+      "group": "Native & system",
+      "searchPrimary": "proc",
+      "searchExtra": "Native proc POSIX process creation configuration process ID executable argv working directory environment stdin stdout stderr Linux Android Termux"
+    },
+    {
       "id": "http-native",
       "label": "Native http",
       "file": "natives/http.md",

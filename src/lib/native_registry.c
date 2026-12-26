@@ -646,6 +646,16 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("ffi", "callbackCode", "ffi.callbackCode(callback)"),
     META_SIG("ffi", "closeCallback", "ffi.closeCallback(callback)"),
     META_SIG("ffi", "retireCallback", "ffi.retireCallback(callback)"),
+    META_SIG("proc", "create", "proc.create()"),
+    META_SIG("proc", "clone", "proc.clone(processId)"),
+    META_SIG("proc", "setExecutable", "proc.setExecutable(processId, executable)"),
+    META_SIG("proc", "setArgs", "proc.setArgs(processId, args)"),
+    META_SIG("proc", "setCwd", "proc.setCwd(processId, path)"),
+    META_SIG("proc", "setEnv", "proc.setEnv(processId, name, value)"),
+    META_SIG("proc", "unsetEnv", "proc.unsetEnv(processId, name)"),
+    META_SIG("proc", "setStdin", "proc.setStdin(processId, mode)"),
+    META_SIG("proc", "setStdout", "proc.setStdout(processId, mode)"),
+    META_SIG("proc", "setStderr", "proc.setStderr(processId, mode)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

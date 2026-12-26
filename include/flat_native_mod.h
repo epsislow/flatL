@@ -13,6 +13,17 @@ int flat_native_panic_ext_err_source(FlatNativeCtx *ctx);
 int flat_native_guard_truly(FlatNativeCtx *ctx);
 int flat_native_guard_falsely(FlatNativeCtx *ctx);
 
+int flat_native_proc_create(FlatNativeCtx *ctx);
+int flat_native_proc_clone(FlatNativeCtx *ctx);
+int flat_native_proc_set_executable(FlatNativeCtx *ctx);
+int flat_native_proc_set_args(FlatNativeCtx *ctx);
+int flat_native_proc_set_cwd(FlatNativeCtx *ctx);
+int flat_native_proc_set_env(FlatNativeCtx *ctx);
+int flat_native_proc_unset_env(FlatNativeCtx *ctx);
+int flat_native_proc_set_stdin(FlatNativeCtx *ctx);
+int flat_native_proc_set_stdout(FlatNativeCtx *ctx);
+int flat_native_proc_set_stderr(FlatNativeCtx *ctx);
+
 int flat_native_io_outln(FlatNativeCtx *ctx);
 int flat_native_io_out(FlatNativeCtx *ctx);
 int flat_native_io_outvar(FlatNativeCtx *ctx);

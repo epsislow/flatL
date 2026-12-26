@@ -1953,6 +1953,9 @@ static void vm_teardown(VmState *st, int rc) {
     free(st->guard_slot_ty);
     st->guard_slot_ty = NULL;
     flat_external_error_clear(&st->external_error);
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+    if (!st->runtime_context) flat_native_proc_owner_destroy((void *)st->pool);
+#endif
 #if FLAT_WITH_FFI
     flat_ffi_runtime_destroy(&st->ffi);
 #endif

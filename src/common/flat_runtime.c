@@ -35,6 +35,7 @@
 #include "flat_sync.h"
 #include "flat_scheduler_sync.h"
 #include "flat_native_plugin.h"
+#include "flat_native.h"
 #ifndef FLAT_WASM_BUILD
 #include "flat_uiweb_native.h"
 #endif
@@ -11525,6 +11526,9 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;
 #endif
     if (flat_mutex_destroy(&runtime->scheduler_mutex) != 0) return -1;
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+    flat_native_proc_owner_destroy((void *)runtime);
+#endif
     memset(runtime, 0, sizeof *runtime);
     free(runtime);
     return 0;

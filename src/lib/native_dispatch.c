@@ -10,6 +10,18 @@ static int flat_native_invoke_inner(uint16_t id, FlatNativeCtx *ctx) {
     if (!ctx || id >= FLAT_NATIVE_COUNT) {
         return -1;
     }
+#if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
+    if (id == FLAT_NATIVE_PROC_CREATE) return flat_native_proc_create(ctx);
+    if (id == FLAT_NATIVE_PROC_CLONE) return flat_native_proc_clone(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_EXECUTABLE) return flat_native_proc_set_executable(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_ARGS) return flat_native_proc_set_args(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_CWD) return flat_native_proc_set_cwd(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_ENV) return flat_native_proc_set_env(ctx);
+    if (id == FLAT_NATIVE_PROC_UNSET_ENV) return flat_native_proc_unset_env(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_STDIN) return flat_native_proc_set_stdin(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_STDOUT) return flat_native_proc_set_stdout(ctx);
+    if (id == FLAT_NATIVE_PROC_SET_STDERR) return flat_native_proc_set_stderr(ctx);
+#endif
     if (id == FLAT_NATIVE_TASK_SPAWN) return flat_native_task_spawn(ctx);
     if (id == FLAT_NATIVE_TASK_SPAWN_UI) return flat_native_task_spawn_ui(ctx);
     if (id == FLAT_NATIVE_TASK_WAIT) return flat_native_task_wait(ctx);
