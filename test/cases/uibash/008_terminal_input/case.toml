@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 8
+desc = "UIBASH POSIX terminal input polling reports raw bytes, resize and EOF"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=1 -Iinclude test/cases/uibash/008_terminal_input/terminal_input_test.c src/lib/uibash_core.c src/lib/uibash_terminal.c -pthread -o {tmp}/uibash_terminal_input && ({tmp}/uibash_terminal_input >{tmp}/uibash_terminal_input.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_terminal_input.log; fi; exit $rc)"
+expect_exit = 0

@@ -38,4 +38,8 @@ use native uibash
   activeStillExists = uibash.termExists(activeTerm)
   activeStillExists == false
 
+  afterDestroyTerm = uibash.createTerm()
+  afterDestroyEntered = uibash.enter(afterDestroyTerm)
+  afterDestroyEntered == true
+
   OK

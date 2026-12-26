@@ -3,6 +3,7 @@
 #include "flat_native_util.h"
 #include "flat_runtime.h"
 #include "flat_uibash_core.h"
+#include "flat_uibash_terminal.h"
 #include "flat_number.h"
 
 #include <stdint.h>
@@ -95,6 +96,7 @@ int flat_native_uibash_destroy_term(FlatNativeCtx *ctx) {
     FlatUibashCore *core;
     uint32_t term_id;
     int destroyed;
+    int rc;
 
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
     if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0) {
@@ -102,6 +104,11 @@ int flat_native_uibash_destroy_term(FlatNativeCtx *ctx) {
     }
 
     flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_terminal_release(core, term_id);
+    if (rc < 0) {
+        flat_runtime_scheduler_unlock(runtime);
+        return uibash_fail(ctx, "uibash.destroyTerm.terminal_restore");
+    }
     destroyed = flat_uibash_term_destroy(core, term_id) == 0;
     flat_runtime_scheduler_unlock(runtime);
     *ctx->io_status = FLAT_IO_OK;
@@ -120,8 +127,21 @@ static int uibash_term_transition(FlatNativeCtx *ctx, int entering) {
     }
 
     flat_runtime_scheduler_lock(runtime);
-    rc = entering ? flat_uibash_term_enter(core, term_id)
-                  : flat_uibash_term_exit(core, term_id);
+    if (entering) {
+        rc = flat_uibash_terminal_acquire(core, term_id);
+        if (rc == 0) {
+            rc = flat_uibash_term_enter(core, term_id);
+            if (rc != 0) (void)flat_uibash_terminal_release(core, term_id);
+        }
+    } else {
+        rc = flat_uibash_terminal_release(core, term_id);
+        if (rc < 0) {
+            flat_runtime_scheduler_unlock(runtime);
+            return uibash_fail(ctx, "uibash.exit.terminal_restore");
+        }
+        if (rc == 1) rc = flat_uibash_term_exit(core, term_id);
+        else rc = -1;
+    }
     flat_runtime_scheduler_unlock(runtime);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, rc == 0);

@@ -13,6 +13,7 @@
 #include "flat_native_mods.h"
 #if FLAT_WITH_UIBASH
 #include "flat_uibash_core.h"
+#include "flat_uibash_terminal.h"
 #endif
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_TLS
@@ -11586,6 +11587,8 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     runtime->atomic_count = 0;
     flat_runtime_topic_destroy_all(runtime);
 #if FLAT_WITH_UIBASH
+    /* Restore process terminal attributes before releasing runtime-owned UIBASH state. */
+    (void)flat_uibash_terminal_release_core(runtime->uibash_core);
     flat_uibash_core_destroy(runtime->uibash_core);
     runtime->uibash_core = NULL;
 #endif

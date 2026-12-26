@@ -279,3 +279,40 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
   destruction and monotonic/non-reused IDs.
 - No terminal acquisition, terminal modes, input, output, rendering, or widget
   functionality is introduced.
+
+## UIB1-v6 — Native terminal ownership
+
+Implemented the first POSIX terminal backend. `uibash.enter(termId)` now
+requires stdin and stdout to refer to the same TTY, acquires a process-wide
+terminal lease, saves the original `termios`, and switches input to raw mode
+(disabling canonical input, echo, signal processing, and output post-processing).
+`uibash.exit(termId)` restores the saved settings. Destroying an entered session
+and runtime teardown also attempt restoration. Only one UIBASH session may own
+the process terminal at a time, including across distinct runtimes. If restoring
+terminal attributes fails, explicit `exit`/`destroyTerm` reports an error and
+retains the lease so restoration can be retried.
+
+The native POSIX PTY tests cover acquisition, raw-mode flags, competing-session
+rejection, release, and restoration. Windows and WASM currently compile a
+non-acquiring stub; their console/xterm host adapters are not implemented in
+this milestone. Key decoding, escape-sequence assembly, ANSI output, and redraw
+remain deferred to later UIB1 stages.
+
+## UIB1-v7 — Native terminal input polling
+
+- Extended the POSIX terminal backend with a bounded `poll()`-based input
+  operation. It duplicates the active terminal descriptor while holding the
+  lease mutex, waits without holding that mutex, then validates the lease
+  generation before reading. This prevents a concurrent release/reacquire from
+  making an old poll consume input from a new session.
+- Returns raw bytes unchanged; key decoding, escape-sequence assembly, FIFO
+  policy, UDE delivery and task scheduling remain separate future layers.
+- Reports terminal dimension changes independently through a resize event and
+  supplies the current rows/columns.
+- Reports end-of-input distinctly from backend errors. PTY hangup (`EIO` with
+  `POLLHUP`) is treated as EOF; release treats `EIO`/`ENOTTY` during restoration
+  as a vanished terminal and clears the process lease rather than retaining a
+  stale Core pointer.
+- Added PTY coverage for empty timeout, raw input, fragmented writes across
+  poll calls, resize detection, EOF, and release after terminal disappearance.
+- Windows and WASM remain explicit unsupported stubs in this iteration.

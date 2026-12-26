@@ -38,6 +38,29 @@ runtime scheduler lock. This checkpoint does not acquire or manipulate a
 terminal and does not add `enter`, `wait`, `stop`, or `exit` operations.
 
 
-## Session lifecycle
+## Session lifecycle and native terminal ownership
 
-`006_lifecycle_api` verifies the host-neutral `enter`/`exit` state transitions, including duplicate transitions, unknown IDs, and destroyed sessions. These operations do not yet acquire or modify the operating-system terminal; that belongs to the native terminal backend milestone.
+`006_lifecycle_api` verifies `enter`/`exit`, duplicate transitions, unknown IDs,
+destroyed sessions, restoration when an entered session is destroyed, and
+restoration during runtime teardown. It runs the VM inside a PTY so the test is
+independent of an interactive user terminal.
+
+## Native terminal ownership (UIB1-v6)
+
+The POSIX backend acquires stdin/stdout only when both descriptors refer to the
+same TTY. It saves the original `termios`, applies raw input mode, and restores
+the saved state on `exit`, session destruction, or runtime teardown. A
+process-wide lease prevents two runtime sessions from changing the process
+terminal concurrently. The PTY regression test validates raw-mode flags,
+exclusive ownership, explicit release, and exact restoration of the relevant
+terminal flags. Windows and WASM currently compile a backend stub; their host
+terminal adapters are separate future work.
+
+## Native input polling (UIB1-v7)
+
+`flat_uibash_terminal_poll()` is an internal backend primitive, not yet a
+public FlatL API. It waits for terminal input with a bounded `poll()` timeout,
+returns raw bytes unchanged, and reports resize and EOF separately. It does
+not decode keys, assemble escape sequences, enqueue a session FIFO, emit UDE
+events, or create tasks. The POSIX PTY case `008_terminal_input` covers timeout,
+fragmented input, resize, EOF, and cleanup when the PTY disappears.
