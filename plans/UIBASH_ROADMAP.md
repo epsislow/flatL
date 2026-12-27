@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v9 coalesced UDE input-ready notification adapter implemented; scheduler-owned consumer lifecycle and public key retrieval remain pending.**
+**UIB1-v15 output batching foundation implemented; terminal input lifecycle and runtime-owned polling are in place, while redraw scheduling and drawing APIs remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -465,3 +465,27 @@ Scope/limitations:
 - The scheduler pump only polls when at least one matching subscription exists;
   it intentionally does not keep an otherwise idle runtime alive for an
   unobserved terminal.
+
+
+### UIB1-v15 — Per-session output batching foundation
+
+- Added `FlatUibashTerm`-owned output storage and the internal
+  `flat_uibash_output_append`, `flat_uibash_output_pending`, and
+  `flat_uibash_output_clear` operations. Calls are serialized by the runtime
+  scheduler lock, matching the Core ownership contract.
+- Pending output is bounded to 1 MiB per session. Appends preserve byte order;
+  exceeding the limit returns `-2` without changing the existing queue.
+- Added `flat_uibash_terminal_write`, which writes at most one 4 KiB chunk when
+  the active terminal lease is writable. It polls with timeout zero and does
+  not wait for terminal writability.
+- Added `flat_uibash_output_flush`, which drains available chunks and retains
+  any unwritten suffix for a later flush. It reports the number of bytes
+  accepted by the OS. Each flush call is capped at 16 KiB to bound scheduler
+  time; any remaining suffix is retained for the next pump iteration.
+- Registered `uibash_output.c` in native and WASM source lists. Non-POSIX
+  terminal output remains an explicit unsupported stub pending the xterm.js
+  host adapter.
+- Added PTY test #16 covering ordered fragment batching, successful flush,
+  empty queue after flush, and the 1 MiB bound/overflow behavior.
+- This is internal C infrastructure only: no public `uibash.write()` API,
+  ANSI drawing helpers, automatic output pump, or redraw scheduler is added.

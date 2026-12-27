@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 16
+desc = "UIBASH per-session bounded output batching and nonblocking PTY flush"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=1 -Iinclude test/cases/uibash/016_output_buffer/output_buffer_test.c src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_output.c -pthread -o {tmp}/uibash_output_buffer && ({tmp}/uibash_output_buffer >{tmp}/uibash_output_buffer.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_output_buffer.log; fi; exit $rc)"
+expect_exit = 0

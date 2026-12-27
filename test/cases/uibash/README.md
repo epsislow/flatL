@@ -185,3 +185,15 @@ cancellation when a terminal session is destroyed.
   when no FlatL task is runnable.
 - This is native POSIX runtime integration. WASM still requires its xterm.js
   host adapter; Windows remains unsupported by the current terminal backend.
+
+## Output batching foundation (UIB1-v15)
+
+`016_output_buffer` covers the first per-session output queue and native PTY
+flush path. Output is accumulated as raw bytes, bounded to 1 MiB per session,
+and flushed in nonblocking chunks through the active terminal lease. The lease
+temporarily enables `O_NONBLOCK` on the shared terminal open-file description
+and restores the original file status flags on release. Partial writes remain
+queued for a later flush; appending multiple fragments before a
+flush produces one ordered byte stream. The queue is internal C infrastructure
+in this checkpoint; it does not yet expose public FlatL drawing functions or
+schedule redraws automatically.

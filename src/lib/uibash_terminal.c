@@ -6,6 +6,7 @@
 
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD) && !defined(__EMSCRIPTEN__)
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <termios.h>
@@ -18,6 +19,7 @@ typedef struct FlatUibashTerminalLease {
     uint32_t term_id;
     struct termios original;
     int terminal_fd;
+    int original_file_flags;
     unsigned rows;
     unsigned columns;
     unsigned long generation;
@@ -25,7 +27,7 @@ typedef struct FlatUibashTerminalLease {
 } FlatUibashTerminalLease;
 
 static FlatMutex uibash_terminal_mutex = FLAT_MUTEX_INITIALIZER;
-static FlatUibashTerminalLease uibash_terminal_lease = { NULL, 0, { 0 }, -1, 0, 0, 0, 0 };
+static FlatUibashTerminalLease uibash_terminal_lease = { NULL, 0, { 0 }, -1, 0, 0, 0, 0, 0 };
 static unsigned long uibash_terminal_generation = 0;
 
 static void uibash_terminal_dimensions(int fd, unsigned *rows, unsigned *columns) {
@@ -43,18 +45,24 @@ static void uibash_terminal_dimensions(int fd, unsigned *rows, unsigned *columns
 }
 
 static int uibash_terminal_restore(void) {
-    if (tcsetattr(uibash_terminal_lease.terminal_fd, TCSANOW,
-                  &uibash_terminal_lease.original) == 0)
-        return 0;
-    /* A PTY whose master has closed is no longer restorable. Treat the
-     * vanished terminal as released so the Core cannot leave a stale lease. */
-    return (errno == EIO || errno == ENOTTY) ? 0 : -1;
+    int term_rc, term_errno = 0;
+    int flags_rc;
+    term_rc = tcsetattr(uibash_terminal_lease.terminal_fd, TCSANOW,
+                        &uibash_terminal_lease.original);
+    if (term_rc != 0) term_errno = errno;
+    flags_rc = fcntl(uibash_terminal_lease.terminal_fd, F_SETFL,
+                     uibash_terminal_lease.original_file_flags);
+    /* A PTY whose master has closed is no longer restorable. Treat its
+     * vanished termios state as released, but still restore shared file flags. */
+    if (term_rc != 0 && term_errno != EIO && term_errno != ENOTTY) return -1;
+    return flags_rc == 0 ? 0 : -1;
 }
 
 static void uibash_terminal_clear_lease(void) {
     if (uibash_terminal_lease.terminal_fd >= 0)
         close(uibash_terminal_lease.terminal_fd);
     uibash_terminal_lease.terminal_fd = -1;
+    uibash_terminal_lease.original_file_flags = 0;
     uibash_terminal_lease.core = NULL;
     uibash_terminal_lease.term_id = 0;
     uibash_terminal_lease.rows = 0;
@@ -67,6 +75,8 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
     struct termios raw, output_termios;
     struct stat input_stat, output_stat;
     int terminal_fd = -1;
+    int original_file_flags = -1;
+    int flags_changed = 0;
     int rc = -1;
     if (!core || term_id == 0) return -1;
     if (flat_mutex_lock(&uibash_terminal_mutex) != 0) return -1;
@@ -77,7 +87,13 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
         goto done;
     }
     terminal_fd = dup(STDIN_FILENO);
-    if (terminal_fd < 0 || tcgetattr(terminal_fd, &uibash_terminal_lease.original) != 0 ||
+    if (terminal_fd < 0) goto done;
+    original_file_flags = fcntl(terminal_fd, F_GETFL);
+    if (original_file_flags < 0 ||
+        fcntl(terminal_fd, F_SETFL, original_file_flags | O_NONBLOCK) != 0)
+        goto done;
+    flags_changed = 1;
+    if (tcgetattr(terminal_fd, &uibash_terminal_lease.original) != 0 ||
         tcgetattr(STDOUT_FILENO, &output_termios) != 0) {
         goto done;
     }
@@ -95,14 +111,19 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
     uibash_terminal_lease.core = core;
     uibash_terminal_lease.term_id = term_id;
     uibash_terminal_lease.terminal_fd = terminal_fd;
+    uibash_terminal_lease.original_file_flags = original_file_flags;
     uibash_terminal_lease.generation = ++uibash_terminal_generation;
     if (uibash_terminal_lease.generation == 0)
         uibash_terminal_lease.generation = ++uibash_terminal_generation;
     uibash_terminal_lease.active = 1;
     terminal_fd = -1;
+    flags_changed = 0;
     rc = 0;
 done:
-    if (terminal_fd >= 0) close(terminal_fd);
+    if (terminal_fd >= 0) {
+        if (flags_changed) (void)fcntl(terminal_fd, F_SETFL, original_file_flags);
+        close(terminal_fd);
+    }
     (void)flat_mutex_unlock(&uibash_terminal_mutex);
     return rc;
 }
@@ -149,6 +170,42 @@ int flat_uibash_terminal_release_core(FlatUibashCore *core) {
         }
     }
     (void)flat_mutex_unlock(&uibash_terminal_mutex);
+    return rc;
+}
+
+int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
+                               const void *bytes, size_t length, size_t *out_written) {
+    struct pollfd descriptor;
+    int fd, poll_rc, rc = 0;
+    ssize_t written;
+    size_t chunk;
+    if (!core || !term_id || (!bytes && length) || !out_written) return -1;
+    *out_written = 0;
+    if (!length) return 0;
+    if (flat_mutex_lock(&uibash_terminal_mutex) != 0) return -1;
+    if (!uibash_terminal_lease.active || uibash_terminal_lease.core != core ||
+        uibash_terminal_lease.term_id != term_id) {
+        (void)flat_mutex_unlock(&uibash_terminal_mutex);
+        return -1;
+    }
+    fd = dup(uibash_terminal_lease.terminal_fd);
+    (void)flat_mutex_unlock(&uibash_terminal_mutex);
+    if (fd < 0) return -1;
+    descriptor.fd = fd;
+    descriptor.events = POLLOUT;
+    descriptor.revents = 0;
+    do { poll_rc = poll(&descriptor, 1, 0); } while (poll_rc < 0 && errno == EINTR);
+    if (poll_rc < 0 || (poll_rc > 0 && (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)))) {
+        rc = -1;
+        goto done;
+    }
+    if (poll_rc == 0 || !(descriptor.revents & POLLOUT)) goto done;
+    chunk = length > 4096u ? 4096u : length;
+    do { written = write(fd, bytes, chunk); } while (written < 0 && errno == EINTR);
+    if (written > 0) *out_written = (size_t)written;
+    else if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK) rc = -1;
+done:
+    close(fd);
     return rc;
 }
 
@@ -258,6 +315,12 @@ int flat_uibash_terminal_release_core(FlatUibashCore *core) {
 }
 int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id) {
     (void)core; if (out_term_id) *out_term_id = 0; return out_term_id ? 0 : -1;
+}
+int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
+                               const void *bytes, size_t length, size_t *out_written) {
+    (void)core; (void)term_id; (void)bytes; (void)length;
+    if (out_written) *out_written = 0;
+    return -1;
 }
 int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
                               int timeout_ms, unsigned char *buffer,

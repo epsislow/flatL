@@ -34,6 +34,10 @@ int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id);
  * terminal bytes; RESIZE supplies the current rows/columns. EOF is reported
  * when the input stream closes. A successful timeout has out_events == 0.
  */
+/* Write at most one ready chunk to the active terminal lease. Does not wait. */
+int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
+                               const void *bytes, size_t length, size_t *out_written);
+
 int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
                               int timeout_ms, unsigned char *buffer,
                               size_t capacity, size_t *out_count,

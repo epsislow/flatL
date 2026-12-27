@@ -143,7 +143,7 @@ CFLAGS += -DFLAT_WITH_UIBASH=0
 UIBASH_SRC =
 else ifeq ($(uibash),1)
 CFLAGS += -DFLAT_WITH_UIBASH=1
-UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/mod_uibash.c
+UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/mod_uibash.c
 else
 $(error uibash must be 0 or 1)
 endif
@@ -1600,6 +1600,13 @@ test-uibash-runtime-input-pump: $(FLVM_TEST_COMMON_OBJ)
 test-uibash-terminal-events: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/014_terminal_lifecycle_events/terminal_events_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# UIBASH bounded per-session output queue and nonblocking terminal flush.
+.PHONY: test-uibash-output
+test-uibash-output:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/016_output_buffer/output_buffer_test.c src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_output.c $(LDFLAGS) -pthread
 
 # UIBASH input-ready edge notification integration with the existing UDE broker.
 .PHONY: test-uibash-ude-input

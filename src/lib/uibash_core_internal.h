@@ -19,6 +19,9 @@ typedef struct FlatUibashTerm {
     unsigned terminal_rows;
     unsigned terminal_columns;
     int terminal_eof;
+    unsigned char *output_buffer;
+    size_t output_length;
+    size_t output_capacity;
     unsigned char escape_buffer[16];
     size_t escape_length;
     uint64_t escape_started_ms;
