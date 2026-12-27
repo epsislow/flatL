@@ -119,32 +119,6 @@ static int g_loaded_vcx;
 static int g_loaded_executor;
 static int g_loaded_csv;
 
-#if FLAT_WITH_UIBASH
-static void register_embedded_uibash(void) {
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_CREATE_TERM, flat_native_uibash_create_term);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_TERM_EXISTS, flat_native_uibash_term_exists);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_DESTROY_TERM, flat_native_uibash_destroy_term);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_ENTER, flat_native_uibash_enter);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_EXIT, flat_native_uibash_exit);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_WAIT, flat_native_uibash_wait);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_STOP, flat_native_uibash_stop);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_POLL_INPUT, flat_native_uibash_poll_input);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_NEXT_KEY, flat_native_uibash_next_key);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_INPUT_FINISH, flat_native_uibash_input_finish);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_ON, flat_native_uibash_on);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_OFF, flat_native_uibash_off);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_GET_SIZE, flat_native_uibash_get_size);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_IS_EOF, flat_native_uibash_is_eof);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_WRITE, flat_native_uibash_write);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_WRITE_AT, flat_native_uibash_write_at);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_MOVE_CURSOR, flat_native_uibash_move_cursor);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_CLEAR_LINE, flat_native_uibash_clear_line);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_CLEAR_SCREEN, flat_native_uibash_clear_screen);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_CURSOR, flat_native_uibash_cursor);
-    flat_native_plugin_register(FLAT_NATIVE_UIBASH_FLUSH, flat_native_uibash_flush);
-}
-#endif
-
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
 static void register_embedded_proc(void) {
     flat_native_plugin_register(FLAT_NATIVE_PROC_CREATE, flat_native_proc_create);
@@ -988,9 +962,6 @@ static void flat_native_runtime_init_locked(void) {
 #endif
     register_embedded_vcx();
     register_embedded_executor();
-#if FLAT_WITH_UIBASH
-    register_embedded_uibash();
-#endif
     register_embedded_str_extras();
     g_registering_embedded = 0;
 }

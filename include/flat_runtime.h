@@ -12,7 +12,6 @@ extern "C" {
 #endif
 
 typedef struct FlatRuntime FlatRuntime;
-struct FlatUibashCore;
 /* Internal TCP reactor hook: wake tasks parked by the native TCP I/O bridge. */
 int flat_runtime_tcp_notify_io(FlatRuntime *runtime, uint64_t socket_id, unsigned events);
 #ifdef FLAT_RUNTIME_TESTING
@@ -127,8 +126,6 @@ typedef enum FlatRuntimeShutdownStatus {
  * The caller may destroy or modify its source config after this call returns.
  */
 FlatRuntime *flat_runtime_create(const FlatHostConfig *config);
-/* Runtime-owned UIBASH Core; NULL when UIBASH is compiled out. */
-struct FlatUibashCore *flat_runtime_uibash_core(FlatRuntime *runtime);
 
 void flat_runtime_scheduler_lock(FlatRuntime *runtime);
 void flat_runtime_scheduler_unlock(FlatRuntime *runtime);

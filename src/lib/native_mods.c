@@ -53,9 +53,6 @@ static const FlatModEntry BUILT_MODS[] = {
 #if FLAT_WITH_BYTES
     {FLAT_NATIVE_MODULE_BYTES, 1},
 #endif
-#if FLAT_WITH_UIBASH
-    {FLAT_NATIVE_MODULE_UIBASH, 1},
-#endif
 #if FLAT_WITH_DBSL
     {FLAT_NATIVE_MODULE_DBSL, 1},
 #endif

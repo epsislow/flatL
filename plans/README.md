@@ -644,3 +644,4 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [FFI13 — Opaque C Struct Pointer Interoperability](FFI13_OPAQUE_STRUCT_POINTER_INTEROP.md): validates C-owned structure allocation, opaque pointer transport, accessor calls, and explicit destruction without introducing by-value aggregate ABI semantics.
 - [FFI14 — ELF Exported Symbol Discovery](FFI14_ELF_SYMBOL_DISCOVERY.md): adds bounds-checked Linux/Android ELF dynamic-symbol enumeration, metadata objects, exact lookup, substring filtering, and symbol existence checks.
+- [FB7-v32 — Implicit #main Completion Before Handler Blocks](../FB7-v32-PLAN.md): prevents an unterminated `#main` from falling through into following local `#or` handlers; preserves the existing GUARD transfer semantics and adds FB6/FB7 regression coverage.

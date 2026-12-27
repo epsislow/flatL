@@ -644,6 +644,14 @@ static int loop_block_compile_idx(const FgirProgram *prog, const char *tok) {
     return find_block_idx(prog, label);
 }
 
+static int fgir_block_ends_control(const FgirBlock *b) {
+    FgirInstrKind kind;
+    if (!b || !b->instr || b->instr_count <= 0) return 0;
+    kind = b->instr[b->instr_count - 1].kind;
+    return kind == FGIR_OK || kind == FGIR_FAIL || kind == FGIR_RETURN ||
+           kind == FGIR_NEXT || kind == FGIR_JUMP;
+}
+
 static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirProgram *prog,
                            int bi, const BlockOff *offs, size_t stream_base,
                            CompilePanicSites *panic_sites, char *err, size_t err_size) {
@@ -1180,6 +1188,14 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             return -1;
         }
     }
+    /* #main is the program entry block. If helper/handler blocks follow it in
+     * the bytecode stream, an implicit end of #main must complete the program
+     * rather than fall through into the next block (notably a local #or).
+     * Explicit terminals retain their existing behavior. */
+    if (strcmp(b->label, "#main") == 0 && bi != prog->block_count - 1 &&
+        !fgir_block_ends_control(b)) {
+        if (emit_instr_site(ctx, code, OP_OK, NULL, 0) != 0) return -1;
+    }
     if (ctx) ctx->emit_panic_sites = NULL;
     return 0;
 }
@@ -1590,6 +1606,10 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             goto done;
         }
         instruction_count += (uint32_t)ordered[bi]->instr_count;
+        if (bi == 0 && prog->block_count > 1 &&
+            !fgir_block_ends_control(ordered[bi])) {
+            instruction_count++;
+        }
     }
     if (flat_fb7_build_ffun(prog, &ffun_data, &ffun_len, err, err_size) != 0) goto done;
     instructions = (FlatFbV7CodeInstruction *)calloc(instruction_count, sizeof(*instructions));
@@ -2226,9 +2246,20 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             if (legacy_ip > UINT32_MAX) { snprintf(err, err_size, "FB7-v21 bytecode offset exceeds 32-bit range"); goto done; }
             instruction_count++;
         }
+        if (bi == 0 && prog->block_count > 1 && !fgir_block_ends_control(b)) {
+            FlatFbV7CodeInstruction *out = &instructions[instruction_count];
+            out->opcode = FB7_OP_OK;
+            out->first_operand = operand_count;
+            out->operand_count = 0;
+            out->source_line = 0;
+            instr_legacy_ips[instruction_count] = legacy_ip;
+            legacy_ip += 2u;
+            instruction_count++;
+        }
         blocks[bi].block_id = (uint32_t)bi;
         blocks[bi].first_instruction = block_first;
-        blocks[bi].instruction_count = (uint32_t)b->instr_count;
+        blocks[bi].instruction_count = (uint32_t)(b->instr_count +
+            ((bi == 0 && prog->block_count > 1 && !fgir_block_ends_control(b)) ? 1 : 0));
     }
 
     memset(&code, 0, sizeof code);

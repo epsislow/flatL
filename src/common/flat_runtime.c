@@ -11,14 +11,6 @@
 #include "flat_runtime_virtual_udp.h"
 #include "flat_runtime_virtual_tcp.h"
 #include "flat_native_mods.h"
-#if FLAT_WITH_UIBASH
-#include "flat_uibash_core.h"
-#include "flat_uibash_terminal.h"
-#include "flat_uibash_event.h"
-#include "flat_uibash_redraw.h"
-#include "flat_uibash_render.h"
-#include "flat_uibash_output.h"
-#endif
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_TLS
 #include "flat_runtime_tls.h"
@@ -654,16 +646,6 @@ struct FlatRuntime {
     FlatTaskId ui_task_id;
     int ui_task_claimed;
     void *topic_registry;
-#if FLAT_WITH_UIBASH
-    FlatUibashCore *uibash_core;
-    int uibash_poll_active; /* scheduler-owned poll gate across worker threads */
-    /* A draw event handler runs as a normal FlatL task. Keep its frame claimed
-     * until the event broker reports that the published sequence has settled. */
-    int uibash_draw_pending;
-    uint64_t uibash_draw_subscription_id;
-    uint64_t uibash_draw_watermark;
-    uint64_t uibash_draw_generation;
-#endif
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
     FlatShutdownCoordinator *shutdown_coordinator;
@@ -4035,38 +4017,7 @@ FlatRuntime *flat_runtime_create(const FlatHostConfig *config) {
         free(runtime);
         return NULL;
     }
-#if FLAT_WITH_UIBASH
-    runtime->uibash_core = flat_uibash_core_create();
-    if (!runtime->uibash_core) {
-        flat_runtime_topic_destroy_all(runtime);
-        runtime->topic_registry = NULL;
-        flat_shutdown_coordinator_destroy(runtime->shutdown_coordinator);
-        runtime->shutdown_coordinator = NULL;
-        flat_host_config_destroy(&runtime->host);
-        (void)flat_ready_queue_close(&runtime->ready_queue);
-        (void)flat_ready_queue_destroy(&runtime->ready_queue);
-#if FLAT_WITH_WS_SERVER
-        (void)flat_ws_server_registry_destroy(runtime->ws_server_registry);
-        (void)flat_io_service_destroy(runtime->io_service);
-#endif
-#if FLAT_WITH_WEBSOCKET
-        (void)flat_mutex_destroy(&runtime->socket_mutex);
-#endif
-        (void)flat_mutex_destroy(&runtime->scheduler_mutex);
-        free(runtime);
-        return NULL;
-    }
-#endif
     return runtime;
-}
-
-struct FlatUibashCore *flat_runtime_uibash_core(FlatRuntime *runtime) {
-    if (!runtime) return NULL;
-#if FLAT_WITH_UIBASH
-    return runtime->uibash_core;
-#else
-    return NULL;
-#endif
 }
 
 int flat_runtime_activity_acquire(FlatRuntime *runtime, uint64_t *out_id) {
@@ -8666,210 +8617,6 @@ done:
     return rc < 0 ? -1 : rc;
 }
 
-#if FLAT_WITH_UIBASH
-/* Poll only when an entered terminal has at least one UIBASH event subscriber.
- * The scheduler owns cadence; a runtime-local gate prevents multiple workers
- * from polling the process terminal concurrently. */
-static int runtime_uibash_has_subscriber_locked(FlatRuntime *runtime, uint64_t term_id) {
-    FlatRuntimeEventSubscription *sub;
-    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
-        if (sub->source_id == term_id && !sub->cancel_requested &&
-            strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
-            (strcmp(sub->event_name, FLAT_UIBASH_EVENT_INPUT_READY) == 0 ||
-             strcmp(sub->event_name, FLAT_UIBASH_EVENT_RESIZE) == 0 ||
-             strcmp(sub->event_name, FLAT_UIBASH_EVENT_EOF) == 0)) return 1;
-    }
-    return 0;
-}
-
-static FlatRuntimeEventSubscription *runtime_uibash_find_draw_subscription_locked(
-    FlatRuntime *runtime, uint64_t term_id) {
-    FlatRuntimeEventSubscription *sub;
-    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
-        if (!sub->cancel_requested && sub->source_id == term_id &&
-            strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
-            strcmp(sub->event_name, FLAT_UIBASH_EVENT_DRAW) == 0) return sub;
-    }
-    return NULL;
-}
-
-static int runtime_uibash_poll_once(FlatRuntime *runtime) {
-    FlatUibashCore *core;
-    FlatCollectionPool *coll = NULL;
-    FlatStringPool *pool = NULL;
-    uint32_t term_id = 0;
-    unsigned events = 0;
-    size_t bytes = 0;
-    uint64_t redraw_generation = 0;
-    uint64_t draw_subscription_id = 0;
-    int active, should_poll_input, redraw_claim, rc = 0;
-
-    if (!runtime || !runtime->uibash_core) return 0;
-    core = runtime->uibash_core;
-    active = flat_uibash_terminal_active(core, &term_id);
-    if (active <= 0) return active < 0 ? -1 : 0;
-
-    runtime_lock(runtime);
-    should_poll_input = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-                        !runtime->uibash_poll_active &&
-                        flat_uibash_term_is_eof(core, term_id) == 0 &&
-                        runtime_uibash_has_subscriber_locked(runtime, term_id);
-    if (should_poll_input) runtime->uibash_poll_active = 1;
-
-    /* A draw callback is a normal FlatL event task. Do not start another frame
-     * while the previous draw handler is still running. Once its delivery
-     * sequence settles, this poll owns the claimed frame and may flush it. */
-    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
-        redraw_claim = 0;
-    } else if (runtime->uibash_draw_pending) {
-        FlatRuntimeEventSubscription *sub;
-        for (sub = runtime->event_subscriptions; sub; sub = sub->next)
-            if (sub->id == runtime->uibash_draw_subscription_id) break;
-        /* Cancellation prevents new dispatches, but an already-running draw
-         * task still owns the frame until its accepted event sequence settles.
-         * Never render/flush concurrently with that task merely because
-         * cancel_requested became true. */
-        if (!sub || sub->settled_through >= runtime->uibash_draw_watermark) {
-            redraw_generation = runtime->uibash_draw_generation;
-            runtime->uibash_draw_pending = 0;
-            runtime->uibash_draw_subscription_id = 0;
-            runtime->uibash_draw_watermark = 0;
-            runtime->uibash_draw_generation = 0;
-            redraw_claim = 2;
-        } else {
-            redraw_claim = 0;
-        }
-    } else {
-        redraw_claim = flat_uibash_redraw_begin(core, term_id, runtime_monotonic_ms(),
-                                                &redraw_generation);
-        if (redraw_claim == 1) {
-            FlatRuntimeEventSubscription *sub =
-                runtime_uibash_find_draw_subscription_locked(runtime, term_id);
-            if (sub) draw_subscription_id = sub->id;
-        }
-    }
-    runtime_unlock(runtime);
-
-    if (should_poll_input) {
-        coll = flat_coll_create();
-        pool = flat_pool_create();
-        if (!coll || !pool) rc = -1;
-        else rc = flat_uibash_event_poll_input(runtime, core, term_id, coll, pool,
-                                                NULL, &events, &bytes);
-        if (coll) flat_coll_destroy(coll);
-        if (pool) flat_pool_destroy(pool);
-        runtime_lock(runtime);
-        runtime->uibash_poll_active = 0;
-        runtime_unlock(runtime);
-        if (rc < 0) {
-            if (redraw_claim == 1) {
-                runtime_lock(runtime);
-                (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
-                runtime_unlock(runtime);
-            }
-            return rc;
-        }
-    }
-
-    if (redraw_claim < 0) return -1;
-    if (redraw_claim == 1 && draw_subscription_id != 0) {
-        FlatValue payload;
-        int publish_rc;
-        uint64_t watermark = 0;
-        memset(&payload, 0, sizeof payload);
-        coll = flat_coll_create();
-        pool = flat_pool_create();
-        if (!coll || !pool || flat_value_set_number(&payload, (double)redraw_generation) != 0) {
-            if (coll) flat_coll_destroy(coll);
-            if (pool) flat_pool_destroy(pool);
-            runtime_lock(runtime);
-            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
-            runtime_unlock(runtime);
-            return -1;
-        }
-        publish_rc = flat_runtime_event_publish(runtime, term_id,
-            FLAT_UIBASH_EVENT_SOURCE_KIND, FLAT_UIBASH_EVENT_DRAW,
-            &payload, coll, pool, NULL);
-        flat_coll_destroy(coll);
-        flat_pool_destroy(pool);
-        if (publish_rc < 0) {
-            runtime_lock(runtime);
-            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
-            runtime_unlock(runtime);
-            return -1;
-        }
-        if (publish_rc > 0) {
-            runtime_lock(runtime);
-            {
-                FlatRuntimeEventSubscription *sub;
-                for (sub = runtime->event_subscriptions; sub; sub = sub->next)
-                    if (!sub->cancel_requested && sub->source_id == term_id &&
-                        strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
-                        strcmp(sub->event_name, FLAT_UIBASH_EVENT_DRAW) == 0) break;
-                if (sub && sub->accepted_sequence != 0)
-                    watermark = sub->accepted_sequence;
-                if (watermark != 0) {
-                    runtime->uibash_draw_pending = 1;
-                    runtime->uibash_draw_subscription_id = sub->id;
-                    runtime->uibash_draw_watermark = watermark;
-                    runtime->uibash_draw_generation = redraw_generation;
-                }
-            }
-            runtime_unlock(runtime);
-            if (watermark != 0) return 0;
-        }
-    }
-
-    if (redraw_claim == 1 || redraw_claim == 2) {
-        size_t written = 0, pending = 0;
-        int flush_rc = 0;
-        runtime_lock(runtime);
-        /* Registered native operations run first; a FlatL draw event, when
-         * present, has already completed as a normal scheduler task. */
-        flush_rc = flat_uibash_render_execute(core, term_id);
-        if (flush_rc == 0) {
-            do {
-                written = 0;
-                flush_rc = flat_uibash_output_flush(core, term_id, &written);
-                if (flush_rc != 0 || written == 0) break;
-                pending = flat_uibash_output_pending(core, term_id);
-            } while (pending != 0);
-        }
-        pending = flat_uibash_output_pending(core, term_id);
-        if (flush_rc == 0) {
-            if (flat_uibash_redraw_finish(core, term_id, redraw_generation,
-                                           runtime_monotonic_ms()) < 0)
-                flush_rc = -1;
-            if (pending != 0 && flat_uibash_redraw_invalidate(core, term_id) != 0)
-                flush_rc = -1;
-        } else {
-            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
-        }
-        runtime_unlock(runtime);
-        if (flush_rc != 0) return -1;
-    }
-    return 0;
-}
-
-static int runtime_uibash_has_pollable_session(FlatRuntime *runtime) {
-    uint32_t term_id = 0;
-    int active, has_input, has_output, has_redraw;
-    if (!runtime || !runtime->uibash_core) return 0;
-    active = flat_uibash_terminal_active(runtime->uibash_core, &term_id);
-    if (active <= 0) return active;
-    runtime_lock(runtime);
-    has_input = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-                flat_uibash_term_is_eof(runtime->uibash_core, term_id) == 0 &&
-                runtime_uibash_has_subscriber_locked(runtime, term_id);
-    has_output = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-                 flat_uibash_output_pending(runtime->uibash_core, term_id) != 0;
-    has_redraw = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-                 flat_uibash_redraw_is_dirty(runtime->uibash_core, term_id) == 1;
-    runtime_unlock(runtime);
-    return has_input || has_output || has_redraw;
-}
-#endif
-
 static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                                      uint64_t max_quanta, uint64_t *out_quanta,
                                      int worker_mode) {
@@ -8899,12 +8646,6 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         int cancellation_cleanup = 0;
         uint64_t sleep_delay_ms = UINT64_MAX;
 
-#if FLAT_WITH_UIBASH
-        /* Poll an entered UIBASH terminal before dispatching queued handlers.
-         * The operation is nonblocking and serialized across scheduler workers. */
-        rc = runtime_uibash_poll_once(runtime);
-        if (rc < 0) { scheduler_error = 1; break; }
-#endif
 #if FLAT_WITH_WS_SERVER
         /* Convert one native WebSocket lifecycle/data record into a socket
          * broker event before normal event-handler task dispatch. */
@@ -9008,16 +8749,6 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                      runtime->lifecycle == FLAT_RUNTIME_DRAINING);
                 runtime_unlock(runtime);
                 if (scheduler_error) break;
-#if FLAT_WITH_UIBASH
-                if (!wait_external && max_quanta == 0 &&
-                    runtime_uibash_has_pollable_session(runtime)) {
-                    /* An entered terminal with input subscribers, queued output,
-                     * or dirty render state is external runtime work. Re-enter
-                     * periodically so the nonblocking pump can make progress. */
-                    runtime_idle_wait_ms(10u);
-                    continue;
-                }
-#endif
                 if (wait_external) {
                     int wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue,
                                                               idle_wake_epoch);
@@ -9205,15 +8936,6 @@ static void *runtime_worker_main(void *opaque) {
                 continue;
             }
         }
-#if FLAT_WITH_UIBASH
-        if (runtime_uibash_has_pollable_session(runtime)) {
-            /* Worker mode schedules one quantum per pass. When no FlatL task is
-             * runnable, periodically re-enter the scheduler so the same
-             * runtime-owned nonblocking terminal/render pump remains active. */
-            runtime_idle_wait_ms(10u);
-            continue;
-        }
-#endif
         /* Wait without consuming the queue item. Queue lock is released before
          * the next scheduler_mutex acquisition, preserving lock order. */
         wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue, wake_epoch);
@@ -11826,12 +11548,6 @@ int flat_runtime_destroy(FlatRuntime *runtime) {
     }
     runtime->atomic_count = 0;
     flat_runtime_topic_destroy_all(runtime);
-#if FLAT_WITH_UIBASH
-    /* Restore process terminal attributes before releasing runtime-owned UIBASH state. */
-    (void)flat_uibash_terminal_release_core(runtime->uibash_core);
-    flat_uibash_core_destroy(runtime->uibash_core);
-    runtime->uibash_core = NULL;
-#endif
     flat_host_config_destroy(&runtime->host);
 #if FLAT_WITH_WEBSOCKET
     if (flat_mutex_destroy(&runtime->socket_mutex) != 0) return -1;
