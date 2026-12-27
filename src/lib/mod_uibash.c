@@ -395,6 +395,50 @@ int flat_native_uibash_exit(FlatNativeCtx *ctx) {
 
 /* Perform one nonblocking terminal poll and publish a coalesced UDE input edge.
  * Return flags: DATA=1, RESIZE=2, EOF=4. Backend errors are reported as native errors. */
+/* wait() cooperatively parks the calling task and retries this native instruction
+ * until stop() marks the session. The short scheduler sleep also allows the
+ * existing runtime input pump and SERIAL key handlers to run; no thread or
+ * independent event loop is introduced. */
+int flat_native_uibash_wait(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    int stopped;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0 ||
+        !ctx->task_bridge || !ctx->task_bridge->sleep)
+        return uibash_fail(ctx, "uibash.wait.args");
+    flat_runtime_scheduler_lock(runtime);
+    stopped = flat_uibash_term_is_stopped(core, term_id);
+    flat_runtime_scheduler_unlock(runtime);
+    if (stopped < 0) return uibash_fail(ctx, "uibash.wait.session");
+    if (!stopped) {
+        int rc = ctx->task_bridge->sleep(ctx->task_bridge->user,
+                                         ctx->task_bridge->task_id, 10);
+        if (rc < 0) return uibash_fail(ctx, "uibash.wait.sleep");
+        ctx->task_bridge->retry_requested = 1;
+        ctx->task_bridge->yield_requested = 1;
+    }
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_stop(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    int rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
+        return uibash_fail(ctx, "uibash.stop.args");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_term_stop(core, term_id);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc != 0) return uibash_fail(ctx, "uibash.stop.session");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_uibash_poll_input(FlatNativeCtx *ctx) {
     FlatRuntime *runtime;
     FlatUibashCore *core;

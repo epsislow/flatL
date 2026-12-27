@@ -13,6 +13,7 @@ typedef struct FlatUibashDrawOp {
 typedef struct FlatUibashTerm {
     uint32_t id;
     int entered;
+    int stopped;
     int closing;
     uint64_t *subscriptions;
     size_t subscription_count;

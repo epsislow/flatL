@@ -26,6 +26,9 @@ int flat_uibash_term_destroy(FlatUibashCore *core, uint32_t term_id);
 /* Enter/exit are host-neutral lifecycle transitions; each requires the opposite state. */
 int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id);
 int flat_uibash_term_exit(FlatUibashCore *core, uint32_t term_id);
+/* stop requests the cooperative wait() loop to finish; enter resets the request. */
+int flat_uibash_term_stop(FlatUibashCore *core, uint32_t term_id);
+int flat_uibash_term_is_stopped(const FlatUibashCore *core, uint32_t term_id);
 int flat_uibash_term_exists(const FlatUibashCore *core, uint32_t term_id);
 size_t flat_uibash_term_count(const FlatUibashCore *core);
 /* Runtime-owned SERIAL event subscriptions associated with a terminal session.

@@ -36,6 +36,8 @@ int flat_native_uibash_term_exists(FlatNativeCtx *ctx);
 int flat_native_uibash_destroy_term(FlatNativeCtx *ctx);
 int flat_native_uibash_enter(FlatNativeCtx *ctx);
 int flat_native_uibash_exit(FlatNativeCtx *ctx);
+int flat_native_uibash_wait(FlatNativeCtx *ctx);
+int flat_native_uibash_stop(FlatNativeCtx *ctx);
 int flat_native_uibash_poll_input(FlatNativeCtx *ctx);
 int flat_native_uibash_next_key(FlatNativeCtx *ctx);
 int flat_native_uibash_input_finish(FlatNativeCtx *ctx);

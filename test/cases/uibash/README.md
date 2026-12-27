@@ -321,3 +321,16 @@ flushes a start marker and then yields in `task.sleep()`. The PTY driver sends
 the draw callback resumes and emits `Draw-finish`, proving that terminal input
 continues to be serviced while a draw task is suspended. The same test checks
 that normal `exit()` restores the original terminal settings.
+
+
+## Cooperative application wait/stop (UIB1-v27)
+
+- `uibash.wait(termId)` parks the calling task until the application requests
+  termination with `uibash.stop(termId)`.
+- `uibash.stop(termId)` only requests that wait to finish. It does not call
+  `exit()` or destroy the session; those remain the application's cleanup
+  responsibilities after `wait()` returns.
+- `enter()` resets the stop request for a new session run. Both operations
+  require an existing entered session.
+- The wait uses the runtime's existing cooperative scheduler; it does not create
+  a dedicated input loop or native thread.

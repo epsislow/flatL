@@ -69,6 +69,7 @@ int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id) {
     FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
     if (!term || term->entered) return -1;
     term->entered = 1;
+    term->stopped = 0;
     /* A fresh terminal lease starts a fresh input/terminal observation epoch. */
     term->terminal_rows = 0;
     term->terminal_columns = 0;
@@ -96,6 +97,21 @@ int flat_uibash_term_exit(FlatUibashCore *core, uint32_t term_id) {
     if (!term || !term->entered) return -1;
     term->entered = 0;
     return 0;
+}
+
+int flat_uibash_term_stop(FlatUibashCore *core, uint32_t term_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term || !term->entered) return -1;
+    term->stopped = 1;
+    return 0;
+}
+
+int flat_uibash_term_is_stopped(const FlatUibashCore *core, uint32_t term_id) {
+    size_t i;
+    if (!core || !term_id) return -1;
+    for (i = 0; i < core->term_count; ++i)
+        if (core->terms[i].id == term_id) return core->terms[i].stopped;
+    return -1;
 }
 
 int flat_uibash_term_exists(const FlatUibashCore *core, uint32_t term_id) {

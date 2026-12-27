@@ -676,3 +676,23 @@ or add a renderer; those remain subsequent work.
 - Validation in the available Linux build environment: `make flc flvm-minimal
   uibash=1 -j2 -B` succeeded; `bin/run_tests uibash -v` passed 24/24.
   Termux validation remains pending.
+
+
+## UIB1-v27 — Cooperative session wait/stop lifecycle
+
+- Added `uibash.stop(termId)` to request termination of the session's
+  application wait loop. It does not release terminal ownership or destroy the
+  session; the application performs `exit()` and `destroyTerm()` after `wait()`
+  returns.
+- Added `uibash.wait(termId)`, which cooperatively suspends the calling task
+  and retries until `stop()` is requested. It uses the existing runtime task
+  scheduler and its sleep/yield mechanism; no extra thread or scheduler is
+  created.
+- A fresh `enter(termId)` clears the stopped state. Calls against unknown or
+  non-entered sessions fail.
+- Restructured the key-drain loop in tests 022/023 so `loop('#drainKeys')`
+  targets a separately declared block rather than an indented inline block.
+- Validation in the available Linux environment: `make flc flvm-minimal
+  uibash=1 -B -j2` succeeded; `flc --check` succeeded for both programs;
+  PTY test 022 passed. PTY test 023 still hangs during navigation and is not
+  considered validated. Full UIBASH suite and Termux validation remain pending.
