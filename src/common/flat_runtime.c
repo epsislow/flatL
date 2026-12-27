@@ -74,9 +74,34 @@ extern int flat_wasm_cancel_requested(void);
 #ifdef FLAT_WASM_BUILD
 #include <emscripten.h>
 #endif
-#ifdef FLAT_RUNTIME_TESTING
 #include <stdatomic.h>
+#ifdef FLAT_RUNTIME_TESTING
 #include <time.h>
+#endif
+
+#if FLAT_WITH_UIBASH
+static atomic_int g_runtime_uibash_debug_state = ATOMIC_VAR_INIT(-1);
+
+static int runtime_uibash_debug_enabled(void) {
+    int state = atomic_load_explicit(&g_runtime_uibash_debug_state, memory_order_acquire);
+    if (state < 0) {
+        const char *env = getenv("FLAT_UIBASH_DEBUG");
+        int expected = -1;
+        int detected = (env != NULL && env[0] == '1' && env[1] == '\0') ? 1 : 0;
+        atomic_compare_exchange_strong_explicit(&g_runtime_uibash_debug_state, &expected, detected,
+                                                memory_order_release, memory_order_relaxed);
+        state = atomic_load_explicit(&g_runtime_uibash_debug_state, memory_order_acquire);
+    }
+    return state == 1;
+}
+#define RUNTIME_UIBASH_DBG(...) do { \
+    if (runtime_uibash_debug_enabled()) { \
+        fprintf(stderr, "[uibash-debug] " __VA_ARGS__); \
+        fflush(stderr); \
+    } \
+} while (0)
+#else
+#define RUNTIME_UIBASH_DBG(...) ((void)0)
 #endif
 
 typedef struct FlatRuntimeActivityLease {
@@ -5220,11 +5245,11 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
     }
     if (condition_met) {
         if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL)
-            fprintf(stderr, "[UIBDBG] event_wait settled task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u\n",
-                    (unsigned long long)task_id, (unsigned long long)subscription_id,
-                    (unsigned long long)sub->accepted_sequence,
-                    (unsigned long long)sub->settled_through,
-                    (unsigned)sub->active_handlers, (unsigned)sub->queued);
+            RUNTIME_UIBASH_DBG("event_wait settled task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u\n",
+                               (unsigned long long)task_id, (unsigned long long)subscription_id,
+                               (unsigned long long)sub->accepted_sequence,
+                               (unsigned long long)sub->settled_through,
+                               (unsigned)sub->active_handlers, (unsigned)sub->queued);
         runtime_event_wait_clear_locked(sub, task);
         runtime_unlock(runtime);
         return 0;
@@ -5257,20 +5282,20 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
         task->wake_at_ms = 0;
     }
     if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL)
-        fprintf(stderr, "[UIBDBG] event_wait pending task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u dispatching=%u handler_dispatching=%u watermark=%llu\n",
-                (unsigned long long)task_id, (unsigned long long)subscription_id,
-                (unsigned long long)sub->accepted_sequence,
-                (unsigned long long)sub->settled_through,
-                (unsigned)sub->active_handlers, (unsigned)sub->queued,
-                (unsigned)sub->dispatching, (unsigned)sub->handler_dispatching,
-                (unsigned long long)task->waiting_event_watermark);
-    if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL) {
+        RUNTIME_UIBASH_DBG("event_wait pending task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u dispatching=%u handler_dispatching=%u watermark=%llu\n",
+                           (unsigned long long)task_id, (unsigned long long)subscription_id,
+                           (unsigned long long)sub->accepted_sequence,
+                           (unsigned long long)sub->settled_through,
+                           (unsigned)sub->active_handlers, (unsigned)sub->queued,
+                           (unsigned)sub->dispatching, (unsigned)sub->handler_dispatching,
+                           (unsigned long long)task->waiting_event_watermark);
+    if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL && runtime_uibash_debug_enabled()) {
         FlatTaskRecord *handler;
         for (handler = runtime->tasks; handler; handler = handler->next) {
             if (!handler->event_handler_accounted ||
                 handler->event_subscription_id != subscription_id) continue;
-            fprintf(stderr,
-                    "[UIBDBG] handler task=%llu state=%d started=%d accounted=%d seq=%llu cleanup=%d cancel=%d waiting_on=%llu channel=%llu mutex=%llu timer=%d wake_at=%llu event_wait_sub=%llu event_wait_kind=%d event_wait_watermark=%llu\n",
+            RUNTIME_UIBASH_DBG(
+                    "handler task=%llu state=%d started=%d accounted=%d seq=%llu cleanup=%d cancel=%d waiting_on=%llu channel=%llu mutex=%llu timer=%d wake_at=%llu event_wait_sub=%llu event_wait_kind=%d event_wait_watermark=%llu\n",
                     (unsigned long long)handler->id, (int)handler->state,
                     handler->event_handler_started, handler->event_handler_accounted,
                     (unsigned long long)handler->event_delivery_sequence,
@@ -9097,12 +9122,11 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
 
         memset(&result, 0, sizeof result);
         rc = flat_vm_step(task->vm, quantum, &result);
-        if (task->event_handler_accounted) {
-            fprintf(stderr,
-                    "[UIBDBG] handler step task=%llu sub=%llu rc=%d vm_state=%d termination=%d\n",
-                    (unsigned long long)task->id,
-                    (unsigned long long)task->event_subscription_id,
-                    rc, (int)result.state, (int)result.termination);
+        if (task->event_handler_accounted && runtime_uibash_debug_enabled()) {
+            RUNTIME_UIBASH_DBG("handler step task=%llu sub=%llu rc=%d vm_state=%d termination=%d\n",
+                               (unsigned long long)task->id,
+                               (unsigned long long)task->event_subscription_id,
+                               rc, (int)result.state, (int)result.termination);
         }
 
         runtime_lock(runtime);
