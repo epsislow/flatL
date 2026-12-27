@@ -294,3 +294,16 @@ uses the existing event subscription cancellation semantics.
   exits/restores the terminal. The PTY driver sends `q` only after observing
   the prompt, so the test exercises actual input delivery rather than calling
   the handler directly.
+
+## Interactive application smoke tests (UIB1-v22/v23)
+
+- `022_quit_key` is a minimal end-to-end app: display a prompt, receive `q`
+  through the public key subscription/FIFO, print a goodbye message, and exit.
+- `023_menu_navigation` exercises a slightly richer menu loop over a real PTY:
+  Down, Down, Up, Enter must select `Beta`, then `q` exits. The PTY driver
+  waits for the menu prompt before sending the navigation sequence and waits
+  for the selected-result line before sending `q`.
+
+These are application-level smoke tests, not widget APIs. They deliberately
+use the current public key/input and output APIs so they can serve as
+regression tests while the widget layer is developed in UIB2.

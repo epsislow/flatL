@@ -618,3 +618,17 @@ or add a renderer; those remain subsequent work.
 - Validation: `make flc flvm-minimal uibash=1 -j2 -B`; `make run_tests -j2`
   (the source archive does not include generated `bin/run_tests`); then
   `bin/run_tests uibash -v` — 22/22 passed.
+
+## UIB1-v23 — Interactive menu application smoke test
+
+- Added `023_menu_navigation`, a small FlatL application that displays three
+  choices, moves the selection with Up/Down, confirms with Enter, and exits
+  with `q`.
+- The PTY driver waits for the initial menu before sending Down, Down, Up,
+  Enter; it then verifies `Chosen: Beta` before sending `q` and checking the
+  clean goodbye/exit path.
+- This is an application-level regression using the existing public key
+  subscription/FIFO and terminal output APIs. It does not introduce a widget
+  API or change runtime behavior; the actual `wxChoice` widget remains in UIB3.
+- Validation command: `make flc flvm-minimal uibash=1 -j2 -B`, followed by
+  `bin/run_tests uibash -v`.

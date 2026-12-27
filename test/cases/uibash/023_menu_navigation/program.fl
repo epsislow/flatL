@@ -1,0 +1,73 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  selected = 0
+  chosen = 0
+  quitRequested = 0
+  sub = uibash.on(term, 'key', #onKey)
+  sub > 0
+  uibash.enter(term) == true
+  uibash.write(term, 'Menu: Alpha / Beta / Gamma\nUse arrows, Enter, q\nSelection: Alpha\n') == true
+
+  loop('#waitForExit')
+    quitRequested == 1
+      return
+    task.sleep(5)
+    next
+
+  uibash.off(sub) == true
+  uibash.write(term, 'Goodbye\n') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK
+
+#onKey(eventValue, termId)
+  loop('#drainKeys')
+    key = uibash.nextKey(termId)
+    key == null
+      more = uibash.inputFinish(termId)
+      more == true
+        next
+      return
+
+    key == 1114117
+      selected = selected + 1
+      selected > 2
+        selected = 2
+      selected == 0
+        uibash.write(termId, 'Selection: Alpha\n')
+      selected == 1
+        uibash.write(termId, 'Selection: Beta\n')
+      selected == 2
+        uibash.write(termId, 'Selection: Gamma\n')
+      next
+
+    key == 1114116
+      selected = selected - 1
+      selected < 0
+        selected = 0
+      selected == 0
+        uibash.write(termId, 'Selection: Alpha\n')
+      selected == 1
+        uibash.write(termId, 'Selection: Beta\n')
+      selected == 2
+        uibash.write(termId, 'Selection: Gamma\n')
+      next
+
+    key == 1114112
+      selected == 0
+        uibash.write(termId, 'Chosen: Alpha\n')
+      selected == 1
+        uibash.write(termId, 'Chosen: Beta\n')
+      selected == 2
+        uibash.write(termId, 'Chosen: Gamma\n')
+      chosen = 1
+      next
+
+    key == 113
+      chosen == 1
+        quitRequested = 1
+      next
+    next
