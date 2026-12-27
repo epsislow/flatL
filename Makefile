@@ -1608,6 +1608,12 @@ test-uibash-output:
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/016_output_buffer/output_buffer_test.c src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_output.c $(LDFLAGS) -pthread
 
+# UIBASH runtime redraw pump automatically flushes dirty buffered terminal output.
+.PHONY: test-uibash-runtime-redraw
+test-uibash-runtime-redraw: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/019_runtime_redraw_pump/runtime_redraw_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
 # UIBASH per-session dirty/coalesced redraw scheduler primitives.
 .PHONY: test-uibash-redraw
 test-uibash-redraw:

@@ -4,8 +4,9 @@
 int flat_uibash_redraw_set_interval(FlatUibashCore *core, uint32_t term_id,
                                     uint64_t interval_ms) {
     FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
-    if (!term || interval_ms == 0) return -1;
-    term->redraw_interval_ms = interval_ms;
+    if (!term) return -1;
+    /* Zero selects the documented default cadence; it never disables redraw. */
+    term->redraw_interval_ms = interval_ms == 0 ? UINT64_C(1000) : interval_ms;
     return 0;
 }
 

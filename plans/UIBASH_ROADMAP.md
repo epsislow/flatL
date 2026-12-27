@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v17 per-session dirty/coalesced redraw scheduling primitives are implemented; public interval configuration, runtime/render-manager integration, and the renderer remain pending.**
+**UIB1-v19 connects dirty buffered terminal output to the existing runtime scheduler: output is flushed automatically on an eligible redraw frame, using the configured per-session interval (zero/default = 1000 ms). Widget/application draw callbacks and the render manager remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -51,7 +51,7 @@ Verify exact signatures and lifecycle semantics against the current `task_ude` i
 - The first dirty frame is eligible immediately. After a completed frame, another frame is eligible only when the configured interval has elapsed; repeated invalidations during that interval coalesce.
 - An invalidation arriving while a draw is in progress remains pending for the next eligible frame.
 - Input delivery must not be throttled by the redraw interval.
-- Output should be batched during the redraw and flushed as part of that redraw, not by an independent periodic output timer.
+- Output should be batched during the redraw and flushed as part of that redraw, not by an independent periodic output timer. (UIB1-v19 connects the existing output buffer to the runtime's existing scheduler pump; widget/application draw callbacks are still pending.)
 
 ### 2.5 Widget registry and lifecycle
 
@@ -175,6 +175,20 @@ The Core registry is caller-owned and not internally synchronized; its owner mus
 
 Validation is recorded in `plans/UIB1-v2_CHANGELOG.md`.
 
+### UIB1-v19 — Runtime redraw pump for buffered terminal output
+
+Implemented:
+
+- Appending terminal output now invalidates the session's redraw generation.
+- The existing runtime scheduler pump claims eligible dirty frames and flushes the session output buffer without introducing a timer or thread.
+- The first dirty frame is eligible immediately; subsequent frames respect the configured interval (`0` means 1000 ms, positive values are exact).
+- A backpressured/partially written output queue remains pending and is retried on a later eligible frame. Input polling remains independent and continues to use the existing pump.
+- Added `019_runtime_redraw_pump`, a PTY/runtime integration regression covering automatic flush and interval throttling.
+
+Not included: application/widget draw callbacks, a widget registry, or a full render manager. Those remain later milestones.
+
+Validation is recorded in `plans/UIB1-v19_CHANGELOG.md`.
+
 ### UIB1-v5 — Session lifecycle transitions
 
 Implemented:
@@ -235,7 +249,7 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 ## 7. Explicitly deferred / unresolved
 
 - Mouse and touch input (V2).
-- Public syntax/name for supplying or changing the user's redraw interval, its default (if any), and whether zero disables throttling. Do not invent these values or semantics; the internal scheduler accepts an explicitly configured positive interval for now.
+- Runtime/render-manager integration and the renderer remain pending. The public creation option is `uibash.createTerm({ redrawInterval: milliseconds })`; omitted or zero values select the 1000 ms default, while positive values are used exactly. Zero never disables redraw throttling.
 - UTF-8 key decoding and modified-key CSI normalization.
 - Whether the 50 ms ESC timeout and 256-key FIFO capacity need configuration; current values are implementation defaults.
 - Input FIFO overflow currently drops newest keys and exposes a dropped counter; alternate backpressure policies remain unresolved.
@@ -531,3 +545,26 @@ render manager is implemented; no independent periodic flush timer is allowed.
 Public interval configuration syntax/default and zero semantics remain open.
 Test `018_redraw_scheduler` covers coalescing, deadline boundaries, invalidation
 while drawing, cancellation/retry, and fresh-enter reset behavior.
+
+
+## UIB1-v18 — Public redraw interval configuration
+
+The terminal creation API now accepts an optional options object:
+
+```flat
+termId = uibash.createTerm()
+termId = uibash.createTerm({ redrawInterval: 0 })
+termId = uibash.createTerm({ redrawInterval: 25 })
+```
+
+`redrawInterval` is expressed in milliseconds. An omitted option or the value
+`0` selects the default interval of **1000 ms**; a positive integer is used
+exactly. Zero does not disable redraw. The effective interval is stored per
+session and survives `enter()` resets. Unknown option keys, non-numeric values,
+negative values, fractional values, and values above the exact-integer range
+are rejected.
+
+The internal scheduler setter applies the same zero-to-1000 ms rule, and newly
+created Core sessions default to 1000 ms. Input polling and delivery remain
+independent. This stage does not yet connect the scheduler to runtime drawing
+or add a renderer; those remain subsequent work.

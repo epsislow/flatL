@@ -233,3 +233,23 @@ is immediately eligible, subsequent frames respect the configured interval,
 and invalidations that arrive during a draw remain pending for the next frame.
 A failed/abandoned draw does not consume the dirty state. Input polling remains
 independent of this scheduler.
+
+`018_redraw_scheduler` also verifies the 1000 ms default and the rule that an
+explicit zero interval selects that default. The public session API case covers
+`createTerm()` with omitted options, zero, and a positive `redrawInterval`.
+
+## Runtime redraw pump for buffered output (UIB1-v19)
+
+- Appending bytes through the public output operations marks the terminal
+  session dirty. The existing runtime scheduler claims an eligible redraw frame
+  and flushes the buffered bytes automatically; applications no longer need to
+  call `uibash.flush()` merely to make queued `write()` output visible.
+- The first dirty frame is eligible immediately. Later frames use the session's
+  configured `redrawInterval`; omitted/zero selects 1000 ms, and positive values
+  are exact milliseconds. A partially written queue remains pending for a later
+  eligible frame instead of blocking the scheduler.
+- The redraw pump reuses the runtime's existing nonblocking scheduler pass and
+  does not throttle terminal input. This checkpoint flushes buffered ANSI output
+  only; app/widget draw callbacks and widget rendering are future work.
+- `019_runtime_redraw_pump` uses a PTY to verify automatic output delivery and
+  the zero/default 1000 ms cadence.

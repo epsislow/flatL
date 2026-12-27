@@ -4,9 +4,13 @@ use native task
 #main
   first = uibash.createTerm()
   second = uibash.createTerm()
+  configured = uibash.createTerm({redrawInterval: 0})
+  fast = uibash.createTerm({redrawInterval: 25})
 
   first == 1
   second == 2
+  configured == 3
+  fast == 4
 
   uibash.termExists(first) -> firstExists
   uibash.termExists(second) -> secondExists
@@ -22,8 +26,12 @@ use native task
   firstDestroyedAgain == false
 
   third = uibash.createTerm()
-  third == 3
+  third == 5
 
+  uibash.destroyTerm(configured) -> configuredDestroyed
+  uibash.destroyTerm(fast) -> fastDestroyed
+  configuredDestroyed == true
+  fastDestroyed == true
   uibash.destroyTerm(second) -> secondDestroyed
   uibash.destroyTerm(third) -> thirdDestroyed
   secondDestroyed == true

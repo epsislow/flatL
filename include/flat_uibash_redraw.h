@@ -12,8 +12,8 @@ typedef struct FlatUibashCore FlatUibashCore;
 /*
  * Per-session redraw scheduler primitives. Calls must be serialized by the
  * owning runtime scheduler lock. The interval is supplied by the session's
- * user configuration; this layer does not choose a default or define a
- * zero-interval policy. A positive interval is required here.
+ * user configuration. Zero selects the default 1000 ms interval; it does not
+ * disable redraw. Positive values are used exactly as supplied.
  */
 int flat_uibash_redraw_set_interval(FlatUibashCore *core, uint32_t term_id,
                                     uint64_t interval_ms);

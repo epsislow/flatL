@@ -7,6 +7,7 @@
 #include "flat_uibash_event.h"
 #include "flat_uibash_input.h"
 #include "flat_uibash_output.h"
+#include "flat_uibash_redraw.h"
 #include "flat_number.h"
 #include "flat_task_native.h"
 #include <stdlib.h>
@@ -195,20 +196,59 @@ int flat_native_uibash_off(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+static int uibash_parse_create_term_options(FlatNativeCtx *ctx, const char *expr,
+                                             uint64_t *out_interval_ms) {
+    FlatValue options;
+    int count = 0, i, rc = -1;
+    uint64_t interval_ms = 1000;
+
+    memset(&options, 0, sizeof options);
+    if (!expr || !*flat_native_trim((char *)expr)) {
+        *out_interval_ms = interval_ms;
+        return 0;
+    }
+    if (flat_native_parse_rhs(ctx, expr, &options) != 0 ||
+        options.tag != VAL_OBJECT ||
+        flat_obj_len(ctx->coll, options.u.coll_id, &count) != 0 || count > 1)
+        goto done;
+    for (i = 0; i < count; ++i) {
+        const char *key = NULL;
+        FlatValue value;
+        double number;
+        memset(&value, 0, sizeof value);
+        if (flat_obj_entry_at(ctx->coll, options.u.coll_id, i, &key, &value) != 0 ||
+            !key || strcmp(key, "redrawInterval") != 0 || value.tag != VAL_NUMBER)
+            goto done;
+        number = flat_number_as_f64(&value);
+        if (!(number >= 0.0) || number != number ||
+            number > 9007199254740991.0 || number != (double)(uint64_t)number)
+            goto done;
+        interval_ms = (uint64_t)number;
+    }
+    *out_interval_ms = interval_ms;
+    rc = 0;
+done:
+    flat_native_parse_rhs_release(ctx, &options);
+    return rc;
+}
+
 int flat_native_uibash_create_term(FlatNativeCtx *ctx) {
     FlatRuntime *runtime;
     FlatUibashCore *core;
     uint32_t term_id = 0;
     char inner[FGIR_MAX_LINE];
+    uint64_t interval_ms = 1000;
     int rc;
 
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
     snprintf(inner, sizeof inner, "%s", ctx->inner ? ctx->inner : "");
-    if (flat_native_trim(inner)[0] != '\0') return uibash_fail(ctx, "uibash.createTerm.args");
+    if (uibash_parse_create_term_options(ctx, inner, &interval_ms) != 0)
+        return uibash_fail(ctx, "uibash.createTerm.args");
 
     /* Runtime-owned Core operations are serialized with the runtime scheduler. */
     flat_runtime_scheduler_lock(runtime);
     rc = flat_uibash_term_create(core, &term_id);
+    if (rc == 0) rc = flat_uibash_redraw_set_interval(core, term_id, interval_ms);
     flat_runtime_scheduler_unlock(runtime);
     if (rc != 0) return uibash_fail(ctx, "uibash.createTerm.failed");
 
@@ -485,6 +525,8 @@ static int uibash_output_append_checked(FlatNativeCtx *ctx, FlatRuntime *runtime
         return uibash_fail(ctx, "uibash.output.terminal-not-active");
     }
     rc = flat_uibash_output_append(core, term_id, bytes, length);
+    if (rc == 0 && length != 0)
+        rc = flat_uibash_redraw_invalidate(core, term_id);
     flat_runtime_scheduler_unlock(runtime);
     if (rc == -2) return uibash_fail(ctx, "uibash.output.buffer-limit");
     if (rc != 0) return uibash_fail(ctx, "uibash.output.append");

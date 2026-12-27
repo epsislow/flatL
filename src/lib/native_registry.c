@@ -679,7 +679,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "close", "proc.close(processId, timeoutMs?)"),
     META_SIG("proc", "forceClose", "proc.forceClose(processId)"),
     META_SIG("proc", "forceClosePipe", "proc.forceClosePipe(pipeGroupId)"),
-    META_SIG("uibash", "createTerm", "uibash.createTerm() -> termId"),
+    META_SIG("uibash", "createTerm", "uibash.createTerm([options]) -> termId; options.redrawInterval: milliseconds (0 = 1000 ms)"),
     META_SIG("uibash", "termExists", "uibash.termExists(termId) -> BOOL"),
     META_SIG("uibash", "destroyTerm", "uibash.destroyTerm(termId) -> BOOL"),
     META_SIG("uibash", "enter", "uibash.enter(termId) -> BOOL"),

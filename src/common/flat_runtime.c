@@ -15,6 +15,8 @@
 #include "flat_uibash_core.h"
 #include "flat_uibash_terminal.h"
 #include "flat_uibash_event.h"
+#include "flat_uibash_redraw.h"
+#include "flat_uibash_output.h"
 #endif
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_TLS
@@ -8680,7 +8682,8 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     uint32_t term_id = 0;
     unsigned events = 0;
     size_t bytes = 0;
-    int active, should_poll, rc = 0;
+    uint64_t redraw_generation = 0;
+    int active, should_poll_input, redraw_claim, rc = 0;
 
     if (!runtime || !runtime->uibash_core) return 0;
     core = runtime->uibash_core;
@@ -8688,40 +8691,86 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     if (active <= 0) return active < 0 ? -1 : 0;
 
     runtime_lock(runtime);
-    should_poll = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-                  !runtime->uibash_poll_active &&
-                  flat_uibash_term_is_eof(core, term_id) == 0 &&
-                  runtime_uibash_has_subscriber_locked(runtime, term_id);
-    if (should_poll) runtime->uibash_poll_active = 1;
+    should_poll_input = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+                        !runtime->uibash_poll_active &&
+                        flat_uibash_term_is_eof(core, term_id) == 0 &&
+                        runtime_uibash_has_subscriber_locked(runtime, term_id);
+    if (should_poll_input) runtime->uibash_poll_active = 1;
+    /* Output writes mark the session dirty. Claiming a frame is independent of
+     * input subscriptions, so buffered output is also delivered for write-only
+     * terminal sessions. The first dirty frame is immediately eligible. */
+    redraw_claim = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+        flat_uibash_output_pending(core, term_id) != 0 ?
+        flat_uibash_redraw_begin(core, term_id, runtime_monotonic_ms(),
+                                 &redraw_generation) : 0;
     runtime_unlock(runtime);
-    if (!should_poll) return 0;
 
-    coll = flat_coll_create();
-    pool = flat_pool_create();
-    if (!coll || !pool) rc = -1;
-    else rc = flat_uibash_event_poll_input(runtime, core, term_id, coll, pool,
-                                            NULL, &events, &bytes);
-    if (coll) flat_coll_destroy(coll);
-    if (pool) flat_pool_destroy(pool);
+    if (should_poll_input) {
+        coll = flat_coll_create();
+        pool = flat_pool_create();
+        if (!coll || !pool) rc = -1;
+        else rc = flat_uibash_event_poll_input(runtime, core, term_id, coll, pool,
+                                                NULL, &events, &bytes);
+        if (coll) flat_coll_destroy(coll);
+        if (pool) flat_pool_destroy(pool);
+        runtime_lock(runtime);
+        runtime->uibash_poll_active = 0;
+        runtime_unlock(runtime);
+        if (rc < 0) {
+            if (redraw_claim == 1) {
+                runtime_lock(runtime);
+                (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
+                runtime_unlock(runtime);
+            }
+            return rc;
+        }
+    }
 
-    runtime_lock(runtime);
-    runtime->uibash_poll_active = 0;
-    runtime_unlock(runtime);
-    return rc;
+    if (redraw_claim < 0) return -1;
+    if (redraw_claim == 1) {
+        size_t written = 0, pending = 0;
+        int flush_rc = 0;
+        runtime_lock(runtime);
+        /* Drain the bounded output queue in one frame while the terminal is
+         * writable. Each primitive write remains nonblocking and capped. */
+        do {
+            written = 0;
+            flush_rc = flat_uibash_output_flush(core, term_id, &written);
+            if (flush_rc != 0 || written == 0) break;
+            pending = flat_uibash_output_pending(core, term_id);
+        } while (pending != 0);
+        pending = flat_uibash_output_pending(core, term_id);
+        if (flush_rc == 0) {
+            if (flat_uibash_redraw_finish(core, term_id, redraw_generation,
+                                           runtime_monotonic_ms()) < 0)
+                flush_rc = -1;
+            /* If the terminal applied backpressure, retain the bytes and
+             * schedule another rate-limited attempt instead of spinning. */
+            if (pending != 0 && flat_uibash_redraw_invalidate(core, term_id) != 0)
+                flush_rc = -1;
+        } else {
+            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
+        }
+        runtime_unlock(runtime);
+        if (flush_rc != 0) return -1;
+    }
+    return 0;
 }
 
 static int runtime_uibash_has_pollable_session(FlatRuntime *runtime) {
     uint32_t term_id = 0;
-    int active;
+    int active, has_input, has_output;
     if (!runtime || !runtime->uibash_core) return 0;
     active = flat_uibash_terminal_active(runtime->uibash_core, &term_id);
     if (active <= 0) return active;
     runtime_lock(runtime);
-    active = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-             flat_uibash_term_is_eof(runtime->uibash_core, term_id) == 0 &&
-             runtime_uibash_has_subscriber_locked(runtime, term_id);
+    has_input = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+                flat_uibash_term_is_eof(runtime->uibash_core, term_id) == 0 &&
+                runtime_uibash_has_subscriber_locked(runtime, term_id);
+    has_output = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+                 flat_uibash_output_pending(runtime->uibash_core, term_id) != 0;
     runtime_unlock(runtime);
-    return active;
+    return has_input || has_output;
 }
 #endif
 

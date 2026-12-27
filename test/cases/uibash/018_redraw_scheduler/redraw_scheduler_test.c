@@ -16,9 +16,11 @@ int main(void) {
 
     CHECK(core != NULL);
     CHECK(flat_uibash_term_create(core, &term_id) == 0);
+    CHECK(flat_uibash_redraw_get_interval(core, term_id) == 1000);
+    CHECK(flat_uibash_redraw_set_interval(core, term_id, 0) == 0);
+    CHECK(flat_uibash_redraw_get_interval(core, term_id) == 1000);
     CHECK(flat_uibash_redraw_set_interval(core, term_id, 25) == 0);
     CHECK(flat_uibash_redraw_get_interval(core, term_id) == 25);
-    CHECK(flat_uibash_redraw_set_interval(core, term_id, 0) == -1);
 
     /* Several invalidations before a frame coalesce into one draw generation. */
     CHECK(flat_uibash_redraw_invalidate(core, term_id) == 0);
