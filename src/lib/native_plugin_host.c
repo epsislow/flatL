@@ -131,6 +131,8 @@ static void register_embedded_uibash(void) {
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_INPUT_FINISH, flat_native_uibash_input_finish);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_ON, flat_native_uibash_on);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_OFF, flat_native_uibash_off);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_GET_SIZE, flat_native_uibash_get_size);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_IS_EOF, flat_native_uibash_is_eof);
 }
 #endif
 

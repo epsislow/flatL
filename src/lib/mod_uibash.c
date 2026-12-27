@@ -112,7 +112,8 @@ int flat_native_uibash_on(FlatNativeCtx *ctx) {
         count < 3 || count > FGIR_MAX_PARAMS + 3 ||
         uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
         uibash_parse_event(ctx, parts[1], event_name, sizeof event_name) != 0 ||
-        strcmp(event_name, "key") != 0 || strlen(parts[2]) >= sizeof handler) {
+        (strcmp(event_name, "key") != 0 && strcmp(event_name, "resize") != 0 &&
+         strcmp(event_name, "eof") != 0) || strlen(parts[2]) >= sizeof handler) {
         return uibash_fail(ctx, "uibash.on.args");
     }
     snprintf(handler, sizeof handler, "%s", parts[2]);
@@ -138,7 +139,9 @@ int flat_native_uibash_on(FlatNativeCtx *ctx) {
     options.mode = FLAT_EVENT_DISPATCH_SERIAL;
     options.max_active = 1;
     options.queue_capacity = 1;
-    options.overflow = FLAT_EVENT_OVERFLOW_ERROR;
+    /* State-like resize/EOF events keep the newest pending snapshot; key input
+     * is already coalesced to one readiness edge by the session FIFO. */
+    options.overflow = FLAT_EVENT_OVERFLOW_DROP_OLDEST;
     rc = ctx->task_bridge->spawn_for(ctx->task_bridge->user, ctx->task_bridge->task_id,
                                      ctx->bc, term_id, "uibash", "input", handler,
                                      values, (size_t)(arg_count + 1), ctx->coll, ctx->pool,
@@ -394,6 +397,46 @@ int flat_native_uibash_input_finish(FlatNativeCtx *ctx) {
     rc = flat_uibash_input_notification_finish(core, term_id);
     flat_runtime_scheduler_unlock(runtime);
     if (rc < 0) return uibash_fail(ctx, "uibash.inputFinish.state");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, rc != 0);
+}
+
+int flat_native_uibash_get_size(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id, list_id;
+    unsigned rows = 0, columns = 0;
+    FlatValue items[2];
+    int rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || !ctx->coll || !ctx->pool ||
+        uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
+        return uibash_fail(ctx, "uibash.getSize.args");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_term_get_size(core, term_id, &rows, &columns);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc < 0) return uibash_fail(ctx, "uibash.getSize.session");
+    *ctx->io_status = FLAT_IO_OK;
+    if (rc == 0) return flat_value_set_null(ctx->out);
+    if (flat_value_set_number(&items[0], (double)rows) != 0 ||
+        flat_value_set_number(&items[1], (double)columns) != 0 ||
+        flat_list_build(ctx->coll, ctx->pool, items, 2, &list_id) != 0)
+        return uibash_fail(ctx, "uibash.getSize.memory");
+    return flat_value_set_list(ctx->out, list_id);
+}
+
+int flat_native_uibash_is_eof(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    int rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
+        return uibash_fail(ctx, "uibash.isEof.args");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_term_is_eof(core, term_id);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc < 0) return uibash_fail(ctx, "uibash.isEof.session");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, rc != 0);
 }

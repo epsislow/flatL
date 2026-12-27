@@ -35,6 +35,14 @@ int flat_uibash_term_subscription_add(FlatUibashCore *core, uint32_t term_id,
 int flat_uibash_term_subscription_remove(FlatUibashCore *core, uint64_t subscription_id);
 int flat_uibash_term_subscription_begin_close(FlatUibashCore *core, uint32_t term_id,
                                                 uint64_t **out_ids, size_t *out_count);
+/* Terminal metadata is updated by the input pump under the runtime scheduler lock.
+ * mark_eof returns 1 for the first EOF edge, 0 if already observed, -1 if invalid. */
+int flat_uibash_term_set_size(FlatUibashCore *core, uint32_t term_id,
+                              unsigned rows, unsigned columns);
+int flat_uibash_term_get_size(const FlatUibashCore *core, uint32_t term_id,
+                              unsigned *out_rows, unsigned *out_columns);
+int flat_uibash_term_mark_eof(FlatUibashCore *core, uint32_t term_id);
+int flat_uibash_term_is_eof(const FlatUibashCore *core, uint32_t term_id);
 
 #ifdef __cplusplus
 }

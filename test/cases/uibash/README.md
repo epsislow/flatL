@@ -121,7 +121,7 @@ execution, not a permanently parked task. UIB1-v12 adds the first-class `uibash.
 
 - `uibash.on(termId, 'key', #handler, ...)` registers a handler for the
   session's coalesced `uibash/input` readiness event and returns a subscription
-  ID. The subscription uses SERIAL dispatch with one active handler and a
+  ID. UIB1-v13 also supports `'resize'` and `'eof'` events. The subscription uses SERIAL dispatch with one active handler and a
   one-event queue. The event payload is a readiness marker; the terminal ID is
   bound as the first handler argument, followed by any supplied arguments.
   The handler drains keys with `uibash.nextKey(termId)` and acknowledges with
@@ -134,7 +134,7 @@ execution, not a permanently parked task. UIB1-v12 adds the first-class `uibash.
   already-dispatched handlers through the existing `event_wait` continuation,
   and only then destroys the session. The native call yields and retries while
   handlers are still active. No separate event dispatcher or scheduler is added.
-- `uibash.on()` currently supports the `'key'` event only. Automatic terminal
+- `uibash.on()` supports `'key'`, `'resize'`, and `'eof'`. Automatic terminal
   polling and a permanently parked consumer remain outside this iteration.
   A handler should not destroy its own terminal session: `destroyTerm()` waits
   for the subscription's handlers to settle, so self-destruction from that
@@ -143,3 +143,21 @@ execution, not a permanently parked task. UIB1-v12 adds the first-class `uibash.
 
 Test #13 covers registration, explicit unsubscribe, and automatic subscription
 cancellation when a terminal session is destroyed.
+
+- `014_terminal_lifecycle_events/` verifies resize event payloads (`[rows, columns]`), terminal EOF state, and one-shot EOF notification delivery.
+
+
+## Terminal lifecycle events (UIB1-v13)
+
+- `uibash.on(termId, 'resize', #handler, ...)` receives a two-element list
+  `[rows, columns]` as its first handler argument, followed by the terminal ID
+  and user-supplied arguments.
+- `uibash.getSize(termId)` returns `[rows, columns]` after the first observed
+  resize event, or `null` until dimensions have been observed.
+- `uibash.on(termId, 'eof', #handler, ...)` receives a numeric readiness marker
+  (`1`) followed by the terminal ID and user-supplied arguments.
+- `uibash.isEof(termId)` reports whether EOF has been observed. The EOF event is
+  published once per session; later `pollInput()` calls continue returning the
+  EOF bit without publishing duplicates.
+- The poller remains host-driven: `uibash.pollInput(termId)` must be called by
+  the existing host/UI pump or a cooperative polling loop.

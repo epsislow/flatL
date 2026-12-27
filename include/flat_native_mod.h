@@ -41,6 +41,8 @@ int flat_native_uibash_next_key(FlatNativeCtx *ctx);
 int flat_native_uibash_input_finish(FlatNativeCtx *ctx);
 int flat_native_uibash_on(FlatNativeCtx *ctx);
 int flat_native_uibash_off(FlatNativeCtx *ctx);
+int flat_native_uibash_get_size(FlatNativeCtx *ctx);
+int flat_native_uibash_is_eof(FlatNativeCtx *ctx);
 int flat_native_proc_read(FlatNativeCtx *ctx);
 int flat_native_proc_write(FlatNativeCtx *ctx);
 int flat_native_proc_close_stream(FlatNativeCtx *ctx);

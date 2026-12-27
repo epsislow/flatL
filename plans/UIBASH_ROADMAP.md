@@ -418,3 +418,15 @@ remain deferred to later UIB1 stages.
   required and no persistent parked consumer is introduced. An input handler
   must not synchronously destroy its own session because destruction waits for
   that subscription's active handlers to settle.
+
+
+### UIB1-v13 — Terminal resize and EOF events
+
+Implemented:
+- `uibash.on(termId, 'resize', handler, ...)` and `uibash.on(termId, 'eof', handler, ...)` use the existing SERIAL Event Broker path.
+- Resize notifications carry `[rows, columns]` as the event payload. The terminal dimensions are retained in the session and exposed through `uibash.getSize(termId)`, which returns a two-element list or `null` before dimensions are known.
+- EOF is retained as terminal-session state and exposed through `uibash.isEof(termId)`. The EOF event is published once; later polls report the EOF flag without repeatedly publishing notifications.
+- Poll ordering preserves queued key readiness before EOF notification when both are observed in one pump cycle.
+- Added PTY integration coverage for resize dimensions and one-shot EOF delivery.
+
+The runtime still does not autonomously schedule the terminal poller. The existing host/UI pump must call `uibash.pollInput(termId)`; automatic host-pump integration remains a later milestone.

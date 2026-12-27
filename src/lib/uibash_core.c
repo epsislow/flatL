@@ -65,6 +65,17 @@ int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id) {
     FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
     if (!term || term->entered) return -1;
     term->entered = 1;
+    /* A fresh terminal lease starts a fresh input/terminal observation epoch. */
+    term->terminal_rows = 0;
+    term->terminal_columns = 0;
+    term->terminal_eof = 0;
+    term->input_head = 0;
+    term->input_count = 0;
+    term->input_dropped = 0;
+    term->input_notification_pending = 0;
+    term->escape_length = 0;
+    term->escape_started_ms = 0;
+    term->escape_state = 0;
     return 0;
 }
 
@@ -139,4 +150,43 @@ int flat_uibash_term_subscription_begin_close(FlatUibashCore *core, uint32_t ter
     *out_ids = ids;
     *out_count = term->subscription_count;
     return already_closing ? 1 : 0;
+}
+
+int flat_uibash_term_set_size(FlatUibashCore *core, uint32_t term_id,
+                              unsigned rows, unsigned columns) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term || rows == 0 || columns == 0) return -1;
+    term->terminal_rows = rows;
+    term->terminal_columns = columns;
+    return 0;
+}
+
+int flat_uibash_term_get_size(const FlatUibashCore *core, uint32_t term_id,
+                              unsigned *out_rows, unsigned *out_columns) {
+    size_t i;
+    if (!core || !term_id || !out_rows || !out_columns) return -1;
+    for (i = 0; i < core->term_count; ++i) {
+        if (core->terms[i].id == term_id) {
+            *out_rows = core->terms[i].terminal_rows;
+            *out_columns = core->terms[i].terminal_columns;
+            return (*out_rows && *out_columns) ? 1 : 0;
+        }
+    }
+    return -1;
+}
+
+int flat_uibash_term_mark_eof(FlatUibashCore *core, uint32_t term_id) {
+    FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
+    if (!term) return -1;
+    if (term->terminal_eof) return 0;
+    term->terminal_eof = 1;
+    return 1;
+}
+
+int flat_uibash_term_is_eof(const FlatUibashCore *core, uint32_t term_id) {
+    size_t i;
+    if (!core || !term_id) return -1;
+    for (i = 0; i < core->term_count; ++i)
+        if (core->terms[i].id == term_id) return core->terms[i].terminal_eof;
+    return -1;
 }

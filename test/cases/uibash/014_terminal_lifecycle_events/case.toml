@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 14
+desc = "UIBASH publishes terminal resize metadata and a one-shot EOF event"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && make -s test-uibash-terminal-events TEST_BIN={tmp}/uibash_terminal_events uibash=1 jwt=0 dbsl=0 dblm=0 http=0 dom=0 re=0 hash=0 -j2 && {tmp}/uibash_terminal_events"
+expect_exit = 0

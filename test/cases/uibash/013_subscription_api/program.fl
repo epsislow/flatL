@@ -4,8 +4,18 @@ use native uibash
   term = uibash.createTerm()
   sub = uibash.on(term, 'key', #onKey, 'extra')
   sub > 0
+  resizeSub = uibash.on(term, 'resize', #onResize)
+  resizeSub > 0
+  eofSub = uibash.on(term, 'eof', #onEof)
+  eofSub > 0
+  size = uibash.getSize(term)
+  size == null
+  eof = uibash.isEof(term)
+  eof == false
   stopped = uibash.off(sub)
   stopped == true
+  uibash.off(resizeSub) == true
+  uibash.off(eofSub) == true
   destroyed = uibash.destroyTerm(term)
   destroyed == true
   second = uibash.createTerm()
@@ -16,4 +26,8 @@ use native uibash
   OK
 
 #onKey(eventValue, termId, extra)
+  OK
+#onResize(eventValue, termId)
+  OK
+#onEof(eventValue, termId)
   OK
