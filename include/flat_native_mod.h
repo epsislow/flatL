@@ -48,6 +48,7 @@ int flat_native_uibash_is_eof(FlatNativeCtx *ctx);
 int flat_native_uibash_write(FlatNativeCtx *ctx);
 int flat_native_uibash_write_at(FlatNativeCtx *ctx);
 int flat_native_uibash_move_cursor(FlatNativeCtx *ctx);
+int flat_native_uibash_move_cursor_by(FlatNativeCtx *ctx);
 int flat_native_uibash_clear_line(FlatNativeCtx *ctx);
 int flat_native_uibash_clear_screen(FlatNativeCtx *ctx);
 int flat_native_uibash_cursor(FlatNativeCtx *ctx);

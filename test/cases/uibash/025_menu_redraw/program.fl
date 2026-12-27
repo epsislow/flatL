@@ -9,6 +9,7 @@ use native math
   sub = uibash.on(term, 'key', #onKey, state)
   sub > 0
   uibash.enter(term) == true
+  uibash.clearScreen(term) == true
 
   uibash.writeAt(term, 1, 1, 'Chose:') == true
   uibash.writeAt(term, 3, 2, 'Alfa [x]') == true

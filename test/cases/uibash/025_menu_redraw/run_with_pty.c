@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
         child_status = WEXITSTATUS(status);
     menu_text = strstr(output, "Chose:");
     if (child_status != 0 || !sent_navigation ||
-        !menu_text || !strstr(menu_text, "\r\n") ||
+        !menu_text || !strstr(output, "\033[2J\033[H") || !strstr(menu_text, "\r\n") ||
         !strstr(output, "Alfa [x]") ||
         !strstr(output, "Beta [ ]") ||
         !strstr(output, "Gamma [ ]") ||

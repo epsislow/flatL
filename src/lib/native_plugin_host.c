@@ -138,6 +138,7 @@ static void register_embedded_uibash(void) {
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_WRITE, flat_native_uibash_write);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_WRITE_AT, flat_native_uibash_write_at);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_MOVE_CURSOR, flat_native_uibash_move_cursor);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_MOVE_CURSOR_BY, flat_native_uibash_move_cursor_by);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CLEAR_LINE, flat_native_uibash_clear_line);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CLEAR_SCREEN, flat_native_uibash_clear_screen);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CURSOR, flat_native_uibash_cursor);

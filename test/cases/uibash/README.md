@@ -336,3 +336,14 @@ that normal `exit()` restores the original terminal settings.
   require an existing entered session.
 - The wait uses the runtime's existing cooperative scheduler; it does not create
   a dedicated input loop or native thread.
+
+## Relative cursor movement and redraw areas (UIB1-v41)
+
+`uibash.moveCursorBy(termId, dx, dy)` appends ANSI relative cursor movement.
+Positive offsets move right/down; negative offsets move left/up. The operation
+is relative to the terminal's current cursor position and does not query or
+track terminal coordinates. `025_menu_redraw` clears the screen before drawing
+and updating a menu. `026_menu_reserved_area` reserves rows below the shell
+command, moves back to the start of that area, and redraws the menu by moving
+up five rows before each full redraw. Cursor-position querying is intentionally
+not part of this API iteration.

@@ -1,0 +1,109 @@
+use native uibash
+use native channel
+use native math
+
+#main
+  term = uibash.createTerm()
+  state = channel.create()
+  channel.set(state, 'selected', 0)
+  sub = uibash.on(term, 'key', #onKey, state)
+  sub > 0
+  uibash.enter(term) == true
+  uibash.moveCursorBy(term, 2, 0) == true
+  uibash.moveCursorBy(term, -2, 0) == true
+
+  uibash.write(term, '\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n') == true
+  uibash.moveCursorBy(term, 0, -8) == true
+  call #:
+    uibash.write(term, 'Chose:\r\n  Alfa [x]\r\n  Beta [ ]\r\n  Gamma [ ]\r\nuse w:up, s:down, q:quit, enter:select\r\n') == true
+    return
+
+  uibash.wait(term) == true
+  uibash.off(sub) == true
+  uibash.write(term, 'Goodbye\r\n') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  channel.destroy(state) == true
+  OK
+
+#onKey(eventValue, termId, state)
+  loop('#:')
+    key = uibash.nextKey(termId)
+
+    key != null
+      more = uibash.inputFinish(termId)
+      more == false
+        return
+      next
+
+    channel.lock(state)
+    selected = channel.var(state, 'selected')
+
+    key != 's'
+      selected != 0
+        selected = math.calc('selected + 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.moveCursorBy(termId, 0, -5) == true
+          uibash.write(termId, 'Chose:\r\n  Alfa [ ]\r\n  Beta [x]\r\n  Gamma [ ]\r\nuse w:up, s:down, q:quit, enter:select\r\n') == true
+          return
+        next
+      selected != 1
+        selected = math.calc('selected + 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.moveCursorBy(termId, 0, -5) == true
+          uibash.write(termId, 'Chose:\r\n  Alfa [ ]\r\n  Beta [ ]\r\n  Gamma [x]\r\nuse w:up, s:down, q:quit, enter:select\r\n') == true
+          return
+        next
+      channel.unlock(state)
+      next
+
+    key != 'w'
+      selected != 2
+        selected = math.calc('selected - 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.moveCursorBy(termId, 0, -5) == true
+          uibash.write(termId, 'Chose:\r\n  Alfa [ ]\r\n  Beta [x]\r\n  Gamma [ ]\r\nuse w:up, s:down, q:quit, enter:select\r\n') == true
+          return
+        next
+      selected != 1
+        selected = math.calc('selected - 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.moveCursorBy(termId, 0, -5) == true
+          uibash.write(termId, 'Chose:\r\n  Alfa [x]\r\n  Beta [ ]\r\n  Gamma [ ]\r\nuse w:up, s:down, q:quit, enter:select\r\n') == true
+          return
+        next
+      channel.unlock(state)
+      next
+
+    key != 'enter'
+      call #:
+        selected != 0
+          uibash.write(termId, 'Chosen: Alfa\r\n')
+          return
+        selected != 1
+          uibash.write(termId, 'Chosen: Beta\r\n')
+          return
+        selected != 2
+          uibash.write(termId, 'Chosen: Gamma\r\n')
+          return
+        return
+      channel.unlock(state)
+      uibash.stop(termId)
+      return
+
+    key != 'q'
+      channel.unlock(state)
+      uibash.stop(termId)
+      return
+
+    channel.unlock(state)
+    next

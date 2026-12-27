@@ -696,6 +696,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "write", "uibash.write(termId, text) -> BOOL (append text)"),
     META_SIG("uibash", "writeAt", "uibash.writeAt(termId, x, y, text) -> BOOL (1-based column,row)"),
     META_SIG("uibash", "moveCursor", "uibash.moveCursor(termId, x, y) -> BOOL (1-based column,row)"),
+    META_SIG("uibash", "moveCursorBy", "uibash.moveCursorBy(termId, dx, dy) -> BOOL (relative columns and rows; negative values move left/up)"),
     META_SIG("uibash", "clearLine", "uibash.clearLine(termId, y) -> BOOL (1-based row)"),
     META_SIG("uibash", "clearScreen", "uibash.clearScreen(termId) -> BOOL"),
     META_SIG("uibash", "cursor", "uibash.cursor(termId, visible) -> BOOL"),

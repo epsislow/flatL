@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash,channel,math"
+id = 26
+desc = "UIBASH menu reserves terminal rows and redraws relative to its fixed area"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && bin/flc -o {tmp}/uibash_menu_reserved.fb test/cases/uibash/026_menu_reserved_area/program.fl && cc -std=c99 -D_XOPEN_SOURCE=600 -Wall -Wextra -Werror test/cases/uibash/026_menu_reserved_area/run_with_pty.c -o {tmp}/uibash_menu_reserved_pty && {tmp}/uibash_menu_reserved_pty bin/flvm -r {tmp}/uibash_menu_reserved.fb"
+expect_exit = 0

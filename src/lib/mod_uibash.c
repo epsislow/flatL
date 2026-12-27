@@ -769,6 +769,56 @@ int flat_native_uibash_move_cursor(FlatNativeCtx *ctx) {
     return flat_value_set_bool(ctx->out, 1);
 }
 
+static int uibash_parse_signed_offset(FlatNativeCtx *ctx, const char *expr, int32_t *out_value) {
+    FlatValue value;
+    double number;
+    if (!ctx || !expr || !out_value || flat_native_parse_expr(ctx, expr, &value) != 0 ||
+        value.tag != VAL_NUMBER) return -1;
+    number = flat_number_as_f64(&value);
+    if (number < (double)INT32_MIN || number > (double)INT32_MAX ||
+        number != (double)(int32_t)number) return -1;
+    *out_value = (int32_t)number;
+    return 0;
+}
+
+int flat_native_uibash_move_cursor_by(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[4], sequence[64];
+    uint32_t term_id;
+    int32_t dx, dy;
+    int count, length = 0, n;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.moveCursorBy.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 4, &count) != 0 || count != 3 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_signed_offset(ctx, parts[1], &dx) != 0 ||
+        uibash_parse_signed_offset(ctx, parts[2], &dy) != 0)
+        return uibash_fail(ctx, "uibash.moveCursorBy.args");
+    if (dy < 0) n = snprintf(sequence + length, sizeof sequence - (size_t)length,
+                             "\033[%uA", (unsigned)(-(int64_t)dy));
+    else if (dy > 0) n = snprintf(sequence + length, sizeof sequence - (size_t)length,
+                                  "\033[%uB", (unsigned)dy);
+    else n = 0;
+    if (n < 0 || (size_t)n >= sizeof sequence - (size_t)length)
+        return uibash_fail(ctx, "uibash.moveCursorBy.length");
+    length += n;
+    if (dx < 0) n = snprintf(sequence + length, sizeof sequence - (size_t)length,
+                             "\033[%uD", (unsigned)(-(int64_t)dx));
+    else if (dx > 0) n = snprintf(sequence + length, sizeof sequence - (size_t)length,
+                                  "\033[%uC", (unsigned)dx);
+    else n = 0;
+    if (n < 0 || (size_t)n >= sizeof sequence - (size_t)length)
+        return uibash_fail(ctx, "uibash.moveCursorBy.length");
+    length += n;
+    if (uibash_output_append_checked(ctx, runtime, core, term_id,
+                                     sequence, (size_t)length) != 0)
+        return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
 int flat_native_uibash_clear_line(FlatNativeCtx *ctx) {
     FlatRuntime *runtime;
     FlatUibashCore *core;
