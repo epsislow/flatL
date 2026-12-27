@@ -16,6 +16,7 @@
 #include "flat_uibash_terminal.h"
 #include "flat_uibash_event.h"
 #include "flat_uibash_redraw.h"
+#include "flat_uibash_render.h"
 #include "flat_uibash_output.h"
 #endif
 #include "flat_runtime_ws_server.h"
@@ -8699,8 +8700,7 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     /* Output writes mark the session dirty. Claiming a frame is independent of
      * input subscriptions, so buffered output is also delivered for write-only
      * terminal sessions. The first dirty frame is immediately eligible. */
-    redraw_claim = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
-        flat_uibash_output_pending(core, term_id) != 0 ?
+    redraw_claim = runtime->lifecycle == FLAT_RUNTIME_RUNNING ?
         flat_uibash_redraw_begin(core, term_id, runtime_monotonic_ms(),
                                  &redraw_generation) : 0;
     runtime_unlock(runtime);
@@ -8731,14 +8731,20 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
         size_t written = 0, pending = 0;
         int flush_rc = 0;
         runtime_lock(runtime);
+        /* Render registered operations into the session output queue before
+         * flushing. Draw callbacks share the runtime lock and must stay within
+         * the documented nonblocking, non-reentrant contract. */
+        flush_rc = flat_uibash_render_execute(core, term_id);
         /* Drain the bounded output queue in one frame while the terminal is
          * writable. Each primitive write remains nonblocking and capped. */
-        do {
-            written = 0;
-            flush_rc = flat_uibash_output_flush(core, term_id, &written);
-            if (flush_rc != 0 || written == 0) break;
-            pending = flat_uibash_output_pending(core, term_id);
-        } while (pending != 0);
+        if (flush_rc == 0) {
+            do {
+                written = 0;
+                flush_rc = flat_uibash_output_flush(core, term_id, &written);
+                if (flush_rc != 0 || written == 0) break;
+                pending = flat_uibash_output_pending(core, term_id);
+            } while (pending != 0);
+        }
         pending = flat_uibash_output_pending(core, term_id);
         if (flush_rc == 0) {
             if (flat_uibash_redraw_finish(core, term_id, redraw_generation,
@@ -8759,7 +8765,7 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
 
 static int runtime_uibash_has_pollable_session(FlatRuntime *runtime) {
     uint32_t term_id = 0;
-    int active, has_input, has_output;
+    int active, has_input, has_output, has_redraw;
     if (!runtime || !runtime->uibash_core) return 0;
     active = flat_uibash_terminal_active(runtime->uibash_core, &term_id);
     if (active <= 0) return active;
@@ -8769,8 +8775,10 @@ static int runtime_uibash_has_pollable_session(FlatRuntime *runtime) {
                 runtime_uibash_has_subscriber_locked(runtime, term_id);
     has_output = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
                  flat_uibash_output_pending(runtime->uibash_core, term_id) != 0;
+    has_redraw = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+                 flat_uibash_redraw_is_dirty(runtime->uibash_core, term_id) == 1;
     runtime_unlock(runtime);
-    return has_input || has_output;
+    return has_input || has_output || has_redraw;
 }
 #endif
 
@@ -8915,9 +8923,9 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
 #if FLAT_WITH_UIBASH
                 if (!wait_external && max_quanta == 0 &&
                     runtime_uibash_has_pollable_session(runtime)) {
-                    /* A subscribed entered terminal is external runtime work.
-                     * Re-enter the loop periodically so the nonblocking poller
-                     * can observe input without occupying a worker in poll(). */
+                    /* An entered terminal with input subscribers, queued output,
+                     * or dirty render state is external runtime work. Re-enter
+                     * periodically so the nonblocking pump can make progress. */
                     runtime_idle_wait_ms(10u);
                     continue;
                 }
@@ -9113,7 +9121,7 @@ static void *runtime_worker_main(void *opaque) {
         if (runtime_uibash_has_pollable_session(runtime)) {
             /* Worker mode schedules one quantum per pass. When no FlatL task is
              * runnable, periodically re-enter the scheduler so the same
-             * runtime-owned nonblocking terminal pump remains active. */
+             * runtime-owned nonblocking terminal/render pump remains active. */
             runtime_idle_wait_ms(10u);
             continue;
         }

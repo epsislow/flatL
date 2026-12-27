@@ -4,6 +4,12 @@
 #include "flat_uibash_core.h"
 #include "flat_uibash_input.h"
 
+typedef struct FlatUibashDrawOp {
+    uint64_t id;
+    int (*draw)(FlatUibashCore *core, uint32_t term_id, void *user_data);
+    void *user_data;
+} FlatUibashDrawOp;
+
 typedef struct FlatUibashTerm {
     uint32_t id;
     int entered;
@@ -22,6 +28,10 @@ typedef struct FlatUibashTerm {
     unsigned char *output_buffer;
     size_t output_length;
     size_t output_capacity;
+    FlatUibashDrawOp *draw_ops;
+    size_t draw_op_count;
+    size_t draw_op_capacity;
+    int render_in_progress;
     /* Redraw scheduling state. All access is serialized by the runtime lock. */
     uint64_t redraw_interval_ms;
     uint64_t redraw_last_ms;
@@ -41,6 +51,7 @@ struct FlatUibashCore {
     size_t term_count;
     size_t term_capacity;
     uint32_t next_term_id;
+    uint64_t next_draw_op_id;
 };
 
 FlatUibashTerm *flat_uibash_find_term_internal(FlatUibashCore *core,

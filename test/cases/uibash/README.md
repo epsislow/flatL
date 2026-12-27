@@ -253,3 +253,13 @@ explicit zero interval selects that default. The public session API case covers
   only; app/widget draw callbacks and widget rendering are future work.
 - `019_runtime_redraw_pump` uses a PTY to verify automatic output delivery and
   the zero/default 1000 ms cadence.
+
+
+## Render manager foundation (UIB1-v20)
+
+`020_render_manager` verifies per-session operation registration, stable IDs,
+registration-order execution, removal, invalidation during a frame and failed
+callback handling. The runtime PTY redraw case also verifies that registered
+operations append bytes before the same frame's automatic output flush. These
+callbacks are internal C operations; FlatL application `draw` handler
+integration and widget rendering are not part of this milestone.

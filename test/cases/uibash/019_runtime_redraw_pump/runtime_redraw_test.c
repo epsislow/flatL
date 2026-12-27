@@ -5,6 +5,8 @@
 #include "flat_uibash_terminal.h"
 #include "flat_uibash_output.h"
 #include "flat_uibash_redraw.h"
+#include "flat_uibash_render.h"
+#include "flat_uibash_output.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -39,6 +41,11 @@ static int read_exact(int fd, const char *expected, size_t length, int timeout_m
     return 0;
 }
 
+static int draw_text(FlatUibashCore *core, uint32_t term_id, void *user_data) {
+    const char *text = (const char *)user_data;
+    return flat_uibash_output_append(core, term_id, text, strlen(text));
+}
+
 static int no_data(int fd) {
     struct pollfd pfd;
     pfd.fd = fd;
@@ -54,7 +61,7 @@ int main(void) {
     FlatRuntime *runtime = NULL;
     FlatUibashCore *core;
     uint32_t term_id = 0;
-    uint64_t turns = 0;
+    uint64_t turns = 0, draw_id = 0;
     int rc = 1;
 
     master_fd = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -106,6 +113,33 @@ int main(void) {
     }
     if (flat_runtime_schedule(runtime, 64, 1, &turns) != 0 ||
         read_exact(master_fd, "B", 1, 500) != 0) goto done;
+
+    /* Registering a draw operation invalidates the session even with no
+     * pre-existing output. Use a short interval after the default-cadence
+     * assertion above so the operation can be exercised without another wait. */
+    flat_runtime_scheduler_lock(runtime);
+    if (flat_uibash_redraw_set_interval(core, term_id, 1) != 0 ||
+        flat_uibash_render_add(core, term_id, draw_text, (void *)"DRAW", &draw_id) != 0) {
+        flat_runtime_scheduler_unlock(runtime);
+        goto done;
+    }
+    flat_runtime_scheduler_unlock(runtime);
+    {
+        struct timespec delay = {0, 5000000L};
+        while (nanosleep(&delay, &delay) != 0 && errno == EINTR) { }
+    }
+    if (flat_runtime_schedule(runtime, 64, 1, &turns) != 0 ||
+        read_exact(master_fd, "DRAW", 4, 500) != 0) goto done;
+
+    /* Removing an operation also invalidates the session; no callback runs
+     * in the following frame. */
+    flat_runtime_scheduler_lock(runtime);
+    if (flat_uibash_render_remove(core, term_id, draw_id) != 0) {
+        flat_runtime_scheduler_unlock(runtime);
+        goto done;
+    }
+    flat_runtime_scheduler_unlock(runtime);
+    if (flat_runtime_schedule(runtime, 64, 1, &turns) != 0 || !no_data(master_fd)) goto done;
 
     rc = 0;
 done:

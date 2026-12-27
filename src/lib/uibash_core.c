@@ -7,12 +7,13 @@ FlatUibashCore *flat_uibash_core_create(void) {
     FlatUibashCore *core = (FlatUibashCore *)calloc(1, sizeof(*core));
     if (!core) return NULL;
     core->next_term_id = 1;
+    core->next_draw_op_id = 1;
     return core;
 }
 
 void flat_uibash_core_destroy(FlatUibashCore *core) {
     if (!core) return;
-    { size_t i; for (i = 0; i < core->term_count; ++i) { free(core->terms[i].subscriptions); free(core->terms[i].output_buffer); } }
+    { size_t i; for (i = 0; i < core->term_count; ++i) { free(core->terms[i].subscriptions); free(core->terms[i].output_buffer); free(core->terms[i].draw_ops); } }
     free(core->terms);
     free(core);
 }
@@ -45,6 +46,7 @@ int flat_uibash_term_destroy(FlatUibashCore *core, uint32_t term_id) {
         if (core->terms[i].id == term_id) {
             free(core->terms[i].subscriptions);
             free(core->terms[i].output_buffer);
+            free(core->terms[i].draw_ops);
             if (i + 1 < core->term_count)
                 memmove(&core->terms[i], &core->terms[i + 1],
                         (core->term_count - i - 1) * sizeof(*core->terms));

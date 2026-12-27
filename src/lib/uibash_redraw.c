@@ -27,6 +27,17 @@ int flat_uibash_redraw_invalidate(FlatUibashCore *core, uint32_t term_id) {
     return 0;
 }
 
+int flat_uibash_redraw_is_dirty(const FlatUibashCore *core, uint32_t term_id) {
+    size_t i;
+    if (!core || !term_id) return -1;
+    for (i = 0; i < core->term_count; ++i) {
+        const FlatUibashTerm *term = &core->terms[i];
+        if (term->id == term_id)
+            return term->redraw_generation != term->redraw_completed_generation;
+    }
+    return -1;
+}
+
 static int flat_uibash_redraw_is_due(const FlatUibashTerm *term, uint64_t now_ms) {
     uint64_t deadline;
     if (!term || term->redraw_generation == 0 ||

@@ -203,6 +203,28 @@ Implemented:
 Important boundary: these functions currently manage the Core lifecycle state only. They do not yet acquire a TTY, change termios/raw mode, read input, or write terminal output. OS terminal ownership and guaranteed terminal restoration remain a separate backend milestone.
 
 
+
+## UIB1-v20 — Render-operation manager foundation
+
+- Added a per-terminal render-operation registry. Operations receive stable,
+  monotonically increasing IDs and execute in registration order.
+- Registering or removing an operation invalidates the terminal session. The
+  runtime redraw pump now claims dirty frames even when the output queue is
+  initially empty, executes the registered operations, then flushes the output
+  they append as part of that same frame.
+- A failed draw operation aborts the frame; the redraw claim is cancelled so
+  dirty state is retained for a later retry. Invalidations raised during a draw
+  remain pending for the next eligible frame.
+- Draw callbacks are internal synchronous C operations executed under the
+  runtime scheduler lock. They may append terminal output but must not re-enter
+  runtime APIs or mutate the operation registry. Application-level FlatL
+  `draw` handler integration and public draw-operation APIs are not included;
+  those require a separate task-dispatch/lifecycle design. Widget registry and
+  widget rendering remain in UIB2.
+- Added `020_render_manager` for operation ordering, removal, invalidation and
+  failure semantics; extended the runtime PTY redraw case to prove registered
+  operations render before the frame flush.
+
 ## 6. Initial implementation sequence
 
 ### UIB1 — terminal foundation

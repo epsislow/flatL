@@ -143,7 +143,7 @@ CFLAGS += -DFLAT_WITH_UIBASH=0
 UIBASH_SRC =
 else ifeq ($(uibash),1)
 CFLAGS += -DFLAT_WITH_UIBASH=1
-UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/uibash_redraw.c src/lib/mod_uibash.c
+UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/uibash_redraw.c src/lib/uibash_render.c src/lib/mod_uibash.c
 else
 $(error uibash must be 0 or 1)
 endif
@@ -1613,6 +1613,13 @@ test-uibash-output:
 test-uibash-runtime-redraw: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/019_runtime_redraw_pump/runtime_redraw_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# UIBASH render-operation registry and deterministic draw ordering.
+.PHONY: test-uibash-render
+test-uibash-render:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/020_render_manager/render_manager_test.c src/lib/uibash_core.c src/lib/uibash_redraw.c src/lib/uibash_render.c $(LDFLAGS)
 
 # UIBASH per-session dirty/coalesced redraw scheduler primitives.
 .PHONY: test-uibash-redraw

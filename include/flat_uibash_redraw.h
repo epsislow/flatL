@@ -22,6 +22,8 @@ uint64_t flat_uibash_redraw_get_interval(const FlatUibashCore *core,
 
 /* Mark the session dirty. Multiple invalidations coalesce into one generation. */
 int flat_uibash_redraw_invalidate(FlatUibashCore *core, uint32_t term_id);
+/* Returns 1 when a dirty generation is pending, 0 when clean, -1 if invalid. */
+int flat_uibash_redraw_is_dirty(const FlatUibashCore *core, uint32_t term_id);
 
 /*
  * Claim a due redraw. Returns 1 and writes a generation token when due, 0 when

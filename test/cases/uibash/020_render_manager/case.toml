@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 20
+desc = "UIBASH render manager preserves operation order, invalidation and failure semantics"
+kind = "command"
+show_output = true
+cmd = "cd {root} && make -s test-uibash-render TEST_BIN={tmp}/uibash_render uibash=1 -j2 && {tmp}/uibash_render"
+expect_exit = 0
