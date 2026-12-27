@@ -5219,6 +5219,12 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
         break;
     }
     if (condition_met) {
+        if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL)
+            fprintf(stderr, "[UIBDBG] event_wait settled task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u\n",
+                    (unsigned long long)task_id, (unsigned long long)subscription_id,
+                    (unsigned long long)sub->accepted_sequence,
+                    (unsigned long long)sub->settled_through,
+                    (unsigned)sub->active_handlers, (unsigned)sub->queued);
         runtime_event_wait_clear_locked(sub, task);
         runtime_unlock(runtime);
         return 0;
@@ -5250,6 +5256,14 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
         task->timer_waiting = 0;
         task->wake_at_ms = 0;
     }
+    if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL)
+        fprintf(stderr, "[UIBDBG] event_wait pending task=%llu sub=%llu accepted=%llu settled=%llu active=%u queued=%u dispatching=%u handler_dispatching=%u watermark=%llu\n",
+                (unsigned long long)task_id, (unsigned long long)subscription_id,
+                (unsigned long long)sub->accepted_sequence,
+                (unsigned long long)sub->settled_through,
+                (unsigned)sub->active_handlers, (unsigned)sub->queued,
+                (unsigned)sub->dispatching, (unsigned)sub->handler_dispatching,
+                (unsigned long long)task->waiting_event_watermark);
     RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     rc = 1;

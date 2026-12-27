@@ -198,16 +198,25 @@ int flat_native_uibash_off(FlatNativeCtx *ctx) {
      * already-dispatched handler has returned. stop_for() requires an idle
      * subscription and can fail in the normal race where wait() observes the
      * terminal stop just before the final key handler has settled. */
+    fprintf(stderr, "[UIBDBG] off enter task=%llu sub=%llu\n",
+            (unsigned long long)ctx->task_bridge->task_id,
+            (unsigned long long)subscription_id);
     rc = ctx->task_bridge->cancel_for(ctx->task_bridge->user,
                                       ctx->task_bridge->task_id, subscription_id);
+    fprintf(stderr, "[UIBDBG] off cancel rc=%d sub=%llu\n", rc,
+            (unsigned long long)subscription_id);
     if (rc != 0) return uibash_fail(ctx, "uibash.off.subscription");
     rc = ctx->task_bridge->event_wait(ctx->task_bridge->user,
                                       ctx->task_bridge->task_id, subscription_id,
                                       FLAT_TASK_EVENT_WAIT_ALL, 0, 0, 0);
+    fprintf(stderr, "[UIBDBG] off event_wait rc=%d sub=%llu\n", rc,
+            (unsigned long long)subscription_id);
     if (rc == 1) {
         ctx->task_bridge->yield_requested = 1;
         ctx->task_bridge->retry_requested = 1;
         *ctx->io_status = FLAT_IO_OK;
+        fprintf(stderr, "[UIBDBG] off yielding for active handlers sub=%llu\n",
+                (unsigned long long)subscription_id);
         return flat_value_set_bool(ctx->out, 0);
     }
     if (rc != 0) return uibash_fail(ctx, "uibash.off.handlers");
@@ -216,6 +225,8 @@ int flat_native_uibash_off(FlatNativeCtx *ctx) {
     rc = flat_uibash_term_subscription_remove(core, subscription_id);
     flat_runtime_scheduler_unlock(runtime);
     if (rc != 0) return uibash_fail(ctx, "uibash.off.ownership");
+    fprintf(stderr, "[UIBDBG] off complete sub=%llu\n",
+            (unsigned long long)subscription_id);
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
 }
@@ -417,6 +428,7 @@ int flat_native_uibash_exit(FlatNativeCtx *ctx) {
  * existing runtime input pump and SERIAL key handlers to run; no thread or
  * independent event loop is introduced. */
 int flat_native_uibash_wait(FlatNativeCtx *ctx) {
+    static uint64_t wait_probe_count;
     FlatRuntime *runtime;
     FlatUibashCore *core;
     uint32_t term_id;
@@ -428,6 +440,13 @@ int flat_native_uibash_wait(FlatNativeCtx *ctx) {
     flat_runtime_scheduler_lock(runtime);
     stopped = flat_uibash_term_is_stopped(core, term_id);
     flat_runtime_scheduler_unlock(runtime);
+    ++wait_probe_count;
+    if (wait_probe_count == 1 || (wait_probe_count % 100u) == 0u || stopped != 0) {
+        fprintf(stderr, "[UIBDBG] wait task=%llu term=%u stopped=%d probe=%llu\n",
+                (unsigned long long)ctx->task_bridge->task_id, (unsigned)term_id,
+                stopped, (unsigned long long)wait_probe_count);
+        fflush(stderr);
+    }
     if (stopped < 0) return uibash_fail(ctx, "uibash.wait.session");
     if (!stopped) {
         int rc = ctx->task_bridge->sleep(ctx->task_bridge->user,
@@ -445,12 +464,18 @@ int flat_native_uibash_stop(FlatNativeCtx *ctx) {
     FlatUibashCore *core;
     uint32_t term_id;
     int rc;
+    int stopped_after;
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
     if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
         return uibash_fail(ctx, "uibash.stop.args");
     flat_runtime_scheduler_lock(runtime);
     rc = flat_uibash_term_stop(core, term_id);
+    stopped_after = flat_uibash_term_is_stopped(core, term_id);
     flat_runtime_scheduler_unlock(runtime);
+    fprintf(stderr, "[UIBDBG] stop task=%llu term=%u rc=%d stopped_after=%d\n",
+            (unsigned long long)(ctx->task_bridge ? ctx->task_bridge->task_id : 0),
+            (unsigned)term_id, rc, stopped_after);
+    fflush(stderr);
     if (rc != 0) return uibash_fail(ctx, "uibash.stop.session");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, 1);
