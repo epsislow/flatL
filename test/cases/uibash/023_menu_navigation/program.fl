@@ -9,7 +9,7 @@ use native math
   sub = uibash.on(term, 'key', #onKey, state)
   sub > 0
   uibash.enter(term) == true
-  uibash.write(term, 'Menu: Alpha / Beta / Gamma\nUse arrows, Enter, q\nSelection: Alpha\n') == true
+  uibash.write(term, 'Menu: Alpha / Beta / Gamma\nUse s/w, Enter, q\nSelection: Alpha\n') == true
 
   uibash.wait(term) == true
 
@@ -25,24 +25,24 @@ use native math
   loop('#:')
     key = uibash.nextKey(termId)
 
-    key == null
+    key != null
       more = uibash.inputFinish(termId)
-      more == true
-        next
-      return
+      more == false
+        return
+      next
 
     channel.lock(state)
     selected = channel.var(state, 'selected')
 
-    key != 'arrowdown'
+    key != 's'
       selected != 0
-        math.calc('selected + 1') -> selected
+        selected = math.calc('selected + 1')
         channel.set(state, 'selected', selected)
         channel.unlock(state)
         uibash.write(termId, 'Selection: Beta\n')
         next
       selected != 1
-        math.calc('selected + 1') -> selected
+        selected = math.calc('selected + 1')
         channel.set(state, 'selected', selected)
         channel.unlock(state)
         uibash.write(termId, 'Selection: Gamma\n')
@@ -50,15 +50,15 @@ use native math
       channel.unlock(state)
       next
 
-    key != 'arrowup'
+    key != 'w'
       selected != 2
-        math.calc('selected - 1') -> selected
+        selected = math.calc('selected - 1')
         channel.set(state, 'selected', selected)
         channel.unlock(state)
         uibash.write(termId, 'Selection: Beta\n')
         next
       selected != 1
-        math.calc('selected - 1') -> selected
+        selected = math.calc('selected - 1')
         channel.set(state, 'selected', selected)
         channel.unlock(state)
         uibash.write(termId, 'Selection: Alpha\n')

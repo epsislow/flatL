@@ -1,4 +1,5 @@
 #include "flat_native.h"
+#include "flat_native_mods.h"
 #include "flat_native_util.h"
 #include "fgir.h"
 
@@ -678,6 +679,27 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("proc", "close", "proc.close(processId, timeoutMs?)"),
     META_SIG("proc", "forceClose", "proc.forceClose(processId)"),
     META_SIG("proc", "forceClosePipe", "proc.forceClosePipe(pipeGroupId)"),
+    META_SIG("uibash", "createTerm", "uibash.createTerm([options]) -> termId; options.redrawInterval: milliseconds (0 = 1000 ms)"),
+    META_SIG("uibash", "termExists", "uibash.termExists(termId) -> BOOL"),
+    META_SIG("uibash", "destroyTerm", "uibash.destroyTerm(termId) -> BOOL"),
+    META_SIG("uibash", "enter", "uibash.enter(termId) -> BOOL"),
+    META_SIG("uibash", "exit", "uibash.exit(termId) -> BOOL"),
+    META_SIG("uibash", "wait", "uibash.wait(termId) -> BOOL (cooperatively waits until stop)"),
+    META_SIG("uibash", "stop", "uibash.stop(termId) -> BOOL (requests wait to return)"),
+    META_SIG("uibash", "pollInput", "uibash.pollInput(termId) -> eventFlags (nonblocking)"),
+    META_SIG("uibash", "nextKey", "uibash.nextKey(termId) -> key string | null (enter, tab, backsp, esc, arrowup/down/left/right, f1-f12, ctrl, alt, or character)"),
+    META_SIG("uibash", "inputFinish", "uibash.inputFinish(termId) -> BOOL (true when more keys remain)"),
+    META_SIG("uibash", "on", "uibash.on(termId, event, #handler, ...) -> subscriptionId (SERIAL)"),
+    META_SIG("uibash", "off", "uibash.off(subscriptionId) -> BOOL"),
+    META_SIG("uibash", "getSize", "uibash.getSize(termId) -> [rows, columns] | null"),
+    META_SIG("uibash", "isEof", "uibash.isEof(termId) -> BOOL"),
+    META_SIG("uibash", "write", "uibash.write(termId, text) -> BOOL (append text)"),
+    META_SIG("uibash", "writeAt", "uibash.writeAt(termId, x, y, text) -> BOOL (1-based column,row)"),
+    META_SIG("uibash", "moveCursor", "uibash.moveCursor(termId, x, y) -> BOOL (1-based column,row)"),
+    META_SIG("uibash", "clearLine", "uibash.clearLine(termId, y) -> BOOL (1-based row)"),
+    META_SIG("uibash", "clearScreen", "uibash.clearScreen(termId) -> BOOL"),
+    META_SIG("uibash", "cursor", "uibash.cursor(termId, visible) -> BOOL"),
+    META_SIG("uibash", "flush", "uibash.flush(termId) -> bytesWritten (nonblocking)"),
 };
 
 int flat_native_is_core_module(const char *mod) {
@@ -734,6 +756,9 @@ int flat_native_is_module_id(const char *mod) {
 #endif
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
         FLAT_NATIVE_MODULE_PROC,
+#endif
+#if FLAT_WITH_UIBASH
+        FLAT_NATIVE_MODULE_UIBASH,
 #endif
         FLAT_NATIVE_MODULE_TASK,
         FLAT_NATIVE_MODULE_CHANNEL,

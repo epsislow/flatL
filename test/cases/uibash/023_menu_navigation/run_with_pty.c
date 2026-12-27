@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
             output_len += (size_t)count;
             output[output_len] = '\0';
             if (!sent_navigation && strstr(output, "Menu: Alpha / Beta / Gamma")) {
-                static const char navigation[] = "\033[B\033[B\033[A\r";
+                static const char navigation[] = "ssw\r";
                 size_t offset = 0;
                 while (offset < sizeof navigation - 1u) {
                     ssize_t written = write(master_fd, navigation + offset,
